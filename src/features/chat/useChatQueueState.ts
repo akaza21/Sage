@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo } from "react";
 import {
-  changeQueuedChatPrompt,
-  persistQueuedChatPrompt,
-} from "./state/chatQueueActions";
-import { useChatWorkbench, chatTransitionStore } from "./state/selectors";
+  changeChatQueuePromptInStore,
+  persistChatQueueInStore,
+} from "./state/chatActionSelectors";
+import { updateOwnedChatQueueState } from "./state/chatActionSelectors";
+import { useChatQueuedPrompts } from "./state/selectors";
 import type { AcpChatPage, ClientIntentId } from "../../domain/acp";
 import type { AttachedContext } from "../../domain/attachedContext";
 import type {
@@ -11,7 +12,6 @@ import type {
   ChatTurnOrder,
   QueuedChatPrompt,
 } from "../../domain/chatOwnership";
-const EMPTY_QUEUED_PROMPTS: readonly QueuedChatPrompt[] = [];
 
 export function laterTurnOrder(
   left: ChatTurnOrder,
@@ -43,26 +43,16 @@ export function useChatQueueState(
   chatId?: string,
   page: AcpChatPage | null = null,
 ) {
-  const queuedPrompts = useChatWorkbench((state) => {
-    const ownerId = chatId ?? state.activeTabId;
-    return ownerId
-      ? (state.chatUiById[ownerId]?.queuedPrompts ?? EMPTY_QUEUED_PROMPTS)
-      : EMPTY_QUEUED_PROMPTS;
-  });
+  const queuedPrompts = useChatQueuedPrompts(chatId);
   function queuePrompt(bindingId: string, modelId: string | null) {
-    return persistQueuedChatPrompt(
-      chatTransitionStore,
-      chatId,
-      bindingId,
-      modelId,
-    );
+    return persistChatQueueInStore(chatId, bindingId, modelId);
   }
 
   function updateQueuedPrompt(
     id: string,
     status: QueuedChatPrompt["status"] | "deleted",
   ) {
-    changeQueuedChatPrompt(chatTransitionStore, chatId, id, status);
+    changeChatQueuePromptInStore(chatId, id, status);
   }
 
   function steerQueuedPrompt(
@@ -96,31 +86,7 @@ export function useChatQueueState(
         Pick<ChatOwnershipEntry, "queuedTurnBarrier" | "knownTurnOrder">
       >,
     ) => {
-      const state = useChatWorkbench.getState();
-      const ownerId = chatId ?? state.activeTabId;
-      const intent = ownerId ? state.captureChatOwnership(ownerId) : null;
-      if (!intent) return;
-      useChatWorkbench.setState((current) => {
-        if (
-          current.project?.id !== intent.projectId ||
-          current.chatOwnershipEpoch !== intent.ownershipEpoch
-        )
-          return current;
-        const owned = current.chatUiById[intent.chatId];
-        if (!owned) return current;
-        if (
-          change.knownTurnOrder &&
-          owned.knownTurnOrder &&
-          !laterTurnOrder(change.knownTurnOrder, owned.knownTurnOrder)
-        )
-          return current;
-        return {
-          chatUiById: {
-            ...current.chatUiById,
-            [intent.chatId]: { ...owned, ...change },
-          },
-        };
-      });
+      updateOwnedChatQueueState(chatId, change, laterTurnOrder);
     },
     [chatId],
   );

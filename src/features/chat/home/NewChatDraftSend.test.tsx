@@ -11,12 +11,12 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../../../app/store";
-import { clearAgentChatOwner } from "../../../app/chat/agentChatOwner";
+import { clearAgentChatOwner } from "../../../shared/state/agentChatOwner";
 import {
   acpProjectionStoreFor,
   clearAcpProjectionRegistry,
-} from "../../../app/acp/acpProjectionRegistry";
-import { useSessionAccessModeStore } from "../../../app/chat/sessionAccessModeStore";
+} from "../acp/state/acpProjectionRegistry";
+import { useSessionAccessModeStore } from "../../../shared/state/sessionAccessModeStore";
 import { useChatAccessDrafts } from "../state/chatAccessDrafts";
 import { useChatEffortDraft } from "../state/chatEffortDraft";
 import { useChatAccessStore } from "../state/sessionAccessActions";
@@ -39,7 +39,7 @@ import { settleLazyModules } from "../../../test/settleLazyModules";
 import { AgentChatRuntimeHarness } from "../../../test/AgentChatRuntimeHarness";
 import { registerWorkbenchSurfaces } from "../../../shell/registeredSurfaces";
 import { AgentChatPanes } from "../../../shell/agent/AgentChatPanes";
-import { resetHarnessModelCache } from "../../../app/harnessModelCache";
+import { resetHarnessModelCache } from "../../harness/state/harnessModelCache";
 import { useInheritedStore } from "../harness-controls/inheritedComposerModelState";
 import { useSideChatState } from "../../../shared/state/sideChatState";
 import { harness as makeHarness } from "../../../test/__tests__/factories";

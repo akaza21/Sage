@@ -3,7 +3,7 @@ import { act, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Terminal } from "@xterm/xterm";
 
-import { useEditorSettingsStore } from "../../app/editor/editorSettingsStore";
+import { useEditorSettingsStore } from "../../shared/state/editorSettingsStore";
 import { DEFAULT_EDITOR_SETTINGS } from "../../domain/editorSettingsCatalogue";
 
 const native = vi.hoisted(() => ({ read: vi.fn(), resize: vi.fn() }));

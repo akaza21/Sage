@@ -20,11 +20,11 @@ import { preloadSearchablePicker } from "../../ui/searchablePickerLoad";
 import {
   acpProjectionStoreFor,
   clearAcpProjectionRegistry,
-} from "../../app/acp/acpProjectionRegistry";
-import { useAgentArtifactAdmissionStore } from "../../app/chat/agentArtifactAdmissionStore";
-import { clearAgentChatOwner } from "../../app/chat/agentChatOwner";
-import { useAcpProjectionStore } from "../../app/acp/acpProjectionStore";
-import { useSessionAccessModeStore } from "../../app/chat/sessionAccessModeStore";
+} from "./acp/state/acpProjectionRegistry";
+import { useAgentArtifactAdmissionStore } from "../../shared/state/agentArtifactAdmissionStore";
+import { clearAgentChatOwner } from "../../shared/state/agentChatOwner";
+import { useAcpProjectionStore } from "./acp/state/acpProjectionStore";
+import { useSessionAccessModeStore } from "../../shared/state/sessionAccessModeStore";
 import { useWorkbenchStore } from "../../app/store";
 import type { AcpChatPage, AcpItem } from "../../domain/acp";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";

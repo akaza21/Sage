@@ -1,5 +1,5 @@
+import { dispatchCloseTab, useWorkbenchTabs } from "../../app/workbenchReads";
 import type { RefObject } from "react";
-import { useWorkbenchStore } from "../../app/store";
 import type { WorkbenchTab } from "../../domain/chat";
 import { closableTabs, closeBatch } from "./useResourceTabStrip";
 import { MenuPopover } from "../../ui/MenuPopover";
@@ -24,8 +24,8 @@ export default function TabContextMenu({
   closeDisabled: boolean;
   onClose: () => void;
 }) {
-  const allTabs = useWorkbenchStore((state) => state.tabs);
-  const closeTab = useWorkbenchStore((state) => state.closeTab);
+  const allTabs = useWorkbenchTabs();
+  const closeTab = dispatchCloseTab;
 
   const tabIndex = visibleTabs.findIndex((item) => item.id === tab.id);
   const otherClosable = closableTabs(

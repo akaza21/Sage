@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { COMPACT_WORKBENCH_QUERY } from "../app/workbenchSelectors";
+import { COMPACT_WORKBENCH_QUERY } from "../shared/state/workbenchSlots";
 
 export function useCompactWorkbenchLayout(query = COMPACT_WORKBENCH_QUERY) {
   const [compact, setCompact] = useState(

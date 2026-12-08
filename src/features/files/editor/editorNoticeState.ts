@@ -10,7 +10,7 @@ import {
   type EditorConflict,
   type EditorDocument,
 } from "../../../domain/editor";
-import { isDeletedOnDisk } from "./editorDisk";
+import { isDeletedOnDisk } from "./editorContent";
 import {
   getFileEditorController,
   type ActiveEditorState,

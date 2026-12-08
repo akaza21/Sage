@@ -1,13 +1,13 @@
 import {
   acpProjectionStoreFor,
   clearAcpProjectionRegistry,
-} from "../../../src/app/acp/acpProjectionRegistry";
-import { useAgentArtifactAdmissionStore } from "../../../src/app/chat/agentArtifactAdmissionStore";
-import { useAgentArtifactFollowStore } from "../../../src/app/chat/agentArtifactFollowStore";
+} from "../../../src/features/chat/acp/state/acpProjectionRegistry";
+import { useAgentArtifactAdmissionStore } from "../../../src/shared/state/agentArtifactAdmissionStore";
+import { useAgentArtifactFollowStore } from "../../../src/shared/state/agentArtifactFollowStore";
 import {
   pinAgentChatOwner,
   pinnedAgentChatOwner,
-} from "../../../src/app/chat/agentChatOwner";
+} from "../../../src/shared/state/agentChatOwner";
 import { useWorkbenchStore } from "../../../src/app/store";
 import type {
   AcpChatPage,

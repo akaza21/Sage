@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, type FormEvent } from "react";
 
 import type { HarnessDiscoveryPhase } from "../harness";
-import { openAgentArtifact } from "../../app/chat/openAgentArtifact";
-import { useSessionAccessSelection } from "../../app/chat/chatAccessDraftPort";
+import { useSessionAccessSelection } from "./state/chatAccessDraftPort";
 import type {
   AcpChatPage,
   AcpCommandFailure,
@@ -298,12 +297,14 @@ export function useChatSurfaceModel({
       diffRef?: AgentDiffRef,
     ) => {
       if (!matchesOrigin(origin)) return;
-      void openAgentArtifact({
-        owner: origin,
-        target,
-        resource,
-        ...(diffRef ? { diffRef } : {}),
-      });
+      void import("./state/openAgentArtifact").then(({ openAgentArtifact }) =>
+        openAgentArtifact({
+          owner: origin,
+          target,
+          resource,
+          ...(diffRef ? { diffRef } : {}),
+        }),
+      );
     },
     [],
   );
@@ -315,15 +316,14 @@ export function useChatSurfaceModel({
       diffRef?: AgentDiffRef,
     ) => {
       if (!matchesOrigin(origin)) return;
-      void import("../../app/chat/openAgentInEditor").then(
-        ({ openAgentInEditor }) =>
-          openAgentInEditor({
-            kind: "artifact",
-            owner: origin,
-            target,
-            resource,
-            ...(diffRef ? { diffRef } : {}),
-          }),
+      void import("./state/openAgentInEditor").then(({ openAgentInEditor }) =>
+        openAgentInEditor({
+          kind: "artifact",
+          owner: origin,
+          target,
+          resource,
+          ...(diffRef ? { diffRef } : {}),
+        }),
       );
     },
     [],

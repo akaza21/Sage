@@ -18,9 +18,9 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import {
   acpProjectionStoreFor,
   clearAcpProjectionRegistry,
-} from "../../../../app/acp/acpProjectionRegistry";
-import { useAcpProjectionStore } from "../../../../app/acp/acpProjectionStore";
-import { useSessionAccessModeStore } from "../../../../app/chat/sessionAccessModeStore";
+} from "../state/acpProjectionRegistry";
+import { useAcpProjectionStore } from "../state/acpProjectionStore";
+import { useSessionAccessModeStore } from "../../../../shared/state/sessionAccessModeStore";
 import { useWorkbenchStore } from "../../../../app/store";
 import type {
   AcpChatPage,

@@ -1,10 +1,9 @@
 import {
-  useFilesWorkbench,
-  useSelectedResource,
+  collapseAllExpandedDirectories,
   useDirectoryListings,
   useExpandedDirectories,
+  useSelectedRootId,
 } from "../state/selectors";
-import { selectOpenProject } from "../../../app/workbenchSelectors";
 import { childResource } from "../../../domain/resourceIdentity";
 import { lucideIcon } from "../../../ui/leanIconCore";
 import { RefreshCw } from "../../../ui/leanIcons";
@@ -16,9 +15,12 @@ import {
 import { NewFileControl, NewFolderControl } from "./NewFileControl";
 import { explorerCreateParent } from "./newFileContract";
 import {
-  useProjectTransitioning,
-  useWorkbenchTabs,
+  dispatchLoadDirectory,
   useActiveTabId,
+  useOpenProject,
+  useProjectTransitioning,
+  useSelectedResource,
+  useWorkbenchTabs,
 } from "../../../app/workbenchReads";
 
 const CollapseAllIcon = lucideIcon("chevrons-down-up", [
@@ -27,9 +29,9 @@ const CollapseAllIcon = lucideIcon("chevrons-down-up", [
 ]);
 
 export function ExplorerActions() {
-  const project = useFilesWorkbench(selectOpenProject);
+  const project = useOpenProject();
   const projectTransitioning = useProjectTransitioning();
-  const selectedRootId = useFilesWorkbench((state) => state.selectedRootId);
+  const selectedRootId = useSelectedRootId();
   const selectedResource = useSelectedResource();
   const tabs = useWorkbenchTabs();
   const activeTabId = useActiveTabId();
@@ -59,7 +61,7 @@ export function ExplorerActions() {
 
   const refreshExplorer = () => {
     if (!project || projectTransitioning) return;
-    const loadDirectory = useFilesWorkbench.getState().loadDirectory;
+    const loadDirectory = dispatchLoadDirectory;
     for (const root of project.roots) {
       if (root.availability === "available") {
         void loadDirectory(childResource(root.id), true);
@@ -75,7 +77,7 @@ export function ExplorerActions() {
   };
 
   const collapseAllFolders = () => {
-    useFilesWorkbench.setState({ expandedDirectories: {} });
+    collapseAllExpandedDirectories();
   };
 
   return (

@@ -1,4 +1,7 @@
-import { applyBrowseIntent, type HarnessBrowseIntent } from "../../../preview";
+import {
+  applyBrowseIntent,
+  type HarnessBrowseIntent,
+} from "../../../../shared/state/harnessBrowse";
 export const CURATED_BROWSE_TOOL_NAME = "_sage/browse" as const;
 
 export function invokeBrowseTool(

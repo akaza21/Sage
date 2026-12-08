@@ -1,25 +1,14 @@
 import { MessageSquarePlus } from "../../ui/leanIcons";
 import { useId, useRef, useState } from "react";
 
-import type { AgentDiffRef } from "../../domain/agentDiffIdentity";
 import {
-  diffLineCommentContext,
   MAX_ATTACHED_CONTEXT_NOTE_BYTES,
-  type DiffLineCommentContext,
   type DiffLineSide,
 } from "../../domain/attachedContext";
 import { utf8ByteLength } from "../../domain/text";
-import type { ResourceRef } from "../../domain/resource";
 import { LazyFieldMic } from "../../ui/LazyFieldMic";
 
-export interface WorkingTreeLineNote {
-  resource: ResourceRef;
-  side: DiffLineSide;
-  line: number;
-  note: string;
-}
-
-function LineCommentComposer({
+export function LineCommentComposer({
   side,
   line,
   scopePrefix,
@@ -134,75 +123,5 @@ function LineCommentComposer({
         </button>
       </div>
     </div>
-  );
-}
-
-export function DiffLineCommentComposer({
-  diffRef,
-  side,
-  line,
-  onAdd,
-}: {
-  diffRef: AgentDiffRef;
-  side: DiffLineSide;
-  line: number;
-  onAdd: (context: DiffLineCommentContext) => boolean;
-}) {
-  return (
-    <LineCommentComposer
-      side={side}
-      line={line}
-      scopePrefix="diff"
-      onSubmit={(note) => {
-        try {
-          return onAdd(diffLineCommentContext(diffRef, side, line, line, note));
-        } catch {
-          // A stale/forged ref fails closed and remains unsent.
-          return false;
-        }
-      }}
-    />
-  );
-}
-
-export function ChangesLineCommentComposer({
-  diffRef,
-  resource,
-  side,
-  line,
-  onAddDiffComment,
-  onAddWorkingTreeNote,
-}: {
-  diffRef?: AgentDiffRef;
-  resource: ResourceRef;
-  side: DiffLineSide;
-  line: number;
-  onAddDiffComment?: (context: DiffLineCommentContext) => boolean;
-  onAddWorkingTreeNote?: (note: WorkingTreeLineNote) => boolean;
-}) {
-  return (
-    <LineCommentComposer
-      side={side}
-      line={line}
-      scopePrefix="changes-diff"
-      placeholder="Add review feedback for the agent…"
-      submitOnEnter
-      onSubmit={(note) => {
-        const trimmed = note.trim();
-        if (diffRef && onAddDiffComment) {
-          try {
-            return onAddDiffComment(
-              diffLineCommentContext(diffRef, side, line, line, trimmed),
-            );
-          } catch {
-            // Stale or invalid snapshot ref fails closed without crashing.
-            return false;
-          }
-        }
-        return Boolean(
-          onAddWorkingTreeNote?.({ resource, side, line, note: trimmed }),
-        );
-      }}
-    />
   );
 }

@@ -1,15 +1,27 @@
-import { acpProjectionStoreFor } from "../../app/acp/acpProjectionRegistry";
-import { useWorkbenchStore } from "../../app/store";
+import {
+  AgentChatRuntime,
+  acpProjectionStoreFor,
+  loadOpenAgentInEditor,
+  loadRendererRecreationPacket,
+} from "../../features/chat";
+import {
+  dispatchActivateTab,
+  readWorkbenchNavigationSnapshot,
+  useActiveTabId,
+  useHarnesses,
+  useSelectedHarnessId,
+  useWorkbenchTabs,
+} from "../../app/workbenchReads";
 import { currentShownAgentChatId } from "./shownAgentChat";
 import { isAgentArtifactTabKind } from "../../shared/state/workbenchWindowMode";
 import {
   Activity,
   memo,
+  useEffect,
   useState,
   useCallback,
   type ComponentProps,
 } from "react";
-import AgentChatRuntime from "../../features/chat/AgentChatRuntime";
 import { AgentChatRuntimeContext } from "./AgentChatRuntimeContext";
 import BodyView from "./AgentWorkbenchBodyView";
 import { registerAgentWorkbenchSlots } from "../registerAgentWorkbenchSlots";
@@ -28,9 +40,39 @@ export default function AgentWorkbenchHost({
   onEnterEditor: () => void;
 }) {
   const [ids, setIds] = useState<readonly string[]>([]);
+  const tabs = useWorkbenchTabs();
+  const activeTabId = useActiveTabId();
+  const harnesses = useHarnesses();
+  const selectedHarnessId = useSelectedHarnessId();
+  const activeTab = tabs.find((tab) => tab.id === activeTabId);
+  const selectedHarness = harnesses.find(
+    (harness) => harness.id === selectedHarnessId,
+  );
+  const admitted = Boolean(
+    visible &&
+    activeTabId &&
+    activeTab?.kind === "chat" &&
+    selectedHarness?.id === "codex" &&
+    selectedHarness.transport === "acp" &&
+    selectedHarness.source !== "development" &&
+    selectedHarness.installState === "available" &&
+    selectedHarness.bindingId === "codex-app-server",
+  );
+  useEffect(() => {
+    if (!admitted) return;
+    let cancelled = false;
+    let release: (() => void) | undefined;
+    void loadRendererRecreationPacket().then((m) => {
+      if (!cancelled) release = m.mountRendererRecreationPacketCollector();
+    });
+    return () => {
+      cancelled = true;
+      release?.();
+    };
+  }, [admitted]);
   const openArtifactInEditor = useCallback(
     async (tabId: string) => {
-      const before = useWorkbenchStore.getState();
+      const before = readWorkbenchNavigationSnapshot();
       if (
         before.projectTransitioning ||
         !before.tabs.some(
@@ -44,8 +86,7 @@ export default function AgentWorkbenchHost({
         const sessionId =
           acpProjectionStoreFor(chatId).getState().page?.currentSessionId ??
           null;
-        const { openAgentInEditor } =
-          await import("../../app/chat/openAgentInEditor");
+        const { openAgentInEditor } = await loadOpenAgentInEditor();
         const session = await openAgentInEditor({
           kind: "artifact",
           owner: { projectId, chatId, sessionId },
@@ -53,8 +94,8 @@ export default function AgentWorkbenchHost({
         });
         if (session) return;
       }
-      await before.activateTab(tabId);
-      const after = useWorkbenchStore.getState();
+      await dispatchActivateTab(tabId);
+      const after = readWorkbenchNavigationSnapshot();
       if (
         after.projectTransitioning ||
         after.projectGeneration !== before.projectGeneration ||

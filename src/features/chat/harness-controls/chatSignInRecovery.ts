@@ -1,16 +1,20 @@
-import { useChatWorkbench } from "../state/selectors";
+import {
+  dispatchCaptureChatOwnership,
+  dispatchSetChatActionState,
+  readChatUiById,
+} from "../../../app/workbenchReads";
 import type { ChatOwnershipEntry } from "../../../domain/chatOwnership";
 
 export function clearChatSignInError(
   boundChatId?: string | null,
   expected?: ChatOwnershipEntry,
 ) {
-  const workbench = useChatWorkbench.getState();
-  if (expected && workbench.chatUiById[boundChatId ?? ""] !== expected) return;
-  const ownership = workbench.captureChatOwnership(boundChatId ?? undefined);
+  const chatUiById = readChatUiById();
+  if (expected && chatUiById[boundChatId ?? ""] !== expected) return;
+  const ownership = dispatchCaptureChatOwnership(boundChatId ?? undefined);
   if (!ownership) return;
-  workbench.setChatActionState(ownership, {
-    sending: workbench.chatUiById[ownership.chatId]?.sending ?? false,
+  dispatchSetChatActionState(ownership, {
+    sending: chatUiById[ownership.chatId]?.sending ?? false,
     error: null,
     errorKind: null,
   });

@@ -1,59 +1,48 @@
 import { useWorkbenchStore } from "../../../app/store";
-import type {
-  ScopedWorkbenchStore,
-  ScopedWorkbenchView,
-} from "../../../app/storeTypes";
+import type { WorkbenchState } from "../../../app/storeTypes";
+import { callAction } from "../../../app/workbenchReads";
 
-// <keys>
-export type GitWorkbenchKey =
-  | "mutateRepositoryPaths"
-  | "nativeTransitionEpoch"
+export type GitProjectFence = Pick<
+  WorkbenchState,
   | "project"
   | "projectGeneration"
+  | "nativeTransitionEpoch"
   | "projectTransitioning"
-  | "refreshRepository"
-  | "repositories";
-// </keys>
+>;
 
-export const useGitWorkbench: ScopedWorkbenchStore<GitWorkbenchKey> =
-  useWorkbenchStore;
+type RepositoryRoot = WorkbenchState["repositories"]["roots"][number];
 
-/** The git feature's view of the workbench state. */
-export type GitWorkbenchView = ScopedWorkbenchView<GitWorkbenchKey>;
-
-/** The open project's per-root Git status. */
-export function useGitStatus(): GitWorkbenchView["repositories"] {
-  return useGitWorkbench((state) => state.repositories);
-}
-
-type RepositoryRoot = GitWorkbenchView["repositories"]["roots"][number];
-
-/** One root's status, by root id. */
 export function selectRepositoryRoot(
-  state: Pick<GitWorkbenchView, "repositories">,
+  state: Pick<WorkbenchState, "repositories">,
   rootId: string,
 ): RepositoryRoot | undefined {
   return state.repositories.roots.find((root) => root.rootId === rootId);
 }
 
-/** A root's status while it is a Git repository and `enabled`, else undefined. */
 export function useRepositoryRoot(
   rootId: string,
   enabled: boolean,
 ): RepositoryRoot | undefined {
-  return useGitWorkbench((state) => {
+  return useWorkbenchStore((state) => {
     const root = enabled ? selectRepositoryRoot(state, rootId) : undefined;
     return root?.state === "repository" ? root : undefined;
   });
 }
+
+export const readGitMutationState = (): GitProjectFence &
+  Pick<WorkbenchState, "repositories"> => useWorkbenchStore.getState();
+
+export const dispatchMutateRepositoryPaths = /*#__PURE__*/ callAction(
+  "mutateRepositoryPaths",
+);
 
 /**
  * True while the open project, its generation and the native transition fence
  * are the ones `initial` captured and no transition is committing.
  */
 export function sameProjectFence(
-  state: GitWorkbenchView,
-  initial: GitWorkbenchView,
+  state: GitProjectFence,
+  initial: GitProjectFence,
 ): boolean {
   return (
     !state.projectTransitioning &&

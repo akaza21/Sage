@@ -4,7 +4,7 @@ import {
   sessionRailLive,
   sessionRailStatusLabel,
   type RailAttention,
-} from "../../features/chat/agent";
+} from "../../features/chat";
 
 export const AGENT_RAIL_ORGANIZE_MODES = ["project", "status", "list"] as const;
 export type AgentRailOrganizeMode = (typeof AGENT_RAIL_ORGANIZE_MODES)[number];

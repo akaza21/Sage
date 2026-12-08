@@ -3,10 +3,7 @@ import type { createNewChatDraftActions } from "./newChatDraftActions";
 import type { DraftImage, NewChatDraft, NewChatDraftSlice } from "./types";
 import type { WorkbenchState } from "../../../app/storeTypes";
 
-export {
-  draftOwnedChatId,
-  draftShownFor,
-} from "../../../app/chat/newChatDraftState";
+export { draftOwnedChatId, draftShownFor } from "../../project";
 export type { DraftImage, NewChatDraft };
 
 interface DraftOpenIntent {

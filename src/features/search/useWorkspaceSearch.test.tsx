@@ -2,7 +2,7 @@ import { deferred } from "../../test/__tests__/factories";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { useEditorSettingsStore } from "../../app/editor/editorSettingsStore";
+import { useEditorSettingsStore } from "../../shared/state/editorSettingsStore";
 import { pathGlobMatcher } from "../../domain/pathGlobMatcher";
 import type {
   WorkspaceNotifyHooks,

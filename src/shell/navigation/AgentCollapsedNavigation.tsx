@@ -1,5 +1,8 @@
+import {
+  dispatchOpenNewChatDraft,
+  useProjectTransitioning,
+} from "../../app/workbenchReads";
 import { useRef } from "react";
-import { useWorkbenchStore } from "../../app/store";
 import { AgentIconRail } from "./AgentIconRail";
 import { ChatSearchGate } from "./LeftSidebar";
 import { SquarePen } from "../../ui/leanIcons";
@@ -31,9 +34,7 @@ export function AgentCollapsedNavigation({
 }
 
 export function AgentNewChatButton() {
-  const transitioning = useWorkbenchStore(
-    (state) => state.projectTransitioning,
-  );
+  const transitioning = useProjectTransitioning();
   return (
     <button
       className="agent-task-header__pencil"
@@ -41,7 +42,7 @@ export function AgentNewChatButton() {
       aria-label="New chat"
       data-tooltip=""
       disabled={transitioning}
-      onClick={() => void useWorkbenchStore.getState().openNewChatDraft(null)}
+      onClick={() => void dispatchOpenNewChatDraft(null)}
     >
       <SquarePen size={15} aria-hidden="true" />
     </button>

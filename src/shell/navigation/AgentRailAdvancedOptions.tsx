@@ -1,12 +1,22 @@
+import { dispatchPinChat } from "../state/railLazySelectors";
+import {
+  readProjectList,
+  readUnscopedChats,
+  readWorkbenchTabs,
+  useArchivedChats,
+  useChatUiById,
+  useOpenProject,
+  useProjectTransitioning,
+  useWorkbenchTabs,
+} from "../../app/workbenchReads";
 import { useEffect, useRef, type ReactNode } from "react";
-import { useWorkbenchStore } from "../../app/store";
-import { markChatRead, useChatReadMarks } from "../../features/chat/agent";
+import { markChatRead, useChatReadMarks } from "../../features/chat";
 import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
 import { Check, Info } from "../../ui/leanIcons";
 import type { MenuSubmenu as MenuSubmenuType } from "../../ui/MenuSubmenu";
 import type { SubmenuGrace } from "../../ui/submenuGrace";
 import type { AgentRailChatItem, AgentRailProjectGroup } from "./agentChatRail";
-import { sessionRailLive } from "../../features/chat/agent";
+import { sessionRailLive } from "../../features/chat";
 import { lazyParts } from "../../ui/lazyPartsFactory";
 import type * as RecentChatsChunk from "./AgentRecentChats";
 import type { AgentRailSection as AgentRailSectionType } from "./AgentRailSection";
@@ -45,7 +55,9 @@ const FILTER_CHOICES: ReadonlyArray<readonly [AgentRailChatFilter, string]> = [
 ];
 
 function allRailChats() {
-  const { projects, unscopedChats, tabs } = useWorkbenchStore.getState();
+  const projects = readProjectList();
+  const unscopedChats = readUnscopedChats();
+  const tabs = readWorkbenchTabs();
   return [
     ...tabs.filter((t) => t.kind === "chat"),
     ...[...projects, ...unscopedChats].flatMap((g) => g.railChats ?? []),
@@ -264,7 +276,7 @@ export function AgentRailSpecialView({
   onSearchMore?: () => void;
   actions: ReactNode;
 }) {
-  const activeArchived = useWorkbenchStore((s) => s.archivedChats);
+  const activeArchived = useArchivedChats();
   if (mode === "recent") {
     const byRecency = [...items].sort((l, r) =>
       compareAgentRailViewChats(l.chat, r.chat, "recency"),
@@ -352,10 +364,10 @@ export function AgentRailSpecialView({
 }
 
 export function AgentRailAutoPinWatcher() {
-  const project = useWorkbenchStore((s) => s.project);
-  const projectTransitioning = useWorkbenchStore((s) => s.projectTransitioning);
-  const tabs = useWorkbenchStore((s) => s.tabs);
-  const chatUiById = useWorkbenchStore((s) => s.chatUiById);
+  const project = useOpenProject();
+  const projectTransitioning = useProjectTransitioning();
+  const tabs = useWorkbenchTabs();
+  const chatUiById = useChatUiById();
   const seen = useRef(new Set<string>());
   useEffect(() => {
     if (!project || projectTransitioning) return;
@@ -372,7 +384,7 @@ export function AgentRailAutoPinWatcher() {
       const first = seen.current.values().next().value;
       if (first) seen.current.delete(first);
     }
-    void useWorkbenchStore.getState().pinChat(candidate.id, project.id);
+    void dispatchPinChat(candidate.id, project.id);
   }, [project, projectTransitioning, tabs, chatUiById]);
   return null;
 }

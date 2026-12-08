@@ -1,9 +1,37 @@
+import {
+  dispatchLoadRepositoryInventory,
+  dispatchOpenDiff,
+  useOpenProjectId,
+  useOpenProjectRoots,
+  useSelectedRepository,
+  useSelectedRepositoryStatus,
+  useSelectedResource,
+} from "../../app/workbenchReads";
 import type { RepositoryMutationError } from "../../features/git";
 import { resourceKey } from "../../domain/resourceIdentity";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { RefreshCw } from "../../ui/leanIcons";
 
-import { useWorkbenchStore } from "../../app/store";
+import { useRepositoryMutationError } from "../state/editorSelectors";
+import {
+  useRepositoryCheckoutError,
+  useRepositoryControlsBusy,
+} from "../state/railLazySelectors";
+import {
+  dispatchMutateRepositoryFile,
+  useRepositoryDiscoveryTruncated,
+  useRepositoryInventoryPhase,
+  useRepositoryInventoryScope,
+  useRepositoryRefs,
+  useRepositoryRemoteError,
+  useRepositoryRootStatuses,
+  useRepositoryStatusError,
+  useRepositoryStatusLoading,
+  useRepositorySummaries,
+  dispatchClearRepositoryMutationError,
+  dispatchSelectRepository,
+  refreshSourceControl,
+} from "../state/sourceControlSelectors";
 import {
   isRootRepository,
   repositoryKey,
@@ -18,11 +46,7 @@ import type {
 } from "../../domain/repository";
 import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
 import { SearchablePicker } from "../../ui/SearchablePicker";
-import {
-  mutateSourceGroup,
-  refreshSourceControl,
-  type SourceGroupAction,
-} from "../../features/git/sourceControlActions";
+import { mutateSourceGroup, type SourceGroupAction } from "../../features/git";
 import { Notice } from "../../ui/Notice";
 import { ResourceStateNotice } from "../../ui/ResourceStateNotice";
 
@@ -34,8 +58,8 @@ const loadScopedSourceControl = () =>
   }));
 
 export function SourceControlView() {
-  const projectId = useWorkbenchStore((state) => state.project?.id ?? null);
-  const projectRoots = useWorkbenchStore((state) => state.project?.roots);
+  const projectId = useOpenProjectId();
+  const projectRoots = useOpenProjectRoots();
   const [reviewActive, setReviewActive] = useState(
     () =>
       typeof document !== "undefined" &&
@@ -47,51 +71,23 @@ export function SourceControlView() {
     window.addEventListener("sage:editor-review-change", sync);
     return () => window.removeEventListener("sage:editor-review-change", sync);
   }, []);
-  const inventoryScope = useWorkbenchStore(
-    (state) =>
-      `${state.project?.id}\0${state.projectGeneration}\0${state.nativeTransitionEpoch}\0${state.projectTransitioning}`,
-  );
-  const rootStatuses = useWorkbenchStore((state) => state.repositories.roots);
-  const repositoryRefs = useWorkbenchStore((state) => state.repositoryRefs);
-  const repositorySummaries = useWorkbenchStore(
-    (state) => state.repositorySummaries,
-  );
-  const discoveryTruncated = useWorkbenchStore(
-    (state) => state.repositoryDiscoveryTruncated,
-  );
-  const selectedRepository = useWorkbenchStore(
-    (state) => state.selectedRepository,
-  );
-  const selectedRepositoryStatus = useWorkbenchStore(
-    (state) => state.selectedRepositoryStatus,
-  );
-  const inventoryPhase = useWorkbenchStore(
-    (state) => state.repositoryInventoryPhase,
-  );
-  const statusLoading = useWorkbenchStore(
-    (state) => state.repositoryStatusPhase === "loading",
-  );
-  const statusError = useWorkbenchStore(
-    (state) => state.repositoryInventoryError || state.repositoryStatusError,
-  );
-  const selected = useWorkbenchStore((state) => state.selectedResource);
-  const storeBusy = useWorkbenchStore(
-    (state) =>
-      state.repositoryRefreshing ||
-      state.projectTransitioning ||
-      !!state.repositoryMutation ||
-      !!state.repositoryCommit ||
-      !!state.repositoryCheckout ||
-      !!state.repositoryRemote,
-  );
-  const mutationError = useWorkbenchStore(
-    (state) => state.repositoryMutationError,
-  );
-  const checkoutError = useWorkbenchStore(
-    (state) => state.repositoryCheckoutError,
-  );
-  const remoteError = useWorkbenchStore((state) => state.repositoryRemoteError);
-  const { mutateRepositoryFile, openDiff } = useWorkbenchStore.getState();
+  const inventoryScope = useRepositoryInventoryScope();
+  const rootStatuses = useRepositoryRootStatuses();
+  const repositoryRefs = useRepositoryRefs();
+  const repositorySummaries = useRepositorySummaries();
+  const discoveryTruncated = useRepositoryDiscoveryTruncated();
+  const selectedRepository = useSelectedRepository();
+  const selectedRepositoryStatus = useSelectedRepositoryStatus();
+  const inventoryPhase = useRepositoryInventoryPhase();
+  const statusLoading = useRepositoryStatusLoading();
+  const statusError = useRepositoryStatusError();
+  const selected = useSelectedResource();
+  const storeBusy = useRepositoryControlsBusy();
+  const mutationError = useRepositoryMutationError();
+  const checkoutError = useRepositoryCheckoutError();
+  const remoteError = useRepositoryRemoteError();
+  const mutateRepositoryFile = dispatchMutateRepositoryFile;
+  const openDiff = dispatchOpenDiff;
   const [batchPending, setBatchPending] = useState(false);
   const controlsDisabled = batchPending || storeBusy;
   const nestedSelected =
@@ -114,7 +110,7 @@ export function SourceControlView() {
 
   useEffect(() => {
     if (inventoryScope) {
-      void useWorkbenchStore.getState().loadRepositoryInventory();
+      void dispatchLoadRepositoryInventory();
     }
   }, [inventoryScope]);
   const rootInfo = useMemo(() => {
@@ -155,7 +151,7 @@ export function SourceControlView() {
   const pickRepository = useCallback(
     (ref: RepositoryRef) => {
       if (!pickerDisabled) {
-        void useWorkbenchStore.getState().selectRepository(ref);
+        void dispatchSelectRepository(ref);
       }
     },
     [pickerDisabled],
@@ -173,9 +169,7 @@ export function SourceControlView() {
     // repositories re-reads its list when the window regains focus.
     if (!listsFolderRepositories) return;
     const onFocus = () =>
-      void useWorkbenchStore
-        .getState()
-        .loadRepositoryInventory({ background: true });
+      void dispatchLoadRepositoryInventory({ background: true });
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
   }, [listsFolderRepositories]);
@@ -365,9 +359,7 @@ function RepositoryMutationNotice({
       severity="blocking"
       message={`Source Control ${detail}.`}
       details={error.message}
-      onDismiss={() =>
-        useWorkbenchStore.getState().clearRepositoryMutationError()
-      }
+      onDismiss={() => dispatchClearRepositoryMutationError()}
     />
   );
 }

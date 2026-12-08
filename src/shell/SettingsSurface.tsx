@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { useEditorSettingsStore } from "../app/editor/editorSettingsStore";
-import { useSettingsPageRequest } from "../app/workbenchSelectors";
+import {
+  loadAgentSettingsSurface,
+  useEditorSettingsStore,
+} from "../features/settings";
+import { useSettingsPageRequest } from "../shared/state/workbenchSlots";
 import type { SettingsPageId } from "../domain/settingsNavigation";
 import { LazyModuleBoundary } from "../ui/LazyModuleBoundary";
 
 const loadUnifiedSettingsBody = () =>
-  import("../features/settings/AgentSettingsSurface").then((m) => ({
+  loadAgentSettingsSurface().then((m) => ({
     default: m.UnifiedSettingsBody,
   }));
 

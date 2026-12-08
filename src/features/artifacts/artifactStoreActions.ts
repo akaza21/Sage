@@ -1,5 +1,19 @@
+import {
+  dispatchActivateTab,
+  dispatchAttachChatContext,
+  dispatchCaptureChatOwnership,
+  dispatchSetChatComposer,
+  readChatUiById,
+} from "../../app/workbenchReads";
+import {
+  MAX_ATTACHED_CONTEXTS_PER_TURN,
+  type ArtifactAnnotationContext,
+} from "../../domain/attachedContext";
 import type { ArtifactSummary } from "./types";
 import { useChatArtifactsStore } from "../../shared/state/chatArtifactsStore";
+
+const nextFrame = () =>
+  new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
 
 const MAX_CHAT_ARTIFACTS = 32;
 const MAX_CACHED_CHATS = 24;
@@ -64,4 +78,44 @@ export function setArtifactOpenPreference(
     autoOpenArtifacts,
     preferencesLoaded: loaded,
   });
+}
+
+export async function submitPromptToChat(
+  chatId: string,
+  prompt: string,
+  options?: {
+    contexts?: readonly ArtifactAnnotationContext[];
+    onRestorePane?: () => void;
+  },
+): Promise<boolean> {
+  await dispatchActivateTab(chatId);
+  const intent = dispatchCaptureChatOwnership(chatId);
+  if (!intent) return false;
+
+  for (const ctx of (options?.contexts ?? []).slice(
+    0,
+    MAX_ATTACHED_CONTEXTS_PER_TURN,
+  )) {
+    dispatchAttachChatContext(intent, ctx);
+  }
+
+  const trimmed = prompt.trim();
+  const existing = readChatUiById()[chatId]?.composerText ?? "";
+  const finalText = existing.trim() ? existing : trimmed;
+  if (finalText && !dispatchSetChatComposer(intent, finalText)) return false;
+
+  options?.onRestorePane?.();
+  const form = () =>
+    document.querySelector<HTMLFormElement>(
+      `.agent-chat-pane[data-chat-id="${CSS.escape(chatId)}"] form.composer`,
+    );
+  for (let frame = 0; frame < 120; frame += 1) {
+    await nextFrame();
+    const field = form()?.querySelector("textarea");
+    if (!field || field.value === finalText) break;
+  }
+  const targetForm = form();
+  if (!targetForm) return false;
+  targetForm.requestSubmit();
+  return true;
 }

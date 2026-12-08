@@ -4,7 +4,7 @@ import type {
   ProjectGeneration,
   SageTurnId,
 } from "../../../../domain/acp";
-import type { AcpProjectionScope } from "../../../../app/acp/acpProjectionStore";
+import type { AcpProjectionScope } from "../state/acpProjectionStore";
 import type {
   AcpDesktopError,
   acpDesktop,

@@ -4,7 +4,7 @@ import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
 import { resetBrowserDesktopForTests } from "../../../../tests/ui/simulator/browserDesktop";
 import { useWorkbenchStore } from "../../../app/store";
 import { desktop } from "../../../services/desktop";
-import { resetHarnessModelCache } from "../../../app/harnessModelCache";
+import { resetHarnessModelCache } from "../../harness/state/harnessModelCache";
 import { useChatEffortDraft } from "./chatEffortDraft";
 import { effectiveDraftChoice } from "./newChatDraftNavigation";
 import type { HarnessDefinition, ModelOption } from "../../../domain/harness";

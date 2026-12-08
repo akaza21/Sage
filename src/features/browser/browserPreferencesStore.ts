@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { create } from "zustand";
 
-import { createSettingWriter } from "../../app/settingWriteQueue";
+import { createSettingWriter } from "../../shared/state/settingWriteQueue";
 import { isRecord } from "../../domain/guards";
 import {
   browserPreferences,

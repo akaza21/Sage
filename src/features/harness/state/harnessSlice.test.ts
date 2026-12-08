@@ -8,7 +8,7 @@ import {
   harnessModelIdentity,
   rememberHarnessModels,
   resetHarnessModelCache,
-} from "../../../app/harnessModelCache";
+} from "./harnessModelCache";
 import { effectiveDraftChoice } from "../../chat/state/newChatDraftNavigation";
 import type { NewChatDraft } from "../../chat/state/newChatDraftSlice";
 import { useWorkbenchStore } from "../../../app/store";

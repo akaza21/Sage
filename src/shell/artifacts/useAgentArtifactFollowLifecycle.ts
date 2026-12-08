@@ -3,9 +3,9 @@ import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import {
   useAgentArtifactFollowStore,
   type AgentArtifactTarget,
-} from "../../app/chat/agentArtifactFollowStore";
-import { useWorkbenchStore } from "../../app/store";
-import { useSubagentPaneStore } from "../../app/subagentPaneStore";
+} from "../../shared/state/agentArtifactFollowStore";
+import { useHasOtherActiveNonChatTab } from "../state/selectors";
+import { useSubagentPaneStore } from "../../shared/state/subagentPaneStore";
 import { useAgentChangesState } from "../../shared/state/agentChangesState";
 import {
   clearPaneOverlays,
@@ -22,12 +22,12 @@ import type { WorkbenchTab } from "../../domain/chat";
 import type {
   HarnessBrowseOwner,
   HarnessBrowseSession,
-} from "../../features/preview/harnessBrowse";
+} from "../../features/preview";
 import {
   browseSessionForOwner,
   subscribeBrowseSessions,
   useHarnessBrowseOwner,
-} from "../../features/preview/harnessBrowseStore";
+} from "../../features/preview";
 
 const follow = useAgentArtifactFollowStore.getState;
 
@@ -253,11 +253,7 @@ export function useAgentPaneViewsFor(
   onExpandedChange?: (expanded: boolean) => void,
 ) {
   const { views: all, selected: selectedId, tab, opened } = useAgentPaneViews();
-  const otherTab = useWorkbenchStore(
-    ({ activeTabId, tabs }) =>
-      activeTabId !== tab &&
-      tabs.some(({ id, kind }) => id === activeTabId && kind !== "chat"),
-  );
+  const otherTab = useHasOtherActiveNonChatTab(tab);
   const changesSelected = useAgentChangesState((state) => state.selected);
   const subagentSelected = useSubagentPaneStore((state) => state.selected);
   const other = changesSelected || subagentSelected || otherTab;

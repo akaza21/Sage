@@ -1,35 +1,23 @@
+import { dispatchActivateTab, useHarnesses } from "../../app/workbenchReads";
 import { useEffect, useState } from "react";
 import { create } from "zustand";
-import { useWorkbenchStore } from "../../app/store";
+import { ensureDelegatedSubthreadTab } from "../state/agentSelectors";
 import { isTauriRuntime, listenNative } from "../../ports/desktopRuntime";
-import { invokeNative } from "../../ports/nativeInvoke";
+import {
+  cancelDelegatedSubthreadNative,
+  listDelegatedSubthreadsNative,
+  openDelegatedSubthreadNative,
+  statusLabel,
+  statusTone,
+  type DelegatedSubthreadSummary,
+} from "../../ports/delegatedSubthreadsPort";
+export type { DelegatedSubthreadSummary };
 import { useSideChatState } from "../../shared/state/sideChatState";
 import { formatModelDisplayName } from "../../domain/modelDisplayName";
 import { PickerLogo } from "../../ui/PickerLogo";
 import { lucideIcon } from "../../ui/leanIconCore";
 import { ChevronDown, ChevronRight, Square } from "../../ui/leanIcons";
 import "./delegated-subthreads.css";
-
-export interface DelegatedSubthreadSummary {
-  childChatId: string;
-  projectId: string;
-  parentChatId: string;
-  rootChatId: string;
-  title: string;
-  role: string;
-  depth: number;
-  bindingId: string | null;
-  modelId: string | null;
-  accessMode: string;
-  workspaceMode: string;
-  status: string;
-  turnCount: number;
-  changedFilesCount: number;
-  needsApproval: boolean;
-  needsInput: boolean;
-  createdAt: number;
-  updatedAt: number;
-}
 
 // eslint-disable-next-line react-refresh/only-export-components -- store co-located with delegated subthreads view chunk
 export const useDelegatedSubthreadsStore = create<{
@@ -58,10 +46,8 @@ export async function refreshProjectDelegatedSubthreads(projectId: string) {
   }
   inFlight.add(projectId);
   try {
-    const items = await invokeNative<DelegatedSubthreadSummary[]>(
-      "list_delegated_subthreads_command",
-      { request: { projectId } },
-    );
+    const items =
+      await listDelegatedSubthreadsNative<DelegatedSubthreadSummary>(projectId);
     if (Array.isArray(items)) {
       useDelegatedSubthreadsStore.setState((state) => ({
         byProject: { ...state.byProject, [projectId]: items },
@@ -102,46 +88,22 @@ async function openDelegatedSubthread(
 ): Promise<void> {
   if (isTauriRuntime()) {
     try {
-      await invokeNative("open_delegated_subthread_command", {
-        request: { projectId, childChatId },
-      });
+      await openDelegatedSubthreadNative(projectId, childChatId);
     } catch {
       return;
     }
   }
-  const wb = useWorkbenchStore.getState();
-  if (
-    !wb.tabs.some((tab) => tab.id === childChatId) &&
-    wb.project?.id === projectId
-  ) {
-    const entry = (
-      useDelegatedSubthreadsStore.getState().byProject[projectId] ?? []
-    ).find((item) => item.childChatId === childChatId);
-    useWorkbenchStore.setState((state) => ({
-      tabs: state.tabs.some((tab) => tab.id === childChatId)
-        ? state.tabs
-        : [
-            ...state.tabs,
-            {
-              id: childChatId,
-              kind: "chat" as const,
-              title: entry ? `Chat: ${entry.title}` : "Chat: Sub-thread",
-              position: state.tabs.length,
-              pinned: false,
-              dirty: false,
-              status: entry?.status === "working" ? "working" : "idle",
-              updatedAt: entry?.updatedAt ?? Date.now(),
-            },
-          ],
-    }));
-  }
+  const entry = (
+    useDelegatedSubthreadsStore.getState().byProject[projectId] ?? []
+  ).find((item) => item.childChatId === childChatId);
+  ensureDelegatedSubthreadTab(projectId, childChatId, entry);
   useSideChatState.setState({
     pairedId: splitBesideParent ? childChatId : null,
     pairedSub: splitBesideParent
       ? { id: childChatId, projectId, parentChatId }
       : null,
   });
-  void useWorkbenchStore.getState().activateTab(childChatId);
+  void dispatchActivateTab(childChatId);
 }
 
 async function cancelDelegatedSubthread(
@@ -149,9 +111,7 @@ async function cancelDelegatedSubthread(
   childChatId: string,
 ): Promise<void> {
   if (isTauriRuntime()) {
-    await invokeNative("cancel_delegated_subthread_command", {
-      request: { projectId, childChatId },
-    });
+    await cancelDelegatedSubthreadNative(projectId, childChatId);
     await refreshProjectDelegatedSubthreads(projectId);
   } else {
     useDelegatedSubthreadsStore.setState((state) => ({
@@ -168,24 +128,6 @@ async function cancelDelegatedSubthread(
 }
 
 const SplitIcon = lucideIcon("columns-2", ["M3 3h18v18H3z", "M12 3v18"]);
-
-function statusTone(item: DelegatedSubthreadSummary): string {
-  if (item.needsApproval || item.needsInput) return "attention";
-  if (item.status === "working") return "working";
-  if (item.status === "completed") return "completed";
-  if (item.status === "failed") return "failed";
-  return "idle";
-}
-
-function statusLabel(item: DelegatedSubthreadSummary): string {
-  if (item.needsApproval) return "Needs approval";
-  if (item.needsInput) return "Needs input";
-  if (item.status === "working") return "Working";
-  if (item.status === "completed") return "Done";
-  if (item.status === "failed") return "Failed";
-  if (item.status === "cancelled") return "Cancelled";
-  return "Idle";
-}
 
 export function SubthreadRailList({
   projectId,
@@ -204,7 +146,7 @@ export function SubthreadRailList({
   const items = (explicitItems ?? storeItems).filter(
     (item) => item.parentChatId === parentChatId,
   );
-  const harnesses = useWorkbenchStore((state) => state.harnesses);
+  const harnesses = useHarnesses();
   const activeCount = items.filter((item) => item.status === "working").length;
   const attentionCount = items.filter(
     (item) => item.needsApproval || item.needsInput,
@@ -312,7 +254,7 @@ export function OverviewSubthreadsSection({
   onDone: () => void;
 }) {
   const storeItems = useProjectSubthreads(projectId, !explicitItems);
-  const harnesses = useWorkbenchStore((state) => state.harnesses);
+  const harnesses = useHarnesses();
   const owned = (explicitItems ?? storeItems).filter(
     (item) => item.parentChatId === parentChatId,
   );

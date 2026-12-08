@@ -122,7 +122,7 @@ async function openTerminal(page: Page, mode: "agent" | "editor") {
       },
     });
     const { useTerminalDockStore } =
-      await import("/src/app/terminalDockStore.ts");
+      await import("/src/shared/state/terminalDockStore.ts");
     await useTerminalDockStore.getState().restore();
   });
   const modeSwitch = (name: string) =>

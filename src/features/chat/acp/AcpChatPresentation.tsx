@@ -1,4 +1,12 @@
-import { Fragment, memo, useCallback, useMemo, useRef } from "react";
+import {
+  Fragment,
+  Suspense,
+  lazy,
+  memo,
+  useCallback,
+  useMemo,
+  useRef,
+} from "react";
 
 import type { AcpChatPage, TurnProjection } from "../../../domain/acp";
 import { isTauriRuntime } from "../../../ports/desktopRuntime";
@@ -11,7 +19,11 @@ import {
   projectRootLabelKey,
   projectRootLabels,
 } from "./turns/turnOwnerHelpers";
-import { VirtualTurnList } from "./turns/VirtualTurnList";
+const LazyVirtualTurnList = lazy(() =>
+  import("./turns/VirtualTurnList").then((m) => ({
+    default: m.VirtualTurnList,
+  })),
+);
 import {
   createTurnBlocksCache,
   estimateTurnBlockCount,
@@ -211,12 +223,14 @@ export const AcpChatPresentation = memo(function AcpChatPresentation({
       )}
       <PromptPageContext value={page}>
         {virtualize ? (
-          <VirtualTurnList
-            key={`turns:${chatKey}`}
-            turns={page.turns}
-            blocks={virtualBlocks}
-            navigationRef={navigationRef}
-          />
+          <Suspense fallback={page.turns.map(renderTurn)}>
+            <LazyVirtualTurnList
+              key={`turns:${chatKey}`}
+              turns={page.turns}
+              blocks={virtualBlocks}
+              navigationRef={navigationRef}
+            />
+          </Suspense>
         ) : (
           page.turns.map(renderTurn)
         )}

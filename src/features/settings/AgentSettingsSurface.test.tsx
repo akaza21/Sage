@@ -6,9 +6,9 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { useSessionAccessModeStore } from "../../app/chat/sessionAccessModeStore";
+import { useSessionAccessModeStore } from "../../shared/state/sessionAccessModeStore";
 import { useWorkbenchStore } from "../../app/store";
-import { useUiAppearanceStore } from "../../app/uiAppearanceStore";
+import { useUiAppearanceStore } from "../../shared/state/uiAppearanceStore";
 import { DEFAULT_UI_APPEARANCE } from "../../domain/uiAppearance";
 import type { SessionAccessModes } from "../../domain/sessionAccessMode";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
@@ -18,11 +18,11 @@ import { useAgentSettingsState } from "../../shared/state/agentSettingsState";
 import {
   pinAgentChatOwner,
   clearAgentChatOwner,
-} from "../../app/chat/agentChatOwner";
+} from "../../shared/state/agentChatOwner";
 import {
   acpProjectionStoreFor,
   clearAcpProjectionRegistry,
-} from "../../app/acp/acpProjectionRegistry";
+} from "../chat/acp/state/acpProjectionRegistry";
 import { page as chatPage } from "../chat/acp/acpProjection.fixture";
 import { findWarning } from "../../test/notice";
 import { harness as makeHarness } from "../../test/__tests__/factories";

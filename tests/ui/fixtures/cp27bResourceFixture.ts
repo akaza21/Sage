@@ -1,10 +1,10 @@
-import { applyBrowseIntent } from "../../../src/features/preview/harnessBrowse";
+import { applyBrowseIntent } from "../../../src/shared/state/harnessBrowse";
 import { harnessBrowseOwner } from "../../../src/shared/state/harnessBrowseOwner";
 import { installVisualAgentLongPathFixture } from "./surfaces/resourceVisualFixtures";
-import { pinnedAgentChatOwner } from "../../../src/app/chat/agentChatOwner";
-import { acpProjectionStoreFor } from "../../../src/app/acp/acpProjectionRegistry";
-import { useAgentArtifactAdmissionStore } from "../../../src/app/chat/agentArtifactAdmissionStore";
-import { useAgentArtifactFollowStore } from "../../../src/app/chat/agentArtifactFollowStore";
+import { pinnedAgentChatOwner } from "../../../src/shared/state/agentChatOwner";
+import { acpProjectionStoreFor } from "../../../src/features/chat/acp/state/acpProjectionRegistry";
+import { useAgentArtifactAdmissionStore } from "../../../src/shared/state/agentArtifactAdmissionStore";
+import { useAgentArtifactFollowStore } from "../../../src/shared/state/agentArtifactFollowStore";
 import { useWorkbenchStore } from "../../../src/app/store";
 
 export async function installCp27bResource(kind: "file" | "diff" | "preview") {

@@ -151,7 +151,7 @@ for (const viewport of [
     // the one opened above, rather than invented totals or file contents.
     await page.evaluate(async () => {
       const { acpProjectionStoreFor } =
-        await import("/src/app/acp/acpProjectionRegistry.ts");
+        await import("/src/features/chat/acp/state/acpProjectionRegistry.ts");
       const projection = acpProjectionStoreFor("visual-chat-diff");
       const current = projection.getState().page!;
       projection.setState({

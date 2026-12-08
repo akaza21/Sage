@@ -16,12 +16,12 @@ import type {
   HarnessActivityProjection,
 } from "../../../../domain/acp";
 import { settleLazyModules } from "../../../../test/settleLazyModules";
-import type { HarnessBrowseOwner } from "../../../preview/harnessBrowse";
+import type { HarnessBrowseOwner } from "../../../../shared/state/harnessBrowse";
 import {
   browseSessionForOwner,
   clearBrowseSessions,
   setHarnessBrowseOwner,
-} from "../../../preview/harnessBrowse";
+} from "../../../../shared/state/harnessBrowse";
 import { AcpChatProjection as Projection } from "./AcpChatProjection";
 import { page, textItem } from "../acpProjection.fixture";
 import { MAX_AGENT_EDIT_SUMMARY_FILES } from "../turns/agentEditSummary";

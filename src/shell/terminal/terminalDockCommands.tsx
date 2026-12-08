@@ -2,7 +2,7 @@ import {
   DISCONNECTED_TERMINAL,
   type TerminalDockProjection,
 } from "../useRepositoryAutoRefresh";
-import { useTerminalDockStore } from "../../app/terminalDockStore";
+import { useTerminalDockStore } from "../../shared/state/terminalDockStore";
 import {
   formatKeymapChords,
   keymapBinding,

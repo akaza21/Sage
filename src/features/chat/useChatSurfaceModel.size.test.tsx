@@ -1,5 +1,5 @@
 import { act, renderHook } from "@testing-library/react";
-import { useSessionAccessModeStore } from "../../app/chat/sessionAccessModeStore";
+import { useSessionAccessModeStore } from "../../shared/state/sessionAccessModeStore";
 import type { FormEvent } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 

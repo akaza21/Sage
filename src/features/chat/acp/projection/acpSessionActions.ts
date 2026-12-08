@@ -1,4 +1,4 @@
-import { acpProjectionStoreFor } from "../../../../app/acp/acpProjectionRegistry";
+import { acpProjectionStoreFor } from "../state/acpProjectionRegistry";
 import { validateAttachedContexts } from "../../../../domain/attachedContext";
 import type { AttachedContext } from "../../../../domain/attachedContext";
 import type {
@@ -22,6 +22,7 @@ import type {
 } from "./acpActionTypes";
 import { cancellableTurnId, currentSession } from "../turns/acpTurnState";
 import { currentNonterminalTurn } from "../turns/currentNonterminalTurn";
+import { IDLE_ATTACHMENT_PROMPT, typedError } from "./acpActionProjection";
 
 interface SessionActionDependencies {
   getContext: () => AcpActionContext | null;
@@ -53,16 +54,6 @@ interface SessionActionDependencies {
   setSessionConfigOption?: typeof acpDesktop.setSessionConfigOption;
   queueSessionConfigChoice?: typeof acpDesktop.queueSessionConfigChoice;
 }
-
-export function typedError(error: unknown): AcpDesktopError {
-  if (error instanceof AcpDesktopError) return error;
-  return new AcpDesktopError({
-    kind: "internal",
-    message: "The ACP action failed safely.",
-  });
-}
-
-export const IDLE_ATTACHMENT_PROMPT = "Please respond to the attached context.";
 
 export function createAcpSessionActions(
   dependencies: SessionActionDependencies,

@@ -1,11 +1,19 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 
-import { compareDecimalRevision } from "../../../../app/acp/acpProjectionMerge";
+import { compareDecimalRevision } from "../state/acpProjectionMerge";
 import type { AcpChatPage } from "../../../../domain/acp";
+import { utf8ByteLength } from "../../../../domain/text";
 
-const storageKey = "sage:renderer-recreation-focus:v1";
-const maximumEnvelopeBytes = 4096;
-const maximumIdentityBytes = 512;
+const STORAGE_KEY = "sage:renderer-recreation-focus:v1";
+const MAX_ENVELOPE_BYTES = 4096;
+const MAX_ID_BYTES = 512;
+const FIELDS = [
+  "activityId",
+  "chatId",
+  "projectId",
+  "projectionRevision",
+  "sageId",
+] as const;
 
 interface FocusEnvelope {
   schemaVersion: 1;
@@ -19,42 +27,29 @@ interface FocusEnvelope {
 function readEnvelope(): FocusEnvelope | null {
   let raw: string | null;
   try {
-    raw = sessionStorage.getItem(storageKey);
-    sessionStorage.removeItem(storageKey);
+    raw = sessionStorage.getItem(STORAGE_KEY);
+    sessionStorage.removeItem(STORAGE_KEY);
   } catch {
     return null;
   }
-  if (!raw || utf8ByteLength(raw) > maximumEnvelopeBytes) return null;
+  if (!raw || utf8ByteLength(raw) > MAX_ENVELOPE_BYTES) return null;
   try {
-    const value = JSON.parse(raw) as unknown;
-    if (!value || typeof value !== "object" || Array.isArray(value))
-      return null;
-    const record = value as Record<string, unknown>;
-    const strings = [
-      "activityId",
-      "chatId",
-      "projectId",
-      "projectionRevision",
-      "sageId",
-    ];
+    const v = JSON.parse(raw) as unknown;
+    if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+    const rec = v as Record<string, unknown>;
     if (
-      Object.keys(record).sort().join("\0") !==
-        `${strings.join("\0")}\0schemaVersion` ||
-      record.schemaVersion !== 1 ||
-      typeof record.projectionRevision !== "string" ||
-      !/^[1-9][0-9]{0,19}$/.test(record.projectionRevision) ||
-      strings.some((k) => {
-        const v = record[k];
-        return (
-          typeof v !== "string" ||
-          !v ||
-          utf8ByteLength(v) > maximumIdentityBytes
-        );
+      Object.keys(rec).sort().join("\0") !==
+        `${FIELDS.join("\0")}\0schemaVersion` ||
+      rec.schemaVersion !== 1 ||
+      typeof rec.projectionRevision !== "string" ||
+      !/^[1-9][0-9]{0,19}$/.test(rec.projectionRevision) ||
+      FIELDS.some((k) => {
+        const s = rec[k];
+        return typeof s !== "string" || !s || utf8ByteLength(s) > MAX_ID_BYTES;
       })
-    ) {
+    )
       return null;
-    }
-    return record as unknown as FocusEnvelope;
+    return rec as unknown as FocusEnvelope;
   } catch {
     return null;
   }
@@ -64,24 +59,23 @@ function writeEnvelope(surface: HTMLElement, page: AcpChatPage) {
   const active = document.activeElement;
   if (!(active instanceof HTMLElement) || !surface.contains(active)) return;
   const target = active.closest<HTMLElement>("[data-sage-id]");
-  const activity = target?.closest<HTMLElement>("[data-sage-activity-id]");
   const sageId = target?.dataset.sageId;
-  const activityId = activity?.dataset.sageActivityId;
+  const activityId = target?.closest<HTMLElement>("[data-sage-activity-id]")
+    ?.dataset.sageActivityId;
   if (!sageId || !activityId) return;
-  const envelope: FocusEnvelope = {
+  const raw = JSON.stringify({
     schemaVersion: 1,
     projectId: page.projectId,
     chatId: page.chatId,
     projectionRevision: page.projectionRevision,
     sageId,
     activityId,
-  };
-  const raw = JSON.stringify(envelope);
-  if (utf8ByteLength(raw) > maximumEnvelopeBytes) return;
+  });
+  if (utf8ByteLength(raw) > MAX_ENVELOPE_BYTES) return;
   try {
-    sessionStorage.setItem(storageKey, raw);
+    sessionStorage.setItem(STORAGE_KEY, raw);
   } catch {
-    // Renderer recreation focus is a best-effort disposable enhancement.
+    // Best-effort disposable enhancement.
   }
 }
 
@@ -99,24 +93,18 @@ let lastFocusOutcome: RendererRecreationFocusOutcome | null = null;
 
 function matchingElement(
   root: HTMLElement,
-  attribute: "sageId" | "sageActivityId",
+  attr: "sageId" | "sageActivityId",
   value: string,
 ) {
-  const selector =
-    attribute === "sageId" ? "[data-sage-id]" : "[data-sage-activity-id]";
-  for (const element of root.querySelectorAll<HTMLElement>(selector)) {
-    if (element.dataset[attribute] === value) return element;
+  const sel = attr === "sageId" ? "[data-sage-id]" : "[data-sage-activity-id]";
+  for (const el of root.querySelectorAll<HTMLElement>(sel)) {
+    if (el.dataset[attr] === value) return el;
   }
 }
 
-export function rendererRecreationPagehideListenerCount(): number {
-  return pagehideListenerCount;
-}
-
-export function lastRendererRecreationFocusOutcome(): RendererRecreationFocusOutcome | null {
-  return lastFocusOutcome;
-}
-
+export const rendererRecreationPagehideListenerCount = () =>
+  pagehideListenerCount;
+export const lastRendererRecreationFocusOutcome = () => lastFocusOutcome;
 export function resetRendererRecreationFocusEvidence(): void {
   lastFocusOutcome = null;
 }
@@ -128,26 +116,24 @@ export function useRendererRecreationFocus(
   const [pending] = useState(readEnvelope);
   const consumedRef = useRef(false);
   const pageRef = useRef(page);
-
   useEffect(() => {
     pageRef.current = page;
   }, [page]);
 
-  const listenForPagehide = page !== null;
+  const listen = page !== null;
   useEffect(() => {
-    if (!listenForPagehide) return;
-    function preserveFocus() {
-      const surface = surfaceRef.current;
-      const currentPage = pageRef.current;
-      if (surface && currentPage) writeEnvelope(surface, currentPage);
-    }
-    window.addEventListener("pagehide", preserveFocus);
+    if (!listen) return;
+    const preserve = () => {
+      if (surfaceRef.current && pageRef.current)
+        writeEnvelope(surfaceRef.current, pageRef.current);
+    };
+    window.addEventListener("pagehide", preserve);
     pagehideListenerCount += 1;
     return () => {
-      window.removeEventListener("pagehide", preserveFocus);
+      window.removeEventListener("pagehide", preserve);
       pagehideListenerCount -= 1;
     };
-  }, [listenForPagehide, surfaceRef]);
+  }, [listen, surfaceRef]);
 
   useEffect(() => {
     if (consumedRef.current || !page || !surfaceRef.current) return;
@@ -161,14 +147,13 @@ export function useRendererRecreationFocus(
       pending.chatId !== page.chatId
     )
       return fail();
-    const revision = compareDecimalRevision(
+    const rev = compareDecimalRevision(
       page.projectionRevision,
       pending.projectionRevision,
     );
-    if (revision === null) return fail();
-    if (revision < 0) return;
+    if (rev === null) return fail();
+    if (rev < 0) return;
     consumedRef.current = true;
-
     const surface = surfaceRef.current;
     const target = matchingElement(surface, "sageId", pending.sageId);
     if (target && !target.closest("details:not([open])")) {
@@ -184,8 +169,8 @@ export function useRendererRecreationFocus(
       pending.activityId,
     );
     const summary = [...(activity?.children ?? [])].find(
-      (element): element is HTMLElement =>
-        element instanceof HTMLElement && element.tagName === "SUMMARY",
+      (el): el is HTMLElement =>
+        el instanceof HTMLElement && el.tagName === "SUMMARY",
     );
     summary?.focus();
     lastFocusOutcome =
@@ -194,4 +179,3 @@ export function useRendererRecreationFocus(
         : "no-restoration-when-no-valid-envelope";
   }, [page, pending, surfaceRef]);
 }
-import { utf8ByteLength } from "../../../../domain/text";

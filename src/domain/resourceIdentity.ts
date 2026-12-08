@@ -55,3 +55,32 @@ export type ResourceState<T> =
   | { phase: "loading" }
   | { phase: "ready"; value: T }
   | { phase: "error"; message: string };
+
+export function boundedRecordUpdate<V>(
+  current: Record<string, V>,
+  keys: readonly string[],
+  value: V,
+  limit: number,
+) {
+  const next = { ...current };
+  for (const key of keys) {
+    delete next[key];
+    next[key] = value;
+  }
+  for (const expired of Object.keys(next).slice(
+    0,
+    Math.max(0, Object.keys(next).length - limit),
+  )) {
+    delete next[expired];
+  }
+  return next;
+}
+
+export function boundedResourceStateUpdate<T>(
+  current: Record<string, ResourceState<T>>,
+  key: string,
+  value: ResourceState<T>,
+  limit: number,
+) {
+  return boundedRecordUpdate(current, [key], value, limit);
+}

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { BrowserVisit } from "../../ports/nativeBrowserHistoryPort";
-import { Globe, Search, X } from "../../ui/leanIcons";
+import { Search, X } from "../../ui/leanIcons";
+import { Globe } from "../../ui/leanIconNodesLazy";
 import {
   dayKey,
   HISTORY_MAX_LOADED,

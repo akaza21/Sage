@@ -1,14 +1,27 @@
 import {
+  readOpenProjectId,
+  readProjectGeneration,
+  readProjectTransitioning,
+  showWorkbenchSidebar,
+} from "../../app/workbenchReads";
+import {
+  enterEditorModeFromChat,
+  enterEditorReviewSession,
+  findReviewFile,
   indexGitChanges,
   latestCurrentSessionTurn,
-} from "../../app/chat/openAgentInEditor";
+  openReviewFileDiff,
+  reviewFilesForScope,
+  useEditorReviewScopeStore,
+  type EditorReviewFile,
+} from "../chat";
 import type {
   AcpChatPage,
   FileOperation,
   TurnProjection,
 } from "../../domain/acp/acpProjection";
 import type { AgentDiffRef } from "../../domain/agentDiff";
-import { resourceKey } from "../../domain/resourceIdentity";
+import { resourceKey, sameResource } from "../../domain/resourceIdentity";
 import type { ProjectRepositoryStatus } from "../../domain/repository";
 import type { ResourceRef } from "../../domain/resource";
 import type {
@@ -228,4 +241,53 @@ export function projectChanges(
     }
   }
   return { entries, truncated };
+}
+
+export async function openChangesReviewInEditor(
+  payload: OpenReviewInEditorPayload,
+): Promise<void> {
+  const { projectId, chatId } = payload;
+  if (
+    !projectId.trim() ||
+    !chatId.trim() ||
+    readProjectTransitioning() ||
+    readOpenProjectId() !== projectId
+  )
+    return;
+  const gen = readProjectGeneration();
+  const store = useEditorReviewScopeStore.getState();
+  const popoverMode =
+    store.session?.chatId === chatId && store.session.popoverMode === "docked"
+      ? "docked"
+      : store.lastExpandedPopoverMode;
+  const session = enterEditorReviewSession({
+    ...payload,
+    origin: "changes",
+    popoverMode,
+  });
+  if (!session) return;
+  showWorkbenchSidebar("sourceControl");
+  const scoped = reviewFilesForScope(session, session.scope);
+  const all = session.chatFiles ?? session.files;
+  const ar = payload.activeResource;
+  const byPath = (list: readonly EditorReviewFile[]) =>
+    list.find((f) => f.resource.relativePath === session.activePath);
+  const target =
+    (ar
+      ? (findReviewFile(session, ar) ??
+        payload.files.find((f) => sameResource(f.resource, ar)) ?? {
+          resource: ar,
+        })
+      : undefined) ??
+    (session.activePath ? (byPath(scoped) ?? byPath(all)) : undefined) ??
+    scoped[0] ??
+    all[0];
+  if (target) await openReviewFileDiff(target);
+  if (
+    readProjectTransitioning() ||
+    readProjectGeneration() !== gen ||
+    readOpenProjectId() !== projectId
+  )
+    return;
+  enterEditorModeFromChat(projectId, chatId);
 }

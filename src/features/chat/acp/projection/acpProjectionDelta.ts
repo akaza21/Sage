@@ -3,7 +3,7 @@ import type {
   AcpProjectionDeltaEvent,
   TurnProjection,
 } from "../../../../domain/acp";
-import { compareDecimalRevision } from "../../../../app/acp/acpProjectionMerge";
+import { compareDecimalRevision } from "../state/acpProjectionMerge";
 
 const byOrdinalId = <T extends { ordinal: number; id: string }>(
   left: T,

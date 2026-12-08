@@ -2,6 +2,7 @@ import { validateAttachedContexts } from "../../../../domain/attachedContext";
 import type { AttachedContext } from "../../../../domain/attachedContext";
 import type {
   AcpChatPage,
+  AcpSessionAction,
   AgentSessionProjection,
   ClientIntentId,
   CuratedBindingId,
@@ -12,23 +13,23 @@ import type {
 import type {
   AcpProjectionScope,
   ProjectionCommitDisposition,
-} from "../../../../app/acp/acpProjectionStore";
-import { chatAccessDraftPort } from "../../../../app/chat/chatAccessDraftPort";
+} from "../state/acpProjectionStore";
+import { chatAccessDraftPort } from "../../state/chatAccessDraftPort";
 import { AcpDesktopError, acpDesktop } from "../../../../services/acpDesktop";
+import { currentSession } from "../turns/acpTurnState";
 import {
   IDLE_ATTACHMENT_PROMPT,
-  createAcpSessionActions,
+  createActionProjectionCommit,
+  sameScope,
   typedError,
-} from "./acpSessionActions";
-import { currentSession } from "../turns/acpTurnState";
-import { createActionProjectionCommit, sameScope } from "./acpActionProjection";
+} from "./acpActionProjection";
+import { createAcpSessionActions } from "./acpSessionActions";
 import { createClientIntentFactory } from "./clientIntent";
 import { currentNonterminalTurn } from "../turns/currentNonterminalTurn";
 import type {
   FirstCommandHold,
   SlashCommandPort,
 } from "../../commands/slashCommandTurn";
-import { createSessionActionRunner } from "../controls/sessionAction";
 
 import type {
   AcpActionCommands,
@@ -363,13 +364,17 @@ export function createAcpActionController(dependencies: AcpActionDependencies) {
 
   return {
     submit,
-    runSessionAction: createSessionActionRunner({
-      getContext,
-      enqueue,
-      apply,
-      nextIntentId,
-      run: commands.runSessionAction ?? acpDesktop.runSessionAction,
-    }),
+    runSessionAction: (action: AcpSessionAction): Promise<AcpActionOutcome> =>
+      import("../controls/sessionAction").then(
+        ({ createSessionActionRunner }) =>
+          createSessionActionRunner({
+            getContext,
+            enqueue,
+            apply,
+            nextIntentId,
+            run: commands.runSessionAction ?? acpDesktop.runSessionAction,
+          })(action),
+      ),
     ...createAcpSessionActions({
       ...commands,
       steerTurn: commands.steerTurn ?? acpDesktop.steerTurn,

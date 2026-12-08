@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import { isTauriRuntime } from "../../ports/nativeInvoke";
 import {
+  IDLE_PRESETS,
+  idleSecondsFromChoice,
+  idleSelectValue,
   listVoiceInputDevices,
   runVoiceMaintenance,
   setVoicePreferences,
@@ -8,7 +11,7 @@ import {
   stopVoiceMicTest,
   type VoiceInputDevice,
   type VoiceMaintenanceCommand,
-} from "./api/settingsApi";
+} from "./api/voiceSettingsApi";
 import { usesMetaModifier } from "../../ui/shortcutLabel";
 import { SettingsRow } from "./SettingsRow";
 import {
@@ -22,21 +25,6 @@ import {
 } from "../chat";
 import "./agent-voice-settings.css";
 import { loadNativeListen } from "../../ports/nativeEvents";
-
-const IDLE_PRESETS = [
-  { value: "0", label: "Immediately (0 s)", secs: 0 },
-  { value: "60", label: "1 minute", secs: 60 },
-  { value: "300", label: "5 minutes (Default)", secs: 300 },
-  { value: "900", label: "15 minutes", secs: 900 },
-  { value: "never", label: "Never", secs: null },
-] as const;
-
-const idleSelectValue = (secs: number | null | undefined) =>
-  secs === null
-    ? "never"
-    : secs === 0 || secs === 60 || secs === 300 || secs === 900
-      ? String(secs)
-      : "300";
 
 const refreshVoice = () =>
   loadVoiceRuntime().then((m) => m.refreshVoiceStatus());
@@ -299,8 +287,9 @@ export default function AgentVoiceSettings() {
             disabled={!supported}
             value={idleSelectValue(prefs.idleUnloadSecs)}
             onChange={(e) => {
-              const p = IDLE_PRESETS.find((x) => x.value === e.target.value);
-              if (p) void updatePrefs({ idleUnloadSecs: p.secs });
+              const secs = idleSecondsFromChoice(e.target.value);
+              if (secs !== undefined)
+                void updatePrefs({ idleUnloadSecs: secs });
             }}
           >
             {IDLE_PRESETS.map((p) => (

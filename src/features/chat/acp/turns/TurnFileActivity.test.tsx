@@ -4,7 +4,7 @@ import {
   snapshotPage,
   snapshotRef,
   snapshotResource,
-} from "../../../../app/chat/agentDiff.fixture";
+} from "../../state/agentDiff.fixture";
 import type { AcpItem } from "../../../../domain/acp";
 import { AcpChatPresentation } from "../AcpChatPresentation";
 import { TurnFileActivity } from "./TurnFileActivity";

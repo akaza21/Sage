@@ -8,11 +8,11 @@ import {
 } from "react";
 import { useStore } from "zustand";
 
-import { acpProjectionStoreFor } from "../../app/acp/acpProjectionRegistry";
-import { useAcpPageHead } from "../../app/acp/acpPageSelectors";
+import { acpProjectionStoreFor } from "../chat";
+import { useAcpPageHead } from "../chat";
 import type { PreviewProjectionOwner } from "../../domain/previewProjection";
 import { Notice } from "../../ui/Notice";
-import { applyBrowseIntent } from "./harnessBrowse";
+import { applyBrowseIntent } from "../../shared/state/harnessBrowse";
 import {
   discoverPreviewTargets,
   startPreviewTarget,
@@ -26,7 +26,7 @@ import {
   samePreviewOwner,
 } from "./previewPresentation";
 import { usePreviewProjection } from "./previewProjectionStore";
-import { useHarnessBrowseOwner } from "./harnessBrowseStore";
+import { useHarnessBrowseOwner } from "../../shared/state/harnessBrowseStore";
 import {
   useOpenProject,
   useNativeTransitionEpoch,

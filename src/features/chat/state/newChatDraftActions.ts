@@ -3,9 +3,9 @@ import {
   boundedChatError,
   validateChatComposerText,
 } from "../../../domain/chatOwnership";
-import { chatAccessDraftPort } from "../../../app/chat/chatAccessDraftPort";
+import { chatAccessDraftPort } from "./chatAccessDraftPort";
 import { openNewChatDraft, selectDraftHarness } from "./newChatDraftNavigation";
-import { liveDraftCreation } from "../../../app/chat/newChatDraftState";
+import { liveDraftCreation } from "../../project";
 import type { NewChatDraft, NewChatDraftSlice } from "../../../app/storeTypes";
 import type { WorkbenchState } from "../../../app/storeTypes";
 

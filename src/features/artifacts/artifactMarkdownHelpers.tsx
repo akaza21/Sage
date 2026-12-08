@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { useArtifactsWorkbench } from "./state/selectors";
+import {
+  dispatchOpenFile,
+  dispatchOpenFileLocation,
+  readNativeTransitionEpoch,
+} from "../../app/workbenchReads";
 import type { ResourceRef } from "../../domain/resource";
 import { acpDesktop } from "../../services/acpDesktop";
 import { AlertTriangle, Info, ShieldCheck, Sparkles } from "../../ui/leanIcons";
-import { openPaneBrowser } from "../../app/chat/openAgentInEditor";
+import { openWorkbenchPaneBrowser } from "../../shared/state/workbenchSlots";
 import { openAgentPaneView } from "../../shared/state/agentPaneViewOpen";
 import { useChatArtifacts } from "../../shared/state/chatArtifactsStore";
 import { admitHttpWebUrl, type MarkdownPreviewDocument } from "../files";
@@ -27,7 +31,7 @@ export function renderArtifactWebLink(
       type="button"
       className="markdown-web-link markdown-web-link--interactive"
       title={url}
-      onClick={() => openPaneBrowser(url)}
+      onClick={() => openWorkbenchPaneBrowser(url)}
     >
       {children}
     </button>
@@ -93,13 +97,11 @@ export function useArtifactMarkdownLinks(
           ? resolvedLinks.links[index]
           : null;
       if (!hit) return;
-      const store = useArtifactsWorkbench.getState();
-      void store.openFile(hit.resource).then(() => {
+      void dispatchOpenFile(hit.resource).then(() => {
         if (hit.lineNumber === null) return;
-        const latest = useArtifactsWorkbench.getState();
-        void latest.openFileLocation({
+        void dispatchOpenFileLocation({
           projectId,
-          transitionEpoch: latest.nativeTransitionEpoch,
+          transitionEpoch: readNativeTransitionEpoch(),
           resource: hit.resource,
           lineNumber: hit.lineNumber,
           columnNumber: 1,

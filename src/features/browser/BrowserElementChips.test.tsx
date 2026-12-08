@@ -11,7 +11,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   clearAgentChatOwner,
   pinAgentChatOwner,
-} from "../../app/chat/agentChatOwner";
+} from "../../shared/state/agentChatOwner";
 import { handOffBrowserElement } from "./state/browserAnnotations";
 import { browserElementChatSink } from "./state/browserElementChatSink";
 import { useWorkbenchStore } from "../../app/store";

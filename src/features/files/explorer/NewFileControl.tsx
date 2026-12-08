@@ -7,7 +7,13 @@ import {
 } from "react";
 import { FilePlus2, FolderPlus } from "../../../ui/leanIcons";
 
-import { useFilesWorkbench } from "../state/selectors";
+import {
+  dispatchCreateProjectFile,
+  dispatchCreateProjectFolder,
+  useClearResourceCreateError,
+  useResourceCreateError,
+  useResourceCreateInFlight,
+} from "../state/selectors";
 import { sameResource } from "../../../domain/resourceIdentity";
 import type { ResourceRef } from "../../../domain/resource";
 import {
@@ -16,7 +22,13 @@ import {
 } from "./explorerActionDialogController";
 import { validateNewFilePath } from "./newFileContract";
 import { previewParentPath, ResourceInlineForm } from "./ResourceInlineForm";
-import { useProjectTransitioning } from "../../../app/workbenchReads";
+import { requestEditorFocus } from "../../../shared/state/workbenchSlots";
+import {
+  readActiveEditor,
+  readWorkbenchNavigationSnapshot as readFilesExplorerSnapshot,
+  subscribeWorkbenchStore as subscribeFilesExplorerState,
+  useProjectTransitioning,
+} from "../../../app/workbenchReads";
 
 function NewEntryControl({
   parent,
@@ -28,15 +40,9 @@ function NewEntryControl({
   kind: "file" | "folder";
 }) {
   const projectTransitioning = useProjectTransitioning();
-  const inFlight = useFilesWorkbench((state) =>
-    kind === "file" ? state.fileCreateInFlight : state.folderCreateInFlight,
-  );
-  const nativeError = useFilesWorkbench((state) =>
-    kind === "file" ? state.fileCreateError : state.folderCreateError,
-  );
-  const clearError = useFilesWorkbench((state) =>
-    kind === "file" ? state.clearFileCreateError : state.clearFolderCreateError,
-  );
+  const inFlight = useResourceCreateInFlight(kind);
+  const nativeError = useResourceCreateError(kind);
+  const clearError = useClearResourceCreateError(kind);
   const [open, setOpen] = useState(false);
   const [basename, setBasename] = useState("");
   const [localError, setLocalError] = useState<string | null>(null);
@@ -61,7 +67,7 @@ function NewEntryControl({
 
   useEffect(() => {
     if (!open || !scope) return;
-    return useFilesWorkbench.subscribe((state) => {
+    return subscribeFilesExplorerState((state) => {
       if (!isExplorerScopeCurrent(state, scope)) {
         close(false, true);
       }
@@ -81,21 +87,18 @@ function NewEntryControl({
       return;
     }
     setLocalError(null);
-    const state = useFilesWorkbench.getState();
-    const before = state.activeEditor;
+    const before = readActiveEditor();
     const create =
-      kind === "file" ? state.createProjectFile : state.createProjectFolder;
+      kind === "file" ? dispatchCreateProjectFile : dispatchCreateProjectFolder;
     if (!(await create(parent, basename))) return;
-    const opened = useFilesWorkbench.getState().activeEditor;
+    const opened = readActiveEditor();
     if (
       kind === "file" &&
       opened?.phase === "ready" &&
       !(before && sameResource(before.resource, opened.resource))
     ) {
       close(false);
-      void import("../editor/editorFocusRequest").then((request) =>
-        request.requestEditorFocus(opened.resource),
-      );
+      requestEditorFocus(opened.resource);
     } else {
       close();
     }
@@ -115,7 +118,7 @@ function NewEntryControl({
         title={parent ? `New ${label}` : "Select an available project root"}
         disabled={!parent || projectTransitioning}
         onClick={() => {
-          const state = useFilesWorkbench.getState();
+          const state = readFilesExplorerSnapshot();
           if (!state.project) return;
           clearError();
           setScope({

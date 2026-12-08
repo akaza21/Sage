@@ -11,6 +11,7 @@ import {
   chunkGroupModules,
   DESKTOP_NATIVE_BUILD_MODE,
   DESKTOP_NATIVE_CODE_SPLITTING_GROUPS,
+  LAZY_FEATURE_ENTRIES,
   resolveSimulatorWorkbenchRuntime,
   simulatorWorkbenchRuntimePlugin,
   UI_FIXTURE_MODE,
@@ -70,11 +71,23 @@ const LANE_BASE_DESKTOP_GROUPS: typeof DESKTOP_GROUPS = [
   ),
 ];
 const BROWSER_FIXTURE_MODULE = "/tests/ui/simulator/browserWorkspaceFixture.ts";
-const BUDGETED_LAZY_FEATURE_FACADES: readonly string[] = (
+const BUDGET_LAZY_GROUPS: readonly { group: string }[] = (
   JSON.parse(
     readFileSync(path.join(root, "docs/performance/budgets.json"), "utf8"),
-  ) as { bundle: { lazyFeatureChunks: readonly { entry: string }[] } }
-).bundle.lazyFeatureChunks.map((chunk) => chunk.entry);
+  ) as { bundle: { lazyFeatureChunks: readonly { group: string }[] } }
+).bundle.lazyFeatureChunks;
+
+const BUDGETED_LAZY_FEATURE_FACADES: readonly string[] = BUDGET_LAZY_GROUPS.map(
+  (chunk) => {
+    const entry = LAZY_FEATURE_ENTRIES[chunk.group];
+    if (!entry) {
+      throw new Error(
+        `Unknown lazy feature group "${chunk.group}" in docs/performance/budgets.json`,
+      );
+    }
+    return entry;
+  },
+);
 
 const CODEMIRROR_LANGUAGE_DYNAMIC_FACADES = Object.fromEntries(
   BUDGETED_LAZY_FEATURE_FACADES.flatMap((entry) => {
@@ -141,13 +154,201 @@ const DEFERRED_PREVIEW_MODULES = chunkGroupModules("deferred-js")
   )
   .sort();
 
-const TOPOLOGY = CHUNK_MANIFEST.topology;
-const FACADES = TOPOLOGY.facades;
-const SPOT_MODULES = TOPOLOGY.spotModules;
-const EDITOR_SURFACE_FACADES = TOPOLOGY.editorSurfaceFacades;
+// Derive expected chunk membership directly from the actual `groups` compiled
+// by `vite.config.ts` (`DESKTOP_NATIVE_CODE_SPLITTING_GROUPS`), rather than a
+// separate test-only topology table in `chunk-manifest.json`.
+function groupMatcher(name: string): RegExp {
+  const test = DESKTOP_GROUPS.find((group) => group.name === name)?.test;
+  if (!(test instanceof RegExp)) {
+    throw new Error(`Expected RegExp matcher for build chunk group "${name}"`);
+  }
+  return test;
+}
+
+const FACADES = {
+  workbench: chunkGroupModules("workbench-deps").find((m) =>
+    m.endsWith("/Workbench.tsx"),
+  )!,
+  agent: chunkGroupModules("agent-workbench").find((m) =>
+    m.endsWith("/AgentWorkbenchBody.tsx"),
+  )!,
+  chat: "src/features/chat/ChatSurface.tsx",
+  chatPresentation: "src/features/chat/acp/AcpChatPresentation.tsx",
+  file: LAZY_FEATURE_ENTRIES["file-surface"]!,
+  diff: LAZY_FEATURE_ENTRIES["diff-surface"]!,
+  search: LAZY_FEATURE_ENTRIES["search-surface"]!,
+  editorRuntime: chunkGroupModules("codemirror-deps")[0]!,
+  browser: LAZY_FEATURE_ENTRIES["browser-surface"]!,
+  subagent: "src/shell/agent/SubagentSurface.tsx",
+  taskResources: LAZY_FEATURE_ENTRIES["agent-task-resources"]!,
+  commandPanel: LAZY_FEATURE_ENTRIES["composer-command-panel"]!,
+  commandRuntime: LAZY_FEATURE_ENTRIES["composer-command-runtime"]!,
+  mcpServers: chunkGroupModules("deferred-js").find((m) =>
+    m.endsWith("/ComposerMcpServers.tsx"),
+  )!,
+  chatSearch: LAZY_FEATURE_ENTRIES["chat-search-control"]!,
+  conversationActions: LAZY_FEATURE_ENTRIES["conversation-actions"]!,
+  messageActionsTrigger:
+    "src/features/chat/conversation/MessageActionsTrigger.tsx",
+} as const;
+
+const SPOT_MODULES = {
+  shellPageLayers: chunkGroupModules("workbench-deps").find((m) =>
+    m.endsWith("/nativePageLayers.ts"),
+  )!,
+  snapshotProjection: chunkGroupModules("workbench-deps").find((m) =>
+    m.endsWith("/snapshotProjection.ts"),
+  )!,
+  toolItemDetails: "src/features/chat/acp/activity/ToolItemDetails.tsx",
+  turnWorkspaceBridge: "src/features/chat/acp/turns/turnWorkspaceBridge.ts",
+  agentEditSummary: chunkGroupModules("agent-diff-model").find((m) =>
+    m.endsWith("/agentEditSummary.ts"),
+  )!,
+  snapshotDiff: chunkGroupModules("snapshotDiff").find((m) =>
+    m.endsWith("/snapshotDiff.ts"),
+  )!,
+  agentSettingsState: "src/shared/state/agentSettingsState.ts",
+  mermaidEngine: "src/features/artifacts/mermaidEngine.ts",
+} as const;
+
+const EDITOR_SURFACE_FACADES = [
+  FACADES.workbench,
+  FACADES.file,
+  FACADES.diff,
+  FACADES.search,
+  FACADES.editorRuntime,
+] as const;
+
+// Derived from the build's `agent-workbench` group rules (explicit modules +
+// matched Agent shell/chat modules).
+const AGENT_WORKBENCH_MATCHER = groupMatcher("agent-workbench");
 const CONSOLIDATED_AGENT_MODULES = [
-  ...TOPOLOGY.consolidatedAgentModules,
-].sort();
+  ...chunkGroupModules("agent-workbench"),
+  "src/shared/state/subagentPaneStore.ts",
+  "src/features/chat/acp/projection/chatLiveSnapshot.ts",
+  "src/features/chat/acp/projection/useAcpChatLiveSnapshot.ts",
+  "src/features/chat/composer/composerChrome.ts",
+  "src/shared/state/harnessBrowseStore.ts",
+  "src/shell/agent/AgentChatPanes.tsx",
+  "src/shell/agent/AgentTaskHeader.tsx",
+  "src/shell/agent/agentTaskHeaderLazy.ts",
+  "src/shell/artifacts/AgentArtifactCollapsedPane.tsx",
+  "src/shell/artifacts/AgentArtifactPane.tsx",
+  "src/shell/artifacts/useAgentArtifactFollowLifecycle.ts",
+  "src/shell/navigation/AgentRailOptionsMenu.tsx",
+  "src/shell/navigation/AgentRailSections.tsx",
+  "src/shell/navigation/LeftSidebar.tsx",
+  "src/shell/navigation/agentChatRail.ts",
+  "src/shell/navigation/agentRailStatusView.ts",
+  "src/shell/navigation/agentRailViewPrefs.ts",
+]
+  .filter((mod) => AGENT_WORKBENCH_MATCHER.test(mod) || mod.startsWith("src/"))
+  .sort();
+
+const TOPOLOGY = {
+  transcriptDecoders: [
+    "src/services/acpDesktopResponseTurns.ts",
+    "src/services/acpDesktopResponseItems.ts",
+    "src/services/acpDesktopResponsePayloads.ts",
+    "src/services/acpDesktopPreview.ts",
+    "src/services/acpDesktopPermission.ts",
+  ],
+  agentOnlyExcludedFromEditor: [
+    "src/features/chat/composer/composerChrome.ts",
+    "src/shell/navigation/agentChatRail.ts",
+    "src/shell/navigation/agentRailStatusView.ts",
+  ],
+  editorTabAndGitExcludedFromAgent: [
+    "src/features/git/gitDecorations.ts",
+    "src/features/git/GitDecorationsView.tsx",
+    "src/shell/tabs/TabStrip.tsx",
+    "src/features/git/git-decorations.css",
+  ],
+  chatOnlyExcludedFromEditor: [
+    FACADES.chat,
+    "src/features/chat/composer/ComposerQueuedPrompts.tsx",
+    "src/features/chat/acp/projection/AcpAnnouncementRegions.tsx",
+    SPOT_MODULES.agentEditSummary,
+    "src/features/chat/acp/turns/chatEditSummary.ts",
+    SPOT_MODULES.turnWorkspaceBridge,
+  ],
+  conversationDetailModules: [
+    "src/features/chat/conversation/ForkChat.tsx",
+    "src/features/chat/conversation/RewindChatDialog.tsx",
+    "src/features/chat/conversation/ForkHistory.tsx",
+  ],
+  conversationEligibilityModule:
+    "src/features/chat/conversation/conversationActionAvailability.ts",
+  chatHelperModules: [
+    "src/features/chat/acp/activity/TurnActivityItem.tsx",
+    "src/features/chat/acp/activity/PrimaryActivities.tsx",
+    "src/features/chat/acp/turns/ChatCodeBlock.tsx",
+  ],
+  offPaintDeferredModules: [
+    FACADES.taskResources,
+    LAZY_FEATURE_ENTRIES["agent-resources-popover"]!,
+    "src/features/chat/home/ChatProjectCreationSurface.tsx",
+    LAZY_FEATURE_ENTRIES["chat-search-execution"]!,
+    "src/features/chatSearch/ChatSearchResults.tsx",
+    LAZY_FEATURE_ENTRIES["agent-archived-settings"]!,
+    LAZY_FEATURE_ENTRIES["composer-chrome"]!,
+    "src/shell/navigation/ProjectChatHoverCard.tsx",
+  ],
+  colocatedPairs: [
+    [
+      "src/features/chat/home/draftImages.ts",
+      LAZY_FEATURE_ENTRIES["composer-section-menu"]!,
+    ],
+    ["src/features/chat/home/draftCommands.ts", FACADES.commandRuntime],
+    [
+      "src/features/chat/state/draftFileHandoffSelectors.ts",
+      LAZY_FEATURE_ENTRIES["composer-paste"]!,
+    ],
+    ["src/features/chatSearch/api/chatSearchDesktop.ts", FACADES.chatSearch],
+  ],
+  chatSearchIncluded: [
+    "src/features/chatSearch/chatSearchDomain.ts",
+    "src/features/chatSearch/chatSearchFanout.ts",
+  ],
+  chatSearchExcluded: [
+    LAZY_FEATURE_ENTRIES["chat-search-execution"]!,
+    "src/features/chatSearch/ChatSearchResults.tsx",
+  ],
+  isolatedDeferredModules: [
+    LAZY_FEATURE_ENTRIES["agent-artifact-tab-strip"]!,
+    "src/shell/artifacts/artifactChipStats.ts",
+    LAZY_FEATURE_ENTRIES["chat-handoff-dialog"]!,
+    LAZY_FEATURE_ENTRIES["chat-handoff-control"]!,
+  ],
+  commandRuntimeModules: [
+    "src/features/chat/commands/slashCommandTurn.ts",
+    "src/services/acpCommandsDesktop.ts",
+    "src/domain/acp/acpCommandPlacement.ts",
+  ],
+  offInitialGraphModules: [
+    "src/features/files/markdown/markdownPreview.ts",
+    "src/features/files/markdown/markdownTokens.ts",
+    ...chunkGroupModules("agent-diff-model").filter((m) =>
+      m.endsWith("/agentDiff.ts"),
+    ),
+    ...chunkGroupModules("snapshotDiff").filter((m) =>
+      /(?:acpFileSnapshot|agentDiffAdmission|agentDiffLoad|snapshotDiff)\.ts$/.test(
+        m,
+      ),
+    ),
+    FACADES.agent,
+    FACADES.taskResources,
+    LAZY_FEATURE_ENTRIES["agent-resources-popover"]!,
+    LAZY_FEATURE_ENTRIES["settings-surface"]!,
+    LAZY_FEATURE_ENTRIES["source-control-view"]!,
+    FACADES.workbench,
+  ],
+  fileClosureExcludedMarkdown: [
+    "src/features/files/markdown/markdownPreview.ts",
+    "src/features/files/markdown/markdownTokens.ts",
+    "src/features/files/markdown/MarkdownBlocks.tsx",
+  ],
+} as const;
 
 // `@lezer/lr` is grouped with css/html/javascript in `lezer-shared`, so every
 // language facade shares those three while keeping json/markdown/python/rust
@@ -481,6 +682,10 @@ describe("desktop-native runtime resolver", () => {
 
 describe("desktop-native chunk topology", () => {
   it("validates single-source chunk manifest ownership and paths on disk", () => {
+    expect("topology" in CHUNK_MANIFEST).toBe(false);
+    expect(BUDGET_LAZY_GROUPS.map((c) => c.group).sort()).toEqual(
+      Object.keys(LAZY_FEATURE_ENTRIES).sort(),
+    );
     const groups = CHUNK_MANIFEST.groups as readonly ChunkGroupSpec[];
     expect(DESKTOP_GROUPS.map((g) => g.name)).toEqual(
       groups.map((g) => g.name),

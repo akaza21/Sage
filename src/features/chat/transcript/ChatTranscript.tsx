@@ -5,8 +5,10 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentProps,
   type RefObject,
 } from "react";
+import { useAcpPageSelect } from "../acp/state/acpPageSelectors";
 import { type AcpChatPage } from "../../../domain/acp";
 import { type ChatMessage } from "../../../domain/chat";
 import type { ProjectRootSummary } from "../../../domain/project";
@@ -36,7 +38,38 @@ import { isNewProjectChat } from "../home/newProjectChat";
 import { TranscriptInteractionsGate, TranscriptPart } from "./transcriptLazy";
 import { ChatFollowEndControl } from "./ChatFollowEndControl";
 
+function LiveAcpTranscript({
+  chatId,
+  page,
+  ...props
+}: ComponentProps<typeof AcpChatProjection> & { chatId?: string }) {
+  const liveTurns = useAcpPageSelect(chatId, (current) =>
+    current &&
+    current.projectId === page.projectId &&
+    current.chatId === page.chatId
+      ? current.turns
+      : null,
+  );
+  const liveRevision = useAcpPageSelect(chatId, (current) =>
+    current &&
+    current.projectId === page.projectId &&
+    current.chatId === page.chatId
+      ? current.projectionRevision
+      : null,
+  );
+  const livePage =
+    liveTurns && liveTurns !== page.turns
+      ? {
+          ...page,
+          turns: liveTurns,
+          projectionRevision: liveRevision ?? page.projectionRevision,
+        }
+      : page;
+  return <AcpChatProjection {...props} page={livePage} />;
+}
+
 export const ChatTranscript = memo(function ChatTranscript({
+  chatId,
   editSummaryContainer = null,
   transcriptRef,
   contentRef,
@@ -75,6 +108,7 @@ export const ChatTranscript = memo(function ChatTranscript({
   homeModelId,
   onSelectStarter,
 }: {
+  chatId?: string;
   editSummaryContainer?: HTMLDivElement | null;
   transcriptRef: RefObject<HTMLDivElement | null>;
   contentRef: RefObject<HTMLDivElement | null>;
@@ -246,7 +280,8 @@ export const ChatTranscript = memo(function ChatTranscript({
                   />
                 ) : null}
                 {page && (page.turns.length > 0 || !pending) ? (
-                  <AcpChatProjection
+                  <LiveAcpTranscript
+                    chatId={chatId}
                     page={page}
                     editSummaryContainer={editSummaryContainer}
                     active
@@ -339,6 +374,8 @@ export const ChatTranscript = memo(function ChatTranscript({
 
         {followEndOwnerKey !== undefined ? (
           <ChatFollowEndControl
+            chatId={chatId}
+            useNativeAcp={useNativeAcp}
             ownerKey={followEndOwnerKey}
             revision={followEndRevision}
             sendKey={followEndSendKey}

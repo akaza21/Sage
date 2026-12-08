@@ -1,4 +1,4 @@
-import { useAgentArtifactFollowStore } from "../../../../app/chat/agentArtifactFollowStore";
+import { useAgentArtifactFollowStore } from "../../../../shared/state/agentArtifactFollowStore";
 import type { SafeResourceLocation, AcpItem } from "../../../../domain/acp";
 import {
   extractAdmittedBrowseUrl,

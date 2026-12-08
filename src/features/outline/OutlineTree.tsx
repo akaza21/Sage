@@ -1,13 +1,12 @@
 import {
-  Box,
   Braces,
   ChevronRight,
   FileText,
   Folder,
   ListTree,
-  SquareFunction,
 } from "../../ui/leanIcons";
-import { Target } from "../../ui/leanIconNodesLazy";
+import { Box, SquareFunction, Target } from "../../ui/leanIconNodesLazy";
+
 import { useMemo, useState, type CSSProperties } from "react";
 import type { OutlineSymbol, OutlineSymbolKind } from "./syntaxOutline";
 import { outlineKindLabel } from "./useSyntaxOutline";

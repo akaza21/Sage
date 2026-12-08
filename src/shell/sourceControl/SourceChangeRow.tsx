@@ -10,10 +10,10 @@ import type {
   RepositoryRef,
 } from "../../domain/repository";
 import type { ResourceRef } from "../../domain/resource";
-import { sourceChangeStatusChip } from "../../features/git/conflictPresentation";
+import { sourceChangeStatusChip } from "../../features/git";
 import { FileText, Plus, RotateCcw } from "../../ui/leanIcons";
 import { lucideIcon } from "../../ui/leanIconCore";
-import { FileKindIcon } from "../../features/files/shell";
+import { FileKindIcon } from "../../features/files";
 
 export const Minus = /* @__PURE__ */ lucideIcon("minus", ["M5 12h14"]);
 

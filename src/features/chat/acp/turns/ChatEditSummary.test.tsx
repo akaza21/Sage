@@ -7,7 +7,7 @@ import {
 } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { AcpItem, TurnProjection } from "../../../../domain/acp";
-import { snapshotPage } from "../../../../app/chat/agentDiff.fixture";
+import { snapshotPage } from "../../state/agentDiff.fixture";
 import { acpBackgroundTerminals } from "../../../../services/acpBackgroundTerminals";
 import { acpDesktop } from "../../../../services/acpDesktop";
 import { resourceKey } from "../../../../domain/resourceIdentity";

@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 
-import { useEditorSettingsStore } from "../../../app/editor/editorSettingsStore";
+import { useEditorSettingsStore } from "../../../shared/state/editorSettingsStore";
 import { sameResource } from "../../../domain/resourceIdentity";
 import { contentText } from "./editorContent";
 import {

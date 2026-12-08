@@ -1,12 +1,13 @@
 import { useId, useRef, useState, type ReactNode } from "react";
 import {
-  FileDiff,
   FileText,
+  FileDiff,
   Globe2,
-  MoreHorizontal,
   TerminalSquare,
+  MoreHorizontal,
 } from "../../ui/leanIcons";
 import { Folders } from "../../ui/leanIconNodesLazy";
+
 import { formatKeymapChords, keymapBinding } from "../../domain/keymapRegistry";
 import type { AgentTool } from "../../shared/state/chatArtifactsStore";
 import { MenuPopover } from "../../ui/MenuPopover";

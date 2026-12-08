@@ -1,7 +1,7 @@
+import { useHandoffChat } from "../state/lazySelectors";
 import { useCallback, useMemo, useRef, useState, type FormEvent } from "react";
 import { LazyFieldMic } from "../../../ui/LazyFieldMic";
 
-import { useChatWorkbench } from "../state/selectors";
 import {
   MAX_HANDOFF_DRAFT_BYTES,
   type ChatHandoffIntent,
@@ -11,7 +11,10 @@ import { errorMessage } from "../../../domain/errors";
 import type { WorkbenchTab } from "../../../domain/chat";
 import { ModalDialog } from "../../../ui/ModalDialog";
 import { SearchablePicker } from "../../../ui/SearchablePicker";
-import { useProjectTransitioning } from "../../../app/workbenchReads";
+import {
+  readWorkbenchError,
+  useProjectTransitioning,
+} from "../../../app/workbenchReads";
 
 export function ChatHandoffDialog({
   intent,
@@ -33,7 +36,7 @@ export function ChatHandoffDialog({
   restoreFocus: () => void;
 }) {
   const projectTransitioning = useProjectTransitioning();
-  const handoffChat = useChatWorkbench((state) => state.handoffChat);
+  const handoffChat = useHandoffChat();
   const [saving, setSaving] = useState(false);
   const targetCandidates = useMemo(
     () =>
@@ -60,9 +63,7 @@ export function ChatHandoffDialog({
         onCommitted();
         return;
       }
-      onError(
-        useChatWorkbench.getState().error ?? "Chat Handoff could not be placed",
-      );
+      onError(readWorkbenchError() ?? "Chat Handoff could not be placed");
     } catch (caught) {
       setSaving(false);
       onIntentChange(null);

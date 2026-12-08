@@ -1,3 +1,4 @@
+import { dispatchActivateTab } from "../../app/workbenchReads";
 import {
   useCallback,
   useEffect,
@@ -7,10 +8,9 @@ import {
   useSyncExternalStore,
   type RefObject,
 } from "react";
-import { useWorkbenchStore } from "../../app/store";
 import type { ProjectGeneration } from "../../domain/acp";
 import type { AcpChatPage } from "../../domain/acp/acpProjection";
-import type { HarnessBrowseOwner } from "../../features/preview/harnessBrowse";
+import type { HarnessBrowseOwner } from "../../features/preview";
 import {
   AGENT_CHAT_SPLIT_MAX,
   AGENT_CHAT_SPLIT_MIN,
@@ -91,7 +91,7 @@ export function useAgentPersistentSplit({
       if (!projectId) return;
       withSplitStore((s) => {
         const survivor = s.closeSplitSlot(projectId, closingId);
-        if (survivor) void useWorkbenchStore.getState().activateTab(survivor);
+        if (survivor) void dispatchActivateTab(survivor);
       });
     },
     [projectId],

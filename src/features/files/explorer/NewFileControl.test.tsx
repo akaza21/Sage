@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { useWorkbenchStore } from "../../../app/store";
 import type { ActiveEditorState } from "../editor/fileEditorController";
-import * as focusRequest from "../editor/editorFocusRequest";
+import * as focusRequest from "../../../shared/state/workbenchSlots";
 import { NewFileControl } from "./NewFileControl";
 
 const initialState = useWorkbenchStore.getState();

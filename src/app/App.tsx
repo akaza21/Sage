@@ -4,19 +4,30 @@ import { useEffect, useState } from "react";
 import { LazyModuleBoundary } from "../ui/LazyModuleBoundary";
 import type { HarnessDefinition } from "../domain/harness";
 import { isTauriRuntime, listenNative } from "../ports/desktopRuntime";
-import { invokeNative } from "../ports/nativeInvoke";
+import {
+  destroyCurrentWindow,
+  markFrontendLaunchMilestone,
+} from "../ports/workbenchNativePort";
 import { desktop } from "../services/desktop";
-import { useWorkbenchStore } from "./store";
-import { traceCloseStage } from "./workbenchClose";
+import {
+  dispatchApplyHarnessDiscovery,
+  dispatchCloseWorkbench,
+  dispatchRefreshRepository,
+  useWorkbenchInitialize,
+  useWorkbenchError,
+  useWorkbenchPhase,
+} from "./workbenchReads";
+import { loadCreateProjectDialog } from "../features/chat";
+import { traceCloseStage } from "../features/project";
 import { errorMessage } from "../domain/errors";
 import {
   closeProjectCreation,
   useProjectCreationState,
-} from "./workbenchSelectors";
+} from "../shared/state/workbenchSlots";
 
 const loadWorkbench = () => import("../shell/Workbench");
 const loadProjectCreation = () =>
-  import("../features/chat/home/CreateProjectDialog").then((module) => ({
+  loadCreateProjectDialog().then((module) => ({
     default: module.CreateProjectDialog,
   }));
 
@@ -32,10 +43,7 @@ const reportLaunchMilestone = (
   if (!isTauriRuntime() || reportedMilestones.has(milestone)) return;
   reportedMilestones.add(milestone);
   requestAnimationFrame(
-    () =>
-      void invokeNative("mark_frontend_launch_milestone", { milestone }).catch(
-        () => {},
-      ),
+    () => void markFrontendLaunchMilestone(milestone).catch(() => {}),
   );
 };
 
@@ -58,16 +66,16 @@ function listenEffect(subscribe: () => Promise<() => void>) {
 export function App() {
   const creating = useProjectCreationState((state) => state.open);
   const [closeFailure, setCloseFailure] = useState<string | null>(null);
-  const phase = useWorkbenchStore((state) => state.phase);
-  const error = useWorkbenchStore((state) => state.error);
-  const initialize = useWorkbenchStore((state) => state.initialize);
+  const phase = useWorkbenchPhase();
+  const error = useWorkbenchError();
+  const initialize = useWorkbenchInitialize();
 
   useEffect(() => {
     markStartup("bootstrap-dispatch");
     reportLaunchMilestone("first_paint");
     void initialize().then(() => {
       markStartup("bootstrap-resolved");
-      return useWorkbenchStore.getState().refreshRepository();
+      return dispatchRefreshRepository();
     });
   }, [initialize]);
 
@@ -86,15 +94,13 @@ export function App() {
           "harness-discovery-changed-v1",
           (event) => {
             markHarnessPresence(event.payload);
-            void useWorkbenchStore
-              .getState()
-              .applyHarnessDiscovery(event.payload);
+            void dispatchApplyHarnessDiscovery(event.payload);
           },
         );
         markStartup("harness-subscription-ready");
         const harnesses = await desktop.listHarnesses();
         markHarnessPresence(harnesses);
-        await useWorkbenchStore.getState().applyHarnessDiscovery(harnesses);
+        await dispatchApplyHarnessDiscovery(harnesses);
         return removeListener;
       }),
     [],
@@ -116,7 +122,7 @@ export function App() {
         "tauri://close-requested",
         async () => {
           if (closing) {
-            await invokeNative("plugin:window|destroy", { label });
+            await destroyCurrentWindow(label);
             return;
           }
           void traceCloseStage("closeRequested", "start");
@@ -124,7 +130,7 @@ export function App() {
           try {
             closing = true;
             setCloseFailure(null);
-            await useWorkbenchStore.getState().closeWorkbench();
+            await dispatchCloseWorkbench();
           } catch (error) {
             status = "error";
             setCloseFailure(errorMessage(error));

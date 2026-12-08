@@ -1,10 +1,10 @@
 import {
-  CaseSensitive,
   Square,
   ChevronDown,
   ChevronRight,
-  Regex,
   X,
+  CaseSensitive,
+  Regex,
 } from "../../ui/leanIcons";
 
 import {

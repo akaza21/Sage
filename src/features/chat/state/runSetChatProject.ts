@@ -2,8 +2,8 @@ import type { StoreApi } from "zustand";
 import type { WorkbenchState } from "../../../app/storeTypes";
 import type { ProjectLayoutRequest } from "../../../domain/chat";
 import type { ChatPort } from "../../../ports/workbenchPorts";
-import { currentProjectLayout } from "../../../app/project/projectProjection";
-import type { createChatTransitionContext } from "../../../app/chat/chatTransitions";
+import { currentProjectLayout } from "../../project";
+import type { createChatTransitionContext } from "./chatTransitions";
 import type { ChatComposerDraft } from "../../../domain/chatOwnership";
 
 /** Loads only when an unsent chat actually changes its project. */

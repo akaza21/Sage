@@ -1,14 +1,17 @@
 import { useId } from "react";
-import { useWorkbenchStore } from "../../app/store";
-import type { RootRepositoryStatus } from "../../domain/repository";
-import { repositoryTransportAction } from "../../features/git/primaryAction";
-import { canPushRemote, visibleRemotes } from "../../features/git/remotes";
-import { SearchablePicker } from "../../ui/SearchablePicker";
 import {
-  refreshSourceControl,
+  dispatchPullRepository,
+  dispatchPushRemote,
+} from "../state/sourceControlSelectors";
+import type { RootRepositoryStatus } from "../../domain/repository";
+import { repositoryTransportAction } from "../../features/git";
+import { canPushRemote, visibleRemotes } from "../../features/git";
+import { SearchablePicker } from "../../ui/SearchablePicker";
+import { refreshSourceControl } from "../state/sourceControlSelectors";
+import {
   sourceActionCandidates,
   type SourceGroupAction,
-} from "../../features/git/sourceControlActions";
+} from "../../features/git";
 import { Check, Plus, RefreshCw } from "../../ui/leanIcons";
 import { RepositoryCommitControl } from "./RepositoryCommitControl";
 import { SourceRepositoryMenu } from "./SourceRepositoryMenu";
@@ -118,11 +121,10 @@ export function SourceRepositoryControl({
           title={transport.reason ?? transport.label}
           aria-describedby={transport.reason ? reasonId : undefined}
           onClick={() => {
-            const store = useWorkbenchStore.getState();
             if (transport.kind === "pull") {
-              void store.pullRepository(repository.rootId);
+              void dispatchPullRepository(repository.rootId);
             } else if ("remote" in transport) {
-              void store.pushRemote(repository.rootId, transport.remote);
+              void dispatchPushRemote(repository.rootId, transport.remote);
             }
           }}
         >
@@ -147,9 +149,7 @@ export function SourceRepositoryControl({
             label: remote,
           }))}
           onSelect={(remote) =>
-            void useWorkbenchStore
-              .getState()
-              .pushRemote(repository.rootId, remote)
+            void dispatchPushRemote(repository.rootId, remote)
           }
         />
       ) : null}

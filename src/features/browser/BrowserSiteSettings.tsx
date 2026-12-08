@@ -28,6 +28,7 @@ const RELOAD_FAILURE = "The tabs could not be reloaded.";
 const rowKey = (row: Pick<BrowserSiteSetting, "origin" | "kind">) =>
   `${row.origin} ${row.kind}`;
 
+const BTN = "button button--compact";
 const DESCRIPTION_ID = "browser-site-permissions-description";
 
 export function BrowserSitePermissionsGroup({
@@ -164,7 +165,7 @@ export function BrowserSiteSettings({ describedBy }: { describedBy: string }) {
           <span>{error}</span>
           {!ready ? (
             <button
-              className="button button--compact"
+              className={BTN}
               type="button"
               onClick={() => void load(undefined, true)}
             >
@@ -180,7 +181,7 @@ export function BrowserSiteSettings({ describedBy }: { describedBy: string }) {
             ended and may still use it. Reload or close them.
           </span>
           <button
-            className="button button--compact"
+            className={BTN}
             type="button"
             disabled={busy !== null}
             onClick={() =>
@@ -243,7 +244,7 @@ export function BrowserSiteSettings({ describedBy }: { describedBy: string }) {
                     </td>
                     <td>
                       <button
-                        className="button button--compact"
+                        className={BTN}
                         type="button"
                         aria-label={`Reset ${name}`}
                         disabled={busy !== null}
@@ -263,7 +264,7 @@ export function BrowserSiteSettings({ describedBy }: { describedBy: string }) {
           </table>
           <div className="settings-surface__site-permissions-footer">
             <button
-              className="button button--compact"
+              className={BTN}
               type="button"
               disabled={busy !== null}
               onClick={() => setConfirmResetAll(true)}

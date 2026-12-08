@@ -1,6 +1,15 @@
+import {
+  dispatchActivateTab,
+  dispatchSwitchProject,
+  readOpenProject,
+  readOpenProjectId,
+  readProjectList,
+  readProjectTransitioning,
+  readUnscopedChats,
+  readWorkbenchTabs,
+} from "../../app/workbenchReads";
 import { create } from "zustand";
 
-import { useWorkbenchStore } from "../../app/store";
 import { currentShownAgentChatId } from "../agent/shownAgentChat";
 
 export interface AgentChatPlace {
@@ -104,33 +113,30 @@ export function goForwardInAgentChats(open: OpenAgentChat) {
 }
 
 function shownInWorkbench(): AgentChatPlace | null {
-  const projectId = useWorkbenchStore.getState().project?.id;
+  const projectId = readOpenProject()?.id;
   const chatId = currentShownAgentChatId();
   return projectId && chatId ? { projectId, chatId } : null;
 }
 
 const hasChat = (chatId: string) =>
-  useWorkbenchStore
-    .getState()
-    .tabs.some((tab) => tab.id === chatId && tab.kind === "chat");
+  readWorkbenchTabs().some((tab) => tab.id === chatId && tab.kind === "chat");
 
 export const openInWorkbench: OpenAgentChat = async (target) => {
-  const store = useWorkbenchStore.getState;
-  if (store().projectTransitioning) return { kind: "blocked" };
-  const switching = store().project?.id !== target.projectId;
+  if (readProjectTransitioning()) return { kind: "blocked" };
+  const switching = readOpenProjectId() !== target.projectId;
   if (switching) {
     if (
-      ![...store().projects, ...store().unscopedChats].some(
+      ![...readProjectList(), ...readUnscopedChats()].some(
         (project) => project.id === target.projectId,
       )
     )
       return { kind: "missing" };
-    await store().switchProject(target.projectId);
-    if (store().project?.id !== target.projectId) return { kind: "blocked" };
+    await dispatchSwitchProject(target.projectId);
+    if (readOpenProjectId() !== target.projectId) return { kind: "blocked" };
   }
   const targetGone = !hasChat(target.chatId);
   if (targetGone && !switching) return { kind: "missing" };
-  if (!targetGone) await store().activateTab(target.chatId);
+  if (!targetGone) await dispatchActivateTab(target.chatId);
   const shown = shownInWorkbench();
   if (samePlace(shown, target)) return { kind: "opened" };
   return switching && shown

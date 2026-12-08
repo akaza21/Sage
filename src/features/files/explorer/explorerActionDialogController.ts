@@ -11,9 +11,13 @@ import {
 import {
   fileHasUnsavedChanges,
   UNSAVED_FILE_REASON,
-} from "../../../app/tabState";
+} from "../../../domain/tabState";
 import { type WorkbenchState } from "../../../app/store";
-import { useFilesWorkbench, type FilesWorkbenchView } from "../state/selectors";
+import {
+  readWorkbenchNavigationSnapshot as readFilesExplorerSnapshot,
+  subscribeWorkbenchStore as subscribeFilesExplorerState,
+} from "../../../app/workbenchReads";
+import { useResourceHasOpenTabState } from "../state/selectors";
 import {
   parentResource,
   resourceKey,
@@ -81,18 +85,11 @@ export function useResourceHasOpenTab(
   releasesOpenFile: boolean,
   checkActiveEditor = false,
 ) {
-  return useFilesWorkbench((state) =>
-    source && !releasesOpenFile
-      ? state.tabs.some(
-          (tab) =>
-            (tab.kind === "file" || tab.kind === "diff") &&
-            (includeDescendants
-              ? sameOrDescendantResource(tab.resource, source)
-              : sameResource(tab.resource, source)),
-        ) ||
-        (checkActiveEditor &&
-          sameOrDescendantResource(state.activeEditor?.resource, source))
-      : false,
+  return useResourceHasOpenTabState(
+    source,
+    includeDescendants,
+    releasesOpenFile,
+    checkActiveEditor,
   );
 }
 
@@ -210,7 +207,7 @@ export function isExplorerScopeCurrent(
 }
 
 function targetIsCurrent(
-  state: FilesWorkbenchView,
+  state: ReturnType<typeof readFilesExplorerSnapshot>,
   target: CapturedExplorerActionTarget,
   releaseOpenFiles: boolean,
 ) {
@@ -254,7 +251,7 @@ export function useExplorerActionDialog({
 
   const openDialog = useCallback(
     (nextTarget: ExplorerActionTarget) => {
-      const state = useFilesWorkbench.getState();
+      const state = readFilesExplorerSnapshot();
       if (!state.project) return false;
       const captured: CapturedExplorerActionTarget = {
         kind: nextTarget.kind,
@@ -275,7 +272,7 @@ export function useExplorerActionDialog({
 
   useEffect(() => {
     if (!target) return;
-    return useFilesWorkbench.subscribe((state) => {
+    return subscribeFilesExplorerState((state) => {
       if (
         !ownMutationRef.current &&
         !targetIsCurrent(state, target, releaseOpenFiles)
@@ -291,7 +288,7 @@ export function useExplorerActionDialog({
       if (!captured || inFlight) return null;
       if (
         !targetIsCurrent(
-          useFilesWorkbench.getState(),
+          readFilesExplorerSnapshot(),
           captured,
           releaseOpenFiles,
         )
@@ -314,7 +311,7 @@ export function useExplorerActionDialog({
       if (succeeded) closeDialog(true, true);
       else if (
         !targetIsCurrent(
-          useFilesWorkbench.getState(),
+          readFilesExplorerSnapshot(),
           captured,
           releaseOpenFiles,
         )

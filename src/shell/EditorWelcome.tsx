@@ -1,26 +1,29 @@
+import {
+  dispatchOpenFile,
+  dispatchOpenSettings,
+  dispatchSetSidebarView,
+  useOpenProject,
+} from "../app/workbenchReads";
 import type { MouseEvent } from "react";
-import { recentEditorFiles } from "../app/editor/editorHistory";
-import { useWorkbenchStore } from "../app/store";
+import { recentEditorFiles } from "../features/files";
 import { formatKeymapChords, keymapBinding } from "../domain/keymapRegistry";
 import {
   openCommandPalette,
   openQuickOpen,
   recentFiles,
-} from "../features/quickOpen/quickOpenState";
+} from "../features/quickOpen";
 import { SageMark } from "../ui/leanIconCore";
-import { Command, Files, MessageSquare, Search } from "../ui/leanIcons";
+import { Files, MessageSquare, Search, Command } from "../ui/leanIcons";
 import { usesMetaModifier } from "../ui/shortcutLabel";
 
 export function EditorWelcome({ onOpenAgent }: { onOpenAgent: () => void }) {
-  const project = useWorkbenchStore((s) => s.project);
-  const { setSidebarView, openFile, openSettings } =
-    useWorkbenchStore.getState();
+  const project = useOpenProject();
   const apple = usesMetaModifier();
   const chord = (id: string) => formatKeymapChords(keymapBinding(id), apple)[0];
 
   const browseFiles = (event: MouseEvent<HTMLButtonElement>) => {
     const button = event.currentTarget;
-    setSidebarView("explorer");
+    dispatchSetSidebarView("explorer");
     const focusTree = (frames: number) => {
       const a = document.activeElement;
       if (a && a !== button && a !== document.body && !a.matches(".sidebar"))
@@ -75,7 +78,7 @@ export function EditorWelcome({ onOpenAgent }: { onOpenAgent: () => void }) {
                   type="button"
                   className="editor-welcome__recent-item"
                   title={r.relativePath}
-                  onClick={() => void openFile(r)}
+                  onClick={() => void dispatchOpenFile(r)}
                 >
                   <span className="editor-welcome__recent-name">
                     {r.relativePath.split("/").pop() ?? r.relativePath}
@@ -94,7 +97,7 @@ export function EditorWelcome({ onOpenAgent }: { onOpenAgent: () => void }) {
         <button
           type="button"
           className="editor-welcome__settings-link"
-          onClick={() => void openSettings("appearance")}
+          onClick={() => void dispatchOpenSettings("appearance")}
         >
           Settings
         </button>{" "}

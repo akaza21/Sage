@@ -1,11 +1,18 @@
-import { useChatWorkbench, chatTransitionStore } from "./state/selectors";
-import { createChatTransitionContext } from "../../app/chat/chatTransitions";
-import { currentProjectLayout } from "../../app/project/projectProjection";
-import { acpProjectionStoreFor } from "../../app/acp/acpProjectionRegistry";
 import {
-  nextProjectGeneration,
-  validateTransitionIntent,
-} from "../../app/project/projectIntent";
+  setBrowserSideChatClosedTabs,
+  setChatTransitioningFlag,
+  readChatOwnershipEpoch,
+} from "./state/lazySelectors";
+import {
+  dispatchAttachChatContext,
+  dispatchCaptureChatOwnership,
+  readProjectTransitioning,
+  readWorkbenchNavigationSnapshot as readChatWorkbenchSnapshot,
+} from "../../app/workbenchReads";
+import { applySideChatSnapshotProjection } from "./state/chatIdentitySelectors";
+import { dispatchSetChatHarnessSelection } from "./state/chatActionSelectors";
+import { currentProjectLayout, validateTransitionIntent } from "../project";
+import { acpProjectionStoreFor } from "./acp/state/acpProjectionRegistry";
 import type { TranscriptQuote } from "../../domain/transcriptQuote";
 import type { ProjectTransitionResult } from "../../domain/project";
 import { quoteContext } from "./transcript/transcriptSelection";
@@ -56,20 +63,12 @@ async function applyTransition(
   validateTransitionIntent(result, expected);
   if (!result.committed)
     throw new Error(result.recoveryError ?? "Side chat change did not commit");
-  const context = createChatTransitionContext(
-    chatTransitionStore.setState,
-    chatTransitionStore.getState,
-  );
-  const generation = nextProjectGeneration(
-    useChatWorkbench.getState().projectGeneration,
-  );
-  useChatWorkbench.setState({ projectGeneration: generation });
   const snapshot =
     result.snapshot ??
     (await getWorkbenchPorts().project.getBootstrapSnapshot());
   if (snapshot.transitionEpoch !== result.transitionEpoch)
     throw new Error("Side chat projection has a different owner epoch");
-  await context.applyProjection(snapshot, generation);
+  await applySideChatSnapshotProjection(snapshot);
   return snapshot;
 }
 
@@ -96,15 +95,15 @@ async function nativeTransition(
 }
 
 async function exclusive<T>(work: () => Promise<T>): Promise<T> {
-  if (pending || useChatWorkbench.getState().projectTransitioning)
+  if (pending || readProjectTransitioning())
     throw new Error("Wait for the current project operation");
   pending = true;
-  useChatWorkbench.setState({ projectTransitioning: true });
+  setChatTransitioningFlag(true);
   try {
     return await work();
   } finally {
     pending = false;
-    useChatWorkbench.setState({ projectTransitioning: false });
+    setChatTransitioningFlag(false);
   }
 }
 
@@ -112,7 +111,7 @@ export async function openSideChat(
   parentChatId: string,
   quote: TranscriptQuote,
 ) {
-  const state = useChatWorkbench.getState();
+  const state = readChatWorkbenchSnapshot();
   const layout = currentProjectLayout(state);
   if (!layout) throw new Error("Open a project before starting a side chat");
   const existing = useSideChatState
@@ -170,7 +169,7 @@ export async function openSideChat(
             ),
         )
       : await getWorkbenchPorts().chat.createChat(layout, expected);
-    if (useChatWorkbench.getState().chatOwnershipEpoch !== ownershipEpoch)
+    if (readChatOwnershipEpoch() !== ownershipEpoch)
       throw new Error("Project changed while opening side chat");
     const snapshot = await applyTransition(result, expected);
     const created = snapshot.activeTabId;
@@ -186,12 +185,11 @@ export async function openSideChat(
     });
     return created;
   });
-  const current = useChatWorkbench.getState();
-  const intent = current.captureChatOwnership(id);
+  const intent = dispatchCaptureChatOwnership(id);
   if (
     !intent ||
-    !current.setChatHarnessSelection(intent, { harnessId, modelId }) ||
-    !current.attachChatContext(intent, quoteContext(quote))
+    !dispatchSetChatHarnessSelection(intent, { harnessId, modelId }) ||
+    !dispatchAttachChatContext(intent, quoteContext(quote))
   )
     throw new Error("The selection could not be attached to this side chat");
 }
@@ -212,7 +210,7 @@ export function cancelCloseSideChat() {
 export async function closeSideChat(id: string, dontAskAgain: boolean) {
   const next = replacement;
   replacement = null;
-  const state = useChatWorkbench.getState();
+  const state = readChatWorkbenchSnapshot();
   const side = useSideChatState
     .getState()
     .sides.find((entry) => entry.id === id);
@@ -246,10 +244,10 @@ export async function closeSideChat(id: string, dontAskAgain: boolean) {
         },
         expected,
       );
-      useChatWorkbench.setState({
-        tabs: state.tabs.filter((tab) => tab.id !== id),
-        activeTabId: side.parentChatId,
-      });
+      setBrowserSideChatClosedTabs(
+        state.tabs.filter((tab) => tab.id !== id),
+        side.parentChatId,
+      );
       if (dontAskAgain) confirmInBrowser = false;
     }
     useSideChatState.setState((current) => ({

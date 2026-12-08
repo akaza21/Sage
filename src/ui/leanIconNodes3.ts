@@ -1,4 +1,12 @@
 import { lucideIcon as leanIcon } from "./leanIconCore";
+export const GitCompareArrows = /* @__PURE__ */ leanIcon("git-compare-arrows", [
+  ["circle", { cx: "5", cy: "6", r: "3" }],
+  "M12 6h5a2 2 0 0 1 2 2v7",
+  "m15 9-3-3 3-3",
+  ["circle", { cx: "19", cy: "18", r: "3" }],
+  "M12 18H7a2 2 0 0 1-2-2V9",
+  "m9 15 3 3-3 3",
+]);
 export const Globe2 = /* @__PURE__ */ leanIcon("earth", [
   "M21.54 15H17a2 2 0 0 0-2 2v4.54",
   "M7 3.34V5a3 3 0 0 0 3 3a2 2 0 0 1 2 2c0 1.1.9 2 2 2a2 2 0 0 0 2-2c0-1.1.9-2 2-2h3.17",
@@ -19,11 +27,6 @@ export const History = /* @__PURE__ */ leanIcon("rotate-ccw-clock", [
 export const Home = /* @__PURE__ */ leanIcon("house", [
   "M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8",
   "M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
-]);
-export const Image = /* @__PURE__ */ leanIcon("image", [
-  ["rect", { width: "18", height: "18", x: "3", y: "3", rx: "2", ry: "2" }],
-  ["circle", { cx: "9", cy: "9", r: "2" }],
-  "m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21",
 ]);
 export const Info = /* @__PURE__ */ leanIcon("info", [
   ["circle", { cx: "12", cy: "12", r: "10" }],
@@ -49,14 +52,6 @@ export const ListTree = /* @__PURE__ */ leanIcon("list-tree", [
 export const LoaderCircle = /* @__PURE__ */ leanIcon("loader-circle", [
   "M21 12a9 9 0 1 1-6.219-8.56",
 ]);
-export const Lock = /* @__PURE__ */ leanIcon("lock", [
-  ["rect", { width: "18", height: "11", x: "3", y: "11", rx: "2", ry: "2" }],
-  "M7 11V7a5 5 0 0 1 10 0v4",
-]);
-export const Maximize2 = /* @__PURE__ */ leanIcon(
-  "maximize2 lucide-maximize-2",
-  ["M15 3h6v6", "m21 3-7 7", "m3 21 7-7", "M9 21H3v-6"],
-);
 export const MessageSquare = /* @__PURE__ */ leanIcon("message-square", [
   "M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z",
 ]);
@@ -73,7 +68,6 @@ export const Mic = /* @__PURE__ */ leanIcon("mic", [
   "M19 10v2a7 7 0 0 1-14 0v-2",
   ["rect", { x: "9", y: "2", width: "6", height: "13", rx: "3" }],
 ]);
-export const Minus = /* @__PURE__ */ leanIcon("minus", ["M5 12h14"]);
 export const NotebookText = /* @__PURE__ */ leanIcon("notebook-text", [
   "M2 6h4",
   "M2 10h4",
@@ -98,8 +92,4 @@ export const PanelRightClose = /* @__PURE__ */ leanIcon("panel-right-close", [
   ["rect", { width: "18", height: "18", x: "3", y: "3", rx: "2" }],
   "M15 3v18",
   "m8 9 3 3-3 3",
-]);
-export const Pencil = /* @__PURE__ */ leanIcon("pencil", [
-  "M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z",
-  "m15 5 4 4",
 ]);

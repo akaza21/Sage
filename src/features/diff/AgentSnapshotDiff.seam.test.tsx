@@ -6,17 +6,17 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearAcpProjectionRegistry } from "../../app/acp/acpProjectionRegistry";
-import { useAgentArtifactAdmissionStore } from "../../app/chat/agentArtifactAdmissionStore";
-import { useAgentArtifactFollowStore } from "../../app/chat/agentArtifactFollowStore";
+import { clearAcpProjectionRegistry } from "../chat/acp/state/acpProjectionRegistry";
+import { useAgentArtifactAdmissionStore } from "../../shared/state/agentArtifactAdmissionStore";
+import { useAgentArtifactFollowStore } from "../../shared/state/agentArtifactFollowStore";
 import {
   seedSnapshotOwner,
   snapshotPage,
   snapshotRef as ref,
   snapshotResource as resource,
-} from "../../app/chat/agentDiff.fixture";
-import { pinAgentChatOwner } from "../../app/chat/agentChatOwner";
-import { openAgentArtifact } from "../../app/chat/openAgentArtifact";
+} from "../chat/state/agentDiff.fixture";
+import { pinAgentChatOwner } from "../../shared/state/agentChatOwner";
+import { openAgentArtifact } from "../chat/state/openAgentArtifact";
 import { useWorkbenchStore } from "../../app/store";
 import { acpDesktop } from "../../services/acpDesktop";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";

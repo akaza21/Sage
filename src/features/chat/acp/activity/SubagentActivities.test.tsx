@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AcpItem } from "../../../../domain/acp";
-import { useSubagentPaneStore } from "../../../../app/subagentPaneStore";
+import { useSubagentPaneStore } from "../../../../shared/state/subagentPaneStore";
 import { CollaborationItem } from "./CollaborationItem";
 import { PrimaryActivities } from "./PrimaryActivities";
 import * as subagentActivity from "./subagentActivity";

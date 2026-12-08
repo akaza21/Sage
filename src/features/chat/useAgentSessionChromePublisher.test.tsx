@@ -2,7 +2,7 @@ import { renderHook } from "@testing-library/react";
 import { createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { AgentSessionChrome } from "../../app/chat/agentChatOwner";
+import type { AgentSessionChrome } from "../../shared/state/agentChatOwner";
 import type { AcpChatPage } from "../../domain/acp";
 import type { ChatMessage } from "../../domain/chat";
 import { useSideChatState } from "../../shared/state/sideChatState";

@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import type { SessionAccessMode } from "../../../domain/sessionAccessMode";
 import { AcpDesktopError } from "../../../services/acpDesktopCommand";
-import { chatAccessDraftPort } from "../../../app/chat/chatAccessDraftPort";
+import { chatAccessDraftPort } from "./chatAccessDraftPort";
 import { applyChatAccessDraft } from "./sessionAccessActions";
 
 export interface ChatAccessDraft {

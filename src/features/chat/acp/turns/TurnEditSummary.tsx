@@ -1,3 +1,4 @@
+import { readProjectGeneration } from "../../../../app/workbenchReads";
 import { memo, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { ChevronRight, FileText } from "../../../../ui/leanIcons";
@@ -14,7 +15,6 @@ import type { AgentArtifactOpenHandler } from "../../../../domain/agentArtifact"
 import { resourceKey } from "../../../../domain/resourceIdentity";
 import { isTauriRuntime } from "../../../../ports/desktopRuntime";
 import { acpDesktop } from "../../../../services/acpDesktop";
-import { useChatWorkbench } from "../../state/selectors";
 import { useAgentChangesState } from "../../../../shared/state/agentChangesState";
 import { editDiffAction, projectChatEditSummary } from "./chatEditSummary";
 import { chatFileChipBasename } from "../activity/FileChip";
@@ -153,13 +153,11 @@ export const TurnEditSummary = memo(function TurnEditSummary({
       ? resourceKey(editDiffAction(reviewable).resource!)
       : null,
   ) =>
-    useAgentChangesState
-      .getState()
-      .show(owner, useChatWorkbench.getState().projectGeneration, {
-        scope: reviewScope,
-        focusResourceKey,
-        turnId: turn?.id ?? null,
-      });
+    useAgentChangesState.getState().show(owner, readProjectGeneration(), {
+      scope: reviewScope,
+      focusResourceKey,
+      turnId: turn?.id ?? null,
+    });
   const reviewTurns = [
     ...new Set(
       summary.changes

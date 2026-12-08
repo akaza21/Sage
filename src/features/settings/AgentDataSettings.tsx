@@ -1,8 +1,5 @@
 import { useState } from "react";
-import {
-  useSettingsWorkbench,
-  settingsTransitionStore,
-} from "./state/selectors";
+import { runSettingsStaleChatCleanup } from "../../app/workbenchReads";
 import { errorMessage } from "../../domain/errors";
 import { isTauriRuntime } from "../../ports/nativeInvoke";
 import { countStaleChats } from "./api/settingsApi";
@@ -10,7 +7,10 @@ import { ConfirmDialog } from "../../ui/ConfirmDialog";
 import { Notice } from "../../ui/Notice";
 import { loadChatArchiveActions } from "../chat";
 import { SettingsRow } from "./SettingsRow";
-import { useProjectTransitioning } from "../../app/workbenchReads";
+import {
+  readWorkbenchError,
+  useProjectTransitioning,
+} from "../../app/workbenchReads";
 
 const DAY = 86_400_000;
 const PRESETS = [30, 90, 180];
@@ -53,10 +53,9 @@ export function AgentDataSettings() {
     run(async () => {
       setConfirm(null);
       const actions = await loadChatArchiveActions();
-      const { committed, stopped } = await actions.cleanUpProjectData(
-        settingsTransitionStore,
-        "delete_stale_chats",
-        { cutoff },
+      const { committed, stopped } = await runSettingsStaleChatCleanup(
+        actions.cleanUpProjectData,
+        cutoff,
       );
       // A cleanup that stopped part way reports why beside what it removed.
       setStatus(
@@ -65,8 +64,7 @@ export function AgentDataSettings() {
           : committed
             ? { message: "Old chats deleted." }
             : {
-                error:
-                  useSettingsWorkbench.getState().error ?? "Nothing deleted.",
+                error: readWorkbenchError() ?? "Nothing deleted.",
               },
       );
     });

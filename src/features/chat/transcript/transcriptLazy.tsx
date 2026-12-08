@@ -1,6 +1,5 @@
 import { useEffect, useState, type RefObject } from "react";
-import { useChatSlice } from "../../../app/store";
-import { isTranscriptQuote } from "../../../domain/transcriptQuote";
+import { useChatHasTranscriptQuote } from "../state/selectors";
 import { TranscriptPart } from "../lazyParts";
 
 export { TranscriptPart };
@@ -15,9 +14,7 @@ export function TranscriptInteractionsGate({
   contentRef: RefObject<HTMLElement | null>;
 }) {
   const [armed, setArmed] = useState<0 | 1 | 2>(0);
-  const quoted = useChatSlice((state) =>
-    Boolean(state.chatUiById[chatId]?.attachedContext?.some(isTranscriptQuote)),
-  );
+  const quoted = useChatHasTranscriptQuote(chatId);
   useEffect(() => {
     const content = contentRef.current;
     if (armed || !content) return;

@@ -2,7 +2,10 @@ import { renderHook } from "@testing-library/react";
 import { Terminal } from "@xterm/xterm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { notePlace, resetEditorHistory } from "../../app/editor/editorHistory";
+import {
+  notePlace,
+  resetEditorHistory,
+} from "../../features/files/state/editorHistory";
 import type { FileLocationNavigationRequest } from "../../features/files/state/types";
 import { useWorkbenchStore, type WorkbenchState } from "../../app/store";
 import type { ResourceRef } from "../../domain/resource";

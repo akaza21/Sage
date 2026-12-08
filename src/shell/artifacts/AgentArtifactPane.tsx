@@ -1,16 +1,21 @@
+import {
+  dispatchActivateTab,
+  dispatchCloseTab,
+  useActiveTabId,
+  useWorkbenchTabs,
+} from "../../app/workbenchReads";
 import { useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { PreviewTargetRef } from "../../domain/previewProjection";
-import { useAgentArtifactAdmissionStore } from "../../app/chat/agentArtifactAdmissionStore";
+import { useAgentArtifactAdmissionStore } from "../../shared/state/agentArtifactAdmissionStore";
 import {
   agentArtifactFollowRecordFor,
   sameAgentArtifactTarget,
   useAgentArtifactFollowStore,
   type AgentArtifactTarget,
-} from "../../app/chat/agentArtifactFollowStore";
-import { useWorkbenchStore } from "../../app/store";
-import { useBrowserSlice } from "../../app/store";
+} from "../../shared/state/agentArtifactFollowStore";
+import { useUserOpenedBrowserTabId } from "../state/agentSelectors";
 import { useRetainedElement } from "../../ui/useRetainedElement";
-import { agentArtifactAdmitted } from "./agentArtifactAdmission";
+import { agentArtifactAdmitted } from "../../domain/agentArtifactAdmission";
 import { AgentArtifactCollapsedPane } from "./AgentArtifactCollapsedPane";
 import { lazyParts } from "../../ui/lazyPartsFactory";
 import {
@@ -23,11 +28,10 @@ import {
   useFocusedArtifactPage,
   visibleAgentArtifacts,
 } from "./useFocusedArtifactPage";
+import { loadAgentPreviewSurface } from "../../features/preview";
 import { useAgentChangesPane, useChangesOnExpand } from "./useAgentChangesPane";
 
-const PreviewPart = lazyParts(
-  () => import("../../features/preview/AgentPreviewSurface"),
-);
+const PreviewPart = lazyParts(loadAgentPreviewSurface);
 const TabsPart = lazyParts(() => import("./AgentArtifactTabStrip"));
 
 export function AgentArtifactPane({
@@ -53,12 +57,11 @@ export function AgentArtifactPane({
   onPreviewTargetChange?: (target: PreviewTargetRef | null) => void;
   maximized?: boolean;
 } = {}) {
-  const tabs = useWorkbenchStore((s) => s.tabs);
-  const activeTabId = useWorkbenchStore((s) => s.activeTabId);
-  const userOpenedBrowserTabId = useBrowserSlice(
-    (s) => s.userOpenedBrowserTabId,
-  );
-  const { activateTab, closeTab } = useWorkbenchStore.getState();
+  const tabs = useWorkbenchTabs();
+  const activeTabId = useActiveTabId();
+  const userOpenedBrowserTabId = useUserOpenedBrowserTabId();
+  const activateTab = dispatchActivateTab;
+  const closeTab = dispatchCloseTab;
   const paneRef = useRef<HTMLElement | null>(null);
   const paneKeyDownRef = useRef<
     ((event: KeyboardEvent<HTMLElement>) => void) | null

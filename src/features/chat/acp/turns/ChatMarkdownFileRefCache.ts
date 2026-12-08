@@ -1,4 +1,5 @@
-import { useChatWorkbench } from "../../state/selectors";
+import { dispatchLoadDirectory } from "../../../../app/workbenchReads";
+import { readWorkbenchNavigationSnapshot as readChatWorkbenchSnapshot } from "../../../../app/workbenchReads";
 import { resourceKey } from "../../../../domain/resourceIdentity";
 import type { ResourceRef } from "../../../../domain/resource";
 import { acpDesktop } from "../../../../services/acpDesktop";
@@ -46,61 +47,40 @@ let activeResolver = acpDesktop.resolveChatFileReference;
 let globalEpoch = 0;
 let unsubscribeNotify: (() => void) | null = null;
 
-const projectEpochFor = (projectId: string) =>
-  projectEpochs.get(projectId) ?? 0;
-
-function resetAllState(): void {
-  globalEpoch += 1;
-  cache.clear();
-  inFlight.clear();
-  projectEpochs.clear();
-  pendingSweeps.clear();
-  byPath.clear();
-  negAbsByProject.clear();
-}
-
-function syncResolver(): void {
-  if (acpDesktop.resolveChatFileReference !== activeResolver) {
-    activeResolver = acpDesktop.resolveChatFileReference;
-    resetAllState();
-  }
-}
-
-const cacheKey = (projectId: string, rootKey: string, dest: string) =>
-  `${projectId}\0${rootKey}\0${dest}`;
-
-const normalizeNoticePath = (p: string) =>
+const epochOf = (id: string) => projectEpochs.get(id) ?? 0;
+const keyOf = (p: string, r: string, d: string) => `${p}\0${r}\0${d}`;
+const normPath = (p: string) =>
   p.replaceAll("\\", "/").replace(/^\/+|\/+$/g, "");
-
-function normalizeDestPath(dest: string): string {
-  const hash = dest.indexOf("#");
-  const base = (hash >= 0 ? dest.slice(0, hash) : dest)
-    .replaceAll("\\", "/")
-    .replace(/(?::\d+){1,2}$/, "");
-  return base.replace(/^(?:\.\/)+/, "").replace(/\/+$/, "");
-}
-
-const isAbsoluteLike = (p: string) =>
+const isAbs = (p: string) =>
   p.startsWith("/") || p.startsWith("~/") || /^[A-Za-z]:\//.test(p);
 
-function destMatchesNoticePath(dest: string, rel: string): boolean {
-  if (!rel || dest === rel || dest.startsWith(`${rel}/`)) return true;
-  if (!isAbsoluteLike(dest)) return false;
-  return dest.endsWith(`/${rel}`) || dest.includes(`/${rel}/`);
-}
+const normDest = (dest: string) => {
+  const hash = dest.indexOf("#");
+  return (hash >= 0 ? dest.slice(0, hash) : dest)
+    .replaceAll("\\", "/")
+    .replace(/(?::\d+){1,2}$/, "")
+    .replace(/^(?:\.\/)+/, "")
+    .replace(/\/+$/, "");
+};
 
-function indexAdd(map: Map<string, Set<string>>, k: string, v: string): void {
-  let set = map.get(k);
-  if (!set) map.set(k, (set = new Set()));
-  set.add(v);
-}
+const matchesNotice = (dest: string, rel: string) =>
+  !rel ||
+  dest === rel ||
+  dest.startsWith(`${rel}/`) ||
+  (isAbs(dest) && (dest.endsWith(`/${rel}`) || dest.includes(`/${rel}/`)));
 
-function indexDel(map: Map<string, Set<string>>, k: string, v: string): void {
-  const set = map.get(k);
-  if (!set) return;
-  set.delete(v);
-  if (set.size === 0) map.delete(k);
-}
+const idxAdd = (m: Map<string, Set<string>>, k: string, v: string) => {
+  let s = m.get(k);
+  if (!s) m.set(k, (s = new Set()));
+  s.add(v);
+};
+
+const idxDel = (m: Map<string, Set<string>>, k: string, v: string) => {
+  const s = m.get(k);
+  if (!s) return;
+  s.delete(v);
+  if (!s.size) m.delete(k);
+};
 
 function prefixKeys(prefix: string, rel: string): string[] {
   const keys: string[] = [];
@@ -113,12 +93,12 @@ function prefixKeys(prefix: string, rel: string): string[] {
   return keys;
 }
 
-function deleteCacheKey(key: string): void {
-  const entry = cache.get(key);
-  if (!entry) return;
+function delCache(key: string): void {
+  const e = cache.get(key);
+  if (!e) return;
   cache.delete(key);
-  if (entry.absNeg) indexDel(negAbsByProject, entry.projectId, key);
-  for (const idx of entry.indexKeys) indexDel(byPath, idx, key);
+  if (e.absNeg) idxDel(negAbsByProject, e.projectId, key);
+  for (const idx of e.indexKeys) idxDel(byPath, idx, key);
 }
 
 function writeCache(
@@ -128,26 +108,25 @@ function writeCache(
   normalizedDest: string,
   value: ResolvedChatFileRef | null,
 ): void {
-  deleteCacheKey(key);
+  delCache(key);
   let absNeg = false;
   let indexKeys: string[] = [];
   if (value === null) {
-    if (isAbsoluteLike(normalizedDest)) {
+    if (isAbs(normalizedDest)) {
       absNeg = true;
-      indexAdd(negAbsByProject, projectId, key);
+      idxAdd(negAbsByProject, projectId, key);
     } else if (normalizedDest) {
       indexKeys = prefixKeys(`n\0${projectId}\0`, normalizedDest);
     }
   } else {
-    const rel = normalizeNoticePath(value.resource.relativePath);
-    if (rel) {
+    const rel = normPath(value.resource.relativePath);
+    if (rel)
       indexKeys = prefixKeys(
         `p\0${projectId}\0${value.resource.rootId}\0`,
         rel,
       );
-    }
   }
-  for (const idx of indexKeys) indexAdd(byPath, idx, key);
+  for (const idx of indexKeys) idxAdd(byPath, idx, key);
   cache.set(key, {
     value,
     cachedAt: Date.now(),
@@ -159,51 +138,44 @@ function writeCache(
   });
   if (cache.size > MAX_CHAT_FILE_REF_CACHE_ENTRIES) {
     const oldest = cache.keys().next().value;
-    if (oldest !== undefined) deleteCacheKey(oldest);
+    if (oldest !== undefined) delCache(oldest);
   }
 }
 
-function invalidateProjectBroad(projectId: string): void {
-  projectEpochs.set(projectId, projectEpochFor(projectId) + 1);
+function invalidateBroad(projectId: string): void {
+  projectEpochs.set(projectId, epochOf(projectId) + 1);
   if (pendingSweeps.has(projectId)) return;
   pendingSweeps.add(projectId);
   const sweepGlobal = globalEpoch;
   queueMicrotask(() => {
     pendingSweeps.delete(projectId);
     if (globalEpoch !== sweepGlobal) return;
-    const epoch = projectEpochFor(projectId);
-    for (const [key, entry] of [...cache]) {
-      if (entry.projectId === projectId && entry.projectEpoch !== epoch)
-        deleteCacheKey(key);
-    }
-    for (const [key, entry] of inFlight) {
-      if (entry.projectId === projectId && entry.projectEpoch !== epoch) {
-        entry.invalidated = true;
-        inFlight.delete(key);
+    const ep = epochOf(projectId);
+    for (const [k, e] of [...cache])
+      if (e.projectId === projectId && e.projectEpoch !== ep) delCache(k);
+    for (const [k, e] of inFlight)
+      if (e.projectId === projectId && e.projectEpoch !== ep) {
+        e.invalidated = true;
+        inFlight.delete(k);
       }
-    }
   });
 }
 
-function invalidateForNotice(notice: WorkspaceNotifyNotice): void {
-  const { kind, projectId, rootId, relativePath } = notice;
-  if (kind === "resync" || kind === "ignored") {
-    invalidateProjectBroad(projectId);
-    return;
-  }
+function invalidateForNotice({
+  kind,
+  projectId,
+  rootId,
+  relativePath,
+}: WorkspaceNotifyNotice): void {
+  if (kind === "resync" || kind === "ignored")
+    return invalidateBroad(projectId);
   if (kind !== "created" && kind !== "deleted") return;
-  const rel = normalizeNoticePath(relativePath);
-  if (!rel) {
-    invalidateProjectBroad(projectId);
-    return;
-  }
-  for (const [key, entry] of inFlight) {
-    if (
-      entry.projectId === projectId &&
-      destMatchesNoticePath(entry.normalizedDest, rel)
-    ) {
-      entry.invalidated = true;
-      inFlight.delete(key);
+  const rel = normPath(relativePath);
+  if (!rel) return invalidateBroad(projectId);
+  for (const [k, e] of inFlight) {
+    if (e.projectId === projectId && matchesNotice(e.normalizedDest, rel)) {
+      e.invalidated = true;
+      inFlight.delete(k);
     }
   }
   const bucket = byPath.get(
@@ -211,19 +183,26 @@ function invalidateForNotice(notice: WorkspaceNotifyNotice): void {
       ? `n\0${projectId}\0${rel}`
       : `p\0${projectId}\0${rootId}\0${rel}`,
   );
-  if (bucket) {
-    for (const key of [...bucket]) deleteCacheKey(key);
-  }
+  if (bucket) for (const k of [...bucket]) delCache(k);
   if (kind === "created") {
-    const absBucket = negAbsByProject.get(projectId);
-    if (absBucket) {
-      for (const key of [...absBucket]) {
-        const entry = cache.get(key);
-        if (entry && destMatchesNoticePath(entry.normalizedDest, rel))
-          deleteCacheKey(key);
+    const abs = negAbsByProject.get(projectId);
+    if (abs) {
+      for (const k of [...abs]) {
+        const e = cache.get(k);
+        if (e && matchesNotice(e.normalizedDest, rel)) delCache(k);
       }
     }
   }
+}
+
+function resetAll(): void {
+  globalEpoch += 1;
+  cache.clear();
+  inFlight.clear();
+  projectEpochs.clear();
+  pendingSweeps.clear();
+  byPath.clear();
+  negAbsByProject.clear();
 }
 
 export function peekChatFileRefCache(
@@ -231,19 +210,19 @@ export function peekChatFileRefCache(
   rootKey: string,
   dest: string,
 ): ResolvedChatFileRef | null | undefined {
-  syncResolver();
-  const key = cacheKey(projectId, rootKey, dest);
+  if (acpDesktop.resolveChatFileReference !== activeResolver) {
+    activeResolver = acpDesktop.resolveChatFileReference;
+    resetAll();
+  }
+  const key = keyOf(projectId, rootKey, dest);
   const hit = cache.get(key);
   if (!hit) return undefined;
-  if (hit.projectEpoch !== projectEpochFor(projectId)) {
-    deleteCacheKey(key);
-    return undefined;
-  }
   if (
-    hit.value === null &&
-    Date.now() - hit.cachedAt >= NEGATIVE_CHAT_FILE_REF_TTL_MS
+    hit.projectEpoch !== epochOf(projectId) ||
+    (hit.value === null &&
+      Date.now() - hit.cachedAt >= NEGATIVE_CHAT_FILE_REF_TTL_MS)
   ) {
-    deleteCacheKey(key);
+    delCache(key);
     return undefined;
   }
   cache.delete(key);
@@ -259,22 +238,21 @@ export function resolveChatFileRefCached(
   const cached = peekChatFileRefCache(projectId, rootKey, dest);
   if (cached !== undefined) return Promise.resolve(cached);
   unsubscribeNotify ??= subscribeWorkspaceNotifySearch(invalidateForNotice);
-  const key = cacheKey(projectId, rootKey, dest);
-  const currentProjectEpoch = projectEpochFor(projectId);
+  const key = keyOf(projectId, rootKey, dest);
+  const ep = epochOf(projectId);
   const pending = inFlight.get(key);
   if (
     pending &&
     !pending.invalidated &&
-    pending.projectEpoch === currentProjectEpoch &&
+    pending.projectEpoch === ep &&
     pending.globalEpoch === globalEpoch
-  ) {
+  )
     return pending.promise;
-  }
-  const normalizedDest = normalizeDestPath(dest);
+  const normalizedDest = normDest(dest);
   const entry: InFlightEntry = {
     promise: Promise.resolve(null),
     projectId,
-    projectEpoch: currentProjectEpoch,
+    projectEpoch: ep,
     globalEpoch,
     normalizedDest,
     invalidated: false,
@@ -286,16 +264,9 @@ export function resolveChatFileRefCached(
         if (
           !entry.invalidated &&
           entry.globalEpoch === globalEpoch &&
-          entry.projectEpoch === projectEpochFor(projectId)
-        ) {
-          writeCache(
-            key,
-            projectId,
-            entry.projectEpoch,
-            normalizedDest,
-            result,
-          );
-        }
+          entry.projectEpoch === epochOf(projectId)
+        )
+          writeCache(key, projectId, ep, normalizedDest, result);
         return result;
       },
       () => null,
@@ -309,7 +280,7 @@ export function resolveChatFileRefCached(
 }
 
 export function clearChatFileRefCache(): void {
-  resetAllState();
+  resetAll();
   unsubscribeNotify?.();
   unsubscribeNotify = null;
 }
@@ -322,14 +293,14 @@ export async function resolveMarkdownRefs(
   links: (ResolvedChatFileRef | null)[];
   inlineRefs: ReadonlyMap<string, ResolvedInlineRef>;
 }> {
-  const getWb = useChatWorkbench.getState;
+  const getWb = readChatWorkbenchSnapshot;
   const wb = getWb();
   const rootKey =
     wb.project?.id === projectId
       ? wb.project.roots.map((r) => r.id).join(",")
       : "";
-  const resolveFile = (dest: string) =>
-    resolveChatFileRefCached(projectId, rootKey, dest);
+  const resolveFile = (d: string) =>
+    resolveChatFileRefCached(projectId, rootKey, d);
   const [links, inlineEntries] = await Promise.all([
     Promise.all(
       fileLinks.map(({ destination }) =>
@@ -339,15 +310,13 @@ export async function resolveMarkdownRefs(
     Promise.all(
       inlineCandidates.map(async (raw) => {
         try {
-          const normalized =
+          const norm =
             raw.includes("\\") && !/^[A-Za-z]:\\/.test(raw)
               ? raw.replaceAll("\\", "/")
               : raw;
-          const hit = normalized.endsWith("/")
-            ? null
-            : await resolveFile(normalized);
+          const hit = norm.endsWith("/") ? null : await resolveFile(norm);
           if (hit) return [raw, { kind: "file" as const, ...hit }] as const;
-          const rel = normalized.replace(/\/+$/, "");
+          const rel = norm.replace(/\/+$/, "");
           const cur = getWb();
           const root =
             cur.project?.id === projectId ? cur.project.roots[0] : null;
@@ -363,16 +332,16 @@ export async function resolveMarkdownRefs(
               rootId: root.id,
               relativePath: slash >= 0 ? rel.slice(0, slash) : "",
             };
-            const key = resourceKey(parent);
-            if (cur.directoryListings[key]?.phase !== "ready")
-              await cur.loadDirectory(parent);
-            const list = getWb().directoryListings[key];
+            const k = resourceKey(parent);
+            if (cur.directoryListings[k]?.phase !== "ready")
+              await dispatchLoadDirectory(parent);
+            const list = getWb().directoryListings[k];
             if (
               list?.phase === "ready" &&
               list.value.entries.some(
                 (e) => e.kind === "directory" && e.name === leaf,
               )
-            ) {
+            )
               return [
                 raw,
                 {
@@ -380,7 +349,6 @@ export async function resolveMarkdownRefs(
                   resource: { rootId: root.id, relativePath: rel },
                 },
               ] as const;
-            }
           }
         } catch {
           // Keep plain code when verification fails.

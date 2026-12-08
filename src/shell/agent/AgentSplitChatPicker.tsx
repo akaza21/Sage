@@ -1,22 +1,23 @@
+import { dispatchCreateChat } from "../state/agentSelectors";
+import {
+  dispatchActivateTab,
+  readActiveTabId,
+  useProjectTransitioning,
+  useWorkbenchTabs,
+} from "../../app/workbenchReads";
 import { useEffect, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { useWorkbenchStore } from "../../app/store";
 import { chatDisplayTitle } from "../../domain/chatTitle";
 import {
   keymapBinding,
   matchesPlatformChord,
 } from "../../domain/keymapRegistry";
-import {
-  ArrowRightLeft,
-  Columns2,
-  MessageSquare,
-  Plus,
-  X,
-} from "../../ui/leanIcons";
+import { ArrowRightLeft, MessageSquare, Plus, X } from "../../ui/leanIcons";
+import { Columns2 } from "../../ui/leanIconNodesLazy";
 import { MenuPopover } from "../../ui/MenuPopover";
 import { usesMetaModifier } from "../../ui/shortcutLabel";
-import { useAcpChatLiveSnapshot } from "../../features/chat/agent";
-import { TranscriptPart } from "../../features/chat/agent";
+import { useAcpChatLiveSnapshot } from "../../features/chat";
+import { TranscriptPart } from "../../features/chat";
 import { AgentNavigationPart } from "./agentTaskHeaderLazy";
 import { isSideChatId } from "../../shared/state/sideChatState";
 import {
@@ -24,9 +25,9 @@ import {
   useAgentChatSplitStore,
   type PersistentChatSplit,
 } from "./agentChatSplitStore";
-import type { AgentSessionChrome } from "../../app/chat/agentChatOwner";
+import type { AgentSessionChrome } from "../../shared/state/agentChatOwner";
 import type { WorkbenchTab } from "../../domain/chat";
-import type { ChatLiveSnapshot } from "../../features/chat/agent";
+import type { ChatLiveSnapshot } from "../../features/chat";
 
 export function AgentSplitChatPicker({
   menuId,
@@ -43,8 +44,8 @@ export function AgentSplitChatPicker({
   currentChatId: string;
   onDismiss: () => void;
 }) {
-  const tabs = useWorkbenchStore((s) => s.tabs);
-  const busy = useWorkbenchStore((s) => s.projectTransitioning);
+  const tabs = useWorkbenchTabs();
+  const busy = useProjectTransitioning();
   const candidates = tabs
     .filter(
       (t) =>
@@ -56,7 +57,7 @@ export function AgentSplitChatPicker({
     useAgentChatSplitStore
       .getState()
       .openChatToSide(projectId, currentChatId, id);
-    void useWorkbenchStore.getState().activateTab(id);
+    void dispatchActivateTab(id);
     onDismiss();
   };
 
@@ -65,9 +66,7 @@ export function AgentSplitChatPicker({
     const split = useAgentChatSplitStore.getState();
     split.setPendingSplitOrigin(currentChatId);
     onDismiss();
-    void useWorkbenchStore
-      .getState()
-      .createChat(projectId)
+    void dispatchCreateChat(projectId)
       .then((r) =>
         r.status === "confirmed"
           ? split.consumePendingSplitOrigin(projectId, r.chatId)
@@ -217,8 +216,8 @@ export function AgentSplitRuntime({
     if (p && s) return;
     const survivor = p ? pair.primaryChatId : s ? pair.secondaryChatId : null;
     useAgentChatSplitStore.getState().clearChatSplit(projectId);
-    if (survivor && useWorkbenchStore.getState().activeTabId !== survivor)
-      void useWorkbenchStore.getState().activateTab(survivor);
+    if (survivor && readActiveTabId() !== survivor)
+      void dispatchActivateTab(survivor);
   }, [chatIds, pair, projectId]);
 
   useEffect(() => {
@@ -226,7 +225,7 @@ export function AgentSplitRuntime({
     const focusPane = (i: 0 | 1) => {
       const id = displayedIds[i];
       if (!id) return;
-      void useWorkbenchStore.getState().activateTab(id);
+      void dispatchActivateTab(id);
       const pane = document.querySelector<HTMLElement>(
         `.agent-chat-pane[data-chat-id="${CSS.escape(id)}"]`,
       );

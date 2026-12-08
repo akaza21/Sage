@@ -1,6 +1,10 @@
+import {
+  readOpenProject,
+  readOpenProjectId,
+  readWorkbenchTabs,
+} from "../../app/workbenchReads";
 import { useEffect, useSyncExternalStore } from "react";
 import { usePinnedAppsStore } from "../../features/browser";
-import { useWorkbenchStore } from "../../app/store";
 
 export interface BrowserTabDragState {
   tabId: string;
@@ -127,8 +131,7 @@ async function pinTabToSpaces(
   projectId: string | null,
   scope: "global" | "project" = "global",
 ) {
-  const effectiveProjectId =
-    projectId ?? useWorkbenchStore.getState().project?.id ?? null;
+  const effectiveProjectId = projectId ?? readOpenProject()?.id ?? null;
   const store = usePinnedAppsStore.getState();
   const existing = findSpaceForTab(store.apps, tab.id, tab.url);
   if (existing) return existing;
@@ -152,8 +155,7 @@ export async function toggleTabPinToSpaces(
   tab: { id: string; url?: string | null; title?: string | null },
   projectId: string | null,
 ) {
-  const effectiveProjectId =
-    projectId ?? useWorkbenchStore.getState().project?.id ?? null;
+  const effectiveProjectId = projectId ?? readOpenProject()?.id ?? null;
   const store = usePinnedAppsStore.getState();
   const existing = findSpaceForTab(store.apps, tab.id, tab.url);
   if (existing) {
@@ -171,13 +173,12 @@ export function useBrowserTabPointerDrag() {
       const target = event.target.closest<HTMLElement>("[data-browser-tab-id]");
       const tabId = target?.getAttribute("data-browser-tab-id");
       if (!target || !tabId) return;
-      const wb = useWorkbenchStore.getState();
-      const tab = wb.tabs.find(
+      const tab = readWorkbenchTabs().find(
         (candidate) => candidate.id === tabId && candidate.kind === "browser",
       );
       if (!tab || !canPinBrowserUrl(tab.browserUrl)) return;
       const url = tab.browserUrl!.trim();
-      const projectId = wb.project?.id ?? null;
+      const projectId = readOpenProjectId();
       const pointerId = event.pointerId;
       const startX = event.clientX;
       const startY = event.clientY;

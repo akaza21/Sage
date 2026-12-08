@@ -1,8 +1,8 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { useAcpPageHead } from "../../../app/acp/acpPageSelectors";
-import { acpProjectionStoreFor } from "../../../app/acp/acpProjectionRegistry";
+import { useAcpPageHead } from "../acp/state/acpPageSelectors";
+import { acpProjectionStoreFor } from "../acp/state/acpProjectionRegistry";
 import type { ImportedHistory } from "../../../services/nativeSessionImport";
-import { useChatWorkbench } from "../state/selectors";
+
 import type { AcpChatPage, ProjectGeneration } from "../../../domain/acp";
 import { getGoalChatPage } from "../../../services/acpGoalDesktop";
 import { turnViews, type TurnView } from "../home/newProjectChat";
@@ -11,7 +11,12 @@ import { TurnDaySeparator } from "../acp/turns/AcpTurnDates";
 import { useTurnDayTimestamps } from "../acp/turns/useTurnDayTimestamps";
 import { GitBranch } from "../../../ui/leanIcons";
 import "./fork-history.css";
-import { useNativeTransitionEpoch } from "../../../app/workbenchReads";
+import {
+  dispatchActivateTab,
+  useNativeTransitionEpoch,
+  useOpenProjectId,
+  useWorkbenchTabs,
+} from "../../../app/workbenchReads";
 export function ForkDivider({
   parentChatId,
   forkTurnId,
@@ -21,10 +26,12 @@ export function ForkDivider({
   forkTurnId?: string;
   forkChatId?: string;
 }) {
-  const open = useChatWorkbench((state) =>
-    state.tabs.some((tab) => tab.kind === "chat" && tab.id === parentChatId),
+  const tabs = useWorkbenchTabs();
+  const open = Boolean(
+    parentChatId &&
+    tabs.some((t) => t.kind === "chat" && t.id === parentChatId),
   );
-  const activateTab = useChatWorkbench((state) => state.activateTab);
+  const activateTab = dispatchActivateTab;
   const inherited = useInheritedHistory(parentChatId, forkTurnId, forkChatId);
   return (
     <>
@@ -155,7 +162,7 @@ function useInheritedHistory(
   forkTurnId: string | undefined,
   forkChatId?: string,
 ) {
-  const projectId = useChatWorkbench((state) => state.project?.id);
+  const projectId = useOpenProjectId() ?? undefined;
   const generation = useNativeTransitionEpoch();
   const [inherited, setInherited] = useState<Inherited | null>(null);
   useEffect(() => {

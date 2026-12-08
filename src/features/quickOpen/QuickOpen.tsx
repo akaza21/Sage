@@ -1,9 +1,14 @@
+import {
+  dispatchOpenFile,
+  dispatchOpenFileLocation,
+  useActiveTabId,
+  useNativeTransitionEpoch,
+  useOpenProject,
+} from "../../app/workbenchReads";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 
 import { useActiveOption } from "../../ui/listNavigation";
 import { useNativePageLayer } from "../../ui/nativePageLayers";
-
-import { useQuickOpenWorkbench } from "./state/selectors";
 
 import {
   nextQuickOpenStamp,
@@ -19,32 +24,17 @@ import {
 import { usesMetaModifier } from "../../ui/shortcutLabel";
 import { WorkbenchFileKindIcon as FileKindIcon } from "../../shared/state/workbenchSlots";
 import type * as PaletteCommandsModule from "./paletteCommands";
-import type { PaletteCommand } from "./paletteCommands";
 import { queryQuickOpen } from "./api/quickOpenGateway";
 import { recentFiles } from "./quickOpenState";
-import { captureAgentChatReturnAnchor } from "../../app/chat/agentReturnAnchor";
+import { captureAgentChatReturnAnchor } from "../chat";
 import type { WorkbenchWindowMode } from "../../shared/state/workbenchWindowMode";
-import { pinnedAgentChatOwner } from "../../app/chat/agentChatOwner";
-import {
-  activeFile,
-  COMMAND_FOCUS_GRACE_MS,
-  focusBack,
-  Highlighted,
-  INDEXING_DELAY_MS,
-  matchKey,
-  MAX_REFRESH_RETRIES,
-  REFRESH_RETRY_MS,
-  requestKey,
-  ShortcutKeys,
-} from "./ShortcutKeys";
+import { pinnedAgentChatOwner } from "../../shared/state/agentChatOwner";
+import * as sk from "./ShortcutKeys";
 import "./quick-open.css";
 
 let cachedPaletteModule: typeof PaletteCommandsModule | null = null;
 const loadPaletteModule = () =>
-  import("./paletteCommands").then((mod) => {
-    cachedPaletteModule = mod;
-    return mod;
-  });
+  import("./paletteCommands").then((mod) => (cachedPaletteModule = mod));
 
 type Answer = QuickOpenResponse & { key: string };
 type Failure = { key: string; message: string };
@@ -59,10 +49,9 @@ export default function QuickOpen({
   windowMode?: WorkbenchWindowMode;
   onClose: () => void;
 }) {
-  const project = useQuickOpenWorkbench((state) => state.project);
-  const epoch = useQuickOpenWorkbench((state) => state.nativeTransitionEpoch);
-  // The command list depends on the active tab.
-  useQuickOpenWorkbench((state) => state.activeTabId);
+  const project = useOpenProject();
+  const epoch = useNativeTransitionEpoch();
+  useActiveTabId();
   const listId = useId();
   const [text, setText] = useState(seed);
   const [answer, setAnswer] = useState<Answer | null>(null);
@@ -95,19 +84,18 @@ export default function QuickOpen({
       : [];
   const { query, line, column } = parseQuickOpenInput(commandMode ? "" : text);
   const bareLine = query === "" && line !== null;
-  const key = projectId ? requestKey(projectId, epoch, query) : "";
+  const key = projectId ? sk.requestKey(projectId, epoch, query) : "";
   const error = failure?.key === key ? failure.message : null;
 
   const close = (restoreFocus: boolean) => {
     if (closed.current) return;
     closed.current = true;
     onClose();
-    if (restoreFocus) focusBack(returnFocus.current, windowMode);
+    if (restoreFocus) sk.focusBack(returnFocus.current, windowMode);
   };
 
   const open = (match: QuickOpenMatch | undefined) => {
-    const state = useQuickOpenWorkbench.getState();
-    const target = bareLine ? activeFile() : match;
+    const target = bareLine ? sk.activeFile() : match;
     if (!projectId || !target) return;
     const resource = {
       rootId: target.rootId,
@@ -122,7 +110,7 @@ export default function QuickOpen({
       );
     }
     if (line) {
-      void state.openFileLocation({
+      void dispatchOpenFileLocation({
         projectId,
         transitionEpoch: epoch,
         resource,
@@ -131,10 +119,12 @@ export default function QuickOpen({
         selection: { kind: "caret" },
       });
     } else {
-      void state.openFile(resource);
+      void dispatchOpenFile(resource);
     }
   };
-  const runCommand = (command: PaletteCommand | undefined) => {
+  const runCommand = (
+    command: PaletteCommandsModule.PaletteCommand | undefined,
+  ) => {
     if (!command) return;
     if (command.run === "files") {
       setText("");
@@ -149,8 +139,8 @@ export default function QuickOpen({
     setTimeout(() => {
       const focused = document.activeElement;
       if (!focused || focused === document.body)
-        focusBack(previous, windowMode);
-    }, COMMAND_FOCUS_GRACE_MS);
+        sk.focusBack(previous, windowMode);
+    }, sk.COMMAND_FOCUS_GRACE_MS);
   };
   const openLatest = useRef(open);
   useEffect(() => {
@@ -163,9 +153,9 @@ export default function QuickOpen({
     let current = true;
     const indexingTimer = setTimeout(
       () => setIndexing(true),
-      INDEXING_DELAY_MS,
+      sk.INDEXING_DELAY_MS,
     );
-    const asked = requestKey(projectId, epoch, query);
+    const asked = sk.requestKey(projectId, epoch, query);
     const fail = (message: string) => {
       clearTimeout(indexingTimer);
       setIndexing(false);
@@ -200,8 +190,11 @@ export default function QuickOpen({
             openLatest.current(response.results[0]);
             return;
           }
-          if (response.refreshing && attempt < MAX_REFRESH_RETRIES) {
-            retry = setTimeout(() => ask(attempt + 1, false), REFRESH_RETRY_MS);
+          if (response.refreshing && attempt < sk.MAX_REFRESH_RETRIES) {
+            retry = setTimeout(
+              () => ask(attempt + 1, false),
+              sk.REFRESH_RETRY_MS,
+            );
           }
         },
         (reason: unknown) => {
@@ -222,7 +215,7 @@ export default function QuickOpen({
   const results = bareLine || commandMode ? [] : (answer?.results ?? []);
   const itemKeys = commandMode
     ? commands.map((command) => command.id)
-    : results.map(matchKey);
+    : results.map(sk.matchKey);
   const {
     activeIndex: active,
     activeId: activeKey,
@@ -289,7 +282,7 @@ export default function QuickOpen({
     status = paletteMod && commands.length === 0 ? "No matching commands." : "";
   } else if (!projectId) status = "Open a project to find its files.";
   else if (bareLine) {
-    status = activeFile()
+    status = sk.activeFile()
       ? `Press Enter to go to line ${line} in the active file.`
       : "Open a file to go to a line in it.";
   } else if (error) status = error;
@@ -375,7 +368,7 @@ export default function QuickOpen({
             >
               <span className="quick-open__name">{command.label}</span>
               {command.shortcut ? (
-                <ShortcutKeys label={command.shortcut} />
+                <sk.ShortcutKeys label={command.shortcut} />
               ) : null}
             </li>
           ))}
@@ -383,7 +376,7 @@ export default function QuickOpen({
             const base = match.relativePath.lastIndexOf("/") + 1;
             return (
               <li
-                key={matchKey(match)}
+                key={sk.matchKey(match)}
                 id={`${listId}-${index}`}
                 className="quick-open__row"
                 role="option"
@@ -394,7 +387,7 @@ export default function QuickOpen({
                   <FileKindIcon path={match.relativePath} size={16} />
                 </span>
                 <span className="quick-open__name">
-                  <Highlighted
+                  <sk.Highlighted
                     text={match.relativePath.slice(base)}
                     offset={base}
                     positions={match.positions}
@@ -402,7 +395,7 @@ export default function QuickOpen({
                 </span>
                 {base > 0 ? (
                   <span className="quick-open__folder">
-                    <Highlighted
+                    <sk.Highlighted
                       text={match.relativePath.slice(0, base - 1)}
                       offset={0}
                       positions={match.positions}

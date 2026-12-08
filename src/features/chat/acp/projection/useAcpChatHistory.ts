@@ -1,8 +1,11 @@
 import { useCallback } from "react";
 import { useStore } from "zustand";
 
-import { acpProjectionStoreFor } from "../../../../app/acp/acpProjectionRegistry";
-import { useChatWorkbench } from "../../state/selectors";
+import { acpProjectionStoreFor } from "../state/acpProjectionRegistry";
+import {
+  useChatProjectReady,
+  useResolvedAcpChatId,
+} from "../../state/selectors";
 import { errorMessage } from "../../../../domain/errors";
 import { getGoalChatPage } from "../../../../services/acpGoalDesktop";
 import { currentContext } from "./useAcpChatActions";
@@ -16,21 +19,13 @@ export function useAcpChatHistory(boundChatId?: string | null) {
   const historyLoad = useStore(store, (state) => state.historyLoad);
   const historyError = useStore(store, (state) => state.historyError);
   const onReloadHistory = useStore(store, (state) => state.requestReload);
-  const resolvedChatId = useChatWorkbench(
-    (state) =>
-      boundChatId ??
-      (state.tabs.find((tab) => tab.id === state.activeTabId)?.kind === "chat"
-        ? state.activeTabId
-        : null),
-  );
+  const resolvedChatId = useResolvedAcpChatId(boundChatId);
   const firstPageError = useStore(store, (state) =>
     state.page ? null : state.error,
   );
   // A chat is resolved in a settled project, so its first page is on the
   // way even before the projection's effect has begun loading it.
-  const projectReady = useChatWorkbench(
-    (state) => !!state.project && !state.projectTransitioning,
-  );
+  const projectReady = useChatProjectReady();
 
   const loadEarlier = useCallback(() => {
     const projection = acpProjectionStoreFor(boundChatId).getState();

@@ -241,7 +241,7 @@ test("a prompt that ran a listed command shows the command beside what was typed
   await settleChatProjections(page);
   await page.evaluate(async () => {
     const [{ acpProjectionStoreFor }, ids] = await Promise.all([
-      import("/src/app/acp/acpProjectionRegistry.ts"),
+      import("/src/features/chat/acp/state/acpProjectionRegistry.ts"),
       import("/tests/ui/fixtures/visualFixtureIds.ts"),
     ]);
     const chatId = document.querySelector<HTMLElement>(
@@ -300,7 +300,7 @@ test("a /review that named its target shows the command and the target", async (
   await settleChatProjections(page);
   await page.evaluate(async () => {
     const [{ acpProjectionStoreFor }, ids] = await Promise.all([
-      import("/src/app/acp/acpProjectionRegistry.ts"),
+      import("/src/features/chat/acp/state/acpProjectionRegistry.ts"),
       import("/tests/ui/fixtures/visualFixtureIds.ts"),
     ]);
     const chatId = document.querySelector<HTMLElement>(
@@ -399,7 +399,7 @@ test("a typed terminal-only command offers copy, text and a focused terminal wit
     ] = await Promise.all([
       import("/src/services/acpCommandsDesktop.ts"),
       import("/src/services/acpDesktop.ts"),
-      import("/src/app/chat/sessionAccessModeStore.ts"),
+      import("/src/shared/state/sessionAccessModeStore.ts"),
     ]);
     useSessionAccessModeStore.setState({ ready: true });
     const sent: string[] = [];
@@ -453,7 +453,10 @@ test("a typed terminal-only command offers copy, text and a focused terminal wit
   // the real dock controller, tab creation adapter, input adapter and xterm.
   await page.evaluate(async () => {
     const [{ useTerminalDockStore }, { useWorkbenchStore }] = await Promise.all(
-      [import("/src/app/terminalDockStore.ts"), import("/src/app/store.ts")],
+      [
+        import("/src/shared/state/terminalDockStore.ts"),
+        import("/src/app/store.ts"),
+      ],
     );
     const input: string[] = [];
     Object.assign(window, { terminalInput: input });

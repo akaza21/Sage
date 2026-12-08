@@ -8,8 +8,8 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { acpProjectionStoreFor } from "../../../app/acp/acpProjectionRegistry";
-import { snapshotPage } from "../../../app/chat/agentDiff.fixture";
+import { acpProjectionStoreFor } from "../acp/state/acpProjectionRegistry";
+import { snapshotPage } from "../state/agentDiff.fixture";
 import type { AcpChatPage, TurnProjection } from "../../../domain/acp";
 import "../acp/projection/AcpChatProjection";
 import { AcpChatPresentation } from "../acp/AcpChatPresentation";
@@ -93,10 +93,10 @@ it("completes without a placeholder row before the worked summary", async () => 
     { ...textItem(), ordinal: 3, lifecycle: "completed" },
   ];
   presentation(projection);
-  const prompt = await screen.findByText("Check this change");
   const trigger = await within(turnSection(1)).findByRole("button", {
     name: "Message actions",
   });
+  const prompt = await screen.findByText("Check this change");
   const summary = within(turnSection(1))
     .getByText("Worked for 5s")
     .closest(".chat-transcript-work")!;

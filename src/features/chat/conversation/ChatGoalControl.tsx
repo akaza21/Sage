@@ -1,5 +1,6 @@
-import { Maximize2, Trash2 } from "../../../ui/leanIcons";
-import { Target } from "../../../ui/leanIconNodesLazy";
+import { Trash2 } from "../../../ui/leanIcons";
+import { Maximize2, Target } from "../../../ui/leanIconNodesLazy";
+
 import { lucideIcon } from "../../../ui/leanIconCore";
 
 const Pause = /* @__PURE__ */ lucideIcon("pause", [

@@ -192,7 +192,7 @@ for (const viewport of [
     await settleChatProjections(page);
     await page.evaluate(async () => {
       const { acpProjectionStoreFor } =
-        await import("/src/app/acp/acpProjectionRegistry.ts");
+        await import("/src/features/chat/acp/state/acpProjectionRegistry.ts");
       const { useWorkbenchStore } = await import("/src/app/store.ts");
       const store = acpProjectionStoreFor(
         useWorkbenchStore.getState().activeTabId,

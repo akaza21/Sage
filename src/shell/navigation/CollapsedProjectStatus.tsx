@@ -1,8 +1,8 @@
-import { usePinnedAgentChatOwner } from "../../app/chat/agentChatOwner";
-import { useWorkbenchStore } from "../../app/store";
+import { useActiveTabId } from "../../app/workbenchReads";
+import { usePinnedAgentChatOwner } from "../../shared/state/agentChatOwner";
 import type { AgentRailChat } from "../../domain/project";
-import { useChatReadMarks } from "../../features/chat/agent";
-import { sessionRailUnreadVisible } from "../../features/chat/agent";
+import { useChatReadMarks } from "../../features/chat";
+import { sessionRailUnreadVisible } from "../../features/chat";
 import { useAgentRailInteractions } from "./agentRailInteractions";
 import { ProjectChatRailGlyph } from "./ProjectChatRailGlyph";
 import { useParentChatStatus } from "../../shared/state/sideChatState";
@@ -30,9 +30,7 @@ function useCollapsedProjectState(
 ): AgentRailTrailingState | null {
   const interactions = useAgentRailInteractions();
   const parentChatStatus = useParentChatStatus();
-  const activeTabId = useRailChatId(
-    useWorkbenchStore((state) => state.activeTabId),
-  );
+  const activeTabId = useRailChatId(useActiveTabId());
   const viewedChatId = useRailChatId(usePinnedAgentChatOwner() ?? activeTabId);
   const readMarks = useChatReadMarks();
   // Same per-chat state as the expanded rows; the most urgent one wins.

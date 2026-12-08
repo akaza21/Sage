@@ -7,10 +7,10 @@ import {
   cachedHarnessModels,
   harnessModelIdentity,
   harnessModelCache,
-} from "../../../app/harnessModelCache";
+} from "../../harness";
 import { ComposerContext } from "../composer/ComposerContext";
 
-import { useChatWorkbench } from "../state/selectors";
+import { useChatHarnessControlsState } from "../state/selectors";
 import "../../../styles/harness-picker.css";
 import {
   sessionConfigControls,
@@ -26,10 +26,10 @@ import {
   ComposerMenuLoading,
   ProjectScopeChip,
 } from "../commands/ComposerMenuLoading";
-import type { DraftEffort } from "./ComposerEffortControl";
 import {
   ComposerModelControls,
   useComposerModelSelection,
+  type DraftEffort,
 } from "./ComposerModelControls";
 import { useInheritedComposerModel } from "./inheritedComposerModelState";
 import { usePlanAccess } from "./usePlanAccess";
@@ -71,13 +71,15 @@ export function ChatHarnessControls({
   onSelectModel,
   onModeRemoved,
 }: ChatHarnessControlsProps) {
-  const harnesses = useChatWorkbench((s) => s.harnesses);
-  const internalProject = useChatWorkbench(
-    (s) => s.project?.isInternal === true,
-  );
-  const hasProjects = useChatWorkbench((s) => s.projects.length > 0);
-  const projectId = useChatWorkbench((s) => s.project?.id ?? null);
-  const projectTransitioning = useChatWorkbench((s) => s.projectTransitioning);
+  const {
+    harnesses,
+    internalProject,
+    hasProjects,
+    projectId,
+    projectTransitioning,
+    globalModels,
+    activeDiscoveryPhase,
+  } = useChatHarnessControlsState(selectedHarnessId, discoveryPhase);
   const {
     active,
     modelId,
@@ -90,9 +92,6 @@ export function ChatHarnessControls({
     projectTransitioning,
     turnBusy,
     modelChangeDuringTurn === true,
-  );
-  const globalModels = useChatWorkbench((s) =>
-    selectedHarnessId === s.selectedHarnessId ? s.models : null,
   );
   const selectedHarness = harnesses.find(
     (item) => item.id === selectedHarnessId,
@@ -214,11 +213,6 @@ export function ChatHarnessControls({
     dismiss();
     modelTrigger.current?.focus();
   };
-  const activeDiscoveryPhase = useChatWorkbench((s) =>
-    selectedHarnessId === s.selectedHarnessId
-      ? s.harnessDiscoveryPhase
-      : (discoveryPhase ?? "ready"),
-  );
   const h = selectedHarness;
   const harnessAttention =
     !h ||

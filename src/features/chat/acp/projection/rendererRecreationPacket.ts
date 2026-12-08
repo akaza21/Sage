@@ -1,7 +1,7 @@
 import {
   MAX_VISIBLE_ACP_PROJECTION_SLOTS,
   occupiedAcpProjectionSlotCount,
-} from "../../../../app/acp/acpProjectionRegistry";
+} from "../state/acpProjectionRegistry";
 import type { HarnessDefinition } from "../../../../domain/harness";
 import type { WorkbenchWindowMode } from "../../../../shared/state/workbenchWindowMode";
 import {

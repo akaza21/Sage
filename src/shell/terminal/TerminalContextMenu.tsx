@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { invokeNative, isTauriRuntime } from "../../ports/nativeInvoke";
+import { isTauriRuntime } from "../../ports/desktopRuntime";
+import { readTerminalClipboardText } from "../../ports/workbenchNativePort";
 import { MenuPopover } from "../../ui/MenuPopover";
 import { pointerPopoverPosition } from "../../ui/pointerPopoverPosition";
 
@@ -54,9 +55,7 @@ function pasteClip(term: TerminalClipboardTarget, active: () => boolean): void {
   void (async () => {
     const text =
       (isTauriRuntime()
-        ? await invokeNative<string>("read_terminal_clipboard_text").catch(
-            () => "",
-          )
+        ? await readTerminalClipboardText().catch(() => "")
         : "") || (await navigator.clipboard?.readText?.().catch(() => ""));
     if (text && active()) term.paste(text);
   })();

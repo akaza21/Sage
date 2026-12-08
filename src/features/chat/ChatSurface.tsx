@@ -3,8 +3,18 @@ import { useRetainedElement } from "../../ui/useRetainedElement";
 import {
   AgentSessionChromeContext,
   usePinnedAgentChatOwner,
-} from "../../app/chat/agentChatOwner";
-import { useChatWorkbench } from "./state/selectors";
+} from "../../shared/state/agentChatOwner";
+import {
+  useActiveTabId,
+  useChatMessages,
+  useHarnesses,
+  useNativeTransitionEpoch,
+  useOpenProject,
+  useProjectTransitioning,
+  useWorkbenchError,
+} from "../../app/workbenchReads";
+import { usePendingFirstSendForChat } from "./state/selectors";
+import { setPendingFirstSendState } from "./state/chatActionSelectors";
 import { composerProblem } from "./composer/ComposerStatusNotices";
 import { BoundChatComposerRegion } from "./composer/BoundChatComposerRegion";
 import { ChatTranscript } from "./transcript/ChatTranscript";
@@ -44,9 +54,13 @@ const EMPTY_PROJECT_ROOTS = [] as const;
 export function ChatSurface({ chatId }: { chatId?: string } = {}) {
   const focusedChatId = usePinnedAgentChatOwner();
   const setAgentSessionChrome = useContext(AgentSessionChromeContext);
-  const messages = useChatWorkbench((state) => state.messages);
-  const activeTabId = useChatWorkbench((state) => state.activeTabId);
-  const harnesses = useChatWorkbench((state) => state.harnesses);
+  const activeTabId = useActiveTabId();
+  const messages = useChatMessages();
+  const harnesses = useHarnesses();
+  const epoch = useNativeTransitionEpoch();
+  const project = useOpenProject();
+  const projectTransitioning = useProjectTransitioning();
+  const error = useWorkbenchError();
   const {
     page: acpPage,
     selectedHarnessId,
@@ -55,25 +69,7 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
     chooseHarness,
     chooseModel,
   } = useChatHarnessSelection(chatId);
-  const {
-    attachedContext,
-    imagePreviews,
-    imageUploading,
-    addImages,
-    queuedPrompts,
-    sending,
-    chatError,
-    setComposerText,
-    removeAttachedContext,
-    sendPrompt,
-    queuePrompt,
-    updateQueuedPrompt,
-    steerQueuedPrompt,
-  } = useBoundChatComposerMeta(chatId, acpPage ?? null);
-  const projectTransitioning = useChatWorkbench((s) => s.projectTransitioning);
-  const epoch = useChatWorkbench((state) => state.nativeTransitionEpoch);
-  const project = useChatWorkbench((state) => state.project);
-  const error = useChatWorkbench((state) => state.error);
+  const meta = useBoundChatComposerMeta(chatId, acpPage ?? null);
   const acpRetentionIncomplete = useAcpRetentionIncomplete(chatId);
   const acpLoadFailure = useAcpChatLoadFailure(chatId);
   const acpActions = useAcpChatActions(chatId);
@@ -87,72 +83,63 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
     useRetainedElement<HTMLDivElement>();
   const composerFieldId = chatId ? `prompt-${chatId}` : "prompt";
   const focused = chatId == null || focusedChatId === chatId;
+  const surface = useChatSurfaceModel({
+    harnesses,
+    selectedHarnessId,
+    selectedModelId,
+    page: acpPage,
+    discoveryPhase,
+    attachedContext: meta.attachedContext,
+    imageUploading: meta.imageUploading,
+    sending: meta.sending,
+    chatError: meta.chatError,
+    chatLoadFailed: Boolean(acpLoadFailure.error),
+    projectTransitioning,
+    focused,
+    acpActions,
+    sendPrompt: meta.sendPrompt,
+    queuePrompt: meta.queuePrompt,
+    queuedPromptCount: meta.queuedPrompts.length,
+    queueSavePending: meta.queuedPrompts.some(
+      (prompt) => prompt.status === "saving",
+    ),
+  });
   const {
     selectedHarness,
     selectedSession,
     useNativeAcp,
     availableBinding,
-    harnessStatus,
     foregroundError,
     modeError,
     modeChanging,
     actionBusy,
     activeAcpTurn,
-    workingTurnCount,
-    canCloseSession,
-    canEndSession,
     canPrompt,
     sessionHarnessId,
     accessTarget,
     sessionModelId,
     usage,
     composerEnabled,
-    composerSizing,
     queueAvailable,
     composerHotkeyEnabled,
-    imageInput,
     submit,
-    closeSession,
-    endSession,
     cancelTurn,
     steerAvailable,
-    openResource,
-    openResourceInEditor,
-  } = useChatSurfaceModel({
-    harnesses,
-    selectedHarnessId,
-    selectedModelId,
-    page: acpPage,
-    discoveryPhase,
-    attachedContext,
-    imageUploading,
-    sending,
-    chatError,
-    chatLoadFailed: Boolean(acpLoadFailure.error),
-    projectTransitioning,
-    focused,
-    acpActions,
-    sendPrompt,
-    queuePrompt,
-    queuedPromptCount: queuedPrompts.length,
-    queueSavePending: queuedPrompts.some(
-      (prompt) => prompt.status === "saving",
-    ),
-  });
+  } = surface;
   const usageRequest = useUsageRequest(useNativeAcp ? acpPage : null, epoch);
   useAgentSessionChromePublisher(
     setAgentSessionChrome,
     chatId,
     focusedChatId,
     {
-      harnessStatus,
-      canCloseSession,
-      canEndSession,
+      harnessStatus: surface.harnessStatus,
+      canCloseSession: surface.canCloseSession,
+      canEndSession: surface.canEndSession,
       busy: actionBusy || Boolean(activeAcpTurn) || projectTransitioning,
       acpPage: useNativeAcp ? (acpPage ?? null) : null,
       messages,
     },
-    { closeSession, endSession },
+    { closeSession: surface.closeSession, endSession: surface.endSession },
     composerRef,
   );
   const approval = useApprovalSlot(
@@ -163,11 +150,7 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
   );
   useRendererRecreationFocus(surfaceRef, focused ? acpPage : null);
   useComposerFocusHotkey(composerRef, composerHotkeyEnabled);
-  const pendingFirstSend = useChatWorkbench((state) =>
-    chatId && state.pendingFirstSend?.chatId === chatId
-      ? state.pendingFirstSend
-      : null,
-  );
+  const pendingFirstSend = usePendingFirstSendForChat(chatId);
   const firstSendPending = Boolean(pendingFirstSend);
   const optimisticPrompt =
     acpActions.pendingPrompt ??
@@ -181,9 +164,17 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
     !projectTransitioning &&
     sessionActionAvailable(acpPage, sessionActions[kind].kind);
   const retry = acpPage && latestRetryPrompt(acpPage);
-  const latestActionsRef = useRef({ acpActions, retry, setComposerText });
+  const latestActionsRef = useRef({
+    acpActions,
+    retry,
+    setComposerText: meta.setComposerText,
+  });
   useLayoutEffect(() => {
-    latestActionsRef.current = { acpActions, retry, setComposerText };
+    latestActionsRef.current = {
+      acpActions,
+      retry,
+      setComposerText: meta.setComposerText,
+    };
   });
   const retryLastTurn = useCallback(() => {
     const { retry: r, acpActions: a } = latestActionsRef.current;
@@ -218,8 +209,6 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
     retry &&
     (!retry.action || sessionActionAvailable(acpPage, retry.action.kind)),
   );
-  const canReviewChanges = canSessionAction("reviewChanges");
-  const canCompact = canSessionAction("compact");
   const lastMessage = messages.at(-1);
   const followEndSendKey =
     optimisticPrompt ?? (lastMessage?.role === "user" ? lastMessage.id : null);
@@ -266,18 +255,19 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
       {!setAgentSessionChrome ? (
         <SessionHeaderPart
           part="ChatSessionHeader"
-          workingTurnCount={workingTurnCount}
+          workingTurnCount={surface.workingTurnCount}
           projectTransitioning={projectTransitioning}
           busy={actionBusy || Boolean(activeAcpTurn)}
-          canCloseSession={canCloseSession}
-          canEndSession={canEndSession}
-          closeSession={closeSession}
-          endSession={endSession}
-          harnessStatus={harnessStatus}
+          canCloseSession={surface.canCloseSession}
+          canEndSession={surface.canEndSession}
+          closeSession={surface.closeSession}
+          endSession={surface.endSession}
+          harnessStatus={surface.harnessStatus}
         />
       ) : null}
 
       <ChatTranscript
+        chatId={chatId}
         editSummaryContainer={editSummaryContainer}
         transcriptRef={messageListRef}
         contentRef={transcriptContentRef}
@@ -289,13 +279,15 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
         focused={focused}
         projectRoots={project?.roots ?? EMPTY_PROJECT_ROOTS}
         retentionIncomplete={acpRetentionIncomplete}
-        onOpenResource={openResource}
-        onOpenInEditor={openResourceInEditor}
+        onOpenResource={surface.openResource}
+        onOpenInEditor={surface.openResourceInEditor}
         {...acpHistory}
         messages={messages}
         developmentSimulator={selectedHarness?.source === "development"}
         onRetry={canRetry ? retryLastTurn : undefined}
-        onReviewChanges={canReviewChanges ? reviewChanges : undefined}
+        onReviewChanges={
+          canSessionAction("reviewChanges") ? reviewChanges : undefined
+        }
         followEndOwnerKey={chatId ?? "primary"}
         followEndRevision={followEndRevision}
         followEndSendKey={followEndSendKey}
@@ -308,7 +300,7 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
 
       <BoundChatComposerRegion
         chatId={chatId}
-        sizing={composerSizing}
+        sizing={surface.composerSizing}
         approvalSlot={approval.slot}
         onEditSummaryMount={setEditSummaryContainer}
         composerRef={composerRef}
@@ -318,23 +310,21 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
         sessionId={acpPage?.currentSessionId ?? null}
         descriptionId={`${composerFieldId}-description`}
         disabledReasonId={`${composerFieldId}-disabled-reason`}
-        attachedContext={attachedContext}
+        attachedContext={meta.attachedContext}
         pasteSession={selectedSession}
-        imagePreviews={imagePreviews}
-        imageUploading={imageUploading}
-        imageInputAvailable={imageInput.available}
-        imageInputDisabledReason={imageInput.reason}
-        onAddImages={useNativeAcp ? addImages : undefined}
+        imagePreviews={meta.imagePreviews}
+        imageUploading={meta.imageUploading}
+        imageInputAvailable={surface.imageInput.available}
+        imageInputDisabledReason={surface.imageInput.reason}
+        onAddImages={useNativeAcp ? meta.addImages : undefined}
         enabled={composerEnabled && !firstSendPending}
         actionBusy={actionBusy || firstSendPending}
         activeTurn={Boolean(activeAcpTurn) || firstSendPending}
         onStop={
-          firstSendPending
-            ? () => useChatWorkbench.setState({ pendingFirstSend: null })
-            : undefined
+          firstSendPending ? () => setPendingFirstSendState(null) : undefined
         }
         queueAvailable={queueAvailable}
-        queuedPrompts={queuedPrompts}
+        queuedPrompts={meta.queuedPrompts}
         steerAvailable={steerAvailable}
         projectTransitioning={projectTransitioning}
         workbenchError={composerProblem(
@@ -378,7 +368,7 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
         focused={focused}
         onSetSessionMode={acpActions.setSessionMode}
         onSetSessionConfigOption={acpActions.setSessionConfigOption}
-        onCompact={canCompact ? compactSession : undefined}
+        onCompact={canSessionAction("compact") ? compactSession : undefined}
         onSelectHarness={chooseHarness}
         onSelectModel={chooseModel}
         missingBindingNotice={useNativeAcp && !availableBinding}
@@ -394,12 +384,14 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
             : undefined
         }
         onSubmitText={submit}
-        onTextChange={setComposerText}
-        onRemoveContext={removeAttachedContext}
+        onTextChange={meta.setComposerText}
+        onRemoveContext={meta.removeAttachedContext}
         onCancelTurn={cancelTurn}
-        onDeleteQueuedPrompt={(id) => updateQueuedPrompt(id, "deleted")}
-        onRetryQueuedPrompt={(id) => updateQueuedPrompt(id, "queued")}
-        onSteerQueuedPrompt={(id) => steerQueuedPrompt(id, acpActions.steer)}
+        onDeleteQueuedPrompt={(id) => meta.updateQueuedPrompt(id, "deleted")}
+        onRetryQueuedPrompt={(id) => meta.updateQueuedPrompt(id, "queued")}
+        onSteerQueuedPrompt={(id) =>
+          meta.steerQueuedPrompt(id, acpActions.steer)
+        }
       />
     </section>
   );

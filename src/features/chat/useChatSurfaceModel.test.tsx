@@ -1,4 +1,4 @@
-import { useSessionAccessModeStore } from "../../app/chat/sessionAccessModeStore";
+import { useSessionAccessModeStore } from "../../shared/state/sessionAccessModeStore";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 

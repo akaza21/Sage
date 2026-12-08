@@ -11,7 +11,7 @@ import { createElement, StrictMode } from "react";
 import {
   acpProjectionStoreFor,
   clearAcpProjectionRegistry,
-} from "../../../src/app/acp/acpProjectionRegistry";
+} from "../../../src/features/chat/acp/state/acpProjectionRegistry";
 import { useWorkbenchStore } from "../../../src/app/store";
 import { getWorkbenchPorts } from "../simulator/workbenchRuntime";
 import { acpDesktop } from "../../../src/services/acpDesktop";
@@ -27,7 +27,7 @@ import {
   clearBrowseSessions,
   setHarnessBrowseOwner,
   type HarnessBrowseOwner,
-} from "../../../src/features/preview/harnessBrowse";
+} from "../../../src/shared/state/harnessBrowse";
 import { harnessBrowseOwner } from "../../../src/shared/state/harnessBrowseOwner";
 
 import {

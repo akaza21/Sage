@@ -1,6 +1,6 @@
+import { useNewChatDraft } from "../../../app/workbenchReads";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { useChatSlice } from "../../../app/store";
 import { isTauriRuntime } from "../../../ports/nativeInvoke";
 import {
   heldInputMessage,
@@ -8,7 +8,7 @@ import {
   type PasteAttachability,
 } from "./composerPasteText";
 // Also registers the draft's file handoff on the draft port.
-import { noteDraftFiles } from "../home/draftFileHandoff";
+import { noteDraftFiles } from "../state/draftFileHandoffSelectors";
 import { PastedTextChips } from "./PastedTextChips";
 import {
   pasteOver,
@@ -66,9 +66,8 @@ export function ComposerPaste({
   );
   // The draft's slot is named by its token: a new or retargeted draft reads
   // its own, empty slot.
-  const draftToken = useChatSlice((state) =>
-    draft ? state.newChatDraft?.fileToken : undefined,
-  );
+  const draftState = useNewChatDraft();
+  const draftToken = draft ? draftState?.fileToken : undefined;
   const owner = useMemo<StagedOwner>(() => {
     const publish = (next: PastedTextState) => {
       const revision = next.items.length ? next.revision : null;

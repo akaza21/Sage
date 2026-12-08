@@ -15,8 +15,10 @@
 
 // Finite catalog input capacity, independent of the byte budgets below.
 // Agent and Editor features share this catalog, including demand-only tools.
-const MAX_LAZY_FEATURES = 141;
+const MAX_LAZY_FEATURES = 139;
 const MAX_REASON_LENGTH = 200;
+const LAZY_GROUP_KEY = /^[a-z0-9][a-z0-9-]*$/u;
+const LAZY_ENTRY_PATH = /^src\/[\w./-]+\.(?:ts|tsx)$/u;
 
 // Editor packs (EDIT-0005 D1): on-demand language grammars and editing
 // features, named by a reason that starts with "Editor pack:". Each cap is at
@@ -31,36 +33,75 @@ function fail(message) {
 }
 
 /** Validates the budget list; returns [] when the key is absent. */
-export function parseLazyFeatureBudgets(value, reservedKeys = []) {
+export function parseLazyFeatureBudgets(
+  value,
+  reservedKeys = [],
+  manifestLazyFeatures = null,
+) {
   if (value === undefined) return [];
   if (!Array.isArray(value) || value.length > MAX_LAZY_FEATURES)
     fail("lazy feature chunk budgets are missing or invalid");
-  const seen = new Set(reservedKeys);
+  const seenEntries = new Set(reservedKeys);
+  const seenGroups = new Set();
+  const resolved = [];
   for (const feature of value) {
+    if (!feature || typeof feature !== "object")
+      fail("lazy feature chunk budgets are missing or invalid");
+    const keys = Object.keys(feature).sort().join();
+    const usesGroup =
+      keys === "group,maxGzipBytes,reason" ||
+      keys === "group,maxCssGzipBytes,maxGzipBytes,reason";
+    const usesEntry =
+      keys === "entry,maxGzipBytes,reason" ||
+      keys === "entry,maxCssGzipBytes,maxGzipBytes,reason";
+    if (!usesGroup && !usesEntry)
+      fail("lazy feature chunk budgets are missing or invalid");
     if (
-      !feature ||
-      typeof feature !== "object" ||
-      ![
-        "entry,maxGzipBytes,reason",
-        "entry,maxCssGzipBytes,maxGzipBytes,reason",
-      ].includes(Object.keys(feature).sort().join()) ||
+      usesGroup &&
+      (!manifestLazyFeatures || typeof manifestLazyFeatures !== "object")
+    )
+      fail("lazy feature chunk budgets require chunk-manifest lazyFeatures");
+    let entry;
+    if (usesGroup) {
+      if (
+        typeof feature.group !== "string" ||
+        !LAZY_GROUP_KEY.test(feature.group) ||
+        seenGroups.has(feature.group) ||
+        !Object.hasOwn(manifestLazyFeatures, feature.group)
+      )
+        fail("lazy feature chunk budgets are missing or invalid");
+      seenGroups.add(feature.group);
+      entry = manifestLazyFeatures[feature.group];
+    } else {
+      entry = feature.entry;
+    }
+    if (
       (feature.maxCssGzipBytes !== undefined &&
         (!Number.isInteger(feature.maxCssGzipBytes) ||
           feature.maxCssGzipBytes < 1)) ||
-      typeof feature.entry !== "string" ||
-      !/^src\/[\w./-]+\.(?:ts|tsx)$/u.test(feature.entry) ||
-      feature.entry.includes("..") ||
+      typeof entry !== "string" ||
+      !LAZY_ENTRY_PATH.test(entry) ||
+      entry.includes("..") ||
       !Number.isInteger(feature.maxGzipBytes) ||
       feature.maxGzipBytes < 1 ||
       typeof feature.reason !== "string" ||
       feature.reason.trim().length === 0 ||
       feature.reason.length > MAX_REASON_LENGTH ||
-      seen.has(feature.entry)
+      seenEntries.has(entry)
     )
       fail("lazy feature chunk budgets are missing or invalid");
-    seen.add(feature.entry);
+    seenEntries.add(entry);
+    resolved.push({
+      ...(usesGroup ? { group: feature.group } : {}),
+      entry,
+      maxGzipBytes: feature.maxGzipBytes,
+      ...(feature.maxCssGzipBytes !== undefined
+        ? { maxCssGzipBytes: feature.maxCssGzipBytes }
+        : {}),
+      reason: feature.reason,
+    });
   }
-  const packs = value.filter((feature) =>
+  const packs = resolved.filter((feature) =>
     feature.reason.startsWith(EDITOR_PACK_PREFIX),
   );
   if (
@@ -69,7 +110,7 @@ export function parseLazyFeatureBudgets(value, reservedKeys = []) {
       MAX_EDITOR_PACKS_GZIP_BYTES
   )
     fail("editor pack budgets exceed the approved 40 KB each, 350 KB in all");
-  return value;
+  return resolved;
 }
 
 function staticClosure(manifest, key) {

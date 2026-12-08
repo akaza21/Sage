@@ -11,7 +11,7 @@ async function closeChatSessions(page: Page) {
   await page.evaluate(async () => {
     const { useWorkbenchStore } = await import("/src/app/store.ts");
     const { acpProjectionStoreFor } =
-      await import("/src/app/acp/acpProjectionRegistry.ts");
+      await import("/src/features/chat/acp/state/acpProjectionRegistry.ts");
     const chat = useWorkbenchStore
       .getState()
       .tabs.find((tab) => tab.kind === "chat")!;

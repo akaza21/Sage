@@ -1,8 +1,16 @@
+import {
+  readWorkbenchNavigationSnapshot as readChatWorkbenchSnapshot,
+  subscribeWorkbenchStore as subscribeChatTerminalHandoff,
+} from "../../../app/workbenchReads";
+import {
+  clearTerminalHandoffIfMatches,
+  setTerminalHandoffState,
+} from "../state/lazySelectors";
 import { useContext, useEffect, useRef, useState, type RefObject } from "react";
 import { Notice } from "../../../ui/Notice";
 import { type TerminalHandoff } from "../../../app/store";
-import { useChatWorkbench } from "../state/selectors";
-import { useTerminalDockStore } from "../../../app/terminalDockStore";
+import { useChatProjectReady } from "../state/selectors";
+import { useTerminalDockStore } from "../../../shared/state/terminalDockStore";
 import { AgentToolsContext } from "../../../shared/state/chatArtifactsStore";
 import {
   registerTerminalCommandCatcher,
@@ -44,9 +52,7 @@ export function ComposerTerminalCatch({
   // "Send as text anyway") or a new catch.
   useEffect(() => void cancelled.delete(chatId), [caught, chatId]);
   const tools = useContext(AgentToolsContext);
-  const unavailable = !useChatWorkbench(
-    (state) => !!state.project && !state.projectTransitioning,
-  )
+  const unavailable = !useChatProjectReady()
     ? "Open a project first."
     : !tools.terminalAvailable
       ? "No terminal here."
@@ -92,15 +98,13 @@ export function ComposerTerminalCatch({
       setError(failed);
       return;
     }
-    const store = useChatWorkbench;
     const {
       project,
       nativeTransitionEpoch,
       activeTabId: from,
-    } = store.getState();
+    } = readChatWorkbenchSnapshot();
     const leave = () => {
-      if (store.getState().terminalHandoff === handoff)
-        store.setState({ terminalHandoff: null });
+      clearTerminalHandoffIfMatches(handoff);
     };
     let settled = false;
     const settle = (failure?: string) => {
@@ -148,7 +152,8 @@ export function ComposerTerminalCatch({
       // mounted yet would otherwise open for the chat the user went to.
       close?.();
     };
-    const unwatch = store.subscribe(({ activeTabId, tabs }) => {
+    const unwatch = subscribeChatTerminalHandoff(() => {
+      const { activeTabId, tabs } = readChatWorkbenchSnapshot();
       if (
         activeTabId !== from &&
         activeTabId !== chatId &&
@@ -159,7 +164,7 @@ export function ComposerTerminalCatch({
     cancel.current = leaveChat;
     setOpening(true);
     setError("");
-    store.setState({ terminalHandoff: handoff });
+    setTerminalHandoffState(handoff);
     // The Agent tools seam opens the dock; the dock takes the request.
     const { visible, setVisible } = useTerminalDockStore.getState();
     if (!visible) close = () => setVisible(false);

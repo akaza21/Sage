@@ -11,8 +11,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   acpProjectionStoreFor,
   clearAcpProjectionRegistry,
-} from "../../../../app/acp/acpProjectionRegistry";
-import { useAcpProjectionStore } from "../../../../app/acp/acpProjectionStore";
+} from "../state/acpProjectionRegistry";
+import { useAcpProjectionStore } from "../state/acpProjectionStore";
 import { useWorkbenchStore } from "../../../../app/store";
 import type { AcpChatPage } from "../../../../domain/acp";
 import { decodeAcpGoal } from "../../../../domain/acp/acpGoal";

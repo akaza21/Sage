@@ -1,50 +1,28 @@
+import {
+  useHarnessModels,
+  useHarnesses,
+  useSelectedHarnessId,
+} from "../../app/workbenchReads";
 import { useEffect, useState } from "react";
-import { useHarnessSlice } from "../harness";
 import { errorMessage } from "../../domain/errors";
 import { isTauriRuntime } from "../../ports/nativeInvoke";
-import { getTitlePreferences, setTitlePreferences } from "./api/settingsApi";
+import {
+  buildTitleModelOptions,
+  decodeTitlePreferences,
+  getTitlePreferences,
+  setTitlePreferences,
+  type TitlePreferences,
+} from "./api/titleSettingsApi";
 import { Notice } from "../../ui/Notice";
 import { SettingsRow } from "./SettingsRow";
 
-export interface TitlePreferences {
-  enabled: boolean;
-  modelOverrides: Record<string, string>;
-}
-
-const DEFAULT_PREFERENCES: TitlePreferences = {
-  enabled: true,
-  modelOverrides: {},
-};
-
-function decodeTitlePreferences(raw: unknown): TitlePreferences {
-  if (!raw || typeof raw !== "object") return DEFAULT_PREFERENCES;
-  const candidate = raw as {
-    enabled?: unknown;
-    modelOverrides?: unknown;
-  };
-  const modelOverrides: Record<string, string> = {};
-  if (
-    candidate.modelOverrides &&
-    typeof candidate.modelOverrides === "object"
-  ) {
-    for (const [key, value] of Object.entries(
-      candidate.modelOverrides as Record<string, unknown>,
-    )) {
-      if (typeof value === "string" && value.trim())
-        modelOverrides[key] = value.trim();
-    }
-  }
-  return {
-    enabled: typeof candidate.enabled === "boolean" ? candidate.enabled : true,
-    modelOverrides,
-  };
-}
+export type { TitlePreferences };
 
 export default function AgentTitleSettings() {
   const native = isTauriRuntime();
-  const harnesses = useHarnessSlice((state) => state.harnesses);
-  const selectedHarnessId = useHarnessSlice((state) => state.selectedHarnessId);
-  const models = useHarnessSlice((state) => state.models);
+  const harnesses = useHarnesses();
+  const selectedHarnessId = useSelectedHarnessId();
+  const models = useHarnessModels();
   const harness = harnesses.find((item) => item.id === selectedHarnessId);
   const [prefs, setPrefs] = useState<TitlePreferences | null>(null);
   const [saving, setSaving] = useState(false);
@@ -86,16 +64,7 @@ export default function AgentTitleSettings() {
   const currentOverride =
     (harness ? prefs?.modelOverrides[harness.id] : undefined) ?? "";
 
-  const modelOptions: Array<{ id: string; label: string }> = [];
-  if (
-    harness?.id === "claude-code" &&
-    !models.some((model) => model.id === "haiku")
-  ) {
-    modelOptions.push({ id: "haiku", label: "Claude Haiku (fast)" });
-  }
-  for (const model of models.slice(0, 200)) {
-    modelOptions.push({ id: model.id, label: model.name });
-  }
+  const modelOptions = buildTitleModelOptions(harness?.id, models);
   if (
     currentOverride &&
     !modelOptions.some((option) => option.id === currentOverride)

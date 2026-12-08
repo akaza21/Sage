@@ -353,8 +353,16 @@ test("committed path caps keep their headroom over hash-masked measurements", as
     budgets.measurement.webBundlePaths.integrationAdjustment,
     undefined,
   );
+  const chunkManifest = JSON.parse(
+    await readFile(
+      new URL("../scripts/chunk-manifest.json", import.meta.url),
+      "utf8",
+    ),
+  );
   const browserSurface = budgets.bundle.lazyFeatureChunks.find(
-    (feature) => feature.entry === "src/features/browser/BrowserSurface.tsx",
+    (feature) =>
+      chunkManifest.lazyFeatures[feature.group] ===
+      "src/features/browser/BrowserSurface.tsx",
   );
   // Core total (measured 469,883 B after PF-19 tightening and NEW-PF-1/5/7)
   // plus BrowserSurface (cap 8,980 B JS).

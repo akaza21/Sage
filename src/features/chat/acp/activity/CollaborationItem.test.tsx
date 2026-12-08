@@ -7,7 +7,7 @@ import {
   subagentPaneForPage,
   type SubagentPaneTarget,
   useSubagentPaneStore,
-} from "../../../../app/subagentPaneStore";
+} from "../../../../shared/state/subagentPaneStore";
 import { CollaborationItem } from "./CollaborationItem";
 
 describe("CollaborationItem", () => {

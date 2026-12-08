@@ -4,7 +4,7 @@ import {
   harnessModelCache,
   harnessModelIdentity,
   rememberHarnessModels,
-} from "../../../app/harnessModelCache";
+} from "../../harness";
 import type { HarnessDefinition, ModelOption } from "../../../domain/harness";
 import { desktop } from "../../../services/desktop";
 import type {

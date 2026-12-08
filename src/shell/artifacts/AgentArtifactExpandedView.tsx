@@ -5,19 +5,16 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import {
-  closeSubagentTab,
-  openSubagentTab,
-} from "../../app/chat/agentArtifactOwnerCurrent";
+import { closeSubagentTab, openSubagentTab } from "../../features/chat";
 import { useAgentArtifactPaneFocus } from "./useAgentArtifactPaneFocus";
 import type {
   AgentArtifactFollowRecord,
   AgentArtifactTarget,
-} from "../../app/chat/agentArtifactFollowStore";
+} from "../../shared/state/agentArtifactFollowStore";
 import type {
   SubagentPaneTab,
   SubagentPaneTarget,
-} from "../../app/subagentPaneStore";
+} from "../../shared/state/subagentPaneStore";
 import type { AcpChatPage } from "../../domain/acp/acpProjection";
 import type { AgentArtifactOwner } from "../../domain/agentArtifact";
 import type { WorkbenchTab } from "../../domain/chat";
@@ -27,7 +24,7 @@ import {
   AgentArtifactPaneControls,
   AgentBrowserPaneStatus,
 } from "./AgentArtifactPaneControls";
-import { GitCompareArrows, X } from "../../ui/leanIcons";
+import { X, GitCompareArrows } from "../../ui/leanIcons";
 import { AgentChangesView } from "./AgentChangesViews";
 import type * as OverviewChunk from "../agent/AgentResourcesPopover";
 import {

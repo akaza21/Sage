@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from "react";
-import { useWorkbenchStore } from "../../app/store";
+import { dispatchCleanUpProjectData } from "../state/railLazySelectors";
 import { MoreHorizontal } from "../../ui/leanIcons";
 import { MenuPopover } from "../../ui/MenuPopover";
 
@@ -28,14 +28,7 @@ export function AgentProjectMenu({
         [
           "Remove project",
           () => {
-            void import("../../features/chat/state/chatArchiveActions").then(
-              (a) =>
-                a.cleanUpProjectData(
-                  useWorkbenchStore,
-                  "remove_project",
-                  projectId,
-                ),
-            );
+            void dispatchCleanUpProjectData("remove_project", projectId);
           },
         ],
       ]

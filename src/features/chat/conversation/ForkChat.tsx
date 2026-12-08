@@ -9,14 +9,14 @@ import {
   type RefObject,
 } from "react";
 
-import { acpProjectionStoreFor } from "../../../app/acp/acpProjectionRegistry";
-import { useAcpPageSelect } from "../../../app/acp/acpPageSelectors";
+import { acpProjectionStoreFor } from "../acp/state/acpProjectionRegistry";
+import { useAcpPageSelect } from "../acp/state/acpPageSelectors";
 import {
-  commitIdentityChatResult,
-  createChatTransitionContext,
-} from "../../../app/chat/chatTransitions";
-import { currentProjectLayout } from "../../../app/project/projectProjection";
-import { chatTransitionStore } from "../state/selectors";
+  dispatchCaptureChatOwnership,
+  dispatchSetChatComposer,
+  readActiveTabId,
+} from "../../../app/workbenchReads";
+import { runChatIdentityTransition } from "../state/chatIdentitySelectors";
 import type {
   AcpChatPage,
   SageTurnId,
@@ -42,11 +42,6 @@ export async function forkChat({
   chatId,
   turnId,
 }: ForkTarget): Promise<string | null> {
-  const { setState: set, getState: get } = chatTransitionStore;
-  const layout = currentProjectLayout(get());
-  if (!layout || get().projectTransitioning)
-    return "Wait for the current project operation.";
-  const context = createChatTransitionContext(set, get);
   const parentPage = acpProjectionStoreFor(chatId).getState().page;
   const parentConfig = parentPage?.sessionConfig;
   const sourceTurn = parentPage?.turns.find((turn) => turn.id === turnId);
@@ -59,37 +54,30 @@ export async function forkChat({
         (item) => item.kind === "text" && item.payload.role === "user",
       )
     : undefined;
-  set({ projectTransitioning: true, error: null });
-  const committed = await commitIdentityChatResult({
-    set,
-    get,
-    applyProjection: context.applyProjection,
-    loadAuthoritativeProjection: context.loadAuthoritativeProjection,
+  const result = await runChatIdentityTransition({
     failedMessage: "The fork did not commit.",
-    invoke: () => {
+    invoke: (layout, expectedTransitionEpoch) => {
       const fork = getWorkbenchPorts().chat.forkChat;
       if (!fork) throw new Error("Forking needs the desktop app.");
       return fork({
         currentLayout: layout,
         chatId,
         turnId,
-        expectedTransitionEpoch: get().nativeTransitionEpoch,
+        expectedTransitionEpoch,
       });
     },
   });
-  if (committed) {
-    const fork = get().activeTabId;
+  if (result.committed) {
+    const fork = readActiveTabId();
     if (fork && fork !== chatId) {
       inheritComposerModel(fork, parentConfig);
-      const owner = get().captureChatOwnership(fork);
+      const owner = dispatchCaptureChatOwnership(fork);
       if (owner && prompt?.kind === "text")
-        get().setChatComposer(owner, prompt.payload.text);
+        dispatchSetChatComposer(owner, prompt.payload.text);
     }
     return null;
   }
-  const reason = get().error;
-  set({ error: null });
-  return reason || "Try again.";
+  return result.error || "Try again.";
 }
 
 export function AnswerMoreActions({

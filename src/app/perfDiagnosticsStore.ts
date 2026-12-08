@@ -1,4 +1,5 @@
 import type { ProjectRepositoryStatus } from "../domain/repository";
+import { perfDiagnosticsHooks } from "../shared/state/featureAdapters";
 
 export const MAX_PERF_SAMPLES = 32;
 
@@ -43,7 +44,7 @@ export function notifyPerfDiagnostics(): void {
   for (const listener of perfDiagnosticsData.listeners) listener();
 }
 
-export function recordGitStatusElapsed(status: ProjectRepositoryStatus): void {
+function recordGitStatusElapsed(status: ProjectRepositoryStatus): void {
   if (!Number.isFinite(status.elapsedMs)) return;
   perfDiagnosticsData.gitStatusCount += 1;
   perfDiagnosticsData.gitStatusSamples.push({
@@ -62,3 +63,5 @@ export function recordGitStatusElapsed(status: ProjectRepositoryStatus): void {
   }
   notifyPerfDiagnostics();
 }
+
+perfDiagnosticsHooks.recordGitStatusElapsed = recordGitStatusElapsed;

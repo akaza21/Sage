@@ -1,4 +1,4 @@
-import { useArtifactsWorkbench } from "./state/selectors";
+import { readOpenProject } from "../../app/workbenchReads";
 import { isRecord } from "../../domain/guards";
 import { listenNative } from "../../ports/desktopRuntime";
 import { isTauriRuntime } from "../../ports/nativeInvoke";
@@ -67,7 +67,7 @@ function dropLive(key: string): void {
 }
 
 function isCurrentProject(projectId: string): boolean {
-  return useArtifactsWorkbench.getState().project?.id === projectId;
+  return readOpenProject()?.id === projectId;
 }
 
 function maybeOpenArtifact(

@@ -1,3 +1,4 @@
+import { useHarnesses } from "../../../app/workbenchReads";
 import {
   useEffect,
   useRef,
@@ -21,7 +22,6 @@ import {
   harnessSupportsSignIn,
   startHarnessSignIn,
   subscribeHarnessSignIn,
-  useHarnessSlice,
 } from "../../harness";
 import { useAgentSettingsState } from "../../../shared/state/agentSettingsState";
 
@@ -79,7 +79,7 @@ export function ProviderUsageRings({
   providerId?: UsageProviderId;
   onClose?: () => void;
 }) {
-  const harnesses = useHarnessSlice((state) => state.harnesses);
+  const harnesses = useHarnesses();
   useSyncExternalStore(subscribeHarnessSignIn, harnessSignInRevision);
   const [data, setData] = useState<ProviderUsageSummary | null>(null);
   const [busy, setBusy] = useState(false);

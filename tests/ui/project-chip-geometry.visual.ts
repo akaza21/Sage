@@ -672,7 +672,7 @@ test("the location strip is gone once the chat has a turn", async ({
   await expect(page.locator(".composer-location")).toHaveCount(0);
   const turns = await page.evaluate(async () => {
     const { acpProjectionStoreFor } =
-      await import("/src/app/acp/acpProjectionRegistry.ts");
+      await import("/src/features/chat/acp/state/acpProjectionRegistry.ts");
     const { useWorkbenchStore } = await import("/src/app/store.ts");
     const projection = acpProjectionStoreFor(
       useWorkbenchStore.getState().activeTabId,
@@ -687,7 +687,7 @@ test("the location strip is gone once the chat has a turn", async ({
   ).toBeVisible();
   await page.evaluate(async (turns) => {
     const { acpProjectionStoreFor } =
-      await import("/src/app/acp/acpProjectionRegistry.ts");
+      await import("/src/features/chat/acp/state/acpProjectionRegistry.ts");
     const { useWorkbenchStore } = await import("/src/app/store.ts");
     const projection = acpProjectionStoreFor(
       useWorkbenchStore.getState().activeTabId,

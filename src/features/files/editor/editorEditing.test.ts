@@ -4,7 +4,7 @@ import { EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView, runScopeHandlers } from "@codemirror/view";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { useEditorSettingsStore } from "../../../app/editor/editorSettingsStore";
+import { useEditorSettingsStore } from "../../../shared/state/editorSettingsStore";
 import {
   KEYMAP_BINDINGS,
   matchesKeymapChord,
@@ -155,14 +155,27 @@ describe("editing shortcuts", () => {
 });
 
 describe("editing features", () => {
-  it("auto-closes brackets and quotes, and Backspace removes the pair", () => {
+  it("auto-closes brackets and quotes, wraps selections, skips closing chars, and Backspace removes the pair", () => {
     const view = mount("");
     type(view, "(");
     expect(view.state.doc.toString()).toBe("()");
     type(view, '"');
     expect(view.state.doc.toString()).toBe('("")');
+    type(view, '"');
+    expect(view.state.doc.toString()).toBe('("")');
+    expect(view.state.selection.main.head).toBe(3);
+    view.dispatch({ selection: { anchor: 2 } });
     expect(press(view, "Backspace")).toBe(true);
     expect(view.state.doc.toString()).toBe("()");
+    type(view, ")");
+    expect(view.state.doc.toString()).toBe("()");
+    expect(view.state.selection.main.head).toBe(2);
+    view.dispatch({
+      changes: { from: 0, to: 2, insert: "hello" },
+      selection: { anchor: 0, head: 5 },
+    });
+    type(view, "(");
+    expect(view.state.doc.toString()).toBe("(hello)");
     view.destroy();
   });
 

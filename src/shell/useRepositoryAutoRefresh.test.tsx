@@ -1,7 +1,7 @@
 import { renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { useEditorSettingsStore } from "../app/editor/editorSettingsStore";
+import { useEditorSettingsStore } from "../shared/state/editorSettingsStore";
 import { useWorkbenchStore, type WorkbenchState } from "../app/store";
 import { DEFAULT_EDITOR_SETTINGS } from "../domain/editorSettingsCatalogue";
 import type { ProjectRepositoryStatus } from "../domain/repository";

@@ -3,10 +3,11 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  RefreshCw,
   SlidersHorizontal,
+  RefreshCw,
 } from "../../ui/leanIcons";
 import { ChevronLeft, SquareArrowOutUpRight } from "../../ui/leanIconNodesLazy";
+
 import { MenuPopover } from "../../ui/MenuPopover";
 import type { ChangesScope } from "./agentChanges";
 

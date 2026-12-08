@@ -4,7 +4,7 @@ import { useWorkbenchStore } from "../../app/store";
 import {
   acpProjectionStoreFor,
   clearAcpProjectionRegistry,
-} from "../../app/acp/acpProjectionRegistry";
+} from "../../features/chat/acp/state/acpProjectionRegistry";
 import type { AcpChatPage } from "../../domain/acp";
 import type { WorkbenchTab } from "../../domain/chat";
 import { page as projectionPage } from "../../features/chat/acp/acpProjection.fixture";

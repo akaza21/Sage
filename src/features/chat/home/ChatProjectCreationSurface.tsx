@@ -1,4 +1,17 @@
-import { useChatWorkbench } from "../state/selectors";
+import {
+  dispatchSetChatProject,
+  setChatProjectCreationState,
+} from "../state/lazySelectors";
+import {
+  dispatchActivateTab,
+  dispatchCaptureChatOwnership,
+  dispatchSwitchProject,
+  readWorkbenchNavigationSnapshot as readChatWorkbenchSnapshot,
+} from "../../../app/workbenchReads";
+import {
+  dispatchRestoreChatComposer,
+  dispatchSetChatHarnessSelection,
+} from "../state/chatActionSelectors";
 import { CreateProjectDialog } from "./CreateProjectDialog";
 import type { NewChatDraft } from "../state/newChatDraftSlice";
 import type { ProjectLayoutRequest } from "../../../domain/chat";
@@ -29,11 +42,11 @@ export function ChatProjectCreationSurface({
       onClose={onClose}
       sourceChatId={owned ?? undefined}
       onCreated={async () => {
-        let state = useChatWorkbench.getState();
+        let state = readChatWorkbenchSnapshot();
         const target = state.project?.id;
         if (!target) return;
         if (owned && creating.layout) {
-          await state.setChatProject(
+          await dispatchSetChatProject(
             target,
             {
               ...creating.layout,
@@ -45,28 +58,27 @@ export function ChatProjectCreationSurface({
               attachedContext: creating.composer?.attachedContext ?? [],
             },
           );
-          state = useChatWorkbench.getState();
+          state = readChatWorkbenchSnapshot();
           if (state.activeTabId !== owned || state.project?.id !== target) {
             // An unknown or committed recovery failure must remain blocked.
             if (state.phase === "error") return false;
             const error = state.error;
-            await state.switchProject(creating.layout.projectId);
-            await useChatWorkbench.getState().activateTab(owned);
-            state = useChatWorkbench.getState();
-            const owner = state.captureChatOwnership(owned);
+            await dispatchSwitchProject(creating.layout.projectId);
+            await dispatchActivateTab(owned);
+            const owner = dispatchCaptureChatOwnership(owned);
             if (owner) {
-              state.restoreChatComposer(
+              dispatchRestoreChatComposer(
                 owner,
                 creating.text,
                 creating.composer?.attachedContext ?? [],
               );
               if (creating.composer)
-                state.setChatHarnessSelection(owner, {
+                dispatchSetChatHarnessSelection(owner, {
                   harnessId: creating.composer.harnessId ?? null,
                   modelId: creating.composer.modelId ?? null,
                 });
             }
-            useChatWorkbench.setState({
+            setChatProjectCreationState({
               error,
               ...(creating.draft
                 ? { agentCenter: "draft", newChatDraft: creating.draft }
@@ -76,7 +88,7 @@ export function ChatProjectCreationSurface({
           }
         }
         if (creating.draft) {
-          useChatWorkbench.setState({
+          setChatProjectCreationState({
             agentCenter: "draft",
             newChatDraft: {
               ...creating.draft,

@@ -5,7 +5,10 @@ import { fileURLToPath } from "node:url";
 import type { Plugin } from "vite";
 import type { OutputOptions } from "rolldown";
 import { devBridgeRunPlugin } from "./scripts/devBridgeRun";
-import { htmlCompletionSchemaPlugin } from "./scripts/htmlCompletionSchema";
+import {
+  htmlCompletionSchemaPlugin,
+  lezerClassHighlighterPlugin,
+} from "./scripts/htmlCompletionSchema";
 import { desktopReactRuntimeProjectionPlugin } from "./scripts/reactRuntimeProjection";
 import chunkManifest from "./scripts/chunk-manifest.json";
 
@@ -94,12 +97,28 @@ function compileChunkGroupTest(group: ChunkGroupSpec): RegExp | undefined {
 
 export const CHUNK_MANIFEST = chunkManifest;
 
+export const LAZY_FEATURE_ENTRIES: Readonly<Record<string, string>> =
+  chunkManifest.lazyFeatures;
+
+const staticGroupModules = new Set(
+  (chunkManifest.groups as readonly ChunkGroupSpec[]).flatMap(
+    (group) => group.modules ?? [],
+  ),
+);
+for (const [groupKey, entryPath] of Object.entries(LAZY_FEATURE_ENTRIES)) {
+  if (staticGroupModules.has(entryPath)) {
+    throw new Error(
+      `Chunk manifest lazyFeatures["${groupKey}"] (${entryPath}) overlaps static code-splitting groups`,
+    );
+  }
+}
+
 // Feature barrels (`src/features/*/index.ts`) only re-export their feature's
 // modules, so importing one must not evaluate the rest of the feature: the
 // bundle binds each import to the module that defines it and emits no barrel
 // facade chunk. Every other module keeps its default side-effect handling.
 const FEATURE_BARREL =
-  /[\\/]src[\\/](?:features[\\/][^\\/]+[\\/](?:index|agent|shell)|features[\\/]chat[\\/]acp[\\/]index|ui[\\/]leanIcons)\.ts$/u;
+  /[\\/]src[\\/](?:features[\\/][^\\/]+[\\/](?:index|featureLoaders|agent|shell)|features[\\/]chat[\\/]acp[\\/]index|ports[\\/]workbenchNativePort|ui[\\/]leanIcons)\.ts$/u;
 export function featureBarrelSideEffects(id: string): boolean | undefined {
   return FEATURE_BARREL.test(id) ? false : undefined;
 }
@@ -202,12 +221,20 @@ export function desktopNativeBuildTargetPlugin(
 
 export default defineConfig(({ command, mode }) => ({
   cacheDir: process.env.SAGE_VITE_CACHE_DIR,
+  ...(command === "build" && mode === DESKTOP_NATIVE_BUILD_MODE
+    ? {
+        // Desktop WebView builds never expose Node's `process`; folding it
+        // dead-code-eliminates parser debug logging (@lezer/lr) and Node hooks.
+        define: { "typeof process": '"undefined"' },
+      }
+    : {}),
   plugins: [
     react(),
     desktopReactRuntimeProjectionPlugin(command, mode),
     desktopNativeBuildTargetPlugin(command, mode),
     simulatorWorkbenchRuntimePlugin(command, mode),
     htmlCompletionSchemaPlugin(),
+    lezerClassHighlighterPlugin(),
     devBridgeRunPlugin(),
   ],
   clearScreen: false,
@@ -257,7 +284,10 @@ export default defineConfig(({ command, mode }) => ({
       ? {
           rolldownOptions: {
             optimization: { inlineConst: true },
-            treeshake: { moduleSideEffects: featureBarrelSideEffects },
+            treeshake: {
+              moduleSideEffects: featureBarrelSideEffects,
+              propertyReadSideEffects: false,
+            },
             output: {
               entryFileNames: "assets/[hash].js",
               chunkFileNames: "assets/[hash].js",

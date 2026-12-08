@@ -1,5 +1,9 @@
+import { dispatchCancelHarnessSignIn } from "../../app/workbenchReads";
 import { useState, useSyncExternalStore } from "react";
-import { getHarnessSlice, useHarnessSlice } from "../../app/store";
+import {
+  useCanCancelHarnessSignIn,
+  useHarnessRefreshRequirement,
+} from "./state/selectors";
 import type { HarnessDefinition } from "../../domain/harness";
 import {
   harnessSignInChecking,
@@ -7,7 +11,6 @@ import {
   startHarnessSignIn,
   subscribeHarnessSignInChecking,
 } from "./harnessSignIn";
-import { signInProvider } from "./harnessSignInProvider";
 
 /**
  * A menu item is the harness's one sign-in row: Sage rechecks the account on
@@ -26,13 +29,8 @@ export function HarnessLoginAction({
 }) {
   const [wait, setWait] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const checkRequirement = useHarnessSlice(() =>
-    check ? signInProvider(harness.id)?.refreshRequirement : null,
-  );
-  const canCancel = useHarnessSlice(
-    (state) =>
-      menuItem && state.pendingHarnessSignIn?.bindingId === harness.bindingId,
-  );
+  const checkRequirement = useHarnessRefreshRequirement(harness, check);
+  const canCancel = useCanCancelHarnessSignIn(harness.bindingId, menuItem);
   // A background read keeps the row focusable, so focus stays in the menu.
   const checking =
     useSyncExternalStore(
@@ -68,7 +66,7 @@ export function HarnessLoginAction({
           setError(null);
           setWait(canCancel ? 2 : 1);
           const work = canCancel
-            ? getHarnessSlice().cancelHarnessSignIn()
+            ? dispatchCancelHarnessSignIn()
             : check
               ? refreshHarnessSignIn(harness.id).then((s) => {
                   if (s !== "signedIn" && s !== "signedOut") throw new Error(s);

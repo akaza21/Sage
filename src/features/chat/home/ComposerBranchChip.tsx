@@ -1,5 +1,9 @@
+import {
+  useActiveNewChatDraft,
+  useComposerBranchBusy,
+} from "../state/lazySelectors";
 import { useEffect, useRef, useState } from "react";
-import { useChatWorkbench } from "../state/selectors";
+
 import { useColdOpen } from "../../../ui/coldOpen";
 import { GitBranch } from "../../../ui/leanIcons";
 import {
@@ -18,25 +22,15 @@ export function ComposerBranchChip({
 }) {
   const project = useOpenProject();
   const repositories = useGitStatus();
-  const targetId = useChatWorkbench((state) => {
-    const draft = state.agentCenter === "draft" ? state.newChatDraft : null;
-    return draft
-      ? draft.targetProjectId === undefined
-        ? draft.projectId
-        : draft.targetProjectId
-      : state.project?.isInternal
-        ? null
-        : state.project?.id;
-  });
-  const busy = useChatWorkbench(
-    (state) =>
-      state.projectTransitioning ||
-      state.repositoryRefreshing ||
-      !!state.repositoryCheckout ||
-      !!state.repositoryMutation ||
-      !!state.repositoryCommit ||
-      !!state.repositoryRemote,
-  );
+  const draft = useActiveNewChatDraft();
+  const targetId = draft
+    ? draft.targetProjectId === undefined
+      ? draft.projectId
+      : draft.targetProjectId
+    : project?.isInternal
+      ? null
+      : project?.id;
+  const busy = useComposerBranchBusy();
   // Git commands are scoped to the loaded project. Never show that project's
   // branch as if it belonged to a draft targeting another project.
   const root = project && project.id === targetId ? project.roots[0] : null;

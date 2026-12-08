@@ -4,7 +4,7 @@ import { page, textItem } from "./acpProjection.fixture";
 import { AcpChatPresentation } from "./AcpChatPresentation";
 import { projectChatLiveSnapshot } from "./projection/chatLiveSnapshot";
 import { TurnFileActivity } from "./turns/TurnFileActivity";
-import { snapshotPage } from "../../../app/chat/agentDiff.fixture";
+import { snapshotPage } from "../state/agentDiff.fixture";
 import { settleLazyModules } from "../../../test/settleLazyModules";
 
 it("waits for the dock to mount without creating a duplicate inline file card", async () => {

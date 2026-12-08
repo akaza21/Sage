@@ -13,9 +13,9 @@ import { Activity } from "react";
 import type { WorkbenchTab } from "../../domain/chat";
 import { BrowserSurface } from "./BrowserSurface";
 import { browserOperationFixture } from "../../domain/browserOperation.fixture";
-import { recordBrowserAgentOperation } from "../../app/browser/browserAgentActivityStore";
+import { recordBrowserAgentOperation } from "./state/browserAgentActivityStore";
 import { useWorkbenchStore } from "../../app/store";
-import { pinAgentChatOwner } from "../../app/chat/agentChatOwner";
+import { pinAgentChatOwner } from "../../shared/state/agentChatOwner";
 import { useAgentSettingsState } from "../../shared/state/agentSettingsState";
 // The new-tab page, with its New page button, loads lazily. Load it with the
 // file, so its first render does not race a cold import against a one-second

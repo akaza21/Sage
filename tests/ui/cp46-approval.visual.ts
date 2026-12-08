@@ -13,7 +13,7 @@ async function applyApproval(page: Page, state: "received" | "declinePending") {
     const [{ useWorkbenchStore }, { acpProjectionStoreFor }] =
       await Promise.all([
         import("/src/app/store.ts"),
-        import("/src/app/acp/acpProjectionRegistry.ts"),
+        import("/src/features/chat/acp/state/acpProjectionRegistry.ts"),
       ]);
     const store = acpProjectionStoreFor(
       useWorkbenchStore.getState().activeTabId,
@@ -92,7 +92,7 @@ test("extension approval shows its tool name and bounded arguments with the usua
     const [{ useWorkbenchStore }, { acpProjectionStoreFor }] =
       await Promise.all([
         import("/src/app/store.ts"),
-        import("/src/app/acp/acpProjectionRegistry.ts"),
+        import("/src/features/chat/acp/state/acpProjectionRegistry.ts"),
       ]);
     const store = acpProjectionStoreFor(
       useWorkbenchStore.getState().activeTabId,
@@ -436,7 +436,7 @@ async function applyQuestion(
     const [{ useWorkbenchStore }, { acpProjectionStoreFor }] =
       await Promise.all([
         import("/src/app/store.ts"),
-        import("/src/app/acp/acpProjectionRegistry.ts"),
+        import("/src/features/chat/acp/state/acpProjectionRegistry.ts"),
       ]);
     const store = acpProjectionStoreFor(
       useWorkbenchStore.getState().activeTabId,

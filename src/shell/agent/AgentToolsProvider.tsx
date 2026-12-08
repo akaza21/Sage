@@ -1,4 +1,10 @@
 import {
+  readOpenProject,
+  readProjectTransitioning,
+  readWorkbenchTabs,
+  useProjectTransitioning,
+} from "../../app/workbenchReads";
+import {
   useCallback,
   useEffect,
   useMemo,
@@ -10,33 +16,30 @@ import {
   type AgentLaunch,
   type AgentTool,
 } from "../../shared/state/chatArtifactsStore";
-import { useWorkbenchStore } from "../../app/store";
 import { lazyParts } from "../../ui/lazyPartsFactory";
 import {
   pinnedAgentChatOwner,
   usePinnedAgentChatOwner,
-} from "../../app/chat/agentChatOwner";
+} from "../../shared/state/agentChatOwner";
 import {
   keymapBinding,
   matchesPlatformChord,
 } from "../../domain/keymapRegistry";
 import { isTauriRuntime } from "../../ports/nativeInvoke";
+import { loadBrowserNewTab } from "../../features/browser";
 import { usesMetaModifier } from "../../ui/shortcutLabel";
 
 export { AgentToolsContext, type AgentLaunch, type AgentTool };
 
-export const AgentToolsPart = lazyParts(
-  () => import("../../features/browser/BrowserNewTab"),
-);
+export const AgentToolsPart = lazyParts(loadBrowserNewTab);
 const KEYBOARD_TOOLS: readonly ("changes" | "files")[] = ["changes", "files"];
 let launchSeq = 0;
 
 function agentToolOwner(explicitId?: string): string | null {
-  const state = useWorkbenchStore.getState();
   const owner = explicitId ?? pinnedAgentChatOwner();
-  return state.project &&
-    !state.projectTransitioning &&
-    state.tabs.some((tab) => tab.id === owner && tab.kind === "chat")
+  return readOpenProject() &&
+    !readProjectTransitioning() &&
+    readWorkbenchTabs().some((tab) => tab.id === owner && tab.kind === "chat")
     ? owner
     : null;
 }
@@ -48,9 +51,7 @@ export function AgentToolsProvider({
   children: ReactNode;
   onOpenTerminal?: () => void;
 }) {
-  const transitioning = useWorkbenchStore(
-    (state) => state.projectTransitioning,
-  );
+  const transitioning = useProjectTransitioning();
   const chatId = usePinnedAgentChatOwner();
   const [launched, setLaunched] = useState<AgentLaunch | null>(null);
   const terminalAvailable = isTauriRuntime() && Boolean(onOpenTerminal);

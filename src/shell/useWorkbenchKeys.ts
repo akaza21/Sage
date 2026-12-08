@@ -2,17 +2,24 @@ import type { Dispatch, SetStateAction } from "react";
 import { createElement, useEffect, useEffectEvent, useState } from "react";
 import { DISCONNECTED_TERMINAL } from "./useRepositoryAutoRefresh";
 import { isTauriRuntime } from "../ports/nativeInvoke";
-import { closeActiveEditor } from "../app/chat/agentReturnAnchor";
-import { useWorkbenchStore } from "../app/store";
+import { closeActiveEditor } from "../features/chat";
+import { loadEditorConflictActions } from "../features/files";
+import {
+  dispatchOpenNewChatDraft,
+  dispatchOpenSettings,
+  dispatchSetSidebarView,
+  dispatchToggleSidebar,
+  setWorkbenchError,
+} from "../app/workbenchReads";
 import { errorMessage } from "../domain/errors";
 import { keymapBinding, matchesPlatformChord } from "../domain/keymapRegistry";
 import { useAgentSettingsState } from "../shared/state/agentSettingsState";
-import { requestSettingsPage } from "../app/workbenchSelectors";
+import { requestSettingsPage } from "../shared/state/workbenchSlots";
 import {
   closeQuickOpen,
   openCommandPalette,
   openQuickOpen,
-} from "../features/quickOpen/quickOpenState";
+} from "../features/quickOpen";
 import { usesMetaModifier } from "../ui/shortcutLabel";
 import type { WorkbenchWindowMode } from "../shared/state/workbenchWindowMode";
 
@@ -42,7 +49,6 @@ export function useWorkbenchKeys({
       const apple = usesMetaModifier();
       const hit = (id: Parameters<typeof keymapBinding>[0]) =>
         matchesPlatformChord(keymapBinding(id), event, apple);
-      const store = useWorkbenchStore.getState;
       if (hit("toggleWindowMode")) {
         event.preventDefault();
         const next: WorkbenchWindowMode =
@@ -65,21 +71,21 @@ export function useWorkbenchKeys({
       if (hit("toggleSidebar")) {
         event.preventDefault();
         if (windowMode === "agent") toggleAgentNavigation();
-        else store().toggleSidebar();
+        else dispatchToggleSidebar();
       }
       if (hit("openSettings")) {
         event.preventDefault();
         if (windowMode === "agent") useAgentSettingsState.getState().open();
         else {
           requestSettingsPage(undefined, { focusSearch: true });
-          void store().openSettings();
+          void dispatchOpenSettings();
         }
       }
       if (windowMode === "editor") {
         const replace = hit("replaceInFiles");
         if (hit("searchFiles") || replace) {
           event.preventDefault();
-          store().setSidebarView("search");
+          dispatchSetSidebarView("search");
           queueMicrotask(() =>
             window.dispatchEvent(
               new CustomEvent("sage:focus-workspace-search", {
@@ -90,11 +96,9 @@ export function useWorkbenchKeys({
         }
         if (hit("saveAll")) {
           event.preventDefault();
-          void import("../features/files/state/editorConflictActions")
+          void loadEditorConflictActions()
             .then((actions) => actions.saveAllEditors())
-            .catch((error: unknown) =>
-              useWorkbenchStore.setState({ error: errorMessage(error) }),
-            );
+            .catch((error: unknown) => setWorkbenchError(errorMessage(error)));
         }
         // A terminal keeps Ctrl+W as its own delete-word: xterm consumes it
         // before it bubbles here, while Cmd+W on macOS closes the editor.
@@ -107,7 +111,7 @@ export function useWorkbenchKeys({
         event.preventDefault();
         useAgentSettingsState.getState().close();
         setWindowMode("agent");
-        void store().openNewChatDraft(null);
+        void dispatchOpenNewChatDraft(null);
       }
     };
     window.addEventListener("keydown", onKeyDown);

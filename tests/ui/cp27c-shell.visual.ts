@@ -188,7 +188,7 @@ async function settingsContained(page: Page) {
   await settings.getByRole("tab", { name: "Editor", exact: true }).click();
   await page.evaluate(async () => {
     const { useEditorSettingsStore } =
-      await import("/src/app/editor/editorSettingsStore.ts");
+      await import("/src/shared/state/editorSettingsStore.ts");
     useEditorSettingsStore.setState({
       persistencePhase: "error",
       persistenceMessage:

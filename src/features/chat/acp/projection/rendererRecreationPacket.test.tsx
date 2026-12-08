@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   acpProjectionStoreFor,
   clearAcpProjectionRegistry,
-} from "../../../../app/acp/acpProjectionRegistry";
+} from "../state/acpProjectionRegistry";
 import type { AcpChatPage } from "../../../../domain/acp";
 import { acpEnvelope } from "../../../../test/__tests__/factories";
 import { FocusHarness } from "../../../../test/__tests__/workbench";

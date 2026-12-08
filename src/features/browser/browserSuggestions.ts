@@ -1,4 +1,4 @@
-import { selectOpenBrowserTabs, useBrowserWorkbench } from "./state/selectors";
+import { readOpenBrowserTabs } from "./state/selectors";
 import { browserStatus } from "../../ports/nativeBrowserPort";
 import { browserSuggestedSites } from "../../ports/nativeBrowserHistoryPort";
 import { browserHistoryHighlights } from "./api/browserApi";
@@ -8,7 +8,7 @@ import { browserFaviconDataUrl } from "../../ui/browserFavicon";
 async function openTabStatuses(): Promise<
   PromiseSettledResult<BrowserNavigation>[]
 > {
-  const openTabs = selectOpenBrowserTabs(useBrowserWorkbench.getState(), 8);
+  const openTabs = readOpenBrowserTabs(8);
   return Promise.allSettled(openTabs.map((item) => browserStatus(item.id)));
 }
 

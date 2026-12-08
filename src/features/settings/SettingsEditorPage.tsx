@@ -1,4 +1,4 @@
-import { useEditorSettingsStore } from "../../app/editor/editorSettingsStore";
+import { useEditorSettingsStore } from "../../shared/state/editorSettingsStore";
 import {
   EDITOR_SETTINGS,
   type BooleanSettingSpec,

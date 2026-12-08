@@ -1,55 +1,57 @@
 import { useWorkbenchStore } from "../../../app/store";
-import { sameResource } from "../../../domain/resourceIdentity";
+import type { WorkbenchState } from "../../../app/storeTypes";
+import { resourceKey, sameResource } from "../../../domain/resourceIdentity";
 import type { ResourceRef } from "../../../domain/resource";
-import type {
-  ScopedWorkbenchStore,
-  ScopedWorkbenchView,
-} from "../../../app/storeTypes";
+import { tabsWithEditorUpdate, type EditorStateBridge } from "../../files";
 
-// <keys>
-export type SearchWorkbenchKey =
-  | "activeEditor"
-  | "diffs"
-  | "flushActiveEditor"
-  | "openFileLocation"
-  | "project"
-  | "projectGeneration"
-  | "projectTransitioning"
-  | "refreshRepository"
-  | "tabs";
-// </keys>
-
-export const useSearchWorkbench: ScopedWorkbenchStore<SearchWorkbenchKey> =
-  useWorkbenchStore;
-
-/** The search feature's view of the workbench state. */
-export type SearchWorkbenchView = ScopedWorkbenchView<SearchWorkbenchKey>;
-
-/** The active editor when it is ready and shows `file`, else null. */
-export function selectReadyEditorFor(
-  state: Pick<SearchWorkbenchView, "activeEditor">,
-  file: ResourceRef,
-) {
-  const editor = state.activeEditor;
+export function readReadyEditorFor(file: ResourceRef) {
+  const editor = useWorkbenchStore.getState().activeEditor;
   return editor?.phase === "ready" && sameResource(editor.resource, file)
     ? editor
     : null;
 }
 
-/**
- * Where `file`'s unsaved edits live: the active editor, another tab's held
- * buffer, or nowhere when its tab is clean or closed.
- */
-export function selectUnsavedEdits(
-  state: Pick<SearchWorkbenchView, "tabs" | "activeEditor">,
+export function readUnsavedEdits(
   file: ResourceRef,
 ): "editor" | "buffer" | null {
-  const tab = state.tabs.find(
+  const { tabs, activeEditor } = useWorkbenchStore.getState();
+  const tab = tabs.find(
     (candidate) =>
       candidate.kind === "file" &&
       !!candidate.resource &&
       sameResource(candidate.resource, file),
   );
   if (!tab?.dirty) return null;
-  return selectReadyEditorFor(state, file) ? "editor" : "buffer";
+  return activeEditor?.phase === "ready" &&
+    sameResource(activeEditor.resource, file)
+    ? "editor"
+    : "buffer";
 }
+
+export function readSearchProjectFence(): Pick<
+  WorkbenchState,
+  | "project"
+  | "projectGeneration"
+  | "projectTransitioning"
+  | "tabs"
+  | "activeTabId"
+> {
+  return useWorkbenchStore.getState();
+}
+
+export function evictReplacedDiffs(files: readonly ResourceRef[]): void {
+  useWorkbenchStore.setState((state) => {
+    const diffs = { ...state.diffs };
+    for (const file of files) delete diffs[resourceKey(file)];
+    return { diffs };
+  });
+}
+
+export const searchEditorBridge: EditorStateBridge = {
+  getActiveEditor: () => useWorkbenchStore.getState().activeEditor,
+  setActiveEditor: (editor, update) =>
+    useWorkbenchStore.setState((state) => ({
+      activeEditor: editor,
+      tabs: tabsWithEditorUpdate(state.tabs, editor.resource, update),
+    })),
+};

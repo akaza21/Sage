@@ -10,7 +10,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { useEditorSettingsStore } from "../../../app/editor/editorSettingsStore";
+import { useEditorSettingsStore } from "../../../shared/state/editorSettingsStore";
 import { EditorAdapter, type EditorAdapterHandle } from "./EditorAdapter";
 
 const initialSettings = useEditorSettingsStore.getState();

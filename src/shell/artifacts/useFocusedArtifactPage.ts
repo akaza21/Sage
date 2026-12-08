@@ -1,9 +1,14 @@
+import {
+  useNativeTransitionEpoch,
+  useOpenProject,
+  useProjectGeneration,
+  useProjectTransitioning,
+} from "../../app/workbenchReads";
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useStore } from "zustand";
-import { acpProjectionStoreFor } from "../../app/acp/acpProjectionRegistry";
-import { useAcpStructuralPage } from "../../app/acp/acpPageSelectors";
-import { usePinnedAgentChatOwner } from "../../app/chat/agentChatOwner";
-import { useWorkbenchStore } from "../../app/store";
+import { acpProjectionStoreFor } from "../../features/chat";
+import { useAcpStructuralPage } from "../../features/chat";
+import { usePinnedAgentChatOwner } from "../../shared/state/agentChatOwner";
 import {
   latestSubagentForPage,
   ownerFromFocusedPage,
@@ -12,18 +17,19 @@ import {
   subagentTabsForPage,
   useSubagentPaneStore,
   validFocusedSubagentPage,
-} from "../../app/subagentPaneStore";
-import { orderedTabs } from "../../app/tabState";
+} from "../../shared/state/subagentPaneStore";
+import { orderedTabs } from "../../domain/tabState";
 import type { AcpChatPage } from "../../domain/acp/acpProjection";
 import type { AgentArtifactOwner } from "../../domain/agentArtifact";
 import { resourceKey } from "../../domain/resourceIdentity";
 import type { WorkbenchTab } from "../../domain/chat";
-import { currentOrLatestTurn } from "../../features/chat/agent";
-import { itemOwnershipMatches } from "../../features/chat/agent";
-import { agentArtifactVisible } from "./agentArtifactAdmission";
+import { currentOrLatestTurn } from "../../features/chat";
+import { itemOwnershipMatches } from "../../features/chat";
+import { agentArtifactVisible } from "../../domain/agentArtifactAdmission";
 import { useChatArtifacts } from "../../shared/state/chatArtifactsStore";
-import type { HarnessBrowseOwner } from "../../features/preview/harnessBrowse";
-import { setHarnessBrowseOwner } from "../../features/preview/harnessBrowseStore";
+import { loadArtifactSync } from "../../features/artifacts";
+import type { HarnessBrowseOwner } from "../../features/preview";
+import { setHarnessBrowseOwner } from "../../features/preview";
 
 function useArtifactSync(
   projectId: string | null | undefined,
@@ -33,7 +39,7 @@ function useArtifactSync(
     if (!projectId || !chatId) return;
     let disposed = false;
     let release = () => {};
-    void import("../../features/artifacts/artifactSync").then(
+    void loadArtifactSync().then(
       ({ retainArtifactEventSync, syncArtifactsForChat }) => {
         if (disposed) return;
         release = retainArtifactEventSync();
@@ -101,16 +107,10 @@ export function useFocusedArtifactPage() {
   const subagentOpen = useSubagentPaneStore((state) => state.open);
   const subagentSelectedState = useSubagentPaneStore((state) => state.selected);
   const subagentOpenSeq = useSubagentPaneStore((state) => state.openSeq);
-  const project = useWorkbenchStore((state) => state.project);
-  const projectGeneration = useWorkbenchStore(
-    (state) => state.projectGeneration,
-  );
-  const nativeTransitionEpoch = useWorkbenchStore(
-    (state) => state.nativeTransitionEpoch,
-  );
-  const projectTransitioning = useWorkbenchStore(
-    (state) => state.projectTransitioning,
-  );
+  const project = useOpenProject();
+  const projectGeneration = useProjectGeneration();
+  const nativeTransitionEpoch = useNativeTransitionEpoch();
+  const projectTransitioning = useProjectTransitioning();
   const focusedChatId = usePinnedAgentChatOwner();
   useArtifactSync(
     projectTransitioning ? null : (project?.id ?? null),

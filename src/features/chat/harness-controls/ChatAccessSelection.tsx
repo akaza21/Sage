@@ -3,7 +3,7 @@ import {
   Suspense,
   useLayoutEffect,
   useRef,
-  type ComponentProps,
+  type ComponentType,
   type RefObject,
 } from "react";
 import {
@@ -11,16 +11,14 @@ import {
   DEFAULT_EFFORT_DRAFT,
   useChatEffortDraft,
 } from "../state/chatEffortDraft";
-import { useSessionAccessModeStore } from "../../../app/chat/sessionAccessModeStore";
+import { useSessionAccessModeStore } from "../../../shared/state/sessionAccessModeStore";
 import { ChatAccessView } from "./ChatAccessView";
 import type {
   AccessView,
   ComposerAccessControlProps,
+  ComposerEffortMenuProps,
+  DraftEffort,
 } from "../composer/chatComposerRegionProps";
-import {
-  ComposerEffortControl,
-  type DraftEffort,
-} from "./ComposerEffortControl";
 import { ComposerMenuLoading } from "../commands/ComposerMenuLoading";
 const AccessMenu = lazy(() => import("./ComposerAccessMenu"));
 
@@ -117,11 +115,21 @@ export default function ChatAccessSelection({
 
 export function DraftEffortControl({
   draft,
+  Control,
   ...props
-}: { draft: DraftEffort } & Omit<
-  ComponentProps<typeof ComposerEffortControl>,
-  "option" | "onSetOption"
->) {
+}: {
+  draft: DraftEffort;
+  Control: ComponentType<
+    ComposerEffortMenuProps & {
+      mode: "label" | "panel";
+      onLabel?: (label: string | null) => void;
+    }
+  >;
+  mode: "label" | "panel";
+  onLabel?: (label: string | null) => void;
+  disabled: boolean;
+  pending: boolean;
+}) {
   useChatEffortDraft((state) => state.draft);
   const { chatId, bindingId, modelId } = draft;
   const current =
@@ -131,7 +139,7 @@ export function DraftEffortControl({
     DEFAULT_EFFORT_DRAFT;
   const values = [...new Set([DEFAULT_EFFORT_DRAFT, ...draft.levels, current])];
   return (
-    <ComposerEffortControl
+    <Control
       {...props}
       option={{
         id: "effort",

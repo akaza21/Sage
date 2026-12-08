@@ -4,14 +4,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   agentArtifactFollowRecordFor,
   useAgentArtifactFollowStore,
-} from "../../../../app/chat/agentArtifactFollowStore";
+} from "../../../../shared/state/agentArtifactFollowStore";
 import type { AcpItem } from "../../../../domain/acp";
 import {
   browseSessionForOwner,
   clearBrowseSessions,
   setHarnessBrowseOwner,
   type HarnessBrowseOwner,
-} from "../../../preview/harnessBrowse";
+} from "../../../../shared/state/harnessBrowse";
 import type { AgentArtifactOwner } from "../../../../domain/agentArtifact";
 import { ToolItem } from "./ToolItem";
 import { toolCommandLine } from "./toolActivityRollup";

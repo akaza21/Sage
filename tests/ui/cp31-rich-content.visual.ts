@@ -20,7 +20,7 @@ async function installDiagrams(page: Page, source: string) {
   await settleChatProjections(page);
   await page.evaluate(async (source) => {
     const [{ acpProjectionStoreFor }, ids] = await Promise.all([
-      import("/src/app/acp/acpProjectionRegistry.ts"),
+      import("/src/features/chat/acp/state/acpProjectionRegistry.ts"),
       import("/tests/ui/fixtures/visualFixtureIds.ts"),
     ]);
     for (const projection of document.querySelectorAll<HTMLElement>(

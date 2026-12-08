@@ -11,26 +11,8 @@ import type {
   AcpActionOutcome,
   AcpActionState,
 } from "../projection/acpActionTypes";
-import { typedError } from "../projection/acpSessionActions";
-import { currentSession } from "../turns/acpTurnState";
-import { currentNonterminalTurn } from "../turns/currentNonterminalTurn";
-
-const capabilityFor = {
-  compact: "nativeSessionCompact",
-  review: "nativeReview",
-} as const;
-
-export function sessionActionAvailable(
-  page: AcpChatPage | null | undefined,
-  kind: AcpSessionAction["kind"],
-): boolean {
-  const session = page ? currentSession(page) : null;
-  return Boolean(
-    session?.runtimeEpoch &&
-    session.capabilities[capabilityFor[kind]] &&
-    !currentNonterminalTurn(page ?? null),
-  );
-}
+import { typedError } from "../projection/acpActionProjection";
+import { currentSession, sessionActionAvailable } from "../turns/acpTurnState";
 
 export function createSessionActionRunner(dependencies: {
   getContext: () => AcpActionContext | null;

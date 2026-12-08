@@ -3,12 +3,12 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   acpProjectionStoreFor,
   clearAcpProjectionRegistry,
-} from "../../app/acp/acpProjectionRegistry";
+} from "../chat/acp/state/acpProjectionRegistry";
 import {
   seedSnapshotOwner,
   snapshotPage,
   snapshotRef,
-} from "../../app/chat/agentDiff.fixture";
+} from "../chat/state/agentDiff.fixture";
 import { useWorkbenchStore } from "../../app/store";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { acpDesktop } from "../../services/acpDesktop";

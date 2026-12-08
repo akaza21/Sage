@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { localSymbolNavigation } from "./outlineNavigation";
+import { localSymbolNavigation } from "../../domain/outlineNavigation";
 import { syntaxOutline } from "./syntaxOutline";
 
 const content = "const value = example();\n\nexport function example() {}\n";

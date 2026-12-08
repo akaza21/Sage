@@ -21,11 +21,8 @@ import {
   cachedHarnessModels,
   harnessModelIdentity,
   rememberHarnessModels,
-} from "../../../app/harnessModelCache";
-import {
-  matchesProjectIntent,
-  nextProjectGeneration,
-} from "../../../app/project/projectIntent";
+} from "./harnessModelCache";
+import { matchesProjectIntent, nextProjectGeneration } from "../../project";
 import type { WorkbenchState } from "../../../app/storeTypes";
 import type { HarnessSlice } from "./types";
 

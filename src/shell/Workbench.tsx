@@ -1,4 +1,9 @@
 import {
+  dispatchToggleSidebar,
+  usePendingCloseTabId,
+  useSidebarOpen,
+} from "../app/workbenchReads";
+import {
   useCallback,
   useEffect,
   useMemo,
@@ -6,26 +11,28 @@ import {
   useState,
   type CSSProperties,
 } from "react";
-import { pinnedAgentChatOwner } from "../app/chat/agentChatOwner";
-import { useEditorSettingsStore } from "../app/editor/editorSettingsStore";
-import { useSessionAccessModeStore } from "../app/chat/sessionAccessModeStore";
-import { useWorkbenchStore } from "../app/store";
-import { useUiAppearanceStore } from "../app/uiAppearanceStore";
-import { usePreviewTargetLifetime } from "../features/preview/usePreviewTargetLifetime";
-import { useQuickOpenStore } from "../features/quickOpen/quickOpenState";
+import { pinnedAgentChatOwner } from "../shared/state/agentChatOwner";
+import { useEditorSettingsStore } from "../shared/state/editorSettingsStore";
+import { useUiAppearanceStore } from "../shared/state/uiAppearanceStore";
+import { useSessionAccessModeStore } from "../shared/state/sessionAccessModeStore";
+import { useHasEditorTabs } from "./state/selectors";
+import { usePreviewTargetLifetime } from "../features/preview";
+import { loadQuickOpenHost, useQuickOpenStore } from "../features/quickOpen";
+import { loadAgentSettingsSurface } from "../features/settings";
 import { useAgentSettingsState } from "../shared/state/agentSettingsState";
 import { assertFeatureAdaptersRegistered } from "../shared/state/featureAdapters";
 import { isTauriRuntime } from "../ports/nativeInvoke";
-import { useDocumentVisible } from "../ui/useRetainedElement";
-import { useRetainedElement } from "../ui/useRetainedElement";
-import { whenIdle } from "../ui/useRetainedElement";
+import {
+  useDocumentVisible,
+  useRetainedElement,
+  whenIdle,
+} from "../ui/useRetainedElement";
 import { LazyModuleBoundary } from "../ui/LazyModuleBoundary";
 import "./agent/harness-browser-mode.css";
 import { registerWorkbenchSurfaces } from "./registeredSurfaces";
 import { registerShellWorkbenchSlots } from "./registerShellWorkbenchSlots";
 import { AgentChatToolbarContext } from "./agent/AgentChatRuntimeContext";
-import { WorkbenchNotices } from "./chrome/StatusBar";
-import { StatusBar } from "./chrome/StatusBar";
+import { StatusBar, WorkbenchNotices } from "./chrome/StatusBar";
 import { TitleBar } from "./chrome/TitleBar";
 import { useAgentDesktopSidebarWidths } from "./agent/useAgentDesktopSidebarWidths";
 import { useCompactWorkbenchLayout } from "./useCompactWorkbenchLayout";
@@ -37,7 +44,6 @@ import "./workbench-window-mode.css";
 import {
   AgentCenterKeeper,
   EditorContinuityKeeper,
-  RendererRecreationPacketCollector,
 } from "./WorkbenchContinuity";
 import {
   readWorkbenchLayout,
@@ -47,7 +53,6 @@ import { EDITOR_ACTIVITY_BAR_WIDTH } from "./workbenchSidebarResize";
 import { WorkbenchEditorBody } from "./WorkbenchEditorBody";
 import {
   DEFAULT_WORKBENCH_WINDOW_MODE,
-  EDITOR_CANVAS_KINDS,
   isCompactDrawerOpen,
   registerAgentRightPaneController,
   syncWorkbenchWindowMode,
@@ -60,11 +65,9 @@ assertFeatureAdaptersRegistered();
 
 const loadAgentWorkbenchBody = () => import("./agent/AgentWorkbenchBody");
 const loadRailStatus = () => import("./navigation/useAgentRailStatus");
-const loadQuickOpenHost = () => import("../features/quickOpen/QuickOpenHost");
 const loadDirtyTabDialog = () => import("./tabs/DirtyTabDialog");
 const loadTerminalDock = () => import("./terminal/TerminalDockShell");
-const loadAgentSettings = () =>
-  import("../features/settings/AgentSettingsSurface");
+const loadAgentSettings = () => loadAgentSettingsSurface();
 
 const workbenchGeometryStyle = {
   "--editor-activity-width": `${EDITOR_ACTIVITY_BAR_WIDTH}px`,
@@ -75,13 +78,9 @@ export function Workbench() {
   const agentSettingsPage = useAgentSettingsState(
     (state) => state.page !== null,
   );
-  const sidebarOpen = useWorkbenchStore((state) => state.sidebarOpen);
-  const pendingClose = useWorkbenchStore((state) => state.pendingCloseTabId);
-  const hasEditorTabs = useWorkbenchStore((state) =>
-    state.tabs.some((tab) =>
-      (EDITOR_CANVAS_KINDS as readonly string[]).includes(tab.kind),
-    ),
-  );
+  const sidebarOpen = useSidebarOpen();
+  const pendingClose = usePendingCloseTabId();
+  const hasEditorTabs = useHasEditorTabs();
   const compact = useCompactWorkbenchLayout();
   const [initialLayout] = useState(readWorkbenchLayout);
   const [windowMode, setWindowMode] = useState<WorkbenchWindowMode>(
@@ -147,7 +146,7 @@ export function Workbench() {
   useEffect(() => {
     const onToggle = () => {
       if (windowMode === "agent") toggleAgentNavigation();
-      else useWorkbenchStore.getState().toggleSidebar();
+      else dispatchToggleSidebar();
     };
     window.addEventListener("sage:toggle-left-sidebar", onToggle);
     return () =>
@@ -301,7 +300,6 @@ export function Workbench() {
         windowMode={agentSettingsPage ? "editor" : windowMode}
       />
       <EditorContinuityKeeper windowMode={windowMode} />
-      <RendererRecreationPacketCollector windowMode={windowMode} />
       {agentVisited ? (
         <LazyModuleBoundary
           label="Agent workspace"

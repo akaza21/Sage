@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { chatAccessDraftPort } from "../../../app/chat/chatAccessDraftPort";
+import { chatAccessDraftPort } from "./chatAccessDraftPort";
 
 export interface ChatEffortDraft {
   chatId: string;

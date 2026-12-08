@@ -1,16 +1,11 @@
-import type { ChatRowError } from "../../features/chat/agent";
-import { useWorkbenchStore } from "../../app/store";
+import type { ChatRowError } from "../../features/chat";
+import { useChatRowErrorFor } from "../state/railLazySelectors";
 
 export function useChatRowError(
   projectId: string,
   chatId: string,
 ): ChatRowError | null {
-  return useWorkbenchStore((state) =>
-    state.chatRowError?.projectId === projectId &&
-    state.chatRowError.chatId === chatId
-      ? state.chatRowError
-      : null,
-  );
+  return useChatRowErrorFor(projectId, chatId);
 }
 
 export function chatRowErrorId(projectId: string, chatId: string) {

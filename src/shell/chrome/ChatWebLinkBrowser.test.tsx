@@ -19,14 +19,14 @@ import {
   acpProjectionStoreFor,
   clearAcpProjectionRegistry,
   pinAcpProjectionIds,
-} from "../../app/acp/acpProjectionRegistry";
-import { useAgentArtifactFollowStore } from "../../app/chat/agentArtifactFollowStore";
+} from "../../features/chat/acp/state/acpProjectionRegistry";
+import { useAgentArtifactFollowStore } from "../../shared/state/agentArtifactFollowStore";
 import {
   clearAgentChatOwner,
   pinAgentChatOwner,
-} from "../../app/chat/agentChatOwner";
+} from "../../shared/state/agentChatOwner";
 import { useWorkbenchStore } from "../../app/store";
-import { useSubagentPaneStore } from "../../app/subagentPaneStore";
+import { useSubagentPaneStore } from "../../shared/state/subagentPaneStore";
 import type {
   AcpChatPage,
   CuratedBindingId,

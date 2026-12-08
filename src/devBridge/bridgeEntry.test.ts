@@ -31,7 +31,7 @@ function startEntry(install: (credential: string) => Promise<void>) {
     seen.bridgeModuleHash = location.hash;
     return { installBrowserBridge: install };
   });
-  vi.doMock("../app/installWorkbenchNavigationGuard", () => ({
+  vi.doMock("./installWorkbenchNavigationGuard", () => ({
     installWorkbenchNavigationGuard: () => () => {},
   }));
   vi.doMock("../app/mountApp", () => {

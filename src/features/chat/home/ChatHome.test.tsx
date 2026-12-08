@@ -4,7 +4,7 @@ import {
   notePlace,
   recentEditorFiles,
   resetEditorHistory,
-} from "../../../app/editor/editorHistory";
+} from "../../files/state/editorHistory";
 import { ChatHome } from "./ChatHome";
 
 afterEach(() => {

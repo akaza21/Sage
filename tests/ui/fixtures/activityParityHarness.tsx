@@ -6,7 +6,7 @@ import {
   textItem,
 } from "../../../src/features/chat/acp/acpProjection.fixture";
 import { parityTool } from "../../../src/features/chat/acp/activityParity.fixture";
-import { snapshotPage } from "../../../src/app/chat/agentDiff.fixture";
+import { snapshotPage } from "../../../src/features/chat/state/agentDiff.fixture";
 import "../../../src/styles/global.css";
 import "../../../src/styles/changed-files-summary.css";
 import "../../../src/features/chat/acp/acp-chat.css";

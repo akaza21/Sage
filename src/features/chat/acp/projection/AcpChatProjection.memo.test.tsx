@@ -2,12 +2,12 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AcpItem } from "../../../../domain/acp";
-import { createAcpProjectionStore } from "../../../../app/acp/acpProjectionStore";
+import { createAcpProjectionStore } from "../state/acpProjectionStore";
 import {
   clearBrowseSessions,
   setHarnessBrowseOwner,
-} from "../../../preview/harnessBrowse";
-import type { HarnessBrowseOwner } from "../../../preview/harnessBrowse";
+} from "../../../../shared/state/harnessBrowse";
+import type { HarnessBrowseOwner } from "../../../../shared/state/harnessBrowse";
 import { page, textItem } from "../acpProjection.fixture";
 
 const browseOwner = {

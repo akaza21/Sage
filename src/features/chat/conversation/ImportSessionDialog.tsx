@@ -1,10 +1,6 @@
+import { readOpenProject } from "../../../app/workbenchReads";
 import { useEffect, useId, useRef, useState } from "react";
-import {
-  commitIdentityChatResult,
-  createChatTransitionContext,
-} from "../../../app/chat/chatTransitions";
-import { currentProjectLayout } from "../../../app/project/projectProjection";
-import { useChatWorkbench, chatTransitionStore } from "../state/selectors";
+import { runChatIdentityTransition } from "../state/chatIdentitySelectors";
 import { errorMessage } from "../../../domain/errors";
 import { dayTimeLabel } from "../acp/turns/AcpTurnDates";
 import {
@@ -20,37 +16,22 @@ async function openSession(
   session: NativeSessionSummary,
   lister: ImportLister,
 ) {
-  const { setState: set, getState: get } = chatTransitionStore;
-  const layout = currentProjectLayout(get());
-  if (!layout || get().projectTransitioning)
-    return "Wait for the current Project operation.";
-  const context = createChatTransitionContext(set, get);
-  set({ projectTransitioning: true, error: null });
-  const committed = await commitIdentityChatResult({
-    set,
-    get,
-    applyProjection: context.applyProjection,
-    loadAuthoritativeProjection: context.loadAuthoritativeProjection,
+  const { committed, error } = await runChatIdentityTransition({
     failedMessage: "The session did not open.",
-    invoke: () =>
+    invoke: (layout, expectedTransitionEpoch) =>
       importNativeSession({
         currentLayout: layout,
         lister,
         threadId: session.threadId,
         title: session.title,
-        expectedTransitionEpoch: get().nativeTransitionEpoch,
+        expectedTransitionEpoch,
       }),
   });
-  if (committed) return null;
-  const reason = get().error;
-  set({ error: null });
-  return reason || "Try again.";
+  return committed ? null : error || "Try again.";
 }
 
 export function ImportSessionDialog() {
-  const [projectId] = useState(
-    () => useChatWorkbench.getState().project?.id ?? "",
-  );
+  const [projectId] = useState(() => readOpenProject()?.id ?? "");
   const [closed, setClosed] = useState(false);
   const live = useRef(true);
   const onClose = () => setClosed(true);

@@ -1,7 +1,21 @@
+import {
+  dispatchAttachChatContext,
+  dispatchCaptureChatOwnership,
+  dispatchSetChatComposer,
+  readChatUiById,
+  readWorkbenchNavigationSnapshot as readDiffProjectSnapshot,
+  useDiffCommentBusy,
+  useOpenProjectId,
+} from "../../app/workbenchReads";
 import { useEffect, useState } from "react";
-import { snapshotProjectionRevision } from "../../app/snapshotProjection";
-import { useDiffCommentBusy, useDiffWorkbench } from "./state/selectors";
-import type { DiffLineCommentContext } from "../../domain/attachedContext";
+import { snapshotProjectionRevision } from "../files";
+import {
+  diffLineCommentContext,
+  type DiffLineCommentContext,
+  type DiffLineSide,
+} from "../../domain/attachedContext";
+import type { AgentDiffRef } from "../../domain/agentDiffIdentity";
+import type { ResourceRef } from "../../domain/resource";
 import { resourceKey } from "../../domain/resourceIdentity";
 import type { DiffLine, FileDiff } from "../../domain/editor";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
@@ -9,10 +23,55 @@ import { acpDesktop } from "../../services/acpDesktop";
 import { ResourceStateNotice } from "../../ui/ResourceStateNotice";
 import { featureLoaders } from "../../shared/state/featureAdapters";
 import { provenanceLabel, type ChangesEntry } from "./agentChanges";
-import {
-  ChangesLineCommentComposer,
-  type WorkingTreeLineNote,
-} from "./DiffLineCommentComposer";
+import { LineCommentComposer } from "./DiffLineCommentComposer";
+
+interface WorkingTreeLineNote {
+  resource: ResourceRef;
+  side: DiffLineSide;
+  line: number;
+  note: string;
+}
+
+function ChangesLineCommentComposer({
+  diffRef,
+  resource,
+  side,
+  line,
+  onAddDiffComment,
+  onAddWorkingTreeNote,
+}: {
+  diffRef?: AgentDiffRef;
+  resource: ResourceRef;
+  side: DiffLineSide;
+  line: number;
+  onAddDiffComment?: (context: DiffLineCommentContext) => boolean;
+  onAddWorkingTreeNote?: (note: WorkingTreeLineNote) => boolean;
+}) {
+  return (
+    <LineCommentComposer
+      side={side}
+      line={line}
+      scopePrefix="changes-diff"
+      placeholder="Add review feedback for the agent…"
+      submitOnEnter
+      onSubmit={(note) => {
+        const trimmed = note.trim();
+        if (diffRef && onAddDiffComment) {
+          try {
+            return onAddDiffComment(
+              diffLineCommentContext(diffRef, side, line, line, trimmed),
+            );
+          } catch {
+            return false;
+          }
+        }
+        return Boolean(
+          onAddWorkingTreeNote?.({ resource, side, line, note: trimmed }),
+        );
+      }}
+    />
+  );
+}
 import type { ChangesDiffStyle } from "./ChangesToolbar";
 import { DiffHunks } from "./DiffHunks";
 import { DiffHunksSplit } from "./DiffHunksSplit";
@@ -32,7 +91,7 @@ export function ChangesFileDiff({
   showHeader?: boolean;
   refreshRevision?: number;
 }) {
-  const projectId = useDiffWorkbench((state) => state.project?.id ?? "");
+  const projectId = useOpenProjectId() ?? "";
   const resourceId = resourceKey(entry.resource);
   const cacheKey = entry.diffRef
     ? `snap:${JSON.stringify(entry.diffRef)}`
@@ -68,23 +127,21 @@ export function ChangesFileDiff({
 
   const addDiffComment = (context: DiffLineCommentContext) => {
     if (!canComment || !effectiveChatId) return false;
-    const state = useDiffWorkbench.getState();
-    const intent = state.captureChatOwnership(effectiveChatId);
-    return intent ? state.attachChatContext(intent, context) : false;
+    const intent = dispatchCaptureChatOwnership(effectiveChatId);
+    return intent ? dispatchAttachChatContext(intent, context) : false;
   };
 
   const addWorkingTreeNote = (note: WorkingTreeLineNote) => {
     if (!canComment || !effectiveChatId) return false;
-    const state = useDiffWorkbench.getState();
-    const intent = state.captureChatOwnership(effectiveChatId);
+    const intent = dispatchCaptureChatOwnership(effectiveChatId);
     if (!intent) return false;
-    const existing = state.chatUiById[effectiveChatId]?.composerText ?? "";
+    const existing = readChatUiById()[effectiveChatId]?.composerText ?? "";
     const tag = note.side === "old" ? "old line" : "line";
     const refLine = `\`${note.resource.relativePath}:${note.line}\` (${tag}): ${note.note}`;
     const next = existing.trim()
       ? `${existing.trimEnd()}\n${refLine}`
       : refLine;
-    return state.setChatComposer(intent, next);
+    return dispatchSetChatComposer(intent, next);
   };
 
   useEffect(() => {
@@ -92,14 +149,13 @@ export function ChangesFileDiff({
       return;
     }
     let cancelled = false;
-    const { getState } = useDiffWorkbench;
-    const initial = getState();
+    const initial = readDiffProjectSnapshot();
     const activeProjectId = initial.project?.id;
     const generation = initial.projectGeneration;
     const ref = entry.diffRef;
     const revision = ref ? snapshotProjectionRevision(initial, ref) : null;
     const current = () => {
-      const state = getState();
+      const state = readDiffProjectSnapshot();
       return (
         !cancelled &&
         !state.projectTransitioning &&
@@ -121,7 +177,7 @@ export function ChangesFileDiff({
         if (!current()) return;
         if (
           revision === null ||
-          !admission.selectedSnapshotIsCurrent(getState(), ref)
+          !admission.selectedSnapshotIsCurrent(readDiffProjectSnapshot(), ref)
         )
           throw new Error(
             "This saved edit is no longer available. Refresh changes.",
@@ -133,8 +189,9 @@ export function ChangesFileDiff({
         });
         if (!current()) return;
         if (
-          snapshotProjectionRevision(getState(), ref) !== revision ||
-          !admission.selectedSnapshotIsCurrent(getState(), ref)
+          snapshotProjectionRevision(readDiffProjectSnapshot(), ref) !==
+            revision ||
+          !admission.selectedSnapshotIsCurrent(readDiffProjectSnapshot(), ref)
         )
           throw new Error(
             "The chat changed while loading this edit. Refresh changes.",
@@ -156,7 +213,10 @@ export function ChangesFileDiff({
           entry.gitScope,
         );
         if (!current()) return;
-        if (!entry.blobHash && getState().repositories !== initial.repositories)
+        if (
+          !entry.blobHash &&
+          readDiffProjectSnapshot().repositories !== initial.repositories
+        )
           throw new Error(
             "Git status changed while loading this diff. Refresh changes.",
           );

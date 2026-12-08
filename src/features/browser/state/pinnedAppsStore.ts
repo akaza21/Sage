@@ -13,11 +13,15 @@ import {
 } from "../../../ports/nativePinnedAppsPort";
 import { isTauriRuntime } from "../../../ports/nativeInvoke";
 import { browserFaviconDataUrl } from "../../../ui/browserFavicon";
-import { acpProjectionStoreFor } from "../../../app/acp/acpProjectionRegistry";
-import { useAgentArtifactFollowStore } from "../../../app/chat/agentArtifactFollowStore";
-import { agentChatFocus } from "../../../app/chat/agentChatOwner";
-import { useBrowserWorkbench } from "./selectors";
-import { ownerFromFocusedPage } from "../../../app/subagentPaneStore";
+import { acpProjectionStoreFor } from "../../chat";
+import { useAgentArtifactFollowStore } from "../../../shared/state/agentArtifactFollowStore";
+import { agentChatFocus } from "../../../shared/state/agentChatOwner";
+import {
+  commitOpenedPinnedBrowserTab,
+  detachBrowserTabFromThread,
+} from "./pinnedAppsSelectors";
+import { dispatchFlushActiveEditor } from "../../../app/workbenchReads";
+import { ownerFromFocusedPage } from "../../../shared/state/subagentPaneStore";
 import {
   clearPaneOverlays,
   selectAgentPaneView,
@@ -25,13 +29,6 @@ import {
 import { loadNativeListen } from "../../../ports/nativeEvents";
 
 const MAX_SIDEBAR_PINNED_APPS = 32;
-
-function clearThreadOwner<T extends object>(tab: T): T {
-  if (!("ownerChatId" in tab)) return tab;
-  const next = { ...(tab as T & { ownerChatId?: string }) };
-  delete next.ownerChatId;
-  return next;
-}
 
 function focusedArtifactOwner() {
   const focusedChatId = agentChatFocus();
@@ -134,11 +131,7 @@ export const usePinnedAppsStore = create<PinnedAppsState>((set, get) => ({
     try {
       const created = await pinBrowserApp(input);
       if (created.boundTabId) {
-        useBrowserWorkbench.setState((state) => ({
-          tabs: state.tabs.map((tab) =>
-            tab.id === created.boundTabId ? clearThreadOwner(tab) : tab,
-          ),
-        }));
+        detachBrowserTabFromThread(created.boundTabId);
       }
       await get().refresh(currentObservedProjectId ?? projectId);
       return created;
@@ -192,56 +185,18 @@ export const usePinnedAppsStore = create<PinnedAppsState>((set, get) => ({
     if (pending) return pending;
     const task = (async () => {
       try {
-        const wb = useBrowserWorkbench.getState();
-        await wb.flushActiveEditor();
+        await dispatchFlushActiveEditor();
         const result = await openPinnedApp(appId);
         const favicon =
           result.app.iconKind === "favicon"
             ? (browserFaviconDataUrl(result.app.iconValue) ?? undefined)
             : undefined;
-        useBrowserWorkbench.setState((state) => {
-          const exists = state.tabs.some(
-            (tab) =>
-              tab.id === result.tabId &&
-              (!result.created || tab.status !== "closed"),
-          );
-          const tabs = exists
-            ? state.tabs.map((tab) =>
-                tab.id === result.tabId
-                  ? clearThreadOwner({
-                      ...tab,
-                      status: undefined,
-                      title: tab.title || result.app.title,
-                      browserUrl: tab.browserUrl ?? result.app.url,
-                      favicon: favicon ?? tab.favicon,
-                    })
-                  : tab,
-              )
-            : [
-                ...state.tabs.map((tab, index) =>
-                  tab.id === result.tabId &&
-                  tab.kind === "browser" &&
-                  tab.status === "closed"
-                    ? { ...tab, id: `${tab.id}-closed-${index}` }
-                    : tab,
-                ),
-                {
-                  id: result.tabId,
-                  kind: "browser" as const,
-                  title: result.app.title,
-                  position: state.tabs.length,
-                  pinned: false,
-                  dirty: false,
-                  browserUrl: result.app.url,
-                  favicon,
-                },
-              ];
-          return {
-            tabs,
-            activeTabId: result.tabId,
-            userOpenedBrowserTabId: result.tabId,
-            activeEditor: null,
-          };
+        commitOpenedPinnedBrowserTab({
+          tabId: result.tabId,
+          created: result.created,
+          title: result.app.title,
+          url: result.app.url,
+          favicon,
         });
         clearPaneOverlays();
         selectAgentPaneView(null, true);

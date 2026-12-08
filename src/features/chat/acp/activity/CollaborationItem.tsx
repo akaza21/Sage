@@ -1,6 +1,6 @@
 import { memo, useId } from "react";
-import { openSubagentTab } from "../../../../app/chat/agentArtifactOwnerCurrent";
-import { attributedSubagentKey } from "../../../../app/subagentPaneStore";
+import { openSubagentTab } from "../../state/agentArtifactOwnerCurrent";
+import { attributedSubagentKey } from "../../../../shared/state/subagentPaneStore";
 import { ChevronRight } from "../../../../ui/leanIcons";
 import { renderMarkdown } from "../turns/lazyMarkdown";
 import {

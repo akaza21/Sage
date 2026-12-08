@@ -8,13 +8,13 @@ import path from "node:path";
 import prettier from "prettier";
 
 const names =
-  `AlertTriangle Archive ArrowDown ArrowDownUp ArrowLeft ArrowRight ArrowRightLeft ArrowUp Bot Box Braces Brain BrainCircuit CaseSensitive Check ChevronDown ChevronLeft ChevronRight ChevronUp ChevronsUpDown Circle CircleAlert CirclePlus CircleX Command Copy Download Ellipsis Eye FileCode2 FileDiff FileImage FileJson FileLock FilePen FilePenLine FilePlus2 FileSearch FileSpreadsheet FileSymlink FileText Files Folder FolderInput FolderOpen FolderPlus Folders GitBranch GitCompareArrows Globe Globe2 Hand History Home Image Info Laptop Lightbulb Link2 List ListChecks ListFilter ListTree LoaderCircle Lock Maximize2 MessageCircleQuestion MessageSquare MessageSquarePlus Mic Minus NotebookText PanelLeft PanelLeftClose PanelLeftOpen PanelRightClose PanelRightOpen Paperclip Pause Pencil Pin PinOff Plus RefreshCw Regex Replace ReplaceAll RotateCcw RotateCw Search Settings ShieldCheck Sparkles Square SquareArrowOutUpRight SquareFunction SquarePen Target TerminalSquare Trash2 Unlink2 WholeWord Workflow Wrench X`.split(
+  `AlertTriangle Archive ArrowDown ArrowLeft ArrowRight ArrowRightLeft ArrowUp Bot Box Braces Brain CaseSensitive Check ChevronDown ChevronLeft ChevronRight ChevronUp Circle CircleAlert CircleDot CircleX Columns2 Command Copy Download Ellipsis Eye FileCode2 FileDiff FileImage FileJson FileLock FilePenLine FilePlus2 FileSearch FileSpreadsheet FileText Files Folder FolderInput FolderOpen FolderPlus Folders GitBranch GitCompareArrows Globe Globe2 Hand History Home Image Info Laptop LayoutGrid Lightbulb Link2 List ListChecks ListFilter ListTree LoaderCircle Lock Maximize2 MessageCircleQuestion MessageSquare MessageSquarePlus Mic Minus NotebookText PanelLeftClose PanelLeftOpen PanelRightClose Paperclip Pencil PictureInPicture2 Pin PinOff Plus RefreshCw Regex Replace ReplaceAll RotateCcw RotateCw Search Settings ShieldCheck SlidersHorizontal Sparkles Square SquareArrowOutUpRight SquareFunction SquarePen Target TerminalSquare Trash2 Unlink2 WholeWord Workflow X`.split(
     " ",
   );
 // Drawn only by lazily loaded parts: they go to leanIconNodesLazy.ts, which
 // the leanIcons barrel does not re-export, so startup chunks skip them.
 const lazy = new Set(
-  `ArrowDownUp ChevronLeft CirclePlus Download FolderInput Folders Lightbulb List ListChecks ListFilter MessageCircleQuestion PanelLeft Paperclip Pause RotateCw SquareArrowOutUpRight Target Unlink2`.split(
+  `Bot Box Brain ChevronLeft ChevronUp CircleDot Columns2 Download FolderInput Folders Globe Image LayoutGrid Lightbulb List ListChecks ListFilter Lock Maximize2 MessageCircleQuestion Minus Paperclip PictureInPicture2 Pin PinOff ReplaceAll RotateCw SquareArrowOutUpRight SquareFunction Target Unlink2 WholeWord Workflow`.split(
     " ",
   ),
 );
@@ -44,7 +44,7 @@ function source(name) {
       ? attributes.d
       : [element.localName, attributes];
   });
-  return `export const ${name} = leanIcon(${JSON.stringify(cssClass)}, ${JSON.stringify(nodes)});`;
+  return `export const ${name} = /* @__PURE__ */ leanIcon(${JSON.stringify(cssClass)}, ${JSON.stringify(nodes)});`;
 }
 
 const barrel = names.filter((name) => !lazy.has(name));
@@ -63,12 +63,18 @@ const files = Array.from({ length: BARREL_FILES }, (_, index) => {
     `${header}${group.map(source).join("\n")}\n${aliasLine}`,
   ];
 });
+const lazyAliases = Object.entries(aliases).filter(([, target]) =>
+  lazy.has(target),
+);
+const lazyAliasLine = lazyAliases.length
+  ? `export { ${lazyAliases.map(([alias, target]) => `${target} as ${alias}`).join(", ")} };\n`
+  : "";
 files.push([
   "leanIconNodesLazy.ts",
   `${header}\n// Icons only lazily loaded parts draw. They are imported from here, never\n// through leanIcons, so the startup chunks that hold that barrel skip them.\n${names
     .filter((name) => lazy.has(name))
     .map(source)
-    .join("\n")}\n`,
+    .join("\n")}\n${lazyAliasLine}`,
 ]);
 
 const root = path.dirname(fileURLToPath(import.meta.url));

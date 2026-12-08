@@ -13,10 +13,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   acpProjectionStoreFor,
   clearAcpProjectionRegistry,
-} from "../../app/acp/acpProjectionRegistry";
-import type { AgentSessionChrome } from "../../app/chat/agentChatOwner";
-import { pinnedAgentChatOwner } from "../../app/chat/agentChatOwner";
-import { openAgentArtifact } from "../../app/chat/openAgentArtifact";
+} from "../../features/chat/acp/state/acpProjectionRegistry";
+import type { AgentSessionChrome } from "../../shared/state/agentChatOwner";
+import { pinnedAgentChatOwner } from "../../shared/state/agentChatOwner";
+import { openAgentArtifact } from "../../features/chat/state/openAgentArtifact";
 import { useWorkbenchStore } from "../../app/store";
 import type {
   AcpChatPage,
@@ -33,7 +33,7 @@ import {
   clearBrowseSessions,
   setHarnessBrowseOwner,
   type HarnessBrowseOwner,
-} from "../../features/preview/harnessBrowse";
+} from "../../shared/state/harnessBrowse";
 import { settleLazyModules } from "../../test/settleLazyModules";
 import { AgentChatPanes } from "./AgentChatPanes";
 import { AgentTaskHeader } from "./AgentTaskHeader";
@@ -60,7 +60,7 @@ vi.mock("../../features/chat/transcript/transcriptLazy", () => ({
   TranscriptPart: () => null,
 }));
 
-vi.mock("../../app/chat/openAgentArtifact", () => ({
+vi.mock("../../features/chat/state/openAgentArtifact", () => ({
   openAgentArtifact: vi.fn(async () => true),
 }));
 

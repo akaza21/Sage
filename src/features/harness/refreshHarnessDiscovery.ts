@@ -1,4 +1,7 @@
-import { getHarnessSlice } from "../../app/store";
+import {
+  dispatchApplyHarnessDiscovery,
+  readWorkbenchNavigationSnapshot,
+} from "../../app/workbenchReads";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { AcpDesktopError, invokeAcp } from "../../services/acpDesktopCommand";
 import {
@@ -10,11 +13,10 @@ import {
 async function syncHarnessInventory(
   kind: "refreshHarnesses" | "listHarnesses",
 ): Promise<void> {
-  const initialInventory = getHarnessSlice().harnesses;
+  const initialInventory = readWorkbenchNavigationSnapshot().harnesses;
   const inventory = await getWorkbenchPorts().agent[kind]();
-  const current = getHarnessSlice();
-  if (current.harnesses === initialInventory)
-    await current.applyHarnessDiscovery(inventory);
+  if (readWorkbenchNavigationSnapshot().harnesses === initialInventory)
+    await dispatchApplyHarnessDiscovery(inventory);
 }
 
 /**

@@ -2,7 +2,7 @@ import { renderHook } from "@testing-library/react";
 import { Text } from "@codemirror/state";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { useEditorSettingsStore } from "../../../app/editor/editorSettingsStore";
+import { useEditorSettingsStore } from "../../../shared/state/editorSettingsStore";
 import { DEFAULT_EDITOR_SETTINGS } from "../../../domain/editorSettingsCatalogue";
 import type { EditorDocument } from "../../../domain/editor";
 import { createBrowserWorkbenchPorts } from "../../../../tests/ui/simulator/browserWorkbenchPorts";

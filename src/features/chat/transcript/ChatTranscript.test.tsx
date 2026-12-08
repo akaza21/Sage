@@ -17,7 +17,7 @@ import { ChatTranscript } from "./ChatTranscript";
 import { ChatTranscriptFooter } from "./ChatTranscriptFooter";
 import nativeTurnFailure from "../../../test/fixtures/nativeTurnFailure.json";
 import { safeAcpMutationResponse } from "../../../services/acpDesktopResponses";
-import { snapshotPage } from "../../../app/chat/agentDiff.fixture";
+import { snapshotPage } from "../state/agentDiff.fixture";
 
 afterEach(() => {
   document

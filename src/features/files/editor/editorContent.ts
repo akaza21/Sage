@@ -1,4 +1,5 @@
 import type { Text } from "@codemirror/state";
+import { ABSENT_FINGERPRINT } from "../../../domain/editor";
 
 // Mirrors sage_workspace::MAX_EDITABLE_BYTES (50 MiB, Zed/VS Code parity).
 export const MAX_EDITABLE_CONTENT_BYTES = 50 * 1024 * 1024;
@@ -46,4 +47,16 @@ export function sameContent(left: EditorContent, right: EditorContent) {
 export interface EditorContentBase {
   content: string;
   unchanged: boolean;
+}
+
+export function isDeletedOnDisk(editor: {
+  document: {
+    conflict?: { kind?: string } | null;
+    disk: { fingerprint: string };
+  };
+}): boolean {
+  return (
+    editor.document.conflict?.kind === "deleted" ||
+    editor.document.disk.fingerprint === ABSENT_FINGERPRINT
+  );
 }

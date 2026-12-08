@@ -1,16 +1,20 @@
-import { FileText, Globe2, Image, MessageSquare } from "../../../ui/leanIcons";
 import {
-  type AttachedContext,
-  queuedAttachmentCue,
-} from "../../../domain/attachedContext";
-import { useRef, useState, type RefObject } from "react";
-import {
+  FileText,
+  MessageSquare,
+  Globe2,
   ArrowUp,
   ChevronDown,
   Pencil,
   RotateCcw,
   Trash2,
 } from "../../../ui/leanIcons";
+import { Image } from "../../../ui/leanIconNodesLazy";
+import {
+  type AttachedContext,
+  queuedAttachmentCue,
+} from "../../../domain/attachedContext";
+import { useRef, useState, type RefObject } from "react";
+
 import type { QueuedChatPrompt } from "../../../domain/chatOwnership";
 
 const STATE_LABEL: Partial<Record<QueuedChatPrompt["status"], string>> = {

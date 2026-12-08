@@ -1,4 +1,4 @@
-import { getBrowserSlice } from "../../app/store";
+import { updateBrowserTabNavigation } from "./state/selectors";
 import {
   lazy,
   Suspense,
@@ -9,8 +9,7 @@ import {
   type ComponentType,
 } from "react";
 import { AgentToolsContext } from "../../shared/state/chatArtifactsStore";
-import { useBrowserWorkbench } from "./state/selectors";
-import { useBrowserAgentPresence } from "../../app/browser/browserAgentActivityStore";
+import { useBrowserAgentPresence } from "./state/browserAgentActivityStore";
 import type { WorkbenchTab } from "../../domain/chat";
 import {
   browserControl,
@@ -45,7 +44,12 @@ import { useBrowserDeviceTrigger } from "./useBrowserScreenshot";
 import { useBrowserPlacement } from "./useBrowserPlacement";
 import { useBrowserScreenshot } from "./useBrowserScreenshot";
 import "./browser.css";
-import { useWorkbenchTabs, useOpenProjectId } from "../../app/workbenchReads";
+import {
+  dispatchCloseTab,
+  dispatchOpenBrowser,
+  useOpenProjectId,
+  useWorkbenchTabs,
+} from "../../app/workbenchReads";
 
 const lazyComponent = <P,>(load: () => Promise<ComponentType<P>>) =>
   lazy(() => load().then((defaultExport) => ({ default: defaultExport })));
@@ -202,12 +206,9 @@ function LiveBrowserSurface({ tab }: { tab: WorkbenchTab }) {
   };
 
   const openNewTab = () =>
-    void useBrowserWorkbench
-      .getState()
-      .openBrowser(undefined, tab.ownerChatId)
-      .then((message) => {
-        if (message) setError(message);
-      });
+    void dispatchOpenBrowser(undefined, tab.ownerChatId).then((message) => {
+      if (message) setError(message);
+    });
   // While History shows, Escape closes it rather than stopping the page.
   const stoppable = Boolean(navigation?.loading) && !historyOpen;
   useBrowserShortcuts(surface, tabId, stoppable, (action) =>
@@ -220,7 +221,7 @@ function LiveBrowserSurface({ tab }: { tab: WorkbenchTab }) {
       zoom: changeZoom,
       zoomPercent,
       newTab: openNewTab,
-      closeTab: () => useBrowserWorkbench.getState().closeTab(tabId),
+      closeTab: () => dispatchCloseTab(tabId),
     }),
   );
 
@@ -380,9 +381,14 @@ function LiveBrowserSurface({ tab }: { tab: WorkbenchTab }) {
 }
 
 function projectBrowserTabStatus(tabId: string, status: BrowserNavigation) {
-  const store = getBrowserSlice();
   const { favicon, url, title, revision, loading, error } = status;
-  store.updateBrowserTabFavicon(tabId, favicon, revision);
-  if (!loading && !error && url)
-    store.updateBrowserTabTitle(tabId, url, title, revision);
+  updateBrowserTabNavigation(
+    tabId,
+    favicon,
+    url,
+    title,
+    revision,
+    loading,
+    error,
+  );
 }

@@ -1,54 +1,26 @@
 import { useWorkbenchStore } from "../../../app/store";
+import type { WorkbenchState } from "../../../app/storeTypes";
 import { diffCacheKey } from "../../../domain/diffIdentity";
 import type { ResourceRef } from "../../../domain/resource";
-import type {
-  ScopedWorkbenchStore,
-  ScopedWorkbenchView,
-} from "../../../app/storeTypes";
 
-// <keys>
-export type DiffWorkbenchKey =
-  | "attachChatContext"
-  | "captureChatOwnership"
-  | "chatUiById"
-  | "diffs"
-  | "loadDiff"
-  | "nativeTransitionEpoch"
-  | "openDiff"
-  | "openFile"
-  | "project"
-  | "projectGeneration"
-  | "projectTransitioning"
-  | "refreshRepository"
-  | "repositories"
-  | "setChatComposer";
-// </keys>
-
-export const useDiffWorkbench: ScopedWorkbenchStore<DiffWorkbenchKey> =
-  useWorkbenchStore;
-
-/** The diff feature's view of the workbench state. */
-export type DiffWorkbenchView = ScopedWorkbenchView<DiffWorkbenchKey>;
-
-/**
- * True while a diff line comment cannot be attached: no Chat owns the diff,
- * or that Chat is still sending its last prompt.
- */
-export function useDiffCommentBusy(chatId: string | null): boolean {
-  return useDiffWorkbench((state) =>
-    chatId ? (state.chatUiById[chatId]?.sending ?? false) : true,
-  );
-}
-
-/** The store's cached diff for one tab's resource, repository and source. */
-export function useCachedTabDiff(
+export const useCachedTabDiff = (
   repository: Parameters<typeof diffCacheKey>[0],
   resource: ResourceRef | null | undefined,
   diffRef: Parameters<typeof diffCacheKey>[2],
-): DiffWorkbenchView["diffs"][string] | undefined {
-  return useDiffWorkbench((state) =>
+): WorkbenchState["diffs"][string] | undefined =>
+  useWorkbenchStore((state) =>
     resource
       ? state.diffs[diffCacheKey(repository, resource, diffRef)]
       : undefined,
   );
+
+export const dispatchLoadDiff: WorkbenchState["loadDiff"] = (...args) =>
+  useWorkbenchStore.getState().loadDiff(...args);
+
+export function evictCachedDiff(key: string): void {
+  useWorkbenchStore.setState((state) => {
+    const diffs = { ...state.diffs };
+    delete diffs[key];
+    return { diffs };
+  });
 }

@@ -12,7 +12,7 @@ import {
 
 import { useWorkbenchStore } from "../app/store";
 import { useAgentSettingsState } from "../shared/state/agentSettingsState";
-import { useUiAppearanceStore } from "../app/uiAppearanceStore";
+import { useUiAppearanceStore } from "../shared/state/uiAppearanceStore";
 import * as nativeBrowser from "../ports/nativeBrowserPort";
 import { Workbench } from "./Workbench";
 import { writeWorkbenchLayout } from "./workbenchLayoutStorage";

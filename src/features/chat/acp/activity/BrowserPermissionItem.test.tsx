@@ -5,11 +5,11 @@ import type { AcpItem } from "../../../../domain/acp";
 import { acpDesktop } from "../../../../services/acpDesktop";
 import { PermissionPrompt } from "../controls/PermissionPrompt";
 import { clearApprovalDecisions } from "../../harness-controls/useApprovalSlot";
-import { ackPopup } from "../../../../app/browser/browserPopupNative";
+import { ackPopup } from "../../../browser/state/browserPopupNative";
 import {
   clearAgentChatOwner,
   pinAgentChatOwner,
-} from "../../../../app/chat/agentChatOwner";
+} from "../../../../shared/state/agentChatOwner";
 import * as browserPort from "../../../../ports/nativeBrowserPort";
 import { chatTab, tab } from "../../../../test/__tests__/factories";
 

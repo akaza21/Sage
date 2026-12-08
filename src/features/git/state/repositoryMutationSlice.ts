@@ -12,7 +12,7 @@ import type {
 } from "../../../domain/repository";
 import type { ResourceRef } from "../../../domain/resource";
 import { desktop } from "../../../services/desktop";
-import { runRepositoryCommand } from "../../../app/project/runRepositoryCommand";
+import { runRepositoryCommand } from "./runRepositoryCommand";
 import type { WorkbenchState } from "../../../app/storeTypes";
 import type { RepositoryMutationError, RepositoryMutationSlice } from "./types";
 

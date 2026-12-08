@@ -1,10 +1,18 @@
+import { usePendingFirstSend } from "../state/lazySelectors";
 import { useEffect, type ComponentProps } from "react";
 import { lazyParts } from "../../../ui/lazyPartsFactory";
 import type * as Runtime from "./ComposerCommandRuntime";
 import type { FirstCommandHold } from "./slashCommandTurn";
 import { draftShownFor } from "../state/newChatDraftSlice";
 import { type WorkbenchState } from "../../../app/store";
-import { useChatWorkbench, usePendingFirstSend } from "../state/selectors";
+import {
+  dispatchSendPrompt,
+  readActiveTabId,
+  readWorkbenchNavigationSnapshot as readChatWorkbenchSnapshot,
+  useProjectTransitioning,
+} from "../../../app/workbenchReads";
+
+import { setPendingFirstSendState } from "../state/chatActionSelectors";
 import type {
   AcpChatPage,
   CuratedBindingId,
@@ -14,7 +22,6 @@ import type {
 import type { AttachedContext } from "../../../domain/attachedContext";
 import { AcpDesktopError } from "../../../services/acpDesktop";
 import { currentContext } from "../acp/projection/acpActionContext";
-import { useProjectTransitioning } from "../../../app/workbenchReads";
 const loadRuntime = () => import("./ComposerCommandRuntime");
 const RuntimePart =
   lazyParts<Pick<typeof Runtime, "ComposerSlashController">>(loadRuntime);
@@ -74,7 +81,7 @@ export async function slashCommandTurn(
   const held = () => {
     if (!live())
       throw notSent(
-        useChatWorkbench.getState().activeTabId === request.chatId
+        readActiveTabId() === request.chatId
           ? `Stopped before /${name} ran.`
           : `The chat was left before /${name} ran.`,
       );
@@ -130,17 +137,13 @@ async function sendFirstCommand(
   pending: Extract<WorkbenchState["pendingFirstSend"], { text: string }>,
   submit: (hold?: FirstCommandHold) => Promise<unknown>,
 ) {
-  const store = useChatWorkbench;
   if (!pending.text.trimStart().startsWith("/")) return submit();
   const held = { ...pending, held: true as const };
-  const live = () => store.getState().pendingFirstSend === held;
+  const live = () => readChatWorkbenchSnapshot().pendingFirstSend === held;
   // Navigating away meanwhile cancelled it.
-  if (
-    store.getState().pendingFirstSend ||
-    store.getState().activeTabId !== chatId
-  )
-    return;
-  store.setState({ pendingFirstSend: held });
+  const current = readChatWorkbenchSnapshot();
+  if (current.pendingFirstSend || current.activeTabId !== chatId) return;
+  setPendingFirstSendState(held);
   try {
     const runtime = await loadRuntime();
     const name = runtime.parseSlashCommand(pending.text.trim())?.name;
@@ -153,10 +156,10 @@ async function sendFirstCommand(
     if (!live()) return;
     if (name && offered?.some((command) => command.name === name))
       return await submit({ chatId, name, live });
-    store.setState({ pendingFirstSend: null });
+    setPendingFirstSendState(null);
     await submit();
   } finally {
-    if (live()) store.setState({ pendingFirstSend: null });
+    if (live()) setPendingFirstSendState(null);
   }
 }
 export function ComposerSlashController(
@@ -193,7 +196,7 @@ export function FirstChatSend({
   useEffect(() => {
     // A held first send (see sendFirstCommand) is already on its way.
     if (pending?.chatId !== chatId || transitioning || pending.held) return;
-    const state = useChatWorkbench.getState();
+    const state = readChatWorkbenchSnapshot();
     if (state.pendingFirstSend !== pending) return;
     const entry = state.chatUiById[chatId];
     const harness = state.harnesses.find(
@@ -204,7 +207,7 @@ export function FirstChatSend({
       (!page || currentContext(chatId)?.page !== page)
     )
       return;
-    useChatWorkbench.setState({ pendingFirstSend: null });
+    setPendingFirstSendState(null);
     if (
       draftShownFor(state, chatId) ||
       state.activeTabId !== chatId ||
@@ -216,7 +219,7 @@ export function FirstChatSend({
     )
       return;
     if (harness.transport === "legacySimulator") {
-      void state.sendPrompt();
+      void dispatchSendPrompt();
     } else if (harness.bindingId) {
       void sendFirstCommand(chatId, harness.id, pending, (firstCommand) =>
         // Images a draft handed over are already in this composer.

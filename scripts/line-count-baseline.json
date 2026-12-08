@@ -9,8 +9,8 @@
       "test": 220352
     },
     "frontend-src": {
-      "production": 131535,
-      "test": 164520
+      "production": 132966,
+      "test": 164935
     },
     "frontend-css": {
       "production": 23169,
@@ -18,13 +18,13 @@
     },
     "playwright": {
       "production": 0,
-      "test": 36919
+      "test": 37171
     },
     "scripts": {
-      "production": 18738,
-      "test": 12883
+      "production": 18877,
+      "test": 13043
     }
   },
-  "totalProduction": 425956,
-  "totalTest": 474473
+  "totalProduction": 427526,
+  "totalTest": 475300
 }

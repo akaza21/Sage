@@ -1,3 +1,4 @@
+import { dispatchOpenFile } from "../../app/workbenchReads";
 import { useState, type ReactNode } from "react";
 import { resourceKey, sameResource } from "../../domain/resourceIdentity";
 import type {
@@ -6,11 +7,7 @@ import type {
   RepositoryRef,
 } from "../../domain/repository";
 import type { ResourceRef } from "../../domain/resource";
-import {
-  conflictGroupLabel,
-  partitionSourceChanges,
-} from "../../features/git/conflictPresentation";
-import { useWorkbenchStore } from "../../app/store";
+import { conflictGroupLabel, partitionSourceChanges } from "../../features/git";
 import { Minus, SourceChangeRow } from "./SourceChangeRow";
 import { ChevronRight, Plus } from "../../ui/leanIcons";
 
@@ -48,7 +45,7 @@ export function SourceChangeGroups({
   ) => Promise<void>;
   onGroupAction?: (action: "stage" | "unstage") => void;
 }) {
-  const openFile = useWorkbenchStore.getState().openFile;
+  const openFile = dispatchOpenFile;
   const { conflicts, others } = partitionSourceChanges(changes.slice(0, 300));
   const staged = others.filter((change) => change.indexStatus !== "unchanged");
   const unstaged = others.filter(

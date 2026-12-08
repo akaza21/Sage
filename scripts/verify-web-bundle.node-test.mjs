@@ -27,19 +27,50 @@ const pathLimits = Object.fromEntries(
   Object.keys(WEB_BUNDLE_PATH_ROOTS).map((name) => [name, 1000]),
 );
 
-test("lazy feature catalog admits 141 distinct entries and rejects 142", () => {
-  const features = Array.from({ length: 141 }, (_, index) => ({
-    entry: `src/features/Deferred${index}.tsx`,
+test("lazy feature catalog admits 139 distinct entries and rejects 140", () => {
+  const manifestLazy = Object.fromEntries(
+    Array.from({ length: 140 }, (_, index) => [
+      `deferred-${index}`,
+      `src/features/Deferred${index}.tsx`,
+    ]),
+  );
+  const features = Array.from({ length: 139 }, (_, index) => ({
+    group: `deferred-${index}`,
     maxGzipBytes: 1000,
     reason: "Explicitly opened deferred surface.",
   }));
-  assert.deepEqual(parseLazyFeatureBudgets(features), features);
+  const parsed = parseLazyFeatureBudgets(features, [], manifestLazy);
+  assert.equal(parsed.length, 139);
+  assert.equal(parsed[0].group, "deferred-0");
+  assert.equal(parsed[0].entry, "src/features/Deferred0.tsx");
   assert.throws(
     () =>
-      parseLazyFeatureBudgets([
-        ...features,
-        { ...features[0], entry: "src/features/Overflow.tsx" },
-      ]),
+      parseLazyFeatureBudgets(
+        [...features, { ...features[0], group: "deferred-139" }],
+        [],
+        manifestLazy,
+      ),
+    /lazy feature chunk budgets are missing or invalid/,
+  );
+  assert.throws(
+    () =>
+      parseLazyFeatureBudgets(
+        [{ group: "unknown-group", maxGzipBytes: 1000, reason: "Unknown." }],
+        [],
+        manifestLazy,
+      ),
+    /lazy feature chunk budgets are missing or invalid/,
+  );
+  assert.throws(
+    () =>
+      parseLazyFeatureBudgets(
+        [
+          { group: "deferred-0", maxGzipBytes: 1000, reason: "First." },
+          { group: "deferred-0", maxGzipBytes: 1000, reason: "Duplicate." },
+        ],
+        [],
+        manifestLazy,
+      ),
     /lazy feature chunk budgets are missing or invalid/,
   );
 });

@@ -1,14 +1,19 @@
+import {
+  useActiveTabId,
+  useOpenProjectId,
+  useWorkbenchTabs,
+} from "../../app/workbenchReads";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Globe2 } from "../../ui/leanIcons";
 import { LayoutGrid } from "../../ui/leanIconNodesLazy";
+
 import { MenuPopover } from "../../ui/MenuPopover";
 import {
   pointerPopoverPosition,
   type PopoverPoint,
 } from "../../ui/pointerPopoverPosition";
 import { usePinnedAppsStore } from "../../features/browser";
-import { useWorkbenchStore } from "../../app/store";
 import { BrowserFavicon } from "../../ui/browserFavicon";
 import type {
   PinnedAppScope,
@@ -37,13 +42,12 @@ export function AgentRailSpacesDock() {
   const openApp = usePinnedAppsStore((s) => s.open);
   const update = usePinnedAppsStore((s) => s.update);
   const unpin = usePinnedAppsStore((s) => s.unpin);
-  const currentProjectId = useWorkbenchStore((s) => s.project?.id ?? null);
-  const activeTab = useWorkbenchStore(
-    (s) =>
-      s.tabs.find(
-        (tab) => tab.id === s.activeTabId && tab.kind === "browser",
-      ) ?? null,
-  );
+  const currentProjectId = useOpenProjectId();
+  const tabs = useWorkbenchTabs();
+  const activeTabId = useActiveTabId();
+  const activeTab =
+    tabs.find((tab) => tab.id === activeTabId && tab.kind === "browser") ??
+    null;
   const drag = useBrowserTabDrag();
   const pulsing = useSpacesRailPulsing();
   useBrowserTabPointerDrag();

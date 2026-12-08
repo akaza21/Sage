@@ -1,7 +1,7 @@
 import { cleanup, renderHook, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../../../app/store";
-import { useAcpProjectionStore } from "../../../app/acp/acpProjectionStore";
+import { useAcpProjectionStore } from "./state/acpProjectionStore";
 import { acpDesktop } from "../../../services/acpDesktop";
 import {
   harnessSignInEvidence,

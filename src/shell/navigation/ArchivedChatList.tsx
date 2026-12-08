@@ -1,6 +1,13 @@
+import {
+  dispatchRestoreChat,
+  useProjectTransitioning,
+} from "../../app/workbenchReads";
 import { useRef, useState } from "react";
 
-import { useWorkbenchStore } from "../../app/store";
+import {
+  dispatchCleanUpProjectData,
+  dispatchDeleteChat,
+} from "../state/railLazySelectors";
 import { chatDisplayTitle } from "../../domain/chatTitle";
 import type { ArchivedChatSummary } from "../../domain/chat";
 import { ConfirmDialog } from "../../ui/ConfirmDialog";
@@ -29,10 +36,8 @@ export default function ArchivedChatList({
   const [deleting, setDeleting] = useState<ArchivedChatSummary | "all" | null>(
     null,
   );
-  const deleteChat = useWorkbenchStore((state) => state.deleteChat);
-  const transitioning = useWorkbenchStore(
-    (state) => state.projectTransitioning,
-  );
+  const deleteChat = dispatchDeleteChat;
+  const transitioning = useProjectTransitioning();
   const listId = `archived-chat-list-${projectId}`;
   return (
     <div className="archived-chats">
@@ -90,13 +95,9 @@ export default function ArchivedChatList({
             const target = deleting;
             setDeleting(null);
             if (target === "all") {
-              void import("../../features/chat/state/chatArchiveActions").then(
-                (actions) =>
-                  actions.cleanUpProjectData(
-                    useWorkbenchStore,
-                    "delete_archived_chats",
-                    projectId,
-                  ),
+              void dispatchCleanUpProjectData(
+                "delete_archived_chats",
+                projectId,
               );
               return;
             }
@@ -117,10 +118,8 @@ function ArchivedChatRow({
   chat: ArchivedChatSummary;
   onDelete: () => void;
 }) {
-  const restoreChat = useWorkbenchStore((state) => state.restoreChat);
-  const projectTransitioning = useWorkbenchStore(
-    (state) => state.projectTransitioning,
-  );
+  const restoreChat = dispatchRestoreChat;
+  const projectTransitioning = useProjectTransitioning();
   const error = useChatRowError(projectId, chat.id);
   const restoreRef = useRef<HTMLButtonElement>(null);
   const deleteRef = useRef<HTMLButtonElement>(null);

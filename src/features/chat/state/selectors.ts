@@ -1,128 +1,162 @@
 import { useWorkbenchStore } from "../../../app/store";
-import type { StoreApi } from "zustand";
-import type {
-  ScopedWorkbenchStore,
-  ScopedWorkbenchView,
-  WorkbenchState,
-} from "../../../app/storeTypes";
+import type { WorkbenchState } from "../../../app/storeTypes";
+import {
+  useHarnesses,
+  useOpenProjectId,
+  useProjectTransitioning,
+} from "../../../app/workbenchReads";
+import { isTranscriptQuote } from "../../../domain/transcriptQuote";
 
-// <keys>
-export type ChatWorkbenchKey =
-  | "activateTab"
-  | "activeTabId"
-  | "addProjectRoot"
-  | "agentCenter"
-  | "archivedChats"
-  | "attachChatContext"
-  | "cancelHarnessSignIn"
-  | "captureChatOwnership"
-  | "chatError"
-  | "chatOwnershipEpoch"
-  | "chatUiById"
-  | "clearChatComposer"
-  | "composerText"
-  | "createProject"
-  | "detachChatContext"
-  | "directoryListings"
-  | "discardNewChatDraft"
-  | "draftFocusRequest"
-  | "error"
-  | "handoffChat"
-  | "harnessDiscoveryError"
-  | "harnessDiscoveryFailureReason"
-  | "harnessDiscoveryPhase"
-  | "harnesses"
-  | "loadDirectory"
-  | "messages"
-  | "models"
-  | "nativeTransitionEpoch"
-  | "newChatDraft"
-  | "openDiff"
-  | "openFileLocation"
-  | "openNewChatDraft"
-  | "pendingFirstSend"
-  | "phase"
-  | "project"
-  | "projectGeneration"
-  | "projectTransitioning"
-  | "projects"
-  | "reloadNewChatDraft"
-  | "repositoryCheckout"
-  | "repositoryCommit"
-  | "repositoryMutation"
-  | "repositoryRefreshing"
-  | "repositoryRemote"
-  | "restoreChatComposer"
-  | "retryHarnessDiscovery"
-  | "selectDraftHarness"
-  | "selectDraftModel"
-  | "selectHarness"
-  | "selectModel"
-  | "selectedHarnessId"
-  | "selectedModelId"
-  | "selectedResource"
-  | "selectedRootId"
-  | "sendNewChatDraft"
-  | "sendPrompt"
-  | "sending"
-  | "sessionId"
-  | "setChatActionState"
-  | "setChatComposer"
-  | "setChatHarnessSelection"
-  | "setChatProject"
-  | "setComposerText"
-  | "switchProject"
-  | "tabs"
-  | "terminalHandoff"
-  | "turnChanges"
-  | "unscopedChats"
-  | "updateNewChatDraft";
-// </keys>
+type ChatUiEntry = NonNullable<WorkbenchState["chatUiById"][string]>;
 
-export const useChatWorkbench: ScopedWorkbenchStore<ChatWorkbenchKey> =
-  useWorkbenchStore;
+const EMPTY_ATTACHED = [] as const;
+const EMPTY_QUEUED = [] as const;
 
-/** The chat feature's view of the workbench state. */
-export type ChatWorkbenchView = ScopedWorkbenchView<ChatWorkbenchKey>;
+const readBoundChatField =
+  <K extends keyof ChatUiEntry, F>(key: K, fallback: F) =>
+  (boundChatId?: string | null): NonNullable<ChatUiEntry[K]> | F =>
+    useWorkbenchStore(
+      (state) =>
+        (state.chatUiById[boundChatId ?? state.activeTabId ?? ""]?.[key] ??
+          fallback) as NonNullable<ChatUiEntry[K]> | F,
+    );
 
-/**
- * Whole-store seam for cross-slice transitions that commit an authoritative
- * projection (chat/project transition contexts, editor bridges, queue
- * persistence). Everything else reads and writes through the scoped hook.
- */
-export const chatTransitionStore: StoreApi<WorkbenchState> = useWorkbenchStore;
-
-/** One chat's UI entry (sending, errors, queue), or undefined when unowned. */
 export function useChatUi(
   chatId: string | null | undefined,
-): ChatWorkbenchView["chatUiById"][string] | undefined {
-  return useChatWorkbench((state) =>
+): WorkbenchState["chatUiById"][string] | undefined {
+  return useWorkbenchStore((state) =>
     chatId ? state.chatUiById[chatId] : undefined,
   );
 }
 
-const readChatField =
-  <K extends ChatWorkbenchKey>(key: K) =>
-  (): ChatWorkbenchView[K] =>
-    useChatWorkbench((state) => state[key]);
-
-/** The new-chat draft's first send while it is being committed, or null. */
-export const usePendingFirstSend = readChatField("pendingFirstSend");
-
-// Harness reads the chat feature renders. Kept here rather than read through
-// the harness barrel, whose deferred sign-in modules must stay off the
-// Agent chat's static closure.
-
-/** Every installed harness, as discovery last reported them. */
-export const useChatHarnesses = readChatField("harnesses");
-
-/** The globally selected harness's id. */
-export const useChatSelectedHarnessId = readChatField("selectedHarnessId");
-
-/** The selected harness's discovered models. */
-export const useChatHarnessModels = readChatField("models");
-
-/** Where harness discovery stands for the selected harness. */
-export const useChatHarnessDiscoveryPhase = readChatField(
-  "harnessDiscoveryPhase",
+export const useBoundChatErrorKind = /*#__PURE__*/ readBoundChatField(
+  "errorKind",
+  null,
 );
+export const useBoundChatErrorUnavailableReason =
+  /*#__PURE__*/ readBoundChatField("errorUnavailableReason", null);
+export const useBoundChatModeError = /*#__PURE__*/ readBoundChatField(
+  "modeError",
+  null,
+);
+export const useBoundChatModeErrorOwner = /*#__PURE__*/ readBoundChatField(
+  "modeErrorOwner",
+  null,
+);
+export const useBoundChatModeChanging = /*#__PURE__*/ readBoundChatField(
+  "modeChanging",
+  false,
+);
+
+export const usePendingFirstSendForChat = (chatId?: string) =>
+  useWorkbenchStore((state) =>
+    chatId && state.pendingFirstSend?.chatId === chatId
+      ? state.pendingFirstSend
+      : null,
+  );
+
+export const useBoundChatSending = (boundChatId?: string | null): boolean =>
+  useWorkbenchStore((state) =>
+    boundChatId
+      ? (state.chatUiById[boundChatId]?.sending ?? false)
+      : state.sending,
+  );
+
+export const useBoundChatError = (boundChatId?: string | null): string | null =>
+  useWorkbenchStore((state) =>
+    boundChatId
+      ? (state.chatUiById[boundChatId]?.error ?? null)
+      : state.chatError,
+  );
+
+export const useResolvedAcpChatId = (
+  boundChatId?: string | null,
+): string | null =>
+  useWorkbenchStore(
+    (state) =>
+      boundChatId ??
+      (state.tabs.find((tab) => tab.id === state.activeTabId)?.kind === "chat"
+        ? state.activeTabId
+        : null),
+  );
+
+export const useChatProjectReady = (): boolean =>
+  useWorkbenchStore((state) => !!state.project && !state.projectTransitioning);
+
+export const useActiveTabKind = () =>
+  useWorkbenchStore(
+    (state) =>
+      state.tabs.find((tab) => tab.id === state.activeTabId)?.kind ?? null,
+  );
+
+export const useBoundComposerTextValue = (chatId?: string): string =>
+  useWorkbenchStore((state) =>
+    !chatId
+      ? state.composerText
+      : (state.chatUiById[chatId]?.composerText ??
+        (state.activeTabId === chatId ? state.composerText : "")),
+  );
+
+export const useBoundAttachedContext = /*#__PURE__*/ readBoundChatField(
+  "attachedContext",
+  EMPTY_ATTACHED,
+);
+
+export const useChatHasTranscriptQuote = (chatId: string): boolean =>
+  useWorkbenchStore((state) =>
+    Boolean(state.chatUiById[chatId]?.attachedContext?.some(isTranscriptQuote)),
+  );
+
+export const useChatQueuedPrompts = /*#__PURE__*/ readBoundChatField(
+  "queuedPrompts",
+  EMPTY_QUEUED,
+);
+
+export const useModelsForSelectedHarness = (
+  selectedHarnessId: string | null | undefined,
+) =>
+  useWorkbenchStore((s) =>
+    selectedHarnessId === s.selectedHarnessId ? s.models : null,
+  );
+
+export const useActiveHarnessDiscoveryPhase = (
+  selectedHarnessId: string | null | undefined,
+  fallback?: WorkbenchState["harnessDiscoveryPhase"],
+) =>
+  useWorkbenchStore((s) =>
+    selectedHarnessId === s.selectedHarnessId
+      ? s.harnessDiscoveryPhase
+      : (fallback ?? "ready"),
+  );
+
+export const useChatSelectedModelId = (chatId?: string): string | null =>
+  useWorkbenchStore((state) =>
+    chatId === undefined
+      ? state.selectedModelId
+      : (state.chatUiById[chatId]?.modelId ?? null),
+  );
+
+export const useChatOwnedHarnessId = (
+  chatId?: string,
+): string | null | undefined =>
+  useWorkbenchStore((state) =>
+    chatId ? state.chatUiById[chatId]?.harnessId : null,
+  );
+
+export function useChatHarnessControlsState(
+  selectedHarnessId: string | null | undefined,
+  discoveryPhase?: WorkbenchState["harnessDiscoveryPhase"],
+) {
+  return {
+    harnesses: useHarnesses(),
+    internalProject: useWorkbenchStore((s) => s.project?.isInternal === true),
+    hasProjects: useWorkbenchStore((s) => s.projects.length > 0),
+    projectId: useOpenProjectId(),
+    projectTransitioning: useProjectTransitioning(),
+    globalModels: useModelsForSelectedHarness(selectedHarnessId),
+    activeDiscoveryPhase: useActiveHarnessDiscoveryPhase(
+      selectedHarnessId,
+      discoveryPhase,
+    ),
+  };
+}

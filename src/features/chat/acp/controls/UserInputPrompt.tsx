@@ -12,9 +12,9 @@ import {
   ArrowLeft,
   ArrowRight,
   ChevronDown,
-  ChevronUp,
   X,
 } from "../../../../ui/leanIcons";
+import { ChevronUp } from "../../../../ui/leanIconNodesLazy";
 import { QuestionBadgeIcon } from "../../../../ui/QuestionBadgeIcon";
 import {
   approvalHold,
