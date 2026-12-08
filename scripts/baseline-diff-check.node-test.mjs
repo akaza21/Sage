@@ -755,3 +755,90 @@ test("NEW-FE-4 & NEW-DD-6: baselineDiffCheck enforces every bypass end-to-end an
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("NEW-DD-6: untouched pre-existing shrink headroom in line-count-baseline.json does not fail PRs without loc-increase", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "sage-loc-headroom-"));
+  const git = (...args) =>
+    execFileSync("git", args, { cwd: dir, encoding: "utf8" });
+  const writeText = (file, text) => {
+    mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    writeFileSync(path.join(dir, file), text);
+  };
+  try {
+    git("init", "--quiet");
+    git("config", "user.email", "ratchet@example.invalid");
+    git("config", "user.name", "Ratchet Test");
+    git("config", "commit.gpgsign", "false");
+    // Base repo has 2 measured lines in frontend-src and 10 in scripts,
+    // while committed line-count-baseline.json has +18 shrink headroom on frontend-src (20).
+    writeText("src/app.ts", "export const a = 1;\nexport const b = 2;\n");
+    writeText(
+      "scripts/helper.mjs",
+      Array.from({ length: 10 }, (_, i) => `export const s${i} = ${i};`).join(
+        "\n",
+      ) + "\n",
+    );
+    writeText(
+      "scripts/line-count-baseline.json",
+      JSON.stringify({
+        areas: {
+          "frontend-src": { production: 20, test: 0 },
+          scripts: { production: 10, test: 0 },
+        },
+        totalProduction: 30,
+        totalTest: 0,
+      }),
+    );
+    git("add", ".");
+    git("commit", "--quiet", "-m", "base");
+    const base = git("rev-parse", "HEAD").trim();
+
+    // Case 1: PR edits src/app.ts (+1 line, well under +200) and does NOT touch
+    // line-count-baseline.json -> must pass with 0 errors without SAGE_ALLOW_LOC_INCREASE.
+    writeText(
+      "src/app.ts",
+      "export const a = 1;\nexport const b = 2;\nexport const c = 3;\n",
+    );
+    const untouched = await baselineDiffCheck(dir, base, {});
+    assert.deepEqual(untouched.errors, []);
+
+    // Case 2: PR tightens scripts baseline (10 -> 8) while leaving frontend-src
+    // untouched at 20 (+18 pre-existing headroom) -> total becomes 28 (<= 12 + 18 = 30),
+    // must still pass with 0 false positives.
+    writeText(
+      "scripts/line-count-baseline.json",
+      JSON.stringify({
+        areas: {
+          "frontend-src": { production: 20, test: 0 },
+          scripts: { production: 8, test: 0 },
+        },
+        totalProduction: 28,
+        totalTest: 0,
+      }),
+    );
+    const tightenedOtherArea = await baselineDiffCheck(dir, base, {});
+    assert.deepEqual(tightenedOtherArea.errors, []);
+
+    // Case 3: PR edits frontend-src baseline (20 -> 15, lower than 20 but still
+    // above single-classifier base 2!) -> edited count exceeds single-classifier base, MUST fail!
+    writeText(
+      "scripts/line-count-baseline.json",
+      JSON.stringify({
+        areas: {
+          "frontend-src": { production: 15, test: 0 },
+          scripts: { production: 10, test: 0 },
+        },
+        totalProduction: 25,
+        totalTest: 0,
+      }),
+    );
+    const editedAboveSingleClassifier = await baselineDiffCheck(dir, base, {});
+    assert.ok(
+      editedAboveSingleClassifier.errors.some((e) =>
+        e.includes("frontend-src production lines grew 2 -> 15"),
+      ),
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -344,11 +344,31 @@ export async function baselineDiffCheck(rootDir, baseRef, env = process.env) {
       lineCountPair.headJson,
     ).length === 0
   ) {
+    const baseCounts = lineCountPair.spec.counts(lineCountPair.baseJson);
+    const headCounts = lineCountPair.spec.counts(lineCountPair.headJson);
+    const singleClassifierBaseCounts = lineCountPair.spec.counts(
+      locComparison.base,
+    );
+    let untouchedHeadroom = 0;
+    for (const [name, headVal] of Object.entries(headCounts)) {
+      if (name === "total production lines") continue;
+      if (headVal === baseCounts[name]) {
+        const scBase = singleClassifierBaseCounts[name] ?? 0;
+        if (headVal > scBase) untouchedHeadroom += headVal - scBase;
+      }
+    }
     for (const increase of baselineIncreases(
       lineCountPair.spec,
       locComparison.base,
       lineCountPair.headJson,
     )) {
+      if (headCounts[increase.name] === baseCounts[increase.name]) continue;
+      if (
+        increase.name === "total production lines" &&
+        increase.head <= increase.base + untouchedHeadroom
+      ) {
+        continue;
+      }
       const message = `${increase.file} (single-classifier vs ${baseRef}): ${increase.name} grew ${increase.base} -> ${increase.head} (+${increase.head - increase.base})`;
       if (env[LOC_OPT_IN] === "1") locAllowed.push(message);
       else {
