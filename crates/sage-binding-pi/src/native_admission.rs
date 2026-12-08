@@ -60,7 +60,7 @@ fn engine_satisfied(engine: &str, node_version: &str) -> Option<bool> {
 }
 
 pub(crate) fn version_admitted(version: &str) -> bool {
-    characterise_against(version, super::bridge::install::BRIDGE_PI_VERSION).runs_tested_features()
+    characterise_against(version, sage_acp_core::BRIDGE_PI_VERSION).runs_tested_features()
 }
 
 impl AdmittedPiBinding {

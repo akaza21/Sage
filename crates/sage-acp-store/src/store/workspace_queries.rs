@@ -29,7 +29,7 @@ pub fn turn_edit_scope_inputs(
     })
 }
 
-pub fn turn_has_structured_diff(
+fn turn_has_structured_diff(
     connection: &Connection,
     project_id: &str,
     chat_id: &str,
@@ -47,7 +47,7 @@ pub fn turn_has_structured_diff(
     )?)
 }
 
-pub fn turn_tool_edit_rows(
+fn turn_tool_edit_rows(
     connection: &Connection,
     project_id: &str,
     chat_id: &str,

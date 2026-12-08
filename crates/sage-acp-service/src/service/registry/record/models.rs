@@ -33,8 +33,8 @@ impl AdmittedBindingRecord<'_> {
         Some(LaunchEffortChoice { choice, offered })
     }
 
-    pub fn has_model_discovery(&self) -> Result<bool, RegistryAdmissionUnavailable> {
-        match (&self.binding, self.record.model_provider) {
+    pub fn has_model_discovery(&self) -> Result<bool, crate::service::CodexAdmissionRefusal> {
+        let result = match (&self.binding, self.record.model_provider) {
             #[cfg(all(windows, feature = "fixture", debug_assertions))]
             (AdmittedBinding::Pi(_), super::ModelProvider::NoAccountModels) => Ok(false),
             (AdmittedBinding::Codex(binding), super::ModelProvider::CodexAccount) => binding
@@ -52,6 +52,7 @@ impl AdmittedBindingRecord<'_> {
             }
             (AdmittedBinding::PiNative(_), super::ModelProvider::NoAccountModels) => Ok(false),
             _ => Err(RegistryAdmissionUnavailable::Drift),
-        }
+        };
+        result.map_err(|reason| sage_binding_codex::CodexAdmissionUnavailable::from(reason).into())
     }
 }

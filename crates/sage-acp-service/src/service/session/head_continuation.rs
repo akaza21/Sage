@@ -107,11 +107,7 @@ fn resumes_sessions(
     admitted
         .supported_capabilities()
         .map(|capabilities| capabilities.resume_session)
-        .map_err(|error| {
-            CodexSessionError::Binding(
-                sage_binding_codex::CodexAdmissionUnavailable::from(error).into(),
-            )
-        })
+        .map_err(CodexSessionError::Binding)
 }
 
 pub(super) fn continues_on_later_release(

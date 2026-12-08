@@ -1,4 +1,3 @@
-use super::RegistryAdmissionUnavailable;
 use crate::service::project_roots::ProjectRoots;
 use sage_acp_core::ConfiguredResourceRoot;
 use sage_binding_codex::CodexProjectRootAuthority;
@@ -156,11 +155,12 @@ impl BindingProjectRoot {
 
     pub fn codex_project_root(
         &self,
-    ) -> Result<&CodexProjectRootAuthority, RegistryAdmissionUnavailable> {
+    ) -> Result<&CodexProjectRootAuthority, crate::service::CodexAdmissionRefusal> {
         match self {
             Self::Codex(root) => Ok(root),
-            Self::Claude(_) | Self::StandardAcp(_) => Err(RegistryAdmissionUnavailable::Drift),
-            Self::Pi(_) => Err(RegistryAdmissionUnavailable::Drift),
+            Self::Claude(_) | Self::StandardAcp(_) | Self::Pi(_) => {
+                Err(sage_binding_codex::CodexAdmissionUnavailable::Drift.into())
+            }
         }
     }
 

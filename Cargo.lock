@@ -3664,7 +3664,6 @@ dependencies = [
  "sage-acp-core",
  "sage-acp-protocol",
  "sage-core",
- "sage-project",
  "sage-test-support",
  "serde",
  "serde_json",

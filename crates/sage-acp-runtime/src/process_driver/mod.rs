@@ -18,9 +18,9 @@ mod types;
 mod worker_command;
 mod write_fence;
 
-pub use close::ActiveCloseBeginState;
-pub(crate) use close::{
-    CloseError, CloseFailure, ClosingProcessWrite, WorkerZeroProof, ZeroCloseState,
+pub use close::{
+    ActiveCloseBeginState, CloseError, CloseFailure, ClosingProcessWrite, WorkerZeroProof,
+    ZeroCloseState,
 };
 pub(crate) use driver::DriverStep;
 pub use driver::ProcessAdapterDriver;
@@ -37,26 +37,24 @@ pub(crate) use mailbox::PromptIntent;
 pub(crate) use mailbox::ReaderTerminal;
 pub(crate) use mailbox::{CancelIntent, ControlMessage};
 pub use mailbox::{DriverMailbox, MailboxError};
-pub use prepared_write::PreparedProcessWrite;
-pub(crate) use prepared_write::{PreparedWriteError, PreparedWriteFailure};
+pub use prepared_write::{PreparedProcessWrite, PreparedWriteError, PreparedWriteFailure};
 pub(crate) use reader::ProcessExitWatcher;
 pub use reader::{BlockingStdout, BlockingStdoutReader};
 pub(super) use reusable_close::{ReusableCloseBeginState, ReusableClosingState, ReusableZeroState};
 pub(super) use reuse::{
     CompletedDriverParts, PrepareDriverTurnError, PrepareDriverTurnFailure, RebindFailure,
 };
-pub(crate) use reuse::{PreparedDriverTurn, ZeroProcessHandoff};
+pub use reuse::{PreparedDriverTurn, ZeroProcessHandoff};
 pub use runner_control::{RunnerControl, RunnerProcessControl};
-pub(crate) use types::{CoordinatorZeroToken, DriverProgress};
-pub(crate) use types::{DispatchSource, FirstDeliveryUnknown, PendingExit, TeardownDetail};
 pub use types::{
-    DriverClock, DriverError, ProcessTreeControl, StdinTransport, SystemDriverClock, TeardownCause,
-    TreeLeaseOwner,
+    CoordinatorZeroToken, DriverClock, DriverError, DriverProgress, ProcessTreeControl,
+    StdinTransport, SystemDriverClock, TeardownCause, TreeLeaseOwner,
 };
+pub(crate) use types::{DispatchSource, FirstDeliveryUnknown, PendingExit, TeardownDetail};
 pub use worker_command::ProcessLivePort;
 pub(crate) use worker_command::{WorkerCommand, WorkerEnvelope, WorkerReply};
 use write_fence::WriteFence;
-pub(crate) use write_fence::WriteFenceError;
+pub use write_fence::WriteFenceError;
 
 #[cfg(any(test, feature = "fixture"))]
 pub fn protocol_failure_requests_tree_exit() -> bool {
@@ -80,8 +78,8 @@ mod tests;
 #[cfg(test)]
 mod worker_tests;
 pub use activation::{ActivationDriverError, ActivationProcessDriver};
-pub(crate) use activation_parts::{
-    ActivationProjectionRecoveryHandoff, FirstTurnBindFailure, PrepareActivationTurnError,
-    PrepareActivationTurnFailure, PreparedActivationTurn,
+pub use activation_parts::{
+    ActivationProjectionRecoveryHandoff, ActivationRebindFailure, ActivationZeroProcessHandoff,
+    CompletedActivationDriverParts, FirstTurnBindError, FirstTurnBindFailure,
+    PrepareActivationTurnError, PrepareActivationTurnFailure, PreparedActivationTurn,
 };
-pub use activation_parts::{ActivationZeroProcessHandoff, CompletedActivationDriverParts};

@@ -31,38 +31,41 @@ const CODEX_BROWSE_TOOL_NAME: &str = "sage_browse";
 pub use admission::BINDING_DIGEST_HEX as CODEX_BINDING_DIGEST_HEX;
 pub use admission::BINDING_ID as CODEX_BINDING_ID;
 pub use admission::{
-    AdmittedCodexBinding, CodexAdmissionUnavailable, CodexBindingRegistration,
+    AdmittedCodexBinding, CodexAdmissionUnavailable, CodexBindingRegistration, EntrypointIdentity,
     admit_discovered_codex_with_config_dir, startup_codex_binding_registration,
 };
-pub(crate) use auth::{
-    AuthBrowser, AuthTransport, CodexAuthError, CodexAuthMode, CodexAuthNotification,
-    NativeAuthUrl, NativeLoginId,
-};
 pub use auth::{
-    CodexAuthDeadline, CodexAuthOutcome, CodexAuthProtocol, NativeApiKey, NativeBrowser,
+    AuthBrowser, AuthTransport, CodexAuthDeadline, CodexAuthError, CodexAuthOutcome,
+    CodexAuthProtocol, CodexAuthRequest, NativeApiKey, NativeAuthUrl, NativeBrowser, NativeLoginId,
     ProductionAuthTransport, run_account_protocol, run_api_key_protocol, run_login_protocol,
     run_logout_protocol,
 };
+pub(crate) use auth::{CodexAuthMode, CodexAuthNotification};
+#[cfg(any(test, feature = "test-support"))]
+pub use child_transcript::ChildTranscriptError;
 pub(crate) use child_transcript::normalize_child_user_message;
-pub use degrade::is_desktop_fixture_protocol;
-pub(crate) use discovery::CodexModelCatalog;
+pub use degrade::{ProjectionUnavailable, is_desktop_fixture_protocol};
 pub use discovery::{
     AdmittedDiscovery, CodexAccountSnapshot, CodexDiscoveryContent, CodexDiscoveryDeadline,
-    CodexDiscoveryModel, CodexDiscoveryRunError, CodexModelSnapshot, CodexProcessTransport,
-    DiscoveryZeroProcess, ProcessLaunchPolicy, discover_admitted,
+    CodexDiscoveryError, CodexDiscoveryModel, CodexDiscoveryRunError, CodexModelCatalog,
+    CodexModelSnapshot, CodexProcessTransport, DiscoveryRequest, DiscoveryZeroProcess,
+    ProcessLaunchPolicy, discover_admitted,
 };
 pub use discovery::{
     CodexDiscoveryProtocol, DiscoveryTransport, RevalidationCheckpoint, run_discovery_protocol,
 };
 pub use host_presence::{CodexHostPresence, observe_codex_host_presence};
-pub use incoming::normalize_transcript_item;
-pub use incoming::{IncomingEvent, IngressDisposition};
+pub use incoming::{
+    DenyResponse, FailureReason, IncomingEvent, IngressDisposition, IngressError, ModelDescriptor,
+    RateLimitBucket, RateLimits, ReasoningEffort, normalize_transcript_item,
+};
 pub use manifest::PINNED_SCHEMA_SHA256 as CODEX_SCHEMA_SHA256;
 pub use manifest::Platform;
+pub use request::{NativeProjectRoot, OutgoingRequest, RequestError, RequestKind};
 pub use runtime::{
     CodexRuntime, CodexRuntimeFactory, authority::CodexProjectRootAuthority, launch_effort_option,
 };
-pub use state::CodexAdapter;
+pub use state::{AdapterError, CodexAdapter, ExternalKind, ScopedExternalId};
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_identity;

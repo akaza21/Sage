@@ -39,6 +39,6 @@ pub static IMAGE_OVER_COUNT: Message = LazyLock::new(|| {
 pub(crate) static IMAGE_OVER: Message = LazyLock::new(|| {
     format!(
         "Choose PNG or JPEG images no larger than {} each.",
-        sage_images::byte_size(sage_core::limits::IMAGE_UPLOAD_BYTES)
+        sage_core::limits::byte_size(sage_core::limits::IMAGE_UPLOAD_BYTES)
     )
 });

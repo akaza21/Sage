@@ -22,10 +22,9 @@ mod transport;
 pub use api_key::NativeApiKey;
 pub use browser::NativeBrowser;
 pub(crate) use notification::{CodexAuthMode, CodexAuthNotification};
-pub(crate) use runner::{AuthBrowser, AuthTransport};
 pub use runner::{
-    CodexAuthDeadline, CodexAuthOutcome, run_account_protocol, run_api_key_protocol,
-    run_login_protocol, run_logout_protocol,
+    AuthBrowser, AuthTransport, CodexAuthDeadline, CodexAuthOutcome, run_account_protocol,
+    run_api_key_protocol, run_login_protocol, run_logout_protocol,
 };
 pub use transport::ProductionAuthTransport;
 

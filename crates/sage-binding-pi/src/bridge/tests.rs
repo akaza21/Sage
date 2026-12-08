@@ -195,7 +195,7 @@ fn pi_bridge_prepares_a_bounded_shell_command_for_approval() {
 }
 #[test]
 fn pi_bridge_install_requires_exact_owned_bytes() {
-    use install::Unavailable::{Missing, Modified, UnsupportedVersion};
+    use sage_acp_core::Unavailable::{Missing, Modified, UnsupportedVersion};
     let f = Fixture::new();
     let path = f.path.join("sage-pi-bridge.mjs");
     assert_eq!(install::matches_install(&f.path, &path), Err(Missing));
@@ -240,7 +240,7 @@ fn pi_bridge_resource_ships_at_the_path_sage_resolves() {
 
 #[test]
 fn pi_bridge_without_bundled_resource_loads_an_exact_profile_copy() {
-    use install::Unavailable::{Missing, Modified};
+    use sage_acp_core::Unavailable::{Missing, Modified};
     let lone_binary = Fixture::new();
     let profile = Fixture::new();
     let copies = profile.path.join("pi-bridge");
@@ -287,8 +287,8 @@ fn pi_bridge_without_bundled_resource_loads_an_exact_profile_copy() {
 #[test]
 fn pi_bridge_installed_with_uninitialized_resources_and_profile_returns_missing() {
     assert_eq!(
-        install::installed_with(install::BRIDGE_PI_VERSION, None, None),
-        Err(install::Unavailable::Missing)
+        install::installed_with(sage_acp_core::BRIDGE_PI_VERSION, None, None),
+        Err(sage_acp_core::Unavailable::Missing)
     );
 }
 
@@ -302,8 +302,8 @@ fn pi_bridge_lone_binary_startup_writes_the_copy_launch_finds() {
     std::fs::write(copies.join("extension.mjs.tmp"), "partial").unwrap();
     let resources = Some(lone_binary.path.to_path_buf());
     assert_eq!(
-        install::installed_with(install::BRIDGE_PI_VERSION, resources.clone(), None),
-        Err(install::Unavailable::Missing)
+        install::installed_with(sage_acp_core::BRIDGE_PI_VERSION, resources.clone(), None),
+        Err(sage_acp_core::Unavailable::Missing)
     );
 
     install::start_profile_copy(resources.clone(), copies.clone());
@@ -312,7 +312,7 @@ fn pi_bridge_lone_binary_startup_writes_the_copy_launch_finds() {
     assert_eq!(std::fs::read_dir(&copies).unwrap().count(), 1);
     assert_eq!(
         install::installed_with(
-            install::BRIDGE_PI_VERSION,
+            sage_acp_core::BRIDGE_PI_VERSION,
             resources,
             install::profile_copy_dir()
         ),

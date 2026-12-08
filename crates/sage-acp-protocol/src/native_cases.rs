@@ -13,7 +13,7 @@ use std::{collections::HashMap, sync::OnceLock};
 use serde_json::Value;
 
 mod generated_journey_cases;
-pub use generated_journey_cases::JOURNEY_CASES;
+pub use generated_journey_cases::{JOURNEY_CASES, JourneyCase};
 
 /// A Codex replay case that answers `model/list`, so Sage reads the model
 /// catalogue after the thread opens. Taken from the case's own steps: a case

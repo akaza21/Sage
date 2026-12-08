@@ -39,7 +39,10 @@ pub use policy::GitProcessPolicy;
 pub use repository_config::trust_for_test as trust_repository_config_for_test;
 pub(crate) use root_authority::GitRootAuthority;
 #[cfg(any(test, feature = "test-support"))]
-pub use test_support::GitProcessTestHarness;
+pub use test_support::{
+    DeadlineWaitGateHandle, GitContainmentTestObservation, GitProcessTestHarness,
+    GitReaperTestHandle,
+};
 
 const INHERITED_ENV: &[&str] = &[
     "SSH_AUTH_SOCK",

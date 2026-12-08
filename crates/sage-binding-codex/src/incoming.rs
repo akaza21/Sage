@@ -33,7 +33,7 @@ mod requests;
 use requests::server_request;
 
 mod error_info;
-pub(crate) use error_info::FailureReason;
+pub use error_info::FailureReason;
 mod dense;
 mod notifications;
 use notifications::notification;
@@ -42,6 +42,7 @@ mod response;
 use response::{browser_mcp_unavailable, response};
 
 pub(super) mod rate_limits;
+pub use rate_limits::{RateLimitBucket, RateLimits};
 
 mod background_terminals;
 

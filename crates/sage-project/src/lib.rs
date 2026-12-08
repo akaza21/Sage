@@ -7,7 +7,6 @@ use sage_core::error::{AppError, AppResult};
 
 pub use identity::conservative_overlap_key;
 pub use launch_root::{ProjectRootAcquisitionError, ProjectRootAuthority};
-pub use sage_core::win32_path::authority_path_key;
 
 pub const MAX_PROJECTS: i64 = 64;
 pub const MAX_ROOTS_PER_PROJECT: i64 = 8;
@@ -77,7 +76,10 @@ mod tests {
         let base = std::env::temp_dir().canonicalize().unwrap();
         let upper = base.join("Repo");
         let lower = base.join("repo");
-        assert_ne!(authority_path_key(&upper), authority_path_key(&lower));
+        assert_ne!(
+            sage_core::win32_path::authority_path_key(&upper),
+            sage_core::win32_path::authority_path_key(&lower)
+        );
         assert_eq!(
             conservative_overlap_key(&upper),
             conservative_overlap_key(&lower)

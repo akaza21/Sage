@@ -9,8 +9,8 @@ pub(crate) use host::{StartNotification, TerminalNotification};
 pub use types::HostState;
 pub use types::{
     ConfigCompletionSink, HostCancelIntent, HostCloseIntent, HostError, HostOutcome,
-    HostPromptIntent, HostSteerIntent, NativeRpcCompletionSink, PromptWrite, RuntimeEngine,
-    RuntimeShutdownRecovery, SteerCompletionSink,
+    HostPromptIntent, HostSteerIntent, NativeRpcCompletionSink, OperationCompletionSink,
+    PromptWrite, RuntimeEngine, RuntimeShutdownRecovery, SteerCompletionSink,
 };
 
 #[cfg(test)]
