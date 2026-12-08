@@ -5,7 +5,7 @@ import {
   caretStatusLabel,
   MAX_GOTO_LINE_POSITION,
   useEditorCaretStore,
-} from "../../../app/editor/editorCaretStore";
+} from "../state/editorCaretStore";
 
 const doc = (text: string) => Text.of(text.split("\n"));
 const admitCaretStatus = (document: Text, offset: number) => {

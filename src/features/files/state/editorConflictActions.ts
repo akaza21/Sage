@@ -15,19 +15,25 @@ import type { ResourceRef } from "../../../domain/resource";
 import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
 import { getFileEditorController } from "../editor/fileEditorController";
 import {
-  enqueueEditorOperation,
-  storeEditorBridge,
-  tabsWithEditorUpdate,
-} from "../../../app/editor/editorOperations";
+  dispatchCloseTab,
+  dispatchLoadDirectory,
+  dispatchRefreshRepository,
+  readWorkbenchNavigationSnapshot as readFilesExplorerSnapshot,
+} from "../../../app/workbenchReads";
+import { enqueueEditorOperation } from "./editorOperations";
+import { matchesActiveTabIntent, matchesProjectIntent } from "../../project";
 import {
-  matchesActiveTabIntent,
-  matchesProjectIntent,
-} from "../../../app/project/projectIntent";
-import { filesTransitionStore } from "./selectors";
+  conflictEditorBridge as filesEditorBridge,
+  dispatchDiscardActiveEditor,
+  dispatchReportEditorFailure,
+  dispatchSaveActiveEditorForConflict,
+  invalidateSavedFilesCache,
+  setSaveAllReport,
+  updateFileTabStatus,
+} from "./editorConflictSelectors";
 import type { SaveAllFailure } from "../../../app/storeTypes";
 
-const set = filesTransitionStore.setState;
-const get = filesTransitionStore.getState;
+const get = readFilesExplorerSnapshot;
 
 export const CHANGED_ON_DISK = "It changed on disk since it was opened.";
 export const DELETED_ON_DISK =
@@ -61,12 +67,12 @@ async function runActiveConflictAction(
   action: "keep" | "reload",
   work: (
     controller: FileEditorController,
-    bridge: ReturnType<typeof storeEditorBridge>,
+    bridge: typeof filesEditorBridge,
     canCommit: (other: ResourceRef) => boolean,
   ) => Promise<boolean>,
 ): Promise<boolean> {
   const controller = getFileEditorController();
-  const bridge = storeEditorBridge(set, get);
+  const bridge = filesEditorBridge;
   const generation = get().projectGeneration;
   const projectId = get().project?.id;
   const isActive = whileActive(resource);
@@ -79,7 +85,7 @@ async function runActiveConflictAction(
     );
   } catch (error) {
     if (projectId && matchesProjectIntent(get(), generation, projectId)) {
-      await get().reportEditorFailure(error, action);
+      await dispatchReportEditorFailure(error, action);
     }
     return false;
   }
@@ -87,7 +93,7 @@ async function runActiveConflictAction(
 
 function commitReadyEditor(
   controller: FileEditorController,
-  bridge: ReturnType<typeof storeEditorBridge>,
+  bridge: typeof filesEditorBridge,
   document: EditorDocument,
 ) {
   bridge.setActiveEditor(controller.ready(document), {
@@ -190,16 +196,12 @@ export function reloadActiveEditor(resource: ResourceRef): Promise<boolean> {
 
 export async function closeEditorWithoutSaving(tabId: string) {
   if (get().activeTabId !== tabId) return;
-  if (await get().discardActiveEditor()) get().closeTab(tabId);
+  if (await dispatchDiscardActiveEditor()) dispatchCloseTab(tabId);
 }
 
 async function saveBackgroundFile(resource: ResourceRef) {
   const markFailed = () =>
-    set((state) => ({
-      tabs: tabsWithEditorUpdate(state.tabs, resource, {
-        tabStatus: "failed",
-      }),
-    }));
+    updateFileTabStatus(resource, { tabStatus: "failed" });
   let result;
   try {
     result = await enqueueEditorOperation(() =>
@@ -210,12 +212,10 @@ async function saveBackgroundFile(resource: ResourceRef) {
     throw error;
   }
   const conflict = result.document.conflict;
-  set((state) => ({
-    tabs: tabsWithEditorUpdate(state.tabs, resource, {
-      dirty: result.document.dirty,
-      tabStatus: result.outcome === "conflict" ? "failed" : null,
-    }),
-  }));
+  updateFileTabStatus(resource, {
+    dirty: result.document.dirty,
+    tabStatus: result.outcome === "conflict" ? "failed" : null,
+  });
   if (result.outcome === "conflict") {
     throw new Error(conflictText(conflict?.kind));
   }
@@ -244,7 +244,7 @@ export async function saveAllEditors(): Promise<SaveAllFailure[]> {
       return [tab.resource!];
     });
   // A new run's failures are a new problem, announced afresh.
-  set({ saveAllReport: null });
+  setSaveAllReport(null);
   const failures: SaveAllFailure[] = [];
   const savedInBackground: ResourceRef[] = [];
   for (const resource of dirty) {
@@ -256,7 +256,7 @@ export async function saveAllEditors(): Promise<SaveAllFailure[]> {
     }
     const active = get().activeEditor;
     if (active?.phase === "ready" && sameResource(active.resource, resource)) {
-      if (!(await get().saveActiveEditor())) {
+      if (!(await dispatchSaveActiveEditorForConflict())) {
         failures.push({ resource, message: activeSaveFailure() });
       }
       continue;
@@ -269,7 +269,7 @@ export async function saveAllEditors(): Promise<SaveAllFailure[]> {
     }
   }
   if (!matchesProjectIntent(get(), generation, projectId)) return failures;
-  set({ saveAllReport: failures.length ? { projectId, failures } : null });
+  setSaveAllReport(failures.length ? { projectId, failures } : null);
   if (savedInBackground.length) {
     const parents = new Map(
       savedInBackground.map((resource) => {
@@ -277,18 +277,10 @@ export async function saveAllEditors(): Promise<SaveAllFailure[]> {
         return [resourceKey(parent), parent] as const;
       }),
     );
-    set((state) => {
-      const directoryListings = { ...state.directoryListings };
-      const diffs = { ...state.diffs };
-      for (const key of parents.keys()) delete directoryListings[key];
-      for (const resource of savedInBackground) {
-        delete diffs[resourceKey(resource)];
-      }
-      return { directoryListings, diffs };
-    });
+    invalidateSavedFilesCache(parents.keys(), savedInBackground);
     await Promise.all([
-      get().refreshRepository(),
-      ...[...parents.values()].map((parent) => get().loadDirectory(parent)),
+      dispatchRefreshRepository(),
+      ...[...parents.values()].map((parent) => dispatchLoadDirectory(parent)),
     ]);
   }
   return failures;

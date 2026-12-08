@@ -1,17 +1,17 @@
 import type { AgentArtifactOwner } from "../../../src/domain/agentArtifact";
 import type { ChatHandoffIntent } from "../../../src/domain/chatHandoff";
-import type { HarnessBrowseOwner } from "../../../src/features/preview/harnessBrowse";
+import type { HarnessBrowseOwner } from "../../../src/shared/state/harnessBrowse";
 import type { WorkbenchTab } from "../../../src/domain/chat";
 import type { RootRepositoryStatus } from "../../../src/domain/repository";
 import { diffCacheKey } from "../../../src/domain/diffIdentity";
 import { resourceKey } from "../../../src/domain/resourceIdentity";
 import { useWorkbenchStore } from "../../../src/app/store";
-import { useAgentArtifactAdmissionStore } from "../../../src/app/chat/agentArtifactAdmissionStore";
+import { useAgentArtifactAdmissionStore } from "../../../src/shared/state/agentArtifactAdmissionStore";
 import {
   applyBrowseIntent,
   setHarnessBrowseOwner,
   subscribeBrowseSessions,
-} from "../../../src/features/preview/harnessBrowse";
+} from "../../../src/shared/state/harnessBrowse";
 import { harnessBrowseOwner } from "../../../src/shared/state/harnessBrowseOwner";
 
 import type { BuiltVisualScenario } from "./visualScenarioTypes";

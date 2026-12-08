@@ -3,10 +3,7 @@ import {
   DEFAULT_EFFORT_DRAFT,
   useChatEffortDraft,
 } from "../state/chatEffortDraft";
-import {
-  cachedHarnessModels,
-  harnessModelIdentity,
-} from "../../../app/harnessModelCache";
+import { cachedHarnessModels, harnessModelIdentity } from "../../harness";
 import type { AcpConfigOption } from "../../../domain/acp/acpSessionConfig";
 import {
   flattenChoices,

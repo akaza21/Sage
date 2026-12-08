@@ -1,7 +1,11 @@
+import {
+  dispatchRefreshRepository,
+  readWorkbenchNavigationSnapshot as readRepositoryRefreshSnapshot,
+  useOpenProjectId,
+} from "../app/workbenchReads";
 import { useEffect, type ReactNode } from "react";
-import { useEditorSettingsStore } from "../app/editor/editorSettingsStore";
-import { startRepositoryAutoRefresh } from "../app/project/repositoryAutoRefresh";
-import { useWorkbenchStore } from "../app/store";
+import { useEditorSettingsStore } from "../features/settings";
+import { startRepositoryAutoRefresh } from "../features/git";
 import { subscribeWorkspaceNotifyRepository } from "../shared/state/workspaceNotifyBus";
 import { isTauriRuntime } from "../ports/nativeInvoke";
 import { desktop } from "../services/desktop";
@@ -26,14 +30,14 @@ export function useRepositoryAutoRefresh() {
   const enabled = useEditorSettingsStore(
     (store) => store.settings["git.autoRefresh"],
   );
-  const projectId = useWorkbenchStore((state) => state.project?.id ?? null);
+  const projectId = useOpenProjectId();
   useEffect(() => {
     if (!enabled || !projectId || !isTauriRuntime()) return;
     return startRepositoryAutoRefresh({
       refresh: async () => {
-        const before = useWorkbenchStore.getState();
-        await before.refreshRepository();
-        const after = useWorkbenchStore.getState();
+        const before = readRepositoryRefreshSnapshot();
+        await dispatchRefreshRepository();
+        const after = readRepositoryRefreshSnapshot();
         if (
           after.repositoryRequestGeneration ===
           before.repositoryRequestGeneration

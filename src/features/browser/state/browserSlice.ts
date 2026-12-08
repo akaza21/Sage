@@ -13,16 +13,16 @@ import {
   type BrowserPopupIntent,
 } from "../../../ports/nativeBrowserPort";
 import { isTauriRuntime } from "../../../ports/nativeInvoke";
-import { agentChatFocus } from "../../../app/chat/agentChatOwner";
-import { clearBrowserAgentPresence } from "../../../app/browser/browserAgentActivityStore";
-import { matchesProjectIntent } from "../../../app/project/projectIntent";
+import { agentChatFocus } from "../../../shared/state/agentChatOwner";
+import { clearBrowserAgentPresence } from "./browserAgentActivityStore";
+import { matchesProjectIntent } from "../../project";
 import type { WorkbenchState } from "../../../app/storeTypes";
 import {
   BROWSER_CLOSE_ERROR,
   consumeBrowserAlreadyClosed,
   forgetTabStores,
   isBrowserCloseInFlight,
-} from "../../../app/tabClosing";
+} from "./tabClosing";
 
 function resolveOwnerChatId(
   state: WorkbenchState,
@@ -68,8 +68,7 @@ export const createBrowserSlice: StateCreator<
     }
     processingPopups.add(intent.id);
     try {
-      const { adoptPopup } =
-        await import("../../../app/browser/browserPopupNative");
+      const { adoptPopup } = await import("./browserPopupNative");
       if (!(await adoptPopup(set, get, intent))) return;
       finishedPopups.add(intent.id);
       if (finishedPopups.size > 32) {
@@ -128,7 +127,7 @@ export const createBrowserSlice: StateCreator<
     },
   ];
   if (nativeRuntime) {
-    void import("../../../app/browser/browserNativeEvents")
+    void import("./browserNativeEvents")
       .then(({ subscribeNativeBrowserEvents }) =>
         subscribeNativeBrowserEvents({
           set,

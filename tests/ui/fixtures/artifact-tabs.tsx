@@ -2,7 +2,7 @@ import { createRoot } from "react-dom/client";
 import { useState } from "react";
 import { AgentArtifactTabStrip } from "../../../src/shell/artifacts/AgentArtifactTabStrip";
 import { AgentArtifactPaneControls } from "../../../src/shell/artifacts/AgentArtifactPaneControls";
-import type { AgentArtifactTarget } from "../../../src/app/chat/agentArtifactFollowStore";
+import type { AgentArtifactTarget } from "../../../src/shared/state/agentArtifactFollowStore";
 import "../../../src/styles/global.css";
 import "../../../src/styles/workbench-chrome.css";
 import "../../../src/shell/workbench-window-mode.css";

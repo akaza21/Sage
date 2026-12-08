@@ -1,6 +1,11 @@
 import { create } from "zustand";
-import { createSettingWriter } from "../../app/settingWriteQueue";
-import { invokeNative, isTauriRuntime } from "../../ports/nativeInvoke";
+import { createSettingWriter } from "../../shared/state/settingWriteQueue";
+import { isTauriRuntime } from "../../ports/desktopRuntime";
+import {
+  clearAgentChatSplitNative,
+  getAgentChatSplitNative,
+  setAgentChatSplitNative,
+} from "../../ports/workbenchNativePort";
 import {
   AGENT_CHAT_SPLIT_MAX,
   AGENT_CHAT_SPLIT_MIN,
@@ -109,10 +114,8 @@ function persist(projectId: string, record: PersistentChatSplit | null) {
   writer.write(
     record,
     async (next) => {
-      await invokeNative(
-        next ? "set_agent_chat_split" : "clear_agent_chat_split",
-        next ? { record: next } : { projectId },
-      );
+      if (next) await setAgentChatSplitNative(next);
+      else await clearAgentChatSplitNative(projectId);
     },
     () => undefined,
   );
@@ -171,10 +174,7 @@ export const useAgentChatSplitStore = create<AgentChatSplitState>(
         } else {
           try {
             const n = normalizeSplit(
-              await invokeNative<PersistentChatSplit | null>(
-                "get_agent_chat_split",
-                { projectId },
-              ),
+              await getAgentChatSplitNative<PersistentChatSplit>(projectId),
             );
             if (seq !== hydrateSeq) return;
             writer.persisted(n);

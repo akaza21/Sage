@@ -1,3 +1,10 @@
+import {
+  useActiveTabId,
+  useArchivedChats,
+  useOpenProject,
+  useProjectList,
+  useProjectTransitioning,
+} from "../../app/workbenchReads";
 import { Folder } from "../../ui/leanIcons";
 import {
   memo,
@@ -10,18 +17,15 @@ import {
 import type { ArchivedChatSummary } from "../../domain/chat";
 import type { AgentRailChat } from "../../domain/project";
 
-import { useWorkbenchStore } from "../../app/store";
-import { usePinnedAgentChatOwner } from "../../app/chat/agentChatOwner";
+import { useProjectChatRowError } from "../state/railLazySelectors";
+import { usePinnedAgentChatOwner } from "../../shared/state/agentChatOwner";
 import { chatDisplayTitle } from "../../domain/chatTitle";
 import {
   useChatsAwaitingApproval,
   useChatsAwaitingInput,
-} from "../../features/chat/agent";
-import { useChatReadMarks } from "../../features/chat/agent";
-import {
-  sessionRailPill,
-  sessionRailUnreadVisible,
-} from "../../features/chat/agent";
+} from "../../features/chat";
+import { useChatReadMarks } from "../../features/chat";
+import { sessionRailPill, sessionRailUnreadVisible } from "../../features/chat";
 import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
 import type { AgentRailChatItem } from "./agentChatRail";
 import { useAgentRailInteractions } from "./agentRailInteractions";
@@ -140,32 +144,26 @@ export const ProjectChatNavigation = memo(function ProjectChatNavigation({
   );
   useHeldRailChatScope();
   const interactions = useAgentRailInteractions();
-  const archivedChats = useWorkbenchStore((s) =>
-    items
-      ? EMPTY_ARCHIVED
-      : selected
-        ? s.archivedChats
-        : (archived ?? EMPTY_ARCHIVED),
-  );
+  const liveArchived = useArchivedChats();
+  const archivedChats =
+    !items && selected
+      ? liveArchived
+      : items
+        ? EMPTY_ARCHIVED
+        : (archived ?? EMPTY_ARCHIVED);
   // Recents repeats chats the project tree lists, so a refused row action
   // reports once, on the project tree's row.
-  const rowError = useWorkbenchStore((s) =>
-    items
-      ? s.chatRowError
-      : !recent && s.chatRowError?.projectId === projectId
-        ? s.chatRowError
-        : null,
-  );
-  const activeTabId = useRailChatId(useWorkbenchStore((s) => s.activeTabId));
+  const rowError = useProjectChatRowError(projectId, Boolean(items), recent);
+  const activeTabId = useRailChatId(useActiveTabId());
   const viewedChatId = useRailChatId(usePinnedAgentChatOwner() ?? activeTabId);
   const persistentPair = useAgentChatSplitStore((s) => s.persistentPair);
-  const singleProjectName = useWorkbenchStore((s) =>
-    items
-      ? undefined
-      : (s.projects.find((p) => p.id === projectId)?.name ??
-        (s.project?.id === projectId ? s.project.name : undefined)),
-  );
-  const projectTransitioning = useWorkbenchStore((s) => s.projectTransitioning);
+  const projects = useProjectList();
+  const openProject = useOpenProject();
+  const singleProjectName = items
+    ? undefined
+    : (projects.find((p) => p.id === projectId)?.name ??
+      (openProject?.id === projectId ? openProject.name : undefined));
+  const projectTransitioning = useProjectTransitioning();
   const parentChatStatus = useParentChatStatus();
   const rows = useMemo<NormalizedRow[]>(() => {
     if (items) {

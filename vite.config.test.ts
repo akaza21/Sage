@@ -224,11 +224,11 @@ const EDITOR_SURFACE_FACADES = [
 const AGENT_WORKBENCH_MATCHER = groupMatcher("agent-workbench");
 const CONSOLIDATED_AGENT_MODULES = [
   ...chunkGroupModules("agent-workbench"),
-  "src/app/subagentPaneStore.ts",
+  "src/shared/state/subagentPaneStore.ts",
   "src/features/chat/acp/projection/chatLiveSnapshot.ts",
   "src/features/chat/acp/projection/useAcpChatLiveSnapshot.ts",
   "src/features/chat/composer/composerChrome.ts",
-  "src/features/preview/harnessBrowseStore.ts",
+  "src/shared/state/harnessBrowseStore.ts",
   "src/shell/agent/AgentChatPanes.tsx",
   "src/shell/agent/AgentTaskHeader.tsx",
   "src/shell/agent/agentTaskHeaderLazy.ts",
@@ -301,7 +301,7 @@ const TOPOLOGY = {
     ],
     ["src/features/chat/home/draftCommands.ts", FACADES.commandRuntime],
     [
-      "src/features/chat/home/draftFileHandoff.ts",
+      "src/features/chat/state/draftFileHandoffSelectors.ts",
       LAZY_FEATURE_ENTRIES["composer-paste"]!,
     ],
     ["src/features/chatSearch/api/chatSearchDesktop.ts", FACADES.chatSearch],

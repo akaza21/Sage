@@ -4,7 +4,7 @@ import {
   requestEditorFocus,
   subscribeEditorFocusRequest,
   takeEditorFocusRequest,
-} from "./editorFocusRequest";
+} from "../../../shared/state/workbenchSlots";
 
 const created = { rootId: "root-a", relativePath: "src/new.ts" };
 const other = { rootId: "root-a", relativePath: "src/old.ts" };

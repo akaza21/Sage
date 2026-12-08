@@ -20,7 +20,7 @@ test("CP-17(b) refs 08/15/17/19: running header and chronological rows fit a 560
     const [{ buildVisualScenario }, { acpProjectionStoreFor }, ids] =
       await Promise.all([
         import("/tests/ui/fixtures/visualScenarioShell.ts"),
-        import("/src/app/acp/acpProjectionRegistry.ts"),
+        import("/src/features/chat/acp/state/acpProjectionRegistry.ts"),
         import("/tests/ui/fixtures/visualFixtureIds.ts"),
       ]);
     const scenario = buildVisualScenario("waiting");

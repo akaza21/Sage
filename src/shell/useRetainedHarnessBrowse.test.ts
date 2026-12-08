@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import {
   acpProjectionStoreFor,
   clearAcpProjectionRegistry,
-} from "../app/acp/acpProjectionRegistry";
+} from "../features/chat/acp/state/acpProjectionRegistry";
 import { useWorkbenchStore } from "../app/store";
 import { harnessBrowseOwner } from "../shared/state/harnessBrowseOwner";
 import {
@@ -12,7 +12,7 @@ import {
   browseSessionForOwner,
   clearBrowseSessions,
   type HarnessBrowseOwner,
-} from "../features/preview/harnessBrowse";
+} from "../shared/state/harnessBrowse";
 import { AgentChatPanes } from "./agent/AgentChatPanes";
 import { chatTab } from "../test/__tests__/factories";
 vi.mock("./surfaceRegistry", () => ({ renderRegisteredCanvas: () => null }));

@@ -8,8 +8,8 @@ import {
 import { Text } from "@codemirror/state";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { useEditorSettingsStore } from "../../app/editor/editorSettingsStore";
-import { useEditorCaretStore } from "../../app/editor/editorCaretStore";
+import { useEditorSettingsStore } from "../../shared/state/editorSettingsStore";
+import { useEditorCaretStore } from "../../features/files/state/editorCaretStore";
 import { useWorkbenchStore } from "../../app/store";
 import { registerFileSurfaceCommands } from "../../features/files/fileSurfaceCommandBus";
 import { childResource } from "../../domain/resourceIdentity";

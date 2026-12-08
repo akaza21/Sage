@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   acpProjectionStoreFor,
   clearAcpProjectionRegistry,
-} from "../../../app/acp/acpProjectionRegistry";
+} from "../acp/state/acpProjectionRegistry";
 import { useWorkbenchStore } from "../../../app/store";
 import { decodeSessionConfig } from "../../../domain/acp/acpSessionConfig";
 import {

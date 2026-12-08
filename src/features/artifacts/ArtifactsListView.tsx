@@ -1,6 +1,7 @@
 import { useEffect } from "react";
-import { FileText, Globe } from "../../ui/leanIcons";
-import { Workflow } from "../../ui/leanIconNodesLazy";
+import { FileText } from "../../ui/leanIcons";
+import { Globe, Workflow } from "../../ui/leanIconNodesLazy";
+
 import { openAgentPaneView } from "../../shared/state/agentPaneViewOpen";
 import { useChatArtifacts } from "../../shared/state/chatArtifactsStore";
 import type { ArtifactKind, ArtifactSummary } from "./types";

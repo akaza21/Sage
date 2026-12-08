@@ -1,17 +1,23 @@
-import { FileDiff, FileText, RefreshCw } from "../../ui/leanIcons";
+import { FileText, FileDiff, RefreshCw } from "../../ui/leanIcons";
 import { useContext, useEffect } from "react";
 
 import {
   AgentChatOwnerScopeContext,
   usePinnedAgentChatOwner,
-} from "../../app/chat/agentChatOwner";
+} from "../../shared/state/agentChatOwner";
 import {
-  useCachedTabDiff,
+  dispatchAttachChatContext,
+  dispatchCaptureChatOwnership,
+  dispatchOpenFile,
   useDiffCommentBusy,
-  useDiffWorkbench,
+} from "../../app/workbenchReads";
+import {
+  dispatchLoadDiff,
+  evictCachedDiff,
+  useCachedTabDiff,
 } from "./state/selectors";
-import { acpProjectionStoreFor } from "../../app/acp/acpProjectionRegistry";
-import { snapshotProjectionRevision } from "../../app/snapshotProjection";
+import { acpProjectionStoreFor } from "../chat";
+import { snapshotProjectionRevision } from "../files";
 import { diffCacheKey } from "../../domain/diffIdentity";
 import {
   SAVED_EDIT_UNAVAILABLE,
@@ -19,13 +25,45 @@ import {
   isSnapshotDiffTab,
 } from "../../domain/agentDiffIdentity";
 import { sameResource } from "../../domain/resourceIdentity";
-import type { DiffLineCommentContext } from "../../domain/attachedContext";
+import {
+  diffLineCommentContext,
+  type DiffLineCommentContext,
+  type DiffLineSide,
+} from "../../domain/attachedContext";
+import type { AgentDiffRef } from "../../domain/agentDiffIdentity";
 import type { WorkbenchTab } from "../../domain/chat";
 import type { CanvasSurfaceOptions } from "../../shared/state/chatArtifactsStore";
 import { Notice } from "../../ui/Notice";
 import { ResourceStateNotice } from "../../ui/ResourceStateNotice";
 import { DiffHunks } from "./DiffHunks";
-import { DiffLineCommentComposer } from "./DiffLineCommentComposer";
+import { LineCommentComposer } from "./DiffLineCommentComposer";
+
+function DiffLineCommentComposer({
+  diffRef,
+  side,
+  line,
+  onAdd,
+}: {
+  diffRef: AgentDiffRef;
+  side: DiffLineSide;
+  line: number;
+  onAdd: (context: DiffLineCommentContext) => boolean;
+}) {
+  return (
+    <LineCommentComposer
+      side={side}
+      line={line}
+      scopePrefix="diff"
+      onSubmit={(note) => {
+        try {
+          return onAdd(diffLineCommentContext(diffRef, side, line, line, note));
+        } catch {
+          return false;
+        }
+      }}
+    />
+  );
+}
 import {
   useOpenProject,
   useProjectGeneration,
@@ -103,8 +141,10 @@ function DiffDocument({
 }) {
   const inChatScope = useContext(AgentChatOwnerScopeContext);
   const focusedChatId = usePinnedAgentChatOwner();
-  const { captureChatOwnership, attachChatContext, loadDiff, openFile } =
-    useDiffWorkbench.getState();
+  const captureChatOwnership = dispatchCaptureChatOwnership;
+  const attachChatContext = dispatchAttachChatContext;
+  const loadDiff = dispatchLoadDiff;
+  const openFile = dispatchOpenFile;
   const commentBusy = useDiffCommentBusy(focusedChatId);
   const { resource: tabResource, repository: tabRepository, diffRef } = tab;
   const snapshot = isSnapshotDiffTab(tab);
@@ -165,11 +205,7 @@ function DiffDocument({
     // The mounted, enabled Refresh button owns the availability checks.
     if (!tabResource) return;
     const key = diffCacheKey(tabRepository, tabResource, diffRef);
-    useDiffWorkbench.setState((state) => {
-      const diffs = { ...state.diffs };
-      delete diffs[key];
-      return { diffs };
-    });
+    evictCachedDiff(key);
     void loadDiff(tabResource, tabRepository, diffRef);
   };
 

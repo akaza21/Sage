@@ -1,6 +1,15 @@
 import { useState } from "react";
 
 import type { WorkbenchTab } from "../domain/chat";
+import { loadBrowserSurface as loadBrowserSurfaceModule } from "../features/browser";
+import { loadChatSurface as loadChatSurfaceModule } from "../features/chat";
+import { loadDiffSurface as loadDiffSurfaceModule } from "../features/diff";
+import {
+  loadExplorerSurface as loadExplorerSurfaceModule,
+  loadFileSurface,
+} from "../features/files";
+import { loadOutlineSurface as loadOutlineSurfaceModule } from "../features/outline";
+import { loadPreviewSurface as loadPreviewSurfaceModule } from "../features/preview";
 import { loadSearchSurface } from "../features/search";
 import { LazyModuleBoundary } from "../ui/LazyModuleBoundary";
 import {
@@ -12,16 +21,16 @@ import {
 // Explorer stays out of the startup bundle, which the Agent window shares.
 let explorerModule: { default: React.ComponentType } | null = null;
 const loadExplorerSurface = () =>
-  import("../features/files/explorer/ExplorerSurface").then((module) => {
+  loadExplorerSurfaceModule().then((module) => {
     explorerModule = module;
     return module;
   });
 const loadChatSurface = () =>
-  import("../features/chat/ChatSurface").then(({ ChatSurface }) => ({
+  loadChatSurfaceModule().then(({ ChatSurface }) => ({
     default: ChatSurface,
   }));
 const loadOutlineSurface = () =>
-  import("../features/outline/OutlineSurface").then(({ OutlineSurface }) => ({
+  loadOutlineSurfaceModule().then(({ OutlineSurface }) => ({
     default: OutlineSurface,
   }));
 const loadSourceControlView = () =>
@@ -29,16 +38,15 @@ const loadSourceControlView = () =>
     default: SourceControlView,
   }));
 const loadPreviewSurface = () =>
-  import("../features/preview/PreviewSurface").then(({ PreviewSurface }) => ({
+  loadPreviewSurfaceModule().then(({ PreviewSurface }) => ({
     default: PreviewSurface,
   }));
 const loadDiffSurface = () =>
-  import("../features/diff/DiffSurface").then(({ DiffSurface }) => ({
+  loadDiffSurfaceModule().then(({ DiffSurface }) => ({
     default: DiffSurface,
   }));
-const loadFileSurface = () => import("../features/files/FileSurface");
 const loadBrowserSurface = () =>
-  import("../features/browser/BrowserSurface").then(({ BrowserSurface }) => ({
+  loadBrowserSurfaceModule().then(({ BrowserSurface }) => ({
     default: BrowserSurface,
   }));
 

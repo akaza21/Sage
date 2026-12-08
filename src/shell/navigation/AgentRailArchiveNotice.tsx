@@ -1,7 +1,10 @@
+import {
+  dispatchRestoreChat,
+  useProjectTransitioning,
+} from "../../app/workbenchReads";
 import { useEffect, useRef, useState } from "react";
 import { useNativePageLayer } from "../../ui/nativePageLayers";
-import { useWorkbenchStore } from "../../app/store";
-import { chatPlacement } from "../../app/chat/openChat";
+import { useRailChatArchived } from "../state/railLazySelectors";
 import {
   setAgentRailArchiveUndo,
   useAgentRailInteractions,
@@ -9,16 +12,14 @@ import {
 
 export function AgentRailArchiveNotice() {
   const { undo } = useAgentRailInteractions();
-  const transitioning = useWorkbenchStore(
-    (state) => state.projectTransitioning,
-  );
-  const restoreChat = useWorkbenchStore((state) => state.restoreChat);
+  const transitioning = useProjectTransitioning();
+  const restoreChat = dispatchRestoreChat;
   const [saving, setSaving] = useState(false);
   const noticeRef = useRef<HTMLDivElement>(null);
   useNativePageLayer(noticeRef, { open: Boolean(undo) });
-  const archived = useWorkbenchStore(
-    (state) =>
-      !undo || chatPlacement(state, undo.projectId, undo.chatId).archived,
+  const archived = useRailChatArchived(
+    undo?.projectId ?? null,
+    undo?.chatId ?? null,
   );
   useEffect(() => {
     if (undo && !archived && !transitioning)

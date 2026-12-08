@@ -27,14 +27,17 @@ vi.mock("../../services/acpDesktop", () => ({
 import {
   acpProjectionStoreFor,
   clearAcpProjectionRegistry,
-} from "../../app/acp/acpProjectionRegistry";
+} from "../chat/acp/state/acpProjectionRegistry";
 import { useWorkbenchStore } from "../../app/store";
 import type {
   PreviewProjectionChangedEvent,
   PreviewProjectionOwner,
   PreviewTargetRef,
 } from "../../domain/previewProjection";
-import { browseSessionForOwner, setHarnessBrowseOwner } from "./harnessBrowse";
+import {
+  browseSessionForOwner,
+  setHarnessBrowseOwner,
+} from "../../shared/state/harnessBrowse";
 import { deferred } from "../../test/__tests__/factories";
 import { PreviewSurface } from "./PreviewSurface";
 import { getWarning, queryWarning } from "../../test/notice";

@@ -2,13 +2,14 @@ import { useEffect, useState } from "react";
 import {
   ArrowRight,
   FileText,
-  Globe2,
   MessageSquare,
+  Globe2,
 } from "../../../../ui/leanIcons";
 import {
   SquareArrowOutUpRight,
   Workflow,
 } from "../../../../ui/leanIconNodesLazy";
+
 import { openAgentPaneView } from "../../../../shared/state/agentPaneViewOpen";
 import { submitPromptToChat } from "../../../artifacts";
 import type {

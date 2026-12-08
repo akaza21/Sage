@@ -17,14 +17,14 @@ import {
 } from "vitest";
 import { preloadSearchablePicker } from "../../ui/searchablePickerLoad";
 
-import { clearAcpProjectionRegistry } from "../../app/acp/acpProjectionRegistry";
+import { clearAcpProjectionRegistry } from "./acp/state/acpProjectionRegistry";
 import {
   AgentSessionChromeContext,
   clearAgentChatOwner,
   pinAgentChatOwner,
-} from "../../app/chat/agentChatOwner";
-import { useAcpProjectionStore } from "../../app/acp/acpProjectionStore";
-import { useSessionAccessModeStore } from "../../app/chat/sessionAccessModeStore";
+} from "../../shared/state/agentChatOwner";
+import { useAcpProjectionStore } from "./acp/state/acpProjectionStore";
+import { useSessionAccessModeStore } from "../../shared/state/sessionAccessModeStore";
 import { useWorkbenchStore } from "../../app/store";
 import type { AcpChatPage, AcpItem } from "../../domain/acp";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";

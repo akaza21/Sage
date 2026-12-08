@@ -9,12 +9,12 @@ import type {
 } from "../../../../domain/acp";
 import { browserOperationFixture } from "../../../../domain/browserOperation.fixture";
 import { settleLazyModules } from "../../../../test/settleLazyModules";
-import type { HarnessBrowseOwner } from "../../../preview/harnessBrowse";
+import type { HarnessBrowseOwner } from "../../../../shared/state/harnessBrowse";
 import {
   browseSessionForOwner,
   clearBrowseSessions,
   setHarnessBrowseOwner,
-} from "../../../preview/harnessBrowse";
+} from "../../../../shared/state/harnessBrowse";
 import { ChatTranscriptTurnSummary } from "../../transcript/ChatTranscriptFooter";
 import { AcpChatPresentation } from "../AcpChatPresentation";
 import { AcpChatProjection as Projection } from "./AcpChatProjection";

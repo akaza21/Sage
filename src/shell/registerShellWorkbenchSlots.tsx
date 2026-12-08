@@ -1,14 +1,44 @@
-import { snapshotProjectionRevision } from "../app/snapshotProjection";
-import { FileKindIcon } from "../features/files/shell";
+import { loadMermaidEngine } from "../features/artifacts";
+import { loadBrowserElementChipsSlot } from "../features/browser";
+import {
+  loadAgentChatRuntime,
+  loadChatEditSummary,
+  loadFieldDictationMic,
+  loadImportedHistory,
+  loadMermaidFigure,
+  loadOpenAgentInEditor,
+  loadTranscriptInteractions,
+} from "../features/chat";
+import { loadChatSearchControl } from "../features/chatSearch";
+import {
+  loadAgentDiffAdmission,
+  loadDiffHunks,
+  loadSnapshotDiff,
+} from "../features/diff";
+import {
+  FileKindIcon,
+  loadCodeMirrorEditorRuntime,
+  loadEditorTextReplace,
+  snapshotProjectionRevision,
+} from "../features/files";
+import { loadHarnessSignInStatus } from "../features/harness";
+import { parseSyntaxOutline } from "../features/outline";
+import { loadQuickOpenGateway } from "../features/quickOpen";
+import { loadOpenEditorSettings } from "../features/settings";
 import { lazyParts } from "../ui/lazyPartsFactory";
 import { registerFeatureAdapters } from "../shared/state/featureAdapters";
 import {
+  PIN_TO_SPACES_FALLBACK,
   registerWorkbenchSlots,
+  type BrowserElementChipsSlotProps,
   type BrowserMenuPinSlotProps,
+  type DiffHunksSlotProps,
   type SourceBranchListSlotProps,
+  type WorkbenchSlots,
 } from "../shared/state/workbenchSlots";
 import type * as BranchChunk from "./chrome/StatusBarDetails";
 import type * as SpacesChunk from "./navigation/pinnedAppsLazy";
+import type { AttachedContext } from "../domain/attachedContext";
 
 export const SpacesPart = lazyParts<typeof SpacesChunk>(
   () => import("./navigation/pinnedAppsLazy"),
@@ -18,40 +48,55 @@ const BranchPart = lazyParts<typeof BranchChunk>(
   () => import("./chrome/StatusBarDetails"),
 );
 
-function SourceBranchListSlot(props: SourceBranchListSlotProps) {
-  return <BranchPart part="SourceBranchList" {...props} />;
-}
-
-function BrowserMenuPinControlSlot(props: BrowserMenuPinSlotProps) {
-  return (
-    <SpacesPart
-      part="BrowserMenuPinItem"
-      {...props}
-      fallback={
-        <button role="menuitem" type="button" disabled>
-          Pin to Spaces
-        </button>
-      }
-    />
-  );
-}
+const BrowserChipsPart = lazyParts(loadBrowserElementChipsSlot);
+const DiffHunksPart = lazyParts(() =>
+  loadDiffHunks().then(({ DiffHunks }) => ({ DiffHunks })),
+);
 
 export function registerShellWorkbenchSlots(): void {
   registerWorkbenchSlots({
     FileKindIcon,
-    SourceBranchList: SourceBranchListSlot,
-    preloadBranchList: () => BranchPart.preload(),
-    BrowserMenuPinControl: BrowserMenuPinControlSlot,
+    SourceBranchList: (p: SourceBranchListSlotProps) => (
+      <BranchPart part="SourceBranchList" {...p} />
+    ),
+    preloadBranchList: BranchPart.preload,
+    BrowserMenuPinControl: (p: BrowserMenuPinSlotProps) => (
+      <SpacesPart
+        part="BrowserMenuPinItem"
+        {...p}
+        fallback={PIN_TO_SPACES_FALLBACK}
+      />
+    ),
     preloadChatRowMenu: () => import("./navigation/ProjectChatActionPopover"),
-    loadMermaidFigure: () => import("../features/chat/acp/turns/MermaidFigure"),
+    loadMermaidFigure,
+    BrowserElementChipsSlot: (p: BrowserElementChipsSlotProps) => (
+      <BrowserChipsPart part="BrowserElementChipsSlot" {...p} />
+    ),
+    SentBrowserContext: (p: { contexts: readonly AttachedContext[] }) => (
+      <BrowserChipsPart part="SentBrowserContext" {...p} />
+    ),
+    DiffHunks: (p: DiffHunksSlotProps) => (
+      <DiffHunksPart part="DiffHunks" {...p} />
+    ),
+    openPaneBrowser: (url, ownerChatId) =>
+      void loadOpenAgentInEditor().then((m) =>
+        m.openPaneBrowser(url, ownerChatId),
+      ),
+    parseSyntaxOutline,
+    loadChatSearchControl:
+      loadChatSearchControl as WorkbenchSlots["loadChatSearchControl"],
+    loadOpenEditorSettings:
+      loadOpenEditorSettings as WorkbenchSlots["loadOpenEditorSettings"],
+    queryQuickOpen: (request) =>
+      loadQuickOpenGateway().then((m) => m.queryQuickOpen(request)),
   });
   registerFeatureAdapters({
-    diff: () => import("../features/diff/snapshotDiff"),
-    chatEdit: () => import("../features/chat/acp/turns/chatEditSummary"),
+    diff: loadSnapshotDiff,
+    chatEdit: loadChatEditSummary,
     admission: async () => {
       const [admission, summary] = await Promise.all([
-        import("../app/chat/agentDiffAdmission"),
-        import("../features/chat/acp/turns/chatEditSummary"),
+        loadAgentDiffAdmission(),
+        loadChatEditSummary(),
       ]);
       admission.setAgentEditSummaryProjector(summary.projectAgentEditSummary);
       return {
@@ -59,15 +104,13 @@ export function registerShellWorkbenchSlots(): void {
         selectedSnapshotIsCurrent: admission.selectedSnapshotIsCurrent,
       };
     },
-    chatRuntime: () => import("../features/chat/AgentChatRuntime"),
-    history: () => import("../features/chat/conversation/ImportedHistory"),
-    transcript: () =>
-      import("../features/chat/transcript/TranscriptInteractions"),
-    codeMirror: () =>
-      import("../features/files/editor/CodeMirrorEditorRuntime"),
-    textReplace: () => import("../features/files/editor/editorTextReplace"),
-    signIn: () => import("../features/harness/HarnessSignInStatus"),
-    mermaid: () => import("../features/artifacts/mermaidEngine"),
-    fieldMic: () => import("../features/chat/voice/FieldDictationMic"),
+    chatRuntime: loadAgentChatRuntime,
+    history: loadImportedHistory,
+    transcript: loadTranscriptInteractions,
+    codeMirror: loadCodeMirrorEditorRuntime,
+    textReplace: loadEditorTextReplace,
+    signIn: loadHarnessSignInStatus,
+    mermaid: loadMermaidEngine,
+    fieldMic: loadFieldDictationMic,
   });
 }

@@ -1,7 +1,11 @@
 import { useCallback, useRef, type KeyboardEvent } from "react";
 import type { AcpItem } from "../../domain/acp";
 import { Check, MessageSquare, XCircle } from "../../ui/leanIcons";
-import { useWorkbenchStore } from "../../app/store";
+import {
+  dispatchCaptureChatOwnership,
+  dispatchSetChatComposer,
+  readChatUiById,
+} from "../../app/workbenchReads";
 import type {
   TaskProgressStatus,
   TaskProgressStep,
@@ -54,13 +58,12 @@ function scrollToTurn(chatId: string, turnId: string | undefined) {
 }
 
 function askAboutStep(chatId: string, stepLabel: string): boolean {
-  const state = useWorkbenchStore.getState();
-  const intent = state.captureChatOwnership(chatId);
+  const intent = dispatchCaptureChatOwnership(chatId);
   if (!intent) return false;
-  const existing = state.chatUiById[chatId]?.composerText?.trim() ?? "";
+  const existing = readChatUiById()[chatId]?.composerText?.trim() ?? "";
   const quote = `Regarding step "${stepLabel}": `;
   const nextText = existing ? `${existing}\n${quote}` : quote;
-  if (!state.setChatComposer(intent, nextText)) return false;
+  if (!dispatchSetChatComposer(intent, nextText)) return false;
   if (typeof requestAnimationFrame === "function") {
     requestAnimationFrame(() => {
       const escapedChat =

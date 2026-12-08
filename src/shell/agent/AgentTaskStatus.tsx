@@ -1,11 +1,8 @@
 import { Info } from "../../ui/leanIcons";
-import type { ChatLiveSnapshot } from "../../features/chat/agent";
-import { useChatsAwaitingApproval } from "../../features/chat/agent";
+import type { ChatLiveSnapshot } from "../../features/chat";
+import { useChatsAwaitingApproval } from "../../features/chat";
 import type { SessionStatus } from "../../domain/chat";
-import {
-  sessionRailPill,
-  sessionRailStatusLabel,
-} from "../../features/chat/agent";
+import { sessionRailPill, sessionRailStatusLabel } from "../../features/chat";
 import { useAgentRailInteractions } from "../navigation/agentRailInteractions";
 import { useParentChatStatus } from "../../shared/state/sideChatState";
 

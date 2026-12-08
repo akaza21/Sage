@@ -3,7 +3,7 @@ import {
   loadChatAccess,
   useChatAccessStore,
 } from "../state/sessionAccessActions";
-import { useSessionAccessModeStore } from "../../../app/chat/sessionAccessModeStore";
+import { useSessionAccessModeStore } from "../../../shared/state/sessionAccessModeStore";
 import type { AcpSessionConfig } from "../../../domain/acp/acpSessionConfig";
 import type { SessionAccessModeCapability } from "../../../domain/sessionAccessMode";
 import { chatAccessCandidates, chatAccessEffective } from "./chatAccessMode";

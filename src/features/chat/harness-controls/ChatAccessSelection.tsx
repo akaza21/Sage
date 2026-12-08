@@ -11,7 +11,7 @@ import {
   DEFAULT_EFFORT_DRAFT,
   useChatEffortDraft,
 } from "../state/chatEffortDraft";
-import { useSessionAccessModeStore } from "../../../app/chat/sessionAccessModeStore";
+import { useSessionAccessModeStore } from "../../../shared/state/sessionAccessModeStore";
 import { ChatAccessView } from "./ChatAccessView";
 import type {
   AccessView,

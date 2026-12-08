@@ -4,7 +4,7 @@ import { EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView, runScopeHandlers } from "@codemirror/view";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { useEditorSettingsStore } from "../../../app/editor/editorSettingsStore";
+import { useEditorSettingsStore } from "../../../shared/state/editorSettingsStore";
 import {
   KEYMAP_BINDINGS,
   matchesKeymapChord,

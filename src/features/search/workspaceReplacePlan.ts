@@ -1,6 +1,10 @@
+import {
+  dispatchRefreshRepository,
+  readActiveEditor,
+} from "../../app/workbenchReads";
 // Kept out of the initial Search chunk; loaded or preloaded with the Replace parts.
 
-import { selectUnsavedEdits, useSearchWorkbench } from "./state/selectors";
+import { evictReplacedDiffs, readUnsavedEdits } from "./state/selectors";
 import { resourceKey } from "../../domain/resourceIdentity";
 import type { EditorDocument } from "../../domain/editor";
 import type { ResourceRef } from "../../domain/resource";
@@ -22,16 +26,12 @@ import type {
  */
 export function forgetReplacedFiles(files: readonly ResourceRef[]): void {
   if (files.length === 0) return;
-  useSearchWorkbench.setState((state) => {
-    const diffs = { ...state.diffs };
-    for (const file of files) delete diffs[resourceKey(file)];
-    return { diffs };
-  });
-  void useSearchWorkbench.getState().refreshRepository();
+  evictReplacedDiffs(files);
+  void dispatchRefreshRepository();
 }
 
 export function unsavedEdits(file: ResourceRef): "editor" | "buffer" | null {
-  return selectUnsavedEdits(useSearchWorkbench.getState(), file);
+  return readUnsavedEdits(file);
 }
 
 export function problemFrom(
@@ -88,7 +88,7 @@ export async function planReplace({
       let source: string;
       let document: EditorDocument | null = null;
       if (edits === "editor") {
-        const editor = useSearchWorkbench.getState().activeEditor;
+        const editor = readActiveEditor();
         if (editor?.phase !== "ready") throw new Error("the editor closed");
         source = contentText(editor.content);
       } else {

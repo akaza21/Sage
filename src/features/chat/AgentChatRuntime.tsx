@@ -1,12 +1,11 @@
-import { useChatWorkbench } from "./state/selectors";
 import { useMemo } from "react";
 import { ChatQueueOwner } from "./ChatQueueOwner";
 import { AcpProjectionOwnerContext } from "./acp/acpChatPresentationTypes";
 import { useAcpChatProjection } from "./acp/projection/useAcpChatProjection";
-import { useAgentChatFocus } from "../../app/chat/agentChatOwner";
+import { useAgentChatFocus } from "../../shared/state/agentChatOwner";
 import { useAgentSettingsState } from "../../shared/state/agentSettingsState";
 import { useDocumentVisible } from "../../ui/useRetainedElement";
-import { useWorkbenchTabs } from "../../app/workbenchReads";
+import { useChatUiById, useWorkbenchTabs } from "../../app/workbenchReads";
 
 // The owner keeps the projection live; it renders nothing from the page.
 const noPageRead = () => null;
@@ -37,7 +36,7 @@ export default function AgentChatRuntime({
   keepWarm?: boolean;
 }) {
   const tabs = useWorkbenchTabs();
-  const chats = useChatWorkbench((state) => state.chatUiById);
+  const chats = useChatUiById();
   const focus = useAgentChatFocus();
   const diagnostics = useAgentSettingsState(
     (state) => state.page === "Harnesses",

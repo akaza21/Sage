@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
-import { compareDecimalRevision } from "../../../../app/acp/acpProjectionMerge";
+import { compareDecimalRevision } from "../state/acpProjectionMerge";
 import { applyDeltaToPage } from "./acpProjectionDelta";
 import {
   peekAcpProjectionStore,
   peekCachedAcpPage,
   subscribeAcpProjectionRegistry,
-} from "../../../../app/acp/acpProjectionRegistry";
+} from "../state/acpProjectionRegistry";
 import type {
   AcpChatPage,
   AcpProjectionChangedEvent,

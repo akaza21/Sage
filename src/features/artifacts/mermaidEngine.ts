@@ -106,6 +106,18 @@ function ensureInitialized() {
   initializedTheme = mode;
 }
 
+export async function renderDiagramToSvg(
+  source: string,
+): Promise<SanitizedSvg> {
+  if (/^\s*(?:<\?xml[\s\S]*?\?>\s*)?<svg\b/iu.test(source)) {
+    const sanitized = sanitizeSvgMarkup(source);
+    if (!sanitized)
+      throw new Error("SVG markup could not be safely sanitized.");
+    return sanitized;
+  }
+  return renderMermaidToSvg(source);
+}
+
 export async function renderMermaidToSvg(
   source: string,
 ): Promise<SanitizedSvg> {

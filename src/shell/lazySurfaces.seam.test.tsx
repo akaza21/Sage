@@ -2,17 +2,17 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { clearAcpProjectionRegistry } from "../app/acp/acpProjectionRegistry";
+import { clearAcpProjectionRegistry } from "../features/chat/acp/state/acpProjectionRegistry";
 import {
   seedSnapshotOwner,
   snapshotPage,
   snapshotRef,
   snapshotResource,
-} from "../app/chat/agentDiff.fixture";
-import { pinAgentChatOwner } from "../app/chat/agentChatOwner";
-import { openAgentArtifact } from "../app/chat/openAgentArtifact";
+} from "../features/chat/state/agentDiff.fixture";
+import { pinAgentChatOwner } from "../shared/state/agentChatOwner";
+import { openAgentArtifact } from "../features/chat/state/openAgentArtifact";
 import { useWorkbenchStore } from "../app/store";
-import { useTerminalDockStore } from "../app/terminalDockStore";
+import { useTerminalDockStore } from "../shared/state/terminalDockStore";
 import type * as NativeInvoke from "../ports/nativeInvoke";
 import type * as UserTerminalDesktop from "../services/userTerminalDesktop";
 import { FileMarkdownPreview } from "../features/files/markdown/FileMarkdownPreview";

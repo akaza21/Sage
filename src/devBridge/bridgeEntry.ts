@@ -19,7 +19,7 @@ async function start() {
   const { installBrowserBridge } = await import("./installBrowserBridge");
   await installBrowserBridge(pairingCode);
   const { installWorkbenchNavigationGuard } =
-    await import("../app/installWorkbenchNavigationGuard");
+    await import("./installWorkbenchNavigationGuard");
   const dispose = installWorkbenchNavigationGuard();
   import.meta.hot?.dispose(dispose);
   const { mountApp } = await import("../app/mountApp");

@@ -1,4 +1,9 @@
-import { getChatSlice } from "../../../app/store";
+import { dispatchCaptureChatOwnership } from "../../../app/workbenchReads";
+import {
+  dispatchAttachChatContext,
+  dispatchDetachChatContext,
+  readChatUiById,
+} from "../../../app/workbenchReads";
 import { decodeBase64 } from "../../../domain/text";
 import {
   attachedContextKey,
@@ -32,9 +37,8 @@ export async function attachPickedImages(
       ),
     );
   if (!images.length) return draftImages.length;
-  const store = getChatSlice;
   const held = intent
-    ? (store().chatUiById[intent.chatId]?.attachedContext ?? []).filter(
+    ? (readChatUiById()[intent.chatId]?.attachedContext ?? []).filter(
         (context) => context.kind === "image",
       ).length
     : 0;
@@ -44,10 +48,10 @@ export async function attachPickedImages(
       ? `A message can include at most ${MAX_PROMPT_IMAGES} images.`
       : null;
   const attached: typeof images = [];
-  const error = () => store().chatUiById[intent!.chatId]?.error;
+  const error = () => readChatUiById()[intent!.chatId]?.error;
   for (const image of refusal ? [] : images) {
     const before = error();
-    if (!store().attachChatContext(intent!, image)) {
+    if (!dispatchAttachChatContext(intent!, image)) {
       // The chat's own reason when it raised one, else it moved on.
       const raised = error();
       refusal =
@@ -60,7 +64,7 @@ export async function attachPickedImages(
   }
   if (!refusal) return images.length;
   for (const image of attached)
-    store().detachChatContext(intent!, attachedContextKey(image));
+    dispatchDetachChatContext(intent!, attachedContextKey(image));
   if ("projectId" in owner) {
     const { removeChatImage } = await import("./chatImageTransfer");
     const by = {
@@ -85,6 +89,6 @@ export function pickedImages(
   chatId: string,
   intake: (files: File[]) => void,
 ): PickedImages {
-  const intent = chatId ? getChatSlice().captureChatOwnership(chatId) : null;
+  const intent = chatId ? dispatchCaptureChatOwnership(chatId) : null;
   return (pick, owner) => attachPickedImages(intent, owner, pick, intake);
 }

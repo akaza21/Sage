@@ -1,4 +1,15 @@
 import {
+  dispatchLoadDirectory,
+  dispatchOpenFile,
+  dispatchSelectDirectory,
+  dispatchSelectRoot,
+  readOpenProject,
+  readProjectTransitioning,
+  readWorkbenchNavigationSnapshot,
+  useOpenProject,
+  useSelectedResource,
+} from "../../../app/workbenchReads";
+import {
   memo,
   useCallback,
   useContext,
@@ -9,15 +20,15 @@ import {
   type RefObject,
 } from "react";
 
-import { useEditorSettingsStore } from "../../../app/editor/editorSettingsStore";
-import { openProjectCreation } from "../../../app/workbenchSelectors";
+import { useEditorSettingsStore } from "../../../shared/state/editorSettingsStore";
+import { openProjectCreation } from "../../../shared/state/workbenchSlots";
 import {
-  useFilesWorkbench,
-  useSelectedResource,
+  useAddProjectRoot,
   useDirectoryListings,
   useExpandedDirectories,
+  useExplorerMutationNotices,
+  useToggleDirectory,
 } from "../state/selectors";
-import { selectOpenProject } from "../../../app/workbenchSelectors";
 import {
   childResource,
   resourceKey,
@@ -72,11 +83,11 @@ const RootTree = memo(function RootTree({
   const selected = useSelectedResource();
   const listings = useDirectoryListings();
   const expanded = useExpandedDirectories();
-  const loadDirectory = useFilesWorkbench((state) => state.loadDirectory);
-  const toggleDirectory = useFilesWorkbench((state) => state.toggleDirectory);
-  const selectDirectory = useFilesWorkbench((state) => state.selectDirectory);
-  const openFile = useFilesWorkbench((state) => state.openFile);
-  const selectRoot = useFilesWorkbench((state) => state.selectRoot);
+  const loadDirectory = dispatchLoadDirectory;
+  const toggleDirectory = useToggleDirectory();
+  const selectDirectory = dispatchSelectDirectory;
+  const openFile = dispatchOpenFile;
+  const selectRoot = dispatchSelectRoot;
   const git = useRootGitDecorations(root.id);
   const rootGitDecoration = git?.ui.gitDecorationAt(git.decorations, "", true);
   const selectedRow = useRef<HTMLButtonElement>(null);
@@ -84,16 +95,18 @@ const RootTree = memo(function RootTree({
   const contextMenu = useContext(ExplorerContextMenuContext);
   const openContextMenu = useCallback(
     (resource: ResourceRef, row: HTMLElement, point?: PopoverPoint): void => {
-      const state = useFilesWorkbench.getState();
-      if (!contextMenu || !state.project || state.projectTransitioning) {
+      if (!contextMenu || !readOpenProject() || readProjectTransitioning()) {
         return;
       }
-      if (resource.relativePath === "") state.selectRoot(resource.rootId);
-      else state.selectDirectory(resource);
+      if (resource.relativePath === "") dispatchSelectRoot(resource.rootId);
+      else dispatchSelectDirectory(resource);
       // Selection is refused while a rename or recycle runs: the menu would
       // then show the actions of what was selected before.
       if (
-        !sameResource(useFilesWorkbench.getState().selectedResource, resource)
+        !sameResource(
+          readWorkbenchNavigationSnapshot().selectedResource,
+          resource,
+        )
       ) {
         return;
       }
@@ -247,8 +260,8 @@ const RootTree = memo(function RootTree({
 });
 
 export function ExplorerSurface() {
-  const project = useFilesWorkbench(selectOpenProject);
-  const addProjectRoot = useFilesWorkbench((state) => state.addProjectRoot);
+  const project = useOpenProject();
+  const addProjectRoot = useAddProjectRoot();
   const listings = useDirectoryListings();
   const expanded = useExpandedDirectories();
   const hideIgnored = useEditorSettingsStore(
@@ -317,14 +330,12 @@ export function ExplorerSurface() {
         : { scrollTop: snapped, viewportHeight: height },
     );
   }, []);
-  const fileCreateNotice = useFilesWorkbench((state) => state.fileCreateNotice);
-  const folderCreateNotice = useFilesWorkbench(
-    (state) => state.folderCreateNotice,
-  );
-  const fileRenameNotice = useFilesWorkbench((state) => state.fileRenameNotice);
-  const resourceTrashNotice = useFilesWorkbench(
-    (state) => state.resourceTrashNotice,
-  );
+  const {
+    fileCreateNotice,
+    folderCreateNotice,
+    fileRenameNotice,
+    resourceTrashNotice,
+  } = useExplorerMutationNotices();
   const [contextMenu] = useState(createExplorerContextMenu);
   return (
     <ExplorerContextMenuContext.Provider value={contextMenu}>

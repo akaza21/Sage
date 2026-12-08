@@ -36,8 +36,7 @@ export const createResourceTrashSlice: StateCreator<
       );
     };
     if (kind !== "file" || !releaseOpenFile) return run();
-    const { moveReleasingFile } =
-      await import("../../../app/editor/openFileRelease");
+    const { moveReleasingFile } = await import("./openFileRelease");
     return moveReleasingFile(
       get,
       set,

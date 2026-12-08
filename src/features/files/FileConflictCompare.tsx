@@ -7,17 +7,22 @@ import type { ResourceRef } from "../../domain/resource";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { Notice } from "../../ui/Notice";
 import { ResourceStateNotice } from "../../ui/ResourceStateNotice";
-import { DiffHunks } from "../diff";
-import { MAX_SNAPSHOT_DISPLAY_LINES, snapshotFileDiff } from "../diff";
+import { featureLoaders } from "../../shared/state/featureAdapters";
+import { WorkbenchDiffHunks as DiffHunks } from "../../shared/state/workbenchSlots";
 
 type DiskReadState =
   | { phase: "loading" }
-  | { phase: "ready"; disk: string }
+  | {
+      phase: "ready";
+      disk: string;
+      maxLines: number;
+      snapshotFileDiff: (r: ResourceRef, o: string, n: string) => FileDiff;
+    }
   | { phase: "error"; message: string };
 
 type CompareState =
   | { phase: "loading" }
-  | { phase: "ready"; diff: FileDiff }
+  | { phase: "ready"; diff: FileDiff; maxLines: number }
   | { phase: "error"; message: string };
 
 export function FileConflictCompare({
@@ -32,11 +37,15 @@ export function FileConflictCompare({
   });
   useEffect(() => {
     let cancelled = false;
-    void getWorkbenchPorts()
-      .editor.readTextFile(resource)
-      .then((file) => ({
+    void Promise.all([
+      getWorkbenchPorts().editor.readTextFile(resource),
+      featureLoaders.diff(),
+    ])
+      .then(([file, diffAdapter]) => ({
         phase: "ready" as const,
         disk: file.content.replace(/\r\n?/gu, "\n"),
+        maxLines: diffAdapter.MAX_SNAPSHOT_DISPLAY_LINES,
+        snapshotFileDiff: diffAdapter.snapshotFileDiff,
       }))
       .catch((error: unknown) => ({
         phase: "error" as const,
@@ -55,7 +64,8 @@ export function FileConflictCompare({
     try {
       return {
         phase: "ready",
-        diff: snapshotFileDiff(resource, diskState.disk, text),
+        diff: diskState.snapshotFileDiff(resource, diskState.disk, text),
+        maxLines: diskState.maxLines,
       };
     } catch (error: unknown) {
       return { phase: "error", message: errorMessage(error) };
@@ -94,7 +104,7 @@ export function FileConflictCompare({
         <DiffHunks
           diff={state.diff}
           label="Disk and unsaved version"
-          maxLines={MAX_SNAPSHOT_DISPLAY_LINES}
+          maxLines={state.maxLines}
           limitMessage="Only the first changes are shown."
         />
       ) : null}

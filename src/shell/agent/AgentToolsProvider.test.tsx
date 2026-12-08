@@ -11,8 +11,8 @@ import { useWorkbenchStore } from "../../app/store";
 import {
   clearAgentChatOwner,
   pinAgentChatOwner,
-} from "../../app/chat/agentChatOwner";
-import { clearAcpProjectionRegistry } from "../../app/acp/acpProjectionRegistry";
+} from "../../shared/state/agentChatOwner";
+import { clearAcpProjectionRegistry } from "../../features/chat/acp/state/acpProjectionRegistry";
 import { AgentToolsContext, AgentToolsProvider } from "./AgentToolsProvider";
 import { useSideChatState } from "../../shared/state/sideChatState";
 import { BrowserNewTab } from "../../features/browser/BrowserNewTab";

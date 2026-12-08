@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { acpProjectionStoreFor } from "../../../app/acp/acpProjectionRegistry";
+import { acpProjectionStoreFor } from "../acp/state/acpProjectionRegistry";
 import { useWorkbenchStore } from "../../../app/store";
 import type { AcpChatPage } from "../../../domain/acp";
 import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
@@ -19,7 +19,7 @@ const fakeCommit = vi.hoisted(() => ({
   next: null as null | (() => Promise<boolean>),
 }));
 const inheritComposerModel = vi.hoisted(() => vi.fn());
-vi.mock("../../../app/chat/chatTransitions", async (importOriginal) => {
+vi.mock("../state/chatTransitions", async (importOriginal) => {
   const actual = (await importOriginal()) as {
     commitIdentityChatResult: (input: unknown) => Promise<boolean>;
   };

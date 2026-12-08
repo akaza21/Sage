@@ -1,6 +1,5 @@
 import { useId } from "react";
-import { useSettingsWorkbench } from "./state/selectors";
-import { useSessionAccessSelection } from "../../app/chat/chatAccessDraftPort";
+import { useSessionAccessSelection } from "../chat";
 import { harnessAvailability } from "../../domain/harnessAvailability";
 import { LazyHarnessNotice } from "../chat";
 import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
@@ -15,6 +14,8 @@ import {
   useHarnessDiscoveryPhase,
 } from "../harness";
 import {
+  dispatchSelectHarness,
+  dispatchSelectModel,
   useOpenProject,
   useProjectTransitioning,
 } from "../../app/workbenchReads";
@@ -38,8 +39,8 @@ export function AgentChatSettings({
   const phase = useHarnessDiscoveryPhase();
   const project = useOpenProject();
   const transitioning = useProjectTransitioning();
-  const selectHarness = useSettingsWorkbench((state) => state.selectHarness);
-  const selectModel = useSettingsWorkbench((state) => state.selectModel);
+  const selectHarness = dispatchSelectHarness;
+  const selectModel = dispatchSelectModel;
   const harness = harnesses.find((candidate) => candidate.id === harnessId);
   const access = useSessionAccessSelection(
     harness?.bindingId,

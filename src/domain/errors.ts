@@ -18,3 +18,15 @@ export function boundedError(
     ? message.slice(0, maximum)
     : truncateUtf8(message, maximum);
 }
+
+export class FeatureAdapterNotRegisteredError<
+  K extends string = string,
+> extends Error {
+  readonly key: K;
+
+  constructor(key: K) {
+    super(`Feature adapter "${key}" was called before registration.`);
+    this.name = "FeatureAdapterNotRegisteredError";
+    this.key = key;
+  }
+}

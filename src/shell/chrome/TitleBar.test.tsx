@@ -14,17 +14,17 @@ import {
   seedSnapshotOwner,
   snapshotRef,
   snapshotResource,
-} from "../../app/chat/agentDiff.fixture";
-import { clearAcpProjectionRegistry } from "../../app/acp/acpProjectionRegistry";
+} from "../../features/chat/state/agentDiff.fixture";
+import { clearAcpProjectionRegistry } from "../../features/chat/acp/state/acpProjectionRegistry";
 import {
   openAgentArtifact,
   openAgentFolderInEditor,
-} from "../../app/chat/openAgentArtifact";
-import { openAgentInEditor } from "../../app/chat/openAgentInEditor";
+} from "../../features/chat/state/openAgentArtifact";
+import { openAgentInEditor } from "../../features/chat/state/openAgentInEditor";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { useQuickOpenStore } from "../../features/quickOpen/quickOpenState";
-import { resetEditorHistory } from "../../app/editor/editorHistory";
-import { useTerminalDockStore } from "../../app/terminalDockStore";
+import { resetEditorHistory } from "../../features/files/state/editorHistory";
+import { useTerminalDockStore } from "../../shared/state/terminalDockStore";
 import { clearChatSearchFolderRequest } from "../../features/chatSearch/chatSearchScope";
 import { LeftSidebar } from "../navigation/LeftSidebar";
 import { TitleBar } from "./TitleBar";

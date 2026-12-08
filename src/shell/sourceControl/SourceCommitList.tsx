@@ -1,5 +1,21 @@
 import type { GitRecentCommit } from "../../domain/repository";
-import { visibleRecentCommits } from "../../features/git/sourceControlActions";
+
+const FULL_SHA = /^[0-9a-f]{40}$/u;
+
+function visibleRecentCommits(
+  commits: readonly GitRecentCommit[] | undefined,
+): GitRecentCommit[] {
+  const visible: GitRecentCommit[] = [];
+  for (const commit of commits ?? []) {
+    const sha = commit.sha.trim().toLowerCase();
+    if (
+      FULL_SHA.test(sha) &&
+      visible.push({ sha, subject: commit.subject }) === 64
+    )
+      break;
+  }
+  return visible;
+}
 
 interface Props {
   rootLabel: string;

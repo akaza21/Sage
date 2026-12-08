@@ -13,15 +13,12 @@ import type {
 } from "../../../domain/project";
 import type { ResourceRef } from "../../../domain/resource";
 import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
-import {
-  matchesProjectIntent,
-  nextProjectGeneration,
-} from "../../../app/project/projectIntent";
+import { matchesProjectIntent, nextProjectGeneration } from "../../project";
 import {
   currentProjectLayout,
   hasBlockingResourceMutation,
-} from "../../../app/project/projectProjection";
-import { withoutResourceHierarchy } from "../../../app/editor/resourceStateHelpers";
+} from "../../project";
+import { withoutResourceHierarchy } from "./resourceStateHelpers";
 import type { WorkbenchState } from "../../../app/storeTypes";
 
 type Get = () => WorkbenchState;

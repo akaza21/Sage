@@ -9,21 +9,18 @@ import {
 } from "../../../domain/resourceIdentity";
 import type { RepositoryRef } from "../../../domain/repository";
 import type { ResourceRef } from "../../../domain/resource";
-import { runLoadDiff } from "../../../app/editor/diffLoad";
-import {
-  MAX_CACHED_DIRECTORIES,
-  runLoadDirectory,
-} from "../../../app/editor/directoryLoad";
-import { editorNavigationUpdate } from "../../../app/workbenchSelectors";
-import { matchesResourceIntent } from "../../../app/project/projectIntent";
+import { runLoadDiff } from "./diffLoad";
+import { MAX_CACHED_DIRECTORIES, runLoadDirectory } from "./directoryLoad";
+import { editorNavigationUpdate } from "../../../shared/state/workbenchSlots";
+import { matchesResourceIntent } from "../../project";
 import {
   hasCreateMoveOrTransition,
   hasFileMoveOrTransition,
-} from "../../../app/project/projectProjection";
-import { boundedExpandedUpdate } from "../../../app/editor/resourceStateHelpers";
-import { resourceTabUpdate } from "../../../app/editor/resourceTabs";
-import { useAgentArtifactAdmissionStore } from "../../../app/chat/agentArtifactAdmissionStore";
-import { useAgentArtifactFollowStore } from "../../../app/chat/agentArtifactFollowStore";
+} from "../../project";
+import { boundedExpandedUpdate } from "./resourceStateHelpers";
+import { resourceTabUpdate } from "./resourceTabs";
+import { useAgentArtifactAdmissionStore } from "../../../shared/state/agentArtifactAdmissionStore";
+import { useAgentArtifactFollowStore } from "../../../shared/state/agentArtifactFollowStore";
 import type { WorkbenchState } from "../../../app/storeTypes";
 import { featureLoaders } from "../../../shared/state/featureAdapters";
 import type { ResourceSlice } from "./types";

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import type { SubagentPaneTarget } from "../../src/app/subagentPaneStore";
+import type { SubagentPaneTarget } from "../../src/shared/state/subagentPaneStore";
 
 declare global {
   interface Window {

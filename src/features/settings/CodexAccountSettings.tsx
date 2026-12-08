@@ -1,5 +1,7 @@
+import { useHarnessAccount } from "../../app/workbenchReads";
+import { useHarnessDiscoveryPhase } from "../../app/workbenchReads";
 import { useState, type FormEvent } from "react";
-import { getHarnessSlice, useHarnessSlice } from "../harness";
+import { dispatchLogoutHarness, dispatchSignInHarnessWith } from "../harness";
 import type { CodexAccount } from "../../domain/acp";
 import { loginCodexApiKey } from "../../services/acpHarnessDesktop";
 import { SettingsRow } from "./SettingsRow";
@@ -12,17 +14,16 @@ const ACCOUNT_TEXT: Record<CodexAccount, string> = {
 };
 
 export function CodexAccountSettings({ disabled }: { disabled: boolean }) {
-  const account = useHarnessSlice((state) => state.harnessAccount);
-  const phase = useHarnessSlice((state) => state.harnessDiscoveryPhase);
+  const account = useHarnessAccount();
+  const phase = useHarnessDiscoveryPhase();
   const [apiKey, setApiKey] = useState("");
   const busy = disabled || phase === "checking" || phase === "waiting";
-  const wb = getHarnessSlice;
   const submit = (event: FormEvent) => {
     event.preventDefault();
     const key = apiKey.trim();
     setApiKey("");
     if (key)
-      void wb().signInHarnessWith((scope) => loginCodexApiKey(scope, key));
+      void dispatchSignInHarnessWith((scope) => loginCodexApiKey(scope, key));
   };
   return (
     <>
@@ -38,7 +39,7 @@ export function CodexAccountSettings({ disabled }: { disabled: boolean }) {
             phase !== "ready" ||
             (account !== "managedChatgpt" && account !== "apiKey")
           }
-          onClick={() => void wb().logoutHarness()}
+          onClick={() => void dispatchLogoutHarness()}
         >
           Sign out
         </button>

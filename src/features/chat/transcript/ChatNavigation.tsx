@@ -2,7 +2,7 @@ import { Info } from "../../../ui/leanIcons";
 import { useCallback, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
-import { acpProjectionStoreFor } from "../../../app/acp/acpProjectionRegistry";
+import { acpProjectionStoreFor } from "../acp/state/acpProjectionRegistry";
 import { type TurnProjection } from "../../../domain/acp";
 import { ChatFindController } from "./ChatFindController";
 import { TurnNavigator } from "./TurnNavigator";

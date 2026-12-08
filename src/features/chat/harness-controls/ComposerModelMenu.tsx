@@ -1,12 +1,14 @@
+import { dispatchContinueInNewChat } from "../state/lazySelectors";
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import { useChatWorkbench } from "../state/selectors";
+
+import { useActiveHarnessDiscoveryPhase } from "../state/selectors";
 import { errorMessage } from "../../../domain/errors";
 import {
   harnessUnavailableReason,
   type HarnessDefinition,
 } from "../../../domain/harness";
 import { useAgentSettingsState } from "../../../shared/state/agentSettingsState";
-import { RefreshCw, Search } from "../../../ui/leanIcons";
+import { Search, RefreshCw } from "../../../ui/leanIcons";
 import { MenuPopover } from "../../../ui/MenuPopover";
 import { PickerLogo } from "../../../ui/PickerLogo";
 import { refreshHarnessDiscovery } from "../../harness";
@@ -115,12 +117,9 @@ export default function ComposerModelMenu(props: ComposerModelMenuProps) {
   const [refresh, setRefresh] = useState<boolean | string>(false);
   const dismissal = useState<HarnessNoticeDismissal[0]>({});
   const listWrapRef = useRef<HTMLDivElement>(null);
-  const activePhase = useChatWorkbench((s) =>
-    u
-      ? u.selectedHarnessId === s.selectedHarnessId
-        ? s.harnessDiscoveryPhase
-        : (u.discoveryPhase ?? "ready")
-      : "ready",
+  const activePhase = useActiveHarnessDiscoveryPhase(
+    u ? u.selectedHarnessId : null,
+    u ? u.discoveryPhase : "ready",
   );
   const capacity = contextWindow ? (
     <span className="composer__capacity">{contextWindow} context</span>
@@ -280,12 +279,7 @@ export default function ComposerModelMenu(props: ComposerModelMenuProps) {
               <button
                 type="button"
                 className="button button--compact"
-                onClick={() => {
-                  const s = useChatWorkbench.getState();
-                  void s.openNewChatDraft(
-                    s.project?.isInternal ? null : s.project?.id,
-                  );
-                }}
+                onClick={dispatchContinueInNewChat}
               >
                 Continue in a new chat
               </button>

@@ -1,14 +1,15 @@
 import type { ReactNode } from "react";
-import {
-  useChatUi,
-  useChatWorkbench,
-  useChatHarnesses,
-} from "../state/selectors";
+import { useChatUi } from "../state/selectors";
 import type { ComposerStatusNoticeProps } from "../composer/chatComposerRegionProps";
 import { ComposerStatusMessages } from "../composer/ComposerStatusMessages";
 import { HarnessSignInPart } from "../lazyParts";
 import { clearChatSignInError } from "./chatSignInRecovery";
-import { useNativeTransitionEpoch } from "../../../app/workbenchReads";
+import {
+  readActiveTabId,
+  useHarnesses as useChatHarnesses,
+  useNativeTransitionEpoch,
+  useOpenProjectId,
+} from "../../../app/workbenchReads";
 
 export function HarnessAccountMenu(props: {
   avatar: ReactNode;
@@ -37,10 +38,9 @@ function ChatSignInNotices({
 }: ComposerStatusNoticeProps &
   NonNullable<ComposerStatusNoticeProps["chatAuth"]>) {
   const harnesses = useChatHarnesses();
-  const projectId = useChatWorkbench((state) => state.project?.id);
+  const projectId = useOpenProjectId() ?? undefined;
   const epoch = useNativeTransitionEpoch();
-  const ownerChatId =
-    boundChatId ?? page?.chatId ?? useChatWorkbench.getState().activeTabId;
+  const ownerChatId = boundChatId ?? page?.chatId ?? readActiveTabId();
   const refusal = useChatUi(ownerChatId);
   const latestTurn = page?.turns.at(-1);
   const commandRefusal = errorKind === "signInRequired";

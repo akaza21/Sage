@@ -1,12 +1,13 @@
-import { Archive, Columns2 } from "../../ui/leanIcons";
-import { Pin, PinOff } from "../../ui/leanIconNodesLazy";
+import { Archive } from "../../ui/leanIcons";
+import { Columns2, Pin, PinOff } from "../../ui/leanIconNodesLazy";
+
 import { Fragment, memo, type ReactNode, type RefObject } from "react";
 
 import type { SessionStatus } from "../../domain/chat";
 import type { AgentRailChat } from "../../domain/project";
 import { chatDisplayTitle } from "../../domain/chatTitle";
-import { markChatRead } from "../../features/chat/agent";
-import { sessionRailFinished } from "../../features/chat/agent";
+import { markChatRead } from "../../features/chat";
+import { sessionRailFinished } from "../../features/chat";
 import { lazyParts } from "../../ui/lazyPartsFactory";
 import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
 import { clearAgentRailUnread } from "./agentRailInteractions";
@@ -19,7 +20,7 @@ import type { AgentRailTrailingState } from "./agentRailStatusView";
 import { ProjectChatActionMenu } from "./ProjectChatActionMenu";
 import { ProjectChatTrailingState } from "./ProjectChatTrailingState";
 import type * as RenameChunk from "./ProjectChatRename";
-import type { ChatRowError } from "../../features/chat/agent";
+import type { ChatRowError } from "../../features/chat";
 import { chatRowErrorId } from "./chatRowError";
 import { openRailChat } from "./heldRailChatOpen";
 import type * as DelegatedChunk from "../agent/DelegatedSubthreads";

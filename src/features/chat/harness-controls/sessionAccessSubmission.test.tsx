@@ -1,7 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { FormEvent } from "react";
-import { useSessionAccessModeStore } from "../../../app/chat/sessionAccessModeStore";
+import { useSessionAccessModeStore } from "../../../shared/state/sessionAccessModeStore";
 import { useChatSurfaceModel } from "../useChatSurfaceModel";
 import type { AcpChatPage } from "../../../domain/acp";
 

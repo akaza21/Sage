@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   clearAgentChatOwner,
   pinAgentChatOwner,
-} from "../../app/chat/agentChatOwner";
+} from "../../shared/state/agentChatOwner";
 import { useWorkbenchStore } from "../../app/store";
 import type { WorkbenchTab } from "../../domain/chat";
 import { resetAgentChatHistory } from "./agentChatHistory";

@@ -1,7 +1,17 @@
+import {
+  dispatchLoadDirectory,
+  dispatchRefreshRepository,
+  readActiveTabId,
+  setWorkbenchError,
+} from "../../app/workbenchReads";
 import { useEffect, useState } from "react";
 
-import { useFilesSlice } from "../../app/store";
-import { useFilesWorkbench } from "./state/selectors";
+import {
+  setEditorCompareKey,
+  useEditorCompareKey,
+  useEditorConflictBusy,
+  useActiveEditor,
+} from "./state/editorConflictSelectors";
 import { errorMessage } from "../../domain/errors";
 import {
   parentResource,
@@ -13,7 +23,7 @@ import type { ResourceRef } from "../../domain/resource";
 import { Notice } from "../../ui/Notice";
 import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
 import { contentText } from "./editor/editorContent";
-import { requestEditorFocus } from "./editor/editorFocusRequest";
+import { requestEditorFocus } from "../../shared/state/workbenchSlots";
 import "./editor-conflict-notice.css";
 
 const loadActions = () => import("./state/editorConflictActions");
@@ -31,13 +41,9 @@ export default function FileConflictNotice({
   document: EditorDocument;
   editable: boolean;
 }) {
-  const editor = useFilesSlice((s) => s.activeEditor);
-  const busy = useFilesWorkbench(
-    (s) =>
-      s.projectTransitioning ||
-      (s.activeEditor?.phase === "ready" && s.activeEditor.saving),
-  );
-  const compareKey = useFilesSlice((s) => s.editorCompareKey);
+  const editor = useActiveEditor();
+  const busy = useEditorConflictBusy();
+  const compareKey = useEditorCompareKey();
   const [pending, setPending] = useState(false);
 
   useEffect(() => {
@@ -52,8 +58,7 @@ export default function FileConflictNotice({
         (resolved) => {
           if (resolved === true && focus) requestEditorFocus(focus);
         },
-        (err: unknown) =>
-          useFilesWorkbench.setState({ error: errorMessage(err) }),
+        (error: unknown) => setWorkbenchError(errorMessage(error)),
       )
       .finally(() => setPending(false));
   };
@@ -64,9 +69,8 @@ export default function FileConflictNotice({
   const deletedKey = conflict?.kind === "deleted" ? key : null;
   useEffect(() => {
     if (!deletedKey) return;
-    const s = useFilesWorkbench.getState();
-    void s.loadDirectory(parentResource(document.resource), true);
-    void s.refreshRepository();
+    void dispatchLoadDirectory(parentResource(document.resource), true);
+    void dispatchRefreshRepository();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- refreshes directory and repo once per deleted resource key
   }, [deletedKey]);
 
@@ -77,7 +81,7 @@ export default function FileConflictNotice({
       disabled={off}
       title="Close the file without saving"
       onClick={() => {
-        const id = useFilesWorkbench.getState().activeTabId;
+        const id = readActiveTabId();
         if (id) run((a) => a.closeEditorWithoutSaving(id));
       }}
     >
@@ -133,7 +137,7 @@ export default function FileConflictNotice({
                 disabled={off}
                 title="Revert file: drop your changes and load the file from disk"
                 onClick={() => {
-                  useFilesWorkbench.setState({ editorCompareKey: null });
+                  setEditorCompareKey(null);
                   run(
                     (a) => a.reloadActiveEditor(ready.resource),
                     ready.resource,
@@ -149,7 +153,7 @@ export default function FileConflictNotice({
               disabled={off}
               title={`Keep your version; saving ${deleted ? "creates the file again" : "writes it over the file on disk"}`}
               onClick={() => {
-                useFilesWorkbench.setState({ editorCompareKey: null });
+                setEditorCompareKey(null);
                 run(
                   (a) => a.keepActiveEditorBuffer(ready.resource),
                   ready.resource,
@@ -166,11 +170,7 @@ export default function FileConflictNotice({
                 type="button"
                 aria-pressed={comparing}
                 title="Compare the file on disk with your version"
-                onClick={() =>
-                  useFilesWorkbench.setState({
-                    editorCompareKey: comparing ? null : compare,
-                  })
-                }
+                onClick={() => setEditorCompareKey(comparing ? null : compare)}
               >
                 Compare
               </button>

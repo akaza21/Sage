@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
-import { snapshotPage } from "../../../../app/chat/agentDiff.fixture";
-import { createAcpProjectionStore } from "../../../../app/acp/acpProjectionStore";
+import { snapshotPage } from "../../state/agentDiff.fixture";
+import { createAcpProjectionStore } from "../state/acpProjectionStore";
 import type { AcpItem } from "../../../../domain/acp";
 import * as agentSummary from "./agentEditSummary";
 import { projectChatEditSummary } from "./chatEditSummary";

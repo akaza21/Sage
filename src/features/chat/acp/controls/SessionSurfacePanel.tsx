@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useStore } from "zustand";
-import { acpProjectionStoreFor } from "../../../../app/acp/acpProjectionRegistry";
+import { acpProjectionStoreFor } from "../state/acpProjectionRegistry";
 import { openBackgroundTaskView } from "../../../../shared/state/agentPaneViewOpen";
 import { decodeSessionSurface } from "../../../../services/acpSessionSurface";
 import {

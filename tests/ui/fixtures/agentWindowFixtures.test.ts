@@ -1,7 +1,7 @@
 import { afterEach, expect, it } from "vitest";
 import { useWorkbenchStore } from "../../../src/app/store";
 import { getWorkbenchPorts } from "../simulator/workbenchRuntime";
-import { currentProjectLayout } from "../../../src/app/project/projectProjection";
+import { currentProjectLayout } from "../../../src/features/project/state/projectProjection";
 import { acpDesktop } from "../../../src/services/acpDesktop";
 import { resetBrowserDesktopForTests } from "../simulator/browserDesktop";
 import { installWindowNewChatFixture } from "./agentWindowFixtures";

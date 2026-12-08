@@ -9,14 +9,17 @@ import {
   renameFolderTargetResource,
   renameTargetResource,
 } from "../../../domain/filePathContract";
-import type * as FileRenameResult from "../explorer/fileRenameResult";
+import {
+  validateFileRenameResult,
+  validateFolderRenameResult,
+} from "../explorer/fileRenameResult";
 import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
-import { nextProjectGeneration } from "../../../app/project/projectIntent";
+import { nextProjectGeneration } from "../../project";
 import {
   projectResourceMutation,
   projectResourceMutationState,
 } from "./projectResourceMutation";
-import { remapExpandedResourceHierarchy } from "../../../app/editor/resourceStateHelpers";
+import { remapExpandedResourceHierarchy } from "./resourceStateHelpers";
 import type { WorkbenchState } from "../../../app/storeTypes";
 
 type Get = () => WorkbenchState;
@@ -83,8 +86,6 @@ export async function renameProjectResource(
     return false;
   }
 
-  let validators: typeof FileRenameResult | null = null;
-
   return projectResourceMutation(get, set, {
     source,
     allowRootSource: kind === "file",
@@ -115,9 +116,6 @@ export async function renameProjectResource(
     }),
     setError: (message) => ({ fileRenameError: message }),
     setClearInFlight: () => ({ fileRenameInFlight: false }),
-    preload: async () => {
-      validators = await import("../explorer/fileRenameResult");
-    },
     execute: ({
       projectId,
       projectGeneration,
@@ -147,8 +145,6 @@ export async function renameProjectResource(
         parent,
       },
     ) => {
-      const { validateFileRenameResult, validateFolderRenameResult } =
-        validators!;
       const resourceConfirmed = (
         kind === "file" ? validateFileRenameResult : validateFolderRenameResult
       )(result, {
@@ -202,8 +198,7 @@ export async function renameReleasingFile(
   } catch {
     return rename();
   }
-  const { moveReleasingFile } =
-    await import("../../../app/editor/openFileRelease");
+  const { moveReleasingFile } = await import("./openFileRelease");
   return moveReleasingFile(
     get,
     set,

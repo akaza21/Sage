@@ -9,8 +9,8 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { useEditorSettingsStore } from "../app/editor/editorSettingsStore";
-import { useSettingsPageRequest } from "../app/workbenchSelectors";
+import { useEditorSettingsStore } from "../shared/state/editorSettingsStore";
+import { useSettingsPageRequest } from "../shared/state/workbenchSlots";
 import { DEFAULT_EDITOR_SETTINGS } from "../domain/editorSettingsCatalogue";
 import { SettingsSurface } from "./SettingsSurface";
 import { getWarning } from "../test/notice";

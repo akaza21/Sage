@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { createRef } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { clearAcpProjectionRegistry } from "../../../app/acp/acpProjectionRegistry";
+import { clearAcpProjectionRegistry } from "../acp/state/acpProjectionRegistry";
 import { ComposerAttach } from "./ComposerAttach";
 
 vi.mock("../../../ports/nativeInvoke", async (importOriginal) => {

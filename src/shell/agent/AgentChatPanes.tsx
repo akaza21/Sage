@@ -1,4 +1,8 @@
 import {
+  dispatchActivateTab,
+  dispatchOpenNewChatDraft,
+} from "../../app/workbenchReads";
+import {
   Activity,
   Fragment,
   memo,
@@ -13,37 +17,39 @@ import {
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
 import {
+  AcpProjectionOwnerContext,
+  ChatSurface,
+  TranscriptPart,
   acpProjectionStoreFor,
+  loadNewChatDraftSurface,
   pinAcpProjectionIds,
-} from "../../app/acp/acpProjectionRegistry";
-import {
+  pinUnreadAckIds,
+  projectChatLiveSnapshot,
   useAcpPageHead,
   useAcpPageShallow,
-} from "../../app/acp/acpPageSelectors";
+} from "../../features/chat";
 import {
   type AgentSessionChrome,
   AgentSessionChromeContext,
   pinAgentChatOwner,
   releaseAgentChatOwner,
   usePinnedAgentChatOwner,
-} from "../../app/chat/agentChatOwner";
-import { draftShownFor } from "../../features/chat/shell";
-import { useWorkbenchStore } from "../../app/store";
+} from "../../shared/state/agentChatOwner";
+import {
+  useAgentCenterIsDraft,
+  useAgentChatPanesWorkspace,
+  useNewChatDraftLoadFailed,
+} from "../state/agentSelectors";
+import { useDraftShownForChat } from "../state/selectors";
 import { whenIdle } from "../../ui/useRetainedElement";
-import { ChatSurface } from "../../features/chat/ChatSurface";
-import { pinUnreadAckIds } from "../../features/chat/agent";
-import { AcpProjectionOwnerContext } from "../../features/chat/agent";
-import { projectChatLiveSnapshot } from "../../features/chat/agent";
 import { lazyParts } from "../../ui/lazyPartsFactory";
-import { TranscriptPart } from "../../features/chat/agent";
 import { AgentChatCenterHeader as ChatCenterHeader } from "./AgentChatCenterHeader";
 import {
   AgentChatRuntimeContext,
   AgentChatToolbarContext,
 } from "./AgentChatRuntimeContext";
 import { AgentChatPane } from "./AgentChatPane";
-import { AgentTaskHeader } from "./AgentTaskHeader";
-import { AgentSplitChatPickerPart } from "./AgentTaskHeader";
+import { AgentSplitChatPickerPart, AgentTaskHeader } from "./AgentTaskHeader";
 import type * as SplitterChunk from "./AgentChatSplitter";
 import {
   resolveFocusedBrowseOwner,
@@ -65,9 +71,7 @@ import {
 const SplitterPart = lazyParts<typeof SplitterChunk>(
   () => import("./AgentChatSplitter"),
 );
-const DraftPart = lazyParts(
-  () => import("../../features/chat/home/NewChatDraftSurface"),
-);
+const DraftPart = lazyParts(loadNewChatDraftSurface);
 const AgentChatCenterHeader = memo(ChatCenterHeader);
 
 export function AgentChatPanes({
@@ -79,10 +83,8 @@ export function AgentChatPanes({
   compact?: boolean;
   navigationCollapsed?: boolean;
 }) {
-  const draftOpened = useWorkbenchStore((s) => s.agentCenter === "draft");
-  const draftLoadFailed = useWorkbenchStore(
-    (s) => s.newChatDraftOpenOutcome === "failed",
-  );
+  const draftOpened = useAgentCenterIsDraft();
+  const draftLoadFailed = useNewChatDraftLoadFailed();
   useEffect(
     () =>
       visible
@@ -92,15 +94,15 @@ export function AgentChatPanes({
   );
   const runtime = useContext(AgentChatRuntimeContext);
   const toolbarNode = useContext(AgentChatToolbarContext);
-  const tabs = useWorkbenchStore((s) => s.tabs);
-  const activeTabId = useWorkbenchStore((s) => s.activeTabId);
-  const { activateTab } = useWorkbenchStore.getState();
-  const project = useWorkbenchStore((s) => s.project);
-  const projectGeneration = useWorkbenchStore((s) => s.projectGeneration);
-  const nativeTransitionEpoch = useWorkbenchStore(
-    (s) => s.nativeTransitionEpoch,
-  );
-  const projectTransitioning = useWorkbenchStore((s) => s.projectTransitioning);
+  const {
+    tabs,
+    activeTabId,
+    project,
+    projectGeneration,
+    nativeTransitionEpoch,
+    projectTransitioning,
+  } = useAgentChatPanesWorkspace();
+  const activateTab = dispatchActivateTab;
   const [sessionChromeById, setSessionChromeById] = useState<
     Readonly<Record<string, AgentSessionChrome>>
   >({});
@@ -168,7 +170,7 @@ export function AgentChatPanes({
     activeTabId,
     previousFocusedId ?? lastFocusedId,
   );
-  const draftShown = useWorkbenchStore((s) => draftShownFor(s, shownChatId));
+  const draftShown = useDraftShownForChat(shownChatId);
   const focusedId = draftShown ? null : shownChatId;
   const focusMemory = draftOpened ? lastFocusedId : shownChatId;
   if (lastFocusedId !== focusMemory) setLastFocusedId(focusMemory);
@@ -287,9 +289,7 @@ export function AgentChatPanes({
                   className="button button--compact"
                   type="button"
                   disabled={projectTransitioning}
-                  onClick={() =>
-                    void useWorkbenchStore.getState().openNewChatDraft(null)
-                  }
+                  onClick={() => void dispatchOpenNewChatDraft(null)}
                 >
                   New chat
                 </button>

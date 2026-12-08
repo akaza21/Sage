@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import type { HarnessBrowseOwner } from "../../../preview/harnessBrowse";
+import type { HarnessBrowseOwner } from "../../../../shared/state/harnessBrowse";
 
 import { CURATED_BROWSE_TOOL_NAME, invokeBrowseTool } from "./toolHost";
 
@@ -10,7 +10,7 @@ const acpDirectory = path.resolve(import.meta.dirname);
 describe("curated tool-host seam", () => {
   it("invokes only the curated browse capability with native owner and URL admission", async () => {
     const { clearBrowseSessions, setHarnessBrowseOwner } =
-      await import("../../../preview/harnessBrowse");
+      await import("../../../../shared/state/harnessBrowse");
     clearBrowseSessions();
     const owner = {
       projectId: "project:narrow",

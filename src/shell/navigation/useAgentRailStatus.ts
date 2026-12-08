@@ -1,5 +1,12 @@
+import {
+  readWorkbenchNavigationSnapshot,
+  readWorkbenchTabs,
+  useNativeTransitionEpoch,
+  useOpenProjectId,
+  useProjectGeneration,
+  useProjectTransitioning,
+} from "../../app/workbenchReads";
 import { useEffect, useLayoutEffect, useRef } from "react";
-import { useWorkbenchStore } from "../../app/store";
 import type {
   ProjectGeneration,
   SageChatId,
@@ -18,12 +25,10 @@ export function useAgentRailStatus(visible: boolean) {
     visibility.current = visible;
     if (visible) wake.current?.();
   }, [visible]);
-  const projectId = useWorkbenchStore((state) => state.project?.id);
-  const generation = useWorkbenchStore((state) => state.projectGeneration);
-  const epoch = useWorkbenchStore((state) => state.nativeTransitionEpoch);
-  const transitioning = useWorkbenchStore(
-    (state) => state.projectTransitioning,
-  );
+  const projectId = useOpenProjectId() ?? undefined;
+  const generation = useProjectGeneration();
+  const epoch = useNativeTransitionEpoch();
+  const transitioning = useProjectTransitioning();
   useEffect(() => {
     if (!isTauriRuntime() || !projectId || transitioning) return;
     let disposed = false;
@@ -33,7 +38,7 @@ export function useAgentRailStatus(visible: boolean) {
     const dirty = new Set<string>();
     let rescanIndex: number | null = null;
     const current = () => {
-      const state = useWorkbenchStore.getState();
+      const state = readWorkbenchNavigationSnapshot();
       return (
         !disposed &&
         !state.projectTransitioning &&
@@ -45,7 +50,7 @@ export function useAgentRailStatus(visible: boolean) {
     const refresh = async () => {
       if (!current() || !visibility.current || pending) return;
       if (!dirty.size && rescanIndex !== null) {
-        const tabs = useWorkbenchStore.getState().tabs;
+        const tabs = readWorkbenchTabs();
         while (rescanIndex < tabs.length && dirty.size < MAX_DIRTY_CHATS) {
           const tab = tabs[rescanIndex++];
           if (tab.kind === "chat") dirty.add(tab.id);
@@ -85,9 +90,9 @@ export function useAgentRailStatus(visible: boolean) {
     const enqueue = (chatId: string) => {
       if (
         !current() ||
-        !useWorkbenchStore
-          .getState()
-          .tabs.some((tab) => tab.kind === "chat" && tab.id === chatId)
+        !readWorkbenchTabs().some(
+          (tab) => tab.kind === "chat" && tab.id === chatId,
+        )
       )
         return;
       if (dirty.size < MAX_DIRTY_CHATS) dirty.add(chatId);
@@ -105,7 +110,7 @@ export function useAgentRailStatus(visible: boolean) {
           return;
         }
         unlisten = dispose;
-        for (const tab of useWorkbenchStore.getState().tabs) {
+        for (const tab of readWorkbenchTabs()) {
           if (tab.kind === "chat") enqueue(tab.id);
         }
       })

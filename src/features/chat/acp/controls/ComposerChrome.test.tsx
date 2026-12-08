@@ -8,10 +8,10 @@ import {
 } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { acpProjectionStoreFor } from "../../../../app/acp/acpProjectionRegistry";
-import { useAcpProjectionStore } from "../../../../app/acp/acpProjectionStore";
+import { acpProjectionStoreFor } from "../state/acpProjectionRegistry";
+import { useAcpProjectionStore } from "../state/acpProjectionStore";
 import { useWorkbenchStore } from "../../../../app/store";
-import { useSessionAccessModeStore } from "../../../../app/chat/sessionAccessModeStore";
+import { useSessionAccessModeStore } from "../../../../shared/state/sessionAccessModeStore";
 import type {
   AcpChatPage,
   CuratedBindingId,

@@ -14,9 +14,13 @@ import {
   cancelVoiceModelDownload,
   ensureVoiceDownloadListener,
   formatBytesCompact,
-  openVoiceSettings,
   startVoiceModelDownload,
 } from "./voiceDownloadActions";
+
+const openVoiceSettings = () =>
+  void import("../../../shared/state/agentSettingsState").then((m) =>
+    m.useAgentSettingsState.getState().open("Voice"),
+  );
 import { isTauriRuntime } from "../../../ports/nativeInvoke";
 import { voiceNativeInvoke, type VoiceNativeInvoke } from "../api/chatApi";
 import "./voice-unready-popover.css";

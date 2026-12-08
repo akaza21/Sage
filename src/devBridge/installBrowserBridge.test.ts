@@ -69,7 +69,7 @@ it("flushes browser edits and settings before the shared workbench close persist
   const { App } = await import("../app/App");
   const { useWorkbenchStore } = await import("../app/store");
   const { useEditorSettingsStore } =
-    await import("../app/editor/editorSettingsStore");
+    await import("../shared/state/editorSettingsStore");
   const { getFileEditorController } =
     await import("../features/files/editor/fileEditorController");
   const initial = useWorkbenchStore.getState();
@@ -182,7 +182,7 @@ it.each([false, true])(
   async (failLayout) => {
     const socket = await connect();
     const { installWorkbenchNavigationGuard } =
-      await import("../app/installWorkbenchNavigationGuard");
+      await import("./installWorkbenchNavigationGuard");
     const { resetWorkbenchPortsForTests } =
       await import("../ports/workbenchRuntime");
     resetWorkbenchPortsForTests();

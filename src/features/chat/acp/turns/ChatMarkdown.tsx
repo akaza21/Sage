@@ -21,10 +21,14 @@ import {
   agentArtifactOwnerIsCurrent,
   openAgentArtifact,
   openAgentFolderInEditor,
-} from "../../../../app/chat/openAgentArtifact";
+} from "../../state/openAgentArtifact";
 import { FileText, Folder, Globe2 } from "../../../../ui/leanIcons";
-import { useChatWorkbench } from "../../state/selectors";
-import { openPaneBrowser } from "../../../../app/chat/openAgentInEditor";
+import {
+  dispatchOpenFileLocation,
+  readNativeTransitionEpoch,
+  readProjectGeneration,
+} from "../../../../app/workbenchReads";
+import { openPaneBrowser } from "../../state/openAgentInEditor";
 import {
   findMatchingChatArtifact,
   inlineCandidatesFor,
@@ -168,17 +172,16 @@ export function ChatMarkdown({
         resource,
       });
       if (!opened || lineNumber === null) return;
-      const workbench = useChatWorkbench.getState();
       if (
         !agentArtifactOwnerIsCurrent(
           fileReferenceOwner,
-          workbench.projectGeneration,
+          readProjectGeneration(),
         )
       )
         return;
-      await workbench.openFileLocation({
+      await dispatchOpenFileLocation({
         projectId: fileReferenceOwner.projectId,
-        transitionEpoch: workbench.nativeTransitionEpoch,
+        transitionEpoch: readNativeTransitionEpoch(),
         resource,
         lineNumber,
         columnNumber: 1,

@@ -1,5 +1,6 @@
-import { Command, FileDiff, Info } from "../../../ui/leanIcons";
+import { Info, Command, FileDiff } from "../../../ui/leanIcons";
 import { ListChecks, ListFilter } from "../../../ui/leanIconNodesLazy";
+
 import type { ComponentProps, ReactNode } from "react";
 
 export interface ComposerMenuRowContent {

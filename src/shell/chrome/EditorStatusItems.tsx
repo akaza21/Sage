@@ -1,7 +1,7 @@
-import { useEditorCaretStore } from "../../app/editor/editorCaretStore";
-import { useEditorSettingsStore } from "../../app/editor/editorSettingsStore";
-import { useWorkbenchStore } from "../../app/store";
-import { caretStatusLabel } from "../../app/editor/editorCaretStore";
+import { useEditorCaretStore } from "../../features/files";
+import { useEditorSettingsStore } from "../../features/settings";
+import { useActiveFileLineEnding } from "../state/editorSelectors";
+import { caretStatusLabel } from "../../features/files";
 
 /** Editor-only subscriptions live with their visible status items. */
 export function EditorStatusItems() {
@@ -14,12 +14,7 @@ export function EditorStatusItems() {
   const caretLabel = caretStatusLabel(
     useEditorCaretStore((state) => state.caret),
   );
-  const lineEnding = useWorkbenchStore((state) => {
-    const tab = state.tabs.find((item) => item.id === state.activeTabId);
-    return tab?.kind === "file" && state.activeEditor?.phase === "ready"
-      ? state.activeEditor.document.lineEnding
-      : null;
-  });
+  const lineEnding = useActiveFileLineEnding();
   return (
     <>
       {caretLabel ? (

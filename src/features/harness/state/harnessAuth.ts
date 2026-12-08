@@ -6,7 +6,7 @@ import type {
   SageProjectId,
 } from "../../../domain/acp";
 import { errorMessage } from "../../../domain/errors";
-import { resetHarnessModelCache } from "../../../app/harnessModelCache";
+import { resetHarnessModelCache } from "./harnessModelCache";
 import type { WorkbenchState } from "../../../app/storeTypes";
 
 type Set = (partial: Partial<WorkbenchState>) => void;

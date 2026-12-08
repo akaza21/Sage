@@ -1,4 +1,4 @@
-import { useUiAppearanceStore } from "../../../app/uiAppearanceStore";
+import { useUiAppearanceStore } from "../../../shared/state/uiAppearanceStore";
 import { lazyParts } from "../../../ui/lazyPartsFactory";
 import type * as UsageChunk from "./ComposerUsageContext";
 import type { AcpUsageRequest } from "../../../domain/acp/acpUsage";

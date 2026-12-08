@@ -1,7 +1,10 @@
+import {
+  dispatchCaptureChatOwnership,
+  dispatchSetChatComposer,
+} from "../../../app/workbenchReads";
 import { useId, useRef, useState } from "react";
 import "./fork-chat.css";
-import { acpProjectionStoreFor } from "../../../app/acp/acpProjectionRegistry";
-import { getChatSlice } from "../../../app/store";
+import { acpProjectionStoreFor } from "../acp/state/acpProjectionRegistry";
 import { getGoalChatPage } from "../../../services/acpGoalDesktop";
 import { ModalDialog } from "../../../ui/ModalDialog";
 import { FileRewindPreview, useFileRewindPreview } from "./FileRewindPreview";
@@ -31,7 +34,7 @@ export function RewindChatDialog({
     pending.current = true;
     setLast(withFiles);
     const context = currentContext(chatId);
-    const owner = getChatSlice().captureChatOwnership(chatId);
+    const owner = dispatchCaptureChatOwnership(chatId);
     try {
       if (
         !(await run(
@@ -47,7 +50,7 @@ export function RewindChatDialog({
         if (withFiles) setAsked((count) => count + 1);
         return;
       }
-      if (owner) getChatSlice().setChatComposer(owner, text);
+      if (owner) dispatchSetChatComposer(owner, text);
       if (context) {
         const refreshed = await getGoalChatPage({
           ...context.scope,

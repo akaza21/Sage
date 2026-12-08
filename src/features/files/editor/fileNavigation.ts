@@ -1,4 +1,4 @@
-import { MAX_GOTO_LINE_POSITION } from "../../../app/editor/editorCaretStore";
+import { MAX_GOTO_LINE_POSITION } from "../state/editorCaretStore";
 import { MAX_EDITABLE_CONTENT_BYTES } from "./editorContent";
 
 export type FileNavigationSelectionIntent =

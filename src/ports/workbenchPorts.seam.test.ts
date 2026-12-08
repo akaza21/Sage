@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   selectOpenProject,
   selectProjectSwitchBlocked,
-} from "../app/workbenchSelectors";
+} from "../features/project";
 import type { WorkbenchState } from "../app/store";
 
 describe("S0.3 workbench port seam", () => {

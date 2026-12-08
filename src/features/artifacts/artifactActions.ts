@@ -1,13 +1,13 @@
-import { useArtifactsWorkbench } from "./state/selectors";
+import {
+  dispatchAttachChatContext,
+  dispatchCaptureChatOwnership,
+  dispatchDetachChatContext,
+} from "../../app/workbenchReads";
 import {
   attachedContextKey,
-  MAX_ATTACHED_CONTEXTS_PER_TURN,
   type ArtifactAnnotationContext,
 } from "../../domain/attachedContext";
 import type { ArtifactAnnotation, ArtifactSummary } from "./types";
-
-const nextFrame = () =>
-  new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
 
 export async function copyArtifactText(
   text: string,
@@ -43,10 +43,9 @@ export function attachArtifactAnnotationToChat(
   artifact: Pick<ArtifactSummary, "id" | "title" | "version">,
   annotation: ArtifactAnnotation,
 ): boolean {
-  const state = useArtifactsWorkbench.getState();
-  const intent = state.captureChatOwnership(chatId);
+  const intent = dispatchCaptureChatOwnership(chatId);
   if (!intent) return false;
-  return state.attachChatContext(
+  return dispatchAttachChatContext(
     intent,
     toArtifactAnnotationContext(artifact, annotation),
   );
@@ -57,8 +56,7 @@ export function detachArtifactAnnotationFromChat(
   artifactId: string,
   annotationId: string,
 ): boolean {
-  const state = useArtifactsWorkbench.getState();
-  const intent = state.captureChatOwnership(chatId);
+  const intent = dispatchCaptureChatOwnership(chatId);
   if (!intent) return false;
   const key = attachedContextKey({
     kind: "artifactAnnotation",
@@ -70,46 +68,5 @@ export function detachArtifactAnnotationFromChat(
     anchor: "",
     comment: "",
   });
-  return state.detachChatContext(intent, key);
-}
-
-export async function submitPromptToChat(
-  chatId: string,
-  prompt: string,
-  options?: {
-    contexts?: readonly ArtifactAnnotationContext[];
-    onRestorePane?: () => void;
-  },
-): Promise<boolean> {
-  await useArtifactsWorkbench.getState().activateTab(chatId);
-  const state = useArtifactsWorkbench.getState();
-  const intent = state.captureChatOwnership(chatId);
-  if (!intent) return false;
-
-  for (const ctx of (options?.contexts ?? []).slice(
-    0,
-    MAX_ATTACHED_CONTEXTS_PER_TURN,
-  )) {
-    state.attachChatContext(intent, ctx);
-  }
-
-  const trimmed = prompt.trim();
-  const existing = state.chatUiById[chatId]?.composerText ?? "";
-  const finalText = existing.trim() ? existing : trimmed;
-  if (finalText && !state.setChatComposer(intent, finalText)) return false;
-
-  options?.onRestorePane?.();
-  const form = () =>
-    document.querySelector<HTMLFormElement>(
-      `.agent-chat-pane[data-chat-id="${CSS.escape(chatId)}"] form.composer`,
-    );
-  for (let frame = 0; frame < 120; frame += 1) {
-    await nextFrame();
-    const field = form()?.querySelector("textarea");
-    if (!field || field.value === finalText) break;
-  }
-  const targetForm = form();
-  if (!targetForm) return false;
-  targetForm.requestSubmit();
-  return true;
+  return dispatchDetachChatContext(intent, key);
 }

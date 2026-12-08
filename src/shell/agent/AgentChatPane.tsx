@@ -1,17 +1,14 @@
 import { memo, useMemo } from "react";
 import { useStore } from "zustand";
-import { pinAgentChatOwner } from "../../app/chat/agentChatOwner";
-import { acpProjectionStoreFor } from "../../app/acp/acpProjectionRegistry";
+import { pinAgentChatOwner } from "../../shared/state/agentChatOwner";
+import { acpProjectionStoreFor } from "../../features/chat";
 import { chatDisplayTitle } from "../../domain/chatTitle";
 import type { WorkbenchTab } from "../../domain/chat";
 import {
   projectChatLiveSnapshot,
   type ChatLiveSnapshot,
-} from "../../features/chat/agent";
-import {
-  ackChatUnread,
-  chatActivityFingerprint,
-} from "../../features/chat/agent";
+} from "../../features/chat";
+import { ackChatUnread, chatActivityFingerprint } from "../../features/chat";
 import { renderRegisteredCanvas } from "../surfaceRegistry";
 
 /** Memoized so pane-host state (session chrome, focus memory) does not re-render the transcript. */

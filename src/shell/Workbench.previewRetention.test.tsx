@@ -26,7 +26,7 @@ vi.mock("../services/acpDesktop", () => ({
 }));
 // The pane host keeps its real owner contract: pin on mount, release on hide.
 vi.mock("./agent/AgentChatPanes", async () => {
-  const owner = await import("../app/chat/agentChatOwner");
+  const owner = await import("../shared/state/agentChatOwner");
   return {
     AgentChatPanes: () => {
       useLayoutEffect(() => {
@@ -54,8 +54,8 @@ import {
   acpProjectionStoreFor,
   clearAcpProjectionRegistry,
   pinAcpProjectionIds,
-} from "../app/acp/acpProjectionRegistry";
-import { clearAgentChatOwner } from "../app/chat/agentChatOwner";
+} from "../features/chat/acp/state/acpProjectionRegistry";
+import { clearAgentChatOwner } from "../shared/state/agentChatOwner";
 import { useWorkbenchStore } from "../app/store";
 import type {
   AcpChatPage,
@@ -68,7 +68,7 @@ import {
   clearBrowseSessions,
   setHarnessBrowseOwner,
   type HarnessBrowseOwner,
-} from "../features/preview/harnessBrowse";
+} from "../shared/state/harnessBrowse";
 import { useAgentSettingsState } from "../shared/state/agentSettingsState";
 import { settleLazyModules } from "../test/settleLazyModules";
 import { Workbench } from "./Workbench";

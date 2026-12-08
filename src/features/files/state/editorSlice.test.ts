@@ -4,7 +4,7 @@ import type { WorkbenchTab } from "../../../domain/chat";
 import type { EditorDocument } from "../../../domain/editor";
 import type { ResourceRef } from "../../../domain/resource";
 import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
-import { tabsWithEditorUpdate } from "../../../app/editor/editorOperations";
+import { tabsWithEditorUpdate } from "./editorOperations";
 import { useWorkbenchStore } from "../../../app/store";
 import { tab } from "../../../test/__tests__/factories";
 

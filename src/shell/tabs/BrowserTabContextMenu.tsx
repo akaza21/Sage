@@ -1,3 +1,4 @@
+import { useOpenProjectId } from "../../app/workbenchReads";
 import { useEffect, type RefObject } from "react";
 import type { WorkbenchTab } from "../../domain/chat";
 import { MenuPopover } from "../../ui/MenuPopover";
@@ -6,7 +7,6 @@ import {
   type PopoverPoint,
 } from "../../ui/pointerPopoverPosition";
 import { usePinnedAppsStore } from "../../features/browser";
-import { useWorkbenchStore } from "../../app/store";
 import { canPinBrowserUrl, findSpaceForTab } from "./spacesDrag";
 import "../navigation/pinned-apps.css";
 
@@ -29,7 +29,7 @@ export function BrowserTabContextMenu({
   const refresh = usePinnedAppsStore((s) => s.refresh);
   const pin = usePinnedAppsStore((s) => s.pin);
   const unpin = usePinnedAppsStore((s) => s.unpin);
-  const workbenchProjectId = useWorkbenchStore((s) => s.project?.id ?? null);
+  const workbenchProjectId = useOpenProjectId();
   const effectiveProjectId = projectId ?? workbenchProjectId;
 
   useEffect(() => {

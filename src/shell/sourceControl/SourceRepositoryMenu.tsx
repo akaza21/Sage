@@ -1,15 +1,20 @@
 import { lazy, Suspense, useId, useRef, useState } from "react";
-import { useWorkbenchStore } from "../../app/store";
+
+import {
+  dispatchFetchRemote,
+  dispatchPullRepository,
+  dispatchPushRemote,
+} from "../state/sourceControlSelectors";
 import type { RootRepositoryStatus } from "../../domain/repository";
 import {
   canFetchRemote,
   canPushRemote,
   visibleRemotes,
-} from "../../features/git/remotes";
+} from "../../features/git";
 import {
   sourceActionCandidates,
   type SourceGroupAction,
-} from "../../features/git/sourceControlActions";
+} from "../../features/git";
 import { Ellipsis } from "../../ui/leanIcons";
 import { MenuPopover } from "../../ui/MenuPopover";
 import { ConfirmDialog } from "../../ui/ConfirmDialog";
@@ -42,7 +47,6 @@ export function SourceRepositoryMenu({
   const [open, setOpen] = useState(false);
   const [discard, setDiscard] = useState(false);
   const [commits, setCommits] = useState(false);
-  const wb = useWorkbenchStore.getState;
   const locked = controlsDisabled || !writable;
   const item = (
     label: string,
@@ -114,19 +118,19 @@ export function SourceRepositoryMenu({
               ) : null}
               {item(
                 "Pull",
-                () => void wb().pullRepository(repository.rootId),
+                () => void dispatchPullRepository(repository.rootId),
                 locked || !repository.upstream,
               )}
               {visibleRemotes(repository.remotes).map((remote) => (
                 <div key={remote}>
                   {item(
                     `Fetch ${remote}`,
-                    () => void wb().fetchRemote(repository.rootId, remote),
+                    () => void dispatchFetchRemote(repository.rootId, remote),
                     locked || !canFetchRemote(repository, remote),
                   )}
                   {item(
                     `Push ${remote}`,
-                    () => void wb().pushRemote(repository.rootId, remote),
+                    () => void dispatchPushRemote(repository.rootId, remote),
                     locked || !canPushRemote(repository, remote),
                   )}
                 </div>

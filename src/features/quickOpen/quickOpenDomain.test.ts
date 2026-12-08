@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 
+import { parseQuickOpenResponse } from "./api/quickOpenGateway";
 import {
   highlightRuns,
   nextQuickOpenStamp,
   parseQuickOpenInput,
-  parseQuickOpenResponse,
   shortcutKeys,
 } from "./quickOpenDomain";
 

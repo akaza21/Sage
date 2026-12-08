@@ -8,7 +8,7 @@ import {
   type ComponentProps,
   type RefObject,
 } from "react";
-import { useAcpPageSelect } from "../../../app/acp/acpPageSelectors";
+import { useAcpPageSelect } from "../acp/state/acpPageSelectors";
 import { type AcpChatPage } from "../../../domain/acp";
 import { type ChatMessage } from "../../../domain/chat";
 import type { ProjectRootSummary } from "../../../domain/project";

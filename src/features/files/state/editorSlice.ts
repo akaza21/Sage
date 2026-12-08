@@ -7,16 +7,13 @@ import {
 } from "../../../domain/resourceIdentity";
 import type { ResourceRef } from "../../../domain/resource";
 import type { FileEditorController } from "../editor/fileEditorController";
-import {
-  enqueueEditorOperation,
-  storeEditorBridge,
-} from "../../../app/editor/editorOperations";
+import { enqueueEditorOperation, storeEditorBridge } from "./editorOperations";
 import {
   issueRequestIntent,
   matchesActiveTabIntent,
   matchesProjectIntent,
   matchesRequestIntent,
-} from "../../../app/project/projectIntent";
+} from "../../project";
 import type { WorkbenchState } from "../../../app/storeTypes";
 
 export const createEditorSlice: StateCreator<

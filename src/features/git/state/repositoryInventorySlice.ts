@@ -6,11 +6,8 @@ import {
   sameInventoryRepository,
 } from "../../../domain/repository";
 import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
-import {
-  matchesProjectIntent,
-  nextProjectGeneration,
-} from "../../../app/project/projectIntent";
-import { hasFileMoveOrTransition } from "../../../app/project/projectProjection";
+import { matchesProjectIntent, nextProjectGeneration } from "../../project";
+import { hasFileMoveOrTransition } from "../../project";
 import type { WorkbenchState } from "../../../app/storeTypes";
 import type { RepositoryInventorySlice } from "./types";
 

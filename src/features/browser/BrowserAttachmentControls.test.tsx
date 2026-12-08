@@ -6,7 +6,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
-import { pinAgentChatOwner } from "../../app/chat/agentChatOwner";
+import { pinAgentChatOwner } from "../../shared/state/agentChatOwner";
 import { BrowserToolbarPageActions } from "./BrowserAttachmentControls";
 
 const { attach, detach, status, control } = vi.hoisted(() => ({

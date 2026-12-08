@@ -1,8 +1,4 @@
 import { lucideIcon as leanIcon } from "./leanIconCore";
-export const Copy = /* @__PURE__ */ leanIcon("copy", [
-  ["rect", { width: "14", height: "14", x: "8", y: "8", rx: "2", ry: "2" }],
-  "M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2",
-]);
 export const Ellipsis = /* @__PURE__ */ leanIcon("ellipsis", [
   ["circle", { cx: "12", cy: "12", r: "1" }],
   ["circle", { cx: "19", cy: "12", r: "1" }],
@@ -95,18 +91,5 @@ export const GitBranch = /* @__PURE__ */ leanIcon("git-branch", [
   "M15 6a9 9 0 0 0-9 9V3",
   ["circle", { cx: "18", cy: "6", r: "3" }],
   ["circle", { cx: "6", cy: "18", r: "3" }],
-]);
-export const GitCompareArrows = /* @__PURE__ */ leanIcon("git-compare-arrows", [
-  ["circle", { cx: "5", cy: "6", r: "3" }],
-  "M12 6h5a2 2 0 0 1 2 2v7",
-  "m15 9-3-3 3-3",
-  ["circle", { cx: "19", cy: "18", r: "3" }],
-  "M12 18H7a2 2 0 0 1-2-2V9",
-  "m9 15 3 3-3 3",
-]);
-export const Globe = /* @__PURE__ */ leanIcon("globe", [
-  ["circle", { cx: "12", cy: "12", r: "10" }],
-  "M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20",
-  "M2 12h20",
 ]);
 export { Ellipsis as MoreHorizontal };

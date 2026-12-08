@@ -1,11 +1,9 @@
 {
-  "count": 26,
+  "count": 24,
   "entries": [
     "export:src/domain/attachedContext.ts:MAX_BROWSER_PAGE_TEXT_BYTES",
     "export:src/domain/attachedContext.ts:parseArtifactAnnotationContext",
     "export:src/domain/browserContext.ts:MAX_BROWSER_PAGE_TEXT_BYTES",
-    "export:src/features/artifacts/ArtifactSurface.tsx:ArtifactsListView",
-    "export:src/features/artifacts/ArtifactsListView.tsx:ArtifactsListView",
     "export:src/features/chat/acp/activity/ArtifactCard.tsx:ArtifactCard",
     "export:src/features/chat/composer/useBoundChatComposer.ts:laterTurnOrder",
     "export:src/features/chatSearch/chatSearchDomain.ts:MAX_CHAT_SEARCH_QUERY_BYTES",

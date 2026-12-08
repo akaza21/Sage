@@ -10,16 +10,18 @@ import {
 } from "react";
 
 import {
-  CaseSensitive,
   ChevronDown,
   ChevronRight,
-  ChevronUp,
+  X,
+  CaseSensitive,
   Regex,
   Replace,
+} from "../../../ui/leanIcons";
+import {
+  ChevronUp,
   ReplaceAll,
   WholeWord,
-  X,
-} from "../../../ui/leanIcons";
+} from "../../../ui/leanIconNodesLazy";
 import { usesMetaModifier } from "../../../ui/shortcutLabel";
 import type { EditorAdapterHandle } from "./EditorAdapter";
 import { clearMatches, showMatches } from "./findMarks";

@@ -13,7 +13,7 @@ import {
 } from "../../../domain/chatOwnership";
 import { errorMessage } from "../../../domain/errors";
 import type { WorkbenchState } from "../../../app/storeTypes";
-import { emptyChatOwnershipEntry as emptyEntry } from "../../../app/chat/chatOwnershipProjection";
+import { emptyChatOwnershipEntry as emptyEntry } from "../../project";
 
 function normalizeEntry(
   entry: WorkbenchState["chatUiById"][string] | undefined,

@@ -1,7 +1,6 @@
 import {
   useEffect,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -9,15 +8,11 @@ import {
 import { Copy } from "../../ui/leanIcons";
 import { Download } from "../../ui/leanIconNodesLazy";
 import { exportSvgToPng } from "./diagramExport";
-import { sanitizeSvgMarkup, type SanitizedSvg } from "./svgSanitizer";
+import type { SanitizedSvg } from "./svgSanitizer";
 
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 4;
 const ZOOM_STEP = 0.25;
-
-function looksLikeRawSvg(source: string): boolean {
-  return /^\s*(?:<\?xml[\s\S]*?\?>\s*)?<svg\b/iu.test(source);
-}
 
 export function ArtifactDiagramView({
   source,
@@ -46,20 +41,10 @@ export function ArtifactDiagramView({
     originY: number;
   } | null>(null);
 
-  const isRawSvg = looksLikeRawSvg(source);
-  const rawSvgResult = useMemo(() => {
-    if (!isRawSvg) return null;
-    const sanitized = sanitizeSvgMarkup(source);
-    return sanitized
-      ? { rendered: sanitized, error: null }
-      : { rendered: null, error: "SVG markup could not be safely sanitized." };
-  }, [isRawSvg, source]);
-
   useEffect(() => {
-    if (isRawSvg) return;
     let active = true;
     void import("./mermaidEngine")
-      .then(({ renderMermaidToSvg }) => renderMermaidToSvg(source))
+      .then(({ renderDiagramToSvg }) => renderDiagramToSvg(source))
       .then((svg) => {
         if (active)
           setAsyncResult({ forSource: source, rendered: svg, error: null });
@@ -78,18 +63,11 @@ export function ArtifactDiagramView({
     return () => {
       active = false;
     };
-  }, [isRawSvg, source]);
+  }, [source]);
 
-  const rendered = isRawSvg
-    ? (rawSvgResult?.rendered ?? null)
-    : asyncResult?.forSource === source
-      ? asyncResult.rendered
-      : null;
-  const error = isRawSvg
-    ? (rawSvgResult?.error ?? null)
-    : asyncResult?.forSource === source
-      ? asyncResult.error
-      : null;
+  const rendered =
+    asyncResult?.forSource === source ? asyncResult.rendered : null;
+  const error = asyncResult?.forSource === source ? asyncResult.error : null;
   const zoom = transform.forSource === source ? transform.zoom : 1;
   const pan = transform.forSource === source ? transform.pan : { x: 0, y: 0 };
 

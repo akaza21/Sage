@@ -1,8 +1,11 @@
 import {
+  useHarnesses,
+  useSelectedHarnessId,
+} from "../../../app/workbenchReads";
+import {
   currentAcpSession,
   useAcpPageSelect,
-} from "../../../app/acp/acpPageSelectors";
-import { useHarnessSlice } from "../../harness";
+} from "../acp/state/acpPageSelectors";
 import type { HarnessBrand } from "../../../domain/harness";
 
 /**
@@ -16,8 +19,8 @@ export function useActiveHarnessBrand(
     chatId,
     (page) => currentAcpSession(page)?.bindingId,
   );
-  const harnesses = useHarnessSlice((state) => state.harnesses);
-  const selectedHarnessId = useHarnessSlice((state) => state.selectedHarnessId);
+  const harnesses = useHarnesses();
+  const selectedHarnessId = useSelectedHarnessId();
 
   return (
     (activeBindingId

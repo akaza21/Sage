@@ -20,9 +20,9 @@ import { createChatOwnershipSlice } from "../features/chat/state/chatOwnershipSl
 import {
   matchesProjectIntent,
   nextProjectGeneration,
-} from "./project/projectIntent";
-import { hasFileMoveOrTransition } from "./project/projectProjection";
-import { createProjectSlice } from "./project/projectSlice";
+} from "../features/project";
+import { hasFileMoveOrTransition } from "../features/project";
+import { createProjectSlice } from "../features/project/state/projectSlice";
 import { createResourceSlice } from "../features/files/state/resourceSlice";
 import { createRepositoryCommitSlice } from "../features/git/state/repositoryCommitSlice";
 import { createRepositoryCheckoutSlice } from "../features/git/state/repositoryCheckoutSlice";
@@ -30,17 +30,12 @@ import { createRepositoryRemoteSlice } from "../features/git/state/repositoryRem
 import { createRepositoryMutationSlice } from "../features/git/state/repositoryMutationSlice";
 import { createRepositoryInventorySlice } from "../features/git/state/repositoryInventorySlice";
 import { createFileNavigationSlice } from "../features/files/state/fileNavigationSlice";
-import { closeWorkbenchTab } from "./tabClosing";
-import { shareRepositoryStatus } from "./project/shareRepositoryStatus";
-import { loadOpenEditorSettings } from "../features/settings";
+import { closeWorkbenchTab } from "../features/browser/state/tabClosing";
+import { shareRepositoryStatus } from "../shared/state/shareRepositoryStatus";
+import { loadWorkbenchOpenEditorSettings } from "../shared/state/workbenchSlots";
 import { createBrowserSlice } from "../features/browser/state/browserSlice";
 import { registerFeatureAdapters } from "../shared/state/featureAdapters";
 import type {
-  BrowserSlice,
-  ChatFeatureSlice,
-  FilesFeatureSlice,
-  GitFeatureSlice,
-  HarnessSlice,
   SidebarView,
   TerminalHandoff,
   WorkbenchState,
@@ -200,7 +195,16 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get, store) => {
 
     openSettings: async (page) => {
       const source = get();
-      const { default: openEditorSettings } = await loadOpenEditorSettings();
+      const { default: openEditorSettings } =
+        (await loadWorkbenchOpenEditorSettings()) as {
+          default: (
+            s: typeof set,
+            g: typeof get,
+            src: WorkbenchState,
+            remember: (tabId: string | null) => void,
+            p?: Parameters<WorkbenchState["openSettings"]>[0],
+          ) => Promise<void>;
+        };
       return openEditorSettings(
         set,
         get,
@@ -272,16 +276,3 @@ import { errorMessage } from "../domain/errors";
 import { agentPaneStores } from "../shared/state/featureAdapters";
 
 agentPaneStores.workbench = useWorkbenchStore;
-
-const getWorkbenchState = useWorkbenchStore.getState;
-type SliceHook<S> = <T>(selector: (state: S) => T) => T;
-export const useBrowserSlice: SliceHook<BrowserSlice> = useWorkbenchStore;
-export const getBrowserSlice: () => BrowserSlice = getWorkbenchState;
-export const useChatSlice: SliceHook<ChatFeatureSlice> = useWorkbenchStore;
-export const getChatSlice: () => ChatFeatureSlice = getWorkbenchState;
-export const useFilesSlice: SliceHook<FilesFeatureSlice> = useWorkbenchStore;
-export const getFilesSlice: () => FilesFeatureSlice = getWorkbenchState;
-export const useGitSlice: SliceHook<GitFeatureSlice> = useWorkbenchStore;
-export const getGitSlice: () => GitFeatureSlice = getWorkbenchState;
-export const useHarnessSlice: SliceHook<HarnessSlice> = useWorkbenchStore;
-export const getHarnessSlice: () => HarnessSlice = getWorkbenchState;

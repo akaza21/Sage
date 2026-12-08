@@ -13,7 +13,7 @@ import {
   editorAppearanceFrom,
   editorEditingFrom,
   useEditorSettingsStore,
-} from "../../../app/editor/editorSettingsStore";
+} from "../../../shared/state/editorSettingsStore";
 import type { CodeMirrorEditorRuntime } from "./CodeMirrorEditorRuntime";
 import type { EditorContent, EditorContentBase } from "./editorContent";
 

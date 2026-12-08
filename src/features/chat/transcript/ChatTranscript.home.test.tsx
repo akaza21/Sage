@@ -16,8 +16,8 @@ import {
   acpProjectionStoreFor,
   clearAcpProjectionRegistry,
   pinAcpProjectionIds,
-} from "../../../app/acp/acpProjectionRegistry";
-import { useAcpProjectionStore } from "../../../app/acp/acpProjectionStore";
+} from "../acp/state/acpProjectionRegistry";
+import { useAcpProjectionStore } from "../acp/state/acpProjectionStore";
 import { settleLazyModules } from "../../../test/settleLazyModules";
 import { page } from "../acp/acpProjection.fixture";
 import { ChatTranscript } from "./ChatTranscript";

@@ -1,3 +1,9 @@
-export { nextQuickOpenStamp, type QuickOpenMatch } from "./quickOpenDomain";
-export { queryQuickOpen } from "./api/quickOpenGateway";
-export { recentFiles } from "./quickOpenState";
+export {
+  closeQuickOpen,
+  openCommandPalette,
+  openQuickOpen,
+  recentFiles,
+  useQuickOpenStore,
+} from "./quickOpenState";
+export const loadQuickOpenGateway = () => import("./api/quickOpenGateway");
+export const loadQuickOpenHost = () => import("./QuickOpenHost");

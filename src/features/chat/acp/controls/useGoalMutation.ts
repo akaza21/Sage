@@ -4,7 +4,7 @@ import {
 } from "../../../../services/acpGoalDesktop";
 import type { GoalMutationAction } from "../../../../domain/acp/acpGoal";
 import { useMemo } from "react";
-import { acpProjectionStoreFor } from "../../../../app/acp/acpProjectionRegistry";
+import { acpProjectionStoreFor } from "../state/acpProjectionRegistry";
 import type {
   AcpMutationResult,
   AcpSessionMutationIntent,

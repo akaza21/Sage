@@ -8,8 +8,8 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { acpProjectionStoreFor } from "../../../app/acp/acpProjectionRegistry";
-import { snapshotPage } from "../../../app/chat/agentDiff.fixture";
+import { acpProjectionStoreFor } from "../acp/state/acpProjectionRegistry";
+import { snapshotPage } from "../state/agentDiff.fixture";
 import type { AcpChatPage, TurnProjection } from "../../../domain/acp";
 import "../acp/projection/AcpChatProjection";
 import { AcpChatPresentation } from "../acp/AcpChatPresentation";

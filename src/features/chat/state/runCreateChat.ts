@@ -6,13 +6,10 @@ import type { ChatPort } from "../../../ports/workbenchPorts";
 import {
   commitIdentityChatResult,
   type ProjectionOutcome,
-} from "../../../app/chat/chatTransitions";
+} from "./chatTransitions";
 import { UNCONFIRMED_CHAT_ERROR } from "./newChatDraftNavigation";
-import {
-  nextProjectGeneration,
-  validateTransitionIntent,
-} from "../../../app/project/projectIntent";
-import { currentProjectLayout } from "../../../app/project/projectProjection";
+import { nextProjectGeneration, validateTransitionIntent } from "../../project";
+import { currentProjectLayout } from "../../project";
 import type { CreateChatResult } from "../../../app/storeTypes";
 import type { WorkbenchState } from "../../../app/storeTypes";
 

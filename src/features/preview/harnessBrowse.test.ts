@@ -15,7 +15,7 @@ import {
   clearBrowseSessions,
   setHarnessBrowseOwner,
   type HarnessBrowseOwner,
-} from "./harnessBrowse";
+} from "../../shared/state/harnessBrowse";
 
 function owner(
   chatId: string,

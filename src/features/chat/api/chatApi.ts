@@ -89,6 +89,18 @@ export const invokeChatTransition = (
   args: Record<string, unknown>,
 ) => invokeNative<ProjectTransitionResult>(command, args);
 
+export type ChatCleanupCommand =
+  "delete_archived_chats" | "remove_project" | "delete_stale_chats";
+
+export const invokeChatCleanup = (
+  command: ChatCleanupCommand,
+  args: {
+    projectId?: string;
+    cutoff?: number;
+    expectedTransitionEpoch: number;
+  },
+) => invokeNative<ProjectTransitionResult>(command, args);
+
 export const getConfirmCloseSideChat = () =>
   invokeNative<boolean>("get_confirm_close_side_chat");
 
@@ -97,17 +109,34 @@ export const listSideChats = () =>
 
 // Voice --------------------------------------------------------------------
 
+export interface VoiceCommandArgs {
+  get_voice_status: undefined;
+  write_voice_clipboard_fallback: { text: string };
+  seal_voice_utterance: { id: string };
+  stop_voice_input: { id: string; cancel: boolean };
+  start_voice_input: { id: string };
+}
+
+export type VoiceCommand = keyof VoiceCommandArgs;
+
 /**
- * The native port voice dictation streams through. Dictation takes it as an
- * injected dependency, so its tests fake this one seam.
+ * The typed native port voice dictation streams through. Dictation takes it as
+ * an injected dependency, so its tests fake this one seam.
  */
-export type VoiceNativeInvoke = typeof invokeNative;
+export type VoiceNativeInvoke = <
+  T = void,
+  C extends VoiceCommand = VoiceCommand,
+>(
+  command: C,
+  args?: VoiceCommandArgs[C],
+) => Promise<T>;
+
 // Resolved per call, so a test that fakes the port sees its fake.
-export function voiceNativeInvoke<T>(
-  command: string,
-  args?: Record<string, unknown>,
-): Promise<T> {
-  return invokeNative<T>(command, args);
+export function voiceNativeInvoke<
+  T = void,
+  C extends VoiceCommand = VoiceCommand,
+>(command: C, args?: VoiceCommandArgs[C]): Promise<T> {
+  return invokeNative<T>(command, args as Record<string, unknown> | undefined);
 }
 
 export const startVoiceModelDownloadNative = () =>

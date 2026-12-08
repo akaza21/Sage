@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { acpProjectionStoreFor } from "../../app/acp/acpProjectionRegistry";
+import { acpProjectionStoreFor } from "../../features/chat/acp/state/acpProjectionRegistry";
 import type { AcpChatPage } from "../../domain/acp/acpProjection";
 import {
   agentSessionFixture,

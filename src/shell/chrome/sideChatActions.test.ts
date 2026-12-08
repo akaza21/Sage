@@ -52,6 +52,7 @@ vi.mock("../../app/store", () => ({
     getState: () => fake.state,
     setState: (patch: Partial<typeof fake.state>) =>
       Object.assign(fake.state, patch),
+    subscribe: () => () => {},
   },
 }));
 const nativeInvokeMock = await vi.hoisted(async () =>
@@ -69,14 +70,14 @@ vi.mock("../../ports/workbenchRuntime", () => ({
     },
   }),
 }));
-vi.mock("../../app/project/projectProjection", () => ({
+vi.mock("../../features/project/state/projectProjection", () => ({
   currentProjectLayout: () => ({
     projectId: fake.state.project.id,
     tabs: fake.state.tabs,
     activeTabId: fake.state.activeTabId,
   }),
 }));
-vi.mock("../../app/chat/chatTransitions", () => ({
+vi.mock("../../features/chat/state/chatTransitions", () => ({
   createChatTransitionContext: () => ({
     applyProjection: async (snapshot: {
       tabs: typeof fake.state.tabs;
@@ -89,7 +90,7 @@ vi.mock("../../app/chat/chatTransitions", () => ({
     },
   }),
 }));
-vi.mock("../../app/acp/acpProjectionRegistry", () => ({
+vi.mock("../../features/chat/acp/state/acpProjectionRegistry", () => ({
   acpProjectionStoreFor: (id: string) => ({
     getState: () =>
       id === "parent" ? { page: fake.parentPage } : fake.projection,

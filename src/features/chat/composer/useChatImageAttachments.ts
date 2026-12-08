@@ -1,5 +1,12 @@
+import {
+  dispatchAttachChatContext,
+  dispatchCaptureChatOwnership,
+  dispatchDetachChatContext,
+  dispatchSetChatActionState,
+  readActiveTabId,
+  readChatUiById,
+} from "../../../app/workbenchReads";
 import { useEffect, useRef, useState } from "react";
-import { useChatWorkbench } from "../state/selectors";
 import {
   attachedContextKey,
   type AttachedContext,
@@ -8,11 +15,10 @@ import { isTauriRuntime } from "../../../ports/nativeInvoke";
 
 const transfer = () => import("./chatImageTransfer");
 
-// The store and the chat that owns this composer, captured for one action.
+// The chat that owns this composer, captured for one action.
 function capture(chatId: string | undefined) {
-  const state = useChatWorkbench.getState();
-  const owner = chatId ?? state.activeTabId ?? undefined;
-  return { state, intent: owner ? state.captureChatOwnership(owner) : null };
+  const owner = chatId ?? readActiveTabId() ?? undefined;
+  return { intent: owner ? dispatchCaptureChatOwnership(owner) : null };
 }
 
 export function useChatImageAttachments(
@@ -127,9 +133,9 @@ export function useChatImageAttachments(
 
   async function addImages(files: File[]) {
     if (imageUploadBusy.current) return;
-    const { state, intent } = capture(chatId);
+    const { intent } = capture(chatId);
     if (!intent || !isTauriRuntime()) return;
-    const existing = state.chatUiById[intent.chatId]?.attachedContext ?? [];
+    const existing = readChatUiById()[intent.chatId]?.attachedContext ?? [];
     if (
       existing.filter((context) => context.kind === "image").length +
         files.length >
@@ -151,9 +157,7 @@ export function useChatImageAttachments(
     try {
       const { uploadChatImages } = await transfer();
       await uploadChatImages(intent, files);
-      const current =
-        useChatWorkbench.getState().chatUiById[intent.chatId]
-          ?.attachedContext ?? [];
+      const current = readChatUiById()[intent.chatId]?.attachedContext ?? [];
       let attached = false;
       for (const context of current) {
         if (
@@ -173,7 +177,7 @@ export function useChatImageAttachments(
       }
       if (attached) publish();
     } catch (error) {
-      useChatWorkbench.getState().setChatActionState(intent, {
+      dispatchSetChatActionState(intent, {
         sending: false,
         error:
           error instanceof Error ? error.message : "Could not attach image.",
@@ -194,19 +198,19 @@ export function useChatImageAttachments(
 
   function removeAttachedContext(context: AttachedContext) {
     const contextKey = attachedContextKey(context);
-    const { state, intent } = capture(chatId);
+    const { intent } = capture(chatId);
     if (!intent) return;
-    const image = state.chatUiById[intent.chatId]?.attachedContext.find(
+    const image = readChatUiById()[intent.chatId]?.attachedContext.find(
       (context) =>
         context.kind === "image" && attachedContextKey(context) === contextKey,
     );
     if (!image || image.kind !== "image") {
-      state.detachChatContext(intent, contextKey);
+      dispatchDetachChatContext(intent, contextKey);
       return;
     }
     const id = image.artifactId;
     removing.current.add(id);
-    if (!state.detachChatContext(intent, contextKey)) {
+    if (!dispatchDetachChatContext(intent, contextKey)) {
       removing.current.delete(id);
       return;
     }
@@ -219,11 +223,11 @@ export function useChatImageAttachments(
       })
       .catch(() => {
         removing.current.delete(id);
-        if (!useChatWorkbench.getState().attachChatContext(intent, image)) {
+        if (!dispatchAttachChatContext(intent, image)) {
           release(id);
           publish();
         }
-        useChatWorkbench.getState().setChatActionState(intent, {
+        dispatchSetChatActionState(intent, {
           sending: false,
           error: "Could not retire the removed image.",
         });

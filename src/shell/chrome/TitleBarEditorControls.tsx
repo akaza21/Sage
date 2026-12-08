@@ -1,19 +1,22 @@
+import {
+  subscribeWorkbenchStore as subscribeWorkbenchChanges,
+  useOpenProject,
+} from "../../app/workbenchReads";
 import { useCallback, useEffect, useState } from "react";
-import { useEditorCaretStore } from "../../app/editor/editorCaretStore";
+import { useEditorCaretStore } from "../../features/files";
 import {
   canGoBack,
   canGoForward,
   goBack,
   goForward,
-} from "../../app/editor/editorHistory";
-import { useWorkbenchStore } from "../../app/store";
-import { useTerminalDockStore } from "../../app/terminalDockStore";
+} from "../../features/files";
+import { useTerminalDockStore } from "../../shared/state/terminalDockStore";
 import {
   formatKeymapChords,
   keymapBinding,
   matchesPlatformChord,
 } from "../../domain/keymapRegistry";
-import { openQuickOpen } from "../../features/quickOpen/quickOpenState";
+import { openQuickOpen } from "../../features/quickOpen";
 import { shortcutLabel } from "../../ui/shortcutLabel";
 import { ArrowLeft, ArrowRight, Search } from "../../ui/leanIcons";
 
@@ -38,7 +41,7 @@ function PanelBottomIcon() {
 
 /** Centered Command Center quick-open trigger for Editor mode. */
 function EditorCommandCenter({ apple }: { apple: boolean }) {
-  const project = useWorkbenchStore((state) => state.project);
+  const project = useOpenProject();
   const label = !project
     ? "Search files"
     : project.isInternal || /^[\da-f]{8}-[\da-f]{4}-/i.test(project.name)
@@ -85,7 +88,7 @@ function EditorTitleHistory({
   }, []);
 
   useEffect(() => {
-    const unsubWorkbench = useWorkbenchStore.subscribe(syncAvailability);
+    const unsubWorkbench = subscribeWorkbenchChanges(syncAvailability);
     const unsubCaret = useEditorCaretStore.subscribe(syncAvailability);
     return () => {
       unsubWorkbench();

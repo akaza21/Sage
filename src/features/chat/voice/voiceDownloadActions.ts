@@ -48,12 +48,6 @@ export async function cancelVoiceModelDownload() {
   if (isTauriRuntime()) await cancelVoiceModelDownloadNative();
 }
 
-export function openVoiceSettings() {
-  void import("../../../shared/state/agentSettingsState").then((m) =>
-    m.useAgentSettingsState.getState().open("Voice"),
-  );
-}
-
 export function formatBytesCompact(bytes: number): string {
   if (bytes <= 0) return "0 MB";
   const mb = bytes / 1048576;

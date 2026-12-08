@@ -1,4 +1,8 @@
 import { lucideIcon as leanIcon } from "./leanIconCore";
+export const Pencil = /* @__PURE__ */ leanIcon("pencil", [
+  "M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z",
+  "m15 5 4 4",
+]);
 export const Plus = /* @__PURE__ */ leanIcon("plus", ["M5 12h14", "M12 5v14"]);
 export const RefreshCw = /* @__PURE__ */ leanIcon("refresh-cw", [
   "M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8",
@@ -15,17 +19,6 @@ export const Regex = /* @__PURE__ */ leanIcon("regex", [
 export const Replace = /* @__PURE__ */ leanIcon("replace", [
   "M14 4a1 1 0 0 1 1-1",
   "M15 10a1 1 0 0 1-1-1",
-  "M21 4a1 1 0 0 0-1-1",
-  "M21 9a1 1 0 0 1-1 1",
-  "m3 7 3 3 3-3",
-  "M6 10V5a2 2 0 0 1 2-2h2",
-  ["rect", { x: "3", y: "14", width: "7", height: "7", rx: "1" }],
-]);
-export const ReplaceAll = /* @__PURE__ */ leanIcon("replace-all", [
-  "M14 14a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1",
-  "M14 4a1 1 0 0 1 1-1",
-  "M15 10a1 1 0 0 1-1-1",
-  "M19 14a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1",
   "M21 4a1 1 0 0 0-1-1",
   "M21 9a1 1 0 0 1-1 1",
   "m3 7 3 3 3-3",
@@ -71,11 +64,6 @@ export const Sparkles = /* @__PURE__ */ leanIcon("sparkles", [
 export const Square = /* @__PURE__ */ leanIcon("square", [
   ["rect", { width: "18", height: "18", x: "3", y: "3", rx: "2" }],
 ]);
-export const SquareFunction = /* @__PURE__ */ leanIcon("square-function", [
-  ["rect", { width: "18", height: "18", x: "3", y: "3", rx: "2", ry: "2" }],
-  "M9 17c2 0 2.8-1 2.8-2.8V10c0-2 1-3.3 3.2-3",
-  "M9 11.2h5.7",
-]);
 export const SquarePen = /* @__PURE__ */ leanIcon("square-pen", [
   "M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7",
   "M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z",
@@ -91,12 +79,5 @@ export const Trash2 = /* @__PURE__ */ leanIcon("trash2 lucide-trash-2", [
   "M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6",
   "M3 6h18",
   "M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2",
-]);
-export const WholeWord = /* @__PURE__ */ leanIcon("whole-word", [
-  ["circle", { cx: "7", cy: "12", r: "3" }],
-  "M10 9v6",
-  ["circle", { cx: "17", cy: "12", r: "3" }],
-  "M14 7v8",
-  "M22 17v1c0 .5-.5 1-1 1H3c-.5 0-1-.5-1-1v-1",
 ]);
 export const X = /* @__PURE__ */ leanIcon("x", ["M18 6 6 18", "m6 6 12 12"]);

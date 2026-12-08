@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from "vitest";
-import { useSubagentPaneStore } from "../../app/subagentPaneStore";
+import { useSubagentPaneStore } from "../../shared/state/subagentPaneStore";
 import { useAgentChangesState } from "../../shared/state/agentChangesState";
 import {
   closeAgentPaneView,

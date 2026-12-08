@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { snapshotPage } from "../../../../app/chat/agentDiff.fixture";
+import { snapshotPage } from "../../state/agentDiff.fixture";
 import { useWorkbenchStore } from "../../../../app/store";
 import * as acpDesktop from "../../../../services/acpDesktop";
 import { ChangesSurface } from "../../../diff/ChangesSurface";

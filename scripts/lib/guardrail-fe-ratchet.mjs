@@ -312,6 +312,7 @@ function extractFeRatchetConfig(source) {
       } else if (
         name === "FEATURES_ROOT" ||
         name === "SCAN_ROOTS" ||
+        name === "SCANNED_ROOTS" ||
         name === "ROOTS"
       ) {
         const extracted = extractStaticStrings(node.initializer);

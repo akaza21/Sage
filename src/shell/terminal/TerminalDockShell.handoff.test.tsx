@@ -8,7 +8,7 @@ import {
 import { useRef, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../../app/store";
-import { useTerminalDockStore } from "../../app/terminalDockStore";
+import { useTerminalDockStore } from "../../shared/state/terminalDockStore";
 import { ComposerTerminalCatch } from "../../features/chat/commands/ComposerTerminalCatch";
 import { catchTerminalCommand } from "../../features/chat/commands/insertSlashCommand";
 import TerminalDockForWorkbench from "./TerminalDockShell";

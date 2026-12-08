@@ -1,5 +1,4 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { useHarnessWorkbench, useHarnesses } from "./state/selectors";
 import { errorMessage } from "../../domain/errors";
 import type { HarnessDefinition } from "../../domain/harness";
 import { notInstalledHarnesses } from "../../domain/harnessAvailability";
@@ -13,7 +12,11 @@ import {
   subscribeHarnessSignIn,
 } from "./harnessSignIn";
 import { refreshHarnessDiscovery } from "./refreshHarnessDiscovery";
-import { useNativeTransitionEpoch } from "../../app/workbenchReads";
+import {
+  useHarnesses,
+  useNativeTransitionEpoch,
+  useOpenProjectId,
+} from "../../app/workbenchReads";
 
 export const MAX_LISTED = 32;
 
@@ -23,7 +26,7 @@ export const openHarnessSettings = () =>
 /** Subscribes a harness status view to sign-in checks while visible. */
 export function useHarnessSignIn(recheckOnFocus = false) {
   const harnesses = useHarnesses();
-  const projectId = useHarnessWorkbench((state) => state.project?.id);
+  const projectId = useOpenProjectId() ?? undefined;
   const epoch = useNativeTransitionEpoch();
   useSyncExternalStore(subscribeHarnessSignIn, harnessSignInRevision);
   useEffect(() => {

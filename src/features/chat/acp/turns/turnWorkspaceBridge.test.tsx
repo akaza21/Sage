@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { snapshotPage } from "../../../../app/chat/agentDiff.fixture";
+import { snapshotPage } from "../../state/agentDiff.fixture";
 import * as acpDesktop from "../../../../services/acpDesktop";
 import { useTurnWorkspaceChanges } from "./turnWorkspaceBridge";
 import { resetTurnWorkspaceChangesForTest } from "./turnWorkspaceChanges";

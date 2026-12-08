@@ -1,6 +1,7 @@
+import { useHarnesses } from "../../../app/workbenchReads";
 import { useId, useState, type RefObject } from "react";
-import { acpProjectionStoreFor } from "../../../app/acp/acpProjectionRegistry";
-import { useHarnessSlice } from "../../harness";
+import { acpProjectionStoreFor } from "../acp/state/acpProjectionRegistry";
+
 import type { AcpChatPage } from "../../../domain/acp";
 import { flattenChoices } from "../../../domain/acp/acpSessionConfigControls";
 import type { AvailableAcpCommand } from "../../../services/acpCommandsDesktop";
@@ -74,10 +75,7 @@ function useHarnessName(page: AcpChatPage | null): string | undefined {
   const binding = page?.sessions.find(
     (session) => session.id === page.currentSessionId,
   )?.bindingId;
-  return useHarnessSlice(
-    (state) =>
-      state.harnesses.find((entry) => entry.bindingId === binding)?.name,
-  );
+  return useHarnesses().find((entry) => entry.bindingId === binding)?.name;
 }
 
 /** The harness reports no MCP inventory over its protocol; its command does. */

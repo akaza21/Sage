@@ -1,7 +1,7 @@
 import type { BrowserPageIdentity } from "./browserAddress";
 import { useShowFullUrl } from "./browserPreferencesStore";
-import { ArrowLeft, ArrowRight, Ellipsis, Lock, X } from "../../ui/leanIcons";
-import { RotateCw } from "../../ui/leanIconNodesLazy";
+import { ArrowLeft, ArrowRight, X, Ellipsis } from "../../ui/leanIcons";
+import { Lock, RotateCw } from "../../ui/leanIconNodesLazy";
 
 import {
   useEffect,

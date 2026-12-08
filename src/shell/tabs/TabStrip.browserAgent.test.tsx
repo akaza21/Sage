@@ -10,7 +10,7 @@ vi.mock("../../ports/nativeBrowserPort", async (importOriginal) => ({
 import {
   recordBrowserAgentOperation,
   clearBrowserAgentPresence,
-} from "../../app/browser/browserAgentActivityStore";
+} from "../../features/browser/state/browserAgentActivityStore";
 import { useWorkbenchStore } from "../../app/store";
 import { browserOperationFixture } from "../../domain/browserOperation.fixture";
 import { closeBrowser } from "../../ports/nativeBrowserPort";

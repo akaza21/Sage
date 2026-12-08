@@ -12,6 +12,7 @@ import {
   turnReasonErrorItem,
 } from "./statusSemantics";
 import { turnHasActivities } from "../../transcript/transcriptSummary";
+import { currentNonterminalTurn } from "./currentNonterminalTurn";
 
 const isUserText = (item: AcpItem) =>
   item.kind === "text" && item.payload.role === "user";
@@ -56,6 +57,23 @@ export function currentSession(
   return (
     page.sessions.find((session) => session.id === page.currentSessionId) ??
     null
+  );
+}
+
+const sessionActionCapability = {
+  compact: "nativeSessionCompact",
+  review: "nativeReview",
+} as const;
+
+export function sessionActionAvailable(
+  page: AcpChatPage | null | undefined,
+  kind: AcpSessionAction["kind"],
+): boolean {
+  const session = page ? currentSession(page) : null;
+  return Boolean(
+    session?.runtimeEpoch &&
+    session.capabilities[sessionActionCapability[kind]] &&
+    !currentNonterminalTurn(page ?? null),
   );
 }
 

@@ -15,7 +15,7 @@ import {
   type AttachedContext,
   type BrowserElementContext,
 } from "../../domain/attachedContext";
-import { Globe2, MessageSquare, Trash2, X } from "../../ui/leanIcons";
+import { MessageSquare, X, Globe2, Trash2 } from "../../ui/leanIcons";
 import { useNativePageLayer } from "../../ui/nativePageLayers";
 import "./browser-element-chips.css";
 

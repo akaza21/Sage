@@ -1,9 +1,7 @@
-import type {
-  ArtifactKind,
-  ArtifactSummary,
-} from "../../features/artifacts/types";
-import { Bot, FileText, Globe2, TerminalSquare, X } from "../../ui/leanIcons";
-import { Workflow } from "../../ui/leanIconNodesLazy";
+import type { ArtifactKind, ArtifactSummary } from "../../features/artifacts";
+import { FileText, X, Globe2, TerminalSquare } from "../../ui/leanIcons";
+import { Bot, Workflow } from "../../ui/leanIconNodesLazy";
+
 import {
   closeAgentPaneView,
   selectAgentPaneView,

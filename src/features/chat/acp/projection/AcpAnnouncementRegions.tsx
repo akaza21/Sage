@@ -1,10 +1,10 @@
 import { useLayoutEffect, useRef, useState } from "react";
 
-import { compareDecimalRevision } from "../../../../app/acp/acpProjectionMerge";
+import { compareDecimalRevision } from "../state/acpProjectionMerge";
 import {
   MAX_RETAINED_ITEMS,
   MAX_RETAINED_TURNS,
-} from "../../../../app/acp/acpProjectionStore";
+} from "../state/acpProjectionStore";
 import type { AcpChatPage } from "../../../../domain/acp";
 import { isEditingFiles } from "../turns/turnOwnerHelpers";
 import { itemOwnershipMatches } from "../turns/turnOwnerHelpers";

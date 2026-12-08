@@ -10,15 +10,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   acpProjectionStoreFor,
   clearAcpProjectionRegistry,
-} from "../../app/acp/acpProjectionRegistry";
-import { clearAgentChatOwner } from "../../app/chat/agentChatOwner";
+} from "../../features/chat/acp/state/acpProjectionRegistry";
+import { clearAgentChatOwner } from "../../shared/state/agentChatOwner";
 import {
   clearEditorReviewSession,
   enterEditorReviewSession,
   MAX_EDITOR_REVIEW_FILES,
-  openReviewInEditor,
   useEditorReviewScopeStore,
-} from "../../app/editor/editorReviewScopeStore";
+} from "../../features/chat/state/editorReviewScopeStore";
+import { openReviewInEditor } from "./editorReviewLazy";
 import { useWorkbenchStore } from "../../app/store";
 import type {
   AcpChatPage,

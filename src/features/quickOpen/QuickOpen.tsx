@@ -1,9 +1,14 @@
+import {
+  dispatchOpenFile,
+  dispatchOpenFileLocation,
+  useActiveTabId,
+  useNativeTransitionEpoch,
+  useOpenProject,
+} from "../../app/workbenchReads";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 
 import { useActiveOption } from "../../ui/listNavigation";
 import { useNativePageLayer } from "../../ui/nativePageLayers";
-
-import { useQuickOpenWorkbench } from "./state/selectors";
 
 import {
   nextQuickOpenStamp,
@@ -22,9 +27,9 @@ import type * as PaletteCommandsModule from "./paletteCommands";
 import type { PaletteCommand } from "./paletteCommands";
 import { queryQuickOpen } from "./api/quickOpenGateway";
 import { recentFiles } from "./quickOpenState";
-import { captureAgentChatReturnAnchor } from "../../app/chat/agentReturnAnchor";
+import { captureAgentChatReturnAnchor } from "../chat";
 import type { WorkbenchWindowMode } from "../../shared/state/workbenchWindowMode";
-import { pinnedAgentChatOwner } from "../../app/chat/agentChatOwner";
+import { pinnedAgentChatOwner } from "../../shared/state/agentChatOwner";
 import {
   activeFile,
   COMMAND_FOCUS_GRACE_MS,
@@ -59,10 +64,9 @@ export default function QuickOpen({
   windowMode?: WorkbenchWindowMode;
   onClose: () => void;
 }) {
-  const project = useQuickOpenWorkbench((state) => state.project);
-  const epoch = useQuickOpenWorkbench((state) => state.nativeTransitionEpoch);
-  // The command list depends on the active tab.
-  useQuickOpenWorkbench((state) => state.activeTabId);
+  const project = useOpenProject();
+  const epoch = useNativeTransitionEpoch();
+  useActiveTabId();
   const listId = useId();
   const [text, setText] = useState(seed);
   const [answer, setAnswer] = useState<Answer | null>(null);
@@ -106,7 +110,6 @@ export default function QuickOpen({
   };
 
   const open = (match: QuickOpenMatch | undefined) => {
-    const state = useQuickOpenWorkbench.getState();
     const target = bareLine ? activeFile() : match;
     if (!projectId || !target) return;
     const resource = {
@@ -122,7 +125,7 @@ export default function QuickOpen({
       );
     }
     if (line) {
-      void state.openFileLocation({
+      void dispatchOpenFileLocation({
         projectId,
         transitionEpoch: epoch,
         resource,
@@ -131,7 +134,7 @@ export default function QuickOpen({
         selection: { kind: "caret" },
       });
     } else {
-      void state.openFile(resource);
+      void dispatchOpenFile(resource);
     }
   };
   const runCommand = (command: PaletteCommand | undefined) => {

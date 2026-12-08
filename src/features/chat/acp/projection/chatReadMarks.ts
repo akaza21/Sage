@@ -1,7 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 
 import { type WorkbenchState } from "../../../../app/store";
-import { useChatWorkbench } from "../../state/selectors";
+import { subscribeArchivedChatChanges } from "../../state/chatActionSelectors";
 import { isTauriRuntime } from "../../../../ports/nativeInvoke";
 import {
   markChatReadNative,
@@ -335,13 +335,7 @@ function archivedChatIds(
 }
 
 // Archiving also drops the mark in the store (chat_archive_commands.rs).
-useChatWorkbench.subscribe((state, previous) => {
-  if (
-    state.archivedChats === previous.archivedChats &&
-    state.projects === previous.projects &&
-    state.unscopedChats === previous.unscopedChats
-  )
-    return;
+subscribeArchivedChatChanges((state, previous) => {
   const before = archivedChatIds(previous);
   for (const chatId of archivedChatIds(state)) {
     if (before.has(chatId)) continue;

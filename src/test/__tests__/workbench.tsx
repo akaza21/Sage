@@ -1,6 +1,6 @@
 import { useRef } from "react";
 
-import { acpProjectionStoreFor } from "../../app/acp/acpProjectionRegistry";
+import { acpProjectionStoreFor } from "../../features/chat/acp/state/acpProjectionRegistry";
 import { useWorkbenchStore } from "../../app/store";
 import type { AcpChatPage, ProjectGeneration } from "../../domain/acp";
 import type { AgentArtifactOwner } from "../../domain/agentArtifact";

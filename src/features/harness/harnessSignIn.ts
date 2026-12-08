@@ -1,31 +1,22 @@
+import { readNativeTransitionEpoch } from "../../app/workbenchReads";
 import {
   signInHarnesses,
   signInProvider,
   subscribeAccountSignIn,
 } from "./harnessSignInProvider";
-import { useHarnessWorkbench } from "./state/selectors";
 import {
   harnessSignInFailures,
   harnessSignInEvidence,
   rememberSignInEvidence,
 } from "../../services/acpHarnessDesktop";
 
-/** Native account adapters own truth; visible surfaces share this bounded cache. */
-export type HarnessSignInState =
-  | "unsupported"
-  | "unknown"
-  | "checking"
-  | "signedIn"
-  | "signedOut"
-  | "unavailable"
-  // A turn was refused; the account has not been read since.
-  | "refused";
+import type {
+  HarnessSignInState,
+  HarnessSignInStatus,
+} from "./state/harnessSignInSelectors";
 
-export interface HarnessSignInStatus {
-  state: HarnessSignInState;
-  checkedAt: number | null;
-  evidenceAt: number | null;
-}
+/** Native account adapters own truth; visible surfaces share this bounded cache. */
+export type { HarnessSignInState, HarnessSignInStatus };
 
 const STATUS_TTL_MS = 60_000;
 const POLL_INTERVAL_MS = 3_000;
@@ -156,8 +147,7 @@ export async function refreshHarnessSignIn(
   const provider = signInProvider(harnessId);
   if (!provider) return "unsupported";
   if (provider.refreshRequirement) return "unavailable";
-  const nativeTransitionEpoch =
-    useHarnessWorkbench.getState().nativeTransitionEpoch;
+  const nativeTransitionEpoch = readNativeTransitionEpoch();
   prune();
   identities.set(harnessId, provider.key);
   const request = Symbol();
@@ -181,8 +171,7 @@ export async function refreshHarnessSignIn(
   }
   if (
     signInProvider(harnessId)?.key === provider.key &&
-    useHarnessWorkbench.getState().nativeTransitionEpoch ===
-      nativeTransitionEpoch
+    readNativeTransitionEpoch() === nativeTransitionEpoch
   ) {
     publish(harnessId, {
       state: read.state,

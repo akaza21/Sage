@@ -1,9 +1,9 @@
+import { useNativeTransitionEpoch } from "../../app/workbenchReads";
 import { useEffect, useRef, useState } from "react";
-import { useWorkbenchStore } from "../../app/store";
-import { useAcpPageHead } from "../../app/acp/acpPageSelectors";
+import { useAcpPageHead } from "../../features/chat";
 import { readBackgroundTaskOutput } from "../../services/acpBackgroundTaskOutput";
 import { controlAcpSession } from "../../services/acpSessionSurface";
-import { useUsageRequest } from "../../features/chat/agent";
+import { useUsageRequest } from "../../features/chat";
 import { useAgentPaneViews } from "../../shared/state/agentPaneViews";
 
 /** Characters the view keeps; older output scrolls out of it. */
@@ -51,7 +51,7 @@ export function BackgroundTaskOutput({
     (s) =>
       s.views.find((v) => v.chatId === chatId && v.source === taskId)?.title,
   );
-  const generation = useWorkbenchStore((state) => state.nativeTransitionEpoch);
+  const generation = useNativeTransitionEpoch();
   const readable = !!page?.sessions.find(
     ({ id }) => id === page.currentSessionId,
   )?.capabilities?.backgroundTaskOutputRead;

@@ -7,7 +7,7 @@ import {
 import type { ProjectLayoutRequest } from "../../../domain/chat";
 import type { BootstrapSnapshot } from "../../../domain/project";
 import type { ProjectTransitionResult } from "../../../domain/project";
-import { invokeNative } from "../../../ports/nativeInvoke";
+import { invokeChatCleanup, type ChatCleanupCommand } from "../api/chatApi";
 import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
 import type { ChatActionReport, ChatRowAction } from "../../../app/storeTypes";
 import {
@@ -17,8 +17,8 @@ import {
   flushBeforeChatMutation,
   matchesExactLayout,
   type ProjectionOutcome,
-} from "../../../app/chat/chatTransitions";
-import { currentProjectLayout } from "../../../app/project/projectProjection";
+} from "./chatTransitions";
+import { currentProjectLayout } from "../../project";
 import type { WorkbenchState } from "../../../app/storeTypes";
 
 type Creator = StateCreator<WorkbenchState, [], [], unknown>;
@@ -281,7 +281,7 @@ export function createChatArchiveActions(set: Set, get: Get) {
  */
 export async function cleanUpProjectData(
   { setState: set, getState: get }: { setState: Set; getState: Get },
-  command: "delete_archived_chats" | "remove_project" | "delete_stale_chats",
+  command: ChatCleanupCommand,
   target: string | { cutoff: number },
 ) {
   if (get().projectTransitioning) return { committed: false, stopped: null };
@@ -305,7 +305,7 @@ export async function cleanUpProjectData(
       const result =
         fixture && typeof target === "string"
           ? await fixture(command, target, expectedTransitionEpoch)
-          : await invokeNative<ProjectTransitionResult>(command, {
+          : await invokeChatCleanup(command, {
               ...(typeof target === "string" ? { projectId: target } : target),
               expectedTransitionEpoch,
             });

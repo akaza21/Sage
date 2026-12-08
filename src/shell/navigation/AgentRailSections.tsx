@@ -1,8 +1,13 @@
+import {
+  dispatchOpenNewChatDraft,
+  dispatchSwitchProject,
+  useArchivedChats,
+} from "../../app/workbenchReads";
 import { Folder, FolderOpen, Plus, SquarePen } from "../../ui/leanIcons";
 import { memo, useMemo, useState, type ReactNode } from "react";
 
-import { useWorkbenchStore } from "../../app/store";
-import { useChatReadMarks } from "../../features/chat/agent";
+import { useSelectedRepositoryBranch } from "../state/agentSelectors";
+import { useChatReadMarks } from "../../features/chat";
 import { lazyParts } from "../../ui/lazyPartsFactory";
 import type { AgentRailChatItem, AgentRailProjectGroup } from "./agentChatRail";
 import {
@@ -98,8 +103,7 @@ const ProjectEntry = memo(function ProjectEntry({
     [group.id, group.truncated, hidden, onShowAll, showAll, totalCount],
   );
   const FolderIcon = expanded && group.chats.length > 0 ? FolderOpen : Folder;
-  const { openNewChatDraft, switchProject } = useWorkbenchStore.getState();
-  const newChat = () => void openNewChatDraft(group.id);
+  const newChat = () => void dispatchOpenNewChatDraft(group.id);
   const accessible = group.accessibleLabel ?? group.name;
   const branchSubtitle = useMemo(
     () => subNode(prefs.showSubtitle && selected ? currentBranch : null),
@@ -137,7 +141,7 @@ const ProjectEntry = memo(function ProjectEntry({
               projectId={group.id}
               name={group.name}
               onCreateChat={newChat}
-              onOpenProject={() => void switchProject(group.id)}
+              onOpenProject={() => void dispatchSwitchProject(group.id)}
             />
             <button
               className="project-entry__new-chat"
@@ -194,10 +198,8 @@ export const AgentRailSections = memo(function AgentRailSections({
   onCreateProject: () => void;
   onShowMore: (projectId: string) => void;
 }) {
-  const activeArchived = useWorkbenchStore((s) => s.archivedChats);
-  const rawBranch = useWorkbenchStore(
-    (s) => s.selectedRepositoryStatus?.branch,
-  );
+  const activeArchived = useArchivedChats();
+  const rawBranch = useSelectedRepositoryBranch();
   const currentBranch =
     rawBranch && !rawBranch.endsWith(" (detached)") ? rawBranch : null;
   const readMarks = useChatReadMarks();
@@ -323,9 +325,7 @@ export const AgentRailSections = memo(function AgentRailSections({
                   type="button"
                   aria-label="New chat"
                   data-tooltip=""
-                  onClick={() =>
-                    void useWorkbenchStore.getState().openNewChatDraft()
-                  }
+                  onClick={() => void dispatchOpenNewChatDraft()}
                 >
                   <Plus size={14} aria-hidden="true" />
                 </button>

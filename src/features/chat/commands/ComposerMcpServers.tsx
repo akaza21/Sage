@@ -1,5 +1,10 @@
+import {
+  clearTerminalHandoffIfMatches,
+  setTerminalHandoffState,
+} from "../state/lazySelectors";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useChatWorkbench } from "../state/selectors";
+import { readProjectGeneration } from "../../../app/workbenchReads";
+
 import {
   mcpReconnectOffered,
   mcpSignInOffered,
@@ -212,22 +217,20 @@ export function ComposerMcpServers({
                           type="button"
                           className="pill-button pill-button--inline"
                           onClick={() => {
-                            const wb = useChatWorkbench;
                             const handoff = {
                               projectId: request.projectId,
                               projectGeneration: String(
-                                wb.getState().projectGeneration,
+                                readProjectGeneration(),
                               ),
                               chatId: request.chatId,
                               run: (
                                 type: ((text: string) => Promise<void>) | null,
                               ) => {
-                                if (wb.getState().terminalHandoff === handoff)
-                                  wb.setState({ terminalHandoff: null });
+                                clearTerminalHandoffIfMatches(handoff);
                                 void type?.("claude mcp");
                               },
                             };
-                            wb.setState({ terminalHandoff: handoff });
+                            setTerminalHandoffState(handoff);
                           }}
                         >
                           Open terminal

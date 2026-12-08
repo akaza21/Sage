@@ -1,4 +1,11 @@
 import {
+  dispatchOpenSettings,
+  dispatchSetSidebarView,
+  dispatchToggleSidebar,
+  useSidebarOpen,
+  useSidebarView,
+} from "../../app/workbenchReads";
+import {
   FileSearch,
   Files,
   GitBranch,
@@ -7,9 +14,9 @@ import {
 } from "../../ui/leanIcons";
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent } from "react";
 
-import { requestSettingsPage } from "../../app/workbenchSelectors";
-import type { SidebarView, WorkbenchState } from "../../app/store";
-import { useWorkbenchStore } from "../../app/store";
+import { requestSettingsPage } from "../../shared/state/workbenchSlots";
+import type { SidebarView } from "../../app/storeTypes";
+import { usePendingRepositoryChangesCount } from "../state/selectors";
 import { formatKeymapChords, keymapBinding } from "../../domain/keymapRegistry";
 import { usesMetaModifier } from "../../ui/shortcutLabel";
 import { renderRegisteredTool } from "../surfaceRegistry";
@@ -30,27 +37,18 @@ const views: Array<{
 
 const sidebarPanelId = "project-tools-panel";
 
-/** Source Control pending-change count across the workspace roots and
- * repositories discovered one level down. */
-function pendingChanges({ repositories, repositorySummaries }: WorkbenchState) {
-  let count = 0;
-  for (const root of repositories.roots) count += root.changes.length;
-  for (const summary of repositorySummaries) count += summary.changeCount;
-  return count;
-}
-
 function SidebarContent({ view }: { view: SidebarView }) {
   return renderRegisteredTool(view);
 }
 
 /** Editor's activity bar and side bar, the rail leading. */
 export function RightSidebar({ compact }: { compact: boolean }) {
-  const sidebarOpen = useWorkbenchStore((state) => state.sidebarOpen);
-  const sidebarView = useWorkbenchStore((state) => state.sidebarView);
-  const setSidebarView = useWorkbenchStore((state) => state.setSidebarView);
-  const toggleSidebar = useWorkbenchStore((state) => state.toggleSidebar);
-  const openSettings = useWorkbenchStore((state) => state.openSettings);
-  const changesBadge = useWorkbenchStore(pendingChanges);
+  const sidebarOpen = useSidebarOpen();
+  const sidebarView = useSidebarView();
+  const setSidebarView = dispatchSetSidebarView;
+  const toggleSidebar = dispatchToggleSidebar;
+  const openSettings = dispatchOpenSettings;
+  const changesBadge = usePendingRepositoryChangesCount();
   const panelRef = useRef<HTMLElement>(null);
   const railButtonRefs = useRef(new Map<SidebarView, HTMLButtonElement>());
   const restoreRailFocus = useRef<SidebarView | null>(null);

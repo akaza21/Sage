@@ -7,7 +7,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { clearAcpProjectionRegistry } from "../app/acp/acpProjectionRegistry";
+import { clearAcpProjectionRegistry } from "../features/chat/acp/state/acpProjectionRegistry";
 import { useWorkbenchStore } from "../app/store";
 import { useAgentSettingsState } from "../shared/state/agentSettingsState";
 import { resetBrowserDesktopForTests } from "../../tests/ui/simulator/browserDesktop";

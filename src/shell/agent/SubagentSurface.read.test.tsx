@@ -13,7 +13,7 @@ import type {
   RuntimeEpoch,
   SageAgentSessionId,
 } from "../../domain/acp";
-import { useSubagentPaneStore } from "../../app/subagentPaneStore";
+import { useSubagentPaneStore } from "../../shared/state/subagentPaneStore";
 import { projectRecentAgents } from "../artifacts/agentArtifactTabPresentation";
 import { AgentTaskSubagentSummary } from "./AgentTaskSubagentSummary";
 import { SubagentSurface } from "./SubagentSurface";

@@ -1,13 +1,11 @@
+import { Check, Copy, FileText, X, GitCompareArrows } from "../../ui/leanIcons";
 import {
-  Check,
-  Copy,
-  FileText,
-  GitCompareArrows,
   Globe,
   Maximize2,
-  X,
-} from "../../ui/leanIcons";
-import { Download, Workflow } from "../../ui/leanIconNodesLazy";
+  Download,
+  Workflow,
+} from "../../ui/leanIconNodesLazy";
+
 import {
   EDITORIAL_ZOOM_STEPS,
   type ArtifactHeadingEntry,

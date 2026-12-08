@@ -5,7 +5,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { useUiAppearanceStore } from "../../../app/uiAppearanceStore";
+import { useUiAppearanceStore } from "../../../shared/state/uiAppearanceStore";
 import { ChevronRight } from "../../../ui/leanIcons";
 
 import type { AcpItem, TurnProjection } from "../../../domain/acp";

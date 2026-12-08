@@ -18,7 +18,8 @@ import type {
 } from "../../../domain/sessionAccessMode";
 import { SESSION_ACCESS_MODE_SCOPE } from "../../../domain/sessionAccessMode";
 import { capitalizeLabel } from "../../../domain/text";
-import { Brain, Check, ChevronRight } from "../../../ui/leanIcons";
+import { Check, ChevronRight } from "../../../ui/leanIcons";
+import { Brain } from "../../../ui/leanIconNodesLazy";
 import { MenuPopover } from "../../../ui/MenuPopover";
 import { ModalDialog } from "../../../ui/ModalDialog";
 import { CHAT_ACCESS_ICONS as ICONS } from "./chatAccessIcons";

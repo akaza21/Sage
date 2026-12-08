@@ -6,7 +6,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { emptyChatOwnershipEntry } from "../../../app/chat/chatOwnershipProjection";
+import { emptyChatOwnershipEntry } from "../../project/state/chatOwnershipProjection";
 import { useWorkbenchStore } from "../../../app/store";
 import {
   attachContextToDraft,

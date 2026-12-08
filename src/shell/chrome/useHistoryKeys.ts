@@ -4,6 +4,7 @@ import {
   keymapBinding,
   matchesPlatformChord,
 } from "../../domain/keymapRegistry";
+import { loadEditorHistory } from "../../features/files";
 import { usesMetaModifier } from "../../ui/shortcutLabel";
 import {
   goBackToPreviousChat,
@@ -16,7 +17,7 @@ function travel(mode: WorkbenchWindowMode, forward: boolean) {
     void (forward ? goForwardToNextChat() : goBackToPreviousChat());
     return;
   }
-  void import("../../app/editor/editorHistory").then((history) =>
+  void loadEditorHistory().then((history) =>
     forward ? history.goForward() : history.goBack(),
   );
 }

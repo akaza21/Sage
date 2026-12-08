@@ -8,12 +8,15 @@ import {
   type RefObject,
 } from "react";
 
-import { chatPlacement, openChat } from "../../app/chat/openChat";
-import { useChatSearchWorkbench } from "./state/selectors";
+import { chatPlacement, openChat } from "../chat";
+import {
+  readChatSearchSnapshot,
+  subscribeChatSearchScope,
+} from "./state/selectors";
 import {
   openProjectCreation,
   useProjectCreationState,
-} from "../../app/workbenchSelectors";
+} from "../../shared/state/workbenchSlots";
 import { boundedError } from "../../domain/errors";
 import { projectChatSearchDesktop } from "./api/chatSearchDesktop";
 import { validateProjectChatSearchRequest } from "./chatSearchDomain";
@@ -37,9 +40,12 @@ import {
 import { lazyParts } from "../../ui/lazyPartsFactory";
 import type * as PaletteChunk from "./ChatSearchPalette";
 import {
+  readProjectList,
+  readUnscopedChats,
   useOpenProject,
-  useProjectTransitioning,
   useProjectList,
+  useProjectTransitioning,
+  useUnscopedChats,
 } from "../../app/workbenchReads";
 const PalettePart = lazyParts<typeof PaletteChunk>(
   () => import("./ChatSearchPalette"),
@@ -59,7 +65,7 @@ function searchStatus(
 }
 
 function matchesScope(scope: ChatSearchScope) {
-  return matchesChatSearchScope(useChatSearchWorkbench.getState(), scope);
+  return matchesChatSearchScope(readChatSearchSnapshot(), scope);
 }
 
 export function ChatSearchTrigger({
@@ -100,7 +106,7 @@ export function ChatSearchControl({
 } = {}) {
   const projectTransitioning = useProjectTransitioning();
   const projects = useProjectList();
-  const unscopedChats = useChatSearchWorkbench((state) => state.unscopedChats);
+  const unscopedChats = useUnscopedChats();
   const [open, setOpen] = useState(false);
   const [searchEnabled, setSearchEnabled] = useState(true);
   const [scope, setScope] = useState<ChatSearchScope | null>(null);
@@ -139,7 +145,7 @@ export function ChatSearchControl({
 
   useEffect(() => {
     if (!open || !scope) return;
-    return useChatSearchWorkbench.subscribe((state) => {
+    return subscribeChatSearchScope((state) => {
       if (!matchesChatSearchScope(state, scope)) {
         close(!useProjectCreationState.getState().open);
       }
@@ -150,7 +156,7 @@ export function ChatSearchControl({
     searchProjectId?: string,
     focusReturn?: (() => void) | null,
   ) => {
-    const state = useChatSearchWorkbench.getState();
+    const state = readChatSearchSnapshot();
     if (!state.project || state.projectTransitioning) return;
     requestGeneration.current += 1;
     focusReturnRef.current = focusReturn ?? null;
@@ -213,10 +219,8 @@ export function ChatSearchControl({
       const { runScopedChatSearch } = await import("./chatSearchExecution");
       const result = await runScopedChatSearch({
         searchProjectId: scope.searchProjectId,
-        folders: chatSearchFolderOptions(
-          useChatSearchWorkbench.getState().projects,
-        ),
-        privateFolders: useChatSearchWorkbench.getState().unscopedChats,
+        folders: chatSearchFolderOptions(readProjectList()),
+        privateFolders: readUnscopedChats(),
         projectGeneration: scope.projectGeneration,
         expectedTransitionEpoch: scope.transitionEpoch,
         query: normalized,
@@ -249,7 +253,7 @@ export function ChatSearchControl({
       close(false);
       return;
     }
-    const state = useChatSearchWorkbench.getState();
+    const state = readChatSearchSnapshot();
     const { attached, archived } = chatPlacement(
       state,
       result.projectId,

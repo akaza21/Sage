@@ -7,7 +7,7 @@ import {
   type PointerEvent,
   type RefObject,
 } from "react";
-import type { EditorChatPopoverMode } from "../../app/editor/editorReviewScopeStore";
+import type { EditorChatPopoverMode } from "../../features/chat";
 
 export type ResizeEdge = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
 type Box = { x: number; y: number; w: number; h: number; dock: number };

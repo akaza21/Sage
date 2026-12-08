@@ -33,7 +33,7 @@ import {
   reloadActiveEditor,
   saveAllEditors,
 } from "./editorConflictActions";
-import { storeEditorBridge } from "../../../app/editor/editorOperations";
+import { storeEditorBridge } from "./editorOperations";
 import { useWorkbenchStore } from "../../../app/store";
 import { tab as makeTab } from "../../../test/__tests__/factories";
 

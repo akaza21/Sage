@@ -2,7 +2,7 @@ import type { RepositoryRemoteAction, RepositoryRemoteSlice } from "./types";
 import type { StateCreator } from "zustand";
 
 import { desktop } from "../../../services/desktop";
-import { runRepositoryCommand } from "../../../app/project/runRepositoryCommand";
+import { runRepositoryCommand } from "./runRepositoryCommand";
 import type { WorkbenchState } from "../../../app/storeTypes";
 
 export const createRepositoryRemoteSlice: StateCreator<

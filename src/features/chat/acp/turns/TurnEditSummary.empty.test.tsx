@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { expect, it } from "vitest";
-import { snapshotPage } from "../../../../app/chat/agentDiff.fixture";
+import { snapshotPage } from "../../state/agentDiff.fixture";
 import { TurnEditSummary } from "./TurnEditSummary";
 it("hides the chat file summary when incomplete capture has no known edits", () => {
   const page = snapshotPage();

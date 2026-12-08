@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   acpProjectionStoreFor,
   clearAcpProjectionRegistry,
-} from "../../../app/acp/acpProjectionRegistry";
+} from "../acp/state/acpProjectionRegistry";
 import type {
   AcpChatPage,
   ProjectionRevision,

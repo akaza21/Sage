@@ -1,5 +1,5 @@
 import { memo, useEffect, type RefObject } from "react";
-import { useAcpPageSelect } from "../../../app/acp/acpPageSelectors";
+import { useAcpPageSelect } from "../acp/state/acpPageSelectors";
 import { ArrowDown } from "../../../ui/leanIcons";
 import { useFollowEnd } from "./useFollowEnd";
 

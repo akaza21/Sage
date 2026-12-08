@@ -116,7 +116,7 @@ test("CP-44 virtual jumps mount retained turns and retain the anchor after prepe
     .toBeLessThanOrEqual(1);
   await page.evaluate(async () => {
     const { acpProjectionStoreFor } =
-      await import("/src/app/acp/acpProjectionRegistry.ts");
+      await import("/src/features/chat/acp/state/acpProjectionRegistry.ts");
     const store = acpProjectionStoreFor("journey-chat-alpha");
     const { scope, page } = store.getState();
     const first = page!.turns[0]!;

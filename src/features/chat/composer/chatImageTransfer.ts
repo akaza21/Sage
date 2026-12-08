@@ -1,4 +1,4 @@
-import { getChatSlice } from "../../../app/store";
+import { dispatchAttachChatContext } from "../../../app/workbenchReads";
 import {
   MAX_IMAGE_UPLOAD_BYTES,
   imageUploadLimitMessage,
@@ -83,7 +83,7 @@ export async function uploadChatImages(
         label: file.name.slice(0, 80),
       },
     );
-    if (!getChatSlice().attachChatContext(intent, image)) {
+    if (!dispatchAttachChatContext(intent, image)) {
       await removeChatImage(intent, image.artifactId);
       throw new Error("Chat changed before the image could be attached.");
     }

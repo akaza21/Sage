@@ -6,11 +6,11 @@ import {
   AgentSessionChromeContext,
   clearAgentChatOwner,
   pinAgentChatOwner,
-} from "../../app/chat/agentChatOwner";
+} from "../../shared/state/agentChatOwner";
 import {
   acpProjectionStoreFor,
   clearAcpProjectionRegistry,
-} from "../../app/acp/acpProjectionRegistry";
+} from "./acp/state/acpProjectionRegistry";
 import { useWorkbenchStore } from "../../app/store";
 import type {
   AcpChatPage,

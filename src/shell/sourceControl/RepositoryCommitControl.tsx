@@ -1,7 +1,15 @@
 import { ModalDialog } from "../../ui/ModalDialog";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
-import { useWorkbenchStore } from "../../app/store";
+import {
+  dispatchAbortInProgress,
+  dispatchClearRepositoryCommitError,
+  dispatchCommitRepository,
+  dispatchContinueCherryPick,
+  dispatchContinueRebase,
+  dispatchContinueRevert,
+  useRepositoryCommitErrorForRoot,
+} from "../state/sourceControlSelectors";
 import {
   formatKeymapChords,
   keymapBinding,
@@ -17,10 +25,7 @@ import {
 } from "../../domain/gitCommit";
 import { isConflictedChange } from "../../domain/gitMutation";
 import type { RootRepositoryStatus } from "../../domain/repository";
-import {
-  mutateSourceGroup,
-  sourceActionChanges,
-} from "../../features/git/sourceControlActions";
+import { mutateSourceGroup, sourceActionChanges } from "../../features/git";
 import { SearchablePicker } from "../../ui/SearchablePicker";
 
 interface RepositoryCommitControlProps {
@@ -57,11 +62,7 @@ export function RepositoryCommitControl({
   const helpId = `${id}-h`;
   const validationId = `${id}-v`;
   const errorId = `${id}-e`;
-  const error = useWorkbenchStore((state) =>
-    state.repositoryCommitError?.rootId === repository.rootId
-      ? state.repositoryCommitError
-      : null,
-  );
+  const error = useRepositoryCommitErrorForRoot(repository.rootId);
   const sequence = exclusiveGitSequence(repository);
   const historyContinue =
     sequence && sequence !== "merge"
@@ -118,7 +119,6 @@ export function RepositoryCommitControl({
     }
   }, [submitting]);
 
-  const wb = () => useWorkbenchStore.getState();
   const runSubmit = async (work: () => Promise<boolean | void>) => {
     setSubmitting(true);
     const result = await work();
@@ -139,7 +139,7 @@ export function RepositoryCommitControl({
         const staged =
           !stageAll || (await mutateSourceGroup(repository, "stage"));
         return staged
-          ? wb().commitRepository(repository.rootId, message)
+          ? dispatchCommitRepository(repository.rootId, message)
           : false;
       })
     ) {
@@ -186,7 +186,7 @@ export function RepositoryCommitControl({
           }
           onChange={(event) => {
             setMessage(event.target.value);
-            wb().clearRepositoryCommitError(repository.rootId);
+            dispatchClearRepositoryCommitError(repository.rootId);
           }}
           onKeyDown={(event) => {
             if (matchesPlatformChord(commitBinding, event, usesMeta)) {
@@ -223,7 +223,9 @@ export function RepositoryCommitControl({
               disabled={abortDisabled}
               onClick={() => {
                 if (!abortDisabled)
-                  void runSubmit(() => wb().abortInProgress(repository.rootId));
+                  void runSubmit(() =>
+                    dispatchAbortInProgress(repository.rootId),
+                  );
               }}
             >
               {`${submitting ? "Aborting" : "Abort"} ${abortName}${submitting ? "…" : ""}`}
@@ -237,14 +239,13 @@ export function RepositoryCommitControl({
               onClick={() => {
                 if (!continueDisabled)
                   void runSubmit(() => {
-                    const store = wb();
                     const actions = {
-                      cherryPick: store.continueCherryPick,
-                      revert: store.continueRevert,
+                      cherryPick: dispatchContinueCherryPick,
+                      revert: dispatchContinueRevert,
                     };
                     return (
                       actions[historyContinue as keyof typeof actions] ??
-                      store.continueRebase
+                      dispatchContinueRebase
                     )(repository.rootId);
                   });
               }}

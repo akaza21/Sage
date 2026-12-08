@@ -11,9 +11,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   acpProjectionStoreFor,
   clearAcpProjectionRegistry,
-} from "../../app/acp/acpProjectionRegistry";
+} from "../../features/chat/acp/state/acpProjectionRegistry";
 import { useWorkbenchStore } from "../../app/store";
-import { useSubagentPaneStore } from "../../app/subagentPaneStore";
+import { useSubagentPaneStore } from "../../shared/state/subagentPaneStore";
 import type { AcpChatPage, AcpItem, TurnProjection } from "../../domain/acp";
 import type { WorkbenchTab } from "../../domain/chat";
 import { AgentTaskHeader } from "./AgentTaskHeader";

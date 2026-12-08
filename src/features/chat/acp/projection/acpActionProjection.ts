@@ -2,10 +2,21 @@ import type { AcpChatPage, AcpMutationResult } from "../../../../domain/acp";
 import type {
   AcpProjectionScope,
   ProjectionCommitDisposition,
-} from "../../../../app/acp/acpProjectionStore";
+} from "../state/acpProjectionStore";
 import type { AcpActionContext } from "./acpActionTypes";
+import { AcpDesktopError } from "../../../../services/acpDesktop";
 import { harnessSignInFailures } from "../../../../services/acpHarnessDesktop";
 import { currentSession } from "../turns/acpTurnState";
+
+export const IDLE_ATTACHMENT_PROMPT = "Please respond to the attached context.";
+
+export function typedError(error: unknown): AcpDesktopError {
+  if (error instanceof AcpDesktopError) return error;
+  return new AcpDesktopError({
+    kind: "internal",
+    message: "The ACP action failed safely.",
+  });
+}
 
 export function sameScope(
   context: AcpActionContext | null,

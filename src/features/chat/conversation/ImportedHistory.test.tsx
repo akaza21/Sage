@@ -9,7 +9,7 @@ vi.mock("../../../ports/nativeInvoke", async (original) => ({
   invokeNative,
 }));
 
-import { acpProjectionStoreFor } from "../../../app/acp/acpProjectionRegistry";
+import { acpProjectionStoreFor } from "../acp/state/acpProjectionRegistry";
 import { useWorkbenchStore } from "../../../app/store";
 import type { AcpChatPage } from "../../../domain/acp";
 import { ImportedHistory } from "./ImportedHistory";

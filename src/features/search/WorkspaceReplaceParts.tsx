@@ -5,7 +5,8 @@ import type { Dispatch, SetStateAction } from "react";
 
 import { utf8ByteLength } from "../../domain/text";
 import type { ResourceRef } from "../../domain/resource";
-import { LoaderCircle, Replace, ReplaceAll } from "../../ui/leanIcons";
+import { LoaderCircle, Replace } from "../../ui/leanIcons";
+import { ReplaceAll } from "../../ui/leanIconNodesLazy";
 import type { WorkspaceSearchState } from "./useWorkspaceSearch";
 import type {
   MatchPosition,

@@ -5,7 +5,7 @@ import {
 } from "../../../domain/chatTitle";
 import type { BootstrapSnapshot } from "../../../domain/project";
 import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
-import { currentProjectLayout } from "../../../app/project/projectProjection";
+import { currentProjectLayout } from "../../project";
 import type { WorkbenchState } from "../../../app/storeTypes";
 import {
   commitIdentityChatResult,
@@ -15,7 +15,7 @@ import {
   matchesLayout,
   matchesRenameProjection,
   type ProjectionOutcome,
-} from "../../../app/chat/chatTransitions";
+} from "./chatTransitions";
 import type { ChatSlice } from "./types";
 
 const validId = (id: unknown): id is string =>

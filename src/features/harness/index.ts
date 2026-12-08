@@ -1,5 +1,4 @@
 export { HarnessLoginAction } from "./HarnessSignInAction";
-export { getHarnessSlice, useHarnessSlice } from "../../app/store";
 export type { HarnessDiscoveryPhase } from "./state/types";
 export type { HarnessAuthRecovery } from "./HarnessSignInRecovery";
 export {
@@ -21,5 +20,16 @@ export {
   useHarnessModels,
   useHarnesses,
   useSelectedHarnessId,
+} from "../../app/workbenchReads";
+export {
+  dispatchLogoutHarness,
+  dispatchSignInHarnessWith,
   useSelectedModelId,
 } from "./state/selectors";
+export {
+  cachedHarnessModels,
+  harnessModelCache,
+  harnessModelIdentity,
+  rememberHarnessModels,
+} from "./state/harnessModelCache";
+export { loadHarnessSignInStatus } from "./featureLoaders";

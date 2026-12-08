@@ -1,55 +1,48 @@
 import { useWorkbenchStore } from "../../../app/store";
-import type { HarnessDefinition, ModelOption } from "../../../domain/harness";
-import type { HarnessDiscoveryPhase } from "./types";
-import type { ScopedWorkbenchStore } from "../../../app/storeTypes";
+import { callAction, readField } from "../../../app/workbenchReads";
+import type { HarnessDefinition } from "../../../domain/harness";
 
-// <keys>
-export type HarnessWorkbenchKey =
-  | "agentCenter"
-  | "chatUiById"
-  | "harnessAccount"
-  | "harnessAccountReadStartedAt"
-  | "harnessDiscoveryPhase"
-  | "harnessRequestGeneration"
-  | "harnesses"
-  | "models"
-  | "nativeTransitionEpoch"
-  | "newChatDraft"
-  | "pendingHarnessSignIn"
-  | "project"
-  | "projectTransitioning"
-  | "retryHarnessDiscovery"
-  | "selectDraftHarness"
-  | "selectHarness"
-  | "selectedHarnessId"
-  | "selectedModelId"
-  | "signInHarnessWith";
-// </keys>
+export const useSelectedModelId = /*#__PURE__*/ readField("selectedModelId");
 
-export const useHarnessWorkbench: ScopedWorkbenchStore<HarnessWorkbenchKey> =
-  useWorkbenchStore;
-
-/** Every discovered harness, in discovery order. */
-export function useHarnesses(): HarnessDefinition[] {
-  return useHarnessWorkbench((state) => state.harnesses);
+export function useCanCancelHarnessSignIn(
+  bindingId: string | null | undefined,
+  menuItem: boolean,
+): boolean {
+  return useWorkbenchStore(
+    (state) =>
+      menuItem &&
+      Boolean(bindingId) &&
+      state.pendingHarnessSignIn?.bindingId === bindingId,
+  );
 }
 
-/** The harness new chats start with; models derive from it. */
-export function useSelectedHarnessId(): string | null {
-  return useHarnessWorkbench((state) => state.selectedHarnessId);
+export function useHarnessRefreshRequirement(
+  harness: HarnessDefinition,
+  check: boolean,
+): string | null {
+  return useWorkbenchStore((state) => {
+    if (!check || harness.installState !== "available") {
+      return null;
+    }
+    if (!harness.accountModelDiscovery || !harness.bindingId) {
+      return null;
+    }
+    if (!state.project || state.projectTransitioning) {
+      return "Open a workspace first.";
+    }
+    if (state.selectedHarnessId !== harness.id) {
+      return `Select ${harness.name} to check sign-in.`;
+    }
+    if (
+      state.harnessDiscoveryPhase === "checking" ||
+      state.pendingHarnessSignIn
+    ) {
+      return "Harness is busy.";
+    }
+    return null;
+  });
 }
 
-/** Where harness discovery stands (idle, running, ready or failed). */
-export function useHarnessDiscoveryPhase(): HarnessDiscoveryPhase {
-  return useHarnessWorkbench((state) => state.harnessDiscoveryPhase);
-}
-
-/** The models the selected harness offers. */
-export function useHarnessModels(): ModelOption[] {
-  return useHarnessWorkbench((state) => state.models);
-}
-
-/** The model new chats start with, or null for the harness default. */
-export function useSelectedModelId(): string | null {
-  return useHarnessWorkbench((state) => state.selectedModelId);
-}
+export const dispatchSignInHarnessWith =
+  /*#__PURE__*/ callAction("signInHarnessWith");
+export const dispatchLogoutHarness = /*#__PURE__*/ callAction("logoutHarness");

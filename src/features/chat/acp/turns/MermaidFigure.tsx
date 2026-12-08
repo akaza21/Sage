@@ -6,7 +6,7 @@ import {
   useState,
   type CSSProperties,
 } from "react";
-import { pinnedAgentChatOwner } from "../../../../app/chat/agentChatOwner";
+import { pinnedAgentChatOwner } from "../../../../shared/state/agentChatOwner";
 import { ChevronRight, Copy } from "../../../../ui/leanIcons";
 import { Workflow } from "../../../../ui/leanIconNodesLazy";
 import { openAgentPaneView } from "../../../../shared/state/agentPaneViewOpen";

@@ -2,33 +2,35 @@ import { validateAttachedContexts } from "../../../../domain/attachedContext";
 import type { AttachedContext } from "../../../../domain/attachedContext";
 import type {
   AcpChatPage,
+  AcpConfigValue,
+  AcpSessionAction,
   AgentSessionProjection,
   ClientIntentId,
   CuratedBindingId,
   CuratedModelId,
+  SageTurnId,
   SendAcpTurnRequest,
   StagedSelection,
 } from "../../../../domain/acp";
 import type {
   AcpProjectionScope,
   ProjectionCommitDisposition,
-} from "../../../../app/acp/acpProjectionStore";
-import { chatAccessDraftPort } from "../../../../app/chat/chatAccessDraftPort";
+} from "../state/acpProjectionStore";
+import { chatAccessDraftPort } from "../../state/chatAccessDraftPort";
 import { AcpDesktopError, acpDesktop } from "../../../../services/acpDesktop";
+import { currentSession } from "../turns/acpTurnState";
 import {
   IDLE_ATTACHMENT_PROMPT,
-  createAcpSessionActions,
+  createActionProjectionCommit,
+  sameScope,
   typedError,
-} from "./acpSessionActions";
-import { currentSession } from "../turns/acpTurnState";
-import { createActionProjectionCommit, sameScope } from "./acpActionProjection";
+} from "./acpActionProjection";
 import { createClientIntentFactory } from "./clientIntent";
 import { currentNonterminalTurn } from "../turns/currentNonterminalTurn";
 import type {
   FirstCommandHold,
   SlashCommandPort,
 } from "../../commands/slashCommandTurn";
-import { createSessionActionRunner } from "../controls/sessionAction";
 
 import type {
   AcpActionCommands,
@@ -361,23 +363,53 @@ export function createAcpActionController(dependencies: AcpActionDependencies) {
     );
   };
 
+  let sessionActionsPromise: Promise<
+    ReturnType<typeof import("./acpSessionActions").createAcpSessionActions>
+  > | null = null;
+  const loadSessionActions = () =>
+    (sessionActionsPromise ??= import("./acpSessionActions").then(
+      ({ createAcpSessionActions }) =>
+        createAcpSessionActions({
+          ...commands,
+          steerTurn: commands.steerTurn ?? acpDesktop.steerTurn,
+          getContext,
+          enqueue,
+          apply,
+          sameScope,
+          nextIntentId,
+        }),
+    ));
+
   return {
     submit,
-    runSessionAction: createSessionActionRunner({
-      getContext,
-      enqueue,
-      apply,
-      nextIntentId,
-      run: commands.runSessionAction ?? acpDesktop.runSessionAction,
-    }),
-    ...createAcpSessionActions({
-      ...commands,
-      steerTurn: commands.steerTurn ?? acpDesktop.steerTurn,
-      getContext,
-      enqueue,
-      apply,
-      sameScope,
-      nextIntentId,
-    }),
+    runSessionAction: (action: AcpSessionAction): Promise<AcpActionOutcome> =>
+      import("../controls/sessionAction").then(
+        ({ createSessionActionRunner }) =>
+          createSessionActionRunner({
+            getContext,
+            enqueue,
+            apply,
+            nextIntentId,
+            run: commands.runSessionAction ?? acpDesktop.runSessionAction,
+          })(action),
+      ),
+    steer: (
+      prompt: string,
+      attachedContext: readonly AttachedContext[],
+      queuedMessageId?: ClientIntentId,
+    ) =>
+      loadSessionActions().then((s) =>
+        s.steer(prompt, attachedContext, queuedMessageId),
+      ),
+    cancel: (turnId: SageTurnId) =>
+      loadSessionActions().then((s) => s.cancel(turnId)),
+    close: () => loadSessionActions().then((s) => s.close()),
+    end: () => loadSessionActions().then((s) => s.end()),
+    setSessionMode: (modeId: string) =>
+      loadSessionActions().then((s) => s.setSessionMode(modeId)),
+    setSessionConfigOption: (configId: string, value: AcpConfigValue) =>
+      loadSessionActions().then((s) =>
+        s.setSessionConfigOption(configId, value),
+      ),
   };
 }

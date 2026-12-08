@@ -10,7 +10,7 @@ import { errorMessage } from "../../../domain/errors";
 import { sameResource } from "../../../domain/resourceIdentity";
 import type { ResourceRef } from "../../../domain/resource";
 import type { EditorPort } from "../../../ports/workbenchPorts";
-import { isDeletedOnDisk } from "./editorDisk";
+import { isDeletedOnDisk } from "./editorContent";
 import type { EditorStateBridge } from "./fileEditorController";
 import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
 

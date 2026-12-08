@@ -1,9 +1,9 @@
-import { useOutlineWorkbench } from "./state/selectors";
 import { resourceKey } from "../../domain/resourceIdentity";
 import { outlineSummaryTitle } from "./OutlineTree";
 import { OutlineTree } from "./OutlineTree";
 import { useSyntaxOutline } from "./useSyntaxOutline";
 import {
+  dispatchOpenFileLocation,
   useNativeTransitionEpoch,
   useOpenProjectId,
 } from "../../app/workbenchReads";
@@ -28,7 +28,7 @@ export function OutlineSurface() {
           symbols={symbols}
           onOpen={(symbol) => {
             if (!projectId) return;
-            void useOutlineWorkbench.getState().openFileLocation({
+            void dispatchOpenFileLocation({
               projectId,
               transitionEpoch,
               resource,

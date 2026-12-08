@@ -1,5 +1,5 @@
-import type { ChatRowAction, ChatRowError } from "../../features/chat/agent";
-import { useWorkbenchStore } from "../../app/store";
+import { useDismissChatRowError } from "../state/railLazySelectors";
+import type { ChatRowAction, ChatRowError } from "../../features/chat";
 import { Notice } from "../../ui/Notice";
 import { chatRowErrorId } from "./chatRowError";
 
@@ -10,7 +10,7 @@ export default function ChatRowErrorNotice({
   error: ChatRowError;
   focusAfterDismiss: (action: ChatRowAction) => HTMLElement | null;
 }) {
-  const dismiss = useWorkbenchStore((state) => state.dismissChatRowError);
+  const dismiss = useDismissChatRowError();
   return (
     <div className="chat-row-error">
       <Notice

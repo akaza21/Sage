@@ -10,7 +10,7 @@ import { AcpAnnouncementRegions } from "./AcpAnnouncementRegions";
 import { AcpChatProjection } from "./AcpChatProjection";
 import { TurnHeader } from "../turns/TurnHeader";
 import { StrictMode } from "react";
-import { snapshotPage } from "../../../../app/chat/agentDiff.fixture";
+import { snapshotPage } from "../../state/agentDiff.fixture";
 import * as editingFiles from "../turns/turnOwnerHelpers";
 
 afterEach(() => {

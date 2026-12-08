@@ -31,32 +31,9 @@ export const ArrowUp = /* @__PURE__ */ leanIcon("arrow-up", [
   "m5 12 7-7 7 7",
   "M12 19V5",
 ]);
-export const Bot = /* @__PURE__ */ leanIcon("bot", [
-  "M12 8V4H8",
-  ["rect", { width: "16", height: "12", x: "4", y: "8", rx: "2" }],
-  "M2 14h2",
-  "M20 14h2",
-  "M15 13v2",
-  "M9 13v2",
-]);
-export const Box = /* @__PURE__ */ leanIcon("box", [
-  "M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z",
-  "m3.3 7 8.7 5 8.7-5",
-  "M12 22V12",
-]);
 export const Braces = /* @__PURE__ */ leanIcon("braces", [
   "M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5c0 1.1.9 2 2 2h1",
   "M16 21h1a2 2 0 0 0 2-2v-5c0-1.1.9-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1",
-]);
-export const Brain = /* @__PURE__ */ leanIcon("brain", [
-  "M12 18V5",
-  "M15 13a4.17 4.17 0 0 1-3-4 4.17 4.17 0 0 1-3 4",
-  "M17.598 6.5A3 3 0 1 0 12 5a3 3 0 1 0-5.598 1.5",
-  "M17.997 5.125a4 4 0 0 1 2.526 5.77",
-  "M18 18a4 4 0 0 0 2-7.464",
-  "M19.967 17.483A4 4 0 1 1 12 18a4 4 0 1 1-7.967-.517",
-  "M6 18a4 4 0 0 1-2-7.464",
-  "M6.003 5.125a4 4 0 0 0-2.526 5.77",
 ]);
 export const CaseSensitive = /* @__PURE__ */ leanIcon("case-sensitive", [
   "m2 16 4.039-9.69a.5.5 0 0 1 .923 0L11 16",
@@ -70,13 +47,6 @@ export const ChevronDown = /* @__PURE__ */ leanIcon("chevron-down", [
 ]);
 export const ChevronRight = /* @__PURE__ */ leanIcon("chevron-right", [
   "m9 18 6-6-6-6",
-]);
-export const ChevronUp = /* @__PURE__ */ leanIcon("chevron-up", [
-  "m18 15-6-6-6 6",
-]);
-export const Columns2 = /* @__PURE__ */ leanIcon("columns2 lucide-columns-2", [
-  ["rect", { width: "18", height: "18", x: "3", y: "3", rx: "2" }],
-  "M12 3v18",
 ]);
 export const Circle = /* @__PURE__ */ leanIcon("circle", [
   ["circle", { cx: "12", cy: "12", r: "10" }],
@@ -93,5 +63,9 @@ export const CircleX = /* @__PURE__ */ leanIcon("circle-x", [
 ]);
 export const Command = /* @__PURE__ */ leanIcon("command", [
   "M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3",
+]);
+export const Copy = /* @__PURE__ */ leanIcon("copy", [
+  ["rect", { width: "14", height: "14", x: "8", y: "8", rx: "2", ry: "2" }],
+  "M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2",
 ]);
 export { AlertTriangle as TriangleAlert, CircleX as XCircle };

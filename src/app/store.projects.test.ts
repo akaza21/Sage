@@ -24,7 +24,7 @@ import {
   acpProjectionStoreFor,
   pinAcpProjectionIds,
   releaseAcpProjectionStore,
-} from "./acp/acpProjectionRegistry";
+} from "../features/chat/acp/state/acpProjectionRegistry";
 
 const projectPort = getWorkbenchPorts().project;
 const repositoryPort = getWorkbenchPorts().repository;

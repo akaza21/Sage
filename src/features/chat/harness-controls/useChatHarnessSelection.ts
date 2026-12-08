@@ -1,7 +1,7 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
 
-import { useAcpStructuralPage } from "../../../app/acp/acpPageSelectors";
+import { useAcpStructuralPage } from "../acp/state/acpPageSelectors";
 
 import type { HarnessDiscoveryPhase } from "../../harness";
 import { preferredModelId } from "../../../domain/harness";
@@ -9,12 +9,21 @@ import {
   cachedHarnessModels,
   harnessModelIdentity,
   harnessModelCache,
-} from "../../../app/harnessModelCache";
+} from "../../harness";
 import {
-  useChatWorkbench,
-  useChatHarnesses,
-  useChatSelectedHarnessId,
-  useChatHarnessDiscoveryPhase,
+  dispatchCaptureChatOwnership,
+  dispatchSelectHarness,
+  dispatchSelectModel,
+  readWorkbenchNavigationSnapshot as readChatWorkbenchSnapshot,
+  useHarnesses as useChatHarnesses,
+  useHarnessDiscoveryPhase as useChatHarnessDiscoveryPhase,
+  useSelectedHarnessId as useChatSelectedHarnessId,
+} from "../../../app/workbenchReads";
+import { dispatchSetChatHarnessSelection } from "../state/chatActionSelectors";
+import {
+  useChatOwnedHarnessId,
+  useChatSelectedModelId,
+  useModelsForSelectedHarness,
 } from "../state/selectors";
 import type { AcpChatPage } from "../../../domain/acp";
 import type {
@@ -89,26 +98,16 @@ export function useChatHarnessSelection(chatId?: string): {
 } {
   const harnesses = useChatHarnesses();
   const globallySelectedHarnessId = useChatSelectedHarnessId();
-  const selectedModelId = useChatWorkbench((state) =>
-    chatId === undefined
-      ? state.selectedModelId
-      : (state.chatUiById[chatId]?.modelId ?? null),
-  );
+  const selectedModelId = useChatSelectedModelId(chatId);
   const inherited = useInheritedComposerModel(chatId ?? null);
-  const ownedHarnessId = useChatWorkbench((state) =>
-    chatId ? state.chatUiById[chatId]?.harnessId : null,
-  );
+  const ownedHarnessId = useChatOwnedHarnessId(chatId);
   const harnessDiscoveryPhase = useChatHarnessDiscoveryPhase();
-  const {
-    captureChatOwnership,
-    setChatHarnessSelection,
-    selectHarness,
-    selectModel,
-  } = useChatWorkbench.getState();
+  const captureChatOwnership = dispatchCaptureChatOwnership;
+  const setChatHarnessSelection = dispatchSetChatHarnessSelection;
+  const selectHarness = dispatchSelectHarness;
+  const selectModel = dispatchSelectModel;
   const selectedHarnessId = ownedHarnessId ?? globallySelectedHarnessId;
-  const globalModels = useChatWorkbench((state) =>
-    selectedHarnessId === state.selectedHarnessId ? state.models : null,
-  );
+  const globalModels = useModelsForSelectedHarness(selectedHarnessId);
   const harnessDefinition =
     harnesses.find((harness) => harness.id === selectedHarnessId) ?? null;
   const projectionEnabled =
@@ -205,7 +204,7 @@ export function useChatHarnessSelection(chatId?: string): {
       await (preferredModel != null
         ? selectHarness(harnessId, false, preferredModel)
         : selectHarness(harnessId));
-      const state = useChatWorkbench.getState();
+      const state = readChatWorkbenchSnapshot();
       if (
         ownership &&
         request === selectionRequest.current &&

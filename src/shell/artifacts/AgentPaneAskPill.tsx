@@ -1,6 +1,10 @@
+import {
+  dispatchActivateTab,
+  dispatchCaptureChatOwnership,
+  dispatchSetChatComposer,
+} from "../../app/workbenchReads";
 import { useRef, useState, type FormEvent } from "react";
 import { ArrowUp } from "../../ui/leanIcons";
-import { useWorkbenchStore } from "../../app/store";
 import { MAX_CHAT_COMPOSER_BYTES } from "../../domain/chatOwnership";
 import { DictationMicButton } from "../../features/chat";
 import { useFieldDictation } from "../../features/chat";
@@ -28,10 +32,9 @@ export function AgentPaneAskPill({
     event.preventDefault();
     const prompt = text.trim();
     if (!prompt) return;
-    await useWorkbenchStore.getState().activateTab(chatId);
-    const state = useWorkbenchStore.getState();
-    const intent = state.captureChatOwnership(chatId);
-    if (!intent || !state.setChatComposer(intent, prompt)) return;
+    await dispatchActivateTab(chatId);
+    const intent = dispatchCaptureChatOwnership(chatId);
+    if (!intent || !dispatchSetChatComposer(intent, prompt)) return;
     setText("");
     onRestore();
     const sel = `.agent-chat-pane[data-chat-id="${CSS.escape(chatId)}"] form.composer`;

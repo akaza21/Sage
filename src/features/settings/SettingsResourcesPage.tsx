@@ -5,7 +5,7 @@ import {
   getResourceTelemetryHistory,
   getResourceTelemetrySnapshot,
   setResourceMonitorActive,
-} from "./api/settingsApi";
+} from "./api/resourceTelemetryApi";
 import { Notice } from "../../ui/Notice";
 import { RefreshCw } from "../../ui/leanIcons";
 import {

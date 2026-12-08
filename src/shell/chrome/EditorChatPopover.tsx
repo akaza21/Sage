@@ -1,3 +1,4 @@
+import { useOpenProjectId } from "../../app/workbenchReads";
 import {
   useEffect,
   useLayoutEffect,
@@ -7,22 +8,26 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
-import { MessageSquare, Minus, PanelRightClose, X } from "../../ui/leanIcons";
-import { PictureInPicture2 } from "../../ui/leanIconNodesLazy";
+import { MessageSquare, PanelRightClose, X } from "../../ui/leanIcons";
+import { Minus, PictureInPicture2 } from "../../ui/leanIconNodesLazy";
 
-import { acpProjectionStoreFor } from "../../app/acp/acpProjectionRegistry";
+import {
+  acpProjectionStoreFor,
+  clearEditorReviewSession,
+  loadChatSurface as loadChatSurfaceModule,
+  reviewFilesForScope,
+  useEditorReviewScopeStore,
+} from "../../features/chat";
 import {
   AgentChatOwnerScopeContext,
   AgentSessionChromeContext,
   pinAgentChatOwner,
   releaseAgentChatOwner,
-} from "../../app/chat/agentChatOwner";
+} from "../../shared/state/agentChatOwner";
 import {
-  clearEditorReviewSession,
-  reviewFilesForScope,
-  useEditorReviewScopeStore,
-} from "../../app/editor/editorReviewScopeStore";
-import { useWorkbenchStore } from "../../app/store";
+  useChatTabTitle,
+  useChatUiState,
+} from "../state/editorReviewSelectors";
 import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
 import {
   edgeStyle,
@@ -34,7 +39,7 @@ import { registerAgentWorkbenchSlots } from "../registerAgentWorkbenchSlots";
 registerAgentWorkbenchSlots();
 
 const loadChatSurface = () =>
-  import("../../features/chat/ChatSurface").then((m) => ({
+  loadChatSurfaceModule().then((m) => ({
     default: m.ChatSurface,
   }));
 
@@ -70,17 +75,10 @@ function IconBtn({
 export function EditorChatPopover() {
   const { session, lastExpandedPopoverMode, setPopoverMode } =
     useEditorReviewScopeStore();
-  const projectId = useWorkbenchStore((s) => s.project?.id ?? null);
+  const projectId = useOpenProjectId();
   const chatId = session?.chatId ?? null;
-  const rawTitle = useWorkbenchStore(
-    (s) =>
-      (chatId
-        ? s.tabs.find((t) => t.id === chatId && t.kind === "chat")?.title
-        : null) ?? null,
-  );
-  const chatUi = useWorkbenchStore((s) =>
-    chatId ? s.chatUiById[chatId] : undefined,
-  );
+  const rawTitle = useChatTabTitle(chatId);
+  const chatUi = useChatUiState(chatId);
   const commentCount = chatUi?.attachedContext?.length ?? 0;
   const projectionStore = useMemo(
     () => acpProjectionStoreFor(chatId),

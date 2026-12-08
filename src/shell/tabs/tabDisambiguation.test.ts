@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { WorkbenchTab } from "../../domain/chat";
-import { disambiguateTabFolders } from "./tabDisambiguation";
+import { disambiguateTabFolders } from "../state/tabStripSelectors";
 
 function makeTab(
   id: string,

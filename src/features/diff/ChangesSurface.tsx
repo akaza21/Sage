@@ -1,6 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useChangesPage } from "./changesFileDiffCache";
-import { useDiffWorkbench } from "./state/selectors";
 import type { AcpChatPage } from "../../domain/acp/acpProjection";
 import { resourceKey } from "../../domain/resourceIdentity";
 import { isTauriRuntime } from "../../ports/desktopRuntime";
@@ -9,6 +8,7 @@ import { useTurnWorkspaceChanges } from "../chat";
 import {
   latestCurrentSessionTurn,
   OPEN_REVIEW_IN_EDITOR_EVENT,
+  openChangesReviewInEditor,
   projectChanges,
   toEditorReviewFile,
   type ChangesScope,
@@ -28,7 +28,11 @@ import {
 import { StackedChangesList } from "./StackedChangesList";
 import "./changes.css";
 import { useGitStatus } from "../git";
-import { useOpenProject } from "../../app/workbenchReads";
+import {
+  dispatchOpenDiff,
+  dispatchRefreshRepository,
+  useOpenProject,
+} from "../../app/workbenchReads";
 
 const SPLIT_MIN_WIDTH = 620;
 const RAIL_SIDE_MIN_WIDTH = 640;
@@ -56,7 +60,7 @@ export const ChangesSurface = memo(function ChangesSurface({
   );
   const repositories = useGitStatus();
   const project = useOpenProject();
-  const refreshRepository = useDiffWorkbench((s) => s.refreshRepository);
+  const refreshRepository = dispatchRefreshRepository;
   const requestedScope = paneState.options?.scope ?? null;
   const focusResourceKey = paneState.options?.focusResourceKey ?? null;
   const requestedTurnId = stateMatchesChat
@@ -281,17 +285,16 @@ export const ChangesSurface = memo(function ChangesSurface({
     }
 
     if (effectiveChatId) {
-      void import("../../app/chat/openAgentInEditor").then(
-        ({ openAgentInEditor }) =>
-          openAgentInEditor({ kind: "changes", payload }),
-      );
+      void openChangesReviewInEditor(payload);
       return;
     }
 
     if (activeEntry) {
-      void useDiffWorkbench
-        .getState()
-        .openDiff(activeEntry.resource, undefined, activeEntry.diffRef);
+      void dispatchOpenDiff(
+        activeEntry.resource,
+        undefined,
+        activeEntry.diffRef,
+      );
     }
   };
 

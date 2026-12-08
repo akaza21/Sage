@@ -118,7 +118,7 @@ for (const [groupKey, entryPath] of Object.entries(LAZY_FEATURE_ENTRIES)) {
 // bundle binds each import to the module that defines it and emits no barrel
 // facade chunk. Every other module keeps its default side-effect handling.
 const FEATURE_BARREL =
-  /[\\/]src[\\/](?:features[\\/][^\\/]+[\\/](?:index|agent|shell)|features[\\/]chat[\\/]acp[\\/]index|ui[\\/]leanIcons)\.ts$/u;
+  /[\\/]src[\\/](?:features[\\/][^\\/]+[\\/](?:index|featureLoaders|agent|shell)|features[\\/]chat[\\/]acp[\\/]index|ports[\\/]workbenchNativePort|ui[\\/]leanIcons)\.ts$/u;
 export function featureBarrelSideEffects(id: string): boolean | undefined {
   return FEATURE_BARREL.test(id) ? false : undefined;
 }

@@ -1,9 +1,9 @@
+import { useOpenProjectId } from "../../app/workbenchReads";
 import { useEffect, useRef, useState } from "react";
 import { Pin } from "../../ui/leanIconNodesLazy";
 import type { PopoverPoint } from "../../ui/pointerPopoverPosition";
 import type { WorkbenchTab } from "../../domain/chat";
 import { usePinnedAppsStore } from "../../features/browser";
-import { useWorkbenchStore } from "../../app/store";
 import { BrowserTabContextMenu } from "./BrowserTabContextMenu";
 import {
   canPinBrowserUrl,
@@ -87,7 +87,7 @@ export function BrowserMenuPinItem({
 }) {
   const apps = usePinnedAppsStore((s) => s.apps);
   const refresh = usePinnedAppsStore((s) => s.refresh);
-  const projectId = useWorkbenchStore((s) => s.project?.id ?? null);
+  const projectId = useOpenProjectId();
 
   useEffect(() => {
     if (menuOpen) void refresh(projectId);

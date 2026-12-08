@@ -1,12 +1,26 @@
 import { useMemo, useState } from "react";
 
-import { useAcpPageSelect } from "../../../../app/acp/acpPageSelectors";
-import { acpProjectionStoreFor } from "../../../../app/acp/acpProjectionRegistry";
-import { useSessionAccessModeStore } from "../../../../app/chat/sessionAccessModeStore";
+import { useAcpPageSelect } from "../state/acpPageSelectors";
+import { acpProjectionStoreFor } from "../state/acpProjectionRegistry";
+import { useSessionAccessModeStore } from "../../../../shared/state/sessionAccessModeStore";
 import {
-  useChatWorkbench,
-  type ChatWorkbenchView,
+  dispatchCaptureChatOwnership,
+  dispatchSetChatActionState,
+  readChatUiById,
+} from "../../../../app/workbenchReads";
+import {
+  useBoundChatError,
+  useBoundChatErrorKind,
+  useBoundChatErrorUnavailableReason,
+  useBoundChatModeChanging,
+  useBoundChatModeError,
+  useBoundChatModeErrorOwner,
+  useBoundChatSending,
 } from "../../state/selectors";
+import {
+  dispatchClearChatComposer,
+  dispatchRestoreChatComposer,
+} from "../../state/chatActionSelectors";
 import { harnessSignInFailures } from "../../../../services/acpHarnessDesktop";
 import type { AcpCommandFailure, SageTurnId } from "../../../../domain/acp";
 import type { ChatOwnershipIntent } from "../../../../domain/chatOwnership";
@@ -52,29 +66,14 @@ export function useAcpChatActions(boundChatId?: string | null) {
   const activeCancellableTurnId = useAcpPageSelect(boundChatId, (page) =>
     page ? cancellableTurnId(page) : null,
   );
-  const chatUi = (state: ChatWorkbenchView) =>
-    state.chatUiById[boundChatId ?? state.activeTabId ?? ""];
-  const sending = useChatWorkbench((state) =>
-    boundChatId ? (chatUi(state)?.sending ?? false) : state.sending,
-  );
-  const chatError = useChatWorkbench((state) =>
-    boundChatId ? (chatUi(state)?.error ?? null) : state.chatError,
-  );
-  const errorKind = useChatWorkbench(
-    (state) => chatUi(state)?.errorKind ?? null,
-  );
-  const errorUnavailableReason = useChatWorkbench(
-    (state) => chatUi(state)?.errorUnavailableReason ?? null,
-  );
-  const modeError = useChatWorkbench(
-    (state) => chatUi(state)?.modeError ?? null,
-  );
-  const modeErrorOwner = useChatWorkbench(
-    (state) => chatUi(state)?.modeErrorOwner ?? null,
-  );
-  const modeChanging = useChatWorkbench(
-    (state) => chatUi(state)?.modeChanging ?? false,
-  );
+  const sending = useBoundChatSending(boundChatId);
+  const chatError = useBoundChatError(boundChatId);
+  const errorKind = useBoundChatErrorKind(boundChatId);
+  const errorUnavailableReason =
+    useBoundChatErrorUnavailableReason(boundChatId);
+  const modeError = useBoundChatModeError(boundChatId);
+  const modeErrorOwner = useBoundChatModeErrorOwner(boundChatId);
+  const modeChanging = useBoundChatModeChanging(boundChatId);
   const modeOwnerMatches =
     modeErrorOwner?.sessionId === configSessionId &&
     modeErrorOwner?.runtimeEpoch === configRuntimeEpoch;
@@ -84,13 +83,12 @@ export function useAcpChatActions(boundChatId?: string | null) {
       createAcpActionController({
         getContext: () => currentContext(boundChatId),
         onUnscopedRefusal: (message) => {
-          const workbench = useChatWorkbench.getState();
-          const ownership = workbench.captureChatOwnership(
+          const ownership = dispatchCaptureChatOwnership(
             boundChatId ?? undefined,
           );
           if (!ownership) return;
-          const entry = workbench.chatUiById[ownership.chatId];
-          workbench.setChatActionState(ownership, {
+          const entry = readChatUiById()[ownership.chatId];
+          dispatchSetChatActionState(ownership, {
             sending: entry?.sending ?? false,
             error: message,
             errorKind: "invalidRequest",
@@ -112,9 +110,8 @@ export function useAcpChatActions(boundChatId?: string | null) {
             state.transitionEpoch === null
           )
             return;
-          const workbench = useChatWorkbench.getState();
-          const chat = workbench.chatUiById[state.scope.chatId];
-          const accepted = workbench.setChatActionState(
+          const chat = readChatUiById()[state.scope.chatId];
+          const accepted = dispatchSetChatActionState(
             {
               projectId: state.scope.projectId,
               ownershipEpoch: state.ownershipEpoch,
@@ -145,21 +142,19 @@ export function useAcpChatActions(boundChatId?: string | null) {
           if (accepted) harnessSignInFailures.command(state);
         },
         clearComposer: (context, prompt, attachedContext) => {
-          const workbench = useChatWorkbench.getState();
-          workbench.clearChatComposer(
+          dispatchClearChatComposer(
             ownershipIntent(context),
             prompt,
             attachedContext,
           );
         },
         restoreComposer: (context, prompt, attachedContext) => {
-          const workbench = useChatWorkbench.getState();
           const intent = ownershipIntent(context);
           const filled = autoFilled.get(intent.chatId);
           // The restore wins over auto-filled text the user never touched;
           // the clear only applies while the field still holds that text.
-          if (filled) workbench.clearChatComposer(intent, filled, []);
-          workbench.restoreChatComposer(intent, prompt, attachedContext);
+          if (filled) dispatchClearChatComposer(intent, filled, []);
+          dispatchRestoreChatComposer(intent, prompt, attachedContext);
         },
       }),
     [boundChatId],

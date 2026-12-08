@@ -1,6 +1,9 @@
 import { useEffect } from "react";
 
-import { useQuickOpenWorkbench } from "./state/selectors";
+import {
+  readWorkbenchNavigationSnapshot,
+  subscribeWorkbenchStore,
+} from "../../app/workbenchReads";
 import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
 import { whenIdle } from "../../ui/useRetainedElement";
 
@@ -27,16 +30,18 @@ export function QuickOpenHost({
   const seed = useQuickOpenStore((state) => state.seed);
   useEffect(preloadWhenIdle, []);
   useEffect(() => {
-    const note = (state: ReturnType<typeof useQuickOpenWorkbench.getState>) => {
-      const tab = state.tabs.find((item) => item.id === state.activeTabId);
-      if (state.project && tab?.kind === "file" && tab.resource) {
-        noteRecentFile(state.project.id, tab.resource);
+    let lastTabId: string | null | undefined;
+    const note = () => {
+      const { project, tabs, activeTabId } = readWorkbenchNavigationSnapshot();
+      if (activeTabId === lastTabId) return;
+      lastTabId = activeTabId;
+      const tab = tabs.find((item) => item.id === activeTabId);
+      if (project && tab?.kind === "file" && tab.resource) {
+        noteRecentFile(project.id, tab.resource);
       }
     };
-    note(useQuickOpenWorkbench.getState());
-    return useQuickOpenWorkbench.subscribe((state, previous) => {
-      if (state.activeTabId !== previous.activeTabId) note(state);
-    });
+    note();
+    return subscribeWorkbenchStore(note);
   }, []);
   if (!open) return null;
   return (

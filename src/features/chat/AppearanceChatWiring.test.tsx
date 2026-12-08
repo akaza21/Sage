@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { useUiAppearanceStore } from "../../app/uiAppearanceStore";
+import { useUiAppearanceStore } from "../../shared/state/uiAppearanceStore";
 import { DEFAULT_UI_APPEARANCE } from "../../domain/uiAppearance";
 import { ChatTranscriptTurnSummary } from "./transcript/ChatTranscriptFooter";
 import { ComposerContext } from "./composer/ComposerContext";

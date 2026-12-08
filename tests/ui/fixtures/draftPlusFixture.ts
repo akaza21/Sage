@@ -1,5 +1,5 @@
-import { acpProjectionStoreFor } from "../../../src/app/acp/acpProjectionRegistry";
-import { useSessionAccessModeStore } from "../../../src/app/chat/sessionAccessModeStore";
+import { acpProjectionStoreFor } from "../../../src/features/chat/acp/state/acpProjectionRegistry";
+import { useSessionAccessModeStore } from "../../../src/shared/state/sessionAccessModeStore";
 import { useWorkbenchStore } from "../../../src/app/store";
 import type { AcpChatPage, ProjectionRevision } from "../../../src/domain/acp";
 import type { SendAcpTurnRequest } from "../../../src/services/acpDesktop";

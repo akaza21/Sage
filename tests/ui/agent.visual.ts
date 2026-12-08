@@ -1191,7 +1191,7 @@ test.describe("Wave 2 accessibility and responsive states", () => {
 
       await page.evaluate(async () => {
         const { acpProjectionStoreFor } =
-          await import("/src/app/acp/acpProjectionRegistry.ts");
+          await import("/src/features/chat/acp/state/acpProjectionRegistry.ts");
         const { useWorkbenchStore } = await import("/src/app/store.ts");
         const ids = Array.from(
           document.querySelectorAll<HTMLElement>(".agent-chat-pane"),

@@ -2,12 +2,13 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import { App } from "./App";
+import "./perfDiagnosticsStore";
 import "../styles/global.css";
 import "../styles/shared-controls.css";
 import "../styles/searchable-picker-bounded-popover.css";
 import "../styles/editor-activity-bar.css";
-import "../features/files/explorer/explorer-surface.css";
-import "../features/search/workspace-search.css";
+import "../styles/explorer-surface.css";
+import "../styles/workspace-search.css";
 import "../styles/workbench-chrome.css";
 import "../styles/diff-surface.css";
 import "../styles/preview-surface.css";

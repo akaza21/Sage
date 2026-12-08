@@ -3,7 +3,7 @@ import type { ComponentProps } from "react";
 import type * as PermissionPromptChunk from "./acp/controls/PermissionPrompt";
 import type * as UserInputChunk from "./acp/controls/UserInputPrompt";
 import type * as TranscriptChunk from "./transcript/TranscriptInteractions";
-import { loadChatSearchControl } from "../chatSearch";
+import { loadWorkbenchChatSearchControl } from "../../shared/state/workbenchSlots";
 import { featureLoaders } from "../../shared/state/featureAdapters";
 import type * as HandoffChunk from "./conversation/ChatHandoffDialog";
 import type * as LegacyTranscriptChunk from "./transcript/ChatLegacyTranscript";
@@ -31,7 +31,7 @@ export const QuestionPart = lazyParts<typeof UserInputChunk>(
   () => import("./acp/controls/UserInputPrompt"),
 );
 export const HarnessSignInPart = lazyParts(() => featureLoaders.signIn());
-export const ChatSearchPart = lazyParts(loadChatSearchControl);
+export const ChatSearchPart = lazyParts(loadWorkbenchChatSearchControl);
 export const QueuedPart = lazyParts<typeof QueuedChunk>(
   () => import("./composer/ComposerQueuedPrompts"),
 );

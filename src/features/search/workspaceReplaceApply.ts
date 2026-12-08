@@ -1,16 +1,18 @@
 // Loads with the first preview, so the Replace row carries none of it.
 
+import { dispatchFlushActiveEditor } from "../../app/workbenchReads";
+import { enqueueEditorOperation } from "../files";
+import { matchesProjectIntent } from "../project";
 import {
-  enqueueEditorOperation,
-  tabsWithEditorUpdate,
-} from "../../app/editor/editorOperations";
-import { matchesProjectIntent } from "../../app/project/projectIntent";
-import { selectReadyEditorFor, useSearchWorkbench } from "./state/selectors";
+  readReadyEditorFor,
+  readSearchProjectFence,
+  searchEditorBridge,
+} from "./state/selectors";
 import { resourceKey } from "../../domain/resourceIdentity";
 import type { EditorDocument } from "../../domain/editor";
 import type { ResourceRef } from "../../domain/resource";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
-import { getFileEditorController, type EditorStateBridge } from "../files";
+import { getFileEditorController } from "../files";
 import { featureLoaders } from "../../shared/state/featureAdapters";
 import type {
   ReplaceFileProblem,
@@ -63,10 +65,8 @@ async function replaceInBuffer(
 
 type AppliedOnDisk = Awaited<ReturnType<WorkspaceReplaceGateway["apply"]>>;
 
-const store = useSearchWorkbench;
-
 function cleanEditorOf(file: ResourceRef) {
-  const editor = selectReadyEditorFor(store.getState(), file);
+  const editor = readReadyEditorFor(file);
   if (
     !editor ||
     editor.persisting ||
@@ -79,22 +79,13 @@ function cleanEditorOf(file: ResourceRef) {
   return editor;
 }
 
-const editorBridge: EditorStateBridge = {
-  getActiveEditor: () => store.getState().activeEditor,
-  setActiveEditor: (editor, update) =>
-    store.setState((state) => ({
-      activeEditor: editor,
-      tabs: tabsWithEditorUpdate(state.tabs, editor.resource, update),
-    })),
-};
-
 /** Checked once the queued operation runs, so an edit made meanwhile is never dropped. */
 function reopenIfUnchanged(file: ResourceRef, revision: number) {
-  const { project, projectGeneration } = store.getState();
+  const { project, projectGeneration } = readSearchProjectFence();
   const projectId = project?.id;
   if (!projectId) return Promise.resolve();
   const unchanged = () => {
-    const state = store.getState();
+    const state = readSearchProjectFence();
     return (
       !state.projectTransitioning &&
       matchesProjectIntent(state, projectGeneration, projectId) &&
@@ -103,7 +94,7 @@ function reopenIfUnchanged(file: ResourceRef, revision: number) {
   };
   return enqueueEditorOperation(async () => {
     if (!unchanged()) return;
-    await getFileEditorController().load(file, editorBridge, unchanged);
+    await getFileEditorController().load(file, searchEditorBridge, unchanged);
   }).catch(() => undefined);
 }
 
@@ -129,10 +120,7 @@ export async function applyReplacePlan(
   }
   let onDisk = plan.files.filter((file) => file.target.kind === "disk");
   if (!onDisk.length) return { matchCount, fileCount, problems };
-  await store
-    .getState()
-    .flushActiveEditor()
-    .catch(() => undefined);
+  await dispatchFlushActiveEditor().catch(() => undefined);
   const reopen = new Map<string, number>();
   let applied: AppliedOnDisk;
   try {

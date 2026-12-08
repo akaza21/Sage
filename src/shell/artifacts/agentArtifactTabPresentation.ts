@@ -3,7 +3,7 @@ import type { AgentArtifactOwner } from "../../domain/agentArtifact";
 import {
   attributedSubagentKey,
   type SubagentPaneTarget,
-} from "../../app/subagentPaneStore";
+} from "../../shared/state/subagentPaneStore";
 import { sameAgentArtifactOwner } from "../../domain/agentArtifact";
 import type { AcpItem } from "../../domain/acp";
 import { recentResourceTurns } from "../agent/agentOverviewCounts";

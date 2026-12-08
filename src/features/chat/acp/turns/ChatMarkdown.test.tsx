@@ -13,13 +13,13 @@ import {
   agentArtifactOwnerIsCurrent,
   openAgentArtifact,
   openAgentFolderInEditor,
-} from "../../../../app/chat/openAgentArtifact";
+} from "../../state/openAgentArtifact";
 import { useWorkbenchStore } from "../../../../app/store";
 import { useAgentPaneViews } from "../../../../shared/state/agentPaneViews";
 import { useChatArtifactsStore } from "../../../../shared/state/chatArtifactsStore";
 import type { AgentArtifactOwner } from "../../../../domain/agentArtifact";
 
-vi.mock("../../../../app/chat/openAgentArtifact", () => ({
+vi.mock("../../state/openAgentArtifact", () => ({
   openAgentArtifact: vi.fn().mockResolvedValue(true),
   openAgentFolderInEditor: vi.fn().mockReturnValue(true),
   agentArtifactOwnerIsCurrent: vi.fn().mockReturnValue(true),
