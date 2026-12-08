@@ -7,7 +7,9 @@ use sage_acp_protocol::{
     },
 };
 use sage_acp_runtime::HostError;
-use sage_acp_store::{NoticeReason, db::load_session_config_choices};
+use sage_acp_store::{
+    NoticeReason, load_stored_session_config_choices as load_session_config_choices,
+};
 use sage_core::limits::LIMITS;
 
 use super::AcpService;

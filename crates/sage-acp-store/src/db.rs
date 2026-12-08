@@ -4,6 +4,7 @@ use rusqlite::Transaction;
 use sage_acp_protocol::{
     contract::SageAgentSessionId,
     session_config::{ConfigMutation, SessionConfig},
+    session_control::ConversationTarget,
 };
 use sage_core::error::{AppError, AppResult};
 use sage_db::{
@@ -11,9 +12,7 @@ use sage_db::{
     error::SqliteResultExt,
 };
 
-pub use crate::store::{session_head::EndedHead, turn_undo::ThreadRewind};
-use crate::{RepositoryPause, SessionMutation, StoreError};
-pub use sage_acp_protocol::session_control::ConversationTarget;
+use crate::{EndedHead, RepositoryPause, SessionMutation, StoreError, ThreadRewind};
 
 pub struct SnapshotPin(pub(crate) PinnedReader);
 
@@ -39,11 +38,11 @@ pub fn pin_snapshot(database: &Database) -> AppResult<Option<SnapshotPin>> {
     Ok(database.pinned_reader()?.map(SnapshotPin))
 }
 
-pub fn is_temporary(database: &Database, chat_id: &str) -> AppResult<bool> {
+pub fn chat_is_temporary(database: &Database, chat_id: &str) -> AppResult<bool> {
     crate::is_temporary(&database.connection(), chat_id).db()
 }
 
-pub fn ended_head(
+pub fn load_ended_head(
     database: &Database,
     project: &str,
     chat: &str,
@@ -51,7 +50,7 @@ pub fn ended_head(
     crate::ended_head(&database.connection(), project, chat)
 }
 
-pub fn unstarted_continuation(
+pub fn load_unstarted_continuation(
     database: &Database,
     project: &str,
     chat: &str,
@@ -60,7 +59,7 @@ pub fn unstarted_continuation(
     crate::unstarted_continuation(&database.connection(), project, chat, earlier)
 }
 
-pub fn project_pause(
+pub fn load_project_pause(
     database: &Database,
     project_id: &str,
 ) -> Result<Option<RepositoryPause>, StoreError> {
@@ -108,14 +107,14 @@ pub fn remember_start_session_config_choice(
     })
 }
 
-pub fn load_session_config_choices(
+pub fn load_stored_session_config_choices(
     database: &Database,
     session: &SageAgentSessionId,
 ) -> AppResult<Vec<ConfigMutation>> {
     crate::load_session_config_choices(&database.connection(), session).db()
 }
 
-pub fn rewind_target(
+pub fn load_rewind_target(
     database: &Database,
     project: &str,
     chat: &str,
@@ -125,7 +124,7 @@ pub fn rewind_target(
     crate::rewind_target(&database.connection(), project, chat, session, turn)
 }
 
-pub fn pending_thread_rewind(
+pub fn load_pending_thread_rewind(
     database: &Database,
     session: &str,
 ) -> Result<Option<ThreadRewind>, StoreError> {

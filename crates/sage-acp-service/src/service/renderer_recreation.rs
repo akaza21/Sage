@@ -1,8 +1,8 @@
 use super::AcpService;
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 pub(crate) use sage_acp_store::RendererRecreationNativeSnapshot;
+use sage_acp_store::SnapshotPin;
 use sage_acp_store::StoreError;
-use sage_acp_store::db::SnapshotPin;
 
 #[derive(Debug, Clone, Copy)]
 pub struct RendererRecreationUsage {

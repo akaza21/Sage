@@ -19,7 +19,7 @@ impl AcpService {
             &command.session_id,
         )?;
         let continued = if session.state == "closed" {
-            let head = sage_acp_store::db::unstarted_continuation(
+            let head = sage_acp_store::load_unstarted_continuation(
                 &self.database,
                 command.project_id.as_str(),
                 command.chat_id.as_str(),
@@ -129,7 +129,7 @@ pub(super) fn restarts_after_undo(
     if session.state != "ready" || session.residency != "cold" {
         return Ok(false);
     }
-    let rewind = sage_acp_store::db::pending_thread_rewind(database, session_id.as_str())
+    let rewind = sage_acp_store::load_pending_thread_rewind(database, session_id.as_str())
         .map_err(store_error)?;
     Ok(rewind.is_some_and(|rewind| rewind.thread == sage_acp_store::UndoneThread::Restart))
 }

@@ -12,7 +12,7 @@ use sage_db::{
     physical_storage::StorageLimits,
 };
 
-use sage_acp_store::db::open_migrated_database;
+use sage_acp_store::open_migrated_database;
 use sage_workbench_store::SideChatStore;
 
 #[cfg(any(test, feature = "native-lane"))]

@@ -178,7 +178,7 @@ impl AcpService {
         SessionControlError,
     > {
         let control = if conversation_only {
-            let target = sage_acp_store::db::rewind_target(
+            let target = sage_acp_store::load_rewind_target(
                 &self.database,
                 owner.project_id.as_str(),
                 owner.chat_id.as_str(),
@@ -242,7 +242,7 @@ impl AcpService {
             owner.chat_id.as_str(),
         )?;
         let rewind =
-            sage_acp_store::db::pending_thread_rewind(&self.database, owner.session_id.as_str())?;
+            sage_acp_store::load_pending_thread_rewind(&self.database, owner.session_id.as_str())?;
         Ok(rewind.is_some_and(|rewind| rewind.held_by(owner.runtime_epoch)))
     }
 

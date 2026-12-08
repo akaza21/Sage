@@ -28,7 +28,7 @@ pub(crate) struct StartPoint {
 }
 
 enum Reader {
-    Pinned(sage_acp_store::db::SnapshotPin),
+    Pinned(sage_acp_store::SnapshotPin),
     Live,
     Unavailable,
 }
@@ -84,7 +84,7 @@ impl RendererRecreationReloadLifecycle {
 
     pub(crate) fn begin_start(&self, state: &AppState) -> StartPoint {
         let usage = state.acp.renderer_recreation_usage();
-        let reader = match sage_acp_store::db::pin_snapshot(&state.database) {
+        let reader = match sage_acp_store::pin_snapshot(&state.database) {
             Ok(Some(reader)) => Reader::Pinned(reader),
             Ok(None) => Reader::Live,
             Err(error) => {

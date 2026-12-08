@@ -70,8 +70,8 @@ fn generated_child_opened_journey_admits_owner_and_reads_after_parent_completion
         idle.accept_idle_stdout_chunk(&codex_line(reply.clone()), 10, &mut output).await.unwrap();
         let Some(sage_acp_core::NativeRpcReply::TurnsPage(page)) = idle.take_native_rpc_reply() else { panic!("child read did not settle") };
         let snapshot = sage_binding_codex::test_transcript::child_snapshot(page, "fixture-child-1", parent);
-        sage_acp_store::persist_snapshot(&mut database.connection(), &scope, &snapshot, 10).unwrap();
-        assert_eq!(sage_acp_store::load_snapshot(&database.connection(), &scope).unwrap(), Some(snapshot));
+        sage_acp_store::persist_snapshot(&database, &scope, &snapshot, 10).unwrap();
+        assert_eq!(sage_acp_store::load_snapshot(&database, &scope).unwrap(), Some(snapshot));
         drop(idle);
         handle.close_when_drained();
         task.await.unwrap();

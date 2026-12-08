@@ -262,60 +262,6 @@ impl Database {
             })
     }
 
-    /// A read-only connection holding an open read transaction, so it keeps
-    /// seeing the store as it was at this call while writers go on. Cheap: it
-    /// only fixes the WAL snapshot. `None` for an in-memory store.
-    #[cfg(any(test, feature = "store-sql", feature = "test-support"))]
-    pub fn pinned_reader(&self) -> AppResult<Option<PinnedReader>> {
-        Ok(self.open_pinned_connection()?.map(PinnedReader))
-    }
-
-    #[cfg(any(test, feature = "store-sql", feature = "test-support"))]
-    pub fn connection(&self) -> std::sync::MutexGuard<'_, Connection> {
-        self.lock_connection()
-    }
-
-    /// Borrows a read-only SQLite connection from the bounded read pool so page
-    /// loads and status queries never block behind writers. Falls back to the
-    /// primary connection for `:memory:` stores or after shutdown.
-    #[cfg(any(test, feature = "store-sql", feature = "test-support"))]
-    pub fn read_connection(&self) -> ReadConnection<'_> {
-        if let Some(pool) = self.read_pool.as_deref()
-            && let Some(connection) = pool.acquire()
-        {
-            return ReadConnection(ReadConnectionInner::Pooled {
-                pool,
-                connection: Some(connection),
-            });
-        }
-        ReadConnection(ReadConnectionInner::Fallback(self.lock_connection()))
-    }
-
-    #[cfg(any(test, feature = "store-sql", feature = "test-support"))]
-    pub fn try_pooled_read_connection(&self) -> Option<ReadConnection<'_>> {
-        let pool = self.read_pool.as_deref()?;
-        let connection = pool.try_acquire()?;
-        Some(ReadConnection(ReadConnectionInner::Pooled {
-            pool,
-            connection: Some(connection),
-        }))
-    }
-
-    #[cfg(any(test, feature = "store-sql", feature = "test-support"))]
-    pub fn chat_search_reader(&self) -> AppResult<Option<SearchReaderGuard<'_>>> {
-        let Some(reader) = self.search_reader.as_ref() else {
-            return Ok(None);
-        };
-        let guard = reader.try_lock().map_err(|_| {
-            sage_core::error::AppError::ResourceLimit(
-                "Chat search is already reading a snapshot".into(),
-            )
-        })?;
-        Ok(guard
-            .is_some()
-            .then_some(SearchReaderGuard { connection: guard }))
-    }
-
     /// Closes all pooled read-only connections and checkpoints/truncates the WAL
     /// before switching to DELETE mode so clean app exit leaves no `sage.db-wal`.
     pub fn checkpoint_and_close(&self) -> AppResult<()> {
@@ -354,16 +300,6 @@ impl Database {
     #[cfg(feature = "test-support")]
     pub fn storage_recovery_required(&self) -> bool {
         self.physical_storage.recovery_required()
-    }
-
-    #[cfg(any(test, feature = "store-sql", feature = "test-support"))]
-    pub fn write_connection(&self) -> AppResult<WriteConnection<'_>> {
-        let connection = self.lock_connection();
-        self.physical_storage.admit_write(&connection)?;
-        Ok(WriteConnection {
-            connection,
-            physical_storage: &self.physical_storage,
-        })
     }
 
     #[cfg(any(feature = "test-support", all(windows, feature = "fixture")))]
@@ -410,6 +346,61 @@ impl Database {
         self.connection
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+#[cfg(any(test, feature = "store-sql", feature = "test-support"))]
+impl Database {
+    pub fn pinned_reader(&self) -> AppResult<Option<PinnedReader>> {
+        Ok(self.open_pinned_connection()?.map(PinnedReader))
+    }
+
+    pub fn connection(&self) -> std::sync::MutexGuard<'_, Connection> {
+        self.lock_connection()
+    }
+
+    pub fn read_connection(&self) -> ReadConnection<'_> {
+        if let Some(pool) = self.read_pool.as_deref()
+            && let Some(connection) = pool.acquire()
+        {
+            return ReadConnection(ReadConnectionInner::Pooled {
+                pool,
+                connection: Some(connection),
+            });
+        }
+        ReadConnection(ReadConnectionInner::Fallback(self.lock_connection()))
+    }
+
+    pub fn try_pooled_read_connection(&self) -> Option<ReadConnection<'_>> {
+        let pool = self.read_pool.as_deref()?;
+        let connection = pool.try_acquire()?;
+        Some(ReadConnection(ReadConnectionInner::Pooled {
+            pool,
+            connection: Some(connection),
+        }))
+    }
+
+    pub fn chat_search_reader(&self) -> AppResult<Option<SearchReaderGuard<'_>>> {
+        let Some(reader) = self.search_reader.as_ref() else {
+            return Ok(None);
+        };
+        let guard = reader.try_lock().map_err(|_| {
+            sage_core::error::AppError::ResourceLimit(
+                "Chat search is already reading a snapshot".into(),
+            )
+        })?;
+        Ok(guard
+            .is_some()
+            .then_some(SearchReaderGuard { connection: guard }))
+    }
+
+    pub fn write_connection(&self) -> AppResult<WriteConnection<'_>> {
+        let connection = self.lock_connection();
+        self.physical_storage.admit_write(&connection)?;
+        Ok(WriteConnection {
+            connection,
+            physical_storage: &self.physical_storage,
+        })
     }
 }
 

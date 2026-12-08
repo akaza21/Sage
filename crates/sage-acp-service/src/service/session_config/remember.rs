@@ -8,11 +8,9 @@ use sage_acp_protocol::{
 };
 use sage_acp_store::{
     NoticeReason, SessionConfigNotice,
-    db::{
-        load_session_config_choices, remember_start_session_config_choice,
-        store_session_config_choice,
-    },
-    replace_session_config_if_stored, session_config_choice,
+    load_stored_session_config_choices as load_session_config_choices,
+    remember_start_session_config_choice, replace_session_config_if_stored, session_config_choice,
+    store_session_config_choice,
 };
 
 use super::AcpService;

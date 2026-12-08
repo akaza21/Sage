@@ -14,7 +14,7 @@ impl Lane<'_> {
         project: &sage_acp_protocol::contract::SageProjectId,
         chat: &sage_acp_protocol::contract::SageChatId,
     ) -> Result<(), CodexSessionError> {
-        if !sage_acp_store::db::is_temporary(&self.database, chat.as_str())
+        if !sage_acp_store::chat_is_temporary(&self.database, chat.as_str())
             .map_err(|_| CodexSessionError::Recovery)?
         {
             return Err(CodexSessionError::Intent);

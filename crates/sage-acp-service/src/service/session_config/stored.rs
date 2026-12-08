@@ -5,8 +5,8 @@ use sage_acp_protocol::{
     session_config::{ConfigMutation, SessionConfig},
 };
 use sage_acp_store::{
-    SessionConfigNotice, db::store_session_config_choice, load_session_config_notices,
-    restored_session_config, save_session_config_snapshot, stored_session_config_only,
+    SessionConfigNotice, load_session_config_notices, restored_session_config,
+    save_session_config_snapshot, store_session_config_choice, stored_session_config_only,
 };
 
 use super::AcpService;

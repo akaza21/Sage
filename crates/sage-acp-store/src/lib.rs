@@ -1,5 +1,5 @@
 mod chat_title;
-pub mod db;
+mod db;
 mod migration;
 mod persisted_limits;
 mod project_migration;
@@ -15,6 +15,12 @@ pub mod test_database;
 
 pub use chat_title::auto_title::auto_title_first_prompt_in;
 pub use chat_title::title_source::{apply_harness_title_in, clear_harness_title_in};
+pub use db::{
+    SnapshotPin, chat_is_temporary, load_ended_head, load_pending_thread_rewind,
+    load_project_pause, load_rewind_target, load_stored_session_config_choices,
+    load_unstarted_continuation, open_migrated_database, pin_snapshot,
+    remember_start_session_config_choice, store_session_config_choice,
+};
 #[cfg(all(any(test, feature = "test-support"), not(windows)))]
 pub use migration::complete_v4_upgrade_for_test;
 #[cfg(any(test, feature = "test-support"))]
@@ -151,7 +157,7 @@ pub use store::service_queries::{
 pub use store::session_close::{
     FinalizeCloseCommand, close_session, finalize_close_after_zero_process,
 };
-pub use store::session_head::{ended_head, preceding_session, runs_next_send};
+pub use store::session_head::{EndedHead, ended_head, preceding_session, runs_next_send};
 pub use store::session_notice::{SessionNoticeCommand, record_session_notice};
 pub use store::session_restart::{RestartSessionCommand, restart_undone_session};
 pub use store::session_resume::{
@@ -186,8 +192,8 @@ pub use store::turn_undo::recovery::{
     RECOVER_PARKED_SQL as TURN_UNDO_RECOVER_PARKED_SQL, recover_parked as recover_parked_turn_undos,
 };
 pub use store::turn_undo::{
-    RecordedUndo, TurnUndoneCommand, UndoneThread, pending_thread_rewind, record_turn_undone,
-    undo_withheld,
+    RecordedUndo, ThreadRewind, TurnUndoneCommand, UndoneThread, pending_thread_rewind,
+    record_turn_undone, undo_withheld,
 };
 pub use store::workspace_queries::{
     ActiveWorkspaceCapture, PendingWorkspaceCaptureRow, TurnEditScopeInputs,

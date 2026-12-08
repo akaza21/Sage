@@ -273,7 +273,7 @@ fn pending_cut(
     database: &sage_db::database::Database,
     owner: &RuntimeOwner,
 ) -> Result<Option<String>, CodexSessionError> {
-    let rewind = sage_acp_store::db::pending_thread_rewind(database, owner.session_id.as_str())
+    let rewind = sage_acp_store::load_pending_thread_rewind(database, owner.session_id.as_str())
         .map_err(|_| CodexSessionError::Intent)?;
     rewind
         .filter(|rewind| rewind.thread == sage_acp_store::UndoneThread::Cut)
