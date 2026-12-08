@@ -1,6 +1,5 @@
 import {
   dispatchActivateTab,
-  dispatchOpenBrowser,
   dispatchOpenDiff,
   dispatchOpenFile,
   dispatchRevealFile,
@@ -14,20 +13,19 @@ import {
   showWorkbenchSidebar,
 } from "../../../app/workbenchReads";
 const readRepositories = () => readWorkbenchNavigationSnapshot().repositories;
-import { create } from "zustand";
 import { acpProjectionStoreFor } from "../acp/state/acpProjectionRegistry";
 import {
   enterEditorReviewSession,
+  indexGitChanges,
+  latestCurrentSessionTurn,
   useEditorReviewScopeStore,
   type EditorChatPopoverMode,
   type EditorReviewFile,
   type EditorReviewSession,
 } from "./editorReviewScopeStore";
 
-import type { AcpChatPage } from "../../../domain/acp/acpProjection";
 import type { AgentDiffRef } from "../../../domain/agentDiff";
 import { resourceKey, sameResource } from "../../../domain/resourceIdentity";
-import type { WorkbenchTab } from "../../../domain/chat";
 import type { ProjectRepositoryStatus } from "../../../domain/repository";
 import type { ResourceRef } from "../../../domain/resource";
 import {
@@ -69,34 +67,6 @@ function resolvePopoverMode(
     : preferExpanded
       ? s.lastExpandedPopoverMode
       : "pill";
-}
-
-export function latestCurrentSessionTurn(page: AcpChatPage | null) {
-  if (!page) return null;
-  for (
-    let i = page.turns.length - 1;
-    i >= Math.max(0, page.turns.length - 128);
-    i -= 1
-  ) {
-    if (page.turns[i].sessionId === page.currentSessionId) return page.turns[i];
-  }
-  return null;
-}
-
-export function indexGitChanges(repos: ProjectRepositoryStatus | null) {
-  const byResource = new Map<
-    string,
-    ProjectRepositoryStatus["roots"][number]["changes"][number]
-  >();
-  for (const root of repos?.roots.slice(0, 32) ?? []) {
-    if (root.state !== "repository") continue;
-    for (const change of root.changes.slice(0, 300)) {
-      const key = resourceKey(change.resource);
-      if (!byResource.has(key)) byResource.set(key, change);
-      if (byResource.size >= 300) return byResource;
-    }
-  }
-  return byResource;
 }
 
 function projectReviewEntries(
@@ -277,22 +247,4 @@ export async function openAgentInEditor(
   } else return null;
 
   return commit("artifact", activeResource, isDiff);
-}
-
-export const useBrowserPaneError = create(() => ({
-  error: null as { projectId: string; message: string } | null,
-}));
-
-export const browserTabCapacity = (tabs: readonly WorkbenchTab[]) =>
-  tabs.filter((tab) => tab.kind === "browser" && tab.status !== "closed")
-    .length < 64;
-
-/** Opens a browser tab in the pane; a refusal shows in the pane status. */
-export function openPaneBrowser(url?: string, ownerChatId?: string | null) {
-  const projectId = readOpenProjectId();
-  useBrowserPaneError.setState({ error: null });
-  void dispatchOpenBrowser(url, ownerChatId).then((message) => {
-    if (message && projectId)
-      useBrowserPaneError.setState({ error: { projectId, message } });
-  });
 }

@@ -2,13 +2,11 @@ import { validateAttachedContexts } from "../../../../domain/attachedContext";
 import type { AttachedContext } from "../../../../domain/attachedContext";
 import type {
   AcpChatPage,
-  AcpConfigValue,
   AcpSessionAction,
   AgentSessionProjection,
   ClientIntentId,
   CuratedBindingId,
   CuratedModelId,
-  SageTurnId,
   SendAcpTurnRequest,
   StagedSelection,
 } from "../../../../domain/acp";
@@ -25,6 +23,7 @@ import {
   sameScope,
   typedError,
 } from "./acpActionProjection";
+import { createAcpSessionActions } from "./acpSessionActions";
 import { createClientIntentFactory } from "./clientIntent";
 import { currentNonterminalTurn } from "../turns/currentNonterminalTurn";
 import type {
@@ -363,23 +362,6 @@ export function createAcpActionController(dependencies: AcpActionDependencies) {
     );
   };
 
-  let sessionActionsPromise: Promise<
-    ReturnType<typeof import("./acpSessionActions").createAcpSessionActions>
-  > | null = null;
-  const loadSessionActions = () =>
-    (sessionActionsPromise ??= import("./acpSessionActions").then(
-      ({ createAcpSessionActions }) =>
-        createAcpSessionActions({
-          ...commands,
-          steerTurn: commands.steerTurn ?? acpDesktop.steerTurn,
-          getContext,
-          enqueue,
-          apply,
-          sameScope,
-          nextIntentId,
-        }),
-    ));
-
   return {
     submit,
     runSessionAction: (action: AcpSessionAction): Promise<AcpActionOutcome> =>
@@ -393,23 +375,14 @@ export function createAcpActionController(dependencies: AcpActionDependencies) {
             run: commands.runSessionAction ?? acpDesktop.runSessionAction,
           })(action),
       ),
-    steer: (
-      prompt: string,
-      attachedContext: readonly AttachedContext[],
-      queuedMessageId?: ClientIntentId,
-    ) =>
-      loadSessionActions().then((s) =>
-        s.steer(prompt, attachedContext, queuedMessageId),
-      ),
-    cancel: (turnId: SageTurnId) =>
-      loadSessionActions().then((s) => s.cancel(turnId)),
-    close: () => loadSessionActions().then((s) => s.close()),
-    end: () => loadSessionActions().then((s) => s.end()),
-    setSessionMode: (modeId: string) =>
-      loadSessionActions().then((s) => s.setSessionMode(modeId)),
-    setSessionConfigOption: (configId: string, value: AcpConfigValue) =>
-      loadSessionActions().then((s) =>
-        s.setSessionConfigOption(configId, value),
-      ),
+    ...createAcpSessionActions({
+      ...commands,
+      steerTurn: commands.steerTurn ?? acpDesktop.steerTurn,
+      getContext,
+      enqueue,
+      apply,
+      sameScope,
+      nextIntentId,
+    }),
   };
 }

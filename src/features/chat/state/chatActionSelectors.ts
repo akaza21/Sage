@@ -5,6 +5,10 @@ import type {
   ChatOwnershipEntry,
   QueuedChatPrompt,
 } from "../../../domain/chatOwnership";
+import {
+  changeQueuedChatPrompt,
+  persistQueuedChatPrompt,
+} from "./chatQueueActions";
 
 export const setPendingFirstSendState = (
   pendingFirstSend: WorkbenchState["pendingFirstSend"],
@@ -79,16 +83,10 @@ export const persistChatQueueInStore = (
   chatId: string | undefined,
   bindingId: string,
   modelId: string | null,
-) =>
-  import("./chatQueueActions").then((m) =>
-    m.persistQueuedChatPrompt(useWorkbenchStore, chatId, bindingId, modelId),
-  );
+) => persistQueuedChatPrompt(useWorkbenchStore, chatId, bindingId, modelId);
 
 export const changeChatQueuePromptInStore = (
   chatId: string | undefined,
   id: string,
   status: QueuedChatPrompt["status"] | "deleted",
-) =>
-  void import("./chatQueueActions").then((m) =>
-    m.changeQueuedChatPrompt(useWorkbenchStore, chatId, id, status),
-  );
+) => changeQueuedChatPrompt(useWorkbenchStore, chatId, id, status);

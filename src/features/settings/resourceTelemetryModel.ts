@@ -12,7 +12,6 @@ import type {
   ProcessCategory,
   ResourceHistoryBucket,
   ResourceProcessSample,
-  ResourceSnapshot,
 } from "./api/resourceTelemetryApi";
 
 export const SAMPLE_INTERVAL_MS = 2_000;

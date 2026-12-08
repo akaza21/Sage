@@ -9,11 +9,10 @@ export type CloseTraceStage =
   | "persistAndDestroy";
 export type CloseTraceStatus = "start" | "end" | "error";
 
-const inv = invokeNative;
 const withArg =
   <A, R = void>(cmd: string, key: string) =>
   (value: A): Promise<R> =>
-    inv<R>(cmd, { [key]: value });
+    invokeNative<R>(cmd, { [key]: value });
 
 export const markFrontendLaunchMilestone =
   /*#__PURE__*/ withArg<LaunchMilestone>(
@@ -27,20 +26,22 @@ export const destroyCurrentWindow = /*#__PURE__*/ withArg<string>(
 export const traceCloseStageNative = (
   stage: CloseTraceStage,
   status: CloseTraceStatus,
-): Promise<void> => inv<void>("trace_close_stage", { stage, status });
+): Promise<void> =>
+  invokeNative<void>("trace_close_stage", { stage, status });
 export const setWorkbenchLayoutNative = /*#__PURE__*/ withArg<unknown>(
   "set_workbench_layout",
   "layout",
 );
 export const getAgentRailViewNative = (): Promise<unknown> =>
-  inv<unknown>("agent_rail_view");
+  invokeNative<unknown>("agent_rail_view");
 export const setAgentRailViewNative = /*#__PURE__*/ withArg<unknown>(
   "agent_rail_set_view",
   "view",
 );
 export const getAgentChatSplitNative = <T>(
   projectId: string,
-): Promise<T | null> => inv<T | null>("get_agent_chat_split", { projectId });
+): Promise<T | null> =>
+  invokeNative<T | null>("get_agent_chat_split", { projectId });
 export const setAgentChatSplitNative = /*#__PURE__*/ withArg<unknown>(
   "set_agent_chat_split",
   "record",
@@ -50,4 +51,4 @@ export const clearAgentChatSplitNative = /*#__PURE__*/ withArg<string>(
   "projectId",
 );
 export const readTerminalClipboardText = (): Promise<string> =>
-  inv<string>("read_terminal_clipboard_text");
+  invokeNative<string>("read_terminal_clipboard_text");

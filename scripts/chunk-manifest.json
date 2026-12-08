@@ -132,10 +132,11 @@
             "sessionChrome",
             "ArtifactCard",
             "dispatchBrowse",
-            "acpSessionActions",
             "rendererRecreationPacket",
             "sessionAction",
-            "toolHost"
+            "toolHost",
+            "VirtualTurnList",
+            "virtualTurnLayout"
           ]
         },
         {
@@ -170,10 +171,11 @@
             "sessionChrome",
             "ArtifactCard",
             "dispatchBrowse",
-            "acpSessionActions",
             "rendererRecreationPacket",
             "sessionAction",
-            "toolHost"
+            "toolHost",
+            "VirtualTurnList",
+            "virtualTurnLayout"
           ]
         },
         {
@@ -208,10 +210,11 @@
             "sessionChrome",
             "ArtifactCard",
             "dispatchBrowse",
-            "acpSessionActions",
             "rendererRecreationPacket",
             "sessionAction",
-            "toolHost"
+            "toolHost",
+            "VirtualTurnList",
+            "virtualTurnLayout"
           ]
         },
         {
@@ -246,10 +249,11 @@
             "sessionChrome",
             "ArtifactCard",
             "dispatchBrowse",
-            "acpSessionActions",
             "rendererRecreationPacket",
             "sessionAction",
-            "toolHost"
+            "toolHost",
+            "VirtualTurnList",
+            "virtualTurnLayout"
           ]
         },
         {
@@ -284,10 +288,11 @@
             "sessionChrome",
             "ArtifactCard",
             "dispatchBrowse",
-            "acpSessionActions",
             "rendererRecreationPacket",
             "sessionAction",
-            "toolHost"
+            "toolHost",
+            "VirtualTurnList",
+            "virtualTurnLayout"
           ]
         }
       ]
@@ -454,12 +459,12 @@
         "src/features/chat/acp/activity/dispatchBrowse.ts",
         "src/features/chat/acp/activity/toolHost.ts",
         "src/features/chat/acp/controls/sessionAction.ts",
-        "src/features/chat/acp/projection/acpSessionActions.ts",
         "src/features/chat/acp/projection/rendererRecreationPacket.ts",
-        "src/features/chat/state/chatQueueActions.ts",
         "src/features/chat/state/openAgentArtifact.ts",
         "src/features/chat/acp/turns/ChatMarkdown.tsx",
         "src/features/chat/acp/turns/ChatMarkdownFileRefCache.ts",
+        "src/features/chat/acp/turns/VirtualTurnList.tsx",
+        "src/features/chat/acp/turns/virtualTurnLayout.ts",
         "src/features/chat/acp/turns/chatEditSummary.ts",
         "src/features/chat/commands/ComposerMcpServers.tsx",
         "src/features/chat/commands/ComposerSuggestionMenu.tsx",
@@ -740,9 +745,8 @@
       "src/features/artifacts/mermaidEngine.ts",
       "src/features/chat/ChatQueueRuntime.tsx",
       "src/features/chat/acp/controls/sessionAction.ts",
-      "src/features/chat/acp/projection/acpSessionActions.ts",
       "src/features/chat/acp/projection/rendererRecreationPacket.ts",
-      "src/features/chat/state/chatQueueActions.ts",
+      "src/features/chat/acp/turns/VirtualTurnList.tsx",
       "src/features/chat/conversation/ImportedHistory.tsx",
       "src/features/chat/harness-controls/ChatAccessSelection.tsx",
       "src/features/files/FileConflictNotice.tsx",
@@ -790,10 +794,9 @@
       "src/features/browser/attachBrowserPageContext.ts",
       "src/features/chat/ChatQueueRuntime.tsx",
       "src/features/chat/acp/controls/sessionAction.ts",
-      "src/features/chat/acp/projection/acpSessionActions.ts",
       "src/features/chat/acp/projection/rendererRecreationPacket.ts",
-      "src/features/chat/state/chatQueueActions.ts",
       "src/features/chat/acp/turns/ChatMarkdown.tsx",
+      "src/features/chat/acp/turns/VirtualTurnList.tsx",
       "src/features/chat/conversation/ImportedHistory.tsx",
       "src/features/files/FileConflictCompare.tsx",
       "src/features/files/SaveAllNotice.tsx",

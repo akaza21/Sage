@@ -9,7 +9,7 @@
       "test": 220174
     },
     "frontend-src": {
-      "production": 136062,
+      "production": 132991,
       "test": 164930
     },
     "frontend-css": {
@@ -25,6 +25,6 @@
       "test": 12977
     }
   },
-  "totalProduction": 430401,
+  "totalProduction": 427330,
   "totalTest": 475044
 }

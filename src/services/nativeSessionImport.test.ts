@@ -1,9 +1,9 @@
 import { beforeEach, expect, it, vi } from "vitest";
 
-const { invokeNative } = await vi.hoisted(async () =>
+const { invokeNative, isTauriRuntime } = await vi.hoisted(async () =>
   (await import("../test/__tests__/tauri")).createNativeInvokeMock(),
 );
-vi.mock("../ports/nativeInvoke", () => ({ invokeNative }));
+vi.mock("../ports/nativeInvoke", () => ({ invokeNative, isTauriRuntime }));
 
 import { listNativeSessions, readImportedHistory } from "./nativeSessionImport";
 

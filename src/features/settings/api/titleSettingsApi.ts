@@ -5,7 +5,7 @@ export interface TitlePreferences {
   modelOverrides: Record<string, string>;
 }
 
-export const DEFAULT_TITLE_PREFERENCES: TitlePreferences = {
+const DEFAULT_TITLE_PREFERENCES: TitlePreferences = {
   enabled: true,
   modelOverrides: {},
 };

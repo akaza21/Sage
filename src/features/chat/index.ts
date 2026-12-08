@@ -47,17 +47,22 @@ export {
   openSubagentTab,
 } from "./state/agentArtifactOwnerCurrent";
 export {
+  browserTabCapacity,
   captureAgentChatReturnAnchor,
   closeActiveEditor,
   enterEditorModeFromChat,
   isEditorTabKind,
+  openPaneBrowser,
   takeAgentChatReturnAnchor,
+  useBrowserPaneError,
 } from "./state/agentReturnAnchor";
 export { useSessionAccessSelection } from "./state/chatAccessDraftPort";
 export {
   clearEditorReviewSession,
   enterEditorReviewSession,
   findReviewFile,
+  indexGitChanges,
+  latestCurrentSessionTurn,
   openReviewFileDiff,
   reviewFilesForScope,
   useEditorReviewScopeStore,
@@ -68,13 +73,6 @@ export {
   type EnterEditorReviewSessionPayload,
 } from "./state/editorReviewScopeStore";
 export { openAgentArtifact } from "./state/openAgentArtifact";
-export {
-  browserTabCapacity,
-  indexGitChanges,
-  latestCurrentSessionTurn,
-  openPaneBrowser,
-  useBrowserPaneError,
-} from "./state/openAgentInEditor";
 export {
   chatPlacement,
   openChat,

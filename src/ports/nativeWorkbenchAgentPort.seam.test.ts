@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { invokeNative } = await vi.hoisted(async () =>
+const { invokeNative, isTauriRuntime } = await vi.hoisted(async () =>
   (await import("../test/__tests__/tauri")).createNativeInvokeMock(),
 );
 
@@ -11,6 +11,7 @@ vi.mock("./nativeInvoke", () => ({
     }
     return invokeNative(command, args);
   },
+  isTauriRuntime,
 }));
 
 describe("native agent port", () => {

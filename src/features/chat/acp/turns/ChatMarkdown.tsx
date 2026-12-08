@@ -28,7 +28,7 @@ import {
   readNativeTransitionEpoch,
   readProjectGeneration,
 } from "../../../../app/workbenchReads";
-import { openPaneBrowser } from "../../state/openAgentInEditor";
+import { openPaneBrowser } from "../../state/agentReturnAnchor";
 import {
   findMatchingChatArtifact,
   inlineCandidatesFor,

@@ -6,8 +6,8 @@ import {
   loadFieldDictationMic,
   loadImportedHistory,
   loadMermaidFigure,
-  loadOpenAgentInEditor,
   loadTranscriptInteractions,
+  openPaneBrowser,
 } from "../features/chat";
 import { loadChatSearchControl } from "../features/chatSearch";
 import {
@@ -78,10 +78,7 @@ export function registerShellWorkbenchSlots(): void {
     DiffHunks: (p: DiffHunksSlotProps) => (
       <DiffHunksPart part="DiffHunks" {...p} />
     ),
-    openPaneBrowser: (url, ownerChatId) =>
-      void loadOpenAgentInEditor().then((m) =>
-        m.openPaneBrowser(url, ownerChatId),
-      ),
+    openPaneBrowser,
     parseSyntaxOutline,
     loadChatSearchControl:
       loadChatSearchControl as WorkbenchSlots["loadChatSearchControl"],

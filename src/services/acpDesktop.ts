@@ -21,7 +21,6 @@ import type {
   AgentDiffSnapshot,
   GetAgentDiffRequest,
 } from "../domain/agentDiff";
-import type { PreviewProjectionChangedEvent } from "../domain/previewProjection";
 import type { ResourceRef } from "../domain/resource";
 import { isTauriRuntime, listenNative } from "../ports/desktopRuntime";
 import { invokeNative } from "../ports/nativeInvoke";

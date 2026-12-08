@@ -1,9 +1,12 @@
-import type { TabKind } from "../../../domain/chat";
+import type { TabKind, WorkbenchTab } from "../../../domain/chat";
+import { create } from "zustand";
 import { pinAgentChatOwner } from "../../../shared/state/agentChatOwner";
 import {
   dispatchActivateTab,
   dispatchCloseTab,
+  dispatchOpenBrowser,
   readActiveTabId,
+  readOpenProjectId,
   readWorkbenchTabs,
 } from "../../../app/workbenchReads";
 import {
@@ -115,4 +118,22 @@ export function closeActiveEditor(): void {
   const activeTabId = readActiveTabId();
   const tab = readWorkbenchTabs().find((item) => item.id === activeTabId);
   if (tab && isEditorTabKind(tab.kind)) dispatchCloseTab(tab.id);
+}
+
+export const useBrowserPaneError = create(() => ({
+  error: null as { projectId: string; message: string } | null,
+}));
+
+export const browserTabCapacity = (tabs: readonly WorkbenchTab[]) =>
+  tabs.filter((tab) => tab.kind === "browser" && tab.status !== "closed")
+    .length < 64;
+
+/** Opens a browser tab in the pane; a refusal shows in the pane status. */
+export function openPaneBrowser(url?: string, ownerChatId?: string | null) {
+  const projectId = readOpenProjectId();
+  useBrowserPaneError.setState({ error: null });
+  void dispatchOpenBrowser(url, ownerChatId).then((message) => {
+    if (message && projectId)
+      useBrowserPaneError.setState({ error: { projectId, message } });
+  });
 }

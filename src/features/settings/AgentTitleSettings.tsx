@@ -9,7 +9,6 @@ import { isTauriRuntime } from "../../ports/nativeInvoke";
 import {
   buildTitleModelOptions,
   decodeTitlePreferences,
-  DEFAULT_TITLE_PREFERENCES as DEFAULT_PREFERENCES,
   getTitlePreferences,
   setTitlePreferences,
   type TitlePreferences,

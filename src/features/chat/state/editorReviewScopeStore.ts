@@ -1,8 +1,12 @@
 import { create } from "zustand";
 
+import type { AcpChatPage } from "../../../domain/acp/acpProjection";
 import type { AgentDiffRef } from "../../../domain/agentDiff";
 import { resourceKey, sameResource } from "../../../domain/resourceIdentity";
-import type { RepositoryRef } from "../../../domain/repository";
+import type {
+  ProjectRepositoryStatus,
+  RepositoryRef,
+} from "../../../domain/repository";
 import type { ResourceRef } from "../../../domain/resource";
 import { registerEditorReviewReturnBridge } from "../../../shared/state/workbenchWindowMode";
 import { pinAgentChatOwner } from "../../../shared/state/agentChatOwner";
@@ -260,4 +264,32 @@ export async function openReviewFileDiff(
       return;
   }
   await dispatchOpenDiff(file.resource, file.repository);
+}
+
+export function latestCurrentSessionTurn(page: AcpChatPage | null) {
+  if (!page) return null;
+  for (
+    let i = page.turns.length - 1;
+    i >= Math.max(0, page.turns.length - 128);
+    i -= 1
+  ) {
+    if (page.turns[i].sessionId === page.currentSessionId) return page.turns[i];
+  }
+  return null;
+}
+
+export function indexGitChanges(repos: ProjectRepositoryStatus | null) {
+  const byResource = new Map<
+    string,
+    ProjectRepositoryStatus["roots"][number]["changes"][number]
+  >();
+  for (const root of repos?.roots.slice(0, 32) ?? []) {
+    if (root.state !== "repository") continue;
+    for (const change of root.changes.slice(0, 300)) {
+      const key = resourceKey(change.resource);
+      if (!byResource.has(key)) byResource.set(key, change);
+      if (byResource.size >= 300) return byResource;
+    }
+  }
+  return byResource;
 }
