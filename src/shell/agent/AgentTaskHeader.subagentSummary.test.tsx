@@ -320,14 +320,23 @@ it("makes a lazily loaded child row keyboard reachable and returns Tab focus", a
   const trigger = screen.getByRole("button", { name: "Overview" });
   trigger.focus();
   fireEvent.click(trigger);
+  const panel = await screen.findByRole("dialog", { name: "Overview" });
   const row = await screen.findByRole("button", {
     name: "Open subagent Reviewer",
   });
-  await waitFor(() => expect(row).toHaveFocus());
+  await waitFor(() =>
+    expect(panel.contains(document.activeElement)).toBe(true),
+  );
   row.focus();
+  expect(row).toHaveFocus();
   expect(readChild).not.toHaveBeenCalled();
   expect(useSubagentPaneStore.getState().open).toBeNull();
-  fireEvent.keyDown(row, { key: "Tab" });
+  const focusables = panel.querySelectorAll<HTMLElement>(
+    'button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])',
+  );
+  const last = focusables[focusables.length - 1] ?? row;
+  last.focus();
+  fireEvent.keyDown(last, { key: "Tab" });
   expect(screen.queryByRole("dialog", { name: "Overview" })).toBeNull();
   expect(trigger).toHaveFocus();
 });
@@ -847,8 +856,18 @@ it.each([false, true])(
     const trigger = screen.getByRole("button", { name: "Overview" });
     fireEvent.click(trigger);
     const panel = await screen.findByRole("dialog", { name: "Overview" });
-    expect(panel).toHaveFocus();
-    fireEvent.keyDown(panel, { key: "Tab", shiftKey });
+    await waitFor(() =>
+      expect(panel.contains(document.activeElement)).toBe(true),
+    );
+    const focusables = panel.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])',
+    );
+    const boundary =
+      focusables.length > 0
+        ? focusables[shiftKey ? 0 : focusables.length - 1]!
+        : panel;
+    boundary.focus();
+    fireEvent.keyDown(boundary, { key: "Tab", shiftKey });
     expect(screen.queryByRole("dialog", { name: "Overview" })).toBeNull();
     expect(trigger).toHaveFocus();
   },

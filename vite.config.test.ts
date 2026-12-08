@@ -129,8 +129,13 @@ const ORDINARY_DYNAMIC_FACADES = Array.from(
 const MERMAID_VENDOR_DYNAMIC_FACADE =
   /^node_modules\/(?:@mermaid-js\/|mermaid\/|katex\/)/;
 
+const MERMAID_PRUNE_PREFIX = "\0sage-mermaid-prune:";
+
+const isMermaidVendorDynamicFacade = (id: string) =>
+  MERMAID_VENDOR_DYNAMIC_FACADE.test(id) || id.startsWith(MERMAID_PRUNE_PREFIX);
+
 const appDynamicFacades = (facades: readonly string[]) =>
-  facades.filter((id) => !MERMAID_VENDOR_DYNAMIC_FACADE.test(id));
+  facades.filter((id) => !isMermaidVendorDynamicFacade(id));
 
 // Off-startup, CSS-free dynamic entries folded into the shared `deferred-js`
 // chunk in desktop-native grouped builds.

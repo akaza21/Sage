@@ -56,24 +56,29 @@ export function useDocumentVisible() {
 
 const reclaimers: (() => void)[] = [];
 let reclaimBound = false;
-let reclaimTimer: ReturnType<typeof setTimeout> | undefined;
+let hiddenSinceMs = 0;
 
 export function onHiddenReclaim(fn: () => void): void {
   reclaimers.push(fn);
   if (reclaimBound || typeof document === "undefined") return;
   reclaimBound = true;
   document.addEventListener("visibilitychange", () => {
-    clearTimeout(reclaimTimer);
-    if (document.visibilityState === "hidden")
-      reclaimTimer = setTimeout(() => {
-        for (const fn of reclaimers) {
-          try {
-            fn();
-          } catch {
-            // Keep remaining reclaimers running.
-          }
+    if (document.visibilityState === "hidden") {
+      hiddenSinceMs = Date.now();
+      return;
+    }
+    if (hiddenSinceMs > 0 && Date.now() - hiddenSinceMs >= 300_000) {
+      hiddenSinceMs = 0;
+      for (const reclaim of reclaimers) {
+        try {
+          reclaim();
+        } catch {
+          // Keep remaining reclaimers running.
         }
-      }, 300_000);
+      }
+    } else {
+      hiddenSinceMs = 0;
+    }
   });
 }
 

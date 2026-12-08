@@ -25,7 +25,7 @@ function openExplorerActions() {
 }
 
 describe("RightSidebar Explorer New File", () => {
-  it("announces a committed creation warning outside the closed dialog", () => {
+  it("announces a committed creation warning outside the closed dialog", async () => {
     useWorkbenchStore.setState({
       sidebarOpen: true,
       sidebarView: "explorer",
@@ -36,9 +36,11 @@ describe("RightSidebar Explorer New File", () => {
 
     render(<RightSidebar compact={false} />);
 
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "File created, but its durability could not be confirmed.",
-    );
+    expect(
+      await screen.findByText(
+        "File created, but its durability could not be confirmed.",
+      ),
+    ).toHaveAttribute("role", "status");
   });
 
   it("previews an active file's parent, reports errors, and restores trigger focus", async () => {

@@ -40,9 +40,7 @@ function renderActions(chatAvailable: boolean, nativeSessionImport = true) {
 
 it("opens the owning chat's session picker when another chat is focused", () => {
   const { launch, onClose } = renderActions(true);
-  fireEvent.click(
-    screen.getByRole("menuitem", { name: "Open a Codex CLI session" }),
-  );
+  fireEvent.click(screen.getByRole("menuitem", { name: "Open a CLI session" }));
   expect(onClose).toHaveBeenCalled();
   expect(launch).toHaveBeenCalledWith("sessionImport", "chat-import");
 });
@@ -50,13 +48,13 @@ it("opens the owning chat's session picker when another chat is focused", () => 
 it("offers no picker where no Chat owns the launch", () => {
   renderActions(false);
   expect(
-    screen.queryByRole("menuitem", { name: "Open a Codex CLI session" }),
+    screen.queryByRole("menuitem", { name: "Open a CLI session" }),
   ).toBeNull();
 });
 
 it("offers no picker when the chat's current session cannot import", () => {
   renderActions(true, false);
   expect(
-    screen.queryByRole("menuitem", { name: "Open a Codex CLI session" }),
+    screen.queryByRole("menuitem", { name: "Open a CLI session" }),
   ).toBeNull();
 });

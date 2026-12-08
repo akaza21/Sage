@@ -22,6 +22,7 @@ function makePage(overrides: Partial<AcpChatPage> = {}): AcpChatPage {
       {
         id: "sess-1" as AcpChatPage["currentSessionId"],
         bindingId: "claude-code-sdk",
+        state: "ready",
         runtimeEpoch: 1,
         capabilities: {
           backgroundTaskOutputRead: true,
