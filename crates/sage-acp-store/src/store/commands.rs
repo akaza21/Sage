@@ -96,7 +96,7 @@ pub(super) fn prepare_turn_in(
     transaction: &Transaction<'_>,
     command: PrepareTurnCommand,
 ) -> Result<PreparedTurn, StoreError> {
-    super::turn_undo::intent::ensure_settled(
+    super::turn_undo::intent::ensure_settled_in(
         transaction,
         command.project_id.as_str(),
         command.chat_id.as_str(),

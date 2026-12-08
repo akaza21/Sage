@@ -26,8 +26,7 @@ export const destroyCurrentWindow = /*#__PURE__*/ withArg<string>(
 export const traceCloseStageNative = (
   stage: CloseTraceStage,
   status: CloseTraceStatus,
-): Promise<void> =>
-  invokeNative<void>("trace_close_stage", { stage, status });
+): Promise<void> => invokeNative<void>("trace_close_stage", { stage, status });
 export const setWorkbenchLayoutNative = /*#__PURE__*/ withArg<unknown>(
   "set_workbench_layout",
   "layout",

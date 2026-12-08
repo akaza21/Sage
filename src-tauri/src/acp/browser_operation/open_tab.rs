@@ -39,19 +39,14 @@ impl ServiceBrowserOperationObserver {
             created_at: now,
             updated_at: now,
         };
-        let mut connection = app_state
-            .acp
-            .database()
-            .write_connection()
-            .map_err(|_| BrowserMcpError::Unavailable)?;
-        start_browser_operation(&mut connection, self.owner.runtime_epoch, &record)
-            .map_err(|_| BrowserMcpError::Unavailable)?;
+        let started = record.clone();
         let (phase, result) = outcome_summary(outcome);
         record.phase = phase.into();
         record.result_summary = Some(result);
-        finish_browser_operation(&mut connection, &record)
+        start_browser_operation(app_state.acp.database(), self.owner.runtime_epoch, &started)
+            .map_err(|_| BrowserMcpError::Unavailable)?;
+        finish_browser_operation(app_state.acp.database(), &record)
             .map_err(|_| BrowserMcpError::OutcomeUnknown)?;
-        drop(connection);
         self.emit(&record);
         Ok(())
     }

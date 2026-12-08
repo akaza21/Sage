@@ -859,22 +859,24 @@ fn every_durable_terminal_family_is_idempotent_and_conflict_safe() {
 fn turn_is_terminal_reads_the_scoped_turn_row() {
     let mut connection = setup();
     let prepared = prepare_turn(&mut connection, command("terminal")).unwrap();
+    let database = crate::store::wrap_in_memory(connection);
     let project = SageProjectId::parse("project-one").unwrap();
     let chat = SageChatId::parse("chat-one").unwrap();
     let session = SageAgentSessionId::parse("session-one").unwrap();
-    let probe = |connection: &Connection, session: &SageAgentSessionId, turn: &SageTurnId| {
-        turn_is_terminal(connection, &project, &chat, session, turn).unwrap()
+    let probe = |session: &SageAgentSessionId, turn: &SageTurnId| {
+        turn_is_terminal(&database, &project, &chat, session, turn).unwrap()
     };
-    assert!(!probe(&connection, &session, &prepared.turn_id));
-    connection
+    assert!(!probe(&session, &prepared.turn_id));
+    database
+        .connection()
         .execute(
             "UPDATE turns SET state='completed', terminal_at=13 WHERE id=?1",
             [prepared.turn_id.as_str()],
         )
         .unwrap();
-    assert!(probe(&connection, &session, &prepared.turn_id));
+    assert!(probe(&session, &prepared.turn_id));
     let other_session = SageAgentSessionId::parse("session-two").unwrap();
-    assert!(!probe(&connection, &other_session, &prepared.turn_id));
+    assert!(!probe(&other_session, &prepared.turn_id));
     let missing = SageTurnId::parse("turn-missing").unwrap();
-    assert!(!probe(&connection, &session, &missing));
+    assert!(!probe(&session, &missing));
 }

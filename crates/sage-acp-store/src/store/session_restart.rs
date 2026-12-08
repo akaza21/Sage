@@ -5,6 +5,7 @@
 //! new native session.
 
 use rusqlite::{OptionalExtension, params};
+use sage_db::database::Database;
 
 use sage_acp_protocol::{
     contract::{EntityRevision, ProjectionRevision, SageAgentSessionId, SageChatId, SageProjectId},
@@ -45,12 +46,17 @@ struct ParkedHead {
 /// binding, linked to nothing. Repeating it while that head is still
 /// `created` returns it as a duplicate.
 pub fn restart_undone_session(
-    connection: &mut rusqlite::Connection,
+    database: &Database,
     command: RestartSessionCommand,
 ) -> Result<SessionMutation, StoreError> {
     let project = command.project_id.as_str();
     let chat = command.chat_id.as_str();
     let earlier = command.session_id.as_str();
+    let mut connection = database
+        .write_connection()
+        .map_err(|_| StoreError::Conflict {
+            resource: "session",
+        })?;
     let transaction = connection.transaction()?;
     if let Some(restarted) = unstarted_continuation(&transaction, project, chat, earlier)? {
         return Ok(restarted);

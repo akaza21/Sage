@@ -1,4 +1,5 @@
 use rusqlite::{OptionalExtension, params};
+use sage_db::database::Database;
 
 use sage_acp_protocol::{
     contract::{RequiredText, RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId},
@@ -25,6 +26,13 @@ pub struct ParkSessionCommand {
 /// A subsequent activation receives a new runtime epoch and exactly one
 /// advertised resume/load attempt; this transition never replays a prompt.
 pub fn park_session_after_zero_process(
+    database: &Database,
+    command: ParkSessionCommand,
+) -> Result<SessionMutation, StoreError> {
+    park_session_after_zero_process_in(&mut database.connection(), command)
+}
+
+pub(crate) fn park_session_after_zero_process_in(
     connection: &mut rusqlite::Connection,
     command: ParkSessionCommand,
 ) -> Result<SessionMutation, StoreError> {

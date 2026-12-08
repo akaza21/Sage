@@ -21,16 +21,10 @@ pub(super) fn persisted_sign_in_error(
 ) -> AcpIpcError {
     if let AcpIpcError::SignInRequired { terminal_at, .. } = &mut failure {
         let refused_at = sage_core::time::now_millis();
-        let mut connection = match state.database.write_connection() {
-            Ok(connection) => connection,
-            Err(error) => {
-                tracing::warn!(?error, "sign-in refusal evidence was not admitted");
-                return failure;
-            }
-        };
-        match sage_acp_store::command_terminal_at(&mut connection, command, refused_at) {
-            Ok(stored) => *terminal_at = Some(stored),
-            Err(error) => tracing::warn!(?error, "sign-in refusal evidence was not stored"),
+        match sage_acp_store::command_terminal_at(&state.database, command, refused_at) {
+            Ok(Ok(stored)) => *terminal_at = Some(stored),
+            Ok(Err(error)) => tracing::warn!(?error, "sign-in refusal evidence was not stored"),
+            Err(error) => tracing::warn!(?error, "sign-in refusal evidence was not admitted"),
         }
     }
     failure

@@ -128,22 +128,8 @@ fn load(
     chat_id: &str,
     images: &[&ImageAttachedContext],
 ) -> Result<Vec<(ImageMediaType, Vec<u8>)>, AcpIpcError> {
-    let root = database.image_artifact_root().map_err(|_| gone())?;
-    let connection = database.connection();
-    images
-        .iter()
-        .map(|image| {
-            sage_workbench_store::verify_image_reference(
-                &connection,
-                root,
-                project_id,
-                chat_id,
-                image,
-            )
-            .map(|bytes| (image.media_type, bytes))
-            .map_err(|_| gone())
-        })
-        .collect()
+    sage_workbench_store::verify_image_references(database, project_id, chat_id, images)
+        .map_err(|_| gone())
 }
 
 fn normalize(
@@ -213,13 +199,9 @@ pub(super) fn retire(
     if artifact_ids.is_empty() {
         return;
     }
-    let Ok(root) = state.database.image_artifact_root() else {
-        return;
-    };
     let ids: Vec<&str> = artifact_ids.iter().map(String::as_str).collect();
     let _ = sage_workbench_store::retire_sent_images(
-        &state.database.connection(),
-        root,
+        &state.database,
         project_id.as_str(),
         chat_id.as_str(),
         &ids,

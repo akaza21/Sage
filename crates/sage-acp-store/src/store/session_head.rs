@@ -1,4 +1,5 @@
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use sage_db::database::Database;
 
 use sage_acp_protocol::contract::{ProjectionRevision, SageAgentSessionId};
 
@@ -146,10 +147,11 @@ pub fn runs_next_send(
 /// Chat ran just before it, when that ran on the same binding. A Chat that
 /// changed harness goes on from nothing.
 pub fn preceding_session(
-    connection: &Connection,
+    database: &Database,
     session: &SageAgentSessionId,
 ) -> Result<Option<SageAgentSessionId>, StoreError> {
-    let row = connection
+    let row = database
+        .connection()
         .query_row(
             "SELECT p.id,p.binding_id=s.binding_id FROM agent_sessions s
              JOIN agent_sessions p ON p.project_id=s.project_id AND p.chat_id=s.chat_id

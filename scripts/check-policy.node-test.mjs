@@ -418,6 +418,7 @@ function layerMetadata(packages, resolveNodes = []) {
       id: pkg.id ?? pkg.name,
       name: pkg.name,
       dependencies: pkg.dependencies ?? [],
+      features: pkg.features ?? {},
     })),
     resolve: { nodes: resolveNodes },
   };
@@ -790,6 +791,63 @@ test("workspaceLayeringErrors rejects non-optional rusqlite in sage, sage-acp-ru
   assert.deepEqual(workspaceLayeringErrors(optionalMeta, new Set()), []);
 });
 
+test("workspaceLayeringErrors restricts sage-db/store-sql strictly to sage-acp-store and sage-workbench-store", () => {
+  const allowed = layerMetadata([
+    {
+      name: "sage-db",
+      features: { "store-sql": [] },
+    },
+    {
+      name: "sage-acp-store",
+      dependencies: [layerDep("sage-db", { features: ["store-sql"] })],
+    },
+    {
+      name: "sage-workbench-store",
+      dependencies: [layerDep("sage-db", { features: ["store-sql"] })],
+    },
+  ]);
+  assert.deepEqual(workspaceLayeringErrors(allowed, new Set()), []);
+
+  const forbidden = layerMetadata([
+    {
+      name: "sage",
+      dependencies: [layerDep("sage-db", { features: ["store-sql"] })],
+    },
+    {
+      name: "sage-acp-runtime",
+      dependencies: [layerDep("sage-db", { features: ["store-sql"] })],
+    },
+    {
+      name: "sage-acp-service",
+      dependencies: [
+        layerDep("sage-db", { kind: "dev", features: ["store-sql"] }),
+      ],
+      features: { custom: ["sage-db/store-sql"] },
+    },
+    {
+      name: "sage-browser",
+      dependencies: [layerDep("sage-db", { features: ["store-sql"] })],
+    },
+    {
+      name: "sage-images",
+      dependencies: [layerDep("sage-db", { features: ["store-sql"] })],
+    },
+    {
+      name: "sage-binding-codex",
+      dependencies: [layerDep("sage-db", { features: ["store-sql"] })],
+    },
+  ]);
+  assert.deepEqual(workspaceLayeringErrors(forbidden, new Set()), [
+    "sage may not enable sage-db's store-sql feature (only sage-acp-store and sage-workbench-store may).",
+    "sage-acp-runtime may not enable sage-db's store-sql feature (only sage-acp-store and sage-workbench-store may).",
+    "sage-acp-service may not enable sage-db's store-sql feature (only sage-acp-store and sage-workbench-store may).",
+    "sage-acp-service's custom feature may not enable sage-db/store-sql (only sage-acp-store and sage-workbench-store may depend on sage-db/store-sql).",
+    "sage-binding-codex may not enable sage-db's store-sql feature (only sage-acp-store and sage-workbench-store may).",
+    "sage-browser may not enable sage-db's store-sql feature (only sage-acp-store and sage-workbench-store may).",
+    "sage-images may not enable sage-db's store-sql feature (only sage-acp-store and sage-workbench-store may).",
+  ]);
+});
+
 test("workspaceLayeringErrors accepts the current workspace cargo metadata", () => {
   const resolved = JSON.parse(
     execFileSync(
@@ -1085,8 +1143,18 @@ test("directSqliteErrors rejects rusqlite and sage_db::Connection outside the SQ
     "use sage_db::rusqlite::params;",
     "use sage_db::{open_store, Connection};",
     "use sage_db::{self as db, rusqlite::OptionalExtension};",
+    "use sage_db::error::SqliteResultExt;",
+    "use sage_db::database::PinnedReader;",
     "fn open(conn: &sage_db::Connection) {}",
     "fn read(conn: &rusqlite::Connection) {}",
+    "fn raw(db: &Database) { let _ = db.connection(); }",
+    "fn raw_w(db: &Database) { let _ = db.write_connection(); }",
+    "fn raw_r(db: &Database) { let _ = db.read_connection(); }",
+    "fn raw_p(db: &Database) { let _ = db.try_pooled_read_connection(); }",
+    "fn raw_pin(db: &Database) { let _ = db.pinned_reader(); }",
+    "fn raw_s(db: &Database) { let _ = db.chat_search_reader(); }",
+    "fn raw_open() { let _ = Database::open(p, c, a, o); }",
+    "fn guard(_: WriteConnection<'_>) {}",
   ]) {
     for (const file of [
       "crates/sage-acp-runtime/src/ledger.rs",

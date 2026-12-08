@@ -986,6 +986,10 @@ if (isMain) {
 // feature sets the checks above read from the workspace manifest are what
 // builds.
 function memberDependencyErrors(file, manifest) {
+  const storeSqlManifests = new Set([
+    "crates/sage-acp-store/Cargo.toml",
+    "crates/sage-workbench-store/Cargo.toml",
+  ]);
   const errors = [];
   const tables = manifest.matchAll(
     /^\[(?:target\.[^\]]+\.)?(build-|dev-)?dependencies\]\r?\n([\s\S]*?)(?=^\[|(?![\s\S]))/gmu,
@@ -1001,8 +1005,15 @@ function memberDependencyErrors(file, manifest) {
         /^sage-test-fixtures\s*=\s*\{\s*workspace\s*=\s*true\s*,\s*features\s*=\s*\["fixture"\]\s*\}\s*$/u.test(
           line,
         );
+      const storeSqlDep =
+        kind === undefined &&
+        storeSqlManifests.has(file) &&
+        /^sage-db\s*=\s*\{\s*workspace\s*=\s*true\s*,\s*features\s*=\s*\["store-sql"\]\s*\}\s*$/u.test(
+          line,
+        );
       if (
         !(kind === "dev-" && (testSupport || fixtureDevDep)) &&
+        !storeSqlDep &&
         !/^[A-Za-z0-9_-]+(?:\.workspace\s*=\s*true|\s*=\s*\{\s*workspace\s*=\s*true\s*,\s*optional\s*=\s*true\s*\})\s*$/u.test(
           line,
         )

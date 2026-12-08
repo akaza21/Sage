@@ -3,7 +3,9 @@ use tauri::State;
 use crate::state::AppState;
 use sage_acp_protocol::contract::{ProjectGeneration, SageChatId, SageProjectId};
 use sage_acp_service::AcpIpcError;
-use sage_acp_store::{ChatStatus, StoreError, load_chat_status as load};
+use sage_acp_store::ChatStatus;
+#[cfg(test)]
+use sage_acp_store::load_chat_status as load;
 
 use super::errors::{page_admission_error, safe_message, store_error};
 use super::helpers::lock_acp_context;
@@ -53,15 +55,15 @@ async fn get_acp_chat_status_inner(
     let _transition =
         lock_acp_context(state, &request.project_id, request.project_generation).await?;
     sage_core::blocking::in_place(|| {
-        let connection = state.database.read_connection();
-        let welcome = sage_acp_store::legacy_welcome_turn_id(&connection, request.chat_id.as_str())
-            .map_err(|error| store_error(StoreError::Database(error)))?;
-        load(
-            &connection,
+        sage_acp_store::load_chat_statuses(
+            &state.database,
             request.project_id,
-            request.chat_id,
-            welcome.as_deref(),
+            vec![request.chat_id],
         )
+        .and_then(|mut rows| {
+            rows.pop()
+                .ok_or(sage_acp_store::StoreError::Conflict { resource: "chat" })
+        })
         .map_err(store_error)
     })
 }
@@ -81,27 +83,8 @@ pub(crate) async fn get_acp_chat_statuses_inner(
         return Ok(Vec::new());
     }
     sage_core::blocking::in_place(|| {
-        let connection = state.database.read_connection();
-        let mut seen = std::collections::HashSet::with_capacity(request.chat_ids.len());
-        let mut statuses = Vec::with_capacity(request.chat_ids.len());
-        for chat_id in request.chat_ids {
-            if !seen.insert(chat_id.as_str().to_owned()) {
-                continue;
-            }
-            let welcome = sage_acp_store::legacy_welcome_turn_id(&connection, chat_id.as_str())
-                .map_err(|error| store_error(StoreError::Database(error)))?;
-            match load(
-                &connection,
-                request.project_id.clone(),
-                chat_id,
-                welcome.as_deref(),
-            ) {
-                Ok(status) => statuses.push(status),
-                Err(StoreError::Conflict { resource: "chat" }) => {}
-                Err(error) => return Err(store_error(error)),
-            }
-        }
-        Ok(statuses)
+        sage_acp_store::load_chat_statuses(&state.database, request.project_id, request.chat_ids)
+            .map_err(store_error)
     })
 }
 

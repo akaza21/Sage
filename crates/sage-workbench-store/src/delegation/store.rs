@@ -1,4 +1,4 @@
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{OptionalExtension, params};
 use sage_acp_core::{ChatTitleSource, canonical_chat_title};
 use sage_acp_store::MAX_RESTORED_TABS;
 use sage_core::{
@@ -6,7 +6,7 @@ use sage_core::{
     limits::LIMITS,
     time::now_millis,
 };
-use sage_db::error::SqliteResultExt;
+use sage_db::{database::Database, error::SqliteResultExt};
 use uuid::Uuid;
 
 use super::{
@@ -32,8 +32,9 @@ pub struct CreatedSubthread {
     pub depth: i64,
 }
 
-pub fn chat_delegation_depth(connection: &Connection, project_id: &str, chat_id: &str) -> i64 {
-    connection
+pub fn chat_delegation_depth(database: &Database, project_id: &str, chat_id: &str) -> i64 {
+    database
+        .connection()
         .query_row(
             "SELECT depth FROM delegated_subthreads WHERE project_id=?1 AND child_chat_id=?2",
             params![project_id, chat_id],
@@ -46,7 +47,7 @@ pub fn chat_delegation_depth(connection: &Connection, project_id: &str, chat_id:
 }
 
 pub fn create_delegated_subthread(
-    connection: &mut Connection,
+    database: &Database,
     input: CreateSubthreadInput<'_>,
 ) -> AppResult<CreatedSubthread> {
     let title = canonical_chat_title(input.title)?;
@@ -57,6 +58,7 @@ pub fn create_delegated_subthread(
         ));
     }
     let now = now_millis();
+    let mut connection = database.write_connection()?;
     let transaction = connection.transaction().db()?;
 
     let parent_exists: bool = transaction
@@ -241,11 +243,12 @@ pub fn create_delegated_subthread(
 }
 
 pub fn ensure_subthread_tab_open(
-    connection: &mut Connection,
+    database: &Database,
     project_id: &str,
     child_chat_id: &str,
 ) -> AppResult<(String, String)> {
     let now = now_millis();
+    let mut connection = database.write_connection()?;
     let transaction = connection.transaction().db()?;
     let (parent_chat_id, title): (String, String) = transaction
         .query_row(

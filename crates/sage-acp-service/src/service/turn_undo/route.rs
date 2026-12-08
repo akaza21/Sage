@@ -71,8 +71,8 @@ impl AcpService {
         owner: &RuntimeOwner,
         turn_id: &SageTurnId,
     ) -> Result<Option<ConversationTarget>, SessionControlError> {
-        match sage_acp_store::rewind_target(
-            &self.database.connection(),
+        match sage_acp_store::load_rewind_target(
+            &self.database,
             owner.project_id.as_str(),
             owner.chat_id.as_str(),
             owner.session_id.as_str(),

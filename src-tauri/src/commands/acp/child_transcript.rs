@@ -85,7 +85,7 @@ pub(crate) async fn get_acp_child_transcript_inner(
         return Err(intent_error(IntentError::StaleRuntimeEpoch));
     }
     let parent_thread_id = sage_acp_store::child_thread_parent_id(
-        &state.database.connection(),
+        &state.database,
         request.item_id.as_str(),
         request.project_id.as_str(),
         request.chat_id.as_str(),
@@ -114,13 +114,9 @@ pub(crate) async fn get_acp_child_transcript_inner(
     // The header's model label is optional chrome: an unreadable spawn row
     // never fails an otherwise verified transcript read.
     let spawn_model = || {
-        load_spawn_model(
-            &state.database.connection(),
-            &owner,
-            request.agent_key.as_str(),
-        )
-        .ok()
-        .flatten()
+        load_spawn_model(&state.database, &owner, request.agent_key.as_str())
+            .ok()
+            .flatten()
     };
     Ok(match read {
         ChildTranscriptRead::Current(snapshot) => ChildTranscriptResponse::Current {

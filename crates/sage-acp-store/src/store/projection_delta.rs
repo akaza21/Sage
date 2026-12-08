@@ -50,6 +50,15 @@ pub struct ProjectionDeltaTracker {
 }
 
 impl ProjectionDeltaTracker {
+    pub fn compute_pooled(
+        &mut self,
+        database: &sage_db::database::Database,
+        event: &ProjectionChangedV1,
+    ) -> Option<ProjectionDeltaV1> {
+        let connection = database.try_pooled_read_connection()?;
+        self.compute(&connection, event)
+    }
+
     pub fn compute(
         &mut self,
         connection: &Connection,

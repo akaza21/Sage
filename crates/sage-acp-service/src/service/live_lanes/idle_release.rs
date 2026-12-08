@@ -176,7 +176,7 @@ impl AcpService {
 
     fn runs_background_work(&self, owner: &RuntimeOwner) -> bool {
         let listed = sage_acp_store::runs_background_work(
-            &self.database.connection(),
+            &self.database,
             owner.project_id.as_str(),
             owner.chat_id.as_str(),
             owner.session_id.as_str(),

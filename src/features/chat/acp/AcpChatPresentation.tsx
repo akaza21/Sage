@@ -1,4 +1,12 @@
-import { Fragment, Suspense, lazy, memo, useCallback, useMemo, useRef } from "react";
+import {
+  Fragment,
+  Suspense,
+  lazy,
+  memo,
+  useCallback,
+  useMemo,
+  useRef,
+} from "react";
 
 import type { AcpChatPage, TurnProjection } from "../../../domain/acp";
 import { isTauriRuntime } from "../../../ports/desktopRuntime";

@@ -834,15 +834,15 @@
       "pf19Audit": {
         "date": "2026-12-08",
         "measuredGzipBytes": {
-          "initial": 95051,
-          "agentOneChat": 211938,
-          "editorShell": 145893,
-          "editorDiff": 150249,
-          "editorSearch": 152353,
-          "editorFile": 259535,
-          "coreTotal": 470988
+          "initial": 95022,
+          "agentOneChat": 211779,
+          "editorShell": 145962,
+          "editorDiff": 150319,
+          "editorSearch": 152416,
+          "editorFile": 259607,
+          "coreTotal": 470947
         },
-        "reason": "Merged fe-perf-bundle + fe-architecture + policy-perf-metrics at final FE integration head with MAX_LAZY_FEATURES = 139 (138 entries, 0 raised caps): initial 95,051 / 97,800 B, agentOneChat 211,938 / 212,600 B, editorShell 145,893 / 148,000 B, editorDiff 150,249 / 152,500 B, editorSearch 152,353 / 154,500 B, editorFile 259,535 / 265,000 B, emitted coreTotal 470,988 / 471,000 B. Preserves manifest-derived chunk topology (F6/FE-4), fe-store-api-ratchet 0/0/0, depcruise 0/13, and PF-16/FE-5 narrow-selector invariants."
+        "reason": "Merged fe-perf-bundle + fe-architecture + policy-perf-metrics atop main (c2cd0e0dd) with MAX_LAZY_FEATURES = 139 (138 entries, 0 raised caps): initial 95,022 / 97,800 B, agentOneChat 211,779 / 212,600 B, editorShell 145,962 / 148,000 B, editorDiff 150,319 / 152,500 B, editorSearch 152,416 / 154,500 B, editorFile 259,607 / 265,000 B, emitted coreTotal 470,947 / 471,000 B. Preserves manifest-derived chunk topology (F6/FE-4), fe-store-api-ratchet 0/0/0, depcruise 0/13, and PF-16/FE-5 narrow-selector invariants."
       }
     },
     "excludeHarnessProcesses": true,

@@ -26,7 +26,9 @@ pub(super) fn apply(connection: &mut Connection) -> AppResult<()> {
 mod tests {
     use super::super::*;
     use super::*;
-    use crate::store::commands::sign_in_evidence::{RefusalCommand, command_terminal_at};
+    use crate::store::commands::sign_in_evidence::{
+        RefusalCommand, command_terminal_at_in as command_terminal_at,
+    };
     use rusqlite::{params, types::Value};
 
     fn retained_rows(connection: &Connection) -> Vec<Vec<Vec<Value>>> {

@@ -14,7 +14,7 @@ fn a_prompt_that_may_have_been_delivered_after_an_undo_relaunch_retires_the_sess
     ] {
         let chat = Chat::new(true);
         let command = chat.stage(LAST).unwrap();
-        record_turn_undone(&mut chat.fixture.database.connection(), &command).unwrap();
+        record_turn_undone(&chat.fixture.database, &command).unwrap();
         sage_acp_store::recover_after_restart(&mut chat.fixture.database.connection(), 70).unwrap();
         let session = SageAgentSessionId::parse("session-a").unwrap();
         chat.activate(&session, 3, SESSION);
@@ -89,7 +89,7 @@ fn a_crash_before_undo_dispatch_keeps_the_turns_files_and_transcript() {
         let command = chat.stage(LAST).unwrap();
         if parked {
             park_session_after_zero_process(
-                &mut chat.fixture.database.connection(),
+                &chat.fixture.database,
                 ParkSessionCommand {
                     project_id: command.project_id,
                     chat_id: command.chat_id,
@@ -116,7 +116,7 @@ fn a_crash_before_undo_dispatch_keeps_the_turns_files_and_transcript() {
         assert_eq!(std::fs::read(&chat.transcript).unwrap(), transcript);
         assert!(chat.fixture.pending().is_none());
         ensure_turn_undo_settled(
-            &reopened.connection(),
+            &reopened,
             chat.fixture.project.as_str(),
             chat.fixture.chat.as_str(),
         )
@@ -137,11 +137,11 @@ fn undo_interrupted_after_persisting_the_intent_recovers_on_restart() {
         let chat = Chat::new(true);
         if earlier_cut {
             let command = chat.stage(LAST).unwrap();
-            record_turn_undone(&mut chat.fixture.database.connection(), &command).unwrap();
+            record_turn_undone(&chat.fixture.database, &command).unwrap();
         }
         let command = chat.stage(if earlier_cut { FIRST } else { LAST }).unwrap();
         if confirmed {
-            record_turn_undone(&mut chat.fixture.database.connection(), &command).unwrap();
+            record_turn_undone(&chat.fixture.database, &command).unwrap();
         }
         let visible = if confirmed || earlier_cut {
             vec![FIRST]
@@ -157,7 +157,7 @@ fn undo_interrupted_after_persisting_the_intent_recovers_on_restart() {
         ));
         if parked {
             park_session_after_zero_process(
-                &mut chat.fixture.database.connection(),
+                &chat.fixture.database,
                 ParkSessionCommand {
                     project_id: chat.fixture.project.clone(),
                     chat_id: chat.fixture.chat.clone(),
@@ -188,7 +188,7 @@ fn undo_interrupted_after_persisting_the_intent_recovers_on_restart() {
                 "uncertain session is retired"
             );
             ensure_turn_undo_settled(
-                &reopened.connection(),
+                &reopened,
                 chat.fixture.project.as_str(),
                 chat.fixture.chat.as_str(),
             )
@@ -250,7 +250,7 @@ fn undo_interrupted_after_persisting_the_intent_recovers_on_restart() {
         .unwrap();
         if parked {
             park_session_after_zero_process(
-                &mut fixture.database.connection(),
+                &fixture.database,
                 ParkSessionCommand {
                     project_id: fixture.project.clone(),
                     chat_id: fixture.chat.clone(),
@@ -265,12 +265,8 @@ fn undo_interrupted_after_persisting_the_intent_recovers_on_restart() {
         let reopened = crate::test_support::open_database(&fixture.root.join("sage.db")).unwrap();
         sage_acp_store::recover_after_restart(&mut reopened.connection(), 70).unwrap();
         assert_eq!(fixture.page_turns(), [FIRST]);
-        ensure_turn_undo_settled(
-            &reopened.connection(),
-            fixture.project.as_str(),
-            fixture.chat.as_str(),
-        )
-        .unwrap();
+        ensure_turn_undo_settled(&reopened, fixture.project.as_str(), fixture.chat.as_str())
+            .unwrap();
         let revision = fixture.revision();
         let send = prepare_turn(
             &mut reopened.connection(),

@@ -6,7 +6,10 @@ import { getChatStatus, safeChatStatus } from "./acpDesktopProjection";
 vi.mock("../ports/nativeInvoke", async () => {
   const { createNativeInvokeMock } = await import("../test/__tests__/tauri");
   const mock = createNativeInvokeMock();
-  return { invokeNative: mock.invokeNative, isTauriRuntime: mock.isTauriRuntime };
+  return {
+    invokeNative: mock.invokeNative,
+    isTauriRuntime: mock.isTauriRuntime,
+  };
 });
 const response = {
   projectId: "p",

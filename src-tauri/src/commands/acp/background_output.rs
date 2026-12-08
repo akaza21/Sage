@@ -62,31 +62,19 @@ pub(crate) fn read_output(
     task: &str,
     cursor: u64,
 ) -> Result<OutputChunk, OutputReadError> {
-    let (external, activity) = {
-        let connection = database.connection();
-        let session = sage_acp_store::background_output_session(&connection, owner)
-            .map_err(|_| OutputReadError::Unknown)?;
-        let Some((external, capabilities)) = session else {
-            return Err(OutputReadError::Unknown);
-        };
-        let negotiated = serde_json::from_str::<serde_json::Value>(&capabilities)
-            .ok()
-            .and_then(|value| value.get("backgroundTaskOutputRead")?.as_bool())
-            == Some(true);
-        if !negotiated {
-            return Err(OutputReadError::Unknown);
-        }
-        let activity = sage_acp_store::session_activity_id(
-            &connection,
-            owner.project_id.as_str(),
-            owner.chat_id.as_str(),
-            owner.session_id.as_str(),
-            task,
-        )
-        .ok()
-        .flatten();
-        (external, activity)
+    let Some((external, capabilities, activity)) =
+        sage_acp_store::background_output_session_and_activity(database, owner, task)
+            .map_err(|_| OutputReadError::Unknown)?
+    else {
+        return Err(OutputReadError::Unknown);
     };
+    let negotiated = serde_json::from_str::<serde_json::Value>(&capabilities)
+        .ok()
+        .and_then(|value| value.get("backgroundTaskOutputRead")?.as_bool())
+        == Some(true);
+    if !negotiated {
+        return Err(OutputReadError::Unknown);
+    }
     let task = activity.as_ref().map_or(task, |id| id.as_str());
     match source(&external, task).ok_or(OutputReadError::Unknown)? {
         OutputSource::File { path, identity } => read_file(&path, identity, cursor),
@@ -102,13 +90,9 @@ fn command_output(
     owner: &RuntimeOwner,
     external_item_id: &str,
 ) -> Result<String, OutputReadError> {
-    let encoded = sage_acp_store::background_output_tool_payload(
-        &database.connection(),
-        owner,
-        external_item_id,
-    )
-    .map_err(|_| OutputReadError::Unknown)?
-    .ok_or(OutputReadError::Unknown)?;
+    let encoded = sage_acp_store::background_output_tool_payload(database, owner, external_item_id)
+        .map_err(|_| OutputReadError::Unknown)?
+        .ok_or(OutputReadError::Unknown)?;
     match serde_json::from_str(&encoded) {
         Ok(NormalizedPayload::ToolCall { output_summary, .. }) => Ok(output_summary
             .map(|output| output.as_str().to_owned())

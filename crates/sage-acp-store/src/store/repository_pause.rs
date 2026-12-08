@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use rusqlite::{Connection, OptionalExtension, params};
-use sage_core::error::{AppError, AppResult};
-use sage_db::error::SqliteResultExt;
+use sage_core::error::AppResult;
+use sage_db::{database::Database, error::SqliteResultExt};
 
 const ACTIVE_TURN_STATES: &str = "'queued','sending','running','waitingModel','waitingTool',\
      'waitingApproval','waitingUser','cancelling'";
@@ -16,6 +16,13 @@ pub enum RepositoryLeaseOutcome {
 }
 
 pub fn registered_project_roots(
+    database: &Database,
+    max_registered_roots: i64,
+) -> AppResult<Option<Vec<(String, String)>>> {
+    registered_project_roots_in(&database.connection(), max_registered_roots)
+}
+
+fn registered_project_roots_in(
     connection: &Connection,
     max_registered_roots: i64,
 ) -> AppResult<Option<Vec<(String, String)>>> {
@@ -35,35 +42,38 @@ pub fn registered_project_roots(
     Ok(Some(roots))
 }
 
-pub fn clear_repository_lease(connection: &Connection, lease_id: &str) -> AppResult<()> {
-    connection
+pub fn clear_repository_lease(database: &Database, lease_id: &str) -> AppResult<()> {
+    database
+        .connection()
         .execute(
             "DELETE FROM temp.repository_leases WHERE lease_id=?1",
             [lease_id],
         )
-        .db()?;
-    Ok(())
+        .db()
+        .map(|_| ())
 }
 
-pub fn mark_repository_lease_kept(connection: &Connection, lease_id: &str) -> AppResult<()> {
-    connection
+pub fn mark_repository_lease_kept(database: &Database, lease_id: &str) -> AppResult<()> {
+    database
+        .connection()
         .execute(
             "UPDATE temp.repository_leases SET kept=1 WHERE lease_id=?1",
             [lease_id],
         )
-        .db()?;
-    Ok(())
+        .db()
+        .map(|_| ())
 }
 
 pub fn acquire_repository_lease(
-    connection: &mut Connection,
+    database: &Database,
     lease_id: &str,
     max_registered_roots: i64,
     unrelated: &BTreeMap<String, Vec<String>>,
     unverified: &[String],
 ) -> AppResult<RepositoryLeaseOutcome> {
+    let mut connection = database.connection();
     let transaction = connection.transaction().db()?;
-    let Some(roots) = registered_project_roots(&transaction, max_registered_roots)? else {
+    let Some(roots) = registered_project_roots_in(&transaction, max_registered_roots)? else {
         return Ok(RepositoryLeaseOutcome::RegistryLimit);
     };
     let mut current = BTreeMap::<String, Vec<String>>::new();
@@ -119,13 +129,6 @@ pub fn acquire_repository_lease(
     }
     transaction.commit().db()?;
     Ok(RepositoryLeaseOutcome::Acquired)
-}
-
-pub fn ensure_registered_roots_within_limit(
-    roots: Option<Vec<(String, String)>>,
-    message: String,
-) -> AppResult<Vec<(String, String)>> {
-    roots.ok_or(AppError::ResourceLimit(message))
 }
 
 pub const TURN_BLOCKED: &str =

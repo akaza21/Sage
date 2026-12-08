@@ -1,7 +1,7 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use sage_acp_core::ProjectionChangedV1;
 use sage_core::error::AppResult;
-use sage_db::error::SqliteResultExt;
+use sage_db::{database::Database, error::SqliteResultExt};
 use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,10 +21,11 @@ impl Event {
     }
 }
 
-pub fn claim(
-    connection: &Connection,
-    notice: &ProjectionChangedV1,
-) -> AppResult<Vec<(i64, Event)>> {
+pub fn claim(database: &Database, notice: &ProjectionChangedV1) -> AppResult<Vec<(i64, Event)>> {
+    claim_in(&database.connection(), notice)
+}
+
+fn claim_in(connection: &Connection, notice: &ProjectionChangedV1) -> AppResult<Vec<(i64, Event)>> {
     let mut statement = connection
         .prepare_cached(
             "SELECT r.id,r.kind,
@@ -78,7 +79,11 @@ pub fn claim(
     Ok(claimed)
 }
 
-pub fn retire_pending(connection: &Connection) -> AppResult<usize> {
+pub fn retire_pending(database: &Database) -> AppResult<usize> {
+    retire_pending_in(&database.connection())
+}
+
+fn retire_pending_in(connection: &Connection) -> AppResult<usize> {
     connection
         .execute(
             "UPDATE turn_notification_receipts SET claimed=1 WHERE claimed=0",
@@ -94,7 +99,11 @@ pub struct OpenChat {
     pub chat_id: String,
 }
 
-pub fn target(connection: &Connection, id: i64) -> AppResult<Option<OpenChat>> {
+pub fn target(database: &Database, id: i64) -> AppResult<Option<OpenChat>> {
+    target_in(&database.connection(), id)
+}
+
+fn target_in(connection: &Connection, id: i64) -> AppResult<Option<OpenChat>> {
     connection
         .query_row(
             "SELECT c.project_id,c.id FROM turn_notification_receipts r JOIN chats c ON c.id=r.chat_id

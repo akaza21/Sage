@@ -369,7 +369,7 @@ impl AcpService {
         owner: &RuntimeOwner,
     ) -> Option<sage_acp_protocol::intent::CapabilitySnapshotV1> {
         sage_acp_store::external_session_capabilities_json(
-            &self.database.connection(),
+            &self.database,
             owner.project_id.as_str(),
             owner.chat_id.as_str(),
             owner.session_id.as_str(),

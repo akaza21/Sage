@@ -94,7 +94,7 @@ impl AcpService {
     ) -> Result<Option<NormalizedPayload>, HostError> {
         let epoch = i64::try_from(owner.runtime_epoch.get()).map_err(|_| HostError::Intent)?;
         let payload_json = sage_acp_store::pending_permission_payload_json(
-            &self.database.connection(),
+            &self.database,
             request_id.as_str(),
             owner.project_id.as_str(),
             owner.chat_id.as_str(),

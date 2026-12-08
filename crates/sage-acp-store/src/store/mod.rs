@@ -116,7 +116,6 @@ pub(crate) use commands::{lookup_active_turn, lookup_prepared_turn};
 #[cfg(test)]
 pub(crate) use facts::hex_digest;
 pub(crate) use facts::next_projection_revision;
-pub(crate) use history::load_chat_page_reserving;
 
 pub fn load_chat_page(
     connection: &rusqlite::Connection,
@@ -124,7 +123,7 @@ pub fn load_chat_page(
     chat_id: sage_acp_protocol::contract::SageChatId,
     cursor: Option<sage_acp_protocol::intent::PageCursor>,
 ) -> Result<crate::projection::AcpChatPage, StoreError> {
-    load_chat_page_reserving(connection, project_id, chat_id, cursor, 0)
+    history::load_page(connection, project_id, chat_id, cursor, 0, None)
 }
 pub(crate) use item_ingress::{EncodedItemPayload, ItemIngressCommand};
 pub(crate) use mutations::{StoreMutation, StoreMutationResult};
@@ -133,7 +132,9 @@ pub(crate) use request_terminal::apply_request_state;
 #[cfg(test)]
 pub(crate) use requests::DenyOnlyPermissionJournal;
 pub(crate) use requests::receive_permission_request;
-pub(crate) use residency::{ParkSessionCommand, park_session_after_zero_process};
+pub(crate) use residency::ParkSessionCommand;
+#[cfg(test)]
+pub(crate) use residency::park_session_after_zero_process_in as park_session_after_zero_process;
 pub(crate) use send::parse_turn_state;
 #[cfg(test)]
 pub(crate) use send::{begin_send, record_send_observation};
@@ -423,3 +424,32 @@ mod terminal_reason_tests;
 pub mod test_fixtures;
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+pub(crate) fn wrap_database(
+    path: &std::path::Path,
+    connection: rusqlite::Connection,
+) -> sage_db::database::Database {
+    #[derive(Debug)]
+    struct TestAnchor;
+    impl sage_db::database::PathAnchor for TestAnchor {
+        fn verify_path(&self, _: &std::path::Path) -> sage_core::error::AppResult<()> {
+            Ok(())
+        }
+    }
+    sage_db::database::Database::open(
+        path,
+        connection,
+        TestAnchor,
+        sage_db::database::DatabaseOptions {
+            reader_busy_timeout: std::time::Duration::from_millis(250),
+            storage_limits: sage_db::physical_storage::StorageLimits::production(),
+        },
+    )
+    .unwrap()
+}
+
+#[cfg(test)]
+pub(crate) fn wrap_in_memory(connection: rusqlite::Connection) -> sage_db::database::Database {
+    wrap_database(std::path::Path::new(":memory:"), connection)
+}

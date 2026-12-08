@@ -3,7 +3,7 @@ use std::path::Path;
 use rusqlite::{Connection, OptionalExtension, params};
 use sage_acp_protocol::intent::ImageMediaType;
 use sage_core::error::{AppError, AppResult};
-use sage_db::error::SqliteResultExt;
+use sage_db::{database::Database, error::SqliteResultExt};
 use sage_images::attachment::ImageAttachedContext;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -16,15 +16,16 @@ fn invalid(message: &str) -> AppError {
 }
 
 pub fn ingest_image(
-    connection: &Connection,
-    root: &Path,
+    database: &Database,
     project_id: &str,
     chat_id: &str,
     media_type: ImageMediaType,
     bytes: &[u8],
     label: &str,
 ) -> AppResult<ImageAttachedContext> {
-    let written = sage_images::write_image_files(root, media_type, bytes, label)?;
+    let connection = database.write_connection()?;
+    let written =
+        sage_images::write_image_files(database.image_artifact_root()?, media_type, bytes, label)?;
     let image = &written.context;
     let inserted = connection
         .execute(
@@ -58,15 +59,16 @@ pub fn ingest_image(
 }
 
 pub fn remove_pending_image(
-    connection: &Connection,
-    root: &Path,
+    database: &Database,
     project_id: &str,
     chat_id: &str,
     artifact_id: &str,
 ) -> AppResult<()> {
+    let root = database.image_artifact_root()?;
     sage_images::canonical_artifact_id(artifact_id, true)?;
     sage_images::validate_root(root)?;
-    let removed = connection
+    let removed = database
+        .write_connection()?
         .execute(
             "DELETE FROM chat_image_artifacts
          WHERE id=?1 AND project_id=?2 AND chat_id=?3 AND lifecycle='pending'",
@@ -80,15 +82,16 @@ pub fn remove_pending_image(
 }
 
 pub fn read_image_thumbnail(
-    connection: &Connection,
-    root: &Path,
+    database: &Database,
     project_id: &str,
     chat_id: &str,
     artifact_id: &str,
 ) -> AppResult<Vec<u8>> {
+    let root = database.image_artifact_root()?;
     sage_images::canonical_artifact_id(artifact_id, false)?;
     sage_images::validate_root(root)?;
-    let row: Option<(i64, String)> = connection
+    let row: Option<(i64, String)> = database
+        .connection()
         .query_row(
             "SELECT thumbnail_bytes,thumbnail_sha256 FROM chat_image_artifacts
              WHERE id=?1 AND project_id=?2 AND chat_id=?3 AND lifecycle='pending'",
@@ -150,13 +153,31 @@ pub fn verify_image_reference(
     sage_images::read_full_file(root, &image.artifact_id, length, &hash)
 }
 
+pub fn verify_image_references(
+    database: &Database,
+    project_id: &str,
+    chat_id: &str,
+    images: &[&ImageAttachedContext],
+) -> AppResult<Vec<(ImageMediaType, Vec<u8>)>> {
+    let root = database.image_artifact_root()?;
+    let connection = database.connection();
+    images
+        .iter()
+        .map(|image| {
+            verify_image_reference(&connection, root, project_id, chat_id, image)
+                .map(|bytes| (image.media_type, bytes))
+        })
+        .collect()
+}
+
 pub fn retire_sent_images(
-    connection: &Connection,
-    root: &Path,
+    database: &Database,
     project_id: &str,
     chat_id: &str,
     artifact_ids: &[&str],
 ) -> AppResult<()> {
+    let root = database.image_artifact_root()?;
+    let connection = database.connection();
     sage_images::validate_root(root)?;
     for id in artifact_ids {
         let retired = connection
@@ -173,7 +194,8 @@ pub fn retire_sent_images(
     Ok(())
 }
 
-pub fn reconcile_image_artifacts(connection: &Connection, root: &Path) -> AppResult<usize> {
+pub fn reconcile_image_artifacts(database: &Database, root: &Path) -> AppResult<usize> {
+    let connection = database.connection();
     sage_images::validate_root(root)?;
     connection
         .execute(

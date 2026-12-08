@@ -1,4 +1,5 @@
 use rusqlite::{OptionalExtension, Transaction, params};
+use sage_db::database::Database;
 
 use sage_acp_protocol::{
     contract::{EntityRevision, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId},
@@ -25,13 +26,14 @@ pub fn begin_cancel(
 
 /// A turn missing from the session reads as not terminal.
 pub fn turn_is_terminal(
-    connection: &rusqlite::Connection,
+    database: &Database,
     project_id: &SageProjectId,
     chat_id: &SageChatId,
     session_id: &SageAgentSessionId,
     turn_id: &SageTurnId,
 ) -> Result<bool, StoreError> {
-    let state: Option<String> = connection
+    let state: Option<String> = database
+        .connection()
         .query_row(
             "SELECT state FROM turns
              WHERE id=?1 AND project_id=?2 AND chat_id=?3 AND session_id=?4",

@@ -1,6 +1,9 @@
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
+use sage_db::database::Database;
 
-use super::StoreError;
+use super::{StoreError, workspace_settle::TurnWorkspaceChanges};
+
+pub type ActiveWorkspaceCapture = (Vec<PendingWorkspaceCaptureRow>, Option<TurnEditScopeInputs>);
 
 pub struct PendingWorkspaceCaptureRow {
     pub client_intent_id: String,
@@ -15,45 +18,33 @@ pub struct TurnEditScopeInputs {
 }
 
 pub fn turn_edit_scope_inputs(
+    database: &Database,
+    project_id: &str,
+    chat_id: &str,
+    session_id: &str,
+    turn_id: &str,
+) -> Result<TurnEditScopeInputs, StoreError> {
+    edit_scope_inputs_in(
+        &database.connection(),
+        project_id,
+        chat_id,
+        session_id,
+        turn_id,
+    )
+}
+
+fn edit_scope_inputs_in(
     connection: &Connection,
     project_id: &str,
     chat_id: &str,
     session_id: &str,
     turn_id: &str,
 ) -> Result<TurnEditScopeInputs, StoreError> {
-    Ok(TurnEditScopeInputs {
-        has_structured_diff: turn_has_structured_diff(
-            connection, project_id, chat_id, session_id, turn_id,
-        )?,
-        tool_rows: turn_tool_edit_rows(connection, project_id, chat_id, session_id, turn_id)?,
-    })
-}
-
-fn turn_has_structured_diff(
-    connection: &Connection,
-    project_id: &str,
-    chat_id: &str,
-    session_id: &str,
-    turn_id: &str,
-) -> Result<bool, StoreError> {
-    Ok(connection.query_row(
-        "SELECT EXISTS(
-            SELECT 1 FROM items d
-            WHERE d.project_id=?1 AND d.chat_id=?2 AND d.session_id=?3 AND d.turn_id=?4
-              AND d.kind = 'fileChangeDiff'
-        )",
+    let has_structured_diff: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM items d WHERE d.project_id=?1 AND d.chat_id=?2 AND d.session_id=?3 AND d.turn_id=?4 AND d.kind = 'fileChangeDiff')",
         params![project_id, chat_id, session_id, turn_id],
         |row| row.get(0),
-    )?)
-}
-
-fn turn_tool_edit_rows(
-    connection: &Connection,
-    project_id: &str,
-    chat_id: &str,
-    session_id: &str,
-    turn_id: &str,
-) -> Result<Vec<(String, String, String, String)>, StoreError> {
+    )?;
     let mut statement = connection.prepare(
         "SELECT
             COALESCE(
@@ -88,41 +79,85 @@ fn turn_tool_edit_rows(
            AND i.kind IN ('toolCall', 'toolUpdateResult')
            AND COALESCE(i.tool_state, '') NOT IN ('declined', 'cancelled')",
     )?;
-    let rows = statement
+    let tool_rows = statement
         .query_map(params![project_id, chat_id, session_id, turn_id], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
         })?
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(rows)
+    Ok(TurnEditScopeInputs {
+        has_structured_diff,
+        tool_rows,
+    })
 }
 
-pub fn has_active_turn_for_capture(
-    connection: &Connection,
+pub fn load_turn_workspace_context<T>(
+    database: &Database,
+    project_id: &str,
+    chat_id: &str,
+    turn_id: &str,
+    root_id: &str,
+    select: impl FnOnce(TurnEditScopeInputs) -> Option<T>,
+    apply: impl FnOnce(TurnWorkspaceChanges, T) -> TurnWorkspaceChanges,
+) -> Result<Option<TurnWorkspaceChanges>, StoreError> {
+    let connection = database.connection();
+    let Some((key, session)): Option<(String, String)> = connection
+        .query_row(
+            concat!(
+                "SELECT t.client_intent_id,t.session_id FROM turns t
+                 WHERE t.project_id=?1 AND t.chat_id=?2 AND t.id=?3 AND t.terminal_at IS NOT NULL AND ",
+                crate::store::turn_undo::visible_turn!("t.session_id", "t.id")
+            ),
+            params![project_id, chat_id, turn_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?
+    else {
+        return Ok(None);
+    };
+    let inputs = edit_scope_inputs_in(&connection, project_id, chat_id, &session, turn_id)?;
+    let Some(plan) = select(inputs) else {
+        return Ok(Some(TurnWorkspaceChanges {
+            tracked: true,
+            truncated: false,
+            changes: Vec::new(),
+        }));
+    };
+    let loaded =
+        super::workspace_settle::load_workspace_changes_in(&connection, &session, &key, root_id)?;
+    Ok(Some(apply(loaded, plan)))
+}
+
+pub fn pending_workspace_captures_for_active_turn(
+    database: &Database,
     project: &str,
     chat: &str,
     session: &str,
     epoch: u64,
     turn: Option<&str>,
-) -> Result<bool, StoreError> {
-    Ok(connection.query_row(
+) -> Result<Option<ActiveWorkspaceCapture>, StoreError> {
+    let connection = database.connection();
+    let active: bool = connection.query_row(
         "SELECT EXISTS(SELECT 1 FROM turns WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND runtime_epoch=?4 AND (?5 IS NULL OR id=?5) AND terminal_at IS NULL)",
         params![project, chat, session, epoch as i64, turn],
         |row| row.get(0),
-    )?)
-}
-
-pub fn turn_has_tool_items(
-    connection: &Connection,
-    project: &str,
-    chat: &str,
-    session: &str,
-    turn_id: &str,
-) -> Result<bool, StoreError> {
-    Ok(connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM items WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND turn_id=?4 AND kind IN ('toolCall', 'toolUpdateResult', 'fileChangeDiff'))",
-        params![project, chat, session, turn_id],
-        |row| row.get(0),
-    )?)
+    )?;
+    if !active {
+        return Ok(None);
+    }
+    let rows = pending_workspace_captures(&connection, session)?;
+    let scope_inputs = match turn {
+        Some(turn_id)
+            if connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM items WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND turn_id=?4 AND kind IN ('toolCall', 'toolUpdateResult', 'fileChangeDiff'))",
+                params![project, chat, session, turn_id],
+                |row| row.get::<_, bool>(0),
+            )? =>
+        {
+            Some(edit_scope_inputs_in(&connection, project, chat, session, turn_id)?)
+        }
+        _ => None,
+    };
+    Ok(Some((rows, scope_inputs)))
 }
 
 pub fn pending_workspace_captures(
@@ -149,12 +184,15 @@ pub fn pending_workspace_captures(
 }
 
 pub fn save_terminal_workspace_json(
-    connection: &Connection,
+    database: &Database,
     session: &str,
     key: &str,
     json: &str,
     untracked: &str,
 ) -> Result<(), StoreError> {
+    let connection = database
+        .write_connection()
+        .map_err(|_| StoreError::Corrupt("workspace capture storage"))?;
     connection.execute(
         "UPDATE acp_turn_workspace_changes SET terminal_json=CASE WHEN length(CAST(?3 AS BLOB))+length(CAST(root_path AS BLOB))+length(CAST(root_id AS BLOB))+coalesce(length(CAST(baseline_json AS BLOB)),0)<=payload_bytes THEN ?3 WHEN length(CAST(?4 AS BLOB))+length(CAST(root_path AS BLOB))+length(CAST(root_id AS BLOB))+coalesce(length(CAST(baseline_json AS BLOB)),0)<=payload_bytes THEN ?4 ELSE NULL END WHERE session_id=?1 AND client_intent_id=?2 AND result_json IS NULL",
         params![session, key, json, untracked],
@@ -162,16 +200,17 @@ pub fn save_terminal_workspace_json(
     Ok(())
 }
 
-pub fn discard_terminal_workspace_staging(
-    connection: &Connection,
-    project: &str,
-    chat: &str,
-    session: &str,
-    epoch: u64,
-    turn: Option<&str>,
+pub fn discard_terminal_workspace_staging_scopes<'a>(
+    database: &Database,
+    scopes: impl IntoIterator<Item = (&'a str, &'a str, &'a str, u64, Option<&'a str>)>,
 ) {
-    let _ = connection.execute(
-        "UPDATE acp_turn_workspace_changes SET terminal_json=NULL WHERE session_id=?3 AND result_json IS NULL AND terminal_json IS NOT NULL AND EXISTS(SELECT 1 FROM turns t WHERE t.session_id=acp_turn_workspace_changes.session_id AND t.client_intent_id=acp_turn_workspace_changes.client_intent_id AND t.project_id=?1 AND t.chat_id=?2 AND t.runtime_epoch=?4 AND (?5 IS NULL OR t.id=?5) AND t.terminal_at IS NULL)",
-        params![project, chat, session, epoch as i64, turn],
-    );
+    let Ok(connection) = database.write_connection() else {
+        return;
+    };
+    for (project, chat, session, epoch, turn) in scopes {
+        let _ = connection.execute(
+            "UPDATE acp_turn_workspace_changes SET terminal_json=NULL WHERE session_id=?3 AND result_json IS NULL AND terminal_json IS NOT NULL AND EXISTS(SELECT 1 FROM turns t WHERE t.session_id=acp_turn_workspace_changes.session_id AND t.client_intent_id=acp_turn_workspace_changes.client_intent_id AND t.project_id=?1 AND t.chat_id=?2 AND t.runtime_epoch=?4 AND (?5 IS NULL OR t.id=?5) AND t.terminal_at IS NULL)",
+            params![project, chat, session, epoch as i64, turn],
+        );
+    }
 }

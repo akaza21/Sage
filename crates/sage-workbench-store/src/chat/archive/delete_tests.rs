@@ -171,9 +171,9 @@ fn remember_orphan_workspace_change(fixture: &Fixture, chat: &str) -> bool {
             |row| row.get(0),
         )
         .unwrap();
-    let mut connection = fixture.database.write_connection().unwrap();
     sage_acp_store::remember_serialized(
-        &mut connection,
+        &fixture.database,
+        true,
         &session,
         "orphan-intent",
         "root",

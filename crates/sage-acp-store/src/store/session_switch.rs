@@ -4,6 +4,7 @@
 //! changing harnesses so Turn 1 can carry a bounded, redacted context summary.
 
 use rusqlite::{OptionalExtension, params};
+use sage_db::database::Database;
 
 use sage_acp_protocol::{
     contract::{EntityRevision, SageAgentSessionId},
@@ -31,11 +32,16 @@ pub struct ReplaceSessionHeadCommand {
 /// transaction. Refuses if the current head has a non-terminal turn or an active
 /// runtime epoch (`starting`, `running`, or `terminating`).
 pub fn replace_session_head(
-    connection: &mut rusqlite::Connection,
+    database: &Database,
     command: ReplaceSessionHeadCommand,
 ) -> Result<SessionMutation, StoreError> {
     let start = command.start;
     validate_start(&start)?;
+    let mut connection = database
+        .write_connection()
+        .map_err(|_| StoreError::Conflict {
+            resource: "session",
+        })?;
     let transaction = connection.transaction()?;
     if let Some(duplicate) = super::session_duplicates::start_duplicate(&transaction, &start)? {
         return Ok(duplicate);

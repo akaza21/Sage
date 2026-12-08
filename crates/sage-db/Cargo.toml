@@ -24,6 +24,9 @@ sage-test-support.workspace = true
 default = []
 # The WAL observation the adversarial ACP fixture records on Windows.
 fixture = []
+# Raw SQLite connection handles. Enabled only by `sage-acp-store` and
+# `sage-workbench-store`, enforced by `scripts/cargo-layering-policy.mjs`.
+store-sql = []
 # Test-only hooks the app's tests use. Enabled only from
 # `[dev-dependencies]`, never from `[dependencies]`.
 test-support = []

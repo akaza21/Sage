@@ -193,7 +193,7 @@ fn undo_after_duplicated_history_cuts_at_the_previous_reply() {
 
     let command = chat.stage(LAST).unwrap();
     assert_eq!(command.cut_at.as_deref(), Some(REPLY));
-    let recorded = record_turn_undone(&mut chat.fixture.database.connection(), &command).unwrap();
+    let recorded = record_turn_undone(&chat.fixture.database, &command).unwrap();
     assert_eq!(recorded.thread, UndoneThread::Cut);
     assert_eq!(chat.fixture.page_turns(), [FIRST]);
 }
@@ -290,11 +290,11 @@ fn undo_on_an_oversized_transcript_fails_and_keeps_the_turn() {
 fn undo_of_the_first_turn_allows_an_immediate_send() {
     let chat = Chat::new(false);
     let command = chat.stage(FIRST).unwrap();
-    let recorded = record_turn_undone(&mut chat.fixture.database.connection(), &command).unwrap();
+    let recorded = record_turn_undone(&chat.fixture.database, &command).unwrap();
     assert_eq!(recorded.thread, UndoneThread::Restart);
     assert!(chat.fixture.page_turns().is_empty());
     park_session_after_zero_process(
-        &mut chat.fixture.database.connection(),
+        &chat.fixture.database,
         ParkSessionCommand {
             project_id: chat.fixture.project.clone(),
             chat_id: chat.fixture.chat.clone(),
@@ -307,7 +307,7 @@ fn undo_of_the_first_turn_allows_an_immediate_send() {
     .unwrap();
     let revision = chat.fixture.revision();
     let restarted = restart_undone_session(
-        &mut chat.fixture.database.connection(),
+        &chat.fixture.database,
         RestartSessionCommand {
             project_id: chat.fixture.project.clone(),
             chat_id: chat.fixture.chat.clone(),

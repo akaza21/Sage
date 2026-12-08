@@ -157,19 +157,11 @@ pub(super) async fn send_child_followup(
 /// Best-effort cancellation of a delegated child chat (marks lifecycle cancelled
 /// and dispatches cancel to any active turn).
 pub(crate) fn cancel_child_chat_inner(state: &AppState, project_id: &str, child_chat_id: &str) {
-    let _ = mark_subthread_lifecycle(
-        &state.database.connection(),
-        project_id,
-        child_chat_id,
-        "cancelled",
-    );
-    let active = sage_acp_store::latest_active_turn_for_chat(
-        &state.database.connection(),
-        project_id,
-        child_chat_id,
-    )
-    .ok()
-    .flatten();
+    let _ = mark_subthread_lifecycle(&state.database, project_id, child_chat_id, "cancelled");
+    let active =
+        sage_acp_store::latest_active_turn_for_chat(&state.database, project_id, child_chat_id)
+            .ok()
+            .flatten();
     if let Some((binding, session_id, epoch, turn_id)) = active
         && let (Ok(project_id), Ok(chat_id), Ok(session_id), Ok(epoch), Ok(turn_id), Ok(binding_id)) = (
             SageProjectId::parse(project_id),
@@ -203,8 +195,7 @@ pub(crate) fn cancel_delegated_descendants(
     project_id: &str,
     parent_chat_id: &str,
 ) {
-    let children =
-        active_descendant_chat_ids(&state.database.connection(), project_id, parent_chat_id);
+    let children = active_descendant_chat_ids(&state.database, project_id, parent_chat_id);
     for child_id in children {
         cancel_child_chat_inner(state, project_id, &child_id);
     }

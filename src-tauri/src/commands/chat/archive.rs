@@ -101,12 +101,8 @@ pub(crate) async fn delete_chat(
 }
 
 fn still_archived(state: &AppState, project: &SageProjectId, chat: &SageChatId) -> bool {
-    sage_workbench_store::is_archived_chat(
-        &state.database.connection(),
-        project.as_str(),
-        chat.as_str(),
-    )
-    .is_ok_and(|archived| archived)
+    sage_workbench_store::is_archived_chat(&state.database, project.as_str(), chat.as_str())
+        .is_ok_and(|archived| archived)
 }
 
 async fn release_until(
@@ -149,7 +145,7 @@ fn archived_identity(
     request: &ChatDeleteRequest,
 ) -> AppResult<Option<(SageProjectId, SageChatId)>> {
     let archived = sage_workbench_store::is_archived_chat(
-        &state.database.connection(),
+        &state.database,
         &request.project_id,
         &request.chat_id,
     )?;
