@@ -1072,4 +1072,43 @@ describe("Option C Editor review flow", () => {
         );
     }
   });
+
+  it("portals a docked EditorChatPopover into the Editor body rather than a preceding hidden Agent body", () => {
+    seedWorkbench();
+    act(() => {
+      enterEditorReviewSession({
+        projectId: "proj-1",
+        chatId: "chat-1",
+        scope: "thisTurn",
+        files: [],
+        popoverMode: "docked",
+      });
+    });
+
+    const view = render(
+      <div className="workbench workbench--editor">
+        <div
+          className="workbench__body"
+          data-testid="agent-body"
+          style={{ display: "none" }}
+        />
+        <div
+          className="workbench__body"
+          data-editor-tools="true"
+          data-testid="editor-body"
+        >
+          <EditorChatPopover />
+        </div>
+      </div>,
+    );
+
+    const agentBody = view.getByTestId("agent-body");
+    const editorBody = view.getByTestId("editor-body");
+    const dockedPopover = editorBody.querySelector(
+      ".editor-chat-popover--docked",
+    );
+    expect(agentBody.querySelector(".editor-chat-popover--docked")).toBeNull();
+    expect(dockedPopover).not.toBeNull();
+    expect(dockedPopover).toBeVisible();
+  });
 });

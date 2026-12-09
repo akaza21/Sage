@@ -1,6 +1,8 @@
-use sage_acp_core::{AdapterRuntimeError, TITLE_DEADLINE, TitleExchange, TitleProcess, TitleReply};
+use sage_acp_core::{
+    AdapterRuntimeError, TITLE_DEADLINE, TitleExchange, TitleProcess, TitleReply, TitleStdout,
+};
 use std::{process::Command, time::Instant};
-use tokio::{process::ChildStdout, sync::Semaphore};
+use tokio::sync::Semaphore;
 
 pub(super) use sage_acp_core::{TitleOutcome, TitleProcess as TitleRequest};
 
@@ -45,7 +47,7 @@ fn rpc_prompt(input: &str) -> Vec<u8> {
     line
 }
 
-fn rpc_reply(stdout: ChildStdout) -> TitleReply {
+fn rpc_reply(stdout: TitleStdout) -> TitleReply {
     Box::pin(super::title_reply::read_title(stdout))
 }
 

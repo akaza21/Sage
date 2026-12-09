@@ -272,57 +272,50 @@ export function analyzeTurnItems(
   };
 }
 
+type TurnCompareProps = {
+  turn: TurnProjection;
+  page: AcpChatPage;
+  rootLabels?: unknown;
+  workspaceChanges?: unknown;
+  workspaceIncomplete?: boolean;
+  countIncomplete?: boolean;
+  latest?: boolean;
+  fileSummaryInDock?: boolean;
+  onOpenResource?: unknown;
+  onOpenInEditor?: unknown;
+  onRetry?: unknown;
+  onReviewChanges?: unknown;
+};
+
 export function turnPropsUnchanged(
-  left: {
-    turn: TurnProjection;
-    page: AcpChatPage;
-    rootLabels?: unknown;
-    workspaceChanges?: unknown;
-    workspaceIncomplete?: boolean;
-    countIncomplete?: boolean;
-    latest?: boolean;
-    fileSummaryInDock?: boolean;
-    onOpenResource?: unknown;
-    onOpenInEditor?: unknown;
-    onRetry?: unknown;
-    onReviewChanges?: unknown;
-  },
-  right: {
-    turn: TurnProjection;
-    page: AcpChatPage;
-    rootLabels?: unknown;
-    workspaceChanges?: unknown;
-    workspaceIncomplete?: boolean;
-    countIncomplete?: boolean;
-    latest?: boolean;
-    fileSummaryInDock?: boolean;
-    onOpenResource?: unknown;
-    onOpenInEditor?: unknown;
-    onRetry?: unknown;
-    onReviewChanges?: unknown;
-  },
+  left: TurnCompareProps,
+  right: TurnCompareProps,
 ): boolean {
   const lp = left.page;
   const rp = right.page;
+  if (
+    left.turn !== right.turn ||
+    lp.turns.indexOf(left.turn) !== rp.turns.indexOf(right.turn) ||
+    currentSession(lp)?.runtimeEpoch !== currentSession(rp)?.runtimeEpoch ||
+    turnBindingId(lp, left.turn) !== turnBindingId(rp, right.turn)
+  )
+    return false;
+  for (const k of ["projectId", "chatId", "currentSessionId"] as const)
+    if (lp[k] !== rp[k]) return false;
+  for (const k of [
+    "rootLabels",
+    "workspaceChanges",
+    "workspaceIncomplete",
+    "countIncomplete",
+    "latest",
+    "fileSummaryInDock",
+    "onOpenResource",
+    "onOpenInEditor",
+    "onReviewChanges",
+  ] as const)
+    if (left[k] !== right[k]) return false;
   return (
-    left.turn === right.turn &&
-    lp.turns.indexOf(left.turn) === rp.turns.indexOf(right.turn) &&
-    currentSession(lp)?.runtimeEpoch === currentSession(rp)?.runtimeEpoch &&
-    lp.projectId === rp.projectId &&
-    lp.chatId === rp.chatId &&
-    lp.currentSessionId === rp.currentSessionId &&
-    left.rootLabels === right.rootLabels &&
-    left.workspaceChanges === right.workspaceChanges &&
-    left.workspaceIncomplete === right.workspaceIncomplete &&
-    left.countIncomplete === right.countIncomplete &&
-    left.latest === right.latest &&
-    (!(left.latest || right.latest) ||
-      lp.sessionSurface === rp.sessionSurface) &&
-    turnBindingId(lp, left.turn) === turnBindingId(rp, right.turn) &&
-    left.fileSummaryInDock === right.fileSummaryInDock &&
-    left.onOpenResource === right.onOpenResource &&
-    left.onOpenInEditor === right.onOpenInEditor &&
-    (!(left.latest || right.latest) || left.onRetry === right.onRetry) &&
-    left.onReviewChanges === right.onReviewChanges
+    !(left.latest || right.latest) ||
+    (lp.sessionSurface === rp.sessionSurface && left.onRetry === right.onRetry)
   );
 }

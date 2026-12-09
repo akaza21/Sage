@@ -259,6 +259,8 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
+  animation: sage-loading-reveal var(--motion-duration-drawer)
+    var(--motion-ease-drawer);
 }
 
 .editor-chat-popover--floating,

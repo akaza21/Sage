@@ -1,4 +1,10 @@
-import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  type KeyboardEvent,
+  type PointerEvent,
+} from "react";
+import { beginDocumentResize } from "./nativePageLayers";
 
 export type SplitterKey = "ArrowLeft" | "ArrowRight" | "Home" | "End";
 const SPLITTER_KEYS = ["ArrowLeft", "ArrowRight", "Home", "End"];
@@ -24,17 +30,34 @@ export function Splitter({
   onPointerResizeEnd?: (splitter: HTMLDivElement) => void;
   onKeyResize: (key: SplitterKey, large: boolean) => void;
 }) {
-  const [resizing, setResizing] = useState(false);
-  const resizingRef = useRef(false);
+  const drag = useRef({
+    f: 0,
+    x: 0,
+    el: null as HTMLDivElement | null,
+    endRoot: null as (() => void) | null,
+  });
+  const stop = (commit: boolean, done = !commit) => {
+    const d = drag.current;
+    cancelAnimationFrame(d.f);
+    d.f = 0;
+    const el = d.el;
+    d.el = null;
+    if (commit && el) onPointerResize(d.x, el);
+    if (done) {
+      d.endRoot?.();
+      d.endRoot = null;
+    }
+  };
+  useEffect(() => () => stop(false), []);
   const endResize = (event: PointerEvent<HTMLDivElement>) => {
-    if (!resizingRef.current) return;
-    resizingRef.current = false;
-    setResizing(false);
+    if (!drag.current.endRoot) return;
+    stop(true, true);
+    event.currentTarget.classList.remove(activeClassName);
     onPointerResizeEnd?.(event.currentTarget);
   };
   return (
     <div
-      className={resizing ? `${className} ${activeClassName}` : className}
+      className={className}
       role="separator"
       aria-label={ariaLabel}
       aria-orientation="vertical"
@@ -54,14 +77,20 @@ export function Splitter({
         onKeyResize(event.key as SplitterKey, event.shiftKey);
       }}
       onPointerDown={(event: PointerEvent<HTMLDivElement>) => {
-        event.currentTarget.setPointerCapture?.(event.pointerId);
-        resizingRef.current = true;
-        setResizing(true);
-        onPointerResize(event.clientX, event.currentTarget);
+        if (event.button !== 0) return;
+        const target = event.currentTarget;
+        target.setPointerCapture?.(event.pointerId);
+        const d = drag.current;
+        d.endRoot ??= beginDocumentResize("col");
+        target.classList.add(activeClassName);
+        onPointerResize(event.clientX, target);
       }}
       onPointerMove={(event) => {
-        if (resizingRef.current)
-          onPointerResize(event.clientX, event.currentTarget);
+        const d = drag.current;
+        if (!d.endRoot) return;
+        d.x = event.clientX;
+        d.el = event.currentTarget;
+        d.f ||= requestAnimationFrame(() => stop(true));
       }}
       // The browser releases the capture itself after pointerup.
       onPointerUp={endResize}

@@ -66,6 +66,9 @@
 
 .chat-transcript-work__groups {
   display: grid;
+  min-width: 0;
+  max-width: 100%;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1);
   padding: 0;
 }

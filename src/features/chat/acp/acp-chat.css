@@ -5,6 +5,8 @@
   display: grid;
   width: 100%;
   min-width: 0;
+  max-width: 100%;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-6);
   margin: 0;
   overflow-wrap: anywhere;
@@ -148,6 +150,7 @@
   display: grid;
   min-width: 0;
   max-width: 100%;
+  grid-template-columns: minmax(0, 1fr);
   grid-column: 1;
   gap: var(--transcript-item-gap);
 }
@@ -229,8 +232,10 @@
 /* User prompt: a right-aligned neutral bubble, clamped to six lines. */
 .acp-message--user {
   width: fit-content;
+  min-width: 0;
   max-width: 80%;
   margin-left: auto;
+  overflow-wrap: anywhere;
   padding: var(--space-2) var(--space-3);
   border: 0;
   border-radius: var(--radius-2xl);

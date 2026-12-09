@@ -264,6 +264,7 @@ pub use terminal_detail::{
 pub use title_admission::{ForegroundLease, Lease, TitleAdmission};
 pub use title_process::{
     MAX_TITLE_INPUT_BYTES, TITLE_DEADLINE, TitleExchange, TitleOutcome, TitleProcess, TitleReply,
+    TitleStdout,
 };
 pub use transport::{
     BoundedMethodTag, CommandWirePath, Frame, FrameError, FrameFailure, FrameFailureKind,

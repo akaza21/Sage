@@ -28,8 +28,7 @@ function rememberCoverSnapshot(tabId: string, snapshot: string) {
 }
 
 function trackHide<T>(tabId: string, run: () => Promise<T>): Promise<T> {
-  const prev = pendingHide.get(tabId);
-  const next = prev ? prev.catch(() => undefined).then(run) : run();
+  const next = afterPendingHide(tabId, run);
   const tail = next.then(
     () => undefined,
     () => undefined,
@@ -73,6 +72,8 @@ export function useBrowserPlacement(
     if (!element) return;
     const center = element.closest(".center-region");
     const agentCanvas = element.closest(".agent-artifact-pane__canvas");
+    const motionHost =
+      element.closest(".agent-artifact-pane") ?? agentCanvas ?? element;
     let active = true;
     let frameId = 0;
     let lastPlacement: string | undefined;
@@ -225,6 +226,11 @@ export function useBrowserPlacement(
       )
         place();
     };
+    const onAnimationEnd = ({ target }: Event) => {
+      if (target === motionHost || target === agentCanvas || target === element)
+        place();
+    };
+    motionHost.addEventListener("animationend", onAnimationEnd);
     window.addEventListener("resize", place);
     window.addEventListener("scroll", onScroll, true);
     place();
@@ -238,6 +244,7 @@ export function useBrowserPlacement(
       unsubscribeMode();
       visibilityObserver.disconnect();
       resolution?.removeEventListener("change", onResolution);
+      motionHost.removeEventListener("animationend", onAnimationEnd);
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", onScroll, true);
       setSnapshot(null);

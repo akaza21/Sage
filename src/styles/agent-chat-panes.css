@@ -19,15 +19,29 @@
 
 @media (prefers-reduced-motion: no-preference) {
   .workbench__body--navigation-overlay > .project-sidebar {
-    animation: agent-navigation-overlay-in var(--motion-duration-normal)
-      ease-out;
+    animation: agent-navigation-overlay-in var(--motion-duration-drawer)
+      var(--motion-ease-drawer);
+  }
+
+  .workbench--agent:not(.workbench--navigation-collapsed)
+    .project-sidebar
+    > :is(.project-sidebar__actions, .project-sidebar__scroll, .rail-undo) {
+    animation: agent-navigation-panel-in var(--motion-duration-drawer)
+      var(--motion-ease-drawer);
   }
 }
 
 @keyframes agent-navigation-overlay-in {
   from {
     opacity: 0;
-    transform: translateX(-8px);
+    transform: translate3d(-14px, 0, 0);
+  }
+}
+
+@keyframes agent-navigation-panel-in {
+  from {
+    opacity: 0;
+    transform: translate3d(-10px, 0, 0);
   }
 }
 

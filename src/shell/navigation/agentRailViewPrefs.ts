@@ -176,16 +176,17 @@ export const setAgentRailSessionPref = <
   value: AgentRailViewPrefs[K],
 ) => void applyField(field, value);
 
-export const agentRailSectionCollapsed = (id: string) => collapsed.has(id);
-export const toggleAgentRailSection = (id: string) => {
-  if (!collapsed.delete(id)) collapsed.add(id);
+const bumpSections = () => {
   prefs = { ...prefs };
   emit();
 };
+export const agentRailSectionCollapsed = (id: string) => collapsed.has(id);
+export const toggleAgentRailSection = (id: string) => {
+  if (!collapsed.delete(id)) collapsed.add(id);
+  bumpSections();
+};
 export const expandAgentRailSection = (id: string) => {
-  if (!collapsed.delete(id)) return;
-  prefs = { ...prefs };
-  emit();
+  if (collapsed.delete(id)) bumpSections();
 };
 
 export function useAgentRailViewPrefs(): AgentRailViewPrefs {

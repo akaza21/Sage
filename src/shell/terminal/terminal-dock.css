@@ -27,6 +27,15 @@
     / minmax(0, 1fr);
   border-top: 1px solid var(--color-border-subtle);
   background: var(--color-canvas);
+  animation: terminal-dock-in var(--motion-duration-drawer)
+    var(--motion-ease-drawer);
+}
+
+@keyframes terminal-dock-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0);
+  }
 }
 
 .workbench--agent .terminal-dock {

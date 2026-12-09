@@ -32,7 +32,7 @@ export function SettingsSelectRow({
         onChange={(event) => onChange(event.target.value)}
       >
         {placeholder ? (
-          <option value="" disabled>
+          <option value="" disabled hidden>
             {placeholder}
           </option>
         ) : null}

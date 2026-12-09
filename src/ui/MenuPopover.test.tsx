@@ -1140,3 +1140,53 @@ it("does not re-measure layout when parent re-renders during streaming with an o
   }
   expect(rectSpy).not.toHaveBeenCalled();
 });
+
+it("focuses the first dialog control with preventScroll so horizontal overflow never shifts", () => {
+  const originalFocus = HTMLElement.prototype.focus;
+  const focusCalls: { target: HTMLElement; options?: FocusOptions }[] = [];
+  const focusSpy = vi
+    .spyOn(HTMLElement.prototype, "focus")
+    .mockImplementation(function (this: HTMLElement, options?: FocusOptions) {
+      focusCalls.push({ target: this, options });
+      if (!options?.preventScroll) {
+        const dialog = this.closest<HTMLElement>('[role="dialog"]');
+        if (dialog) dialog.scrollLeft = 40;
+      }
+      originalFocus.call(this, options);
+    });
+  function DialogPopoverHarness() {
+    const triggerRef = useRef<HTMLButtonElement>(null);
+    const id = useId();
+    return (
+      <>
+        <button ref={triggerRef} type="button">
+          Open dialog
+        </button>
+        <MenuPopover
+          id={id}
+          open
+          role="dialog"
+          ariaLabel="Overview dialog"
+          triggerRef={triggerRef}
+          onDismiss={() => {}}
+        >
+          <button type="button">Customize</button>
+        </MenuPopover>
+      </>
+    );
+  }
+  try {
+    render(<DialogPopoverHarness />);
+    const dialog = screen.getByRole("dialog", { name: "Overview dialog" });
+    const button = screen.getByRole("button", { name: "Customize" });
+    expect(dialog.scrollLeft).toBe(0);
+    expect(
+      focusCalls.some(
+        (call) =>
+          call.target === button && call.options?.preventScroll === true,
+      ),
+    ).toBe(true);
+  } finally {
+    focusSpy.mockRestore();
+  }
+});

@@ -746,6 +746,56 @@ it("clips native webview bounds to the Agent canvas below browser chrome", async
   );
 });
 
+it("re-places native webview bounds when agent pane animation ends", async () => {
+  let paneLeft = 650;
+  const rect = (left: number, top: number, width: number, height: number) =>
+    ({
+      left,
+      top,
+      width,
+      height,
+      right: left + width,
+      bottom: top + height,
+    }) as DOMRect;
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: HTMLElement) {
+      if (this.classList.contains("agent-artifact-pane__canvas"))
+        return rect(paneLeft, 100, 740, 760);
+      if (this.classList.contains("browser-surface__toolbar"))
+        return rect(paneLeft, 100, 740, 40);
+      if (this.classList.contains("browser-surface__viewport"))
+        return rect(paneLeft, 100, 740, 760);
+      return rect(0, 0, 0, 0);
+    },
+  );
+  const view = render(
+    <aside className="agent-artifact-pane">
+      <div className="agent-artifact-pane__canvas">
+        <BrowserSurface tab={tab} />
+      </div>
+    </aside>,
+  );
+  await waitFor(() =>
+    expect(positionBrowser).toHaveBeenCalledWith(tab.id, {
+      x: 650,
+      y: 140,
+      width: 740,
+      height: 720,
+    }),
+  );
+  paneLeft = 630;
+  const pane = view.container.querySelector(".agent-artifact-pane")!;
+  fireEvent.animationEnd(pane);
+  await waitFor(() =>
+    expect(positionBrowser).toHaveBeenCalledWith(tab.id, {
+      x: 630,
+      y: 140,
+      width: 740,
+      height: 720,
+    }),
+  );
+});
+
 it("keeps Editor browser bounds at the frame rect", async () => {
   const rect = {
     left: 42,

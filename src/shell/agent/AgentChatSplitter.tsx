@@ -25,7 +25,6 @@ export function AgentChatSplitter({
   persistentProjectId?: string | null;
 }) {
   const draft = useRef<number | null>(null);
-  const splitterRef = useRef<HTMLDivElement | null>(null);
   const sideSplit = useSideChatState((state) => state.split);
   const persistentSplit = useAgentChatSplitStore(
     (state) => state.persistentPair?.splitPercent ?? 50,
@@ -66,17 +65,16 @@ export function AgentChatSplitter({
       max={AGENT_CHAT_SPLIT_MAX}
       onPointerResize={(clientX, splitter) => {
         const panes = panesRef.current;
-        const bounds = panes?.getBoundingClientRect();
-        if (!panes || !bounds) return;
+        const rect = panes?.getBoundingClientRect();
+        if (!panes || !rect) return;
         const next = resizeAgentChatSplit({
-          containerWidth: bounds.width,
-          pointerOffset: clientX - bounds.left,
+          containerWidth: rect.width,
+          pointerOffset: clientX - rect.left,
         });
         draft.current = next;
-        splitterRef.current = splitter;
         previewAgentChatSplit(panes, splitter, next);
       }}
-      onPointerResizeEnd={() => {
+      onPointerResizeEnd={(splitter) => {
         const committed = draft.current;
         if (committed === null) return;
         draft.current = null;
@@ -84,19 +82,17 @@ export function AgentChatSplitter({
         clearAgentChatSplitPreview(
           panesRef.current,
           applied !== committed ? applied : undefined,
-          splitterRef.current,
+          splitter,
         );
       }}
       onKeyResize={(key, large) => {
         const step = large ? 10 : 5;
         setSplit(
-          key === "ArrowLeft"
-            ? split - step
-            : key === "ArrowRight"
-              ? split + step
-              : key === "Home"
-                ? AGENT_CHAT_SPLIT_MIN
-                : AGENT_CHAT_SPLIT_MAX,
+          key === "Home"
+            ? AGENT_CHAT_SPLIT_MIN
+            : key === "End"
+              ? AGENT_CHAT_SPLIT_MAX
+              : split + (key === "ArrowLeft" ? -step : step),
         );
       }}
     />

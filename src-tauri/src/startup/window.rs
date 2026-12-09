@@ -60,9 +60,7 @@ pub(super) fn build_main_window(
         });
     #[cfg(windows)]
     let main_window = main_window.additional_browser_args(
-        "--disable-gpu \
-         --num-raster-threads=1 \
-         --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,OptimizationHints,MediaRouter,AutofillServerCommunication,BackForwardCache,PaintHolding \
+        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,OptimizationHints,MediaRouter,AutofillServerCommunication,BackForwardCache,PaintHolding \
          --disable-background-networking \
          --disable-component-update \
          --disable-domain-reliability \

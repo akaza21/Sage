@@ -15,7 +15,10 @@ let state: {
   attention: ReadonlyMap<string, RailAttention>;
   undo: ArchiveUndo | null;
 } = { unread: new Set(), attention: new Map(), undo: null };
-const publish = () => listeners.forEach((l) => l());
+const patchState = (patch: Partial<typeof state>) => {
+  state = { ...state, ...patch };
+  listeners.forEach((l) => l());
+};
 
 export function useAgentRailInteractions() {
   return useSyncExternalStore(
@@ -28,16 +31,14 @@ export function markAgentRailUnread(chatId: string) {
   if (unread.size >= MAX_INTERACTION_CHATS)
     unread.delete(unread.values().next().value!);
   unread.add(chatId);
-  state = { ...state, unread };
-  publish();
+  patchState({ unread });
 }
 export function clearAgentRailUnread(chatId?: string) {
   if (chatId && !state.unread.has(chatId)) return;
   const unread = new Set(state.unread);
   if (chatId) unread.delete(chatId);
   else unread.clear();
-  state = { ...state, unread };
-  publish();
+  patchState({ unread });
 }
 export function setAgentRailArchiveUndo(
   undo: ArchiveUndo | null,
@@ -48,8 +49,7 @@ export function setAgentRailArchiveUndo(
   undoTimer = undo
     ? setTimeout(() => setAgentRailArchiveUndo(null, undo), ARCHIVE_UNDO_MS)
     : undefined;
-  state = { ...state, undo };
-  publish();
+  patchState({ undo });
 }
 /** What a chat's latest turn waits on the user for, kept while it unmounts. */
 export function setAgentRailAttention(chatId: string, kind?: RailAttention) {
@@ -61,14 +61,12 @@ export function setAgentRailAttention(chatId: string, kind?: RailAttention) {
       attention.delete(attention.keys().next().value!);
     attention.set(chatId, kind);
   }
-  state = { ...state, attention };
-  publish();
+  patchState({ attention });
 }
 export function resetAgentRailInteractions() {
   if (undoTimer) clearTimeout(undoTimer);
   undoTimer = undefined;
-  state = { unread: new Set(), attention: new Map(), undo: null };
-  publish();
+  patchState({ unread: new Set(), attention: new Map(), undo: null });
 }
 export function pruneAgentRailInteractions(chatIds: ReadonlySet<string>) {
   const unread = new Set([...state.unread].filter((id) => chatIds.has(id)));
@@ -80,6 +78,5 @@ export function pruneAgentRailInteractions(chatIds: ReadonlySet<string>) {
     attention.size === state.attention.size
   )
     return;
-  state = { ...state, unread, attention };
-  publish();
+  patchState({ unread, attention });
 }

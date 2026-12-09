@@ -312,9 +312,10 @@ export function createAcpSessionActions(
         ),
         expectedConfigRevision: current.configRevision,
       };
-      return "modeId" in mutation
-        ? dependencies.setSessionMode?.({ ...request, ...mutation })
-        : dependencies.setSessionConfigOption?.({ ...request, ...mutation });
+      const payload = { ...request, ...mutation };
+      return "modeId" in payload
+        ? dependencies.setSessionMode?.(payload)
+        : dependencies.setSessionConfigOption?.(payload);
     });
   };
   return {

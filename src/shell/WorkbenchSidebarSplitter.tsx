@@ -24,27 +24,19 @@ export function WorkbenchSidebarSplitter({
   onChange: (next: number) => void;
 }) {
   const drag = useRef<{
-    d: { next: number; splitter: HTMLDivElement } | null;
-    b: { left: number; right: number } | null;
-    r: number | null;
+    d: number | null;
+    b: DOMRect | null;
     c: (() => void) | null;
-  }>({ d: null, b: null, r: null, c: null });
+  }>({ d: null, b: null, c: null });
 
   const stop = () => {
     const s = drag.current;
-    if (s.r !== null) cancelAnimationFrame(s.r);
-    s.r = null;
     s.b = null;
     s.c?.();
     s.c = null;
   };
 
   useEffect(() => stop, []);
-
-  const apply = (next: number, splitter: HTMLDivElement) => {
-    splitter.setAttribute("aria-valuenow", String(next));
-    onPreview?.(next, splitter);
-  };
 
   return (
     <Splitter
@@ -56,54 +48,41 @@ export function WorkbenchSidebarSplitter({
       max={width.maxWidth}
       onPointerResize={(clientX, splitter) => {
         const s = drag.current;
-        const first = !s.b;
-        if (first) {
-          const rect = splitter.parentElement?.getBoundingClientRect();
-          if (!rect) return;
-          s.b = { left: rect.left, right: rect.right };
-          s.c ??= beginNativePageDragCover();
-        }
+        const rect = (s.b ??=
+          splitter.parentElement?.getBoundingClientRect() ?? null);
+        if (!rect) return;
+        s.c ??= beginNativePageDragCover();
         const next = resizeWorkbenchSidebar(width, {
           pointerOffset:
             side === "leading"
-              ? clientX - s.b!.left - pointerOffsetAdjustment
-              : s.b!.right - clientX,
+              ? clientX - rect.left - pointerOffsetAdjustment
+              : rect.right - clientX,
         });
         if (!onPreview) return onChange(next);
-        s.d = { next, splitter };
-        if (first) return apply(next, splitter);
-        s.r ??= requestAnimationFrame(() => {
-          s.r = null;
-          if (s.d) apply(s.d.next, s.d.splitter);
-        });
+        s.d = next;
+        splitter.setAttribute("aria-valuenow", String(next));
+        onPreview(next, splitter);
       }}
       onPointerResizeEnd={() => {
-        const s = drag.current;
-        const d = s.d;
-        s.d = null;
-        if (d) {
-          apply(d.next, d.splitter);
-          onChange(d.next);
-        }
+        const d = drag.current.d;
+        drag.current.d = null;
+        if (d !== null) onChange(d);
         stop();
       }}
-      onKeyResize={(key, shiftKey) => {
+      onKeyResize={(key, shiftKey) =>
         onChange(
           resizeWorkbenchSidebar(width, {
             currentWidth: value,
-            // A trailing sidebar grows towards the left.
             key:
-              side === "leading"
-                ? key
-                : key === "ArrowLeft"
-                  ? "ArrowRight"
-                  : key === "ArrowRight"
-                    ? "ArrowLeft"
-                    : key,
+              side === "trailing" && key === "ArrowLeft"
+                ? "ArrowRight"
+                : side === "trailing" && key === "ArrowRight"
+                  ? "ArrowLeft"
+                  : key,
             shiftKey,
           }),
-        );
-      }}
+        )
+      }
     />
   );
 }

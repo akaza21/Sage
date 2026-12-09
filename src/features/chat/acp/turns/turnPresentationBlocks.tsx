@@ -105,37 +105,29 @@ export function projectTurnBlocks(
   const blocks: VirtualTurnBlock[] = [];
   const { dayTimestamps, incompleteTurnIds, inherited = false } = ctx;
   if (cache) {
+    const nextShared = {
+      projectId: ctx.page.projectId,
+      chatId: ctx.page.chatId,
+      currentSessionId: ctx.page.currentSessionId,
+      rootLabels: ctx.rootLabels,
+      workspaceChanges: ctx.workspaceChanges,
+      onOpenResource: ctx.onOpenResource,
+      onOpenInEditor: ctx.onOpenInEditor,
+      onReviewChanges: ctx.onReviewChanges,
+      countIncomplete: ctx.countIncomplete,
+      fileSummaryInDock: ctx.fileSummaryInDock,
+      inherited,
+      renderCompactTurn,
+    };
     const prev = cache.shared;
-    const sharedChanged =
+    if (
       !prev ||
-      prev.projectId !== ctx.page.projectId ||
-      prev.chatId !== ctx.page.chatId ||
-      prev.currentSessionId !== ctx.page.currentSessionId ||
-      prev.rootLabels !== ctx.rootLabels ||
-      prev.workspaceChanges !== ctx.workspaceChanges ||
-      prev.onOpenResource !== ctx.onOpenResource ||
-      prev.onOpenInEditor !== ctx.onOpenInEditor ||
-      prev.onReviewChanges !== ctx.onReviewChanges ||
-      prev.countIncomplete !== ctx.countIncomplete ||
-      prev.fileSummaryInDock !== ctx.fileSummaryInDock ||
-      prev.inherited !== inherited ||
-      prev.renderCompactTurn !== renderCompactTurn;
-    if (sharedChanged) {
+      (Object.keys(nextShared) as Array<keyof typeof nextShared>).some(
+        (key) => prev[key] !== nextShared[key],
+      )
+    ) {
       cache.byTurnId.clear();
-      cache.shared = {
-        projectId: ctx.page.projectId,
-        chatId: ctx.page.chatId,
-        currentSessionId: ctx.page.currentSessionId,
-        rootLabels: ctx.rootLabels,
-        workspaceChanges: ctx.workspaceChanges,
-        onOpenResource: ctx.onOpenResource,
-        onOpenInEditor: ctx.onOpenInEditor,
-        onReviewChanges: ctx.onReviewChanges,
-        countIncomplete: ctx.countIncomplete,
-        fileSummaryInDock: ctx.fileSummaryInDock,
-        inherited,
-        renderCompactTurn,
-      };
+      cache.shared = nextShared;
     }
   }
   const seenIds = cache ? new Set<string>() : null;

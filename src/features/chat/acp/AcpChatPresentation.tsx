@@ -143,20 +143,15 @@ export const AcpChatPresentation = memo(function AcpChatPresentation({
       workspaceChanges,
     ],
   );
-  const latestRenderRef = useRef({
-    turnContext,
-    dayTimestamps,
-    incompleteTurnIds,
-    onRetry,
-    turnCount: page.turns.length,
-  });
-  latestRenderRef.current = {
+  const latestRender = {
     turnContext,
     dayTimestamps,
     incompleteTurnIds,
     onRetry,
     turnCount: page.turns.length,
   };
+  const latestRenderRef = useRef(latestRender);
+  latestRenderRef.current = latestRender;
   const renderTurn = useCallback((turn: TurnProjection, index: number) => {
     const current = latestRenderRef.current;
     const latest = index === current.turnCount - 1;
