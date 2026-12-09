@@ -162,6 +162,8 @@ impl<T> BrowserTabs<T> {
                 last_active_at: Instant::now(),
                 keep_alive: saved.keep_alive,
                 covered: false,
+                cover_snapshot_at: saved.cover_snapshot.as_ref().map(|_| Instant::now()),
+                last_cover_capture_at: None,
                 cover_snapshot: saved.cover_snapshot,
                 agent: saved.agent,
             },

@@ -329,7 +329,13 @@ mod tests {
                 base + std::time::Duration::from_secs(index as u64),
             );
         }
-        assert!(tabs.entries.get("browser-1").unwrap().cover_snapshot.is_none());
+        assert!(
+            tabs.entries
+                .get("browser-1")
+                .unwrap()
+                .cover_snapshot
+                .is_none()
+        );
         for index in 2..=5 {
             let label = format!("browser-{index}");
             assert_eq!(
