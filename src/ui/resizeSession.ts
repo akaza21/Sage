@@ -50,7 +50,7 @@ export function createDeferredResizeObserver(
 
 export function observeResizeSettled(
   target: Element,
-  callback: () => void,
+  callback: (entries?: readonly ResizeObserverEntry[]) => void,
 ): () => void {
   const { observer, disconnect } = createDeferredResizeObserver(
     callback,

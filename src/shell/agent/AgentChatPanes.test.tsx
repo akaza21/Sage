@@ -989,8 +989,8 @@ describe("AgentChatPanes temporary side chat routing", () => {
       "agent-chat-center__header--panes",
       "agent-chat-center__header--split",
     );
-    expect(header).toHaveStyle({
-      gridTemplateColumns: "minmax(0, 43fr) minmax(0, 57fr)",
+    expect(header.parentElement).toHaveStyle({
+      "--agent-chat-split": "43%",
     });
     await within(header as HTMLElement).findByText("Chat A");
     const cells = Array.from(header.children);

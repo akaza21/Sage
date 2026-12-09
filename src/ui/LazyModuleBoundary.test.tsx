@@ -28,7 +28,7 @@ it("retries a rejected module by invoking a fresh lazy loader", async () => {
       "Test surface could not be loaded.",
     );
     const retryBtn = screen.getByRole("button", { name: "Retry" });
-    expect(retryBtn).toHaveClass("notice__action");
+    expect(retryBtn).toHaveClass("button", "button--compact");
     expect(error).toHaveBeenCalledWith(
       "[LazyModuleBoundary:Test surface]",
       "Error: network",

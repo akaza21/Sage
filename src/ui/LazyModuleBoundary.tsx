@@ -134,7 +134,7 @@ class ModuleLoadErrorBoundary extends Component<
           <div className="notice__actions">
             <button
               type="button"
-              className="button button--compact notice__action"
+              className="button button--compact"
               onClick={onRetry}
             >
               Retry

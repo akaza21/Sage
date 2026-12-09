@@ -249,6 +249,11 @@ it("resizes a centred Responsive device by twice a side handle's travel", async 
   const bottom = document.querySelector(".browser-device-handle--bottom")!;
   fireEvent.pointerDown(bottom, { pointerId: 1, clientX: 0, clientY: 100 });
   fireEvent.pointerMove(bottom, { pointerId: 1, clientX: 0, clientY: 70 });
+  expect(setDeviceInvoke).toHaveBeenLastCalledWith(
+    tab.id,
+    expect.objectContaining({ width: 822, height: 862 }),
+  );
+  fireEvent.pointerUp(bottom, { pointerId: 1 });
   await waitFor(() =>
     expect(setDeviceInvoke).toHaveBeenLastCalledWith(
       tab.id,

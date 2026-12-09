@@ -149,10 +149,11 @@ export function useSplitNarrowCheck(
   useLayoutEffect(() => {
     const panes = panesRef.current;
     if (!enabled || !panes) return;
-    const update = (w: number) => {
+    const measure = (entries?: readonly ResizeObserverEntry[]) => {
+      const w =
+        entries?.[0]?.contentRect.width ?? panes.getBoundingClientRect().width;
       if (w > 0) setNarrow(!canShowAgentChatSplit(w));
     };
-    const measure = () => update(panes.getBoundingClientRect().width);
     measure();
     return observeResizeSettled(panes, measure);
   }, [enabled, panesRef]);
