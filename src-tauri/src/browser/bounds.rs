@@ -5,62 +5,55 @@ use std::{
 
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Rect, State, Webview};
 
-#[cfg_attr(
-    not(windows),
-    expect(dead_code, reason = "only Windows pre-captures native cover snapshots")
-)]
 const COVER_CAPTURE_MIN_INTERVAL: Duration = Duration::from_millis(1_500);
-#[cfg_attr(
-    not(windows),
-    expect(dead_code, reason = "only Windows pre-captures native cover snapshots")
-)]
 const COVER_CAPTURE_SETTLE_DELAY: Duration = Duration::from_millis(250);
 
-/// Pre-captures a cover snapshot at idle after navigation settles so drag/cover
-/// hiding is instant (0 ms) and never blocks on CDP `Page.captureScreenshot`.
-#[cfg_attr(
-    not(windows),
-    expect(dead_code, reason = "only Windows pre-captures native cover snapshots")
-)]
+fn plan_cover_capture_delay(last_capture: Option<Instant>, now: Instant) -> Duration {
+    match last_capture {
+        Some(prev) => {
+            let elapsed = now.saturating_duration_since(prev);
+            COVER_CAPTURE_MIN_INTERVAL
+                .saturating_sub(elapsed)
+                .max(COVER_CAPTURE_SETTLE_DELAY)
+        }
+        None => COVER_CAPTURE_SETTLE_DELAY,
+    }
+}
+
+/// Pre-captures a cover snapshot at idle after navigation, route change, zoom,
+/// or visible transition so drag/cover hiding is instant (0 ms) and never
+/// blocks on CDP `Page.captureScreenshot`.
 pub(crate) fn schedule_idle_cover_capture(app: AppHandle, tab_id: String, webview: Webview) {
     let now = Instant::now();
-    let should_capture = app
-        .try_state::<BrowserState>()
-        .and_then(|state| {
-            state.tabs.lock().ok().map(|mut tabs| {
-                let Some(tab) = tabs.entries.get_mut(&tab_id) else {
-                    return false;
-                };
-                if tab.covered
-                    || tab.last_cover_capture_at.is_some_and(|prev| {
-                        now.saturating_duration_since(prev) < COVER_CAPTURE_MIN_INTERVAL
-                    })
-                {
-                    return false;
-                }
-                tab.last_cover_capture_at = Some(now);
-                true
-            })
+    let delay = app.try_state::<BrowserState>().and_then(|state| {
+        state.tabs.lock().ok().and_then(|mut tabs| {
+            let tab = tabs.entries.get_mut(&tab_id)?;
+            if tab.covered || tab.cover_capture_pending {
+                return None;
+            }
+            tab.cover_capture_pending = true;
+            Some(plan_cover_capture_delay(tab.last_cover_capture_at, now))
         })
-        .unwrap_or(false);
-    if !should_capture {
+    });
+    let Some(delay) = delay else {
         return;
-    }
+    };
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(COVER_CAPTURE_SETTLE_DELAY).await;
-        let eligible = app
-            .try_state::<BrowserState>()
-            .and_then(|state| {
-                state.tabs.lock().ok().map(|tabs| {
-                    tabs.entries
-                        .get(&tab_id)
-                        .is_some_and(|tab| !tab.covered && !tab.nav.loading)
-                })
+        tokio::time::sleep(delay).await;
+        let expected = app.try_state::<BrowserState>().and_then(|state| {
+            state.tabs.lock().ok().and_then(|mut tabs| {
+                let tab = tabs.entries.get_mut(&tab_id)?;
+                tab.cover_capture_pending = false;
+                if tab.covered || tab.nav.loading {
+                    return None;
+                }
+                tab.last_cover_capture_at = Some(Instant::now());
+                Some((tab.nav.document_revision, tab.zoom_percent))
             })
-            .unwrap_or(false);
-        if !eligible {
+        });
+        let Some((expected_doc_rev, expected_zoom)) = expected else {
             return;
-        }
+        };
         let captured = tauri::async_runtime::spawn_blocking(move || {
             platform::bridge().capture_cover_snapshot(&webview)
         })
@@ -71,7 +64,13 @@ pub(crate) fn schedule_idle_cover_capture(app: AppHandle, tab_id: String, webvie
             && let Some(state) = app.try_state::<BrowserState>()
             && let Ok(mut tabs) = state.tabs.lock()
         {
-            tabs.store_cover_snapshot(&tab_id, data_url, Instant::now());
+            tabs.store_cover_snapshot_for_revision(
+                &tab_id,
+                expected_doc_rev,
+                expected_zoom,
+                data_url,
+                Instant::now(),
+            );
         }
     });
 }
@@ -223,16 +222,23 @@ impl BoundsTarget for NativeTarget<'_> {
         app.clone()
             .run_on_main_thread(move || {
                 let state = app.state::<BrowserState>();
-                if let Ok(mut tabs) = state.tabs.lock() {
+                let was_covered = if let Ok(mut tabs) = state.tabs.lock() {
+                    let covered = tabs.entries.get(&tab_id).is_some_and(|tab| tab.covered);
                     tabs.mark_active(&tab_id);
-                }
-                if visibility.place() {
+                    covered
+                } else {
+                    false
+                };
+                let became_visible = visibility.place();
+                if became_visible {
                     platform::bridge().set_memory_target(&shown, false);
                 }
-                if state.annotate.placed(&tab_id)
-                    && let Err(error) = shown.show()
-                {
-                    tracing::warn!("browser show failed for {tab_id}: {error}");
+                if state.annotate.placed(&tab_id) {
+                    if let Err(error) = shown.show() {
+                        tracing::warn!("browser show failed for {tab_id}: {error}");
+                    } else if was_covered || became_visible {
+                        schedule_idle_cover_capture(app.clone(), tab_id, shown);
+                    }
                 }
             })
             .map_err(|error| error.to_string())
@@ -263,7 +269,10 @@ mod tests {
 
     use std::cell::RefCell;
 
-    use super::{BoundsTarget, Frame, PlacementGrid, place_or_hide, snap_inward, unlocked_tab};
+    use super::{
+        BoundsTarget, COVER_CAPTURE_MIN_INTERVAL, COVER_CAPTURE_SETTLE_DELAY, Frame, PlacementGrid,
+        place_or_hide, plan_cover_capture_delay, snap_inward, unlocked_tab,
+    };
     use crate::browser::BrowserTabs;
 
     struct FakePage {
@@ -343,6 +352,84 @@ mod tests {
                 Some(format!("data:image/jpeg;base64,tab{index}").as_str())
             );
         }
+    }
+
+    #[test]
+    fn cover_snapshot_capture_is_rejected_after_document_revision_or_zoom_changes() {
+        let mut tabs = BrowserTabs::<usize>::new();
+        tabs.insert("browser-1".into(), 1, false);
+        assert!(tabs.start_navigation("browser-1", 1, "https://example.com/a"));
+        assert!(tabs.finish_navigation("browser-1", 1, Some("https://example.com/a")));
+        let rev_a = tabs.entries["browser-1"].nav.document_revision;
+        let zoom_a = tabs.entries["browser-1"].zoom_percent;
+
+        // Navigation N+1 commits before N's async CDP capture returns.
+        assert!(tabs.start_navigation("browser-1", 2, "https://example.com/b"));
+        assert!(tabs.finish_navigation("browser-1", 2, Some("https://example.com/b")));
+        assert!(
+            !tabs.store_cover_snapshot_for_revision(
+                "browser-1",
+                rev_a,
+                zoom_a,
+                "data:image/jpeg;base64,stale-a".into(),
+                std::time::Instant::now(),
+            ),
+            "stale capture from previous document must be rejected"
+        );
+        assert!(tabs.entries["browser-1"].cover_snapshot.is_none());
+
+        // Current revision capture succeeds.
+        let rev_b = tabs.entries["browser-1"].nav.document_revision;
+        assert!(tabs.store_cover_snapshot_for_revision(
+            "browser-1",
+            rev_b,
+            zoom_a,
+            "data:image/jpeg;base64,fresh-b".into(),
+            std::time::Instant::now(),
+        ));
+        assert_eq!(
+            tabs.entries["browser-1"].cover_snapshot.as_deref(),
+            Some("data:image/jpeg;base64,fresh-b")
+        );
+
+        // In-page route change clears the old snapshot and bumps document_revision.
+        assert!(tabs.source_changed("browser-1", "https://example.com/b#section"));
+        assert!(tabs.entries["browser-1"].cover_snapshot.is_none());
+        assert!(!tabs.store_cover_snapshot_for_revision(
+            "browser-1",
+            rev_b,
+            zoom_a,
+            "data:image/jpeg;base64,stale-b".into(),
+            std::time::Instant::now(),
+        ));
+
+        // Zoom change rejects captures taken at the previous zoom level.
+        let rev_c = tabs.entries["browser-1"].nav.document_revision;
+        assert!(tabs.set_zoom_percent("browser-1", 125));
+        assert!(!tabs.store_cover_snapshot_for_revision(
+            "browser-1",
+            rev_c,
+            zoom_a,
+            "data:image/jpeg;base64,wrong-zoom".into(),
+            std::time::Instant::now(),
+        ));
+    }
+
+    #[test]
+    fn cover_capture_delay_schedules_trailing_capture_within_rate_limit() {
+        let base = std::time::Instant::now();
+        assert_eq!(
+            plan_cover_capture_delay(None, base),
+            COVER_CAPTURE_SETTLE_DELAY
+        );
+        assert_eq!(
+            plan_cover_capture_delay(Some(base), base + std::time::Duration::from_millis(300)),
+            COVER_CAPTURE_MIN_INTERVAL - std::time::Duration::from_millis(300)
+        );
+        assert_eq!(
+            plan_cover_capture_delay(Some(base), base + COVER_CAPTURE_MIN_INTERVAL),
+            COVER_CAPTURE_SETTLE_DELAY
+        );
     }
 
     fn frame(x: f64, y: f64, width: f64, height: f64) -> Frame {

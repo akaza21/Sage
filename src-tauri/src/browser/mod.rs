@@ -161,6 +161,7 @@ struct BrowserTab<T> {
     cover_snapshot: Option<String>,
     cover_snapshot_at: Option<std::time::Instant>,
     last_cover_capture_at: Option<std::time::Instant>,
+    cover_capture_pending: bool,
     agent: bool,
 }
 
@@ -263,6 +264,7 @@ impl<T> BrowserTabs<T> {
                 cover_snapshot: None,
                 cover_snapshot_at: None,
                 last_cover_capture_at: None,
+                cover_capture_pending: false,
                 agent: false,
             },
         );
@@ -323,6 +325,26 @@ impl<T> BrowserTabs<T> {
         tab.cover_snapshot = None;
         tab.cover_snapshot_at = None;
         tab.nav.bump_revision();
+        true
+    }
+
+    pub(crate) fn store_cover_snapshot_for_revision(
+        &mut self,
+        label: &str,
+        expected_document_revision: u64,
+        expected_zoom: u16,
+        data_url: String,
+        now: std::time::Instant,
+    ) -> bool {
+        let current = self.entries.get(label).is_some_and(|tab| {
+            !tab.nav.loading
+                && tab.nav.document_revision == expected_document_revision
+                && tab.zoom_percent == expected_zoom
+        });
+        if !current {
+            return false;
+        }
+        self.store_cover_snapshot(label, data_url, now);
         true
     }
 

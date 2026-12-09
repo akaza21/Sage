@@ -71,18 +71,6 @@ export function useToolbarOverflow(setup: () => ToolbarLayout | undefined) {
       return box.width + "x" + box.height;
     };
     let frame = 0;
-    const { observer: resize, disconnect: disconnectResize } =
-      createDeferredResizeObserver(
-        (entries) => {
-          if (
-            !entries.some(({ target }) => fitted.get(target) !== size(target))
-          )
-            return;
-          if (frame) cancelAnimationFrame(frame);
-          frame = requestAnimationFrame(fit);
-        },
-        () => fit(),
-      );
     const fit = () => {
       if (frame) cancelAnimationFrame(frame);
       frame = 0;
@@ -112,6 +100,13 @@ export function useToolbarOverflow(setup: () => ToolbarLayout | undefined) {
       }
       setTier(next);
     };
+    const { observer: resize, disconnect: disconnectResize } =
+      createDeferredResizeObserver((entries) => {
+        if (!entries.some(({ target }) => fitted.get(target) !== size(target)))
+          return;
+        if (frame) cancelAnimationFrame(frame);
+        frame = requestAnimationFrame(fit);
+      }, fit);
     const content = new MutationObserver((records) => {
       if (!inRow || records.some(inRow)) fit();
     });

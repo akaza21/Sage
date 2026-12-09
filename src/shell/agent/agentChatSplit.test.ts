@@ -3,8 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   AGENT_CHAT_SPLIT_MIN_CONTAINER,
   canShowAgentChatSplit,
-  resizeAgentChatSplit,
 } from "./agentChatSplit";
+import { resizeAgentChatSplit } from "./agentChatSplitStore";
 
 describe("resizeAgentChatSplit", () => {
   it("keeps the dual-chat divider within the usable 30–70% range", () => {

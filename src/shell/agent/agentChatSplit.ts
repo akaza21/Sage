@@ -12,23 +12,15 @@ import type { ProjectGeneration } from "../../domain/acp";
 import type { AcpChatPage } from "../../domain/acp/acpProjection";
 import type { HarnessBrowseOwner } from "../../features/preview";
 import {
-  AGENT_CHAT_SPLIT_MAX,
-  AGENT_CHAT_SPLIT_MIN,
   getActiveSplitSnapshot,
   isPersistentChatId,
   subscribeActiveSplitSnapshot,
 } from "./agentChatSplitSnapshot";
 import { observeResizeSettled } from "../../ui/resizeSession";
 
-const AGENT_CHAT_SPLIT_DEFAULT = 50;
 export const AGENT_CHAT_SPLIT_MIN_CONTAINER = 860;
 
-export {
-  AGENT_CHAT_SPLIT_MAX,
-  AGENT_CHAT_SPLIT_MIN,
-  getActiveSplitSnapshot,
-  subscribeActiveSplitSnapshot,
-};
+export { getActiveSplitSnapshot, subscribeActiveSplitSnapshot };
 
 export const useActiveSplitSnapshot = () =>
   useSyncExternalStore(
@@ -165,49 +157,4 @@ export function canShowAgentChatSplit(containerWidth: number): boolean {
     Number.isFinite(containerWidth) &&
     containerWidth >= AGENT_CHAT_SPLIT_MIN_CONTAINER
   );
-}
-
-export function resizeAgentChatSplit({
-  containerWidth,
-  pointerOffset,
-}: {
-  containerWidth: number;
-  pointerOffset: number;
-}): number {
-  if (!Number.isFinite(containerWidth) || containerWidth <= 0) {
-    return AGENT_CHAT_SPLIT_DEFAULT;
-  }
-
-  const percentage = Math.round((pointerOffset / containerWidth) * 100);
-  return Math.min(
-    AGENT_CHAT_SPLIT_MAX,
-    Math.max(AGENT_CHAT_SPLIT_MIN, percentage),
-  );
-}
-
-const SPLIT_VAR = "--agent-chat-split";
-const splitHost = (panes: HTMLDivElement) =>
-  panes.closest<HTMLElement>(".agent-chat-center") ?? panes;
-
-export function previewAgentChatSplit(
-  panes: HTMLDivElement,
-  splitter: HTMLDivElement,
-  value: number,
-): void {
-  splitter.setAttribute("aria-valuenow", String(value));
-  splitHost(panes).style.setProperty(SPLIT_VAR, `${value}%`);
-}
-
-export function clearAgentChatSplitPreview(
-  panes: HTMLDivElement | null,
-  restore?: number,
-  splitter?: HTMLDivElement | null,
-): void {
-  if (panes) {
-    const host = splitHost(panes);
-    if (restore !== undefined) host.style.setProperty(SPLIT_VAR, `${restore}%`);
-    else host.style.removeProperty(SPLIT_VAR);
-  }
-  if (restore !== undefined)
-    splitter?.setAttribute("aria-valuenow", String(restore));
 }

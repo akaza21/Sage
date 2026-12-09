@@ -111,15 +111,26 @@ export function useEnterMotion(
     if (!el || !open) return void (el && delete el.dataset.entering);
     if (was) return;
     el.dataset.entering = "true";
-    const clear = (e: Event) => {
-      if (e.target === el) delete el.dataset.entering;
+    let dead = false;
+    let frame = 0;
+    const clear = () => {
+      if (!dead) delete el.dataset.entering;
     };
-    const bind = (on: boolean) => {
-      const m = on ? "addEventListener" : "removeEventListener";
-      el[m]("animationend", clear);
-      el[m]("animationcancel", clear);
+    if (el.getAnimations) {
+      frame = requestAnimationFrame(() => {
+        if (dead) return;
+        const anims = el
+          .getAnimations({ subtree: true })
+          .filter((a) => a.effect?.getTiming().iterations !== Infinity);
+        if (!anims.length) clear();
+        else void Promise.allSettled(anims.map((a) => a.finished)).then(clear);
+      });
+    } else el.addEventListener("animationend", clear, { once: true });
+    return () => {
+      dead = true;
+      cancelAnimationFrame(frame);
+      el.removeEventListener("animationend", clear);
+      delete el.dataset.entering;
     };
-    bind(true);
-    return () => bind(false);
   }, [ref, open]);
 }

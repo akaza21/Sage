@@ -28,6 +28,7 @@ impl<T> BrowserTabs<T> {
             .finish(label, navigation_id, url, &self.browsing_history)
         {
             tab.cover_snapshot = None;
+            tab.cover_snapshot_at = None;
             true
         } else {
             false
@@ -35,9 +36,16 @@ impl<T> BrowserTabs<T> {
     }
 
     pub(in crate::browser) fn source_changed(&mut self, label: &str, url: &str) -> bool {
-        self.entries
-            .get_mut(label)
-            .is_some_and(|tab| tab.nav.source_changed(label, url, &self.browsing_history))
+        let Some(tab) = self.entries.get_mut(label) else {
+            return false;
+        };
+        if tab.nav.source_changed(label, url, &self.browsing_history) {
+            tab.cover_snapshot = None;
+            tab.cover_snapshot_at = None;
+            true
+        } else {
+            false
+        }
     }
 
     pub(in crate::browser) fn set_document_title(
@@ -103,6 +111,7 @@ impl<T> BrowserTabs<T> {
             )
         ) {
             tab.cover_snapshot = None;
+            tab.cover_snapshot_at = None;
         }
         settled
     }

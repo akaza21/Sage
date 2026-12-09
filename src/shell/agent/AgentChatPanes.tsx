@@ -317,7 +317,6 @@ export function AgentChatPanes({
       focusedId={focusedId}
       focusedSnapshot={focusedSnapshot}
       sessionChromeById={sessionChromeById}
-      splitPercent={splitPercent}
       navigationCollapsed={navigationCollapsed}
       onSwapSplit={activePersistentPair ? swapSplit : undefined}
       onCloseSplit={activePersistentPair ? closeSplitSlot : undefined}

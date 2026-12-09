@@ -1,5 +1,5 @@
 import { act, fireEvent, render } from "@testing-library/react";
-import { useRef } from "react";
+import { Activity, useRef } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { isNativePageDragCovered } from "./nativePageLayers";
@@ -78,16 +78,147 @@ describe("resizeSession", () => {
     view.rerender(<Panel open={true} tick={2} />);
     expect(panel.dataset.entering).toBeUndefined();
 
-    // Closing then reopening plays again; child animationend does not clear host.
+    // Closing then reopening plays again.
     view.rerender(<Panel open={false} tick={3} />);
     view.rerender(<Panel open={true} tick={4} />);
     expect(panel.dataset.entering).toBe("true");
-    const child = document.createElement("span");
-    panel.appendChild(child);
-    act(() => {
-      fireEvent.animationEnd(child);
+  });
+
+  it("clears data-entering via subtree getAnimations for child-only animations, ignores infinite animations, clears empty animations, and does not replay across Activity hide/show", async () => {
+    const rafQueue: FrameRequestCallback[] = [];
+    const rafSpy = vi
+      .spyOn(globalThis, "requestAnimationFrame")
+      .mockImplementation((cb) => {
+        rafQueue.push(cb);
+        return rafQueue.length;
+      });
+    const cafSpy = vi
+      .spyOn(globalThis, "cancelAnimationFrame")
+      .mockImplementation(() => {});
+
+    let resolveChild!: () => void;
+    const childFinished = new Promise<Animation>((resolve) => {
+      resolveChild = () => resolve({} as Animation);
     });
-    expect(panel.dataset.entering).toBe("true");
+    const childAnim = {
+      playState: "running",
+      effect: { getTiming: () => ({ iterations: 1 }) },
+      finished: childFinished,
+    } as unknown as Animation;
+    const infiniteAnim = {
+      playState: "running",
+      effect: { getTiming: () => ({ iterations: Infinity }) },
+      finished: new Promise<Animation>(() => {}),
+    } as unknown as Animation;
+
+    let returnedAnims: Animation[] = [childAnim, infiniteAnim];
+    const getAnimations = vi.fn(() => returnedAnims);
+
+    function Sidebar({ open }: { open: boolean }) {
+      const ref = useRef<HTMLDivElement>(null);
+      useEnterMotion(ref, open);
+      return (
+        <div
+          ref={(node) => {
+            ref.current = node;
+            if (node) {
+              Object.defineProperty(node, "getAnimations", {
+                configurable: true,
+                value: getAnimations,
+              });
+            }
+          }}
+          data-testid="sidebar"
+        >
+          <div data-testid="child" />
+        </div>
+      );
+    }
+
+    try {
+      const view = render(
+        <Activity mode="visible">
+          <Sidebar open={true} />
+        </Activity>,
+      );
+      const sidebar = view.getByTestId("sidebar");
+      expect(sidebar.dataset.entering).toBe("true");
+
+      // Run rAF: child animation + infinite spinner are active.
+      act(() => {
+        rafQueue.shift()?.(16);
+      });
+      expect(getAnimations).toHaveBeenCalledWith({ subtree: true });
+      expect(sidebar.dataset.entering).toBe("true");
+
+      // Resolving only the finite child animation clears data-entering.
+      await act(async () => {
+        resolveChild();
+        await Promise.resolve();
+      });
+      expect(sidebar.dataset.entering).toBeUndefined();
+
+      // Hide and re-show via <Activity>: must NOT replay data-entering.
+      view.rerender(
+        <Activity mode="hidden">
+          <Sidebar open={true} />
+        </Activity>,
+      );
+      view.rerender(
+        <Activity mode="visible">
+          <Sidebar open={true} />
+        </Activity>,
+      );
+      expect(sidebar.dataset.entering).toBeUndefined();
+
+      // Reopen when no animation runs (e.g. .browser-surface suppression):
+      // rAF clears data-entering immediately instead of leaving it stuck.
+      returnedAnims = [];
+      view.rerender(
+        <Activity mode="visible">
+          <Sidebar open={false} />
+        </Activity>,
+      );
+      view.rerender(
+        <Activity mode="visible">
+          <Sidebar open={true} />
+        </Activity>,
+      );
+      expect(sidebar.dataset.entering).toBe("true");
+      act(() => {
+        rafQueue.shift()?.(32);
+      });
+      expect(sidebar.dataset.entering).toBeUndefined();
+
+      // Activity hide mid-animation cleans up data-entering immediately.
+      returnedAnims = [infiniteAnim];
+      view.rerender(
+        <Activity mode="visible">
+          <Sidebar open={false} />
+        </Activity>,
+      );
+      view.rerender(
+        <Activity mode="visible">
+          <Sidebar open={true} />
+        </Activity>,
+      );
+      expect(sidebar.dataset.entering).toBe("true");
+      view.rerender(
+        <Activity mode="hidden">
+          <Sidebar open={true} />
+        </Activity>,
+      );
+      expect(sidebar.dataset.entering).toBeUndefined();
+      view.rerender(
+        <Activity mode="visible">
+          <Sidebar open={true} />
+        </Activity>,
+      );
+      expect(sidebar.dataset.entering).toBeUndefined();
+    } finally {
+      rafSpy.mockRestore();
+      cafSpy.mockRestore();
+    }
   });
 
   it("defers observeResizeSettled callbacks during active resize and flushes once on settle", () => {

@@ -175,6 +175,7 @@ pub(crate) async fn browser_zoom(
         return Err("browser tab unavailable".into());
     }
     if !covered {
+        super::bounds::schedule_idle_cover_capture(app, tab_id, webview);
         return Ok(None);
     }
     // Give the renderer a beat to apply the new zoom factor before capturing

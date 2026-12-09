@@ -318,7 +318,7 @@ export interface AgentChatCenterHeaderProps {
   focusedSnapshot: ChatLiveSnapshot;
   chatCount?: number;
   sessionChromeById: Readonly<Record<string, AgentSessionChrome>>;
-  splitPercent: number;
+  splitPercent?: number;
   navigationCollapsed?: boolean;
   onSwapSplit?: () => void;
   onCloseSplit?: (closingChatId: string) => void;

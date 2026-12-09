@@ -87,7 +87,9 @@ function loadOnce(loader: ModuleLoader) {
 
 const formatDetail = (err: unknown) =>
   (err instanceof Error
-    ? [err.name, err.message].filter(Boolean).join(": ")
+    ? err.message
+      ? `${err.name}: ${err.message}`
+      : err.name
     : typeof err === "string"
       ? err
       : ""
@@ -106,10 +108,10 @@ class ModuleLoadErrorBoundary extends Component<
     return { error: true, detail: formatDetail(error) };
   }
 
-  componentDidCatch(error: Error, info: ErrorInfo) {
+  componentDidCatch(_error: Error, info: ErrorInfo) {
     console.error(
       `[LazyModuleBoundary:${this.props.label}]`,
-      formatDetail(error) ?? "Unknown error",
+      this.state.detail,
       info.componentStack?.trim().split("\n", 6).join("\n") ?? "",
     );
   }
@@ -211,7 +213,6 @@ export function LazyModuleBoundary<Props extends object>({
     >
       <Suspense fallback={fallback}>
         <DeferredModuleSurface
-          key={attempt}
           load={load}
           label={label}
           render={render}

@@ -245,6 +245,11 @@ pub(crate) async fn register_native(app: AppHandle, webview: Webview) -> Result<
                                         tabs.source_changed(&source_label, &source.to_string())
                                     },
                                 ) {
+                                    super::bounds::schedule_idle_cover_capture(
+                                        source_app.clone(),
+                                        source_label.clone(),
+                                        source_webview.clone(),
+                                    );
                                     if let Ok((url, revision)) = source_app
                                         .state::<BrowserState>()
                                         .settled_tab(&source_label)
