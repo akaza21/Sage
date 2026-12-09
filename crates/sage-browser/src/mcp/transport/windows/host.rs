@@ -94,6 +94,7 @@ fn serve_connected<P: BrowserCapability>(
     } else {
         None
     };
+    let mut reconnect_idle_ms = PIPE_IDLE_MIN_MS;
     loop {
         ensure_live(session_state)?;
         let _ = poll_replacement(
@@ -109,9 +110,11 @@ fn serve_connected<P: BrowserCapability>(
             if listener.is_none() {
                 return Err(BrowserMcpError::Unavailable);
             }
-            std::thread::sleep(Duration::from_millis(25));
+            std::thread::sleep(Duration::from_millis(reconnect_idle_ms));
+            reconnect_idle_ms = next_idle_backoff_ms(reconnect_idle_ms);
             continue;
         };
+        reconnect_idle_ms = PIPE_IDLE_MIN_MS;
         let frame = match pipe.read(server.max_request_bytes()) {
             Ok(Some(frame)) => frame,
             Ok(None) => continue,

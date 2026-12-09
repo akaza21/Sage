@@ -4,9 +4,23 @@ import type {
   NotificationPort,
 } from "../ports/nativeNotificationPort";
 import {
+  createNotificationVisibilityCoordinator,
   listenNotificationNavigation,
-  observeNotificationVisibility,
 } from "./notificationLifecycle";
+
+function observeNotificationVisibility(
+  port: NotificationPort,
+  chatIds: readonly string[],
+  visible: boolean,
+  doc: Pick<
+    Document,
+    "visibilityState" | "addEventListener" | "removeEventListener"
+  > = document,
+) {
+  const sync = createNotificationVisibilityCoordinator(port, doc);
+  sync("single", visible ? chatIds : null);
+  return () => sync("single");
+}
 
 function port(): NotificationPort {
   return {
@@ -138,6 +152,86 @@ describe("notification visibility", () => {
     stop();
     await flush();
     expect(native.reportVisibility).toHaveBeenCalledTimes(2);
+  });
+
+  it("coordinates Agent panes and Editor chat popover on one generation without dropping popover visibility", async () => {
+    const native = port();
+    const document = source();
+    const sync = createNotificationVisibilityCoordinator(native, document);
+
+    sync("agent-panes", ["chat-a"]);
+    await flush();
+    expect(native.beginVisibility).toHaveBeenCalledTimes(1);
+    expect(native.reportVisibility).toHaveBeenLastCalledWith({
+      generation: 1,
+      revision: 1,
+      documentVisible: true,
+      chatIds: ["chat-a"],
+    });
+
+    // Entering Editor mode hides AgentChatPanes while EditorChatPopover shows chat-a.
+    sync("agent-panes", null);
+    sync("editor-popover", ["chat-a"]);
+    expect(native.beginVisibility).toHaveBeenCalledTimes(1);
+    expect(native.reportVisibility).toHaveBeenLastCalledWith({
+      generation: 1,
+      revision: 3,
+      documentVisible: true,
+      chatIds: ["chat-a"],
+    });
+
+    // Minimizing the Editor popover to a pill clears visible chats.
+    sync("editor-popover", null);
+    expect(native.reportVisibility).toHaveBeenLastCalledWith({
+      generation: 1,
+      revision: 4,
+      documentVisible: false,
+      chatIds: [],
+    });
+
+    // Reopening the popover reports chat-a again, and hiding the OS window suppresses it.
+    sync("editor-popover", ["chat-a"]);
+    expect(native.reportVisibility).toHaveBeenLastCalledWith({
+      generation: 1,
+      revision: 5,
+      documentVisible: true,
+      chatIds: ["chat-a"],
+    });
+    document.visibilityState = "hidden";
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(native.reportVisibility).toHaveBeenLastCalledWith({
+      generation: 1,
+      revision: 6,
+      documentVisible: false,
+      chatIds: [],
+    });
+    document.visibilityState = "visible";
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(native.reportVisibility).toHaveBeenLastCalledWith({
+      generation: 1,
+      revision: 7,
+      documentVisible: true,
+      chatIds: ["chat-a"],
+    });
+
+    // Returning to Agent split with parent + side chat reports both on the same generation.
+    sync("editor-popover");
+    sync("agent-panes", ["parent-chat", "side-chat"]);
+    expect(native.beginVisibility).toHaveBeenCalledTimes(1);
+    expect(native.reportVisibility).toHaveBeenLastCalledWith({
+      generation: 1,
+      revision: 9,
+      documentVisible: true,
+      chatIds: ["parent-chat", "side-chat"],
+    });
+
+    sync("agent-panes");
+    expect(native.reportVisibility).toHaveBeenLastCalledWith({
+      generation: 1,
+      revision: 10,
+      documentVisible: false,
+      chatIds: [],
+    });
   });
 });
 

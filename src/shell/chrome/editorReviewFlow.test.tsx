@@ -982,4 +982,94 @@ describe("Option C Editor review flow", () => {
       screen.queryByRole("group", { name: "Step through reviewed files" }),
     ).toBeNull();
   });
+
+  it("reports EditorChatPopover's chatId as visible to native notification visibility while open and clears it in pill/closed modes", async () => {
+    const reports: Array<{
+      generation: number;
+      revision: number;
+      documentVisible: boolean;
+      chatIds: string[];
+    }> = [];
+    let gen = 0;
+    const prevInternals = Reflect.get(window, "__TAURI_INTERNALS__");
+    const prevEventInternals = Reflect.get(
+      window,
+      "__TAURI_EVENT_PLUGIN_INTERNALS__",
+    );
+    Reflect.set(window, "__TAURI_EVENT_PLUGIN_INTERNALS__", {
+      unregisterListener: () => undefined,
+    });
+    Reflect.set(window, "__TAURI_INTERNALS__", {
+      invoke: vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
+        if (cmd === "begin_notification_visibility") return ++gen;
+        if (cmd === "report_notification_visibility") {
+          reports.push((args as { update: (typeof reports)[number] }).update);
+          return undefined;
+        }
+        return null;
+      }),
+      transformCallback: () => 0,
+      unregisterCallback: () => undefined,
+    });
+    try {
+      seedWorkbench();
+      act(() => {
+        enterEditorReviewSession({
+          projectId: "proj-1",
+          chatId: "chat-1",
+          scope: "thisTurn",
+          files: [],
+          popoverMode: "floating",
+        });
+      });
+
+      const view = render(<EditorChatPopover />);
+      await waitFor(() =>
+        expect(reports.at(-1)).toMatchObject({
+          documentVisible: true,
+          chatIds: ["chat-1"],
+        }),
+      );
+
+      act(() => {
+        useEditorReviewScopeStore.getState().setPopoverMode("pill");
+      });
+      await waitFor(() =>
+        expect(reports.at(-1)).toMatchObject({
+          documentVisible: false,
+          chatIds: [],
+        }),
+      );
+
+      act(() => {
+        useEditorReviewScopeStore.getState().setPopoverMode("docked");
+      });
+      await waitFor(() =>
+        expect(reports.at(-1)).toMatchObject({
+          documentVisible: true,
+          chatIds: ["chat-1"],
+        }),
+      );
+
+      view.unmount();
+      await waitFor(() =>
+        expect(reports.at(-1)).toMatchObject({
+          documentVisible: false,
+          chatIds: [],
+        }),
+      );
+    } finally {
+      if (prevInternals === undefined)
+        Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
+      else Reflect.set(window, "__TAURI_INTERNALS__", prevInternals);
+      if (prevEventInternals === undefined)
+        Reflect.deleteProperty(window, "__TAURI_EVENT_PLUGIN_INTERNALS__");
+      else
+        Reflect.set(
+          window,
+          "__TAURI_EVENT_PLUGIN_INTERNALS__",
+          prevEventInternals,
+        );
+    }
+  });
 });

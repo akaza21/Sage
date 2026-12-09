@@ -1639,3 +1639,26 @@ fn a_refused_or_gone_terminal_listing_never_keeps_an_idle_runtime_but_an_unknown
         service.shutdown_blocking().unwrap();
     }
 }
+
+#[test]
+fn warm_idle_lanes_report_active_without_running_turns_until_a_turn_is_reserved() {
+    crate::test_support::block_on(async {
+        let (service, _owner, lease) = activating_session_fixture("idle-vs-running-turn").await;
+        assert!(service.has_active_lanes());
+        assert!(
+            !service.has_running_turns(),
+            "warm idle runtime must not block minimize TrySuspend"
+        );
+        let turn = lease.reserve_turn_for_test().unwrap();
+        assert!(service.has_running_turns());
+        let running = turn
+            .bind(sage_acp_protocol::contract::SageTurnId::new())
+            .unwrap();
+        assert!(service.has_running_turns());
+        running.terminal_committed().unwrap();
+        assert!(service.has_active_lanes());
+        assert!(!service.has_running_turns());
+        drop(lease);
+        service.shutdown_blocking().unwrap();
+    });
+}

@@ -180,6 +180,13 @@ fn pipe_alive(file: &File) -> bool {
     }
 }
 
+const PIPE_IDLE_MIN_MS: u64 = 10;
+const PIPE_IDLE_MAX_MS: u64 = 200;
+
+fn next_idle_backoff_ms(current_ms: u64) -> u64 {
+    (current_ms.saturating_mul(2)).clamp(PIPE_IDLE_MIN_MS, PIPE_IDLE_MAX_MS)
+}
+
 struct Pipe {
     file: File,
     idle_ms: u64,
@@ -187,7 +194,10 @@ struct Pipe {
 
 impl Pipe {
     fn new(file: File) -> Self {
-        Self { file, idle_ms: 10 }
+        Self {
+            file,
+            idle_ms: PIPE_IDLE_MIN_MS,
+        }
     }
 
     fn raw_handle(&self) -> *mut c_void {
@@ -215,7 +225,7 @@ impl MessagePipe for Pipe {
             return match unsafe { GetLastError() } {
                 ERROR_NO_DATA | ERROR_PIPE_LISTENING => {
                     std::thread::sleep(Duration::from_millis(self.idle_ms));
-                    self.idle_ms = (self.idle_ms * 2).min(200);
+                    self.idle_ms = next_idle_backoff_ms(self.idle_ms);
                     Ok(None)
                 }
                 _ => Err(BrowserMcpError::Unavailable),
@@ -223,10 +233,10 @@ impl MessagePipe for Pipe {
         }
         if available == 0 {
             std::thread::sleep(Duration::from_millis(self.idle_ms));
-            self.idle_ms = (self.idle_ms * 2).min(200);
+            self.idle_ms = next_idle_backoff_ms(self.idle_ms);
             return Ok(None);
         }
-        self.idle_ms = 10;
+        self.idle_ms = PIPE_IDLE_MIN_MS;
         let pending = if left_in_message > 0 {
             left_in_message as usize
         } else {
@@ -294,10 +304,12 @@ fn accept(
     session_state: &impl Fn() -> BrowserMcpSessionState,
 ) -> Result<(), BrowserMcpError> {
     let pending_deadline = Instant::now() + Duration::from_secs(30);
+    let mut idle_ms = PIPE_IDLE_MIN_MS;
     loop {
         match session_state() {
             BrowserMcpSessionState::Pending if Instant::now() < pending_deadline => {
-                std::thread::sleep(Duration::from_millis(5));
+                std::thread::sleep(Duration::from_millis(idle_ms));
+                idle_ms = next_idle_backoff_ms(idle_ms);
                 continue;
             }
             BrowserMcpSessionState::Pending | BrowserMcpSessionState::Ended => {
@@ -318,7 +330,10 @@ fn accept(
                     .then_some(())
                     .ok_or(BrowserMcpError::Unavailable);
             }
-            ERROR_PIPE_LISTENING | ERROR_NO_DATA => std::thread::sleep(Duration::from_millis(5)),
+            ERROR_PIPE_LISTENING | ERROR_NO_DATA => {
+                std::thread::sleep(Duration::from_millis(idle_ms));
+                idle_ms = next_idle_backoff_ms(idle_ms);
+            }
             _ => return Err(BrowserMcpError::Unavailable),
         }
     }

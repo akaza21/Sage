@@ -1,4 +1,7 @@
-import { useOpenProjectId } from "../../app/workbenchReads";
+import {
+  useOpenProjectId,
+  useProjectTransitioning,
+} from "../../app/workbenchReads";
 import {
   useEffect,
   useLayoutEffect,
@@ -35,6 +38,7 @@ import {
   useEditorChatResize,
 } from "./editorChatPopoverResize";
 import { registerAgentWorkbenchSlots } from "../registerAgentWorkbenchSlots";
+import { useNotificationVisibility } from "../useTurnNotifications";
 
 registerAgentWorkbenchSlots();
 
@@ -76,6 +80,7 @@ export function EditorChatPopover() {
   const { session, lastExpandedPopoverMode, setPopoverMode } =
     useEditorReviewScopeStore();
   const projectId = useOpenProjectId();
+  const projectTransitioning = useProjectTransitioning();
   const chatId = session?.chatId ?? null;
   const rawTitle = useChatTabTitle(chatId);
   const chatUi = useChatUiState(chatId);
@@ -95,8 +100,17 @@ export function EditorChatPopover() {
       ),
     ) || Boolean(chatUi?.sending);
 
-  const open =
-    session?.popoverMode === "floating" || session?.popoverMode === "docked";
+  const mode = session?.popoverMode;
+  const isFloating = mode === "floating";
+  const isDocked = mode === "docked";
+  const sessionActive = Boolean(
+    session && projectId && session.projectId === projectId,
+  );
+  const open = sessionActive && (isFloating || isDocked);
+  useNotificationVisibility(
+    chatId ? [chatId] : [],
+    open && !projectTransitioning,
+  );
   useLayoutEffect(() => {
     if (!chatId || !open) return;
     pinAgentChatOwner(chatId, chatId);
@@ -122,14 +136,9 @@ export function EditorChatPopover() {
   );
 
   const cardRef = useRef<HTMLElement>(null);
-  const rz = useEditorChatResize(session?.popoverMode, cardRef);
+  const rz = useEditorChatResize(mode, cardRef);
 
-  if (
-    !session ||
-    !projectId ||
-    session.projectId !== projectId ||
-    session.popoverMode === "closed"
-  ) {
+  if (!sessionActive || !session || mode === "closed") {
     return null;
   }
 
@@ -155,7 +164,7 @@ export function EditorChatPopover() {
     </span>
   );
 
-  if (session.popoverMode === "pill") {
+  if (mode === "pill") {
     return (
       <div
         className="editor-chat-pill"
@@ -199,22 +208,15 @@ export function EditorChatPopover() {
     );
   }
 
-  const isFloating = session.popoverMode === "floating";
-  const isDocked = session.popoverMode === "docked";
-
   const popoverNode = (
     <aside
       ref={cardRef}
-      className={`editor-chat-popover editor-chat-popover--${session.popoverMode}`}
+      className={`editor-chat-popover editor-chat-popover--${mode}`}
       role="region"
       aria-label={`Agent chat: ${title}`}
-      data-popover-mode={session.popoverMode}
+      data-popover-mode={mode}
       onKeyDown={(e) => {
-        if (
-          e.key === "Escape" &&
-          !e.defaultPrevented &&
-          (isFloating || isDocked)
-        ) {
+        if (e.key === "Escape" && !e.defaultPrevented && open) {
           e.preventDefault();
           setPopoverMode("pill");
           requestAnimationFrame(() => {
@@ -256,7 +258,6 @@ export function EditorChatPopover() {
           ) : (
             <IconBtn
               label="Float chat card"
-              title="Float chat card"
               onClick={() => {
                 rz.toFloating();
                 setPopoverMode("floating");
@@ -312,33 +313,27 @@ export function EditorChatPopover() {
         />
       ) : null}
       {isFloating
-        ? RESIZE_EDGES.map((edge) =>
-            edge === "nw" ? (
-              <div
-                key={edge}
-                className="editor-chat-popover__resize"
-                data-resize-edge={edge}
-                style={edgeStyle(edge)}
-                role="separator"
-                tabIndex={0}
-                aria-label="Resize floating chat card. Arrow keys resize, Shift+Arrow keys move, Home resets size and position."
-                aria-valuenow={rz.width}
-                aria-valuemin={300}
-                aria-valuemax={rz.maxWidth}
-                onKeyDown={rz.onFloatKey}
-                {...rz.dragProps(edge)}
-              />
-            ) : (
-              <div
-                key={edge}
-                className="editor-chat-popover__resize"
-                data-resize-edge={edge}
-                style={edgeStyle(edge)}
-                aria-hidden="true"
-                {...rz.dragProps(edge)}
-              />
-            ),
-          )
+        ? RESIZE_EDGES.map((edge) => (
+            <div
+              key={edge}
+              className="editor-chat-popover__resize"
+              data-resize-edge={edge}
+              style={edgeStyle(edge)}
+              {...(edge === "nw"
+                ? {
+                    role: "separator",
+                    tabIndex: 0,
+                    "aria-label":
+                      "Resize floating chat card. Arrow keys resize, Shift+Arrow keys move, Home resets size and position.",
+                    "aria-valuenow": rz.width,
+                    "aria-valuemin": 300,
+                    "aria-valuemax": rz.maxWidth,
+                    onKeyDown: rz.onFloatKey,
+                  }
+                : { "aria-hidden": true })}
+              {...rz.dragProps(edge)}
+            />
+          ))
         : null}
     </aside>
   );
