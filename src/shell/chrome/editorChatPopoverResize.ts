@@ -23,7 +23,7 @@ const cl = (v: number, lo: number, hi: number) =>
 const lim = () => {
   const vw = globalThis.innerWidth || 1380;
   return [
-    vw,
+    Math.max(280, Math.min(820, vw - 360)),
     Math.max(300, vw - 24),
     Math.max(260, (globalThis.innerHeight || 888) - 88),
   ] as const;
@@ -37,7 +37,7 @@ const setDock = (w: number | null) => {
 };
 
 const clampBox = (b: Box): Box => {
-  const [vw, mw, mh] = lim();
+  const [maxDock, mw, mh] = lim();
   const w = cl(b.w, 300, mw);
   const h = cl(b.h, 260, mh);
   return {
@@ -45,7 +45,7 @@ const clampBox = (b: Box): Box => {
     h,
     x: cl(b.x, Math.min(0, w - mw), 0),
     y: cl(b.y, Math.min(0, h - mh), 0),
-    dock: cl(b.dock, 280, Math.max(280, Math.min(820, vw - 360))),
+    dock: cl(b.dock, 280, maxDock),
   };
 };
 
@@ -167,6 +167,8 @@ export function useEditorChatResize(
     commit(pending?.box ?? {}, pending?.mode ?? mode);
   };
 
+  const [maxDockWidth, maxWidth] = lim();
+
   return {
     dragProps: (edge: ResizeEdge | "dock" | null) => ({
       onPointerDown: (e: PointerEvent<HTMLElement>) => {
@@ -234,8 +236,8 @@ export function useEditorChatResize(
     },
     width: widths.w,
     dockWidth: widths.dock,
-    maxWidth: lim()[1],
-    maxDockWidth: Math.max(280, Math.min(820, lim()[0] - 360)),
+    maxWidth,
+    maxDockWidth,
     toDocked: () => commit({ dock: live.current.w }, "docked"),
     toFloating: () => commit({ w: live.current.dock, x: 0, y: 0 }, "floating"),
   };
