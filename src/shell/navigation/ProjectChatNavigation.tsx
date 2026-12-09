@@ -21,11 +21,12 @@ import { useProjectChatRowError } from "../state/railLazySelectors";
 import { usePinnedAgentChatOwner } from "../../shared/state/agentChatOwner";
 import { chatDisplayTitle } from "../../domain/chatTitle";
 import {
+  sessionRailPill,
+  sessionRailUnreadVisible,
+  useChatReadMarks,
   useChatsAwaitingApproval,
   useChatsAwaitingInput,
 } from "../../features/chat";
-import { useChatReadMarks } from "../../features/chat";
-import { sessionRailPill, sessionRailUnreadVisible } from "../../features/chat";
 import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
 import type { AgentRailChatItem } from "./agentChatRail";
 import { useAgentRailInteractions } from "./agentRailInteractions";
@@ -116,9 +117,10 @@ export const ProjectChatNavigation = memo(function ProjectChatNavigation({
   const [actionMenuChatId, setActionMenuChatId] = useState<string | null>(null);
   const activeRowRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (!renamingChatId && pendingFocusId.current) {
-      renameTriggerRefs.current.get(pendingFocusId.current)?.focus();
+    const id = pendingFocusId.current;
+    if (!renamingChatId && id) {
       pendingFocusId.current = null;
+      renameTriggerRefs.current.get(id)?.focus();
     }
   }, [renamingChatId]);
   const hoverCard = useRailHoverCard();

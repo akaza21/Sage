@@ -5,7 +5,9 @@ import type { highlightCodeSource } from "../files";
 import type { editorLanguageForPath } from "../files";
 import { alignSplitDiff, type SplitDiffRow } from "./alignSplitDiff";
 import {
+  DIFF_LIMIT_MESSAGE,
   diffEmptyState,
+  diffSpacer,
   mapDiffHighlightSpans,
   renderHighlightedText,
   useDiffChunkHighlights,
@@ -32,7 +34,7 @@ async function highlightSide(
   for (let r = chunkStart; r < chunkEnd; r += 1) {
     const row = rows[r]!;
     if (row.kind !== "pair") continue;
-    const line = side === "left" ? row.left : row.right;
+    const line = row[side];
     if (!line || line.kind === "meta") continue;
     parts.push(line.text);
     entries.push([r, offset, offset + line.text.length]);
@@ -54,33 +56,17 @@ async function highlightSplitChunk(
   language: ReturnType<typeof editorLanguageForPath>,
   alive: () => boolean,
 ): Promise<readonly [SideHighlights, SideHighlights]> {
-  const left = await highlightSide(
-    rows,
-    chunkStart,
-    chunkEnd,
-    "left",
-    highlight,
-    language,
-    alive,
-  );
-  if (!alive()) return [left, new Map()];
-  const right = await highlightSide(
-    rows,
-    chunkStart,
-    chunkEnd,
-    "right",
-    highlight,
-    language,
-    alive,
-  );
-  return [left, right];
+  const run = (side: "left" | "right") =>
+    highlightSide(rows, chunkStart, chunkEnd, side, highlight, language, alive);
+  const left = await run("left");
+  return [left, alive() ? await run("right") : new Map()];
 }
 
 export function DiffHunksSplit({
   diff,
   label = "Split file diff",
   maxLines = 16_000,
-  limitMessage = "Diff capped at 16,000 lines to protect UI responsiveness.",
+  limitMessage = DIFF_LIMIT_MESSAGE,
   renderComment,
 }: {
   diff: FileDiff;
@@ -97,9 +83,7 @@ export function DiffHunksSplit({
     let top = 0;
     for (let i = 0; i < aligned.rows.length; i += 1) {
       offsets.push(top);
-      const row = aligned.rows[i]!;
-      if (row.kind === "header") top += i > 0 ? 40 : 28;
-      else top += 24;
+      top += aligned.rows[i]!.kind === "header" ? (i > 0 ? 40 : 28) : 24;
     }
     offsets.push(top);
     return [aligned.rows, offsets, aligned.clipped] as const;
@@ -114,9 +98,6 @@ export function DiffHunksSplit({
     end,
     highlightSplitChunk,
   );
-
-  const spacer = (height: number) =>
-    height > 0 ? <div aria-hidden="true" style={{ height }} /> : null;
   const emptyState = diffEmptyState(diff);
 
   return (
@@ -128,7 +109,7 @@ export function DiffHunksSplit({
       aria-rowcount={rows.length}
     >
       {emptyState ? <p className="resource-state">{emptyState}</p> : null}
-      {spacer(tops[start]!)}
+      {diffSpacer(tops[start]!)}
       {rows.slice(start, end).map((row, offset) => {
         const rowIndex = start + offset;
         if (row.kind === "header") {
@@ -144,10 +125,6 @@ export function DiffHunksSplit({
           );
         }
         const chunkPair = highlights.get(Math.floor(rowIndex / 96));
-        const leftSpans = chunkPair?.[0].get(rowIndex);
-        const rightSpans = chunkPair?.[1].get(rowIndex);
-        const leftKind = row.left ? row.left.kind : "empty";
-        const rightKind = row.right ? row.right.kind : "empty";
         return (
           <div
             className="diff-split-row"
@@ -155,50 +132,42 @@ export function DiffHunksSplit({
             aria-rowindex={rowIndex + 1}
             key={rowIndex}
           >
-            <div
-              className={`diff-split-cell diff-split-cell--left diff-split-cell--${leftKind}`}
-              role="cell"
-            >
-              <span className="diff-split-cell__num">
-                {row.left?.oldLine ?? ""}
-              </span>
-              <div className="diff-split-cell__comment">
-                {row.left &&
-                row.left.kind === "removed" &&
-                row.left.oldLine !== null
-                  ? renderComment?.(row.left, "old")
-                  : null}
-              </div>
-              <code className="diff-split-cell__code">
-                {row.left
-                  ? renderHighlightedText(row.left.text, leftSpans)
-                  : ""}
-              </code>
-            </div>
-            <div
-              className={`diff-split-cell diff-split-cell--right diff-split-cell--${rightKind}`}
-              role="cell"
-            >
-              <span className="diff-split-cell__num">
-                {row.right?.newLine ?? ""}
-              </span>
-              <div className="diff-split-cell__comment">
-                {row.right &&
-                row.right.kind !== "meta" &&
-                row.right.newLine !== null
-                  ? renderComment?.(row.right, "new")
-                  : null}
-              </div>
-              <code className="diff-split-cell__code">
-                {row.right
-                  ? renderHighlightedText(row.right.text, rightSpans)
-                  : ""}
-              </code>
-            </div>
+            {(["left", "right"] as const).map((side, i) => {
+              const line = row[side];
+              const isLeft = i === 0;
+              const lineNum = isLeft ? line?.oldLine : line?.newLine;
+              const canCommentLine =
+                line &&
+                lineNum !== null &&
+                lineNum !== undefined &&
+                (isLeft ? line.kind === "removed" : line.kind !== "meta");
+              return (
+                <div
+                  key={side}
+                  className={`diff-split-cell diff-split-cell--${side} diff-split-cell--${line ? line.kind : "empty"}`}
+                  role="cell"
+                >
+                  <span className="diff-split-cell__num">{lineNum ?? ""}</span>
+                  <div className="diff-split-cell__comment">
+                    {canCommentLine
+                      ? renderComment?.(line, isLeft ? "old" : "new")
+                      : null}
+                  </div>
+                  <code className="diff-split-cell__code">
+                    {line
+                      ? renderHighlightedText(
+                          line.text,
+                          chunkPair?.[i]?.get(rowIndex),
+                        )
+                      : ""}
+                  </code>
+                </div>
+              );
+            })}
           </div>
         );
       })}
-      {spacer(Math.max(0, totalHeight - tops[end]!))}
+      {diffSpacer(Math.max(0, totalHeight - tops[end]!))}
       {clipped && limitMessage ? (
         <p className="diff-limit">{limitMessage}</p>
       ) : null}

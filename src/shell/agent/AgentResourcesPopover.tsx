@@ -70,17 +70,16 @@ export function AgentResourcesPopover({
     let live = true;
     let dispose: (() => void) | undefined;
     void loadOverviewExt()
-      .then(({ subscribeOverviewPanel }) => {
-        if (live) {
-          dispose = subscribeOverviewPanel(
+      .then((m) => {
+        if (live)
+          dispose = m.subscribeOverviewPanel(
             chatId,
             docked,
             setPrefs,
             setIsDocked,
           );
-        }
       })
-      .catch(() => undefined);
+      .catch(noopDismiss);
     return () => {
       live = false;
       dispose?.();

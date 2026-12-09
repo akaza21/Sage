@@ -1,5 +1,7 @@
 .workbench--agent
-  .agent-artifact-pane:not(:has(.browser-surface, .harness-browser)) {
+  .agent-artifact-pane[data-entering]:not(
+    :has(.browser-surface, .harness-browser)
+  ) {
   animation: agent-overview-in var(--motion-duration-drawer)
     var(--motion-ease-drawer);
 }

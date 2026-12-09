@@ -1,6 +1,80 @@
-use std::sync::{Arc, Mutex};
+use std::{
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 
-use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, State, Webview};
+use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Rect, State, Webview};
+
+#[cfg_attr(
+    not(windows),
+    expect(dead_code, reason = "only Windows pre-captures native cover snapshots")
+)]
+const COVER_CAPTURE_MIN_INTERVAL: Duration = Duration::from_millis(1_500);
+#[cfg_attr(
+    not(windows),
+    expect(dead_code, reason = "only Windows pre-captures native cover snapshots")
+)]
+const COVER_CAPTURE_SETTLE_DELAY: Duration = Duration::from_millis(250);
+
+/// Pre-captures a cover snapshot at idle after navigation settles so drag/cover
+/// hiding is instant (0 ms) and never blocks on CDP `Page.captureScreenshot`.
+#[cfg_attr(
+    not(windows),
+    expect(dead_code, reason = "only Windows pre-captures native cover snapshots")
+)]
+pub(crate) fn schedule_idle_cover_capture(app: AppHandle, tab_id: String, webview: Webview) {
+    let now = Instant::now();
+    let should_capture = app
+        .try_state::<BrowserState>()
+        .and_then(|state| {
+            state.tabs.lock().ok().map(|mut tabs| {
+                let Some(tab) = tabs.entries.get_mut(&tab_id) else {
+                    return false;
+                };
+                if tab.covered
+                    || tab.last_cover_capture_at.is_some_and(|prev| {
+                        now.saturating_duration_since(prev) < COVER_CAPTURE_MIN_INTERVAL
+                    })
+                {
+                    return false;
+                }
+                tab.last_cover_capture_at = Some(now);
+                true
+            })
+        })
+        .unwrap_or(false);
+    if !should_capture {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(COVER_CAPTURE_SETTLE_DELAY).await;
+        let eligible = app
+            .try_state::<BrowserState>()
+            .and_then(|state| {
+                state.tabs.lock().ok().map(|tabs| {
+                    tabs.entries
+                        .get(&tab_id)
+                        .is_some_and(|tab| !tab.covered && !tab.nav.loading)
+                })
+            })
+            .unwrap_or(false);
+        if !eligible {
+            return;
+        }
+        let captured = tauri::async_runtime::spawn_blocking(move || {
+            platform::bridge().capture_cover_snapshot(&webview)
+        })
+        .await
+        .ok()
+        .flatten();
+        if let Some(data_url) = captured
+            && let Some(state) = app.try_state::<BrowserState>()
+            && let Ok(mut tabs) = state.tabs.lock()
+        {
+            tabs.store_cover_snapshot(&tab_id, data_url, Instant::now());
+        }
+    });
+}
 
 use super::{
     BrowserState, BrowserTabs, page_controls::browser_hide, platform,
@@ -127,17 +201,16 @@ impl BoundsTarget for NativeTarget<'_> {
     // Native getters wait on the main thread, whose WebView2 callbacks take
     // `tabs`, so the caller holds no lock here.
     fn scale(&self) -> Result<f64, String> {
-        self.webview
-            .window()
-            .scale_factor()
-            .map_err(|error| error.to_string())
+        self.state.scale_factor(&self.webview)
     }
 
     fn place(&self, frame: Frame) -> Result<(), String> {
         let webview = &self.webview;
         webview
-            .set_position(LogicalPosition::new(frame.x, frame.y))
-            .and_then(|()| webview.set_size(LogicalSize::new(frame.width, frame.height)))
+            .set_bounds(Rect {
+                position: LogicalPosition::new(frame.x, frame.y).into(),
+                size: LogicalSize::new(frame.width, frame.height).into(),
+            })
             .map_err(|error| error.to_string())?;
         // A page frozen for an Annotate comment stays hidden until the comment
         // is done. The check runs on the main thread, where Annotate's hide runs
@@ -152,9 +225,6 @@ impl BoundsTarget for NativeTarget<'_> {
                 let state = app.state::<BrowserState>();
                 if let Ok(mut tabs) = state.tabs.lock() {
                     tabs.mark_active(&tab_id);
-                    if let Some(tab) = tabs.entries.get_mut(&tab_id) {
-                        tab.cover_snapshot = None;
-                    }
                 }
                 if visibility.place() {
                     platform::bridge().set_memory_target(&shown, false);
@@ -244,6 +314,29 @@ mod tests {
         assert_eq!(handle, 7);
         assert!(tabs.try_lock().is_ok());
         assert!(unlocked_tab(&tabs, "browser-2").is_err());
+    }
+
+    #[test]
+    fn cover_snapshot_cache_evicts_oldest_entry_above_lru_cap() {
+        let mut tabs = BrowserTabs::<usize>::new();
+        let base = std::time::Instant::now();
+        for index in 1..=5 {
+            let label = format!("browser-{index}");
+            tabs.insert(label.clone(), index, false);
+            tabs.store_cover_snapshot(
+                &label,
+                format!("data:image/jpeg;base64,tab{index}"),
+                base + std::time::Duration::from_secs(index as u64),
+            );
+        }
+        assert!(tabs.entries.get("browser-1").unwrap().cover_snapshot.is_none());
+        for index in 2..=5 {
+            let label = format!("browser-{index}");
+            assert_eq!(
+                tabs.entries.get(&label).unwrap().cover_snapshot.as_deref(),
+                Some(format!("data:image/jpeg;base64,tab{index}").as_str())
+            );
+        }
     }
 
     fn frame(x: f64, y: f64, width: f64, height: f64) -> Frame {

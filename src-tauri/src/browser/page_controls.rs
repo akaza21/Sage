@@ -72,31 +72,14 @@ pub(crate) async fn browser_hide(
         .page_visibility_for_tab(&tab_id)
         .ok_or("browser tab unavailable")?;
     let hide_generation = visibility.next_generation();
+    // Never run synchronous CDP capture on the hide/drag-start path: return
+    // any pre-captured cover snapshot immediately so the HWND hides in 0 ms.
     let snapshot = if covering {
-        let cached = state.tabs.lock().ok().and_then(|tabs| {
+        state.tabs.lock().ok().and_then(|tabs| {
             tabs.entries
                 .get(&tab_id)
                 .and_then(|t| t.cover_snapshot.clone())
-        });
-        if let Some(cached) = cached {
-            Some(cached)
-        } else {
-            let snap_view = webview.clone();
-            let captured = tauri::async_runtime::spawn_blocking(move || {
-                platform::bridge().capture_cover_snapshot(&snap_view)
-            })
-            .await
-            .ok()
-            .flatten();
-            if let Some(ref data_url) = captured
-                && visibility.is_current_generation(hide_generation)
-                && let Ok(mut tabs) = state.tabs.lock()
-                && let Some(tab) = tabs.entries.get_mut(&tab_id)
-            {
-                tab.cover_snapshot = Some(data_url.clone());
-            }
-            captured
-        }
+        })
     } else {
         None
     };
@@ -206,11 +189,12 @@ pub(crate) async fn browser_zoom(
     .flatten();
     if let Some(ref data_url) = captured
         && let Ok(mut tabs) = state.tabs.lock()
-        && let Some(tab) = tabs.entries.get_mut(&tab_id)
-        && tab.covered
-        && tab.zoom_percent == percent
+        && tabs
+            .entries
+            .get(&tab_id)
+            .is_some_and(|tab| tab.covered && tab.zoom_percent == percent)
     {
-        tab.cover_snapshot = Some(data_url.clone());
+        tabs.store_cover_snapshot(&tab_id, data_url.clone(), Instant::now());
     }
     Ok(captured)
 }

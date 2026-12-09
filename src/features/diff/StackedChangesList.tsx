@@ -9,12 +9,15 @@ import {
 } from "react";
 import { ChevronDown, ChevronRight } from "../../ui/leanIcons";
 import { resourceKey } from "../../domain/resourceIdentity";
+import { observeResizeSettled } from "../../ui/resizeSession";
 import {
   provenanceLabel,
   type ChangesEntry,
   type ChangesScope,
 } from "./agentChanges";
 import { ChangesFileDiff } from "./ChangesFileDiff";
+import { DiffCounts } from "./ChangesFileRail";
+import { firstRowAtOrAfter } from "./DiffHunks";
 import type { ChangesDiffStyle } from "./ChangesToolbar";
 
 const MAX_STACK_ENTRIES = 300;
@@ -29,14 +32,52 @@ function estimateCardHeight(entry: ChangesEntry, collapsed: boolean): number {
 }
 
 function firstCardAtOrAfter(tops: readonly number[], y: number): number {
-  let lo = 0;
-  let hi = Math.max(0, tops.length - 2);
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (tops[mid + 1]! <= y) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo;
+  return firstRowAtOrAfter(tops, y, Math.max(0, tops.length - 2));
+}
+
+function CardHeader({
+  entry,
+  expanded,
+  chevron,
+  onClick,
+  counts,
+}: {
+  entry: ChangesEntry;
+  expanded: boolean;
+  chevron?: boolean;
+  onClick: () => void;
+  counts?: boolean;
+}) {
+  const path = entry.resource.relativePath;
+  return (
+    <header className="changes-card__header">
+      <button
+        type="button"
+        className="changes-card__toggle"
+        aria-expanded={expanded}
+        onClick={onClick}
+      >
+        {chevron ? (
+          expanded ? (
+            <ChevronDown size={14} aria-hidden="true" />
+          ) : (
+            <ChevronRight size={14} aria-hidden="true" />
+          )
+        ) : null}
+        <span
+          className={`changes-rail__badge changes-rail__badge--${entry.statusBadge}`}
+          aria-hidden="true"
+        >
+          {entry.statusBadge}
+        </span>
+        <span className="changes-card__path" title={path}>
+          {path}
+        </span>
+      </button>
+      <span className="changes-card__provenance">{provenanceLabel(entry)}</span>
+      {counts ? <DiffCounts entry={entry} /> : null}
+    </header>
+  );
 }
 
 function StackedLiveCard({
@@ -68,15 +109,12 @@ function StackedLiveCard({
 
   useLayoutEffect(() => {
     const node = cardRef.current;
-    if (!node || collapsed || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver((items) => {
-      const measured = Math.ceil(items[0]?.contentRect.height ?? 0);
-      if (measured > COLLAPSED_CARD_HEIGHT) {
+    if (!node || collapsed) return;
+    return observeResizeSettled(node, () => {
+      const measured = Math.ceil(node.getBoundingClientRect().height);
+      if (measured > COLLAPSED_CARD_HEIGHT)
         onHeightMeasured(entryKey, measured);
-      }
     });
-    observer.observe(node);
-    return () => observer.disconnect();
   }, [collapsed, entryKey, onHeightMeasured]);
 
   return (
@@ -86,44 +124,16 @@ function StackedLiveCard({
       aria-label={`Changes ${entry.resource.relativePath}`}
       data-changes-card={entryKey}
     >
-      <header className="changes-card__header">
-        <button
-          type="button"
-          className="changes-card__toggle"
-          aria-expanded={!collapsed}
-          onClick={() => {
-            onSelect(entryKey);
-            onToggleCollapse(entryKey);
-          }}
-        >
-          {collapsed ? (
-            <ChevronRight size={14} aria-hidden="true" />
-          ) : (
-            <ChevronDown size={14} aria-hidden="true" />
-          )}
-          <span
-            className={`changes-rail__badge changes-rail__badge--${entry.statusBadge}`}
-            aria-hidden="true"
-          >
-            {entry.statusBadge}
-          </span>
-          <span
-            className="changes-card__path"
-            title={entry.resource.relativePath}
-          >
-            {entry.resource.relativePath}
-          </span>
-        </button>
-        <span className="changes-card__provenance">
-          {provenanceLabel(entry)}
-        </span>
-        {entry.additions !== null || entry.deletions !== null ? (
-          <span className="diff-header__counts">
-            <span>{entry.additions !== null ? `+${entry.additions}` : ""}</span>
-            <span>{entry.deletions !== null ? `−${entry.deletions}` : ""}</span>
-          </span>
-        ) : null}
-      </header>
+      <CardHeader
+        entry={entry}
+        expanded={!collapsed}
+        chevron
+        counts
+        onClick={() => {
+          onSelect(entryKey);
+          onToggleCollapse(entryKey);
+        }}
+      />
       {!collapsed ? (
         entry.unavailable ? (
           <p className="resource-state changes-card__notice">
@@ -254,15 +264,11 @@ export function StackedChangesList({
     };
     measure();
     container.addEventListener("scroll", schedule, { passive: true });
-    const observer =
-      typeof ResizeObserver === "undefined"
-        ? null
-        : new ResizeObserver(schedule);
-    observer?.observe(container);
+    const unobserve = observeResizeSettled(container, schedule);
     return () => {
       if (frame) cancelAnimationFrame(frame);
+      unobserve();
       container.removeEventListener("scroll", schedule);
-      observer?.disconnect();
     };
   }, [resolveScroller]);
 
@@ -329,30 +335,11 @@ export function StackedChangesList({
             aria-label={`Changes ${entry.resource.relativePath}`}
             data-changes-placeholder={key}
           >
-            <header className="changes-card__header">
-              <button
-                type="button"
-                className="changes-card__toggle"
-                aria-expanded={!collapsed}
-                onClick={() => onSelectKey(key)}
-              >
-                <span
-                  className={`changes-rail__badge changes-rail__badge--${entry.statusBadge}`}
-                  aria-hidden="true"
-                >
-                  {entry.statusBadge}
-                </span>
-                <span
-                  className="changes-card__path"
-                  title={entry.resource.relativePath}
-                >
-                  {entry.resource.relativePath}
-                </span>
-              </button>
-              <span className="changes-card__provenance">
-                {provenanceLabel(entry)}
-              </span>
-            </header>
+            <CardHeader
+              entry={entry}
+              expanded={!collapsed}
+              onClick={() => onSelectKey(key)}
+            />
           </section>
         );
       })}

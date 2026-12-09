@@ -3,6 +3,7 @@ import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 
 import { useEditorSettingsStore } from "../../features/settings";
+import { observeResizeSettled } from "../../ui/resizeSession";
 import {
   readUserTerminal,
   resizeUserTerminal,
@@ -221,7 +222,7 @@ export default function TerminalDock({
       };
       refreshDimensions();
     };
-    const observer = new ResizeObserver(refreshDimensions);
+    let unobserveResize: (() => void) | null = null;
     const unsubscribeSettings = useEditorSettingsStore.subscribe(followTheme);
     (element as unknown as { __t?: unknown }).__t = [terminal, alive];
     const setShow = (show: boolean) => {
@@ -231,14 +232,15 @@ export default function TerminalDock({
       palette?.[ev]("change", followTheme);
       self[ev]("resize", refreshDimensions);
       if (show) {
-        observer.observe(element);
+        unobserveResize ??= observeResizeSettled(element, refreshDimensions);
         sync?.();
         followTheme();
         if (terminal.rows > 0) terminal.refresh(0, terminal.rows - 1);
         requestAnimationFrame(() => !stopped && showing && followTheme());
         terminal.focus();
       } else {
-        observer.disconnect();
+        unobserveResize?.();
+        unobserveResize = null;
         latestResize = null;
       }
     };

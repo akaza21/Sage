@@ -684,7 +684,8 @@
     "artifact-html-view": "src/features/artifacts/ArtifactHtmlView.tsx",
     "chat-live-activity-footer": "src/features/chat/ChatLiveActivityFooter.tsx",
     "overview-quick-nav": "src/shell/agent/OverviewQuickNav.tsx",
-    "overview-store": "src/shared/state/overviewStore.ts"
+    "overview-store": "src/shared/state/overviewStore.ts",
+    "file-conflict-notice": "src/features/files/FileConflictNotice.tsx"
   },
   "dynamicFacades": {
     "composerMenu": [
@@ -753,7 +754,6 @@
       "src/features/chat/conversation/ImportedHistory.tsx",
       "src/features/chat/harness-controls/ChatAccessSelection.tsx",
       "src/features/chat/state/openAgentInEditor.ts",
-      "src/features/files/FileConflictNotice.tsx",
       "src/features/files/explorer/workspaceNotifyCompose.ts",
       "src/features/git/GitDecorationsView.tsx",
       "src/features/quickOpen/QuickOpenHost.tsx",

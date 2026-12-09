@@ -3,6 +3,7 @@ import { attachedContextKey } from "../../../domain/attachedContext";
 import type { TranscriptQuoteContext } from "../../../domain/transcriptQuote";
 import { quoteAnswer, quoteRangeIn } from "./transcriptSelection";
 import { annotationBadgeOrigin } from "./annotationGeometry";
+import { observeResizeSettled } from "../../../ui/resizeSession";
 
 type HighlightWindow = Window & {
   Highlight?: new (...ranges: Range[]) => unknown;
@@ -153,11 +154,7 @@ export function TranscriptAnnotations({
         registry?.set(name, new Highlight(...ranges));
       }
     }
-    const resize =
-      typeof ResizeObserver === "undefined"
-        ? null
-        : new ResizeObserver(mounted);
-    resize?.observe(content);
+    const unobserve = observeResizeSettled(content, mounted);
     scrollport.addEventListener("scroll", schedule, { passive: true });
     window.addEventListener("resize", schedule);
     update();
@@ -166,7 +163,7 @@ export function TranscriptAnnotations({
       observer.disconnect();
       parents.disconnect();
       waiting.disconnect();
-      resize?.disconnect();
+      unobserve();
       scrollport.removeEventListener("scroll", schedule);
       window.removeEventListener("resize", schedule);
       if (typeof CSS !== "undefined")

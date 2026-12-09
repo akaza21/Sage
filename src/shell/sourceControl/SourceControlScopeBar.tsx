@@ -18,6 +18,7 @@ import type {
 } from "../../domain/repository";
 import type { ResourceRef } from "../../domain/resource";
 import { FileKindIcon } from "../../features/files";
+import { activeReviewSession } from "../chrome/editorChatPopoverResize";
 
 export interface ScopedSourceControlState {
   active: boolean;
@@ -38,26 +39,23 @@ export interface ScopedSourceControlState {
 function partitionScopedRepository(
   session: EditorReviewSession,
   repository: RootRepositoryStatus,
-): {
-  liveChanges: RootRepositoryStatus["changes"];
-  committedFiles: readonly EditorReviewFile[];
-} {
-  if (session.scope === "allGit") {
-    return { liveChanges: repository.changes, committedFiles: [] };
-  }
+): readonly [RootRepositoryStatus["changes"], readonly EditorReviewFile[]] {
+  if (session.scope === "allGit") return [repository.changes, []];
   const scoped = reviewFilesForScope(session, session.scope);
-  const scopedKeys = new Set(scoped.map((file) => resourceKey(file.resource)));
-  const liveChanges = repository.changes.filter((c) =>
+  const scopedKeys = new Set(scoped.map((f) => resourceKey(f.resource)));
+  const live = repository.changes.filter((c) =>
     scopedKeys.has(resourceKey(c.resource)),
   );
-  const liveKeys = new Set(liveChanges.map((c) => resourceKey(c.resource)));
-  const committedFiles = scoped.filter(
-    (f) =>
-      f.resource.rootId === repository.rootId &&
-      !liveKeys.has(resourceKey(f.resource)) &&
-      Boolean(f.committedInTurn || f.diffRef),
-  );
-  return { liveChanges, committedFiles };
+  const liveKeys = new Set(live.map((c) => resourceKey(c.resource)));
+  return [
+    live,
+    scoped.filter(
+      (f) =>
+        f.resource.rootId === repository.rootId &&
+        !liveKeys.has(resourceKey(f.resource)) &&
+        Boolean(f.committedInTurn || f.diffRef),
+    ),
+  ];
 }
 
 export function ScopedSourceControlHost({
@@ -77,15 +75,8 @@ export function ScopedSourceControlHost({
   children: (state: ScopedSourceControlState) => ReactNode;
 }) {
   const { session, setScope, setActivePath } = useEditorReviewScopeStore();
-  const activeSession =
-    session && projectId && session.projectId === projectId ? session : null;
-
-  const turnCount = activeSession
-    ? reviewFilesForScope(activeSession, "thisTurn").length
-    : 0;
-  const chatCount = activeSession
-    ? reviewFilesForScope(activeSession, "thisChat").length
-    : 0;
+  const activeSession = activeReviewSession(session, projectId);
+  const showAllGit = () => setScope("allGit");
   const allGitCount = selectedRepositories.reduce(
     (total, repo) => total + Math.min(repo.changes.length, 300),
     0,
@@ -113,15 +104,15 @@ export function ScopedSourceControlHost({
 
   const filterChanges = (repository: RootRepositoryStatus) =>
     activeSession
-      ? partitionScopedRepository(activeSession, repository).liveChanges
+      ? partitionScopedRepository(activeSession, repository)[0]
       : repository.changes;
 
   const renderExtra = (repository: RootRepositoryStatus, liveCount: number) => {
     if (!activeSession || activeSession.scope === "allGit") return null;
-    const { committedFiles } = partitionScopedRepository(
+    const committedFiles = partitionScopedRepository(
       activeSession,
       repository,
-    );
+    )[1];
     if (committedFiles.length > 0) {
       return (
         <details
@@ -177,7 +168,7 @@ export function ScopedSourceControlHost({
           <button
             type="button"
             className="scm-scope-empty__action"
-            onClick={() => setScope("allGit")}
+            onClick={showAllGit}
           >
             Show All Git
           </button>
@@ -202,8 +193,16 @@ export function ScopedSourceControlHost({
           >
             {(
               [
-                ["thisTurn", "This turn", turnCount],
-                ["thisChat", "This chat", chatCount],
+                [
+                  "thisTurn",
+                  "This turn",
+                  reviewFilesForScope(activeSession, "thisTurn").length,
+                ],
+                [
+                  "thisChat",
+                  "This chat",
+                  reviewFilesForScope(activeSession, "thisChat").length,
+                ],
                 ["allGit", "All Git", allGitCount],
               ] as const
             ).map(([id, label, count]) => {
@@ -228,7 +227,7 @@ export function ScopedSourceControlHost({
             aria-label="Clear review filter"
             title="Clear review filter and show all Git changes"
             disabled={activeSession.scope === "allGit"}
-            onClick={() => setScope("allGit")}
+            onClick={showAllGit}
           >
             <X size={13} aria-hidden="true" />
           </button>

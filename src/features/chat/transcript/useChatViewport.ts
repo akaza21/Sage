@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import type { TurnProjection } from "../../../domain/acp";
 import type { TurnListNavigation } from "./chatScroll";
+import { observeResizeSettled } from "../../../ui/resizeSession";
 
 export interface ChatViewport {
   visibleIds: readonly string[];
@@ -122,14 +123,10 @@ export function useChatViewport(
         scrollport,
       { childList: true },
     );
-    const resize =
-      typeof ResizeObserver === "undefined"
-        ? null
-        : new ResizeObserver(() => {
-            measure();
-            request();
-          });
-    resize?.observe(scrollport);
+    const unobserve = observeResizeSettled(scrollport, () => {
+      measure();
+      request();
+    });
     const onScroll = () => {
       if (navigationRef.current) scheduleScroll();
     };
@@ -141,7 +138,7 @@ export function useChatViewport(
       clearScrollTimer();
       scrollport.removeEventListener("scroll", onScroll);
       mutation.disconnect();
-      resize?.disconnect();
+      unobserve();
       intersection?.disconnect();
       if (frame !== null) cancelAnimationFrame(frame);
     };

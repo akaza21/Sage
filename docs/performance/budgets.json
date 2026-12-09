@@ -776,6 +776,12 @@
         "group": "overview-store",
         "maxGzipBytes": 2450,
         "reason": "Lazy Zustand store + validated IPC client for Overview preferences, per-chat open state, header bindings, goals history, background terminals, and GitHub PR metadata. Measured 2252 B."
+      },
+      {
+        "group": "file-conflict-notice",
+        "maxGzipBytes": 1320,
+        "maxCssGzipBytes": 280,
+        "reason": "External file-conflict banner and reload/keep/compare actions; loads lazily only when an open Editor file changes or is deleted on disk. Measured 1259 B JS, 240 B CSS."
       }
     ],
     "windowsInstallerMb": 45,

@@ -18,6 +18,7 @@ import {
   isPersistentChatId,
   subscribeActiveSplitSnapshot,
 } from "./agentChatSplitSnapshot";
+import { observeResizeSettled } from "../../ui/resizeSession";
 
 const AGENT_CHAT_SPLIT_DEFAULT = 50;
 export const AGENT_CHAT_SPLIT_MIN_CONTAINER = 860;
@@ -151,13 +152,9 @@ export function useSplitNarrowCheck(
     const update = (w: number) => {
       if (w > 0) setNarrow(!canShowAgentChatSplit(w));
     };
-    update(panes.getBoundingClientRect().width);
-    if (typeof ResizeObserver === "undefined") return;
-    const obs = new ResizeObserver((es) =>
-      update(es[0]?.contentRect.width ?? 0),
-    );
-    obs.observe(panes);
-    return () => obs.disconnect();
+    const measure = () => update(panes.getBoundingClientRect().width);
+    measure();
+    return observeResizeSettled(panes, measure);
   }, [enabled, panesRef]);
   return narrow;
 }
@@ -188,8 +185,8 @@ export function resizeAgentChatSplit({
 }
 
 const SPLIT_VAR = "--agent-chat-split";
-const splitColumns = (value: number) =>
-  `minmax(0,${value}fr) 8px minmax(0,${100 - value}fr)`;
+const splitHost = (panes: HTMLDivElement) =>
+  panes.closest<HTMLElement>(".agent-chat-center") ?? panes;
 
 export function previewAgentChatSplit(
   panes: HTMLDivElement,
@@ -197,8 +194,7 @@ export function previewAgentChatSplit(
   value: number,
 ): void {
   splitter.setAttribute("aria-valuenow", String(value));
-  panes.style.setProperty(SPLIT_VAR, `${value}%`);
-  panes.style.gridTemplateColumns = splitColumns(value);
+  splitHost(panes).style.setProperty(SPLIT_VAR, `${value}%`);
 }
 
 export function clearAgentChatSplitPreview(
@@ -207,9 +203,9 @@ export function clearAgentChatSplitPreview(
   splitter?: HTMLDivElement | null,
 ): void {
   if (panes) {
-    panes.style.removeProperty(SPLIT_VAR);
-    if (restore !== undefined)
-      panes.style.gridTemplateColumns = splitColumns(restore);
+    const host = splitHost(panes);
+    if (restore !== undefined) host.style.setProperty(SPLIT_VAR, `${restore}%`);
+    else host.style.removeProperty(SPLIT_VAR);
   }
   if (restore !== undefined)
     splitter?.setAttribute("aria-valuenow", String(restore));

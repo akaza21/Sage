@@ -33,6 +33,7 @@ import {
   subscribeChatSearchFolderRequest,
 } from "../../features/chatSearch";
 import { usesMetaModifier } from "../../ui/shortcutLabel";
+import { useEnterMotion } from "../../ui/resizeSession";
 import {
   deriveAgentRailSections,
   groupAgentRailProjects,
@@ -139,13 +140,17 @@ export const LeftSidebar = memo(function LeftSidebar({
     void dispatchLoadRepositoryInventory();
   }, [rootScopeKey, projectTransitioning]);
 
-  const createChat = dispatchOpenNewChatDraft;
   const openCreateProject = useCallback(() => setCreatingProject(true), []);
 
+  const asideRef = useRef<HTMLElement | null>(null);
+  useEnterMotion(asideRef, !inert);
   return (
     <aside
       className="project-sidebar"
-      ref={railRef}
+      ref={(node) => {
+        asideRef.current = node;
+        railRef?.(node);
+      }}
       aria-label="Projects and chats"
       data-hide-timestamps={prefs.showTimestamps ? undefined : ""}
       data-hide-badges={prefs.showStatusBadges ? undefined : ""}
@@ -169,7 +174,7 @@ export const LeftSidebar = memo(function LeftSidebar({
           aria-keyshortcuts={usesMetaModifier() ? "Meta+N" : "Control+N"}
           disabled={projectTransitioning}
           onClick={() =>
-            void createChat(
+            void dispatchOpenNewChatDraft(
               project?.roots.length && !project.isInternal ? project.id : null,
             )
           }

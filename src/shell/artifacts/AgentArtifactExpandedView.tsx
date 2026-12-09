@@ -19,6 +19,7 @@ import type { AcpChatPage } from "../../domain/acp/acpProjection";
 import type { AgentArtifactOwner } from "../../domain/agentArtifact";
 import type { WorkbenchTab } from "../../domain/chat";
 import { lazyParts } from "../../ui/lazyPartsFactory";
+import { useEnterMotion } from "../../ui/resizeSession";
 import { RetainedActivity } from "../../ui/QuestionBadgeIcon";
 import {
   AgentArtifactPaneControls,
@@ -145,22 +146,14 @@ export function AgentArtifactExpandedView(
     changesSelected,
     onSelectChanges,
     onCloseChanges,
-    views,
-    selectedViewId,
     launcherOpen,
     selectedView,
-    artifacts,
-    selectedTarget,
     otherSelected,
     previewSelected,
-    previewOpen,
     openSubagentTabs,
     activeSubagentTab,
     subagentSelected,
     subagentTarget,
-    record,
-    activateTab,
-    closeTab,
     renderTabStrip,
   } = props;
   const onPaneKeyDown = useAgentArtifactPaneFocus({
@@ -179,6 +172,7 @@ export function AgentArtifactExpandedView(
       paneKeyDownRef.current = null;
     };
   }, [onPaneKeyDown, paneKeyDownRef]);
+  useEnterMotion(paneRef, expanded);
   const focusGuard = focusOnExpand ? (
     <span
       className="agent-artifact-pane__focus-guard"
@@ -209,10 +203,8 @@ export function AgentArtifactExpandedView(
         <header className="agent-artifact-pane__header">
           {hasResources
             ? renderTabStrip({
-                views,
-                selectedViewId,
-                artifacts,
-                selectedTarget: otherSelected ? null : selectedTarget,
+                ...props,
+                selectedTarget: otherSelected ? null : props.selectedTarget,
                 changesTab: changesOpen ? (
                   <ChangesTab
                     selected={changesSelected}
@@ -220,19 +212,10 @@ export function AgentArtifactExpandedView(
                     close={onCloseChanges}
                   />
                 ) : null,
-                focusedOwner,
-                focusedPage,
-                previewSelected,
-                previewOpen,
                 subagentTabs: openSubagentTabs,
                 selectedSubagentKey: activeSubagentTab?.key ?? null,
-                subagentSelected,
                 onSelectSubagentTab: openSubagentTab,
                 onCloseSubagentTab: closeSubagentTab,
-                record,
-                availableTargets,
-                activateTab,
-                closeTab,
               })
             : null}
           <AgentArtifactPaneControls

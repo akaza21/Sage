@@ -436,7 +436,7 @@
   }
 }
 
-.workbench--editor .right-region--leading .sidebar {
+.workbench--editor .right-region--leading .sidebar[data-entering] {
   animation: workbench-sidebar-in var(--motion-duration-drawer)
     var(--motion-ease-drawer);
 }

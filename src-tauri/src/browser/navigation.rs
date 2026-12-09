@@ -198,6 +198,11 @@ pub(crate) async fn register_native(app: AppHandle, webview: Webview) -> Result<
                                         &completed_label,
                                         &core,
                                     );
+                                    super::bounds::schedule_idle_cover_capture(
+                                        completed_app.clone(),
+                                        completed_label.clone(),
+                                        completed_webview.clone(),
+                                    );
                                 }
                                 if let Ok((url, revision)) = completed_app
                                     .state::<BrowserState>()

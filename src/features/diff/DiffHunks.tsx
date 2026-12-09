@@ -10,6 +10,7 @@ import {
 
 import type { DiffLine, DiffLineKind, FileDiff } from "../../domain/editor";
 import { editorLanguageForPath } from "../../domain/editorLanguage";
+import { observeResizeSettled } from "../../ui/resizeSession";
 import {
   featureLoaders,
   type FeatureAdapters,
@@ -37,9 +38,12 @@ const linePrefix: Record<DiffLineKind, string> = {
   meta: "\\",
 };
 
-function firstRowAtOrAfter(tops: readonly number[], y: number): number {
+export function firstRowAtOrAfter(
+  tops: readonly number[],
+  y: number,
+  hi = tops.length - 1,
+): number {
   let lo = 0;
-  let hi = tops.length - 1;
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
     if (tops[mid + 1]! <= y) lo = mid + 1;
@@ -136,15 +140,11 @@ export function useVirtualDiffRange(
     };
     compute();
     target.addEventListener("scroll", schedule, { passive: true });
-    const observer =
-      typeof ResizeObserver === "undefined"
-        ? null
-        : new ResizeObserver(schedule);
-    observer?.observe(target);
+    const unobserve = observeResizeSettled(target, schedule);
     return () => {
       if (frame) cancelAnimationFrame(frame);
+      unobserve();
       target.removeEventListener("scroll", schedule);
-      observer?.disconnect();
     };
   }, [editorRef, rows, tops, virtualized]);
 
@@ -256,11 +256,16 @@ async function highlightDiffChunk(
   return mapped;
 }
 
+export const DIFF_LIMIT_MESSAGE =
+  "Diff capped at 16,000 lines to protect UI responsiveness.";
+export const diffSpacer = (h: number) =>
+  h > 0 ? <div aria-hidden="true" style={{ height: h }} /> : null;
+
 export function DiffHunks({
   diff,
   label,
   maxLines = 16_000,
-  limitMessage = "Diff capped at 16,000 lines to protect UI responsiveness.",
+  limitMessage = DIFF_LIMIT_MESSAGE,
   renderComment,
 }: {
   diff: FileDiff;
@@ -304,8 +309,6 @@ export function DiffHunks({
     highlightDiffChunk,
   );
 
-  const spacer = (h: number) =>
-    h > 0 ? <div aria-hidden="true" style={{ height: h }} /> : null;
   const emptyState = diffEmptyState(diff);
 
   return (
@@ -317,7 +320,7 @@ export function DiffHunks({
       aria-rowcount={items.length}
     >
       {emptyState ? <p className="resource-state">{emptyState}</p> : null}
-      {spacer(tops[start]!)}
+      {diffSpacer(tops[start]!)}
       {items.slice(start, end).map((row, offset) => {
         const rowIndex = start + offset;
         if (typeof row === "string") {
@@ -351,7 +354,7 @@ export function DiffHunks({
           </div>
         );
       })}
-      {spacer(Math.max(0, totalHeight - tops[end]!))}
+      {diffSpacer(Math.max(0, totalHeight - tops[end]!))}
       {clipped && limitMessage ? (
         <p className="diff-limit">{limitMessage}</p>
       ) : null}

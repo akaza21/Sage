@@ -58,6 +58,8 @@ export type ChangesEntry = {
 };
 
 export const OPEN_REVIEW_IN_EDITOR_EVENT = "sage:open-review-in-editor";
+const CONFLICT_UNAVAILABLE =
+  "Resolve this file's merge conflict before viewing its scoped diff.";
 
 export const provenanceLabel = (e: ChangesEntry): string =>
   e.source === "snapshot" || e.diffRef
@@ -143,8 +145,7 @@ function projectSummaryEntries(
         ...base,
         statusBadge: "U",
         source: "shellEdit",
-        unavailable:
-          "Resolve this file's merge conflict before viewing its scoped diff.",
+        unavailable: CONFLICT_UNAVAILABLE,
       });
     } else if (hasWorking || hasIndexed) {
       byResource.set(key, {
@@ -235,7 +236,7 @@ export function projectChanges(
         unavailable:
           change.indexStatus === "conflicted" ||
           change.worktreeStatus === "conflicted"
-            ? "Resolve this file's merge conflict before viewing its scoped diff."
+            ? CONFLICT_UNAVAILABLE
             : undefined,
       });
     }

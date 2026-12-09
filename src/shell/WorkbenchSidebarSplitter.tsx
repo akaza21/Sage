@@ -1,6 +1,5 @@
-import { useEffect, useRef } from "react";
+import { useRef } from "react";
 import { Splitter } from "../ui/Splitter";
-import { beginNativePageDragCover } from "../ui/nativePageLayers";
 import {
   type WorkbenchSidebarWidth,
   resizeWorkbenchSidebar,
@@ -26,17 +25,7 @@ export function WorkbenchSidebarSplitter({
   const drag = useRef<{
     d: number | null;
     b: DOMRect | null;
-    c: (() => void) | null;
-  }>({ d: null, b: null, c: null });
-
-  const stop = () => {
-    const s = drag.current;
-    s.b = null;
-    s.c?.();
-    s.c = null;
-  };
-
-  useEffect(() => stop, []);
+  }>({ d: null, b: null });
 
   return (
     <Splitter
@@ -51,7 +40,6 @@ export function WorkbenchSidebarSplitter({
         const rect = (s.b ??=
           splitter.parentElement?.getBoundingClientRect() ?? null);
         if (!rect) return;
-        s.c ??= beginNativePageDragCover();
         const next = resizeWorkbenchSidebar(width, {
           pointerOffset:
             side === "leading"
@@ -64,10 +52,10 @@ export function WorkbenchSidebarSplitter({
         onPreview(next, splitter);
       }}
       onPointerResizeEnd={() => {
-        const d = drag.current.d;
-        drag.current.d = null;
+        const s = drag.current;
+        const d = s.d;
+        s.d = s.b = null;
         if (d !== null) onChange(d);
-        stop();
       }}
       onKeyResize={(key, shiftKey) =>
         onChange(

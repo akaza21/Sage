@@ -407,6 +407,7 @@
   --z-alert: 100;
   /* @codemirror/view's base theme puts .cm-gutters at 200. */
   --z-codemirror-gutters: 200;
+  --z-resize-shield: 1000;
 
   --control-height-compact: 28px;
   --control-height-default: 32px;
@@ -607,7 +608,6 @@
      such as Segoe UI Variable. */
   font-synthesis: style;
   font-weight: var(--font-weight-regular);
-  text-rendering: optimizeLegibility;
   color: var(--color-text-primary);
   background: var(--color-canvas);
   --sidebar-width: 272px;
@@ -1928,12 +1928,21 @@ textarea:disabled,
   }
 }
 
-:root[data-resizing] {
+.workbench__body[data-resizing] {
   --motion-duration-drawer: 0ms;
   --motion-duration-fast: 0ms;
+  transition: none;
   user-select: none;
 }
 
-:root[data-resizing="col"] {
-  cursor: col-resize;
+[data-resizing] > .editor-chat-popover__body {
+  contain: strict;
+}
+
+.sage-resize-shield {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-resize-shield);
+  background: transparent;
+  user-select: none;
 }
