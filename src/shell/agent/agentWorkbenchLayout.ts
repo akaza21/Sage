@@ -159,8 +159,6 @@ export function agentWorkbenchLayout({
     artifactOverlayWidth,
     artifactOverlayLeft: viewportWidth - artifactOverlayWidth,
     chatWidth,
-    gridTemplateColumns: artifactInline
-      ? `${widths.leftRailWidth}px ${navigationResizable ? "8px " : ""}minmax(0, 1fr) 8px ${widths.artifactWidth}px`
-      : `${widths.leftRailWidth}px ${navigationResizable ? "8px " : ""}minmax(0, 1fr)`,
+    gridTemplateColumns: `${widths.leftRailWidth}px ${navigationResizable ? "8px " : ""}minmax(0, 1fr)${artifactInline ? ` 8px ${widths.artifactWidth}px` : ""}`,
   };
 }

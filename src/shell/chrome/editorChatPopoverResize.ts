@@ -8,6 +8,7 @@ import {
   type RefObject,
 } from "react";
 import type { EditorChatPopoverMode } from "../../features/chat";
+import { beginDocumentResize } from "../../ui/nativePageLayers";
 
 export type ResizeEdge = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
 type Box = { x: number; y: number; w: number; h: number; dock: number };
@@ -61,37 +62,47 @@ export const edgeStyle = (e: ResizeEdge): CSSProperties => ({
   ...(e.includes("e") ? { right: 0 } : undefined),
 });
 
+type DragState = {
+  ptr: {
+    id: number;
+    edge: ResizeEdge | "dock" | null;
+    sx: number;
+    sy: number;
+    o: Box;
+  } | null;
+  f: number;
+  endRoot: (() => void) | null;
+  q: { box: Partial<Box>; mode: EditorChatPopoverMode } | null;
+};
+
+const stopDrag = (d: DragState) => {
+  cancelAnimationFrame(d.f);
+  d.f = 0;
+  d.endRoot?.();
+  d.endRoot = null;
+};
+
 export function useEditorChatResize(
   mode: EditorChatPopoverMode | undefined,
   cardRef: RefObject<HTMLElement | null>,
 ) {
   const live = useRef(DEF);
   const [widths, setWidths] = useState({ w: DEF.w, dock: DEF.dock });
-  const drag = useRef<{
-    id: number;
-    edge: ResizeEdge | "dock" | null;
-    sx: number;
-    sy: number;
-    o: Box;
-  } | null>(null);
+  const drag = useRef<DragState>({ ptr: null, f: 0, endRoot: null, q: null });
 
-  const paint = (b: Box, targetMode = mode) => {
-    const s = cardRef.current?.style;
-    if (targetMode === "floating") {
-      setDock(null);
-      if (s)
-        for (const k of KEYS) s.setProperty(`--editor-chat-${k}`, `${b[k]}px`);
-    } else if (targetMode === "docked") {
-      setDock(b.dock);
-      if (s) for (const k of KEYS) s.removeProperty(`--editor-chat-${k}`);
-    } else setDock(null);
-  };
-
-  const commit = (patch: Partial<Box>, targetMode = mode) => {
+  const commit = (patch: Partial<Box>, targetMode = mode, syncState = true) => {
     const prev = live.current;
     const next = (live.current = clampBox({ ...prev, ...patch }));
-    paint(next, targetMode);
-    if (next.w !== prev.w || next.dock !== prev.dock)
+    setDock(targetMode === "docked" ? next.dock : null);
+    const s = cardRef.current?.style;
+    if (s) {
+      if (targetMode === "floating")
+        for (const k of KEYS)
+          s.setProperty(`--editor-chat-${k}`, `${next[k]}px`);
+      else if (targetMode === "docked")
+        for (const k of KEYS) s.removeProperty(`--editor-chat-${k}`);
+    }
+    if (syncState && (next.w !== prev.w || next.dock !== prev.dock))
       setWidths({ w: next.w, dock: next.dock });
   };
 
@@ -100,18 +111,35 @@ export function useEditorChatResize(
     const sync = () => commit({}, mode);
     sync();
     window.addEventListener("resize", sync);
+    const d = drag.current;
     return () => {
+      stopDrag(d);
       window.removeEventListener("resize", sync);
       if (mode === "docked") setDock(null);
     };
   }, [mode]);
 
+  const schedulePreview = (
+    patch: Partial<Box>,
+    targetMode: "floating" | "docked",
+  ) => {
+    const d = drag.current;
+    d.q = { box: patch, mode: targetMode };
+    d.f ||= requestAnimationFrame(() => {
+      d.f = 0;
+      const pending = d.q;
+      d.q = null;
+      if (pending) commit(pending.box, pending.mode, false);
+    });
+  };
+
   const move = (e: PointerEvent<HTMLElement>) => {
-    const g = drag.current;
+    const g = drag.current.ptr;
     if (!g || g.id !== e.pointerId) return;
     const dx = e.clientX - g.sx;
     const ed = g.edge;
-    if (ed === "dock") return commit({ dock: g.o.dock - dx }, "docked");
+    if (ed === "dock")
+      return schedulePreview({ dock: g.o.dock - dx }, "docked");
     const dy = e.clientY - g.sy;
     const [, mw, mh] = lim();
     let { x, y, w, h } = g.o;
@@ -126,11 +154,17 @@ export function useEditorChatResize(
       if (ed.includes("s"))
         y += (h = cl(h + dy, 260, Math.min(mh, h - y))) - g.o.h;
     }
-    commit({ ...g.o, x, y, w, h }, "floating");
+    schedulePreview({ ...g.o, x, y, w, h }, "floating");
   };
 
   const end = (e: PointerEvent<HTMLElement>) => {
-    if (drag.current?.id === e.pointerId) drag.current = null;
+    const d = drag.current;
+    if (d.ptr?.id !== e.pointerId) return;
+    d.ptr = null;
+    stopDrag(d);
+    const pending = d.q;
+    d.q = null;
+    commit(pending?.box ?? {}, pending?.mode ?? mode);
   };
 
   return {
@@ -143,9 +177,11 @@ export function useEditorChatResize(
         )
           return;
         e.currentTarget.setPointerCapture?.(e.pointerId);
+        const d = drag.current;
+        d.endRoot ??= beginDocumentResize(edge === "dock" ? "col" : undefined);
         const r = cardRef.current?.getBoundingClientRect();
         const c = live.current;
-        drag.current = {
+        d.ptr = {
           id: e.pointerId,
           edge,
           sx: e.clientX,
@@ -161,23 +197,25 @@ export function useEditorChatResize(
       onPointerMove: move,
       onPointerUp: end,
       onPointerCancel: end,
+      onLostPointerCapture: end,
     }),
     onDockKey: (e: KeyboardEvent<HTMLElement>) => {
-      if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
-        e.preventDefault();
-        commit(
-          { dock: live.current.dock + (e.key === "ArrowLeft" ? 24 : -24) },
-          "docked",
-        );
-      } else if (e.key === "Home") {
-        e.preventDefault();
-        commit({ dock: DEF.dock }, "docked");
-      }
+      const next =
+        e.key === "Home"
+          ? DEF.dock
+          : e.key === "ArrowLeft"
+            ? live.current.dock + 24
+            : e.key === "ArrowRight"
+              ? live.current.dock - 24
+              : null;
+      if (next === null) return;
+      e.preventDefault();
+      commit({ dock: next }, "docked");
     },
     onFloatKey: (e: KeyboardEvent<HTMLElement>) => {
       if (e.key === "Home") {
         e.preventDefault();
-        commit({ w: DEF.w, h: DEF.h, x: DEF.x, y: DEF.y }, "floating");
+        commit({ ...DEF, dock: live.current.dock }, "floating");
         return;
       }
       const step = 24;
@@ -187,11 +225,12 @@ export function useEditorChatResize(
       if (!dx && !dy) return;
       e.preventDefault();
       const c = live.current;
-      if (e.shiftKey) {
-        commit({ x: c.x + dx, y: c.y + dy }, "floating");
-      } else {
-        commit({ w: c.w - dx, h: c.h - dy }, "floating");
-      }
+      commit(
+        e.shiftKey
+          ? { x: c.x + dx, y: c.y + dy }
+          : { w: c.w - dx, h: c.h - dy },
+        "floating",
+      );
     },
     width: widths.w,
     dockWidth: widths.dock,

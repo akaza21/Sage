@@ -133,7 +133,15 @@ function LiveBrowserSurface({ tab }: { tab: WorkbenchTab }) {
       setError(next.error ?? null);
       if (bootstrap || document.activeElement !== addressField.current)
         setAddress(next.url);
-      projectBrowserTabStatus(tabId, next);
+      updateBrowserTabNavigation(
+        tabId,
+        next.favicon,
+        next.url,
+        next.title,
+        next.revision,
+        next.loading,
+        next.error,
+      );
     };
     const stop = subscribeBrowserTab(
       "browser:navigation",
@@ -378,18 +386,5 @@ function LiveBrowserSurface({ tab }: { tab: WorkbenchTab }) {
         </div>
       </div>
     </section>
-  );
-}
-
-function projectBrowserTabStatus(tabId: string, status: BrowserNavigation) {
-  const { favicon, url, title, revision, loading, error } = status;
-  updateBrowserTabNavigation(
-    tabId,
-    favicon,
-    url,
-    title,
-    revision,
-    loading,
-    error,
   );
 }

@@ -82,6 +82,23 @@
   box-shadow: var(--elevation-popover);
 }
 
+.workbench--agent
+  .workbench__body
+  .agent-artifact-pane--maximized:not(:has(.browser-surface, .harness-browser)),
+.workbench--agent
+  .workbench__body--artifact-overlay
+  .agent-artifact-pane:not(:has(.browser-surface, .harness-browser)) {
+  animation: agent-drawer-in var(--motion-duration-drawer)
+    var(--motion-ease-drawer);
+}
+
+@keyframes agent-drawer-in {
+  from {
+    opacity: 0;
+    transform: translate3d(18px, 0, 0);
+  }
+}
+
 .agent-artifact-backdrop {
   position: absolute;
   z-index: var(--z-overlay-backdrop);
@@ -89,6 +106,13 @@
   padding: 0;
   border: 0;
   background: var(--color-overlay);
+  animation: agent-backdrop-in var(--motion-duration-fast) ease-out;
+}
+
+@keyframes agent-backdrop-in {
+  from {
+    opacity: 0;
+  }
 }
 
 .agent-chat-center__header {
@@ -250,6 +274,14 @@
   scale: 1;
   transition-duration: var(--motion-duration-resizer-in);
   transition-delay: var(--motion-delay-resizer);
+}
+
+.workbench--agent
+  :is(
+    .workbench-sidebar-splitter--active,
+    .agent-chat-splitter--active
+  )::after {
+  transition-delay: var(--motion-delay-none);
 }
 
 .workbench--agent

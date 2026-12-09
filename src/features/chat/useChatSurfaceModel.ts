@@ -271,33 +271,28 @@ export function useChatSurfaceModel({
       useNativeAcp,
     ],
   );
-  const matchesOrigin = (origin?: {
+  type Origin = {
     projectId: AcpChatPage["projectId"];
     chatId: AcpChatPage["chatId"];
     sessionId: NonNullable<AcpChatPage["currentSessionId"]>;
-  }): origin is {
-    projectId: AcpChatPage["projectId"];
-    chatId: AcpChatPage["chatId"];
-    sessionId: NonNullable<AcpChatPage["currentSessionId"]>;
-  } => {
-    const c = pageRef.current;
-    return !!(
-      origin &&
-      c?.currentSessionId &&
-      c.projectId === origin.projectId &&
-      c.chatId === origin.chatId &&
-      c.currentSessionId === origin.sessionId
-    );
   };
   const openTarget = useCallback(
     (
       mode: "pane" | "editor",
       resource: ResourceRef,
       target: OpenResourceTarget,
-      origin?: Parameters<typeof matchesOrigin>[0],
+      origin?: Origin,
       diffRef?: AgentDiffRef,
     ) => {
-      if (!matchesOrigin(origin)) return;
+      const c = pageRef.current;
+      if (
+        !origin ||
+        !c?.currentSessionId ||
+        c.projectId !== origin.projectId ||
+        c.chatId !== origin.chatId ||
+        c.currentSessionId !== origin.sessionId
+      )
+        return;
       const base = {
         owner: origin,
         target,
@@ -319,7 +314,7 @@ export function useChatSurfaceModel({
     (
       resource: ResourceRef,
       target: OpenResourceTarget,
-      origin?: Parameters<typeof matchesOrigin>[0],
+      origin?: Origin,
       diffRef?: AgentDiffRef,
     ) => openTarget("pane", resource, target, origin, diffRef),
     [openTarget],
@@ -328,7 +323,7 @@ export function useChatSurfaceModel({
     (
       resource: ResourceRef,
       target: OpenResourceTarget,
-      origin?: Parameters<typeof matchesOrigin>[0],
+      origin?: Origin,
       diffRef?: AgentDiffRef,
     ) => openTarget("editor", resource, target, origin, diffRef),
     [openTarget],

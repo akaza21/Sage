@@ -1,5 +1,6 @@
 import type { ComponentProps } from "react";
 import type { AcpChatPage } from "../../domain/acp/acpProjection";
+import { TERMINAL_TURN_STATES } from "../../domain/acp/acpPrimitives";
 import { Check } from "../../ui/leanIcons";
 import type { AgentResourcesPopover as ResourcesPopover } from "./AgentResourcesPopover";
 import { lazyParts } from "../../ui/lazyPartsFactory";
@@ -32,38 +33,64 @@ export function AgentHeaderProgressPill({
 }) {
   if (!page) return null;
   const activeSession = page.currentSessionId ?? page.turns.at(-1)?.sessionId;
-  let chosen: readonly { label: string; state: string }[] | null = null;
-  let fallback: readonly { label: string; state: string }[] | null = null;
-  for (const turn of page.turns.slice(-24)) {
+  const turns = page.turns.slice(-24);
+  let entries: readonly { label: string; state: string }[] | null = null;
+  let planTurn: (typeof turns)[number] | undefined;
+  let matched = false;
+  for (const turn of turns) {
+    const inSession = !activeSession || turn.sessionId === activeSession;
     for (const item of turn.items) {
-      if (item.kind !== "plan" || !item.payload.entries.length) continue;
-      if (!activeSession || turn.sessionId === activeSession)
-        chosen = item.payload.entries;
-      else fallback = item.payload.entries;
+      if (
+        item.kind === "plan" &&
+        item.payload.entries.length &&
+        (inSession || !matched)
+      ) {
+        entries = item.payload.entries;
+        planTurn = turn;
+        matched ||= inSession;
+      }
     }
   }
-  const entries = (chosen ?? fallback)
-    ?.slice(0, MAX_HEADER_PLAN_STEPS)
-    .filter((entry) => entry.label.trim());
-  if (!entries?.length) return null;
-  let done = 0,
+  if (!entries || !planTurn) return null;
+  const working = turns.some(
+    (t) =>
+      t.sessionId === planTurn.sessionId && !TERMINAL_TURN_STATES.has(t.state),
+  );
+  let total = 0,
+    done = 0,
     failed = false,
     active = -1,
     next = -1;
-  entries.forEach((e, i) => {
-    if (e.state === "completed" || e.state === "skipped") done++;
+  for (const e of entries) {
+    if (total >= MAX_HEADER_PLAN_STEPS) break;
+    if (!e.label.trim()) continue;
+    const s = e.state;
+    if (s === "completed" || s === "skipped") done++;
     else {
-      if (next < 0) next = i;
-      if (e.state === "inProgress" && active < 0) active = i;
-      if (e.state === "failed") failed = true;
+      if (next < 0) next = total;
+      if (s === "inProgress" && active < 0) active = total;
+      if (s === "failed") failed = true;
     }
-  });
-  const total = entries.length;
+    total++;
+  }
+  if (!total) return null;
   const allDone = done === total && !failed;
+  const turnState = planTurn.state;
+  const isFailed = failed || (!working && !allDone && turnState === "failed");
+  const isStopped =
+    !working && !allDone && !isFailed && turnState !== "completed";
+  const progressState = allDone
+    ? "done"
+    : isFailed
+      ? "failed"
+      : isStopped
+        ? "stopped"
+        : "active";
   return (
     <span
       className="agent-task-header__overview-progress"
-      data-progress-state={allDone ? "done" : failed ? "failed" : "active"}
+      data-progress-state={progressState}
+      data-progress-live={String(working)}
     >
       {allDone ? (
         <Check size={11} aria-hidden="true" />
@@ -72,8 +99,10 @@ export function AgentHeaderProgressPill({
       )}
       <span>
         {allDone
-          ? `${total} / ${total} done`
-          : `Step ${(active >= 0 ? active : next >= 0 ? next : total - 1) + 1} of ${total}`}
+          ? `${done} / ${total} done`
+          : isFailed || isStopped
+            ? `${done} / ${total} · ${isFailed ? "Failed" : "Stopped"}`
+            : `Step ${(active >= 0 ? active : next) + 1} of ${total}`}
       </span>
     </span>
   );

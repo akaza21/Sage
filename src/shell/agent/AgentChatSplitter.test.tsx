@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -56,21 +56,38 @@ describe("AgentChatSplitter", () => {
     expect(split()).toBe(70);
   });
 
-  it("previews pointer drag via CSS variable with 0 store commits and commits once on pointer-up", () => {
+  it("previews pointer drag per animation frame via CSS variable with 0 store commits and commits once on pointer-up", () => {
     useSideChatState.setState({ split: 50 });
     const { panesRef, splitter } = renderSplitter();
-    vi.spyOn(panesRef.current!, "getBoundingClientRect").mockReturnValue({
-      left: 100,
-      width: 1000,
-    } as DOMRect);
+    const rectSpy = vi
+      .spyOn(panesRef.current!, "getBoundingClientRect")
+      .mockReturnValue({
+        left: 100,
+        width: 1000,
+      } as DOMRect);
+    const pendingFrames: FrameRequestCallback[] = [];
+    const rafSpy = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation((cb) => {
+        pendingFrames.push(cb);
+        return pendingFrames.length;
+      });
+    const cancelSpy = vi
+      .spyOn(window, "cancelAnimationFrame")
+      .mockImplementation(() => undefined);
     const commits = vi.fn();
     const unsub = useSideChatState.subscribe(commits);
     try {
+      expect(splitter).not.toHaveClass("agent-chat-splitter--active");
       fireEvent.pointerDown(splitter, { clientX: 700, pointerId: 1 });
+      expect(splitter).toHaveClass("agent-chat-splitter--active");
       fireEvent.pointerMove(splitter, { clientX: 650, pointerId: 1 });
       fireEvent.pointerMove(splitter, { clientX: 1050, pointerId: 1 });
+      expect(rectSpy).toHaveBeenCalledTimes(1);
+      expect(pendingFrames).toHaveLength(1);
       expect(commits).not.toHaveBeenCalled();
       expect(split()).toBe(50);
+      act(() => pendingFrames.shift()?.(16));
       expect(
         panesRef.current!.style.getPropertyValue("--agent-chat-split"),
       ).toBe("70%");
@@ -80,12 +97,15 @@ describe("AgentChatSplitter", () => {
       expect(splitter).toHaveAttribute("aria-valuenow", "70");
 
       fireEvent.pointerUp(splitter, { clientX: 1050, pointerId: 1 });
+      expect(splitter).not.toHaveClass("agent-chat-splitter--active");
       expect(commits).toHaveBeenCalledTimes(1);
       expect(split()).toBe(70);
       expect(
         panesRef.current!.style.getPropertyValue("--agent-chat-split"),
       ).toBe("");
     } finally {
+      rafSpy.mockRestore();
+      cancelSpy.mockRestore();
       unsub();
     }
   });
@@ -124,7 +144,7 @@ describe("AgentChatSplitter", () => {
     }
   });
 
-  it("restores inline columns and clears CSS var when unmounted mid-drag or when persistent commit is rejected", () => {
+  it("restores inline columns, clears CSS var and cancels pending rAF when unmounted mid-drag or when persistent commit is rejected", () => {
     useSideChatState.setState({ split: 50 });
     const panesRef = createRef<HTMLDivElement>();
     const { rerender } = render(
@@ -136,22 +156,43 @@ describe("AgentChatSplitter", () => {
       left: 0,
       width: 1000,
     } as DOMRect);
-    const splitter = screen.getByRole("separator", {
-      name: "Resize chat panes",
-    });
-    fireEvent.pointerDown(splitter, { clientX: 500, pointerId: 3 });
-    fireEvent.pointerMove(splitter, { clientX: 700, pointerId: 3 });
-    expect(panesRef.current!.style.gridTemplateColumns).toBe(
-      "minmax(0,70fr) 8px minmax(0,30fr)",
-    );
+    const pendingFrames: FrameRequestCallback[] = [];
+    const rafSpy = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation((cb) => {
+        pendingFrames.push(cb);
+        return pendingFrames.length;
+      });
+    const cancelSpy = vi
+      .spyOn(window, "cancelAnimationFrame")
+      .mockImplementation(() => undefined);
+    try {
+      const splitter = screen.getByRole("separator", {
+        name: "Resize chat panes",
+      });
+      fireEvent.pointerDown(splitter, { clientX: 500, pointerId: 3 });
+      expect(splitter).toHaveClass("agent-chat-splitter--active");
+      expect(document.documentElement.dataset.resizing).toBe("col");
+      fireEvent.pointerMove(splitter, { clientX: 700, pointerId: 3 });
+      expect(pendingFrames).toHaveLength(1);
 
-    rerender(<div ref={panesRef} />);
-    expect(panesRef.current!.style.getPropertyValue("--agent-chat-split")).toBe(
-      "",
-    );
-    expect(panesRef.current!.style.gridTemplateColumns).toBe(
-      "minmax(0,50fr) 8px minmax(0,50fr)",
-    );
+      rerender(<div ref={panesRef} />);
+      expect(cancelSpy).toHaveBeenCalledWith(1);
+      expect(document.documentElement.dataset.resizing).toBeUndefined();
+      // Even if a stale frame fires after unmount, it writes nothing.
+      act(() => pendingFrames.shift()?.(16));
+      expect(document.querySelector(".agent-chat-splitter--active")).toBeNull();
+      expect(
+        panesRef.current!.style.getPropertyValue("--agent-chat-split"),
+      ).toBe("");
+      expect(panesRef.current!.style.gridTemplateColumns).toBe(
+        "minmax(0,50fr) 8px minmax(0,50fr)",
+      );
+      expect(split()).toBe(50);
+    } finally {
+      rafSpy.mockRestore();
+      cancelSpy.mockRestore();
+    }
 
     useAgentChatSplitStore.setState({
       persistentPair: {

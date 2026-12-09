@@ -52,53 +52,41 @@ export type AgentDesktopSidebarWidths = {
 
 export type AgentDesktopSidebarPriority = "left" | "artifact";
 
-function desktopSidebarBounds(viewportWidth: number): {
-  leftRail: WorkbenchSidebarWidth;
-  artifact: WorkbenchSidebarWidth;
-  available: number;
-} {
+function desktopSidebarBounds(viewportWidth: number) {
   const available = Math.max(
     0,
     Math.round(viewportWidth) - AGENT_CHAT_MIN_WIDTH - AGENT_SPLITTER_WIDTH * 2,
   );
+  const maxForArtifact = available - AGENT_LEFT_RAIL_WIDTH.minWidth;
   const artifactMin = Math.min(
     AGENT_ARTIFACT_WIDTH.minWidth,
-    Math.max(
-      AGENT_ARTIFACT_FLOOR_WIDTH,
-      available - AGENT_LEFT_RAIL_WIDTH.minWidth,
-    ),
+    Math.max(AGENT_ARTIFACT_FLOOR_WIDTH, maxForArtifact),
   );
   const artifactMax = Math.min(
     AGENT_ARTIFACT_WIDTH.maxWidth,
-    Math.max(artifactMin, available - AGENT_LEFT_RAIL_WIDTH.minWidth),
+    Math.max(artifactMin, maxForArtifact),
   );
-  const artifact: WorkbenchSidebarWidth = {
-    ...AGENT_ARTIFACT_WIDTH,
-    defaultWidth: Math.min(AGENT_ARTIFACT_WIDTH.defaultWidth, artifactMax),
-    minWidth: artifactMin,
-    maxWidth: artifactMax,
+  const leftCap = available - artifactMin;
+  return {
+    available,
+    artifact: {
+      defaultWidth: Math.min(AGENT_ARTIFACT_WIDTH.defaultWidth, artifactMax),
+      minWidth: artifactMin,
+      maxWidth: artifactMax,
+    },
+    leftRail: {
+      minWidth: AGENT_LEFT_RAIL_WIDTH.minWidth,
+      defaultWidth: Math.min(AGENT_LEFT_RAIL_WIDTH.defaultWidth, leftCap),
+      maxWidth: Math.min(AGENT_LEFT_RAIL_WIDTH.maxWidth, leftCap),
+    },
   };
-  const leftRail: WorkbenchSidebarWidth = {
-    ...AGENT_LEFT_RAIL_WIDTH,
-    defaultWidth: Math.min(
-      AGENT_LEFT_RAIL_WIDTH.defaultWidth,
-      available - artifact.minWidth,
-    ),
-    maxWidth: Math.min(
-      AGENT_LEFT_RAIL_WIDTH.maxWidth,
-      available - artifact.minWidth,
-    ),
-  };
-  return { leftRail, artifact, available };
 }
 
-export function agentDesktopLeftRailWidth(viewportWidth: number) {
-  return desktopSidebarBounds(viewportWidth).leftRail;
-}
+export const agentDesktopLeftRailWidth = (viewportWidth: number) =>
+  desktopSidebarBounds(viewportWidth).leftRail;
 
-export function agentDesktopArtifactWidth(viewportWidth: number) {
-  return desktopSidebarBounds(viewportWidth).artifact;
-}
+export const agentDesktopArtifactWidth = (viewportWidth: number) =>
+  desktopSidebarBounds(viewportWidth).artifact;
 
 export function fitAgentDesktopSidebarWidths({
   viewportWidth,
@@ -110,15 +98,12 @@ export function fitAgentDesktopSidebarWidths({
   prioritize: AgentDesktopSidebarPriority;
 }): AgentDesktopSidebarWidths {
   const { leftRail, artifact, available } = desktopSidebarBounds(viewportWidth);
-  let left = clamp(leftRail, leftRailWidth);
-  let right = clamp(artifact, artifactWidth);
-  if (left + right <= available) {
-    return { leftRailWidth: left, artifactWidth: right };
-  }
-  if (prioritize === "left") {
-    right = clamp(artifact, available - left);
-  } else {
-    left = clamp(leftRail, available - right);
+  let left = clampWorkbenchSidebarWidth(leftRail, leftRailWidth);
+  let right = clampWorkbenchSidebarWidth(artifact, artifactWidth);
+  if (left + right > available) {
+    if (prioritize === "left")
+      right = clampWorkbenchSidebarWidth(artifact, available - left);
+    else left = clampWorkbenchSidebarWidth(leftRail, available - right);
   }
   return { leftRailWidth: left, artifactWidth: right };
 }
@@ -128,25 +113,23 @@ export function initialAgentDesktopSidebarWidths(
 ): AgentDesktopSidebarWidths {
   return fitAgentDesktopSidebarWidths({
     viewportWidth,
-    leftRailWidth: initialAgentLeftRailWidth(viewportWidth),
-    artifactWidth: initialAgentArtifactWidth(viewportWidth),
+    leftRailWidth: AGENT_LEFT_RAIL_WIDTH.defaultWidth,
+    artifactWidth: Math.round(viewportWidth * 0.45),
     prioritize: "left",
   });
 }
 
-export function initialAgentLeftRailWidth(viewportWidth: number): number {
-  return clampWorkbenchSidebarWidth(
+export const initialAgentLeftRailWidth = (viewportWidth: number) =>
+  clampWorkbenchSidebarWidth(
     agentDesktopLeftRailWidth(viewportWidth),
     AGENT_LEFT_RAIL_WIDTH.defaultWidth,
   );
-}
 
-export function initialAgentArtifactWidth(viewportWidth: number): number {
-  return clampWorkbenchSidebarWidth(
+export const initialAgentArtifactWidth = (viewportWidth: number) =>
+  clampWorkbenchSidebarWidth(
     agentDesktopArtifactWidth(viewportWidth),
     Math.round(viewportWidth * 0.45),
   );
-}
 
 type ResizeInput =
   | { pointerOffset: number }
@@ -156,26 +139,25 @@ export function resizeWorkbenchSidebar(
   width: WorkbenchSidebarWidth,
   input: ResizeInput,
 ): number {
-  if ("pointerOffset" in input) {
-    return clamp(width, input.pointerOffset);
-  }
+  if ("pointerOffset" in input)
+    return clampWorkbenchSidebarWidth(width, input.pointerOffset);
   if (input.key === "Home") return width.minWidth;
   if (input.key === "End") return width.maxWidth;
-  const currentWidth = clamp(width, input.currentWidth ?? width.defaultWidth);
-  const step = input.shiftKey ? 20 : 8;
-  if (input.key === "ArrowLeft") return clamp(width, currentWidth - step);
-  if (input.key === "ArrowRight") return clamp(width, currentWidth + step);
-  return currentWidth;
+  const cur = clampWorkbenchSidebarWidth(
+    width,
+    input.currentWidth ?? width.defaultWidth,
+  );
+  const delta =
+    (input.shiftKey ? 20 : 8) *
+    (input.key === "ArrowLeft" ? -1 : input.key === "ArrowRight" ? 1 : 0);
+  return delta ? clampWorkbenchSidebarWidth(width, cur + delta) : cur;
 }
 
 export function clampWorkbenchSidebarWidth(
   width: WorkbenchSidebarWidth,
   value: number,
 ): number {
-  return clamp(width, value);
-}
-
-function clamp(width: WorkbenchSidebarWidth, value: number): number {
-  if (!Number.isFinite(value)) return width.defaultWidth;
-  return Math.min(width.maxWidth, Math.max(width.minWidth, Math.round(value)));
+  return Number.isFinite(value)
+    ? Math.min(width.maxWidth, Math.max(width.minWidth, Math.round(value)))
+    : width.defaultWidth;
 }

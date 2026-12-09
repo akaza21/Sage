@@ -25,7 +25,6 @@ import { harnessSignInFailures } from "../../../../services/acpHarnessDesktop";
 import type { AcpCommandFailure, SageTurnId } from "../../../../domain/acp";
 import type { ChatOwnershipIntent } from "../../../../domain/chatOwnership";
 import {
-  type AcpActionContext,
   type AcpActionState,
   cancellableTurnId,
   createAcpActionController,
@@ -34,13 +33,17 @@ import { currentContext } from "./acpActionContext";
 
 export { currentContext };
 
-function ownershipIntent(context: AcpActionContext): ChatOwnershipIntent {
+function ownershipIntent(
+  scope: NonNullable<AcpActionState["scope"]>,
+  ownershipEpoch: number,
+  transitionEpoch: number | string,
+): ChatOwnershipIntent {
   return {
-    projectId: context.scope.projectId,
-    ownershipEpoch: context.ownershipEpoch,
-    chatId: context.scope.chatId,
-    projectGeneration: Number(context.scope.projectGeneration),
-    transitionEpoch: Number(context.commandProjectGeneration),
+    projectId: scope.projectId,
+    ownershipEpoch,
+    chatId: scope.chatId,
+    projectGeneration: Number(scope.projectGeneration),
+    transitionEpoch: Number(transitionEpoch),
   };
 }
 
@@ -112,13 +115,11 @@ export function useAcpChatActions(boundChatId?: string | null) {
             return;
           const chat = readChatUiById()[state.scope.chatId];
           const accepted = dispatchSetChatActionState(
-            {
-              projectId: state.scope.projectId,
-              ownershipEpoch: state.ownershipEpoch,
-              chatId: state.scope.chatId,
-              projectGeneration: Number(state.scope.projectGeneration),
-              transitionEpoch: state.transitionEpoch,
-            },
+            ownershipIntent(
+              state.scope,
+              state.ownershipEpoch,
+              state.transitionEpoch,
+            ),
             state.origin === "mode"
               ? {
                   sending: chat?.sending ?? false,
@@ -143,13 +144,21 @@ export function useAcpChatActions(boundChatId?: string | null) {
         },
         clearComposer: (context, prompt, attachedContext) => {
           dispatchClearChatComposer(
-            ownershipIntent(context),
+            ownershipIntent(
+              context.scope,
+              context.ownershipEpoch,
+              context.commandProjectGeneration,
+            ),
             prompt,
             attachedContext,
           );
         },
         restoreComposer: (context, prompt, attachedContext) => {
-          const intent = ownershipIntent(context);
+          const intent = ownershipIntent(
+            context.scope,
+            context.ownershipEpoch,
+            context.commandProjectGeneration,
+          );
           const filled = autoFilled.get(intent.chatId);
           // The restore wins over auto-filled text the user never touched;
           // the clear only applies while the field still holds that text.
@@ -169,14 +178,7 @@ export function useAcpChatActions(boundChatId?: string | null) {
     modeError: modeOwnerMatches ? modeError : null,
     modeChanging: modeOwnerMatches && modeChanging,
     cancellableTurnId: activeCancellableTurnId,
-    submit: controller.submit,
-    runSessionAction: controller.runSessionAction,
-    steer: controller.steer,
-    cancel: controller.cancel,
-    close: controller.close,
-    end: controller.end,
-    setSessionMode: controller.setSessionMode,
-    setSessionConfigOption: controller.setSessionConfigOption,
+    ...controller,
   } satisfies {
     busy: boolean;
     pendingPrompt: string | null;

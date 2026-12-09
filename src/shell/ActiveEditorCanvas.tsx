@@ -118,27 +118,27 @@ export function ActiveEditorCanvas({
         />
       ) : null}
       {reviewActive ? (
-        <LazyModuleBoundary
-          label="Diff review"
-          load={loadEditorDiffReview}
-          fallback={inner}
-          render={(D) => (
-            <D tab={activeTab} onOpenAgent={onOpenAgent}>
-              {inner}
-            </D>
-          )}
-        />
+        <>
+          <LazyModuleBoundary
+            label="Diff review"
+            load={loadEditorDiffReview}
+            fallback={inner}
+            render={(D) => (
+              <D tab={activeTab} onOpenAgent={onOpenAgent}>
+                {inner}
+              </D>
+            )}
+          />
+          <LazyModuleBoundary
+            label="Agent chat"
+            load={loadEditorChatPopover}
+            fallback={null}
+            render={(P) => <P />}
+          />
+        </>
       ) : (
         inner
       )}
-      {reviewActive ? (
-        <LazyModuleBoundary
-          label="Agent chat"
-          load={loadEditorChatPopover}
-          fallback={null}
-          render={(P) => <P />}
-        />
-      ) : null}
     </div>
   );
 }

@@ -1,3 +1,9 @@
+.workbench--agent
+  .agent-artifact-pane:not(:has(.browser-surface, .harness-browser)) {
+  animation: agent-overview-in var(--motion-duration-drawer)
+    var(--motion-ease-drawer);
+}
+
 .workbench--agent .agent-artifact-pane__header > .tab-strip {
   flex: 0 1 auto;
   overflow: hidden;
@@ -451,6 +457,7 @@ button.agent-overview__row:disabled {
 }
 
 .agent-task-header__resource-panel.agent-overview {
+  grid-template-columns: minmax(0, 1fr);
   width: min(320px, calc(100vw - 24px));
   max-height: min(520px, calc(100vh - 80px));
   overflow-x: hidden;
@@ -464,6 +471,11 @@ button.agent-overview__row:disabled {
     var(--motion-ease-out);
 }
 
+.agent-task-header__resource-panel.agent-overview > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .agent-task-header__resource-panel.agent-overview
   > .agent-overview__heading:first-child {
   margin-top: 0;
@@ -471,6 +483,8 @@ button.agent-overview__row:disabled {
 
 .agent-overview section {
   display: block;
+  min-width: 0;
+  max-width: 100%;
   padding: 0;
 }
 

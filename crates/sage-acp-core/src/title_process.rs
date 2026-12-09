@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::{
-    io::AsyncWriteExt,
+    io::{AsyncReadExt, AsyncWriteExt, DuplexStream},
     process::ChildStdout,
     sync::{Semaphore, oneshot},
 };
@@ -21,6 +21,7 @@ use platform::{OwnedTree, Process, exit_code};
 pub const TITLE_DEADLINE: Duration = Duration::from_secs(15);
 pub const MAX_TITLE_INPUT_BYTES: usize = 4096;
 
+pub type TitleStdout = DuplexStream;
 pub type TitleReply = Pin<Box<dyn Future<Output = Option<String>> + Send + 'static>>;
 
 /// Harness-specific framing of one title exchange.
@@ -32,7 +33,7 @@ pub struct TitleExchange {
     /// EOF-delimited harnesses need stdin closed once the exchange is sent;
     /// RPC harnesses keep it open until the tree is terminated.
     pub close_stdin: bool,
-    pub read: fn(ChildStdout) -> TitleReply,
+    pub read: fn(TitleStdout) -> TitleReply,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -105,6 +106,11 @@ impl TitleProcess {
         );
         let _task = sage_core::rt::spawn(async move {
             let mut stdin = Some(stdin);
+            let (reader, writer) = tokio::io::duplex(64 * 1024);
+            // Keep ChildStdout open and draining until tree teardown so harnesses
+            // emitting trailing output after the title reply never hit EPIPE.
+            let drain = sage_core::rt::spawn(drain_stdout(stdout, writer));
+            let mut reader = Some(reader);
             let operation = async {
                 if Instant::now() >= deadline {
                     return None;
@@ -115,7 +121,7 @@ impl TitleProcess {
                 if exchange.close_stdin {
                     drop(stdin.take());
                 }
-                let title = (exchange.read)(stdout).await?;
+                let title = (exchange.read)(reader.take()?).await?;
                 let exit = async {
                     loop {
                         if let Some(code) = exit_code(&process.child) {
@@ -145,6 +151,7 @@ impl TitleProcess {
                     }
                 },
             };
+            drop(reader);
             if exchange.close_stdin {
                 drop(stdin.take());
             }
@@ -162,6 +169,8 @@ impl TitleProcess {
                 tokio::time::timeout(Duration::from_secs(2), cleanup).await,
                 Ok(Some(()))
             );
+            drain.abort();
+            let _ = drain.await;
             if clean {
                 drop(permit);
             } else {
@@ -204,5 +213,96 @@ impl TitleProcess {
 impl Drop for TitleProcess {
     fn drop(&mut self) {
         self.cancel();
+    }
+}
+
+async fn drain_stdout(mut stdout: ChildStdout, writer: DuplexStream) {
+    let mut writer = Some(writer);
+    let mut buf = [0u8; 8192];
+    loop {
+        match stdout.read(&mut buf).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                if let Some(pipe) = writer.as_mut()
+                    && pipe.write_all(&buf[..n]).await.is_err()
+                {
+                    writer = None;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::AsyncBufReadExt;
+
+    static TEST_CAPACITY: Semaphore = Semaphore::const_new(4);
+
+    fn read_first_line(stdout: TitleStdout) -> TitleReply {
+        Box::pin(async move {
+            let mut reader = tokio::io::BufReader::new(stdout);
+            let mut line = String::new();
+            reader.read_line(&mut line).await.ok()?;
+            line.strip_prefix("TITLE:")
+                .map(|rest| rest.trim().to_owned())
+        })
+    }
+
+    static DRAIN_EXCHANGE: TitleExchange = TitleExchange {
+        harness: "test-title",
+        capacity: &TEST_CAPACITY,
+        encode: |input| format!("{input}\n").into_bytes(),
+        close_stdin: false,
+        read: read_first_line,
+    };
+
+    fn wait_outcome(process: &mut TitleProcess) -> TitleOutcome {
+        let end = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(outcome) = process.poll() {
+                return outcome;
+            }
+            assert!(Instant::now() < end, "title process test timed out");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn keeps_stdout_draining_after_reader_drops_so_trailing_writes_never_epipe() {
+        let mut command = Command::new("node");
+        command.args([
+            "-e",
+            "process.stdout.on('error',()=>process.exit(9));process.stdin.once('data',()=>{process.stdout.write('TITLE:Retained title\\n');setTimeout(()=>process.stdout.write('late trailing event\\n',()=>setTimeout(()=>process.exit(0),10)),20);});",
+        ]);
+        let mut proc = TitleProcess::spawn(
+            command,
+            "hello",
+            Instant::now() + TITLE_DEADLINE,
+            &DRAIN_EXCHANGE,
+        )
+        .unwrap();
+        assert_eq!(
+            wait_outcome(&mut proc),
+            TitleOutcome::Generated("Retained title".into())
+        );
+    }
+
+    #[test]
+    fn genuine_nonzero_exit_still_fails_after_title_read() {
+        let mut command = Command::new("node");
+        command.args([
+            "-e",
+            "process.exitCode=7;process.stdin.destroy();process.stdout.write('TITLE:Ignored\\n');",
+        ]);
+        let mut proc = TitleProcess::spawn(
+            command,
+            "hello",
+            Instant::now() + TITLE_DEADLINE,
+            &DRAIN_EXCHANGE,
+        )
+        .unwrap();
+        assert_eq!(wait_outcome(&mut proc), TitleOutcome::Failed);
     }
 }

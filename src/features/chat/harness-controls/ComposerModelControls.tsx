@@ -224,6 +224,7 @@ export function ComposerModelControls({
           .filter(Boolean)
           .join(". ")
       : "") || undefined;
+  const warm = () => void preloadModelMenu().catch(() => undefined);
   useEffect(() => {
     if (open && !openable) onDismiss();
   }, [openable, onDismiss, open]);
@@ -248,8 +249,8 @@ export function ComposerModelControls({
           disabled={
             !open && (!openable || (pending && !levelReachable && !unified))
           }
-          onPointerEnter={() => void preloadModelMenu().catch(() => undefined)}
-          onFocus={() => void preloadModelMenu().catch(() => undefined)}
+          onPointerEnter={warm}
+          onFocus={warm}
           onPointerDown={(event) => event.currentTarget.blur()}
           onClick={onToggle}
         >

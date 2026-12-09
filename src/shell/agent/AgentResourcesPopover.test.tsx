@@ -833,3 +833,160 @@ it("aggregates subagents and harnesses across multiple sessions in the same chat
   expect(within(sessionRegion).getByText(/Gemini 4 Neon/)).toBeVisible();
   expect(within(sessionRegion).getByText(/opus-5\.5/)).toBeVisible();
 });
+
+it("stops pulsing AgentHeaderProgressPill once the turn settles or fails", async () => {
+  const { AgentHeaderProgressPill } = await import("./AgentTaskResources");
+  const basePage = {
+    projectId: "proj-1",
+    chatId: "chat-plan",
+    title: "Plan check",
+    projectionRevision: "1" as AcpChatPage["projectionRevision"],
+    currentSessionId: "s-plan" as NonNullable<AcpChatPage["currentSessionId"]>,
+    sessions: [],
+    turns: [
+      {
+        id: "t-1" as AcpChatPage["turns"][number]["id"],
+        sessionId: "s-plan" as NonNullable<AcpChatPage["currentSessionId"]>,
+        turnIndex: 0,
+        state: "running" as const,
+        prompt: "Check steps",
+        startedAt: "10:00",
+        items: [
+          {
+            id: "plan-1",
+            kind: "plan" as const,
+            sessionId: "s-plan" as NonNullable<AcpChatPage["currentSessionId"]>,
+            payload: {
+              entries: [
+                { label: "Inspect", state: "inProgress" as const },
+                { label: "Verify", state: "pending" as const },
+              ],
+            },
+          },
+        ],
+      },
+    ],
+  } as unknown as AcpChatPage;
+
+  const { container, rerender } = render(
+    <AgentHeaderProgressPill page={basePage} />,
+  );
+  const pill = container.querySelector(
+    ".agent-task-header__overview-progress",
+  )!;
+  expect(pill).toHaveAttribute("data-progress-state", "active");
+  expect(pill).toHaveAttribute("data-progress-live", "true");
+  expect(pill).toHaveTextContent("Step 1 of 2");
+
+  rerender(
+    <AgentHeaderProgressPill
+      page={{
+        ...basePage,
+        turns: [
+          {
+            ...basePage.turns[0],
+            state: "completed",
+            items: [
+              {
+                ...basePage.turns[0].items[0],
+                kind: "plan" as const,
+                toolState: null,
+                payload: {
+                  entries: [
+                    { label: "Inspect", state: "completed" as const },
+                    { label: "Verify", state: "failed" as const },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      }}
+    />,
+  );
+  expect(pill).toHaveAttribute("data-progress-state", "failed");
+  expect(pill).toHaveAttribute("data-progress-live", "false");
+  expect(pill).toHaveTextContent("1 / 2 · Failed");
+
+  // A failed step while the plan's own turn is still running keeps pulsing.
+  rerender(
+    <AgentHeaderProgressPill
+      page={{
+        ...basePage,
+        turns: [
+          {
+            ...basePage.turns[0],
+            state: "running",
+            items: [
+              {
+                ...basePage.turns[0].items[0],
+                kind: "plan" as const,
+                toolState: null,
+                payload: {
+                  entries: [
+                    { label: "Inspect", state: "completed" as const },
+                    { label: "Verify", state: "failed" as const },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      }}
+    />,
+  );
+  expect(pill).toHaveAttribute("data-progress-state", "failed");
+  expect(pill).toHaveAttribute("data-progress-live", "true");
+  expect(pill).toHaveTextContent("1 / 2 · Failed");
+
+  // A cancelled or failed terminal turn with an inProgress step renders stopped/failed, not active.
+  rerender(
+    <AgentHeaderProgressPill
+      page={{
+        ...basePage,
+        turns: [
+          {
+            ...basePage.turns[0],
+            state: "cancelled",
+          },
+        ],
+      }}
+    />,
+  );
+  expect(pill).toHaveAttribute("data-progress-state", "stopped");
+  expect(pill).toHaveAttribute("data-progress-live", "false");
+  expect(pill).toHaveTextContent("0 / 2 · Stopped");
+
+  // Fallback plan from a settled session stays non-live even when the active session is running.
+  rerender(
+    <AgentHeaderProgressPill
+      page={{
+        ...basePage,
+        currentSessionId: "s-active" as NonNullable<
+          AcpChatPage["currentSessionId"]
+        >,
+        turns: [
+          {
+            ...basePage.turns[0],
+            sessionId: "s-prior" as NonNullable<
+              AcpChatPage["currentSessionId"]
+            >,
+            state: "completed",
+          },
+          {
+            ...basePage.turns[0],
+            id: "t-2" as AcpChatPage["turns"][number]["id"],
+            sessionId: "s-active" as NonNullable<
+              AcpChatPage["currentSessionId"]
+            >,
+            state: "running",
+            items: [],
+          },
+        ],
+      }}
+    />,
+  );
+  expect(pill).toHaveAttribute("data-progress-state", "active");
+  expect(pill).toHaveAttribute("data-progress-live", "false");
+  expect(pill).toHaveTextContent("Step 1 of 2");
+});

@@ -133,8 +133,10 @@ describe("WorkbenchSidebarSplitter", () => {
 
       const splitter = screen.getByRole("separator", { name: "Resize rail" });
       expect(isNativePageDragCovered()).toBe(false);
+      expect(splitter).not.toHaveClass("workbench-sidebar-splitter--active");
       fireEvent.pointerDown(splitter, { pointerId: 1, clientX: 380 });
       expect(isNativePageDragCovered()).toBe(true);
+      expect(splitter).toHaveClass("workbench-sidebar-splitter--active");
       expect(onPreview).toHaveBeenCalledTimes(1);
       expect(onPreview).toHaveBeenLastCalledWith(380, splitter);
       fireEvent.pointerMove(splitter, { pointerId: 1, clientX: 420 });
@@ -149,6 +151,7 @@ describe("WorkbenchSidebarSplitter", () => {
 
       fireEvent.pointerUp(splitter, { pointerId: 1, clientX: 460 });
       expect(isNativePageDragCovered()).toBe(false);
+      expect(splitter).not.toHaveClass("workbench-sidebar-splitter--active");
       expect(onChange).toHaveBeenCalledTimes(1);
       expect(onChange).toHaveBeenCalledWith(460);
     } finally {

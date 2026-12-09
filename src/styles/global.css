@@ -551,13 +551,16 @@
      the overview card use the ease-out curve. */
   --motion-ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
   --motion-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --motion-ease-drawer: cubic-bezier(0.22, 1, 0.36, 1);
   --motion-duration-fast: 150ms;
   --motion-duration-normal: 150ms;
   --motion-duration-menu: 150ms;
+  --motion-duration-drawer: 200ms;
   --motion-duration-panel: 500ms;
   --motion-duration-overview: 400ms;
   --motion-duration-resizer-in: 120ms;
   --motion-delay-resizer: 60ms;
+  --motion-delay-none: 0ms;
   --motion-duration-resizer-out: 80ms;
   --motion-duration-pulse: 1.4s;
   --motion-duration-spin: 900ms;
@@ -1667,10 +1670,12 @@ textarea:disabled,
     --motion-duration-fast: 0ms;
     --motion-duration-normal: 0ms;
     --motion-duration-menu: 0ms;
+    --motion-duration-drawer: 0ms;
     --motion-duration-panel: 0ms;
     --motion-duration-overview: 0ms;
     --motion-duration-resizer-in: 0ms;
     --motion-delay-resizer: 0ms;
+    --motion-delay-none: 0ms;
     --motion-duration-resizer-out: 0ms;
     --motion-duration-pulse: 0ms;
     --motion-duration-spin: 0ms;
@@ -1699,10 +1704,12 @@ textarea:disabled,
   --motion-duration-fast: 0ms;
   --motion-duration-normal: 0ms;
   --motion-duration-menu: 0ms;
+  --motion-duration-drawer: 0ms;
   --motion-duration-panel: 0ms;
   --motion-duration-overview: 0ms;
   --motion-duration-resizer-in: 0ms;
   --motion-delay-resizer: 0ms;
+  --motion-delay-none: 0ms;
   --motion-duration-resizer-out: 0ms;
   --motion-duration-pulse: 0ms;
   --motion-duration-spin: 0ms;
@@ -1919,4 +1926,14 @@ textarea:disabled,
     animation-duration: 1ms;
     animation-timing-function: steps(1, end);
   }
+}
+
+:root[data-resizing] {
+  --motion-duration-drawer: 0ms;
+  --motion-duration-fast: 0ms;
+  user-select: none;
+}
+
+:root[data-resizing="col"] {
+  cursor: col-resize;
 }

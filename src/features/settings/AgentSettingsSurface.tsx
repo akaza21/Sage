@@ -20,17 +20,6 @@ import {
 
 export { UnifiedSettingsBody };
 
-const AGENT_PAGE_MAP: Partial<Record<SettingsPageId, AgentSettingsPage>> = {
-  appearance: "Appearance",
-  harnesses: "Harnesses",
-  chats: "Chats",
-  voice: "Voice",
-  browser: "Browser",
-  passwords: "Passwords",
-  resources: "Resources",
-  data: "Data",
-};
-
 export default AgentSettingsSurface;
 
 export function AgentSettingsSurface({
@@ -59,8 +48,9 @@ export function AgentSettingsSurface({
   }, []);
   const handleSelectPage = (pageId: SettingsPageId) => {
     setActivePageId(pageId);
-    const mapped = AGENT_PAGE_MAP[pageId];
-    if (mapped) open(mapped);
+    if (pageId !== "editor" && pageId !== "keyboard") {
+      open((pageId[0].toUpperCase() + pageId.slice(1)) as AgentSettingsPage);
+    }
   };
 
   return (

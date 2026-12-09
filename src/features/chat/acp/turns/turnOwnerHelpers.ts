@@ -26,21 +26,37 @@ const openHandlerCache = new WeakMap<
   Map<string, AgentArtifactOpenHandler>
 >();
 
+function cachedOwner<T>(
+  cache: Map<string, T>,
+  key: string,
+  create: () => T,
+): T {
+  let value = cache.get(key);
+  if (!value) {
+    if (cache.size >= MAX_CACHED_OWNERS)
+      cache.delete(cache.keys().next().value!);
+    cache.set(key, (value = create()));
+  }
+  return value;
+}
+
+const ownerKey = (projectId: string, chatId: string, sessionId: string) =>
+  `${projectId}\0${chatId}\0${sessionId}`;
+
 export function stableFileReferenceOwner(
   projectId: AcpChatPage["projectId"],
   chatId: AcpChatPage["chatId"],
   sessionId: NonNullable<AcpChatPage["currentSessionId"]>,
 ): AgentArtifactOwner {
-  const key = `${projectId}\0${chatId}\0${sessionId}`;
-  const cached = ownerCache.get(key);
-  if (cached) return cached;
-  if (ownerCache.size >= MAX_CACHED_OWNERS) {
-    const oldest = ownerCache.keys().next().value;
-    if (oldest !== undefined) ownerCache.delete(oldest);
-  }
-  const owner: AgentArtifactOwner = { projectId, chatId, sessionId };
-  ownerCache.set(key, owner);
-  return owner;
+  return cachedOwner(
+    ownerCache,
+    ownerKey(projectId, chatId, sessionId),
+    () => ({
+      projectId,
+      chatId,
+      sessionId,
+    }),
+  );
 }
 
 export function stableOpenForTurn(
@@ -50,24 +66,12 @@ export function stableOpenForTurn(
   sessionId: TurnProjection["sessionId"],
 ): AgentArtifactOpenHandler {
   let byKey = openHandlerCache.get(onOpenResource);
-  if (!byKey) {
-    byKey = new Map();
-    openHandlerCache.set(onOpenResource, byKey);
-  }
-  const key = `${projectId}\0${chatId}\0${sessionId}`;
-  const cached = byKey.get(key);
-  if (cached) return cached;
-  if (byKey.size >= MAX_CACHED_OWNERS) {
-    const oldest = byKey.keys().next().value;
-    if (oldest !== undefined) byKey.delete(oldest);
-  }
-  const origin = { projectId, chatId, sessionId };
-  const handler: AgentArtifactOpenHandler = (
-    resource: ResourceRef,
-    target: OpenResourceTarget = "file",
-  ) => onOpenResource(resource, target, origin);
-  byKey.set(key, handler);
-  return handler;
+  if (!byKey) openHandlerCache.set(onOpenResource, (byKey = new Map()));
+  return cachedOwner(byKey, ownerKey(projectId, chatId, sessionId), () => {
+    const origin = stableFileReferenceOwner(projectId, chatId, sessionId);
+    return (resource: ResourceRef, target: OpenResourceTarget = "file") =>
+      onOpenResource(resource, target, origin);
+  });
 }
 
 type SummaryRoot = Pick<ProjectRootSummary, "id" | "name" | "ordinal">;
@@ -118,9 +122,7 @@ export function itemOwnershipMatches(
 ): boolean {
   if (
     !validTurnOwner(page, turn) ||
-    ![item.id, item.projectId, item.chatId, item.sessionId, item.turnId].every(
-      boundedId,
-    ) ||
+    !boundedId(item.id) ||
     !canonicalCounter(item.runtimeEpoch) ||
     safeOrdinal(item.ordinal) === null ||
     !Number.isSafeInteger(item.updatedAt)

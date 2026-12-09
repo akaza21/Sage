@@ -11,6 +11,27 @@ const layerState = create(() => ({
 
 export const subscribeNativePageLayers = layerState.subscribe;
 
+let documentResizeDepth = 0;
+
+function once(fn: () => void): () => void {
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    fn();
+  };
+}
+
+/** Marks `:root[data-resizing]` across active pointer drags with ref-counted cleanup. */
+export function beginDocumentResize(mode: "col" | "true" = "true"): () => void {
+  const root = globalThis.document?.documentElement;
+  documentResizeDepth += 1;
+  if (root) root.dataset.resizing = mode;
+  return once(() => {
+    if (!--documentResizeDepth && root) delete root.dataset.resizing;
+  });
+}
+
 export const isNativePageDragCovered = () =>
   layerState.getState().dragCover > 0;
 
@@ -19,12 +40,7 @@ const stepDragCover = (delta: number) =>
 
 export function beginNativePageDragCover(): () => void {
   stepDragCover(1);
-  let released = false;
-  return () => {
-    if (released) return;
-    released = true;
-    stepDragCover(-1);
-  };
+  return once(() => stepDragCover(-1));
 }
 
 export function nativePageOverlapped(page: DOMRectReadOnly): boolean {

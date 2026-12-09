@@ -47,34 +47,26 @@ export function useWorkbenchKeys({
         return;
       // Platform modifier only: Control+N on macOS is the editor's next line.
       const apple = usesMetaModifier();
-      const hit = (id: Parameters<typeof keymapBinding>[0]) =>
-        matchesPlatformChord(keymapBinding(id), event, apple);
+      const hit = (id: Parameters<typeof keymapBinding>[0]) => {
+        const matched = matchesPlatformChord(keymapBinding(id), event, apple);
+        if (matched) event.preventDefault();
+        return matched;
+      };
       if (hit("toggleWindowMode")) {
-        event.preventDefault();
-        const next: WorkbenchWindowMode =
-          windowMode === "agent" ? "editor" : "agent";
         window.dispatchEvent(
-          new CustomEvent("sage:switch-window-mode", { detail: next }),
+          new CustomEvent("sage:switch-window-mode", {
+            detail: windowMode === "agent" ? "editor" : "agent",
+          }),
         );
         return;
       }
-      if (hit("quickOpen")) {
-        event.preventDefault();
-        openQuickOpen();
-        return;
-      }
-      if (hit("commandPalette")) {
-        event.preventDefault();
-        openCommandPalette();
-        return;
-      }
+      if (hit("quickOpen")) return openQuickOpen();
+      if (hit("commandPalette")) return openCommandPalette();
       if (hit("toggleSidebar")) {
-        event.preventDefault();
         if (windowMode === "agent") toggleAgentNavigation();
         else dispatchToggleSidebar();
       }
       if (hit("openSettings")) {
-        event.preventDefault();
         if (windowMode === "agent") useAgentSettingsState.getState().open();
         else {
           requestSettingsPage(undefined, { focusSearch: true });
@@ -84,7 +76,6 @@ export function useWorkbenchKeys({
       if (windowMode === "editor") {
         const replace = hit("replaceInFiles");
         if (hit("searchFiles") || replace) {
-          event.preventDefault();
           dispatchSetSidebarView("search");
           queueMicrotask(() =>
             window.dispatchEvent(
@@ -95,20 +86,15 @@ export function useWorkbenchKeys({
           );
         }
         if (hit("saveAll")) {
-          event.preventDefault();
           void loadEditorConflictActions()
             .then((actions) => actions.saveAllEditors())
             .catch((error: unknown) => setWorkbenchError(errorMessage(error)));
         }
         // A terminal keeps Ctrl+W as its own delete-word: xterm consumes it
         // before it bubbles here, while Cmd+W on macOS closes the editor.
-        if (!event.defaultPrevented && hit("closeEditor")) {
-          event.preventDefault();
-          closeActiveEditor();
-        }
+        if (!event.defaultPrevented && hit("closeEditor")) closeActiveEditor();
       }
       if (hit("newTask")) {
-        event.preventDefault();
         useAgentSettingsState.getState().close();
         setWindowMode("agent");
         void dispatchOpenNewChatDraft(null);

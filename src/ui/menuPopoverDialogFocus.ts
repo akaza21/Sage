@@ -26,7 +26,7 @@ export function focusPopoverDialog(popover: HTMLElement) {
         popover.querySelector<HTMLElement>(
           ':is(button,input):not(:disabled):not([tabindex="-1"])',
         ) ?? popover
-      ).focus();
+      ).focus({ preventScroll: true });
     }
   };
   focus();

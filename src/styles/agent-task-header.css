@@ -157,6 +157,11 @@
   color: var(--color-danger);
 }
 
+.agent-task-header__overview-progress[data-progress-state="stopped"] {
+  background: var(--color-fill-soft);
+  color: var(--color-text-secondary);
+}
+
 .agent-task-header__progress-dot {
   width: 6px;
   height: 6px;
@@ -165,6 +170,11 @@
   background: currentColor;
   animation: agent-header-progress-pulse var(--motion-duration-pulse)
     ease-in-out infinite;
+}
+
+.agent-task-header__overview-progress[data-progress-live="false"]
+  .agent-task-header__progress-dot {
+  animation: none;
 }
 
 @keyframes agent-header-progress-pulse {

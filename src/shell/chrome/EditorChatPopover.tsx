@@ -340,9 +340,7 @@ export function EditorChatPopover() {
 
   const dockTarget =
     !isFloating && typeof document !== "undefined"
-      ? (document.querySelector(
-          ".workbench--editor .workbench__body[data-editor-tools]",
-        ) ?? document.querySelector(".workbench--editor .workbench__body"))
+      ? document.querySelector(".workbench--editor .workbench__body")
       : null;
   return dockTarget ? createPortal(popoverNode, dockTarget) : popoverNode;
 }

@@ -1,9 +1,9 @@
 use sage_acp_core::{
     AdapterRuntimeError, LaunchSpec, MAX_TITLE_INPUT_BYTES, TITLE_DEADLINE, TitleExchange,
-    TitleOutcome, TitleProcess, TitleReply,
+    TitleOutcome, TitleProcess, TitleReply, TitleStdout,
 };
 use std::{ffi::OsString, path::PathBuf, process::Command, time::Instant};
-use tokio::{io::AsyncReadExt, process::ChildStdout, sync::Semaphore};
+use tokio::{io::AsyncReadExt, sync::Semaphore};
 
 use super::admission::AdmittedClaudeSdkBinding;
 
@@ -35,7 +35,7 @@ static EXCHANGE: TitleExchange = TitleExchange {
     read: text_reply,
 };
 
-fn text_reply(stdout: ChildStdout) -> TitleReply {
+fn text_reply(stdout: TitleStdout) -> TitleReply {
     Box::pin(async move {
         let mut reader = stdout.take((MAX_TITLE_OUTPUT_BYTES + 1) as u64);
         let mut bytes = Vec::new();

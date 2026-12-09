@@ -164,17 +164,14 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
     !projectTransitioning &&
     sessionActionAvailable(acpPage, sessionActions[kind].kind);
   const retry = acpPage && latestRetryPrompt(acpPage);
-  const latestActionsRef = useRef({
+  const latestActions = {
     acpActions,
     retry,
     setComposerText: meta.setComposerText,
-  });
+  };
+  const latestActionsRef = useRef(latestActions);
   useLayoutEffect(() => {
-    latestActionsRef.current = {
-      acpActions,
-      retry,
-      setComposerText: meta.setComposerText,
-    };
+    latestActionsRef.current = latestActions;
   });
   const retryLastTurn = useCallback(() => {
     const { retry: r, acpActions: a } = latestActionsRef.current;

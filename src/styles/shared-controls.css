@@ -252,6 +252,7 @@
   position: fixed;
   z-index: var(--z-popover);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   width: min(260px, calc(100vw - 16px));
   max-width: calc(100vw - 16px);
   max-height: min(320px, calc(100vh - 16px));

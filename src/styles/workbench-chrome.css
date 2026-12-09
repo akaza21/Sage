@@ -436,6 +436,18 @@
   }
 }
 
+.workbench--editor .right-region--leading .sidebar {
+  animation: workbench-sidebar-in var(--motion-duration-drawer)
+    var(--motion-ease-drawer);
+}
+
+@keyframes workbench-sidebar-in {
+  from {
+    opacity: 0;
+    transform: translate3d(-10px, 0, 0);
+  }
+}
+
 .workbench__body[data-editor-tools="overlay"] {
   position: relative;
   grid-template-columns: var(--editor-activity-width) minmax(0, 1fr);

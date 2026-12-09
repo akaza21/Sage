@@ -1,12 +1,17 @@
 .acp-artifact-cards {
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  max-width: 100%;
   gap: var(--space-2);
   margin: var(--space-1) 0;
 }
 
 .acp-artifact-card {
   display: flex;
+  min-width: 0;
+  max-width: 100%;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
@@ -14,7 +19,7 @@
   border-radius: var(--radius-md);
   border: 1px solid var(--color-border-strong);
   background: var(--color-surface);
-  transition: border-color 160ms ease-out;
+  transition: border-color var(--motion-duration-fast) ease-out;
 }
 
 .acp-artifact-card--writing {
@@ -45,7 +50,8 @@
   align-items: flex-start;
   gap: var(--space-2);
   min-width: 0;
-  flex: 1 1 auto;
+  flex: 1 1 180px;
+  overflow: hidden;
   padding: 0;
   border: 0;
   background: transparent;
@@ -124,4 +130,8 @@
 
 .acp-artifact-card__btn--primary:hover {
   background: var(--color-accent-hover);
+}
+
+.acp-artifact-card > .acp-artifact-card__actions {
+  margin-inline-start: auto;
 }
