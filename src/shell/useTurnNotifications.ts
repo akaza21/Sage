@@ -4,29 +4,34 @@ import {
   readWorkbenchError,
   setWorkbenchError,
 } from "../app/workbenchReads";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { openNotifiedChat } from "../features/chat";
 import { useAgentSettingsState } from "../shared/state/agentSettingsState";
 import { nativeNotificationPort } from "../ports/nativeNotificationPort";
 import { isTauriRuntime } from "../ports/nativeInvoke";
 import {
+  createNotificationVisibilityCoordinator,
   listenNotificationNavigation,
-  observeNotificationVisibility,
 } from "./notificationLifecycle";
+
+let syncVisibility: ReturnType<
+  typeof createNotificationVisibilityCoordinator
+> | null = null;
 
 export function useNotificationVisibility(
   chatIds: readonly string[],
   visible: boolean,
 ) {
-  const ids = JSON.stringify(chatIds);
+  const key = useRef({});
+  const ids = visible ? chatIds.join("\0") : null;
   useEffect(() => {
     if (!isTauriRuntime()) return;
-    return observeNotificationVisibility(
+    (syncVisibility ??= createNotificationVisibilityCoordinator(
       nativeNotificationPort,
-      JSON.parse(ids) as string[],
-      visible,
-    );
-  }, [ids, visible]);
+    ))(key.current, ids === null ? null : ids.split("\0"));
+  }, [ids]);
+
+  useEffect(() => () => syncVisibility?.(key.current), []);
 }
 
 export function useNotificationNavigation(enterAgent: () => void) {

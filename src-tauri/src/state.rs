@@ -87,6 +87,7 @@ impl AppState {
                 if state.acp.is_idle_release_stopped() {
                     break;
                 }
+                crate::window::memory::try_suspend_if_minimized(&app);
                 let voice_running = app
                     .try_state::<crate::voice_input::VoiceInputState>()
                     .is_some_and(|voice| voice.has_worker());
@@ -94,12 +95,14 @@ impl AppState {
                     pressure_streak = 0;
                     continue;
                 }
-                let app = app.clone();
+                let app_for_sweep = app.clone();
                 let current_streak = pressure_streak;
                 let swept = tauri::async_runtime::spawn_blocking(move || {
                     let now = std::time::Instant::now();
-                    if let Some(voice) = app.try_state::<crate::voice_input::VoiceInputState>() {
-                        voice.sweep_idle(&app);
+                    if let Some(voice) =
+                        app_for_sweep.try_state::<crate::voice_input::VoiceInputState>()
+                    {
+                        voice.sweep_idle(&app_for_sweep);
                     }
                     let raw_pressure = crate::window::memory::is_under_memory_pressure();
                     let next_streak = if raw_pressure {
@@ -109,9 +112,9 @@ impl AppState {
                     };
                     let sustained_pressure = next_streak >= 2;
                     if sustained_pressure {
-                        crate::window::memory::reclaim_on_pressure(&app);
+                        crate::window::memory::reclaim_on_pressure(&app_for_sweep);
                     }
-                    let parked = app
+                    let parked = app_for_sweep
                         .state::<AppState>()
                         .acp
                         .release_idle_runtimes_with_pressure(now, sustained_pressure);
@@ -123,6 +126,7 @@ impl AppState {
                     Ok((Some(parked), next_streak)) => {
                         pressure_streak = next_streak;
                         tracing::info!(parked, "released idle Chats' runtimes");
+                        crate::window::memory::try_suspend_if_minimized(&app);
                     }
                     Err(_) => tracing::warn!("an idle-release sweep failed"),
                     Ok((None, _)) => break,

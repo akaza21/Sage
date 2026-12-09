@@ -287,3 +287,30 @@ fn pipe_reads_two_queued_messages_whose_combined_size_exceeds_single_cap() {
     assert_eq!(read_next(), first);
     assert_eq!(read_next(), second);
 }
+
+#[test]
+fn accept_backs_off_while_unconnected_and_stops_when_session_ends() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    assert_eq!(next_idle_backoff_ms(10), 20);
+    assert_eq!(next_idle_backoff_ms(160), 200);
+    assert_eq!(next_idle_backoff_ms(200), 200);
+
+    let host = BrowserMcpPipeHost::bind().unwrap();
+    let polls = AtomicUsize::new(0);
+    let end_at = Instant::now() + Duration::from_millis(450);
+    let result = accept(&host.pipe, &|| {
+        polls.fetch_add(1, Ordering::Relaxed);
+        if Instant::now() < end_at {
+            BrowserMcpSessionState::Live
+        } else {
+            BrowserMcpSessionState::Ended
+        }
+    });
+    assert_eq!(result, Err(BrowserMcpError::Unavailable));
+    let observed = polls.load(Ordering::Relaxed);
+    assert!(
+        observed <= 12,
+        "expected exponential backoff to cap accept polling (<=12 polls in 450ms), saw {observed}"
+    );
+}

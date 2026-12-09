@@ -3,49 +3,72 @@ import type {
   NotificationPort,
 } from "../ports/nativeNotificationPort";
 
-export function observeNotificationVisibility(
+type VisibilitySource = Pick<
+  Document,
+  "visibilityState" | "addEventListener" | "removeEventListener"
+>;
+
+export function createNotificationVisibilityCoordinator(
   port: NotificationPort,
-  chatIds: readonly string[],
-  visible: boolean,
-  source: Pick<
-    Document,
-    "visibilityState" | "addEventListener" | "removeEventListener"
-  > = document,
-): () => void {
-  let disposed = false;
-  let generation: number | null = null;
+  source: VisibilitySource = document,
+) {
+  const sources = new Map<unknown, readonly string[] | null>();
+  let generation = -1;
   let revision = 0;
-  let previous: boolean | null = null;
-  const ids = [...new Set(chatIds)].slice(0, 2);
-  const publish = () => {
-    if (generation === null) return;
-    const documentVisible =
-      !disposed && visible && source.visibilityState === "visible";
-    if (previous === documentVisible) return;
-    previous = documentVisible;
-    void port
-      .reportVisibility({
-        generation,
-        revision: ++revision,
-        documentVisible,
-        chatIds: documentVisible ? ids : [],
-      })
-      .catch(() => {
-        // Superseded renderer generations are refused by native admission.
-      });
+  let lastKey: string | null | undefined;
+
+  const sync = () => {
+    if (generation >= 0) {
+      const visible = [...sources.values()].filter(
+        (list): list is readonly string[] => list !== null,
+      );
+      const documentVisible =
+        visible.length > 0 && source.visibilityState === "visible";
+      const chatIds = documentVisible
+        ? [...new Set(visible.flat().filter(Boolean))].slice(0, 2)
+        : [];
+      const key = documentVisible ? chatIds.join("\0") : null;
+      if (lastKey !== key) {
+        lastKey = key;
+        void port
+          .reportVisibility({
+            generation,
+            revision: ++revision,
+            documentVisible,
+            chatIds,
+          })
+          .catch(() => {});
+      }
+    }
+    if (!sources.size && generation !== -2) {
+      source.removeEventListener("visibilitychange", sync);
+      generation = -1;
+      lastKey = undefined;
+      revision = 0;
+    }
   };
-  source.addEventListener("visibilitychange", publish);
-  void port
-    .beginVisibility()
-    .then((value) => {
-      generation = value;
-      publish();
-    })
-    .catch(() => {});
-  return () => {
-    disposed = true;
-    source.removeEventListener("visibilitychange", publish);
-    publish();
+
+  return (key: unknown, chatIds?: readonly string[] | null) => {
+    if (chatIds === undefined) {
+      if (!sources.delete(key)) return;
+    } else {
+      sources.set(key, chatIds);
+      if (generation === -1) {
+        source.addEventListener("visibilitychange", sync);
+        generation = -2;
+        void port.beginVisibility().then(
+          (value) => {
+            generation = value;
+            sync();
+          },
+          () => {
+            generation = -1;
+            sync();
+          },
+        );
+      }
+    }
+    sync();
   };
 }
 

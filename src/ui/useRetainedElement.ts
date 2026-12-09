@@ -55,29 +55,24 @@ export function useDocumentVisible() {
 }
 
 const reclaimers: (() => void)[] = [];
-let reclaimBound = false;
 let hiddenSinceMs = 0;
 
 export function onHiddenReclaim(fn: () => void): void {
-  reclaimers.push(fn);
-  if (reclaimBound || typeof document === "undefined") return;
-  reclaimBound = true;
-  document.addEventListener("visibilitychange", () => {
+  if (reclaimers.push(fn) > 1 || typeof document === "undefined") return;
+  subscribeDocumentVisibility(() => {
     if (document.visibilityState === "hidden") {
       hiddenSinceMs = Date.now();
       return;
     }
-    if (hiddenSinceMs > 0 && Date.now() - hiddenSinceMs >= 300_000) {
-      hiddenSinceMs = 0;
-      for (const reclaim of reclaimers) {
-        try {
-          reclaim();
-        } catch {
-          // Keep remaining reclaimers running.
-        }
+    const elapsed = hiddenSinceMs ? Date.now() - hiddenSinceMs : 0;
+    hiddenSinceMs = 0;
+    if (elapsed < 300_000) return;
+    for (const reclaim of reclaimers) {
+      try {
+        reclaim();
+      } catch {
+        // Keep remaining reclaimers running.
       }
-    } else {
-      hiddenSinceMs = 0;
     }
   });
 }

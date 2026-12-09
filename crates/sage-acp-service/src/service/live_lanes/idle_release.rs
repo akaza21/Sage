@@ -113,6 +113,12 @@ impl AcpService {
             .any(|lane| lane.scheduler.active().is_some())
     }
 
+    pub fn has_running_turns(&self) -> bool {
+        self.lanes
+            .iter()
+            .any(|lane| lane.scheduler.active().is_some_and(|a| a.turn_reserved))
+    }
+
     pub fn is_idle_release_stopped(&self) -> bool {
         self.idle_release.is_stopped()
     }
