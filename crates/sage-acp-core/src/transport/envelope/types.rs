@@ -67,6 +67,10 @@ impl Default for EnvelopeSpec {
 
 /// Inline, heap-free representation of a captured top-level request/response id.
 #[derive(Clone, PartialEq, Eq)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "inline fixed-size string id keeps EnvelopeScanner zero-heap"
+)]
 pub enum EnvelopeId {
     Num(u64),
     Str { bytes: [u8; ID_STR_MAX], len: u16 },
