@@ -53,6 +53,18 @@ impl AdapterModel {
     }
 }
 
+/// Three-way outcome when a harness reports an oversized or structurally dense
+/// response carrying a correlation id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OversizedResponseOutcome {
+    /// Matched a pending Sage request and settled it as too large.
+    Matched,
+    /// Unmatched, late, or unaddressable response id: drop and log without teardown.
+    Unknown,
+    /// Adapter proved a protocol invariant violation: fail closed.
+    Violation,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum AdapterRuntimeError {
     #[error("adapter operation is unavailable or invalid in the current state")]
@@ -241,16 +253,40 @@ pub trait HarnessAdapter {
     fn frames_repeat_terminal(&self, _frames: &[Frame], _resources: &dyn ResourceMapper) -> bool {
         false
     }
-    fn accept_oversized_response(&mut self, _id: u64) -> Result<(), AdapterRuntimeError> {
-        Err(AdapterRuntimeError::Frame)
+    fn envelope_spec(&self) -> crate::transport::EnvelopeSpec {
+        crate::transport::EnvelopeSpec::JSON_RPC
     }
-    /// Whether an oversized frame without a request id (such as a large
-    /// tool result) is skipped rather than failing the session.
-    fn skips_oversize_frames(&self) -> bool {
-        false
+    fn accept_oversized_response(
+        &mut self,
+        _id: &crate::transport::EnvelopeId,
+    ) -> OversizedResponseOutcome {
+        OversizedResponseOutcome::Unknown
     }
-    /// An oversized frame without a request id was read past and dropped.
-    fn oversize_frame_skipped(&mut self) {}
+    fn accept_oversized_request(
+        &mut self,
+        envelope: &crate::transport::ScannedEnvelope,
+    ) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
+        super::safe_reply::default_oversized_request_reply(self.envelope_spec(), envelope)
+    }
+    /// An oversized or dense notification was skipped. Adapters may synthesize
+    /// bounded recovery batches (for example when a terminal notification was
+    /// oversized) or record dropped-frame telemetry.
+    fn oversize_notification(
+        &mut self,
+        _method: Option<crate::transport::BoundedMethodTag>,
+        _bytes: u64,
+    ) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
+        Ok(None)
+    }
+    /// Downgrades a harness reply that exceeded normal reply-lane capacity into
+    /// a `<= ERROR_REPLY_MAX_BYTES` error reply for a reserved error slot.
+    fn downgrade_reply(
+        &mut self,
+        frame: &OutboundFrame,
+        _token: &EgressToken,
+    ) -> Option<AdapterEgress> {
+        super::safe_reply::default_downgrade_reply(self.envelope_spec(), frame)
+    }
     /// Answers a session control the harness has already carried out
     /// without writing a frame: the answer waits in the native RPC reply.
     /// A control done once, such as an undo whose outcome Sage could not

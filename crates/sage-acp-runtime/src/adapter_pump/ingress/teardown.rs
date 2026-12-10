@@ -1,6 +1,5 @@
 use sage_acp_core::{
-    AdapterRuntimeError, Frame, HarnessAdapter, HeldOutput, ResourceMapper, auth_required,
-    remediation,
+    AdapterRuntimeError, HarnessAdapter, HeldOutput, ResourceMapper, auth_required, remediation,
 };
 use sage_acp_protocol::lifecycle::{TurnState, TurnTerminalReason};
 
@@ -9,6 +8,7 @@ use super::super::{
     events::DurableAdapterEvent,
 };
 use super::shape::IngestMode;
+use super::unadmittable::DecodedStep;
 
 impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A, J, R> {
     pub(super) async fn fail_turn_for_sign_in(
@@ -87,12 +87,12 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
 
     pub(super) async fn accept_last_frame(
         &mut self,
-        frame: Option<Frame>,
+        step: DecodedStep,
         now_millis: i64,
     ) -> Result<bool, AdapterPumpError> {
-        let ended = frame.is_none();
+        let ended = matches!(step, DecodedStep::None);
         let accepted = self
-            .accept_optional(frame, now_millis, IngestMode::Deferred)
+            .accept_optional(step, now_millis, IngestMode::Deferred)
             .await?;
         if !ended || accepted {
             return Ok(accepted);

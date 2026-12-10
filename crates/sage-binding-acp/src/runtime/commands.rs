@@ -35,12 +35,23 @@ impl HarnessAdapter for StandardAcpRuntime {
         frame: &Frame,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
         let id = sage_acp_core::response_id_for_discard(frame).ok_or(AdapterRuntimeError::Frame)?;
-        self.accept_oversized_response(id)?;
-        AdapterBatch::new(vec![AdapterEvent::Absorbed], Vec::new())
+        match self.accept_oversized_response(&sage_acp_core::EnvelopeId::Num(id)) {
+            sage_acp_core::OversizedResponseOutcome::Matched => {
+                AdapterBatch::new(vec![AdapterEvent::Absorbed], Vec::new())
+            }
+            sage_acp_core::OversizedResponseOutcome::Unknown
+            | sage_acp_core::OversizedResponseOutcome::Violation => Err(AdapterRuntimeError::Frame),
+        }
     }
-    fn accept_oversized_response(&mut self, id: u64) -> Result<(), AdapterRuntimeError> {
+    fn accept_oversized_response(
+        &mut self,
+        id: &sage_acp_core::EnvelopeId,
+    ) -> sage_acp_core::OversizedResponseOutcome {
+        let Some(id) = id.as_u64() else {
+            return sage_acp_core::OversizedResponseOutcome::Unknown;
+        };
         if self.reject_title_read(id) {
-            return Ok(());
+            return sage_acp_core::OversizedResponseOutcome::Matched;
         }
         if self
             .pending_native_read
@@ -49,17 +60,21 @@ impl HarnessAdapter for StandardAcpRuntime {
         {
             self.pending_native_read = None;
             self.native_rpc_reply = Some(sage_acp_core::NativeRpcReply::TooLarge);
-            return Ok(());
+            return sage_acp_core::OversizedResponseOutcome::Matched;
         }
-        Err(AdapterRuntimeError::Frame)
+        sage_acp_core::OversizedResponseOutcome::Unknown
     }
-    fn skips_oversize_frames(&self) -> bool {
-        self.active.is_some()
-    }
-    fn oversize_frame_skipped(&mut self) {
+    fn oversize_notification(
+        &mut self,
+        method: Option<sage_acp_core::BoundedMethodTag>,
+        bytes: u64,
+    ) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
         tracing::warn!(
-            "Standard ACP skipped an oversized idless notification exceeding frame byte limit"
+            method = method.map(|m| m.as_str()).unwrap_or("unknown"),
+            bytes,
+            "Standard ACP skipped an oversized notification exceeding frame byte limit"
         );
+        Ok(None)
     }
     fn recover_structural_frame(
         &mut self,

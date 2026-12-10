@@ -117,8 +117,21 @@ impl<T: TitleLane, C: CatalogLane> HarnessAdapter for NativeRuntime<T, C> {
             done: bool,
         ) -> bool;
         fn deferred_fork_release(&mut self) -> Result<Option<AdapterEgress>, AdapterRuntimeError>;
-        fn skips_oversize_frames(&self) -> bool;
-        fn oversize_frame_skipped(&mut self);
+        fn envelope_spec(&self) -> crate::transport::EnvelopeSpec;
+        fn accept_oversized_request(
+            &mut self,
+            envelope: &crate::transport::ScannedEnvelope,
+        ) -> Result<Option<AdapterBatch>, AdapterRuntimeError>;
+        fn oversize_notification(
+            &mut self,
+            method: Option<crate::transport::BoundedMethodTag>,
+            bytes: u64,
+        ) -> Result<Option<AdapterBatch>, AdapterRuntimeError>;
+        fn downgrade_reply(
+            &mut self,
+            frame: &OutboundFrame,
+            token: &EgressToken,
+        ) -> Option<AdapterEgress>;
         fn usage(&self) -> Option<Arc<sage_acp_protocol::usage::UsageCell>>;
         fn read_usage(&mut self) -> Result<AdapterEgress, AdapterRuntimeError>;
         fn abandon_passive_read(&mut self);
@@ -258,11 +271,14 @@ impl<T: TitleLane, C: CatalogLane> HarnessAdapter for NativeRuntime<T, C> {
         egress
     }
 
-    fn accept_oversized_response(&mut self, id: u64) -> Result<(), AdapterRuntimeError> {
-        let result = self.inner.accept_oversized_response(id);
+    fn accept_oversized_response(
+        &mut self,
+        id: &crate::transport::EnvelopeId,
+    ) -> super::adapter::OversizedResponseOutcome {
+        let outcome = self.inner.accept_oversized_response(id);
         self.publish_commands();
         self.publish_mcp();
-        result
+        outcome
     }
 
     fn take_native_rpc_reply(&mut self) -> Option<crate::goal::NativeRpcReply> {

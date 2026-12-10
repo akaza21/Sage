@@ -168,14 +168,34 @@ impl<A: HarnessAdapter> HarnessAdapter for InterceptingAdapter<A> {
     fn frames_repeat_terminal(&self, frames: &[Frame], resources: &dyn ResourceMapper) -> bool {
         self.inner.frames_repeat_terminal(frames, resources)
     }
-    fn accept_oversized_response(&mut self, id: u64) -> Result<(), AdapterRuntimeError> {
+    fn envelope_spec(&self) -> crate::transport::EnvelopeSpec {
+        self.inner.envelope_spec()
+    }
+    fn accept_oversized_response(
+        &mut self,
+        id: &crate::transport::EnvelopeId,
+    ) -> crate::OversizedResponseOutcome {
         self.inner.accept_oversized_response(id)
     }
-    fn skips_oversize_frames(&self) -> bool {
-        self.inner.skips_oversize_frames()
+    fn accept_oversized_request(
+        &mut self,
+        envelope: &crate::transport::ScannedEnvelope,
+    ) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
+        self.inner.accept_oversized_request(envelope)
     }
-    fn oversize_frame_skipped(&mut self) {
-        self.inner.oversize_frame_skipped();
+    fn oversize_notification(
+        &mut self,
+        method: Option<crate::transport::BoundedMethodTag>,
+        bytes: u64,
+    ) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
+        self.inner.oversize_notification(method, bytes)
+    }
+    fn downgrade_reply(
+        &mut self,
+        frame: &crate::OutboundFrame,
+        token: &EgressToken,
+    ) -> Option<AdapterEgress> {
+        self.inner.downgrade_reply(frame, token)
     }
     fn answered_control(
         &mut self,

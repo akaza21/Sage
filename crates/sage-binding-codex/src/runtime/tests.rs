@@ -2767,15 +2767,11 @@ fn slash_commands_are_empty_when_codex_has_not_advertised_any() {
 }
 
 #[test]
-fn pump_tolerates_dense_and_oversized_codex_notifications_while_failing_closed_on_requests() {
-    use sage_acp_core::StructuralError;
+fn pump_tolerates_dense_and_oversized_codex_notifications_and_classifies_oversized_requests() {
+    use sage_acp_core::{EnvelopeId, EnvelopeKind, StructuralError};
 
     let mut runtime = fixture_runtime();
     ready(&mut runtime);
-    assert!(
-        runtime.skips_oversize_frames(),
-        "bound Codex session should skip >1 MiB idless notifications"
-    );
 
     let prompt_req = runtime
         .command(prompt_command(
@@ -2809,8 +2805,7 @@ fn pump_tolerates_dense_and_oversized_codex_notifications_while_failing_closed_o
         .expect("dense parent MCP notification recovers");
     assert!(matches!(recovered.events(), [AdapterEvent::Item { .. }]));
 
-    let mut decoder = IncrementalFrameDecoder::new();
-    decoder.set_oversize_skip(runtime.skips_oversize_frames());
+    let mut decoder = IncrementalFrameDecoder::with_envelope_spec(runtime.envelope_spec());
     let big_blob = "x".repeat(sage_core::limits::LIMITS.wire.frame_bytes as usize + 4_096);
     let big_line = format!(
         "{{\"method\":\"rawResponseItem/completed\",\"params\":{{\"threadId\":\"thread-1\",\"blob\":\"{big_blob}\"}}}}\n"
@@ -2818,19 +2813,31 @@ fn pump_tolerates_dense_and_oversized_codex_notifications_while_failing_closed_o
     for chunk in big_line.as_bytes().chunks(8_192) {
         assert!(decoder.push_chunk(chunk).unwrap().is_none());
     }
-    assert!(decoder.take_skipped_oversize());
-    runtime.oversize_frame_skipped();
+    let notif = decoder
+        .take_unadmittable()
+        .expect("oversized notification classified");
+    assert_eq!(notif.kind, EnvelopeKind::Notification);
+    let _ = runtime
+        .oversize_notification(notif.method, notif.bytes)
+        .unwrap();
 
-    let mut req_decoder = IncrementalFrameDecoder::new();
-    req_decoder.set_oversize_skip(runtime.skips_oversize_frames());
+    let mut req_decoder = IncrementalFrameDecoder::with_envelope_spec(runtime.envelope_spec());
     let big_req = format!(
         "{{\"id\":88,\"method\":\"item/commandExecution/requestApproval\",\"params\":{{\"threadId\":\"thread-1\",\"blob\":\"{big_blob}\"}}}}\n"
     );
-    let req_err = big_req
-        .as_bytes()
-        .chunks(8_192)
-        .find_map(|chunk| req_decoder.push_chunk(chunk).err());
-    assert_eq!(req_err, Some(sage_acp_core::FrameError::Oversize));
+    for chunk in big_req.as_bytes().chunks(8_192) {
+        assert!(req_decoder.push_chunk(chunk).unwrap().is_none());
+    }
+    let req_env = req_decoder
+        .take_unadmittable()
+        .expect("oversized request classified");
+    assert_eq!(req_env.kind, EnvelopeKind::Request);
+    assert_eq!(req_env.id, Some(EnvelopeId::Num(88)));
+    let reply_batch = runtime
+        .accept_oversized_request(&req_env)
+        .unwrap()
+        .expect("bounded JSON-RPC error reply");
+    assert_eq!(reply_batch.egress().len(), 1);
 
     let done = runtime.feed_ok(turn_completed("turn-1", "completed"));
     assert!(turn_is(&done, TurnState::Completed));

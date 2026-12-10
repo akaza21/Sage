@@ -5,10 +5,11 @@ use std::{
 
 use serde_json::Value;
 
+use sage_core::limits::MAX_CLIENT_READ_BYTES;
+
 use super::super::StandardAcpRuntime;
 use super::{path::path_inside, path_norm::normalize_acp_path_lexical};
 
-pub(super) const MAX_CLIENT_READ_BYTES: usize = 512 * 1024;
 const MAX_CLIENT_READ_SCAN_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_CLIENT_READ_LINES: usize = 10_000;
 

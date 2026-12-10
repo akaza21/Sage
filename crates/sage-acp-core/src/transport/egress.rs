@@ -1,125 +1,24 @@
 use std::collections::VecDeque;
 
+use sage_core::limits::CONTROL_ITEM_BYTES;
 #[cfg(any(test, feature = "test-support"))]
 use sage_core::limits::LIMITS;
 
 #[cfg(any(test, feature = "test-support"))]
 use super::OutboundFrame;
 
-const CONTROL_MESSAGE_BYTES: usize = 32 * 1024;
+mod bounded;
+mod reply_lane;
+pub(crate) use bounded::BoundedQueue;
+use reply_lane::ReplyLane;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QueueError {
     CountCapacity,
     ByteCapacity,
     ControlItemTooLarge,
+    ReplyItemTooLarge,
     SequenceCapacity,
-}
-
-/// FIFO entries with an optional reserve: one large item (a prompt frame)
-/// that has its own byte allowance beside `byte_limit`, so ordinary items can
-/// never crowd it out and it never crowds them out.
-pub(crate) struct BoundedQueue<T> {
-    entries: VecDeque<(T, usize, bool)>,
-    count_limit: usize,
-    byte_limit: usize,
-    retained_bytes: usize,
-    reserve_limit: usize,
-    reserved_bytes: usize,
-}
-
-impl<T> BoundedQueue<T> {
-    pub(crate) fn new(count_limit: usize, byte_limit: usize) -> Self {
-        Self {
-            entries: VecDeque::new(),
-            count_limit,
-            byte_limit,
-            retained_bytes: 0,
-            reserve_limit: 0,
-            reserved_bytes: 0,
-        }
-    }
-
-    fn reserved_count(&self) -> usize {
-        usize::from(self.reserved_bytes > 0)
-    }
-
-    pub(crate) fn try_push_with(
-        &mut self,
-        bytes: usize,
-        build: impl FnOnce() -> T,
-    ) -> Result<(), QueueError> {
-        if self.entries.len() - self.reserved_count() >= self.count_limit {
-            return Err(QueueError::CountCapacity);
-        }
-        let next_bytes = (self.retained_bytes - self.reserved_bytes)
-            .checked_add(bytes)
-            .ok_or(QueueError::ByteCapacity)?;
-        if next_bytes > self.byte_limit {
-            return Err(QueueError::ByteCapacity);
-        }
-        self.push(bytes, false, build)
-    }
-
-    pub(crate) fn try_push_reserved_with(
-        &mut self,
-        bytes: usize,
-        build: impl FnOnce() -> T,
-    ) -> Result<(), QueueError> {
-        if self.reserved_bytes > 0 || bytes == 0 {
-            return Err(QueueError::CountCapacity);
-        }
-        if bytes > self.reserve_limit {
-            return Err(QueueError::ByteCapacity);
-        }
-        self.push(bytes, true, build)
-    }
-
-    fn push(
-        &mut self,
-        bytes: usize,
-        reserved: bool,
-        build: impl FnOnce() -> T,
-    ) -> Result<(), QueueError> {
-        // Reserve storage before constructing the retained item. `reserve_exact`
-        // prevents an eager allocation proportional to the configured limit.
-        self.entries
-            .try_reserve_exact(1)
-            .map_err(|_| QueueError::ByteCapacity)?;
-        let item = build();
-        self.entries.push_back((item, bytes, reserved));
-        self.retained_bytes += bytes;
-        if reserved {
-            self.reserved_bytes = bytes;
-        }
-        Ok(())
-    }
-
-    pub(crate) fn pop(&mut self) -> Option<T> {
-        let (item, bytes, reserved) = self.entries.pop_front()?;
-        self.retained_bytes -= bytes;
-        if reserved {
-            self.reserved_bytes = 0;
-        }
-        Some(item)
-    }
-
-    fn front(&self) -> Option<&T> {
-        self.entries.front().map(|(item, _, _)| item)
-    }
-
-    pub(crate) fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    pub(crate) fn retained_bytes(&self) -> usize {
-        self.retained_bytes
-    }
-
-    #[cfg(test)]
-    pub(super) fn allocated_capacity(&self) -> usize {
-        self.entries.capacity()
-    }
 }
 
 struct ControlEntry<T> {
@@ -134,6 +33,7 @@ struct ControlEntry<T> {
 /// total capacity and is always selected before the next data item.
 pub struct ReservedQueue<T> {
     data: BoundedQueue<T>,
+    reply: ReplyLane<T>,
     control: VecDeque<ControlEntry<T>>,
     control_count_limit: usize,
     control_reserve: usize,
@@ -158,6 +58,7 @@ impl<T> ReservedQueue<T> {
             .ok_or(QueueError::ByteCapacity)?;
         Ok(Self {
             data: BoundedQueue::new(data_count, data_bytes),
+            reply: ReplyLane::disabled(),
             control: VecDeque::new(),
             control_count_limit: control_count,
             control_reserve: 0,
@@ -166,6 +67,40 @@ impl<T> ReservedQueue<T> {
             control_bytes: 0,
             next_sequence: 0,
         })
+    }
+
+    pub fn with_reply_lane(
+        mut self,
+        normal_count: usize,
+        normal_bytes: usize,
+        normal_item_max: usize,
+        error_slots: usize,
+        error_item_max: usize,
+    ) -> Self {
+        self.reply = ReplyLane::configured(
+            normal_count,
+            normal_bytes,
+            normal_item_max,
+            error_slots,
+            error_item_max,
+        );
+        self
+    }
+
+    pub fn try_push_reply_with(
+        &mut self,
+        bytes: usize,
+        build: impl FnOnce() -> T,
+    ) -> Result<(), QueueError> {
+        self.reply.try_push_normal_with(bytes, build)
+    }
+
+    pub fn try_push_reply_error_with(
+        &mut self,
+        bytes: usize,
+        build: impl FnOnce() -> T,
+    ) -> Result<(), QueueError> {
+        self.reply.try_push_error_with(bytes, build)
     }
 
     pub fn try_push_data_with(
@@ -223,7 +158,7 @@ impl<T> ReservedQueue<T> {
         reserved: bool,
         build: impl FnOnce() -> T,
     ) -> Result<(), QueueError> {
-        if bytes > CONTROL_MESSAGE_BYTES {
+        if bytes > CONTROL_ITEM_BYTES {
             return Err(QueueError::ControlItemTooLarge);
         }
         if self.control.len() >= self.control_count_limit {
@@ -259,7 +194,9 @@ impl<T> ReservedQueue<T> {
     }
 
     pub fn pop(&mut self) -> Option<T> {
-        self.pop_control().or_else(|| self.data.pop())
+        self.pop_control()
+            .or_else(|| self.reply.pop())
+            .or_else(|| self.data.pop())
     }
 
     /// Selects only the highest-priority control item, leaving queued data in
@@ -311,8 +248,13 @@ impl<T> ReservedQueue<T> {
         (self.control.len(), self.control_bytes)
     }
 
+    pub fn reply_usage(&self) -> (usize, usize) {
+        self.reply.usage()
+    }
+
     pub fn all_items_match(&self, mut predicate: impl FnMut(&T) -> bool) -> bool {
         self.data.entries.iter().all(|(item, _, _)| predicate(item))
+            && self.reply.all_items_match(&mut predicate)
             && self.control.iter().all(|entry| predicate(&entry.item))
     }
 

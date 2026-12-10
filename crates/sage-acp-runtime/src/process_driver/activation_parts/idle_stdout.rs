@@ -11,13 +11,8 @@ where
     T: StdinTransport,
 {
     pub fn accept_idle_stdout_chunk(&mut self, chunk: &[u8]) -> Result<(), AdapterPumpError> {
-        if self.parts.child_read_pending() {
-            self.idle_decoder.enable_recoverable_oversize();
-        } else {
-            self.idle_decoder.disable_recoverable_oversize();
-        }
         self.idle_decoder
-            .set_oversize_skip(self.parts.skips_oversize_frames());
+            .set_envelope_spec(self.parts.envelope_spec());
         let mut frame = if chunk.is_empty() {
             self.idle_decoder.drain_pending()
         } else {
@@ -32,33 +27,28 @@ where
         })?;
         let mut nonfatal_refusal = None;
         loop {
-            if let Some(id) = self.idle_decoder.take_oversize_id() {
-                self.parts.accept_oversized_response(id).map_err(|_| {
-                    AdapterPumpError::Frame(sage_acp_core::FrameFailure::kind_only(
-                        sage_acp_core::FrameFailureKind::OversizedAnswer,
-                    ))
-                })?;
-                if !self.parts.child_read_pending() {
-                    self.idle_decoder.disable_recoverable_oversize();
+            if let Some(envelope) = self.idle_decoder.take_unadmittable() {
+                if let Some(batch) = self
+                    .parts
+                    .route_unadmittable(envelope)
+                    .map_err(AdapterPumpError::Frame)?
+                {
+                    self.parts.accept_idle_batch(batch, &mut self.transport)?;
                 }
             }
             if let Some(frame) = frame {
                 match self.parts.decode_ingress(&frame) {
                     Err(structural_error) => {
-                        let batch = self
-                            .parts
-                            .recover_structural_frame(&frame, structural_error)
-                            .map_err(|_| {
+                        match self.parts.recover_or_route_dense(&frame, structural_error) {
+                            Ok(Some(batch)) => {
+                                self.parts.accept_idle_batch(batch, &mut self.transport)?;
+                            }
+                            Ok(None) => {}
+                            Err(failure) => {
                                 log_idle_frame_rejection(&frame, "invalid-structure");
-                                AdapterPumpError::Frame(
-                                    sage_acp_core::FrameFailure::from_structure(
-                                        structural_error,
-                                        &frame,
-                                        self.parts.frame_rejection_note(),
-                                    ),
-                                )
-                            })?;
-                        self.parts.accept_idle_batch(batch, &mut self.transport)?;
+                                return Err(AdapterPumpError::Frame(failure));
+                            }
+                        }
                     }
                     Ok(_)
                         if crate::activation_pump::is_available_commands_update(

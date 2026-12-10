@@ -150,11 +150,21 @@ impl HarnessAdapter for PiRuntime {
         self.poll_title();
         self.title_result.take()
     }
-    fn skips_oversize_frames(&self) -> bool {
-        self.translator.skips_oversize_frames()
+    fn envelope_spec(&self) -> sage_acp_core::EnvelopeSpec {
+        sage_acp_core::EnvelopeSpec::PI_RPC
     }
-    fn oversize_frame_skipped(&mut self) {
+    fn oversize_notification(
+        &mut self,
+        method: Option<sage_acp_core::BoundedMethodTag>,
+        bytes: u64,
+    ) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
+        tracing::warn!(
+            method = method.map(|m| m.as_str()).unwrap_or("unknown"),
+            bytes,
+            "Pi skipped an oversized event exceeding frame byte limit"
+        );
         self.translator.note_dropped_frame();
+        Ok(None)
     }
     fn available_commands(&self) -> std::sync::Arc<sage_acp_core::CommandState> {
         self.project_terminal_handoff();

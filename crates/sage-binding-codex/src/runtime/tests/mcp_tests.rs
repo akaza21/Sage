@@ -165,7 +165,10 @@ fn a_list_past_the_frame_bound_is_too_large_and_keeps_the_session() {
         runtime.child_read_pending(),
         "an oversized answer is recoverable"
     );
-    runtime.accept_oversized_response(id).unwrap();
+    assert_eq!(
+        runtime.accept_oversized_response(&sage_acp_core::EnvelopeId::Num(id)),
+        sage_acp_core::OversizedResponseOutcome::Matched
+    );
     assert_eq!(
         runtime.take_native_rpc_reply(),
         Some(NativeRpcReply::TooLarge)
@@ -175,7 +178,10 @@ fn a_list_past_the_frame_bound_is_too_large_and_keeps_the_session() {
     let (abandoned, _) = sent(&mut runtime, &SessionControl::ReadMcpServers);
     runtime.abandon_passive_read();
     assert!(runtime.child_read_pending());
-    runtime.accept_oversized_response(abandoned).unwrap();
+    assert_eq!(
+        runtime.accept_oversized_response(&sage_acp_core::EnvelopeId::Num(abandoned)),
+        sage_acp_core::OversizedResponseOutcome::Unknown
+    );
     assert_eq!(runtime.take_native_rpc_reply(), None);
     assert!(!runtime.child_read_pending());
     sent(&mut runtime, &SessionControl::ReadMcpServers);

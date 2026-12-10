@@ -23,6 +23,7 @@ mod available_commands;
 mod capabilities;
 pub use capabilities::intersect as intersect_capabilities;
 mod coordinator_journal;
+mod egress;
 mod ingress;
 mod intent;
 mod models;
@@ -189,7 +190,13 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
             LIMITS.queues.egress_control_frames_inside_total as usize,
             LIMITS.queues.egress_control_bytes_inside_total as usize,
         ) {
-            Ok(egress) => egress,
+            Ok(egress) => egress.with_reply_lane(
+                sage_core::limits::REPLY_LANE_FRAMES,
+                sage_core::limits::REPLY_LANE_BYTES,
+                sage_core::limits::REPLY_ITEM_BYTES,
+                sage_core::limits::REPLY_ERROR_SLOTS,
+                sage_core::limits::ERROR_REPLY_MAX_BYTES,
+            ),
             Err(_) => {
                 return Err(Box::new((
                     adapter,
@@ -199,12 +206,13 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
                 )));
             }
         };
+        let decoder = IncrementalFrameDecoder::with_envelope_spec(adapter.envelope_spec());
         Ok(Self {
             adapter,
             journal,
             resources,
             intent,
-            decoder: IncrementalFrameDecoder::new(),
+            decoder,
             decoder_frame_aligned: true,
             egress,
             phase: Phase::Dormant,
@@ -359,32 +367,6 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
         let value = self.adapter.command(command)?;
         self.enqueue(value)?;
         self.phase = Phase::SessionQueued;
-        Ok(())
-    }
-
-    fn enqueue(&mut self, value: AdapterEgress) -> Result<(), ActivationPumpError> {
-        let token = value.token().clone();
-        if token.is_control() || token.is_mandatory() {
-            self.fail_closed();
-            return Err(ActivationPumpError::Intent);
-        }
-        let bytes = value.frame().wire_len();
-        let result = self.egress.try_push_data_with(bytes, || value);
-        if result.is_err() {
-            let _ = self
-                .adapter
-                .resolve_egress(token, EgressResolution::QueueRejected);
-            self.fail_closed();
-            return Err(ActivationPumpError::Backpressure);
-        }
-        if self
-            .adapter
-            .resolve_egress(token, EgressResolution::Queued)
-            .is_err()
-        {
-            self.fail_closed();
-            return Err(ActivationPumpError::TeardownRequired);
-        }
         Ok(())
     }
 

@@ -127,7 +127,6 @@ pub struct AdapterPump<A, J, R> {
     intent: PumpIntent,
     decoder: IncrementalFrameDecoder,
     decoder_frame_aligned: bool,
-    oversize_event: bool,
     stdout_preamble: Option<StdoutPreambleWindow>,
     egress: ReservedQueue<AdapterEgress>,
     pending: PendingIngress,
@@ -201,6 +200,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         admission: AdapterPumpAdmission,
     ) -> Self {
         adapter.finish_model_config_hydration();
+        let decoder = IncrementalFrameDecoder::with_envelope_spec(adapter.envelope_spec());
         Self {
             foreground: adapter.foreground_turn(),
             adapter,
@@ -208,9 +208,8 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             resources,
             publisher,
             intent,
-            decoder: IncrementalFrameDecoder::new(),
+            decoder,
             decoder_frame_aligned: true,
-            oversize_event: false,
             stdout_preamble: Some(StdoutPreambleWindow::default()),
             egress: admission.egress,
             pending: PendingIngress::new(),

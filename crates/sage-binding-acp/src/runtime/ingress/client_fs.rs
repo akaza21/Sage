@@ -10,13 +10,11 @@ use sage_acp_core::{
     json_bytes,
 };
 use sage_acp_protocol::{contract::SafeText, intent::NormalizedPayload};
-use sage_core::limits::LIMITS;
+use sage_core::limits::{LIMITS, MAX_CLIENT_WRITE_BYTES};
 
 use super::super::{PermissionReply, PermissionState, StandardAcpRuntime, outbound};
 use super::created_file::target_absent;
 use super::path::path_inside;
-
-const MAX_CLIENT_WRITE_BYTES: usize = 512 * 1024;
 
 impl StandardAcpRuntime {
     pub(super) fn ingest_client_fs_request(

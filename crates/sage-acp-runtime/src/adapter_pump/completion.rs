@@ -52,13 +52,8 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
         if self.turn_started {
             return Err(AdapterPumpError::Intent);
         }
-        if self.adapter.child_read_pending() {
-            self.idle_decoder.enable_recoverable_oversize();
-        } else {
-            self.idle_decoder.disable_recoverable_oversize();
-        }
         self.idle_decoder
-            .set_oversize_skip(self.adapter.skips_oversize_frames());
+            .set_envelope_spec(self.adapter.envelope_spec());
         let frame = self.idle_decoder.push_chunk(chunk).map_err(|error| {
             let method = self
                 .idle_decoder
@@ -80,40 +75,38 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
         let mut nonfatal_refusal = None;
         let mut session_events = PendingSessionEvents::default();
         loop {
-            if let Some(id) = self.idle_decoder.take_oversize_id() {
-                self.adapter.accept_oversized_response(id).map_err(|_| {
-                    AdapterPumpError::Frame(sage_acp_core::FrameFailure::kind_only(
-                        sage_acp_core::FrameFailureKind::OversizedAnswer,
-                    ))
-                })?;
-                if !self.adapter.child_read_pending() {
-                    self.idle_decoder.disable_recoverable_oversize();
+            if let Some(envelope) = self.idle_decoder.take_unadmittable() {
+                if let Some(batch) = super::ingress::unadmittable::route_unadmittable_envelope(
+                    &mut self.adapter,
+                    envelope,
+                )
+                .map_err(AdapterPumpError::Frame)?
+                {
+                    let (_, egress) = batch.into_parts();
+                    super::write_idle_egress(&mut self.adapter, egress, transport)?;
                 }
             }
             if let Some(current) = frame {
                 let batch = match self.adapter.decode_ingress(&current) {
                     Ok(decoded) => self
                         .adapter
-                        .ingest_decoded(&current, decoded, &self.resources),
-                    Err(structural_error) => match self.adapter.recover_structural_frame(
-                        &current,
-                        structural_error,
-                        &self.resources,
-                    ) {
-                        Ok(batch) => Ok(batch),
-                        Err(_) => {
-                            return Err(AdapterPumpError::Frame(
-                                sage_acp_core::FrameFailure::from_structure(
-                                    structural_error,
-                                    &current,
-                                    self.adapter.frame_rejection_note(),
-                                ),
-                            ));
+                        .ingest_decoded(&current, decoded, &self.resources)
+                        .map(Some),
+                    Err(structural_error) => {
+                        match super::ingress::unadmittable::recover_or_route_dense_frame(
+                            &mut self.adapter,
+                            &current,
+                            structural_error,
+                            &self.resources,
+                        ) {
+                            Ok(batch) => Ok(batch),
+                            Err(failure) => return Err(AdapterPumpError::Frame(failure)),
                         }
-                    },
+                    }
                 };
                 match batch {
-                    Ok(batch) => {
+                    Ok(None) => {}
+                    Ok(Some(batch)) => {
                         let (events, egress) = batch.into_parts();
                         if egress.iter().any(|value| !value.token().idle_writable()) {
                             return Err(AdapterPumpError::Frame(
@@ -306,12 +299,13 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
 }
 
 impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A, J, R> {
-    pub(crate) fn restore_decoder(&mut self, decoder: IncrementalFrameDecoder) {
+    pub(crate) fn restore_decoder(&mut self, mut decoder: IncrementalFrameDecoder) {
+        decoder.set_envelope_spec(self.adapter.envelope_spec());
         self.decoder_frame_aligned = decoder.is_frame_aligned();
         self.decoder = decoder;
     }
     pub(crate) fn queued_stdout_repeats_terminal(&self, chunks: &[Vec<u8>]) -> bool {
-        let mut decoder = IncrementalFrameDecoder::new();
+        let mut decoder = IncrementalFrameDecoder::with_envelope_spec(self.adapter.envelope_spec());
         let mut frames = Vec::new();
         for chunk in chunks {
             let mut frame = match decoder.push_chunk(chunk) {
@@ -344,6 +338,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
     pub fn completed_turn_ready(&self) -> bool {
         let data_empty = self.egress.data_usage().0 == 0;
         let control_empty = self.egress.control_usage().0 == 0;
+        let reply_empty = self.egress.reply_usage().0 == 0;
         !self.teardown
             && !self.projection_recovery_required
             && self.terminal.is_some()
@@ -352,6 +347,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             && (self.decoder_frame_aligned || self.next_turn_started)
             && data_empty
             && control_empty
+            && reply_empty
     }
 
     pub fn try_into_completed_parts(mut self) -> PumpHandoff<CompletedPumpParts<A, J, R>, Self> {

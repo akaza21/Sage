@@ -139,9 +139,10 @@ fn an_oversize_or_unbounded_fork_answer_is_too_large_and_settles_once() {
     let mut runtime = fixture_runtime();
     ready(&mut runtime);
     let (id, _) = fork_request(&mut runtime);
-    runtime
-        .accept_oversized_response(id)
-        .expect("oversize fork");
+    assert_eq!(
+        runtime.accept_oversized_response(&sage_acp_core::EnvelopeId::Num(id)),
+        sage_acp_core::OversizedResponseOutcome::Matched
+    );
     assert_eq!(
         runtime.take_native_rpc_reply(),
         Some(NativeRpcReply::TooLarge)

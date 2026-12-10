@@ -2747,9 +2747,13 @@ fn an_abandoned_import_read_drops_its_late_answer_and_the_chat_keeps_serving() {
 
         let oversized = write_child_request(&mut pump, &listing);
         pump.abandon_passive_read();
-        pump.adapter
-            .accept_oversized_response(oversized["id"].as_u64().unwrap())
-            .unwrap();
+        assert_eq!(
+            pump.adapter
+                .accept_oversized_response(&sage_acp_core::EnvelopeId::Num(
+                    oversized["id"].as_u64().unwrap()
+                )),
+            sage_acp_core::OversizedResponseOutcome::Unknown
+        );
         assert_eq!(pump.take_native_rpc_reply(), None);
 
         let request = write_child_request(&mut pump, &listing);
@@ -2987,5 +2991,122 @@ fn large_harness_replies_flow_through_active_drain_and_idle_pumps_without_teardo
             .expect("idle pump must admit HarnessReply");
         assert_eq!(transport.0.len(), 3);
         assert!(transport.0[2] >= 300 * 1024 - 10);
+    });
+}
+
+#[test]
+fn pr4_reply_lane_downgrade_cancel_priority_oversized_requests_and_delivery_unknown() {
+    use sage_acp_core::{EgressToken, HarnessReplyKind};
+
+    let make_reply = |id: u64, bytes: usize| {
+        let prefix = format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"content\":\"");
+        let mut payload = prefix.into_bytes();
+        payload.resize(bytes.saturating_sub(3), b'x');
+        payload.extend_from_slice(b"\"}}");
+        AdapterEgress::new(
+            OutboundFrame::new(payload).expect("reply frame"),
+            EgressToken::harness_reply(HarnessReplyKind::FsRead),
+        )
+    };
+
+    #[derive(Default)]
+    struct RecordTransport {
+        written: Vec<Vec<u8>>,
+        fail_delivery_unknown_next: bool,
+    }
+
+    impl EgressTransport for RecordTransport {
+        fn write(&mut self, frame: &OutboundFrame) -> FrameWriteOutcome {
+            if self.fail_delivery_unknown_next {
+                self.fail_delivery_unknown_next = false;
+                return FrameWriteOutcome::DeliveryUnknown { bytes_written: 12 };
+            }
+            self.written.push(frame.payload().to_vec());
+            FrameWriteOutcome::Complete
+        }
+    }
+
+    runtime().block_on(async {
+        // 1. Two oversized JSON-RPC requests in one stream are replied to in exact stream order,
+        //    and a dense <= 1 MiB request (depth 40) also gets a bounded -32000 error reply.
+        let (mut pump, _) = pump_with_queue(
+            vec![owned(vec![terminal(TurnState::Completed)], Vec::new())],
+            super::egress::queue().unwrap(),
+        );
+        let pad = "a".repeat(LIMITS.wire.frame_bytes as usize + 64);
+        let stream = format!(
+            "{{\"id\":501,\"method\":\"fs/write_text_file\",\"params\":\"{pad}\"}}\n\
+             {{\"id\":502,\"method\":\"session/request_permission\",\"params\":\"{pad}\"}}\n\
+             {{\"id\":503,\"method\":\"deep/req\",\"params\":{}1{}}}\n\
+             {{}}\n",
+            "[".repeat(40),
+            "]".repeat(40)
+        );
+        for chunk in stream.as_bytes().chunks(8 * 1024) {
+            pump.push_stdout_chunk(chunk, 10).await.unwrap();
+            while pump.has_pending_stdout_input() {
+                pump.drain_stdout(10).await.unwrap();
+            }
+        }
+        assert!(!pump.teardown_required());
+        let mut transport = RecordTransport::default();
+        while pump.flush_one(&mut transport).unwrap() == FlushDisposition::Written {}
+        let ids: Vec<u64> = transport
+            .written
+            .iter()
+            .map(|raw| {
+                let val: serde_json::Value = serde_json::from_slice(raw).unwrap();
+                assert_eq!(val["error"]["code"], -32000);
+                val["id"].as_u64().unwrap()
+            })
+            .collect();
+        assert_eq!(ids, vec![501, 502, 503]);
+
+        // 2. Reply lane full (two ~1 MiB replies) -> 3rd large reply downgrades cleanly into a
+        //    reserved error slot; cancel queued behind them pops FIRST ahead of all replies!
+        let max_reply = LIMITS.wire.frame_bytes as usize;
+        let (mut lane_pump, _) = pump_with_queue(
+            vec![
+                owned(Vec::new(), vec![make_reply(601, max_reply)]),
+                owned(Vec::new(), vec![make_reply(602, max_reply)]),
+                owned(Vec::new(), vec![make_reply(603, max_reply)]),
+            ],
+            super::egress::queue().unwrap(),
+        );
+        lane_pump.push_stdout_chunk(b"{}\n", 20).await.unwrap();
+        lane_pump.push_stdout_chunk(b"{}\n", 21).await.unwrap();
+        lane_pump.push_stdout_chunk(b"{}\n", 22).await.unwrap();
+        assert!(!lane_pump.teardown_required());
+        lane_pump.request_cancel().unwrap();
+
+        let mut lane_transport = RecordTransport::default();
+        assert_eq!(
+            lane_pump.flush_one(&mut lane_transport).unwrap(),
+            FlushDisposition::Written
+        );
+        let first: serde_json::Value = serde_json::from_slice(&lane_transport.written[0]).unwrap();
+        assert_eq!(first["method"], "session/cancel");
+        while lane_pump.flush_one(&mut lane_transport).unwrap() == FlushDisposition::Written {}
+        assert_eq!(lane_transport.written.len(), 4);
+        let downgraded: serde_json::Value =
+            serde_json::from_slice(&lane_transport.written[3]).unwrap();
+        assert_eq!(downgraded["id"], 603);
+        assert_eq!(downgraded["error"]["code"], -32000);
+
+        // 3. DeliveryUnknown on the reply lane remains strictly fatal (fail closed).
+        let (mut fatal_pump, _) = pump_with_queue(
+            vec![owned(Vec::new(), vec![make_reply(701, 64 * 1024)])],
+            super::egress::queue().unwrap(),
+        );
+        fatal_pump.push_stdout_chunk(b"{}\n", 30).await.unwrap();
+        let mut failing = RecordTransport {
+            written: Vec::new(),
+            fail_delivery_unknown_next: true,
+        };
+        assert_eq!(
+            fatal_pump.flush_one(&mut failing).unwrap(),
+            FlushDisposition::DeliveryUnknown
+        );
+        assert!(fatal_pump.teardown_required());
     });
 }

@@ -143,6 +143,18 @@ impl FrameFailure {
         }
     }
 
+    pub fn from_envelope(envelope: &super::ScannedEnvelope, note: Option<&'static str>) -> Self {
+        let kind = match envelope.reason {
+            super::EnvelopeReason::Oversize => FrameFailureKind::Transport(FrameError::Oversize),
+            super::EnvelopeReason::Dense(error) => FrameFailureKind::Structure(error),
+        };
+        Self {
+            kind,
+            method: envelope.method,
+            note,
+        }
+    }
+
     pub fn summary(&self) -> String {
         let mut out = format!(
             "harness sent a malformed protocol frame: {}",

@@ -1,6 +1,5 @@
 use sage_acp_core::{
-    AdapterBatch, AdapterEgress, AdapterEvent, AdapterRuntimeError, Frame, HarnessAdapter,
-    ResourceMapper,
+    AdapterBatch, AdapterEgress, AdapterEvent, AdapterRuntimeError, HarnessAdapter, ResourceMapper,
 };
 use sage_core::limits::LIMITS;
 
@@ -21,7 +20,9 @@ mod held;
 mod request_deadlines;
 mod shape;
 mod teardown;
+pub(crate) mod unadmittable;
 use shape::IngestMode;
+use unadmittable::{DecodedStep, recover_or_route_dense_frame, route_unadmittable_envelope};
 
 impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A, J, R> {
     #[cfg(any(test, feature = "test-support"))]
@@ -99,38 +100,41 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         &mut self,
         now_millis: i64,
     ) -> Result<bool, AdapterPumpError> {
-        let frame = match self.decode_pending() {
-            Ok(frame) => frame,
+        let step = match self.decode_pending() {
+            Ok(step) => step,
             Err(AdapterPumpError::Frame(failure)) => {
                 return self.fail_deferred_frame(failure).await;
             }
             Err(error) => return Err(error),
         };
-        let Some(frame) = frame else {
-            return Ok(std::mem::take(&mut self.oversize_event));
+        let frame = match step {
+            DecodedStep::None => return Ok(false),
+            DecodedStep::Unadmittable(envelope) => {
+                return self
+                    .accept_unadmittable(envelope, now_millis, IngestMode::Deferred)
+                    .await;
+            }
+            DecodedStep::Frame(frame) => frame,
         };
         self.enforce_provisional_deadline(now_millis)?;
         let decoded = match self.adapter.decode_ingress(&frame) {
             Ok(decoded) => decoded,
-            Err(structural_error) => match self.adapter.recover_structural_frame(
-                &frame,
-                structural_error,
-                &self.resources,
-            ) {
-                Ok(batch) => {
-                    self.accept_batch(batch, now_millis, IngestMode::Deferred)
-                        .await?;
-                    return Ok(true);
+            Err(structural_error) => {
+                match recover_or_route_dense_frame(
+                    &mut self.adapter,
+                    &frame,
+                    structural_error,
+                    &self.resources,
+                ) {
+                    Ok(Some(batch)) => {
+                        self.accept_batch(batch, now_millis, IngestMode::Deferred)
+                            .await?;
+                        return Ok(true);
+                    }
+                    Ok(None) => return Ok(true),
+                    Err(failure) => return self.fail_deferred_frame(failure).await,
                 }
-                Err(_) => {
-                    let failure = sage_acp_core::FrameFailure::from_structure(
-                        structural_error,
-                        &frame,
-                        self.adapter.frame_rejection_note(),
-                    );
-                    return self.fail_deferred_frame(failure).await;
-                }
-            },
+            }
         };
         match self
             .adapter
@@ -212,14 +216,35 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         Ok(true)
     }
 
-    async fn accept_optional(
+    async fn accept_unadmittable(
         &mut self,
-        frame: Option<Frame>,
+        envelope: sage_acp_core::ScannedEnvelope,
         now_millis: i64,
         mode: IngestMode,
     ) -> Result<bool, AdapterPumpError> {
-        let Some(frame) = frame else {
-            return Ok(std::mem::take(&mut self.oversize_event));
+        self.ensure_live()?;
+        match route_unadmittable_envelope(&mut self.adapter, envelope) {
+            Ok(Some(batch)) => {
+                self.accept_batch(batch, now_millis, mode).await?;
+                Ok(true)
+            }
+            Ok(None) => Ok(true),
+            Err(failure) => self.fail_frame_for_mode(mode, failure).await,
+        }
+    }
+
+    pub(super) async fn accept_optional(
+        &mut self,
+        step: DecodedStep,
+        now_millis: i64,
+        mode: IngestMode,
+    ) -> Result<bool, AdapterPumpError> {
+        let frame = match step {
+            DecodedStep::None => return Ok(false),
+            DecodedStep::Unadmittable(envelope) => {
+                return self.accept_unadmittable(envelope, now_millis, mode).await;
+            }
+            DecodedStep::Frame(frame) => frame,
         };
         self.ensure_live()?;
         self.enforce_provisional_deadline(now_millis)?;
@@ -229,19 +254,19 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                 if self.skip_stdout_preamble(&frame) {
                     return Ok(false);
                 }
-                if let Ok(batch) =
-                    self.adapter
-                        .recover_structural_frame(&frame, structural_error, &self.resources)
-                {
-                    self.accept_batch(batch, now_millis, mode).await?;
-                    return Ok(true);
-                }
-                let failure = sage_acp_core::FrameFailure::from_structure(
-                    structural_error,
+                match recover_or_route_dense_frame(
+                    &mut self.adapter,
                     &frame,
-                    self.adapter.frame_rejection_note(),
-                );
-                return self.fail_frame_for_mode(mode, failure).await;
+                    structural_error,
+                    &self.resources,
+                ) {
+                    Ok(Some(batch)) => {
+                        self.accept_batch(batch, now_millis, mode).await?;
+                        return Ok(true);
+                    }
+                    Ok(None) => return Ok(true),
+                    Err(failure) => return self.fail_frame_for_mode(mode, failure).await,
+                }
             }
         };
         self.stdout_preamble = None;

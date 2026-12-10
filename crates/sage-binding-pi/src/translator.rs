@@ -91,12 +91,6 @@ pub(crate) const ANSWER_ID: &str = "answer";
 pub(crate) const BRIDGE_WRITE_METHOD: &str = "sage-write";
 
 impl PiTranslator {
-    pub(crate) fn awaits_large_response(&self) -> bool {
-        self.pending
-            .values()
-            .any(|request| request.kind.awaits_large_reply())
-    }
-
     pub(crate) fn waiting_to_retry(&self) -> bool {
         self.active
             .as_ref()
