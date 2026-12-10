@@ -113,7 +113,7 @@ fn final_tool_output_over_64kib_is_redacted_and_clipped_not_dropped() {
         }),
     );
     let output_summary = batch
-        .events()
+        .0
         .iter()
         .find_map(|ev| match ev {
             AdapterEvent::Item {
@@ -131,7 +131,7 @@ fn final_tool_output_over_64kib_is_redacted_and_clipped_not_dropped() {
 fn missing_type_frame_is_ignored_without_teardown() {
     let mut runtime = prompted();
     let batch = ingest(&mut runtime, json!({"unexpected": true}));
-    assert_eq!(batch.events(), &[AdapterEvent::Absorbed]);
+    assert_eq!(batch.0.as_slice(), &[AdapterEvent::Absorbed]);
 }
 
 #[test]
