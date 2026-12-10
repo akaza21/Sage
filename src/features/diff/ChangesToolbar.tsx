@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import {
   Check,
   ChevronDown,
@@ -42,6 +42,50 @@ const SCOPE_NOTES: Record<ChangesScope, string> = {
   unstaged: "Project Git changes · not attributed to this chat",
   staged: "Project Git changes · not attributed to this chat",
 };
+
+function MenuChoice({
+  role = "menuitemradio",
+  checked,
+  icon,
+  label,
+  count,
+  disabled,
+  title,
+  onClick,
+}: {
+  role?: "menuitem" | "menuitemradio" | "menuitemcheckbox";
+  checked?: boolean;
+  icon?: ReactNode;
+  label: ReactNode;
+  count?: number;
+  disabled?: boolean;
+  title?: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role={role}
+      aria-checked={role === "menuitem" ? undefined : checked}
+      className="menu-item changes-toolbar__menu-item"
+      disabled={disabled}
+      title={title}
+      onClick={onClick}
+    >
+      <span className="changes-toolbar__menu-check" aria-hidden="true">
+        {icon ?? (checked ? <Check size={13} /> : null)}
+      </span>
+      {typeof label === "string" ? (
+        <span className="changes-toolbar__menu-label">{label}</span>
+      ) : (
+        label
+      )}
+      {count !== undefined ? (
+        <span className="changes-toolbar__count">{count}</span>
+      ) : null}
+    </button>
+  );
+}
 
 export function ChangesToolbar({
   scope,
@@ -91,18 +135,15 @@ export function ChangesToolbar({
   const scopeTrigger = useRef<HTMLButtonElement>(null);
   const optionsTrigger = useRef<HTMLButtonElement>(null);
 
-  const scopeCount =
-    scope === "thisTurn"
-      ? counts.thisTurn
-      : scope === "thisChat"
-        ? counts.thisChat
-        : scope === "unstaged"
-          ? counts.unstaged
-          : counts.staged;
+  const scopeCount = counts[scope];
 
   const chooseScope = (next: ChangesScope) => {
     setScopeOpen(false);
     onScopeChange(next);
+  };
+  const pickOption = (run: () => void) => () => {
+    run();
+    setOptionsOpen(false);
   };
 
   return (
@@ -137,51 +178,26 @@ export function ChangesToolbar({
         ariaLabel="Changes scope"
         onDismiss={() => setScopeOpen(false)}
       >
-        {(
-          [
-            ["thisTurn", "This turn", counts.thisTurn, false],
-            ["thisChat", "This chat", counts.thisChat, false],
-          ] as const
-        ).map(([id, label, count, disabled]) => (
-          <button
+        {(["thisTurn", "thisChat"] as const).map((id) => (
+          <MenuChoice
             key={id}
-            type="button"
-            role="menuitemradio"
-            aria-checked={scope === id}
-            className="menu-item changes-toolbar__menu-item"
-            disabled={disabled}
+            checked={scope === id}
+            label={SCOPE_LABELS[id]}
+            count={counts[id]}
             onClick={() => chooseScope(id)}
-          >
-            <span className="changes-toolbar__menu-check" aria-hidden="true">
-              {scope === id ? <Check size={13} /> : null}
-            </span>
-            <span className="changes-toolbar__menu-label">{label}</span>
-            <span className="changes-toolbar__count">{count}</span>
-          </button>
+          />
         ))}
         <div className="menu-separator" role="separator" />
-        {(
-          [
-            ["unstaged", "All Git · Unstaged", counts.unstaged],
-            ["staged", "All Git · Staged", counts.staged],
-          ] as const
-        ).map(([id, label, count]) => (
-          <button
+        {(["unstaged", "staged"] as const).map((id) => (
+          <MenuChoice
             key={id}
-            type="button"
-            role="menuitemradio"
-            aria-checked={scope === id}
-            className="menu-item changes-toolbar__menu-item"
+            checked={scope === id}
+            label={SCOPE_LABELS[id]}
+            count={counts[id]}
             disabled={!gitAvailable}
             title={!gitAvailable ? "Git unavailable" : undefined}
             onClick={() => chooseScope(id)}
-          >
-            <span className="changes-toolbar__menu-check" aria-hidden="true">
-              {scope === id ? <Check size={13} /> : null}
-            </span>
-            <span className="changes-toolbar__menu-label">{label}</span>
-            <span className="changes-toolbar__count">{count}</span>
-          </button>
+          />
         ))}
       </MenuPopover>
 
@@ -262,96 +278,51 @@ export function ChangesToolbar({
             ["stacked", "Stacked list"],
           ] as const
         ).map(([mode, label]) => (
-          <button
+          <MenuChoice
             key={mode}
-            type="button"
-            role="menuitemradio"
-            aria-checked={viewMode === mode}
-            className="menu-item changes-toolbar__menu-item"
-            onClick={() => {
-              onViewModeChange(mode);
-              setOptionsOpen(false);
-            }}
-          >
-            <span className="changes-toolbar__menu-check" aria-hidden="true">
-              {viewMode === mode ? <Check size={13} /> : null}
-            </span>
-            <span className="changes-toolbar__menu-label">{label}</span>
-          </button>
+            checked={viewMode === mode}
+            label={label}
+            onClick={pickOption(() => onViewModeChange(mode))}
+          />
         ))}
 
         <div className="menu-separator" role="separator" />
         <div className="menu-group-label">Diff style</div>
-        <button
-          type="button"
-          role="menuitemradio"
-          aria-checked={effectiveDiffStyle === "unified"}
-          className="menu-item changes-toolbar__menu-item"
-          onClick={() => {
-            onDiffStyleChange("unified");
-            setOptionsOpen(false);
-          }}
-        >
-          <span className="changes-toolbar__menu-check" aria-hidden="true">
-            {effectiveDiffStyle === "unified" ? <Check size={13} /> : null}
-          </span>
-          <span className="changes-toolbar__menu-label">Unified</span>
-        </button>
-        <button
-          type="button"
-          role="menuitemradio"
-          aria-checked={effectiveDiffStyle === "split"}
+        <MenuChoice
+          checked={effectiveDiffStyle === "unified"}
+          label="Unified"
+          onClick={pickOption(() => onDiffStyleChange("unified"))}
+        />
+        <MenuChoice
+          checked={effectiveDiffStyle === "split"}
           disabled={narrowPane}
-          className="menu-item changes-toolbar__menu-item"
-          onClick={() => {
-            onDiffStyleChange("split");
-            setOptionsOpen(false);
-          }}
-        >
-          <span className="changes-toolbar__menu-check" aria-hidden="true">
-            {effectiveDiffStyle === "split" ? <Check size={13} /> : null}
-          </span>
-          <span className="changes-toolbar__menu-stack">
-            <span>Split</span>
-            {narrowPane ? (
-              <span className="changes-toolbar__menu-caption">
-                Needs 620px+ pane width
-              </span>
-            ) : null}
-          </span>
-        </button>
+          label={
+            <span className="changes-toolbar__menu-stack">
+              <span>Split</span>
+              {narrowPane ? (
+                <span className="changes-toolbar__menu-caption">
+                  Needs 620px+ pane width
+                </span>
+              ) : null}
+            </span>
+          }
+          onClick={pickOption(() => onDiffStyleChange("split"))}
+        />
 
         <div className="menu-separator" role="separator" />
-        <button
-          type="button"
+        <MenuChoice
           role="menuitemcheckbox"
-          aria-checked={railOpen}
-          className="menu-item changes-toolbar__menu-item"
-          onClick={() => {
-            onToggleRail();
-            setOptionsOpen(false);
-          }}
-        >
-          <span className="changes-toolbar__menu-check" aria-hidden="true">
-            {railOpen ? <Check size={13} /> : null}
-          </span>
-          <span className="changes-toolbar__menu-label">Show file list</span>
-        </button>
-        <button
-          type="button"
+          checked={railOpen}
+          label="Show file list"
+          onClick={pickOption(onToggleRail)}
+        />
+        <MenuChoice
           role="menuitem"
-          className="menu-item changes-toolbar__menu-item"
+          icon={<RefreshCw size={12} />}
+          label="Refresh changes"
           disabled={refreshing}
-          onClick={() => {
-            onRefresh();
-            setOptionsOpen(false);
-          }}
-        >
-          <span className="changes-toolbar__menu-check" aria-hidden="true">
-            <RefreshCw size={12} />
-          </span>
-          <span className="changes-toolbar__menu-label">Refresh changes</span>
-        </button>
+          onClick={pickOption(onRefresh)}
+        />
 
         <div className="menu-separator" role="separator" />
         <div className="changes-toolbar__menu-footer">

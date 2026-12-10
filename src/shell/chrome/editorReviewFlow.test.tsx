@@ -872,41 +872,59 @@ describe("Option C Editor review flow", () => {
       popoverMode: "docked",
     });
 
-    const { container } = render(<EditorChatPopover />);
-    const sep = container.querySelector<HTMLElement>(
-      ".editor-chat-popover__dock-resize",
-    )!;
-    expect(sep).toBeTruthy();
-    expect(
-      document.documentElement.style.getPropertyValue("--editor-chat-docked-w"),
-    ).toBe("360px");
+    const host = document.createElement("div");
+    host.className = "workbench workbench--editor";
+    const editorBody = document.createElement("div");
+    editorBody.className = "workbench__body";
+    editorBody.setAttribute("data-editor-tools", "true");
+    host.appendChild(editorBody);
+    document.body.appendChild(host);
+    try {
+      render(<EditorChatPopover />);
+      const sep = editorBody.querySelector<HTMLElement>(
+        ".editor-chat-popover__dock-resize",
+      )!;
+      expect(sep).toBeTruthy();
+      expect(editorBody.style.getPropertyValue("--editor-chat-docked-w")).toBe(
+        "360px",
+      );
+      expect(
+        document.documentElement.style.getPropertyValue(
+          "--editor-chat-docked-w",
+        ),
+      ).toBe("");
 
-    sep.setPointerCapture = vi.fn();
-    fireEvent.pointerDown(sep, {
-      button: 0,
-      pointerId: 4,
-      clientX: 900,
-      clientY: 400,
-    });
-    fireEvent.pointerMove(sep, {
-      pointerId: 4,
-      clientX: 760,
-      clientY: 400,
-    });
-    fireEvent.pointerUp(sep, { pointerId: 4 });
-    expect(
-      document.documentElement.style.getPropertyValue("--editor-chat-docked-w"),
-    ).toBe("500px");
+      sep.setPointerCapture = vi.fn();
+      fireEvent.pointerDown(sep, {
+        button: 0,
+        pointerId: 4,
+        clientX: 900,
+        clientY: 400,
+      });
+      fireEvent.pointerMove(sep, {
+        pointerId: 4,
+        clientX: 760,
+        clientY: 400,
+      });
+      fireEvent.pointerUp(sep, { pointerId: 4 });
+      expect(editorBody.style.getPropertyValue("--editor-chat-docked-w")).toBe(
+        "500px",
+      );
 
-    fireEvent.keyDown(sep, { key: "ArrowLeft" });
-    expect(
-      document.documentElement.style.getPropertyValue("--editor-chat-docked-w"),
-    ).toBe("524px");
+      fireEvent.keyDown(sep, { key: "ArrowLeft" });
+      expect(editorBody.style.getPropertyValue("--editor-chat-docked-w")).toBe(
+        "524px",
+      );
 
-    fireEvent.click(screen.getByRole("button", { name: "Close chat popover" }));
-    expect(
-      document.documentElement.style.getPropertyValue("--editor-chat-docked-w"),
-    ).toBe("");
+      fireEvent.click(
+        screen.getByRole("button", { name: "Close chat popover" }),
+      );
+      expect(editorBody.style.getPropertyValue("--editor-chat-docked-w")).toBe(
+        "",
+      );
+    } finally {
+      host.remove();
+    }
   });
 
   it("keeps the review bar visible across File, Settings, and zero-file sessions and deduplicates the Chat button in pill mode", async () => {

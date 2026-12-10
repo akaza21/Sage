@@ -17,8 +17,14 @@ pub(crate) fn init() -> tauri::plugin::TauriPlugin<tauri::Wry> {
                 geometry::observe(webview.clone());
             }
         })
-        .on_event(|_, event| match event {
+        .on_event(|app, event| match event {
             tauri::RunEvent::WindowEvent { label, event, .. } if label == "main" => {
+                if let tauri::WindowEvent::ScaleFactorChanged { scale_factor, .. } = event
+                    && let Some(browser) =
+                        tauri::Manager::try_state::<crate::browser::BrowserState>(app)
+                {
+                    browser.set_scale_factor(*scale_factor);
+                }
                 if matches!(event, tauri::WindowEvent::Destroyed) {
                     geometry::stop();
                 } else if matches!(

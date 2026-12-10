@@ -5,7 +5,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 
@@ -69,6 +69,7 @@ use popups::popup_target;
 use profile::browser_profile_dir;
 
 pub(crate) const LIVE_WEBVIEW_SOFT_CAP: usize = 2;
+pub(crate) const MAX_CACHED_COVER_SNAPSHOTS: usize = 4;
 
 pub(crate) struct BrowserState {
     profile_dir: PathBuf,
@@ -82,6 +83,7 @@ pub(crate) struct BrowserState {
     browsing_history: sage_browser::BrowsingHistory,
     pub(crate) pinned_apps: pinned_apps::PinnedApps,
     residency_monitor: AtomicBool,
+    cached_scale_factor: AtomicU64,
     #[cfg_attr(
         not(windows),
         expect(dead_code, reason = "only the Windows build uses it")
@@ -90,6 +92,26 @@ pub(crate) struct BrowserState {
 }
 
 impl BrowserState {
+    pub(crate) fn set_scale_factor(&self, scale: f64) {
+        if scale.is_finite() && scale > 0.0 {
+            self.cached_scale_factor
+                .store(scale.to_bits(), Ordering::Release);
+        }
+    }
+
+    pub(crate) fn scale_factor(&self, webview: &Webview) -> Result<f64, String> {
+        let cached = f64::from_bits(self.cached_scale_factor.load(Ordering::Acquire));
+        if cached.is_finite() && cached > 0.0 {
+            return Ok(cached);
+        }
+        let live = webview
+            .window()
+            .scale_factor()
+            .map_err(|error| error.to_string())?;
+        self.set_scale_factor(live);
+        Ok(live)
+    }
+
     pub(crate) fn webview_for_tab(&self, label: &str) -> Option<Webview> {
         self.tabs.lock().ok()?.handle(label).cloned()
     }
@@ -137,6 +159,9 @@ struct BrowserTab<T> {
     keep_alive: bool,
     covered: bool,
     cover_snapshot: Option<String>,
+    cover_snapshot_at: Option<std::time::Instant>,
+    last_cover_capture_at: Option<std::time::Instant>,
+    cover_capture_pending: bool,
     agent: bool,
 }
 
@@ -237,6 +262,9 @@ impl<T> BrowserTabs<T> {
                 keep_alive: false,
                 covered: false,
                 cover_snapshot: None,
+                cover_snapshot_at: None,
+                last_cover_capture_at: None,
+                cover_capture_pending: false,
                 agent: false,
             },
         );
@@ -295,8 +323,60 @@ impl<T> BrowserTabs<T> {
         };
         tab.zoom_percent = percent;
         tab.cover_snapshot = None;
+        tab.cover_snapshot_at = None;
         tab.nav.bump_revision();
         true
+    }
+
+    pub(crate) fn store_cover_snapshot_for_revision(
+        &mut self,
+        label: &str,
+        expected_document_revision: u64,
+        expected_zoom: u16,
+        data_url: String,
+        now: std::time::Instant,
+    ) -> bool {
+        let current = self.entries.get(label).is_some_and(|tab| {
+            !tab.nav.loading
+                && tab.nav.document_revision == expected_document_revision
+                && tab.zoom_percent == expected_zoom
+        });
+        if !current {
+            return false;
+        }
+        self.store_cover_snapshot(label, data_url, now);
+        true
+    }
+
+    pub(crate) fn store_cover_snapshot(
+        &mut self,
+        label: &str,
+        data_url: String,
+        now: std::time::Instant,
+    ) {
+        if let Some(tab) = self.entries.get_mut(label) {
+            tab.cover_snapshot = Some(data_url);
+            tab.cover_snapshot_at = Some(now);
+        }
+        while self
+            .entries
+            .values()
+            .filter(|tab| tab.cover_snapshot.is_some())
+            .count()
+            > MAX_CACHED_COVER_SNAPSHOTS
+        {
+            let oldest = self
+                .entries
+                .iter()
+                .filter(|(key, tab)| key.as_str() != label && tab.cover_snapshot.is_some())
+                .min_by_key(|(_, tab)| tab.cover_snapshot_at)
+                .map(|(key, _)| key.clone());
+            let Some(evict) = oldest else { break };
+            if let Some(tab) = self.entries.get_mut(&evict) {
+                tab.cover_snapshot = None;
+                tab.cover_snapshot_at = None;
+            }
+        }
     }
 
     #[cfg(test)]

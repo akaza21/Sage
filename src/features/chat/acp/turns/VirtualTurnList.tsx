@@ -22,6 +22,7 @@ import {
   type BlockLayout,
   type SavedAnchor,
 } from "./virtualTurnLayout";
+import { createDeferredResizeObserver } from "../../../../ui/resizeSession";
 
 const ESTIMATED_ROW_HEIGHT = 264;
 const listTop = (l: HTMLElement, sp: HTMLElement) =>
@@ -98,8 +99,8 @@ export function VirtualTurnList({
     let pruned = false;
     for (const k of st.h.keys()) {
       if (!blockIndexByKey.has(k)) {
-        st.h.delete(k);
         pruned = true;
+        st.h.delete(k);
       }
     }
     if (pruned) syncHeights();
@@ -155,79 +156,79 @@ export function VirtualTurnList({
       !Number.isFinite(st.vp[0]) ||
       st.vp[1] !== height
     ) {
-      st.vp = [nextTop, height];
       st.win = [nextStart, nextEnd];
-      setViewport(st.vp);
+      setViewport((st.vp = [nextTop, height]));
     }
   }, []);
 
   useLayoutEffect(() => {
     const st = stRef.current;
     const scrollport = port();
-    const observer =
-      typeof ResizeObserver === "undefined"
-        ? null
-        : new ResizeObserver((entries) => {
-            const [offs, , idxMap] = st.ly;
-            let changed = false;
-            let resizedPrior = false;
-            let viewportResized = false;
-            const consider = (key: string, height: number) => {
-              const idx = idxMap.get(key);
-              if (idx === undefined || height <= 0 || !Number.isFinite(height))
-                return;
-              const prior = st.h.get(key);
-              const base = prior ?? st.b[idx]?.[4] ?? ESTIMATED_ROW_HEIGHT;
-              if (Math.abs(base - height) >= 1) {
-                st.h.set(key, height);
-                changed = true;
-                if (prior !== undefined) resizedPrior = true;
-              }
-            };
-            if (!entries.length) {
-              viewportResized = true;
-              for (const [k, n] of st.n)
-                consider(k, n.getBoundingClientRect().height);
-            } else {
-              for (const entry of entries) {
-                if (entry.target === scrollport) {
-                  viewportResized = true;
-                  continue;
-                }
-                const k = st.k.get(entry.target);
-                if (k) {
-                  consider(
-                    k,
-                    entry.borderBoxSize?.[0]?.blockSize ||
-                      entry.contentRect?.height ||
-                      entry.target.getBoundingClientRect().height,
-                  );
-                }
-              }
-            }
-            if (viewportResized) readViewport();
-            if (!changed) return;
-            const list = listRef.current;
-            if (list && scrollport) {
-              if (
-                !navigationAnchor.current &&
-                !resizedPrior &&
-                atEnd(scrollport)
-              )
-                st.e = true;
-              if (resizedPrior && !navigationAnchor.current && !st.e && !st.p) {
-                const saved =
-                  st.a ??
-                  anchorAt(
-                    st.b,
-                    offs,
-                    scrollport.scrollTop - listTop(list, scrollport),
-                  );
-                if (saved) st.p = [saved, scrollport.scrollTop];
-              }
-            }
-            syncHeights();
-          });
+    const measureEntries = (entries: readonly ResizeObserverEntry[]) => {
+      const [offs, , idxMap] = st.ly;
+      let changed = false;
+      let resizedPrior = false;
+      let viewportResized = false;
+      const consider = (key: string, height: number) => {
+        const idx = idxMap.get(key);
+        if (idx === undefined || height <= 0 || !Number.isFinite(height))
+          return;
+        const prior = st.h.get(key);
+        const base = prior ?? st.b[idx]?.[4] ?? ESTIMATED_ROW_HEIGHT;
+        if (Math.abs(base - height) >= 1) {
+          st.h.set(key, height);
+          changed = true;
+          if (prior !== undefined) resizedPrior = true;
+        }
+      };
+      if (!entries.length) {
+        viewportResized = true;
+        for (const [k, n] of st.n)
+          consider(k, n.getBoundingClientRect().height);
+      } else {
+        for (const entry of entries) {
+          if (entry.target === scrollport) {
+            viewportResized = true;
+            continue;
+          }
+          const k = st.k.get(entry.target);
+          if (k)
+            consider(
+              k,
+              entry.borderBoxSize?.[0]?.blockSize ||
+                entry.contentRect?.height ||
+                entry.target.getBoundingClientRect().height,
+            );
+        }
+      }
+      if (viewportResized) readViewport();
+      if (!changed) return;
+      const list = listRef.current;
+      if (list && scrollport) {
+        if (!navigationAnchor.current && !resizedPrior && atEnd(scrollport))
+          st.e = true;
+        if (resizedPrior && !navigationAnchor.current && !st.e && !st.p) {
+          const saved =
+            st.a ??
+            anchorAt(
+              st.b,
+              offs,
+              scrollport.scrollTop - listTop(list, scrollport),
+            );
+          if (saved) st.p = [saved, scrollport.scrollTop];
+        }
+      }
+      syncHeights();
+    };
+    const { observer, disconnect } = createDeferredResizeObserver(
+      measureEntries,
+      () => measureEntries([]),
+      () => {
+        if (st.e && scrollport)
+          scrollport.scrollTop =
+            scrollport.scrollHeight - scrollport.clientHeight;
+      },
+    );
     st.o = observer;
     if (observer) {
       if (scrollport) observer.observe(scrollport);
@@ -238,7 +239,7 @@ export function VirtualTurnList({
       scrollport.addEventListener("scroll", readViewport, { passive: true });
     }
     return () => {
-      observer?.disconnect();
+      disconnect();
       st.o = null;
       scrollport?.removeEventListener("scroll", readViewport);
     };

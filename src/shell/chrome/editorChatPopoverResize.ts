@@ -7,8 +7,25 @@ import {
   type PointerEvent,
   type RefObject,
 } from "react";
-import type { EditorChatPopoverMode } from "../../features/chat";
-import { beginDocumentResize } from "../../ui/nativePageLayers";
+import {
+  reviewFilesForScope,
+  type EditorChatPopoverMode,
+  type EditorReviewSession,
+} from "../../features/chat";
+import { beginResize } from "../../ui/resizeSession";
+
+export const activeReviewSession = (
+  session: EditorReviewSession | null,
+  projectId: string | null,
+) => (session && projectId && session.projectId === projectId ? session : null);
+
+export const reviewSessionFiles = (s: EditorReviewSession) => {
+  const scoped = reviewFilesForScope(s, s.scope);
+  return scoped.length ? scoped : (s.chatFiles ?? s.files);
+};
+
+export const reviewChatTitle = (raw: string | null | undefined) =>
+  raw?.replace(/^Chat: /, "") || "Agent chat";
 
 export type ResizeEdge = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
 type Box = { x: number; y: number; w: number; h: number; dock: number };
@@ -29,9 +46,15 @@ const lim = () => {
   ] as const;
 };
 
+export const EDITOR_DOCK_SELECTOR =
+  ".workbench--editor .workbench__body[data-editor-tools]";
+
 const setDock = (w: number | null) => {
-  if (typeof document === "undefined") return;
-  const s = document.documentElement.style;
+  const s =
+    globalThis.document?.querySelector<HTMLElement>(
+      EDITOR_DOCK_SELECTOR,
+    )?.style;
+  if (!s) return;
   if (w === null) s.removeProperty("--editor-chat-docked-w");
   else s.setProperty("--editor-chat-docked-w", `${w}px`);
 };
@@ -68,6 +91,7 @@ type DragState = {
     edge: ResizeEdge | "dock" | null;
     sx: number;
     sy: number;
+    l: readonly [number, number, number];
     o: Box;
   } | null;
   f: number;
@@ -141,7 +165,7 @@ export function useEditorChatResize(
     if (ed === "dock")
       return schedulePreview({ dock: g.o.dock - dx }, "docked");
     const dy = e.clientY - g.sy;
-    const [, mw, mh] = lim();
+    const [, mw, mh] = g.l;
     let { x, y, w, h } = g.o;
     if (!ed) {
       x += dx;
@@ -178,16 +202,22 @@ export function useEditorChatResize(
           (!edge && (e.target as HTMLElement).closest("button"))
         )
           return;
+        e.preventDefault();
         e.currentTarget.setPointerCapture?.(e.pointerId);
         const d = drag.current;
-        d.endRoot ??= beginDocumentResize(edge === "dock" ? "col" : undefined);
-        const r = cardRef.current?.getBoundingClientRect();
+        const card = cardRef.current;
+        d.endRoot ??= beginResize(
+          edge ? `${edge === "dock" ? "col" : edge}-resize` : "grabbing",
+          card,
+        );
+        const r = card?.getBoundingClientRect();
         const c = live.current;
         d.ptr = {
           id: e.pointerId,
           edge,
           sx: e.clientX,
           sy: e.clientY,
+          l: lim(),
           o: {
             ...c,
             w: r?.width || c.w,

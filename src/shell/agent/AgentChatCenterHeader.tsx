@@ -10,7 +10,6 @@ export function AgentChatCenterHeader(props: AgentChatCenterHeaderProps) {
     focusedId,
     focusedSnapshot,
     sessionChromeById,
-    splitPercent,
     navigationCollapsed,
     onSwapSplit,
     onCloseSplit,
@@ -46,13 +45,6 @@ export function AgentChatCenterHeader(props: AgentChatCenterHeaderProps) {
   return (
     <div
       className={`agent-chat-center__header${paneIds ? " agent-chat-center__header--panes" : ""}${split ? " agent-chat-center__header--split" : ""}`}
-      style={
-        split
-          ? {
-              gridTemplateColumns: `minmax(0, ${splitPercent}fr) minmax(0, ${100 - splitPercent}fr)`,
-            }
-          : undefined
-      }
     >
       {symmetricSplit ? (
         paneIds.map((id, index) =>

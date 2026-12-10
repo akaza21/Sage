@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import { createDeferredResizeObserver } from "./resizeSession";
 
 export interface ToolbarLayout {
   row: HTMLElement;
@@ -70,17 +71,6 @@ export function useToolbarOverflow(setup: () => ToolbarLayout | undefined) {
       return box.width + "x" + box.height;
     };
     let frame = 0;
-    const resize =
-      typeof ResizeObserver === "undefined"
-        ? null
-        : new ResizeObserver((entries) => {
-            if (
-              !entries.some(({ target }) => fitted.get(target) !== size(target))
-            )
-              return;
-            if (frame) cancelAnimationFrame(frame);
-            frame = requestAnimationFrame(fit);
-          });
     const fit = () => {
       if (frame) cancelAnimationFrame(frame);
       frame = 0;
@@ -110,6 +100,13 @@ export function useToolbarOverflow(setup: () => ToolbarLayout | undefined) {
       }
       setTier(next);
     };
+    const { observer: resize, disconnect: disconnectResize } =
+      createDeferredResizeObserver((entries) => {
+        if (!entries.some(({ target }) => fitted.get(target) !== size(target)))
+          return;
+        if (frame) cancelAnimationFrame(frame);
+        frame = requestAnimationFrame(fit);
+      }, fit);
     const content = new MutationObserver((records) => {
       if (!inRow || records.some(inRow)) fit();
     });
@@ -121,7 +118,7 @@ export function useToolbarOverflow(setup: () => ToolbarLayout | undefined) {
     fit();
     return () => {
       if (frame) cancelAnimationFrame(frame);
-      resize?.disconnect();
+      disconnectResize();
       content.disconnect();
       document.removeEventListener("focusin", trackFocus);
       document.removeEventListener("pointerdown", clearPointerFocus);

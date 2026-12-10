@@ -4,11 +4,13 @@ import { Splitter } from "../../ui/Splitter";
 import {
   AGENT_CHAT_SPLIT_MAX,
   AGENT_CHAT_SPLIT_MIN,
+} from "./agentChatSplitSnapshot";
+import {
   clearAgentChatSplitPreview,
   previewAgentChatSplit,
   resizeAgentChatSplit,
-} from "./agentChatSplit";
-import { useAgentChatSplitStore } from "./agentChatSplitStore";
+  useAgentChatSplitStore,
+} from "./agentChatSplitStore";
 import { useSideChatState } from "../../shared/state/sideChatState";
 
 function readLatestAgentSplit(persistentProjectId: string | null): number {

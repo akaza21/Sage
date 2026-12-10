@@ -18,13 +18,13 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .workbench__body--navigation-overlay > .project-sidebar {
+  .workbench__body--navigation-overlay > .project-sidebar[data-entering] {
     animation: agent-navigation-overlay-in var(--motion-duration-drawer)
       var(--motion-ease-drawer);
   }
 
   .workbench--agent:not(.workbench--navigation-collapsed)
-    .project-sidebar
+    .project-sidebar[data-entering]
     > :is(.project-sidebar__actions, .project-sidebar__scroll, .rail-undo) {
     animation: agent-navigation-panel-in var(--motion-duration-drawer)
       var(--motion-ease-drawer);
@@ -62,7 +62,9 @@
 }
 
 .agent-chat-panes--split {
-  grid-template-columns: minmax(0, 1fr) 8px minmax(0, 1fr);
+  grid-template-columns:
+    minmax(0, calc(var(--agent-chat-split, 50%) - 4px))
+    8px minmax(0, 1fr);
 }
 
 .agent-chat-splitter {

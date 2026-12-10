@@ -1,5 +1,6 @@
-import { useRef, useState, type PointerEvent } from "react";
+import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { RotateCcw, X } from "../../ui/leanIcons";
+import { beginResize } from "../../ui/resizeSession";
 import {
   clampDeviceSide,
   DEVICE_PRESETS,
@@ -72,22 +73,21 @@ export function BrowserDeviceToolbar({
         >
           <RotateCcw size={14} aria-hidden="true" />
         </button>
-        {unconfirmed ? (
-          <span
-            className="browser-device-toolbar__scale"
-            role="status"
-            title="A reset failed, so the page may not match this size"
-          >
-            Unconfirmed
-          </span>
-        ) : (
-          <span
-            className="browser-device-toolbar__scale"
-            title="Scaled to fit the pane"
-          >
-            {scalePercent === null ? "–" : `${scalePercent}%`}
-          </span>
-        )}
+        <span
+          className="browser-device-toolbar__scale"
+          role={unconfirmed ? "status" : undefined}
+          title={
+            unconfirmed
+              ? "A reset failed, so the page may not match this size"
+              : "Scaled to fit the pane"
+          }
+        >
+          {unconfirmed
+            ? "Unconfirmed"
+            : scalePercent === null
+              ? "–"
+              : `${scalePercent}%`}
+        </span>
       </div>
       <button
         type="button"
@@ -144,13 +144,11 @@ function DeviceSideInput({
 }
 
 type Edge = "left" | "right" | "bottom" | "bottom-left" | "bottom-right";
-const EDGES: readonly Edge[] = [
-  "left",
-  "right",
-  "bottom",
-  "bottom-left",
-  "bottom-right",
-];
+const EDGE_CURSORS: Partial<Record<Edge, string>> = {
+  bottom: "ns",
+  "bottom-left": "nesw",
+  "bottom-right": "nwse",
+};
 
 /**
  * The device stays centred, so a side handle changes the width by twice its
@@ -166,53 +164,84 @@ export function BrowserDeviceHandles({
   onChange: (size: BrowserDeviceSize) => void;
 }) {
   const drag = useRef<{
+    id: number;
     edge: Edge;
     x: number;
     y: number;
     size: BrowserDeviceSize;
     scale: number;
+    f: number;
+    q: BrowserDeviceSize | null;
+    end: (() => void) | null;
   } | null>(null);
+  const stop = (flush: boolean) => {
+    const c = drag.current;
+    if (!c) return;
+    drag.current = null;
+    cancelAnimationFrame(c.f);
+    if (flush && c.q) onChange(c.q);
+    c.end?.();
+  };
+  useEffect(() => () => stop(false), []);
   if (size.preset !== RESPONSIVE) return null;
-  const start = (edge: Edge, event: PointerEvent<HTMLDivElement>) => {
+  const start = (event: PointerEvent<HTMLDivElement>) => {
+    const edge = event.currentTarget.dataset.edge as Edge | undefined;
+    if (!edge || event.button !== 0) return;
     event.preventDefault();
-    event.currentTarget.setPointerCapture(event.pointerId);
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    stop(false);
     drag.current = {
+      id: event.pointerId,
       edge,
       x: event.clientX,
       y: event.clientY,
       size,
       scale: scalePercent / 100,
+      f: 0,
+      q: null,
+      end: beginResize(`${EDGE_CURSORS[edge] ?? "ew"}-resize`),
     };
   };
   const move = (event: PointerEvent<HTMLDivElement>) => {
-    const current = drag.current;
-    if (!current) return;
-    const dx = (event.clientX - current.x) / current.scale;
-    const dy = (event.clientY - current.y) / current.scale;
-    const horizontal = current.edge.endsWith("left")
+    const c = drag.current;
+    if (!c || c.id !== event.pointerId) return;
+    const dx = (event.clientX - c.x) / c.scale;
+    const dy = (event.clientY - c.y) / c.scale;
+    const h = c.edge.endsWith("left")
       ? -2 * dx
-      : current.edge.endsWith("right")
+      : c.edge.endsWith("right")
         ? 2 * dx
         : 0;
-    const vertical = current.edge.startsWith("bottom") ? dy : 0;
-    onChange({
+    c.q = {
       preset: RESPONSIVE,
-      width: clampDeviceSide(current.size.width + horizontal),
-      height: clampDeviceSide(current.size.height + vertical),
+      width: clampDeviceSide(c.size.width + h),
+      height: clampDeviceSide(
+        c.size.height + (c.edge.startsWith("bottom") ? dy : 0),
+      ),
+    };
+    c.f ||= requestAnimationFrame(() => {
+      c.f = 0;
+      const next = c.q;
+      c.q = null;
+      if (next) onChange(next);
     });
   };
-  const end = () => {
-    drag.current = null;
+  const end = (event: PointerEvent<HTMLDivElement>) => {
+    if (drag.current?.id === event.pointerId) stop(true);
   };
-  return EDGES.map((edge) => (
+  return (
+    ["left", "right", "bottom", "bottom-left", "bottom-right"] as const
+  ).map((edge) => (
     <div
       key={edge}
       aria-hidden="true"
+      data-edge={edge}
       className={`browser-device-handle browser-device-handle--${edge}`}
-      onPointerDown={(event) => start(edge, event)}
+      onPointerDown={start}
       onPointerMove={move}
       onPointerUp={end}
       onPointerCancel={end}
+      onLostPointerCapture={end}
     />
   ));
 }

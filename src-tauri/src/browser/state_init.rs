@@ -1,6 +1,9 @@
 use std::{
     path::PathBuf,
-    sync::{Mutex, atomic::AtomicBool},
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, AtomicU64},
+    },
 };
 
 use crate::launch_profile::LaunchProfile;
@@ -53,6 +56,7 @@ impl BrowserState {
             browsing_history,
             pinned_apps,
             residency_monitor: AtomicBool::new(false),
+            cached_scale_factor: AtomicU64::new(0),
             device_updates: Mutex::new(()),
         })
     }

@@ -20,6 +20,7 @@
 .acp-virtual-turn-row {
   min-width: 0;
   margin-bottom: var(--space-6);
+  contain: layout style paint;
 }
 
 .acp-virtual-turn-row--part {

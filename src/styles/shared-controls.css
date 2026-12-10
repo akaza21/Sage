@@ -361,14 +361,7 @@
   font-family: var(--font-family-agent);
 }
 
-/* A blurred menu is the containing block of its fixed descendants, so a menu
-   that hosts a submenu stays unblurred or it would clip that submenu. */
-.menu-popover:where(
-    .composer__popover,
-    :not(.menu-popover--editor, .editor-menu, .popup-material)
-  ):not(:has([aria-haspopup="menu"])) {
-  backdrop-filter: var(--backdrop-menu);
-}
+/* Menus at 94% opacity skip backdrop-filter to avoid redundant GPU readback surfaces. */
 
 .menu-popover:where(
     .composer__popover,

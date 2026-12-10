@@ -11,6 +11,7 @@ import {
   type UserTerminalSession,
 } from "../../services/userTerminalDesktop";
 import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
+import { useEnterMotion } from "../../ui/resizeSession";
 import { ChevronDown, Plus, X, TerminalSquare } from "../../ui/leanIcons";
 
 /** `a` when it is for exactly the native scope `b`, otherwise null. */
@@ -150,10 +151,13 @@ export function TerminalDockPanel({
       }
     });
 
+  const dockRef = useRef<HTMLElement | null>(null);
+  useEnterMotion(dockRef, visible);
   const status =
     message ?? entries.find(([s]) => s.sessionId === activeId)?.[2];
   return (
     <section
+      ref={dockRef}
       className={`terminal-dock${collapsed ? " terminal-dock--collapsed" : ""}`}
       aria-label="Terminal"
       hidden={!visible}

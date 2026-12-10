@@ -23,6 +23,7 @@ import { acpDesktop } from "../../services/acpDesktop";
 import { ResourceStateNotice } from "../../ui/ResourceStateNotice";
 import { featureLoaders } from "../../shared/state/featureAdapters";
 import { provenanceLabel, type ChangesEntry } from "./agentChanges";
+import { DiffCounts } from "./ChangesFileRail";
 import { LineCommentComposer } from "./DiffLineCommentComposer";
 
 interface WorkingTreeLineNote {
@@ -235,39 +236,25 @@ export function ChangesFileDiff({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- diff fetch is keyed by content descriptor key and refreshRevision
   }, [key, refreshRevision]);
 
+  const renderCommentFor = (line: DiffLine, side: "old" | "new") => {
+    const lineNum = side === "old" ? line.oldLine : line.newLine;
+    if (lineNum === null || line.kind === "meta") return null;
+    return (
+      <ChangesLineCommentComposer
+        diffRef={entry.diffRef}
+        resource={entry.resource}
+        side={side}
+        line={lineNum}
+        onAddDiffComment={addDiffComment}
+        onAddWorkingTreeNote={addWorkingTreeNote}
+      />
+    );
+  };
   const renderUnifiedComment = canComment
-    ? (line: DiffLine) => {
-        const lineNum = line.newLine ?? line.oldLine;
-        if (lineNum === null || line.kind === "meta") return null;
-        return (
-          <ChangesLineCommentComposer
-            diffRef={entry.diffRef}
-            resource={entry.resource}
-            side={line.newLine !== null ? "new" : "old"}
-            line={lineNum}
-            onAddDiffComment={addDiffComment}
-            onAddWorkingTreeNote={addWorkingTreeNote}
-          />
-        );
-      }
+    ? (line: DiffLine) =>
+        renderCommentFor(line, line.newLine !== null ? "new" : "old")
     : undefined;
-
-  const renderSplitComment = canComment
-    ? (line: DiffLine, side: "old" | "new") => {
-        const lineNum = side === "old" ? line.oldLine : line.newLine;
-        if (lineNum === null || line.kind === "meta") return null;
-        return (
-          <ChangesLineCommentComposer
-            diffRef={entry.diffRef}
-            resource={entry.resource}
-            side={side}
-            line={lineNum}
-            onAddDiffComment={addDiffComment}
-            onAddWorkingTreeNote={addWorkingTreeNote}
-          />
-        );
-      }
-    : undefined;
+  const renderSplitComment = canComment ? renderCommentFor : undefined;
 
   const badge = entry.statusBadge ?? "M";
   const body = error ? (
@@ -295,10 +282,7 @@ export function ChangesFileDiff({
   );
 
   return (
-    <div
-      className="changes-file-diff"
-      data-changes-file-diff={resourceKey(entry.resource)}
-    >
+    <div className="changes-file-diff" data-changes-file-diff={resourceId}>
       {showHeader ? (
         <header className="changes-file-diff__header">
           <span
@@ -316,16 +300,7 @@ export function ChangesFileDiff({
           <span className="changes-card__provenance">
             {provenanceLabel(entry)}
           </span>
-          {entry.additions !== null || entry.deletions !== null ? (
-            <span className="diff-header__counts">
-              <span>
-                {entry.additions !== null ? `+${entry.additions}` : ""}
-              </span>
-              <span>
-                {entry.deletions !== null ? `−${entry.deletions}` : ""}
-              </span>
-            </span>
-          ) : null}
+          <DiffCounts entry={entry} />
         </header>
       ) : null}
       {body}

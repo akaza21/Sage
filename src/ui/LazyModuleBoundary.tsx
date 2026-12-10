@@ -4,6 +4,7 @@ import {
   useEffect,
   useState,
   type ComponentType,
+  type ErrorInfo,
   type ReactNode,
 } from "react";
 
@@ -84,32 +85,66 @@ function loadOnce(loader: ModuleLoader) {
   return request;
 }
 
-class ModuleLoadErrorBoundary extends Component<
-  {
-    children: ReactNode;
-    label: string;
-    onRetry: () => void;
-  },
-  { error: boolean }
-> {
-  state = { error: false };
+const formatDetail = (err: unknown) =>
+  (err instanceof Error
+    ? err.message
+      ? `${err.name}: ${err.message}`
+      : err.name
+    : typeof err === "string"
+      ? err
+      : ""
+  )
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 240) || undefined;
 
-  static getDerivedStateFromError() {
-    return { error: true };
+class ModuleLoadErrorBoundary extends Component<
+  { children: ReactNode; label: string; onRetry: () => void },
+  { error: boolean; detail?: string }
+> {
+  state: { error: boolean; detail?: string } = { error: false };
+
+  static getDerivedStateFromError(error: unknown) {
+    return { error: true, detail: formatDetail(error) };
+  }
+
+  componentDidCatch(_error: Error, info: ErrorInfo) {
+    console.error(
+      `[LazyModuleBoundary:${this.props.label}]`,
+      this.state.detail,
+      info.componentStack?.trim().split("\n", 6).join("\n") ?? "",
+    );
   }
 
   render() {
-    if (this.state.error) {
-      return (
-        <section role="alert" aria-label={`${this.props.label} failed to load`}>
-          <p>{this.props.label} could not be loaded.</p>
-          <button type="button" onClick={this.props.onRetry}>
-            Retry
-          </button>
-        </section>
-      );
-    }
-    return this.props.children;
+    if (!this.state.error) return this.props.children;
+    const { label, onRetry } = this.props;
+    return (
+      <section
+        className="resource-state notice notice--blocking"
+        role="alert"
+        aria-label={`${label} failed to load`}
+      >
+        <div className="notice__body">
+          <p className="notice__message">{label} could not be loaded.</p>
+          {this.state.detail ? (
+            <details className="notice__details">
+              <summary className="notice__text-link">Details</summary>
+              <p>{this.state.detail}</p>
+            </details>
+          ) : null}
+          <div className="notice__actions">
+            <button
+              type="button"
+              className="button button--compact"
+              onClick={onRetry}
+            >
+              Retry
+            </button>
+          </div>
+        </div>
+      </section>
+    );
   }
 }
 
@@ -178,7 +213,6 @@ export function LazyModuleBoundary<Props extends object>({
     >
       <Suspense fallback={fallback}>
         <DeferredModuleSurface
-          key={attempt}
           load={load}
           label={label}
           render={render}

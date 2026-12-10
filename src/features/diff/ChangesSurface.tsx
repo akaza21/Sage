@@ -60,7 +60,6 @@ export const ChangesSurface = memo(function ChangesSurface({
   );
   const repositories = useGitStatus();
   const project = useOpenProject();
-  const refreshRepository = dispatchRefreshRepository;
   const requestedScope = paneState.options?.scope ?? null;
   const focusResourceKey = paneState.options?.focusResourceKey ?? null;
   const requestedTurnId = stateMatchesChat
@@ -84,11 +83,13 @@ export const ChangesSurface = memo(function ChangesSurface({
   const rootRef = useRef<HTMLElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const handledRequestRef = useRef(paneState.request);
-  const paneWidth = useChangesPaneWidth(
+  const { narrowPane, compactRail } = useChangesPaneWidth(
     rootRef,
     RAIL_AUTO_OPEN_MIN_WIDTH,
     railToggledRef,
     setRailOpen,
+    SPLIT_MIN_WIDTH,
+    RAIL_SIDE_MIN_WIDTH,
   );
 
   useEffect(() => {
@@ -119,8 +120,8 @@ export const ChangesSurface = memo(function ChangesSurface({
     revision,
   );
 
-  const thisTurnResult = useMemo(
-    () =>
+  const [thisTurnResult, thisChatResult] = useMemo(
+    () => [
       projectChanges(
         "thisTurn",
         page,
@@ -129,10 +130,6 @@ export const ChangesSurface = memo(function ChangesSurface({
         workspaceChanges.incompleteTurnIds,
         requestedTurnId,
       ),
-    [page, repositories, requestedTurnId, workspaceChanges],
-  );
-  const thisChatResult = useMemo(
-    () =>
       projectChanges(
         "thisChat",
         page,
@@ -140,39 +137,36 @@ export const ChangesSurface = memo(function ChangesSurface({
         workspaceChanges.changes,
         workspaceChanges.incompleteTurnIds,
       ),
-    [page, repositories, workspaceChanges],
+    ],
+    [page, repositories, requestedTurnId, workspaceChanges],
   );
-  const unstagedResult = useMemo(
-    () => projectChanges("unstaged", null, repositories),
-    [repositories],
-  );
-  const stagedResult = useMemo(
-    () => projectChanges("staged", null, repositories),
+  const [unstagedResult, stagedResult] = useMemo(
+    () => [
+      projectChanges("unstaged", null, repositories),
+      projectChanges("staged", null, repositories),
+    ],
     [repositories],
   );
 
-  const result =
-    scope === "thisTurn"
-      ? thisTurnResult
-      : scope === "thisChat"
-        ? thisChatResult
-        : scope === "unstaged"
-          ? unstagedResult
-          : stagedResult;
+  const result = {
+    thisTurn: thisTurnResult,
+    thisChat: thisChatResult,
+    unstaged: unstagedResult,
+    staged: stagedResult,
+  }[scope];
 
   const gitAvailable = repositories.roots.some(
     (root) => root.state === "repository",
   );
-  const allGitCount = useMemo(() => {
-    const unique = new Set<string>();
-    for (const entry of unstagedResult.entries) {
-      unique.add(resourceKey(entry.resource));
-    }
-    for (const entry of stagedResult.entries) {
-      unique.add(resourceKey(entry.resource));
-    }
-    return unique.size;
-  }, [stagedResult.entries, unstagedResult.entries]);
+  const allGitCount = useMemo(
+    () =>
+      new Set(
+        [...unstagedResult.entries, ...stagedResult.entries].map((e) =>
+          resourceKey(e.resource),
+        ),
+      ).size,
+    [stagedResult.entries, unstagedResult.entries],
+  );
 
   const activeIndex = useMemo(() => {
     if (result.entries.length === 0) return -1;
@@ -201,8 +195,6 @@ export const ChangesSurface = memo(function ChangesSurface({
     }
   }
 
-  const narrowPane = paneWidth > 0 && paneWidth < SPLIT_MIN_WIDTH;
-  const compactRail = paneWidth > 0 && paneWidth < RAIL_SIDE_MIN_WIDTH;
   const effectiveDiffStyle: ChangesDiffStyle = narrowPane
     ? "unified"
     : diffStyle;
@@ -231,7 +223,7 @@ export const ChangesSurface = memo(function ChangesSurface({
     }
     setRefreshing(true);
     setError("");
-    void refreshRepository()
+    void dispatchRefreshRepository()
       .catch((cause: unknown) => setError(String(cause).slice(0, 512)))
       .finally(() => {
         setRevision((value) => value + 1);
@@ -251,30 +243,19 @@ export const ChangesSurface = memo(function ChangesSurface({
 
   const handleOpenInEditor = () => {
     if (!effectiveProjectId) return;
-    const latestTurn = latestCurrentSessionTurn(page);
     const payload: OpenReviewInEditorPayload = {
       projectId: effectiveProjectId,
       chatId: effectiveChatId ?? "",
       sessionId: page?.currentSessionId ?? paneState.owner?.sessionId ?? null,
-      turnId: latestTurn?.id ?? null,
-      scope:
-        scope === "thisTurn"
-          ? "thisTurn"
-          : scope === "thisChat"
-            ? "thisChat"
-            : "allGit",
+      turnId: latestCurrentSessionTurn(page)?.id ?? null,
+      scope: scope === "thisTurn" || scope === "thisChat" ? scope : "allGit",
       files: result.entries.map(toEditorReviewFile),
       turnFiles: thisTurnResult.entries.map(toEditorReviewFile),
       chatFiles: thisChatResult.entries.map(toEditorReviewFile),
       activePath: activeEntry?.resource.relativePath ?? null,
       activeResource: activeEntry?.resource ?? null,
     };
-
-    if (onOpenInEditor) {
-      onOpenInEditor(payload);
-      return;
-    }
-
+    if (onOpenInEditor) return onOpenInEditor(payload);
     if (typeof window !== "undefined") {
       const event = new CustomEvent<OpenReviewInEditorPayload>(
         OPEN_REVIEW_IN_EDITOR_EVENT,
@@ -283,38 +264,31 @@ export const ChangesSurface = memo(function ChangesSurface({
       window.dispatchEvent(event);
       if (event.defaultPrevented) return;
     }
-
-    if (effectiveChatId) {
-      void openChangesReviewInEditor(payload);
-      return;
-    }
-
-    if (activeEntry) {
+    if (effectiveChatId) void openChangesReviewInEditor(payload);
+    else if (activeEntry)
       void dispatchOpenDiff(
         activeEntry.resource,
         undefined,
         activeEntry.diffRef,
       );
-    }
   };
 
-  const selectAllGitScope = () => {
-    setScope(
+  const pickScope = (next: ChangesScope) => {
+    setScope(next);
+    setSelectedKey(null);
+  };
+  const selectAllGitScope = () =>
+    pickScope(
       unstagedResult.entries.length > 0 || stagedResult.entries.length === 0
         ? "unstaged"
         : "staged",
     );
-    setSelectedKey(null);
-  };
 
   return (
     <section ref={rootRef} className="changes-pane" aria-label="Chat changes">
       <ChangesToolbar
         scope={scope}
-        onScopeChange={(next) => {
-          setScope(next);
-          setSelectedKey(null);
-        }}
+        onScopeChange={pickScope}
         counts={{
           thisTurn: thisTurnResult.entries.length,
           thisChat: thisChatResult.entries.length,
@@ -364,10 +338,7 @@ export const ChangesSurface = memo(function ChangesSurface({
           gitAvailable={gitAvailable}
           allGitCount={allGitCount}
           refreshing={refreshing}
-          onSelectThisChat={() => {
-            setScope("thisChat");
-            setSelectedKey(null);
-          }}
+          onSelectThisChat={() => pickScope("thisChat")}
           onSelectAllGit={selectAllGitScope}
           onRefresh={handleRefresh}
         />

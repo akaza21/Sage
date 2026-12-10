@@ -5,6 +5,11 @@ import {
   type BrowserDeviceFailure,
 } from "../../ports/nativeBrowserDevicePort";
 import {
+  isResizing,
+  observeResizeSettled,
+  onResizeSettled,
+} from "../../ui/resizeSession";
+import {
   deviceArea,
   drawnDeviceSize,
   fitScalePercent,
@@ -166,10 +171,8 @@ export function useBrowserDevice({
           : next,
       );
     };
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
     measure();
-    return () => observer.disconnect();
+    return observeResizeSettled(element, measure);
   }, [shown, frame]);
 
   const device = size === FIT ? null : size;
@@ -226,16 +229,22 @@ export function useBrowserDevice({
       return;
     else if (awaitingUser) return;
     else wanted = { preset, width, height, scalePercent };
-    const last = awaitingUser
-      ? UNCONFIRMED
-      : sent.current.tabId === tabId
-        ? sent.current.device
-        : null;
-    if (sameDevice(wanted, last)) return;
-    sent.current = { tabId, device: wanted };
-    enqueue(queue.current, tabId, wanted, (settledTab, failure) =>
-      settled.current(settledTab, failure),
-    );
+    const dispatch = () => {
+      const last = awaitingUser
+        ? UNCONFIRMED
+        : sent.current.tabId === tabId
+          ? sent.current.device
+          : null;
+      if (sameDevice(wanted, last)) return;
+      sent.current = { tabId, device: wanted };
+      enqueue(queue.current, tabId, wanted, (settledTab, failure) =>
+        settled.current(settledTab, failure),
+      );
+    };
+    if (isResizing() && wanted !== null) {
+      return onResizeSettled(dispatch);
+    }
+    dispatch();
   }, [tabId, shown, preset, width, height, scalePercent, awaitingUser]);
 
   return {

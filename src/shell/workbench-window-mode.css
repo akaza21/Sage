@@ -84,10 +84,14 @@
 
 .workbench--agent
   .workbench__body
-  .agent-artifact-pane--maximized:not(:has(.browser-surface, .harness-browser)),
+  .agent-artifact-pane--maximized[data-entering]:not(
+    :has(.browser-surface, .harness-browser)
+  ),
 .workbench--agent
   .workbench__body--artifact-overlay
-  .agent-artifact-pane:not(:has(.browser-surface, .harness-browser)) {
+  .agent-artifact-pane[data-entering]:not(
+    :has(.browser-surface, .harness-browser)
+  ) {
   animation: agent-drawer-in var(--motion-duration-drawer)
     var(--motion-ease-drawer);
 }
@@ -137,6 +141,12 @@
 .agent-chat-center__header--panes > * {
   grid-row: 1;
   grid-column: 1;
+}
+
+.agent-chat-center__header--split {
+  grid-template-columns:
+    minmax(0, calc(var(--agent-chat-split, 50%) - 4px))
+    minmax(0, 1fr);
 }
 
 .agent-chat-center__header--split > :nth-child(2) {
@@ -449,6 +459,7 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
+  contain: layout style paint;
 }
 
 .agent-preview-stack {

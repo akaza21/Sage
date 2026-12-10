@@ -19,6 +19,7 @@ import type { SidebarView } from "../../app/storeTypes";
 import { usePendingRepositoryChangesCount } from "../state/selectors";
 import { formatKeymapChords, keymapBinding } from "../../domain/keymapRegistry";
 import { usesMetaModifier } from "../../ui/shortcutLabel";
+import { useEnterMotion } from "../../ui/resizeSession";
 import { renderRegisteredTool } from "../surfaceRegistry";
 import {
   preloadToolSurface,
@@ -40,17 +41,10 @@ const views: Array<{
 
 const sidebarPanelId = "project-tools-panel";
 
-function SidebarContent({ view }: { view: SidebarView }) {
-  return renderRegisteredTool(view);
-}
-
 /** Editor's activity bar and side bar, the rail leading. */
 export function RightSidebar({ compact }: { compact: boolean }) {
   const sidebarOpen = useSidebarOpen();
   const sidebarView = useSidebarView();
-  const setSidebarView = dispatchSetSidebarView;
-  const toggleSidebar = dispatchToggleSidebar;
-  const openSettings = dispatchOpenSettings;
   const changesBadge = usePendingRepositoryChangesCount();
   const panelRef = useRef<HTMLElement>(null);
   const railButtonRefs = useRef(new Map<SidebarView, HTMLButtonElement>());
@@ -79,19 +73,18 @@ export function RightSidebar({ compact }: { compact: boolean }) {
 
   function selectView(id: SidebarView) {
     if (sidebarOpen && sidebarView === id) {
-      // Clicking the already-active view item collapses the docked side bar.
       if (compact) panelRef.current?.focus();
-      else toggleSidebar();
+      else dispatchToggleSidebar();
       return;
     }
-    setSidebarView(id);
+    dispatchSetSidebarView(id);
   }
 
   function handleDrawerKeyDown(event: KeyboardEvent<HTMLElement>) {
     if (!compact || !sidebarOpen || event.key !== "Escape") return;
     event.preventDefault();
     restoreRailFocus.current = sidebarView;
-    toggleSidebar();
+    dispatchToggleSidebar();
   }
 
   const settingsChord = formatKeymapChords(
@@ -101,8 +94,8 @@ export function RightSidebar({ compact }: { compact: boolean }) {
 
   function handleRailKeyDown(event: KeyboardEvent<HTMLElement>) {
     const k = event.key;
-    if (k !== "ArrowDown" && k !== "ArrowUp" && k !== "Home" && k !== "End")
-      return;
+    const d = k === "ArrowDown" ? 1 : k === "ArrowUp" ? -1 : 0;
+    if (!d && k !== "Home" && k !== "End") return;
     const buttons = [
       ...event.currentTarget.querySelectorAll<HTMLButtonElement>("button"),
     ];
@@ -110,15 +103,10 @@ export function RightSidebar({ compact }: { compact: boolean }) {
     if (i < 0) return;
     event.preventDefault();
     const n = buttons.length;
-    buttons[
-      k === "Home"
-        ? 0
-        : k === "End"
-          ? n - 1
-          : (i + (k === "ArrowDown" ? 1 : -1) + n) % n
-    ]?.focus();
+    buttons[d ? (i + d + n) % n : k === "Home" ? 0 : n - 1]?.focus();
   }
 
+  useEnterMotion(panelRef, sidebarOpen);
   const panel = sidebarOpen ? (
     <section
       ref={panelRef}
@@ -128,7 +116,7 @@ export function RightSidebar({ compact }: { compact: boolean }) {
       aria-label={`${activeLabel} project tools`}
       tabIndex={compact ? -1 : undefined}
     >
-      <SidebarContent view={sidebarView} />
+      {renderRegisteredTool(sidebarView)}
     </section>
   ) : null;
   const rail = (
@@ -184,7 +172,7 @@ export function RightSidebar({ compact }: { compact: boolean }) {
         }
         onClick={() => {
           requestSettingsPage(undefined, { focusSearch: true });
-          void openSettings();
+          void dispatchOpenSettings();
         }}
       >
         <Settings size={18} aria-hidden="true" />

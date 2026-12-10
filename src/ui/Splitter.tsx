@@ -4,7 +4,7 @@ import {
   type KeyboardEvent,
   type PointerEvent,
 } from "react";
-import { beginDocumentResize } from "./nativePageLayers";
+import { beginResize } from "./resizeSession";
 
 export type SplitterKey = "ArrowLeft" | "ArrowRight" | "Home" | "End";
 const SPLITTER_KEYS = ["ArrowLeft", "ArrowRight", "Home", "End"];
@@ -78,10 +78,11 @@ export function Splitter({
       }}
       onPointerDown={(event: PointerEvent<HTMLDivElement>) => {
         if (event.button !== 0) return;
+        event.preventDefault();
         const target = event.currentTarget;
         target.setPointerCapture?.(event.pointerId);
         const d = drag.current;
-        d.endRoot ??= beginDocumentResize("col");
+        d.endRoot ??= beginResize();
         target.classList.add(activeClassName);
         onPointerResize(event.clientX, target);
       }}

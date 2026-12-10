@@ -6,6 +6,7 @@ import {
   tabListTabs,
   type TabListActivation,
 } from "../../ui/tabListKeys";
+import { createDeferredResizeObserver } from "../../ui/resizeSession";
 
 function tabRow(tab: HTMLElement): HTMLElement {
   return tab.closest<HTMLElement>(".tab") ?? tab;
@@ -117,23 +118,21 @@ export function useResourceTabStrip(
       revealSelectedTab(strip);
       markOverflowEdges(strip, onOverflowChange);
     };
+    const syncStrip = (entries?: readonly ResizeObserverEntry[]) => {
+      markOverflowEdges(strip, onOverflowChange);
+      const shown = syncTabStop(strip);
+      const row = shown ? tabRow(shown) : null;
+      if (
+        row &&
+        (!entries ||
+          entries.some((e) => e.target === strip || e.target === row))
+      )
+        revealInStrip(strip, row);
+    };
     // A background tab growing (a status dot, a favicon, a Git mark) must not
     // undo manual scrolling.
-    const resize =
-      typeof ResizeObserver === "undefined"
-        ? null
-        : new ResizeObserver((entries) => {
-            markOverflowEdges(strip, onOverflowChange);
-            const shown = syncTabStop(strip);
-            const row = shown ? tabRow(shown) : null;
-            if (
-              row &&
-              entries.some(
-                (entry) => entry.target === strip || entry.target === row,
-              )
-            )
-              revealInStrip(strip, row);
-          });
+    const { observer: resize, disconnect: disconnectResize } =
+      createDeferredResizeObserver(syncStrip, syncStrip);
     resize?.observe(strip);
     const onScroll = () => markOverflowEdges(strip, onOverflowChange);
     strip.addEventListener("scroll", onScroll, { passive: true });
@@ -162,9 +161,9 @@ export function useResourceTabStrip(
       attributeFilter: ["aria-selected"],
     });
     return () => {
+      disconnectResize();
       strip.removeEventListener("scroll", onScroll);
       strip.removeEventListener("wheel", scrollWithWheel);
-      resize?.disconnect();
       mutation.disconnect();
     };
   }, [ref]);

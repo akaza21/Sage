@@ -9,9 +9,13 @@ import {
 } from "../../shared/state/agentChatOwner";
 import {
   openReviewFileDiff,
-  reviewFilesForScope,
   useEditorReviewScopeStore,
 } from "../../features/chat";
+import {
+  activeReviewSession,
+  reviewChatTitle,
+  reviewSessionFiles,
+} from "./editorChatPopoverResize";
 import {
   useChatAttachedContextCount,
   useChatTabTitle,
@@ -31,11 +35,9 @@ export function EditorDiffReviewCanvas({
 }) {
   const projectId = useOpenProjectId();
   const { session, togglePopover } = useEditorReviewScopeStore();
-  const activeSession =
-    session && projectId && session.projectId === projectId ? session : null;
+  const activeSession = activeReviewSession(session, projectId);
   const chatId = activeSession?.chatId ?? null;
-  const rawTitle = useChatTabTitle(chatId);
-  const chatTitle = rawTitle?.replace(/^Chat: /, "") || "Agent chat";
+  const chatTitle = reviewChatTitle(useChatTabTitle(chatId));
   const commentCount = useChatAttachedContextCount(chatId);
 
   useLayoutEffect(() => {
@@ -44,12 +46,9 @@ export function EditorDiffReviewCanvas({
 
   if (!activeSession) return <>{children}</>;
 
-  const scoped = reviewFilesForScope(activeSession, activeSession.scope);
-  const files = scoped.length
-    ? scoped
-    : (activeSession.chatFiles ?? activeSession.files);
+  const files = reviewSessionFiles(activeSession);
   const total = files.length;
-  const inReviewSetIndex =
+  const idx =
     tab?.resource && (tab.kind === "diff" || tab.kind === "file")
       ? files.findIndex((f) => sameResource(f.resource, tab.resource))
       : -1;
@@ -57,7 +56,7 @@ export function EditorDiffReviewCanvas({
   const statusLabel =
     total === 0
       ? `From chat: ${chatTitle}`
-      : inReviewSetIndex >= 0
+      : idx >= 0
         ? tab?.kind === "file"
           ? "Editing reviewed file"
           : "Reviewing chat changes"
@@ -66,22 +65,16 @@ export function EditorDiffReviewCanvas({
   const positionText =
     total === 0
       ? null
-      : inReviewSetIndex >= 0
-        ? `${inReviewSetIndex + 1} of ${total}`
+      : idx >= 0
+        ? `${idx + 1} of ${total}`
         : `${total} ${total === 1 ? "file" : "files"}`;
 
   const stepTo = (index: number) => {
-    const target = files[index];
-    if (target) void openReviewFileDiff(target);
-  };
-
-  const handleBackToAgent = () => {
-    returnToAgentMode(projectId, onOpenAgent);
+    if (files[index]) void openReviewFileDiff(files[index]);
   };
 
   const popoverMode = activeSession.popoverMode;
   const popoverOpen = popoverMode === "floating" || popoverMode === "docked";
-  const showChatButton = popoverMode !== "pill";
 
   return (
     <AgentChatOwnerScopeContext.Provider value>
@@ -123,16 +116,8 @@ export function EditorDiffReviewCanvas({
                   type="button"
                   className="editor-diff-review-bar__btn"
                   aria-label="Previous changed file"
-                  disabled={
-                    total <= 1 ||
-                    (inReviewSetIndex >= 0 && inReviewSetIndex === 0)
-                  }
-                  onClick={() =>
-                    total &&
-                    stepTo(
-                      inReviewSetIndex > 0 ? inReviewSetIndex - 1 : total - 1,
-                    )
-                  }
+                  disabled={total <= 1 || idx === 0}
+                  onClick={() => stepTo(idx > 0 ? idx - 1 : total - 1)}
                 >
                   <ChevronLeft size={14} aria-hidden="true" />
                   <span>Prev</span>
@@ -141,17 +126,9 @@ export function EditorDiffReviewCanvas({
                   type="button"
                   className="editor-diff-review-bar__btn"
                   aria-label="Next changed file"
-                  disabled={
-                    total <= 1 ||
-                    (inReviewSetIndex >= 0 && inReviewSetIndex >= total - 1)
-                  }
+                  disabled={total <= 1 || idx >= total - 1}
                   onClick={() =>
-                    total &&
-                    stepTo(
-                      inReviewSetIndex >= 0 && inReviewSetIndex < total - 1
-                        ? inReviewSetIndex + 1
-                        : 0,
-                    )
+                    stepTo(idx >= 0 && idx < total - 1 ? idx + 1 : 0)
                   }
                 >
                   <span>Next</span>
@@ -159,7 +136,7 @@ export function EditorDiffReviewCanvas({
                 </button>
               </div>
             ) : null}
-            {showChatButton ? (
+            {popoverMode !== "pill" ? (
               <button
                 type="button"
                 className={`editor-diff-review-bar__btn${popoverOpen ? " editor-diff-review-bar__btn--active" : ""}`}
@@ -182,7 +159,7 @@ export function EditorDiffReviewCanvas({
             <button
               type="button"
               className="editor-diff-review-bar__btn editor-diff-review-bar__btn--back"
-              onClick={handleBackToAgent}
+              onClick={() => returnToAgentMode(projectId, onOpenAgent)}
             >
               <ArrowLeft size={14} aria-hidden="true" />
               <span>Back to Agent</span>

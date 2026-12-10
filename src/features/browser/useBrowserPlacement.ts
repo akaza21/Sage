@@ -226,11 +226,12 @@ export function useBrowserPlacement(
       )
         place();
     };
-    const onAnimationEnd = ({ target }: Event) => {
+    const onMotionEnd = ({ target }: Event) => {
       if (target === motionHost || target === agentCanvas || target === element)
         place();
     };
-    motionHost.addEventListener("animationend", onAnimationEnd);
+    motionHost.addEventListener("animationend", onMotionEnd);
+    motionHost.addEventListener("transitionend", onMotionEnd);
     window.addEventListener("resize", place);
     window.addEventListener("scroll", onScroll, true);
     place();
@@ -244,7 +245,8 @@ export function useBrowserPlacement(
       unsubscribeMode();
       visibilityObserver.disconnect();
       resolution?.removeEventListener("change", onResolution);
-      motionHost.removeEventListener("animationend", onAnimationEnd);
+      motionHost.removeEventListener("animationend", onMotionEnd);
+      motionHost.removeEventListener("transitionend", onMotionEnd);
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", onScroll, true);
       setSnapshot(null);

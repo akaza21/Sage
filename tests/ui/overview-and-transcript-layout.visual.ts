@@ -281,7 +281,7 @@ test.describe("Overview and transcript layout regressions", () => {
     });
   });
 
-  test("Antigravity SVG icon renders multi-color gradients and splitter drag toggles :root[data-resizing] without layout transition", async ({
+  test("Antigravity SVG icon renders multi-color gradients and splitter drag toggles .workbench__body[data-resizing] and .sage-resize-shield without layout transition", async ({
     page,
   }) => {
     await openScenario(page, "agent-single", "agent");
@@ -352,27 +352,46 @@ test.describe("Overview and transcript layout regressions", () => {
     await expect(splitter).toHaveClass(/workbench-sidebar-splitter--active/);
     const dragStyles = await page.evaluate(() => {
       const root = document.documentElement;
-      const cs = getComputedStyle(root);
+      const editorBody = document.querySelector<HTMLElement>(
+        ".workbench--editor .workbench__body",
+      );
+      const shield = document.querySelector<HTMLElement>(".sage-resize-shield");
+      const bodyCs = editorBody ? getComputedStyle(editorBody) : null;
+      const shieldCs = shield ? getComputedStyle(shield) : null;
       return {
-        resizing: root.dataset.resizing ?? null,
-        cursor: cs.cursor,
-        userSelect: cs.userSelect,
-        drawerDuration: cs.getPropertyValue("--motion-duration-drawer").trim(),
+        rootResizing: root.dataset.resizing ?? null,
+        bodyResizing: editorBody?.dataset.resizing ?? null,
+        bodyUserSelect: bodyCs?.userSelect ?? null,
+        drawerDuration:
+          bodyCs?.getPropertyValue("--motion-duration-drawer").trim() ?? null,
+        shieldCursor: shieldCs?.cursor ?? null,
+        shieldUserSelect: shieldCs?.userSelect ?? null,
       };
     });
     expect(dragStyles).toEqual({
-      resizing: "col",
-      cursor: "col-resize",
-      userSelect: "none",
+      rootResizing: null,
+      bodyResizing: "true",
+      bodyUserSelect: "none",
       drawerDuration: "0ms",
+      shieldCursor: "col-resize",
+      shieldUserSelect: "none",
     });
     await page.mouse.up();
     await expect(splitter).not.toHaveClass(
       /workbench-sidebar-splitter--active/,
     );
-    const releasedResizing = await page.evaluate(
-      () => document.documentElement.dataset.resizing ?? null,
-    );
-    expect(releasedResizing).toBeNull();
+    const released = await page.evaluate(() => ({
+      rootResizing: document.documentElement.dataset.resizing ?? null,
+      bodyResizing:
+        document.querySelector<HTMLElement>(
+          ".workbench--editor .workbench__body",
+        )?.dataset.resizing ?? null,
+      hasShield: Boolean(document.querySelector(".sage-resize-shield")),
+    }));
+    expect(released).toEqual({
+      rootResizing: null,
+      bodyResizing: null,
+      hasShield: false,
+    });
   });
 });

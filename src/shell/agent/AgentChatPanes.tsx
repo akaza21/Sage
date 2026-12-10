@@ -13,6 +13,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
 } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
@@ -102,7 +103,6 @@ export function AgentChatPanes({
     nativeTransitionEpoch,
     projectTransitioning,
   } = useAgentChatPanesWorkspace();
-  const activateTab = dispatchActivateTab;
   const [sessionChromeById, setSessionChromeById] = useState<
     Readonly<Record<string, AgentSessionChrome>>
   >({});
@@ -317,13 +317,14 @@ export function AgentChatPanes({
       focusedId={focusedId}
       focusedSnapshot={focusedSnapshot}
       sessionChromeById={sessionChromeById}
-      splitPercent={splitPercent}
       navigationCollapsed={navigationCollapsed}
       onSwapSplit={activePersistentPair ? swapSplit : undefined}
       onCloseSplit={activePersistentPair ? closeSplitSlot : undefined}
       collapsedOtherTab={tabs.find((c) => c.id === collapsedOtherId) ?? null}
       onSwitchCollapsed={
-        collapsedOtherId ? () => void activateTab(collapsedOtherId) : undefined
+        collapsedOtherId
+          ? () => void dispatchActivateTab(collapsedOtherId)
+          : undefined
       }
       onCloseCollapsedSplit={
         collapsedOtherId ? () => closeSplitSlot(collapsedOtherId) : undefined
@@ -354,6 +355,13 @@ export function AgentChatPanes({
         <Activity mode={visible ? "visible" : "hidden"}>
           <div
             className={`agent-chat-center surface surface--card${toolbarHeader ? " agent-chat-center--bare" : ""}`}
+            style={
+              split
+                ? ({
+                    "--agent-chat-split": `${splitPercent}%`,
+                  } as CSSProperties)
+                : undefined
+            }
           >
             {toolbarHeader ? createPortal(header, toolbarHeader) : header}
             <div
@@ -362,13 +370,6 @@ export function AgentChatPanes({
               aria-label="Agent chat panes"
               className={`agent-chat-panes${split ? " agent-chat-panes--split" : ""}`}
               role="tabpanel"
-              style={
-                split
-                  ? {
-                      gridTemplateColumns: `minmax(0, ${splitPercent}fr) 8px minmax(0, ${100 - splitPercent}fr)`,
-                    }
-                  : undefined
-              }
             >
               {displayedIds.map((id, index) => {
                 const tab = tabs.find((c) => c.id === id);
@@ -379,7 +380,7 @@ export function AgentChatPanes({
                       tab={tab}
                       focused={id === focusedId}
                       snapshot={id === focusedId ? focusedSnapshot : undefined}
-                      activateTab={activateTab}
+                      activateTab={dispatchActivateTab}
                     />
                     {split && index === 0 && (
                       <SplitterPart

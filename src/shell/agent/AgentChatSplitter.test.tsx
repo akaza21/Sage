@@ -91,9 +91,6 @@ describe("AgentChatSplitter", () => {
       expect(
         panesRef.current!.style.getPropertyValue("--agent-chat-split"),
       ).toBe("70%");
-      expect(panesRef.current!.style.gridTemplateColumns).toBe(
-        "minmax(0,70fr) 8px minmax(0,30fr)",
-      );
       expect(splitter).toHaveAttribute("aria-valuenow", "70");
 
       fireEvent.pointerUp(splitter, { clientX: 1050, pointerId: 1 });
@@ -172,22 +169,20 @@ describe("AgentChatSplitter", () => {
       });
       fireEvent.pointerDown(splitter, { clientX: 500, pointerId: 3 });
       expect(splitter).toHaveClass("agent-chat-splitter--active");
-      expect(document.documentElement.dataset.resizing).toBe("col");
+      expect(document.querySelector(".sage-resize-shield")).not.toBeNull();
+      expect(document.documentElement.dataset.resizing).toBeUndefined();
       fireEvent.pointerMove(splitter, { clientX: 700, pointerId: 3 });
       expect(pendingFrames).toHaveLength(1);
 
       rerender(<div ref={panesRef} />);
       expect(cancelSpy).toHaveBeenCalledWith(1);
-      expect(document.documentElement.dataset.resizing).toBeUndefined();
+      expect(document.querySelector(".sage-resize-shield")).toBeNull();
       // Even if a stale frame fires after unmount, it writes nothing.
       act(() => pendingFrames.shift()?.(16));
       expect(document.querySelector(".agent-chat-splitter--active")).toBeNull();
       expect(
         panesRef.current!.style.getPropertyValue("--agent-chat-split"),
-      ).toBe("");
-      expect(panesRef.current!.style.gridTemplateColumns).toBe(
-        "minmax(0,50fr) 8px minmax(0,50fr)",
-      );
+      ).toBe("50%");
       expect(split()).toBe(50);
     } finally {
       rafSpy.mockRestore();
@@ -216,8 +211,8 @@ describe("AgentChatSplitter", () => {
     fireEvent.pointerDown(staleSplitter, { clientX: 500, pointerId: 4 });
     fireEvent.pointerMove(staleSplitter, { clientX: 700, pointerId: 4 });
     fireEvent.pointerUp(staleSplitter, { clientX: 700, pointerId: 4 });
-    expect(panesRef.current!.style.gridTemplateColumns).toBe(
-      "minmax(0,50fr) 8px minmax(0,50fr)",
+    expect(panesRef.current!.style.getPropertyValue("--agent-chat-split")).toBe(
+      "50%",
     );
     expect(staleSplitter).toHaveAttribute("aria-valuenow", "50");
   });
