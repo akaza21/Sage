@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { useAgentArtifactFollowStore } from "../../../../shared/state/agentArtifactFollowStore";
 import type { SafeResourceLocation, AcpItem } from "../../../../domain/acp";
 import {
@@ -17,6 +18,16 @@ function ToolResult({
   output = item.payload.outputSummary,
   plain = false,
 }: Pick<ToolItemProps, "item"> & { output?: string | null; plain?: boolean }) {
+  const language = useMemo(() => {
+    if (!output || plain || item.toolState === "failed") return "plaintext";
+    if (!/^[[{]/.test(output.trim())) return "plaintext";
+    try {
+      return JSON.parse(output) ? "json" : "plaintext";
+    } catch {
+      // Not JSON (or clipped); shown as plain text.
+      return "plaintext";
+    }
+  }, [item.toolState, output, plain]);
   if (!output) return null;
   if (item.toolState === "failed")
     return (
@@ -24,13 +35,6 @@ function ToolResult({
         {readableErrorText(output) ?? output}
       </div>
     );
-  let language = "plaintext";
-  try {
-    if (!plain && /^[[{]/.test(output.trim()) && JSON.parse(output))
-      language = "json";
-  } catch {
-    // Not JSON (or clipped); shown as plain text.
-  }
   return (
     <div className="acp-tool-result">
       <ChatCodeBlock
@@ -56,24 +60,28 @@ function ResourceLocations({
       {locations.map((location, index) => (
         <li key={`${location.kind}:${index}`}>
           {location.kind === "resource" ? (
-            chatFileChipBasename(location.resource.relativePath) ? (
-              onOpenResource ? (
+            (() => {
+              const { resource } = location;
+              const p = resource.relativePath;
+              if (!chatFileChipBasename(p))
+                return (
+                  <span className="acp-resource-unavailable">unavailable</span>
+                );
+              return onOpenResource ? (
                 <button
                   type="button"
                   className="acp-resource-action"
-                  aria-label={`Open ${target} ${location.resource.relativePath}`}
-                  data-resource-root-id={location.resource.rootId}
-                  data-resource-relative-path={location.resource.relativePath}
-                  onClick={() => onOpenResource(location.resource, target)}
+                  aria-label={`Open ${target} ${p}`}
+                  data-resource-root-id={resource.rootId}
+                  data-resource-relative-path={p}
+                  onClick={() => onOpenResource(resource, target)}
                 >
-                  <ChatFileChip path={location.resource.relativePath} />
+                  <ChatFileChip path={p} />
                 </button>
               ) : (
-                <ChatFileChip path={location.resource.relativePath} />
-              )
-            ) : (
-              <span className="acp-resource-unavailable">unavailable</span>
-            )
+                <ChatFileChip path={p} />
+              );
+            })()
           ) : (
             <span className="acp-resource-unavailable">
               {location.reason === "missing"

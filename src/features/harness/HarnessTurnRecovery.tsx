@@ -15,6 +15,41 @@ export function SignInRequiredMessage({
   return `${name} requires sign-in before it can continue. ${guidance}`;
 }
 
+function parseStructuredFailure(
+  reason?: TurnProjection["terminalReason"],
+  error?: Extract<AcpItem, { kind: "error" }>["payload"],
+) {
+  const entries: Array<[string, string]> = [];
+  if (reason?.kind) entries.push(["Reason", reason.kind]);
+  const match = /\(([^()]+)\)\s*$/.exec(reason?.message ?? "");
+  if (match) {
+    for (const part of match[1].split(",")) {
+      const idx = part.indexOf(":");
+      if (idx <= 0) continue;
+      const key = part.slice(0, idx).trim();
+      const value = part.slice(idx + 1).trim();
+      if (
+        value &&
+        (key === "class" ||
+          key === "resource" ||
+          key === "limit" ||
+          key === "itemKind")
+      ) {
+        entries.push([
+          key === "itemKind"
+            ? "Item"
+            : `${key[0].toUpperCase()}${key.slice(1)}`,
+          value,
+        ]);
+      }
+    }
+  }
+  if (error?.code) entries.push(["Code", error.code]);
+  if (reason?.remediation?.trim())
+    entries.push(["Next step", reason.remediation.trim()]);
+  return entries;
+}
+
 export function HarnessTurnFailureDetails({
   turn,
   page,
@@ -24,10 +59,21 @@ export function HarnessTurnFailureDetails({
   page?: AcpChatPage;
   error?: Extract<AcpItem, { kind: "error" }>["payload"];
 }) {
+  const meta = parseStructuredFailure(turn.terminalReason, error);
   return (
     <>
       <details>
         <summary>Details (redacted)</summary>
+        {meta.length > 0 ? (
+          <dl className="acp-turn-failure__meta">
+            {meta.map(([label, value]) => (
+              <div key={`${label}:${value}`}>
+                <dt>{label}</dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
+        ) : null}
         <pre>
           {JSON.stringify(
             { reason: turn.terminalReason, error },

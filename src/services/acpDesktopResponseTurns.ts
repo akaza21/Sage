@@ -20,7 +20,7 @@ import {
   safeTimestamp,
   safeTurnTimes,
 } from "./acpDesktopGuards";
-import { safeItem } from "./acpDesktopResponseItems";
+import { safeItemOrDegrade } from "./acpDesktopResponseItems";
 import { validateAttachedContexts } from "../domain/attachedContext";
 import { decodeSessionAction } from "../domain/acp/acpSessionAction";
 import { decodeTurnCommand } from "../domain/acp/acpCommand";
@@ -193,33 +193,34 @@ function safeActivity(value: unknown): HarnessActivityProjection | null {
   };
 }
 
+const TERMINAL_REASON_KINDS = [
+  "authRequired",
+  "harnessExited",
+  "protocolError",
+  "cancelledByUser",
+  "refusedVersion",
+  "timeout",
+  "usageLimit",
+] as const;
+
 function safeTerminalReason(
   value: unknown,
 ): TurnProjection["terminalReason"] | undefined | null {
   if (value === undefined) return undefined;
   if (!isRecord(value)) return null;
-  if (
-    !isOneOf(value.kind, [
-      "authRequired",
-      "harnessExited",
-      "protocolError",
-      "cancelledByUser",
-      "refusedVersion",
-      "timeout",
-      "usageLimit",
-      "other",
-    ])
-  )
-    return null;
-  const message = opt(value.message, (v) => safeText(v, 8192));
-  const remediation = opt(value.remediation, (v) => safeText(v, 8192));
+  const rawKind = safeText(value.kind, 128);
+  if (!rawKind) return null;
+  const kind = isOneOf(rawKind, TERMINAL_REASON_KINDS) ? rawKind : "other";
+  const text8k = (v: unknown) => opt(v, (x) => safeText(x, 8192));
+  const message = text8k(value.message);
+  const remediation = text8k(value.remediation);
   const resetsAtMs = opt(value.resetsAtMs, (r) =>
     safeInt(r, 1, Number.MAX_SAFE_INTEGER),
   );
   if (message === null || remediation === null || resetsAtMs === null)
     return null;
   return {
-    kind: value.kind,
+    kind,
     ...(message !== undefined && { message }),
     ...(remediation !== undefined && { remediation }),
     ...(resetsAtMs !== undefined && { resetsAtMs }),
@@ -228,7 +229,7 @@ function safeTerminalReason(
 
 export function safeTurn(value: unknown): TurnProjection | null {
   if (!isRecord(value)) return null;
-  const items = safeList(value.items, 512, safeItem);
+  const items = safeList(value.items, 512, safeItemOrDegrade);
   const activities = safeList(value.activities, 128, safeActivity);
   const rawContext = value.attachedContext ?? [];
   if (!items || !activities || !Array.isArray(rawContext)) return null;

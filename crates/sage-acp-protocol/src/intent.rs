@@ -22,7 +22,7 @@ pub use file_change::FileChangeOperation;
 pub use file_change::{FileChangeFacts, line_delta};
 pub use rewind::{RewindCapability, RewindEffects, RewindTargets};
 pub use tool_category::ToolCategory;
-pub use tool_execution::{TOOL_PROGRESS_BYTES, ToolExecution};
+pub use tool_execution::{SpillRef, TOOL_OUTPUT_HEAD_BYTES, TOOL_PROGRESS_BYTES, ToolExecution};
 
 pub type BindingId = RequiredText<512>;
 pub type ModelId = RequiredText<512>;

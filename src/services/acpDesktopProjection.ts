@@ -17,7 +17,7 @@ import {
   safeText,
   safeTurnTimes,
 } from "./acpDesktopGuards";
-import { safeItem } from "./acpDesktopResponseItems";
+import { safeItemOrDegrade } from "./acpDesktopResponseItems";
 
 const MAX_DELTA_ITEMS = 8;
 
@@ -42,7 +42,7 @@ export function safeProjectionDelta(
     value.turnRevision === undefined
       ? undefined
       : safeCounter(value.turnRevision, true);
-  const items = safeList(value.items, MAX_DELTA_ITEMS, safeItem);
+  const items = safeList(value.items, MAX_DELTA_ITEMS, safeItemOrDegrade);
   if (
     !turnId ||
     turnRevision === null ||

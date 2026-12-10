@@ -391,6 +391,11 @@ fn merged_execution(update: ToolExecution, call: ToolExecution) -> ToolExecution
         mcp_server: update.mcp_server.or(call.mcp_server),
         // A running call's status line never outlives its result.
         progress: update.progress,
+        output_head: update.output_head.or(call.output_head),
+        output_total_bytes: update.output_total_bytes.or(call.output_total_bytes),
+        output_omitted_bytes: update.output_omitted_bytes.or(call.output_omitted_bytes),
+        output_omitted_lines: update.output_omitted_lines.or(call.output_omitted_lines),
+        output_spill: update.output_spill.or(call.output_spill),
     }
 }
 

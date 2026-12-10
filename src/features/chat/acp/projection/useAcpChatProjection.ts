@@ -179,12 +179,15 @@ export function useAcpChatProjection<T>(
       },
     );
 
-    const scheduleRefresh = (disposition: string) => {
+    const scheduleRefresh = (disposition: string, trailing = false) => {
       if (disposed || disposition === "ignoredStale") return;
-      refresh.schedule(() => {
-        s.takeProjectionChange();
-        s.takeSessionConfigChange();
-      });
+      refresh.schedule(
+        () => {
+          s.takeProjectionChange();
+          s.takeSessionConfigChange();
+        },
+        trailing ? { trailing: true } : undefined,
+      );
     };
     const MAX_QUEUED_DELTAS = 64;
     let deltaQueue: AcpProjectionDeltaEvent[] = [];
@@ -220,7 +223,11 @@ export function useAcpChatProjection<T>(
       }),
       acpDesktop.subscribeProjectionChanges((event) => {
         if (deltaQueue.length) flushDeltas();
-        scheduleRefresh(s.enqueueProjectionChange(event));
+        const disposition = s.enqueueProjectionChange(event);
+        scheduleRefresh(
+          disposition,
+          disposition === "queued" || disposition === "coalesced",
+        );
       }),
       acpDesktop.subscribeSessionConfigChanges((event) =>
         scheduleRefresh(s.enqueueSessionConfigChange(scope, event)),

@@ -7,10 +7,15 @@ import type {
 import { EditSummaryPart } from "../../lazy/editSummaryPart";
 import { NavigationPart } from "../../lazy/navigationPart";
 import type { AcpChatPresentationProps } from "../acpChatPresentationTypes";
+import { LazyModuleBoundary } from "../../../../ui/LazyModuleBoundary";
 import { DeferredTurnFileActivity as TurnFileActivity } from "../activity/DeferredChatDetails";
-import { RootHarnessActivities } from "../activity/HarnessActivity";
 import { ToolRunningIndicator } from "../activity/WorkedRows";
-import { hasSettledTurnEdits } from "./acpTurnState";
+import { hasSettledTurnEdits, rootActivities } from "./acpTurnState";
+
+const loadHarnessActivities = () =>
+  import("../activity/HarnessActivity").then(({ RootHarnessActivities }) => ({
+    default: RootHarnessActivities,
+  }));
 import { TurnArtifactsSlot } from "./TurnArtifactsSlot";
 import { RetryTurnButton, TurnFailure } from "./TurnFailure";
 import type { TurnWorkspaceChange } from "./turnWorkspaceChanges";
@@ -72,12 +77,20 @@ export function TurnFooter({
 
   return (
     <>
-      <RootHarnessActivities
-        turn={turn}
-        renderItem={(item) =>
-          item.id !== failureItemId && renderHarnessItem(item)
-        }
-      />
+      {rootActivities(turn).length > 0 && (
+        <LazyModuleBoundary
+          label="Harness activity"
+          load={loadHarnessActivities}
+          render={(Activities) => (
+            <Activities
+              turn={turn}
+              renderItem={(item) =>
+                item.id !== failureItemId && renderHarnessItem(item)
+              }
+            />
+          )}
+        />
+      )}
       {editingFallback && (
         <div className="acp-editing-files acp-tool-rollup__summary-copy">
           <ToolRunningIndicator />

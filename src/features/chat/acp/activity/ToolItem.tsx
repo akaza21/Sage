@@ -27,7 +27,12 @@ export const ToolItem = memo(function ToolItem({
         onOpenResource={onOpenResource}
       />
     );
-  const { commandLine, output: outputSummary } = toolCommandContent(item);
+  const {
+    commandLine,
+    output: outputSummary,
+    outputHead,
+    omittedNote,
+  } = toolCommandContent(item);
   const detail =
     kind === "mcp" || kind === "webSearch"
       ? null
@@ -87,11 +92,14 @@ export const ToolItem = memo(function ToolItem({
         ) : null}
       </header>
       {progress ? <p className="acp-tool-card__progress">{progress}</p> : null}
-      {kind === "execute" && (commandLine || outputSummary !== null) ? (
+      {kind === "execute" &&
+      (commandLine || outputSummary !== null || outputHead) ? (
         <ToolCommandFrame
           label="Shell"
           commandLine={commandLine ? `$ ${commandLine}` : null}
           output={outputSummary}
+          outputHead={outputHead}
+          omittedNote={omittedNote}
           descriptionId={descriptionId}
         />
       ) : null}

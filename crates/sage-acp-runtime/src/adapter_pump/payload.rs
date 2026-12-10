@@ -86,6 +86,9 @@ pub(super) fn payload_estimate_bytes(
                 + locations.as_slice().iter().map(loc_bytes).sum::<usize>()
                 + ex.cwd.as_ref().map_or(0, loc_bytes)
                 + ex.output_tail.as_ref().map_or(0, |t| t.as_str().len())
+                + ex.output_head.as_ref().map_or(0, |h| h.as_str().len() + 16)
+                + ex.output_spill.as_ref().map_or(0, |_| 144)
+                + usize::from(ex.output_total_bytes.is_some()) * 96
                 + ex.mcp_server.as_ref().map_or(0, |s| s.as_str().len())
                 + ex.progress.as_ref().map_or(0, |p| p.as_str().len())
         }

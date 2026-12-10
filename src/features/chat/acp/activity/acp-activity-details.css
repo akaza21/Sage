@@ -261,6 +261,21 @@
   word-break: break-word;
 }
 
+.acp-tool-command__omitted {
+  padding: 2px var(--space-2);
+  border-top: var(--border-width) dashed var(--color-hairline);
+  border-bottom: var(--border-width) dashed var(--color-hairline);
+  color: var(--color-text-muted);
+  background: var(--color-surface-subtle, var(--color-fill-hover));
+  font-family: var(--chat-font-family-mono, var(--font-family-mono));
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-normal);
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .acp-tool-output > .acp-tool-command__disclosure {
   cursor: pointer;
 }

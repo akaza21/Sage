@@ -1,8 +1,14 @@
 export const REFRESH_DEBOUNCE_MS = 50;
 
+export interface ScheduleRefreshOptions {
+  delayMs?: number;
+  trailing?: boolean;
+  maxWaitMs?: number;
+}
+
 export interface CoalescedRefresh {
   now(): void;
-  schedule(beforeLoad?: () => void): void;
+  schedule(beforeLoad?: () => void, options?: ScheduleRefreshOptions): void;
   dispose(): void;
 }
 
@@ -26,6 +32,7 @@ export function coalescedRefresh(
   let newest = 0;
   let rerun = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let firstScheduledAt: number | null = null;
 
   const now = () => {
     if (disposed) return;
@@ -55,19 +62,31 @@ export function coalescedRefresh(
 
   return {
     now,
-    schedule(beforeLoad) {
-      if (disposed || timer) return;
+    schedule(beforeLoad, options) {
+      if (disposed) return;
+      const trailing = !!options?.trailing;
+      let delay = options?.delayMs ?? (trailing ? 100 : REFRESH_DEBOUNCE_MS);
+      const t = Date.now();
+      if (timer) {
+        if (!trailing) return;
+        const rem = (firstScheduledAt ?? t) + (options?.maxWaitMs ?? 250) - t;
+        if (rem <= 0) return;
+        delay = Math.min(delay, rem);
+        clearTimeout(timer);
+      } else firstScheduledAt = t;
       timer = setTimeout(() => {
-        timer = null;
-        if (disposed) return;
-        beforeLoad?.();
-        now();
-      }, REFRESH_DEBOUNCE_MS);
+        timer = firstScheduledAt = null;
+        if (!disposed) {
+          beforeLoad?.();
+          now();
+        }
+      }, delay);
     },
     dispose() {
       disposed = true;
       if (timer) clearTimeout(timer);
       timer = null;
+      firstScheduledAt = null;
     },
   };
 }

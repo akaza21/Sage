@@ -4,6 +4,7 @@ import {
   type AcpItemIdentity,
   type ToolPresentation,
 } from "../domain/acp";
+import { utf8ByteLength } from "../domain/text";
 import {
   isOneOf,
   isRecord,
@@ -80,7 +81,23 @@ function safeItemIdentity(
   };
 }
 
-export function safeItem(value: unknown): AcpItem | null {
+const overBytes = (v: unknown, max: number) =>
+  typeof v === "string" && utf8ByteLength(v) > max;
+
+function degradedItem(identity: AcpItemIdentity, category: string): AcpItem {
+  return {
+    ...identity,
+    kind: "unsupported",
+    toolState: null,
+    payload: {
+      category,
+      summary: "Item omitted (exceeded display limit).",
+      truncated: true,
+    },
+  };
+}
+
+export function safeItem(value: unknown, degrade = false): AcpItem | null {
   if (!isRecord(value) || !isRecord(value.payload)) return null;
   const identity = safeItemIdentity(value);
   if (!identity) return null;
@@ -100,17 +117,23 @@ export function safeItem(value: unknown): AcpItem | null {
     case "text":
     case "userPrompt": {
       const text = safeText(payload.text, 262_144);
-      if (text === null) return null;
       const { role } = payload;
       if (kind === "userPrompt")
-        return Object.keys(payload).length === 1 ? out(kind, { text }) : null;
-      return isOneOf(role, ["user", "assistant", "system"] as const)
-        ? out(kind, { role, text })
+        return text !== null && Object.keys(payload).length === 1
+          ? out(kind, { text })
+          : null;
+      if (!isOneOf(role, ["user", "assistant", "system"] as const)) return null;
+      if (text !== null) return out(kind, { role, text });
+      return degrade && overBytes(payload.text, 262_144)
+        ? degradedItem(identity, kind)
         : null;
     }
     case "thoughtSummary": {
       const summary = safeText(payload.summary, 262_144);
-      return summary !== null ? out(kind, { summary }) : null;
+      if (summary !== null) return out(kind, { summary });
+      return degrade && overBytes(payload.summary, 262_144)
+        ? degradedItem(identity, kind)
+        : null;
     }
     case "compactionNotice":
       return Object.keys(payload).length === 0 ? out(kind, {}) : null;
@@ -135,18 +158,32 @@ export function safeItem(value: unknown): AcpItem | null {
       return entries ? out(kind, { entries }) : null;
     }
     case "toolCall": {
+      if (!isOneOf(toolState, TOOL_STATES)) return null;
       const presentation = safeToolPresentation(payload.presentation);
       const inputSummary = safeNullableText(payload.inputSummary, 65_536);
       const outputSummary = safeNullableText(
         payload.outputSummary ?? null,
         65_536,
       );
-      return !isOneOf(toolState, TOOL_STATES) ||
-        !presentation ||
-        inputSummary === undefined ||
-        outputSummary === undefined
-        ? null
-        : out(kind, { presentation, inputSummary, outputSummary });
+      if (
+        presentation &&
+        inputSummary !== undefined &&
+        outputSummary !== undefined
+      )
+        return out(kind, { presentation, inputSummary, outputSummary });
+      const rawP = payload.presentation;
+      return degrade &&
+        (inputSummary !== undefined ||
+          overBytes(payload.inputSummary, 65_536)) &&
+        (outputSummary !== undefined ||
+          overBytes(payload.outputSummary, 65_536)) &&
+        (presentation ||
+          (isRecord(rawP) &&
+            rawP.kind === "execute" &&
+            overBytes(rawP.outputTail, 16_384) &&
+            safeToolPresentation({ ...rawP, outputTail: null })))
+        ? degradedItem(identity, kind)
+        : null;
     }
     case "fileChangeDiff": {
       if (typeof payload.truncated !== "boolean") return null;
@@ -265,3 +302,6 @@ export function safeItem(value: unknown): AcpItem | null {
       return null;
   }
 }
+
+export const safeItemOrDegrade = (value: unknown): AcpItem | null =>
+  safeItem(value, true);

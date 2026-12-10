@@ -186,4 +186,38 @@ describe("coalescedRefresh", () => {
     await loads.settleNext();
     expect(loads.load).toHaveBeenCalledTimes(2);
   });
+
+  it("coalesces burst calls behind a 100 ms trailing debounce capped at 250 ms maxWait", async () => {
+    const loads = deferredLoads();
+    const refresh = coalescedRefresh(loads.load, { onThrow });
+    refresh.schedule(undefined, {
+      delayMs: 100,
+      trailing: true,
+      maxWaitMs: 250,
+    });
+    vi.advanceTimersByTime(60);
+    refresh.schedule(undefined, {
+      delayMs: 100,
+      trailing: true,
+      maxWaitMs: 250,
+    });
+    vi.advanceTimersByTime(60);
+    expect(loads.load).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(40);
+    expect(loads.load).toHaveBeenCalledTimes(1);
+    await loads.settleNext();
+
+    // Sustained stream every 60 ms for 1 second must still refresh under maxWaitMs (never starve).
+    for (let t = 0; t < 1_000; t += 60) {
+      refresh.schedule(undefined, {
+        delayMs: 100,
+        trailing: true,
+        maxWaitMs: 250,
+      });
+      vi.advanceTimersByTime(60);
+      await loads.settleNext();
+    }
+    expect(loads.load.mock.calls.length).toBeGreaterThanOrEqual(4);
+    refresh.dispose();
+  });
 });

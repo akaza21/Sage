@@ -192,6 +192,7 @@ function childToolPresentation(payload: Record<string, unknown>): unknown {
     case "execute": {
       const execution = isRecord(payload.execution) ? payload.execution : {};
       return {
+        ...execution,
         kind: "execute",
         label,
         resources,

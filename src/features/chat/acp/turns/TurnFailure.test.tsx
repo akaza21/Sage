@@ -438,4 +438,23 @@ describe("TurnFailure", () => {
       within(failure).getByRole("button", { name: "Switch model" }),
     ).toBeVisible();
   });
+
+  it("renders structured failure metadata (class, resource, limit, remediation) inside Details", async () => {
+    const turn = page("failed", {
+      kind: "protocolError",
+      message:
+        "adapter batch exceeded a frozen count or byte limit (class: batchCapacity, resource: batch, limit: 4194304)",
+      remediation: "Start a new turn or chat.",
+    }).turns[0];
+    const { container } = render(<TurnFailure turn={turn} />);
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+    await waitFor(() => {
+      const meta = container.querySelector(".acp-turn-failure__meta");
+      expect(meta).not.toBeNull();
+      expect(meta).toHaveTextContent("batchCapacity");
+      expect(meta).toHaveTextContent("batch");
+      expect(meta).toHaveTextContent("4194304");
+      expect(meta).toHaveTextContent("Start a new turn or chat.");
+    });
+  });
 });

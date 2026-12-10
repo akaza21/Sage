@@ -19,6 +19,7 @@ import {
   safeList,
   safeNullableIdentifier,
   safeNullableText,
+  safeOrdinal,
   safeText,
   safeCounter,
 } from "./acpDesktopGuards";
@@ -134,28 +135,29 @@ export function safeFileChange(value: unknown): FileChangeProjection | null {
   };
 }
 
+const isHex64 = (v: unknown): v is string =>
+  typeof v === "string" && /^[0-9a-f]{64}$/.test(v);
+
 function safeFilePair(value: Record<string, unknown>): FilePairMetadata | null {
   // Only an entirely absent field set is a legacy summary. A partial new
   // snapshot declaration must never be silently downgraded into an action.
-  const keys = [
-    "snapshotRevision",
-    "oldBytes",
-    "newBytes",
-    "contentDigest",
-  ] as const;
+  const { pairState, snapshotRevision, oldBytes, newBytes, contentDigest } =
+    value;
   if (
-    value.pairState === undefined &&
-    keys.every((key) => value[key] === undefined)
+    pairState === undefined &&
+    snapshotRevision === undefined &&
+    oldBytes === undefined &&
+    newBytes === undefined &&
+    contentDigest === undefined
   )
     return {};
-  if (
-    value.pairState === "unavailable" ||
-    value.pairState === "summaryTruncated"
-  ) {
-    return value.snapshotRevision === "0" &&
-      keys.slice(1).every((k) => value[k] === null)
+  if (pairState === "unavailable" || pairState === "summaryTruncated") {
+    return snapshotRevision === "0" &&
+      oldBytes === null &&
+      newBytes === null &&
+      contentDigest === null
       ? {
-          pairState: value.pairState,
+          pairState,
           snapshotRevision: "0",
           oldBytes: null,
           newBytes: null,
@@ -163,25 +165,22 @@ function safeFilePair(value: Record<string, unknown>): FilePairMetadata | null {
         }
       : null;
   }
-  const snapshotRevision = safeCounter(value.snapshotRevision, false);
-  const oldBytes = safeInt(value.oldBytes, 0, AGENT_DIFF_SIDE_BYTES);
-  const newBytes = safeInt(value.newBytes, 0, AGENT_DIFF_SIDE_BYTES);
-  if (
-    value.pairState !== "available" ||
-    !snapshotRevision ||
-    oldBytes === null ||
-    newBytes === null ||
-    typeof value.contentDigest !== "string" ||
-    !/^[0-9a-f]{64}$/.test(value.contentDigest)
-  )
-    return null;
-  return {
-    pairState: "available",
-    snapshotRevision,
-    oldBytes,
-    newBytes,
-    contentDigest: value.contentDigest,
-  };
+  const rev = safeCounter(snapshotRevision, false);
+  const ob = safeInt(oldBytes, 0, AGENT_DIFF_SIDE_BYTES);
+  const nb = safeInt(newBytes, 0, AGENT_DIFF_SIDE_BYTES);
+  return pairState === "available" &&
+    rev &&
+    ob !== null &&
+    nb !== null &&
+    isHex64(contentDigest)
+    ? {
+        pairState,
+        snapshotRevision: rev,
+        oldBytes: ob,
+        newBytes: nb,
+        contentDigest,
+      }
+    : null;
 }
 
 export function safeToolPresentation(value: unknown): ToolPresentation | null {
@@ -191,7 +190,8 @@ export function safeToolPresentation(value: unknown): ToolPresentation | null {
   const { kind } = value;
   const toolRes = (k: keyof typeof value = "resources") =>
     safeToolResources(value[k], MAX_TOOL_RESOURCES);
-  const optSummary = () => safeOptionalText(value.summary, 16_384);
+  const optText = (k: keyof typeof value, max = 16_384) =>
+    safeOptionalText(value[k], max);
   const ok = <T extends Record<string, unknown>>(
     fields: T,
     valid = true,
@@ -226,15 +226,15 @@ export function safeToolPresentation(value: unknown): ToolPresentation | null {
     }
     case "execute": {
       const act = value.activity;
-      return ok({
-        summary: optSummary(),
+      const fields: Record<string, unknown> = {
+        summary: optText("summary"),
         cwd: safeOptionalResourceLocation(value.cwd),
         exitCode: safeNullableInteger(
           value.exitCode,
           -2_147_483_648,
           2_147_483_647,
         ),
-        outputTail: safeOptionalText(value.outputTail, 16_384),
+        outputTail: optText("outputTail"),
         outputTruncated: safeFlag(value.outputTruncated),
         resources: toolRes(),
         activity:
@@ -243,19 +243,35 @@ export function safeToolPresentation(value: unknown): ToolPresentation | null {
             : isOneOf(act, ["ordinary", "declaredTest"] as const)
               ? act
               : undefined,
-      });
+      };
+      const head = safeText(value.outputHead, 8_192);
+      if (head !== null) fields.outputHead = head;
+      for (const k of [
+        "outputTotalBytes",
+        "outputOmittedBytes",
+        "outputOmittedLines",
+      ] as const) {
+        const n = safeOrdinal(value[k]);
+        if (n !== null) fields[k] = n;
+      }
+      const sp = isRecord(value.outputSpill) ? value.outputSpill : null;
+      if (sp && isHex64(sp.digest)) {
+        const totalBytes = safeOrdinal(sp.totalBytes);
+        const lines = safeOrdinal(sp.lines);
+        if (totalBytes !== null && lines !== null) {
+          fields.outputSpill = { digest: sp.digest, totalBytes, lines };
+        }
+      }
+      return ok(fields);
     }
     case "fetch":
-      return ok({
-        url: safeOptionalText(value.url, 4_096),
-        summary: optSummary(),
-      });
+      return ok({ url: optText("url", 4_096), summary: optText("summary") });
     case "think":
-      return ok({ summary: optSummary() });
+      return ok({ summary: optText("summary") });
     case "switchMode":
       return ok({
-        modeId: safeOptionalText(value.modeId, 512),
-        modeLabel: safeOptionalText(value.modeLabel, 512),
+        modeId: optText("modeId", 512),
+        modeLabel: optText("modeLabel", 512),
       });
     case "mcp": {
       const serverLabel = safeText(value.serverLabel, 512);
@@ -270,8 +286,8 @@ export function safeToolPresentation(value: unknown): ToolPresentation | null {
         {
           serverLabel,
           toolLabel,
-          argumentsSummary: safeOptionalText(value.argumentsSummary, 16_384),
-          resultSummary: safeOptionalText(value.resultSummary, 16_384),
+          argumentsSummary: optText("argumentsSummary"),
+          resultSummary: optText("resultSummary"),
           ...(progress !== null && { progress }),
         },
         serverLabel !== null && toolLabel !== null && progress !== undefined,
@@ -290,19 +306,19 @@ export function safeToolPresentation(value: unknown): ToolPresentation | null {
     }
     case "other":
       return ok({
-        rawKind: safeOptionalText(value.rawKind, 128),
-        summary: optSummary(),
+        rawKind: optText("rawKind", 128),
+        summary: optText("summary"),
       });
     default: {
       const rawKind =
         typeof value.kind === "string"
           ? (safeText(value.kind, 128) ?? null)
-          : safeOptionalText(value.rawKind, 128);
+          : optText("rawKind", 128);
       return {
         kind: "other",
         label,
         rawKind: rawKind ?? null,
-        summary: optSummary() ?? null,
+        summary: optText("summary") ?? null,
       };
     }
   }

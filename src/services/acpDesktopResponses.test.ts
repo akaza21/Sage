@@ -1080,7 +1080,12 @@ describe("safeAcpMutationResponse", () => {
         });
       expect(new TextEncoder().encode(output).byteLength).toBe(65_536);
       expect(safeAcpMutationResponse(command(output))).not.toBeNull();
-      expect(safeAcpMutationResponse(command(`${output}x`))).toBeNull();
+      const degraded = safeAcpMutationResponse(command(`${output}x`));
+      expect(degraded?.projection.turns[0]?.items[0]).toMatchObject({
+        kind: "unsupported",
+        toolState: null,
+        payload: { category: "toolCall", truncated: true },
+      });
     },
   );
 

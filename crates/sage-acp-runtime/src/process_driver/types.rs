@@ -45,6 +45,43 @@ pub(crate) struct StructuredTeardown {
     pub summary: &'static str,
 }
 
+impl StructuredTeardown {
+    pub(crate) fn message(&self) -> String {
+        if self.class == "harnessTurnRefused" {
+            return self.summary.to_owned();
+        }
+        let mut parts = Vec::with_capacity(3);
+        parts.push(format!("class: {}", self.class));
+        if let Some(resource) = self.resource {
+            parts.push(format!("resource: {resource}"));
+        }
+        if let Some(limit) = self.limit {
+            parts.push(format!("limit: {limit}"));
+        }
+        if let Some(item_kind) = self.item_kind {
+            parts.push(format!("itemKind: {item_kind}"));
+        }
+        format!("{} ({})", self.summary, parts.join(", "))
+    }
+
+    pub(crate) fn remediation(&self) -> Option<&'static str> {
+        match self.class {
+            "harnessTurnRefused" => None,
+            "batchCapacity"
+            | "backpressure"
+            | "pendingPermissionLimit"
+            | "openPermissionAtTurnEnd" => Some("Start a new turn or chat."),
+            "journalCommitUnknown" | "bootstrapRequired" | "recoveryRequired" => {
+                Some("Reload the chat or start a new turn.")
+            }
+            "frame" | "replyUndeliverable" => {
+                Some("Retry the turn; if it repeats, check the harness version.")
+            }
+            _ => Some("Retry the turn or start a new chat."),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TeardownDetail {
     Exit(TreeExit),

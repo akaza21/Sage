@@ -54,6 +54,12 @@ export type SafeResourceLocation =
 /** Byte cap of a running tool's status line; native `TOOL_PROGRESS_BYTES`. */
 export const TOOL_PROGRESS_BYTES = 512;
 
+export interface ToolOutputSpillRef {
+  digest: string;
+  totalBytes: number;
+  lines: number;
+}
+
 export type ToolPresentation =
   | {
       kind: "read" | "edit" | "delete" | "imageView";
@@ -84,6 +90,11 @@ export type ToolPresentation =
       exitCode: number | null;
       outputTail: string | null;
       outputTruncated: boolean;
+      outputHead?: string;
+      outputTotalBytes?: number;
+      outputOmittedBytes?: number;
+      outputOmittedLines?: number;
+      outputSpill?: ToolOutputSpillRef;
       resources: readonly SafeResourceLocation[];
       activity: "ordinary" | "declaredTest";
     }
