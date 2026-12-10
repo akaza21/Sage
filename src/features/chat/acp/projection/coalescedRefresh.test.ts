@@ -186,4 +186,17 @@ describe("coalescedRefresh", () => {
     await loads.settleNext();
     expect(loads.load).toHaveBeenCalledTimes(2);
   });
+
+  it("coalesces burst calls behind a 100 ms trailing debounce when trailing is enabled", () => {
+    const loads = deferredLoads();
+    const refresh = coalescedRefresh(loads.load, { onThrow });
+    refresh.schedule(undefined, { delayMs: 100, trailing: true });
+    vi.advanceTimersByTime(60);
+    refresh.schedule(undefined, { delayMs: 100, trailing: true });
+    vi.advanceTimersByTime(60);
+    expect(loads.load).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(40);
+    expect(loads.load).toHaveBeenCalledTimes(1);
+    refresh.dispose();
+  });
 });

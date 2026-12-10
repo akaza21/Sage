@@ -34,6 +34,10 @@ export function CompactToolItem({
               : command.commandLine
           }
           output={command.output}
+          outputHead={command.outputHead}
+          outputTruncated={command.outputTruncated}
+          outputOmittedBytes={command.outputOmittedBytes}
+          outputOmittedLines={command.outputOmittedLines}
           // A failure reads as a quiet grey fact, as in the Worked-for row.
           outcome={
             execute && presentation.exitCode

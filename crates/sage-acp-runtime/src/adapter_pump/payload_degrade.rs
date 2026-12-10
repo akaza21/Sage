@@ -288,6 +288,7 @@ fn degrade_tool_call(
     {
         let mut trimmed_exec = execution.clone();
         trimmed_exec.output_tail = None;
+        trimmed_exec.output_head = None;
         trimmed_exec.output_truncated = true;
         if !keep_progress {
             trimmed_exec.progress = None;

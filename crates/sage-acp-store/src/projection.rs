@@ -79,6 +79,16 @@ pub enum ToolPresentation {
         exit_code: Option<i32>,
         output_tail: Option<SafeText<16384>>,
         output_truncated: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output_head: Option<SafeText<{ sage_acp_protocol::intent::TOOL_OUTPUT_HEAD_BYTES }>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output_total_bytes: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output_omitted_bytes: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output_omitted_lines: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output_spill: Option<sage_acp_protocol::intent::SpillRef>,
         resources: BoundedVec<SafeResourceLocation, COMMAND_RESOURCE_LIMIT>,
         #[serde(default)]
         activity: CommandActivity,

@@ -422,6 +422,8 @@ mod journal_store_tests;
 #[cfg(test)]
 mod pr7_resilience_tests;
 #[cfg(test)]
+mod pr8_projection_tests;
+#[cfg(test)]
 mod terminal_reason_tests;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_fixtures;

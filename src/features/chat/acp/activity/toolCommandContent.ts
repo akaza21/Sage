@@ -31,17 +31,35 @@ export const compactToolLabels: Partial<
   move: "Move",
 };
 
+const LEGACY_TRUNCATED_PREFIX = "[output truncated] ";
+
 export function toolCommandContent(
   item: Extract<AcpItem, { kind: "toolCall" }>,
 ) {
   const { inputSummary, outputSummary, presentation } = item.payload;
   const execute = presentation.kind === "execute";
+  const rawOutput = outputSummary ?? (execute ? presentation.outputTail : null);
+  const legacyPrefixed =
+    rawOutput !== null && rawOutput.startsWith(LEGACY_TRUNCATED_PREFIX);
+  const outputTruncated = execute
+    ? presentation.outputTruncated || legacyPrefixed
+    : legacyPrefixed;
+  const output =
+    legacyPrefixed && outputTruncated
+      ? rawOutput.slice(LEGACY_TRUNCATED_PREFIX.length)
+      : rawOutput;
   return {
     commandLine: inputSummary?.trim()
       ? inputSummary
       : execute
         ? presentation.summary?.trim() || null
         : null,
-    output: outputSummary ?? (execute ? presentation.outputTail : null),
+    output,
+    outputHead: execute ? presentation.outputHead : undefined,
+    outputTruncated,
+    outputTotalBytes: execute ? presentation.outputTotalBytes : undefined,
+    outputOmittedBytes: execute ? presentation.outputOmittedBytes : undefined,
+    outputOmittedLines: execute ? presentation.outputOmittedLines : undefined,
+    outputSpill: execute ? presentation.outputSpill : undefined,
   };
 }

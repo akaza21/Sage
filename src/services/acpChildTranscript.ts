@@ -200,6 +200,18 @@ function childToolPresentation(payload: Record<string, unknown>): unknown {
         exitCode: execution.exitCode ?? null,
         outputTail: execution.outputTail ?? null,
         outputTruncated: execution.outputTruncated ?? false,
+        ...(typeof execution.outputHead === "string" && {
+          outputHead: execution.outputHead,
+        }),
+        ...(typeof execution.outputTotalBytes === "number" && {
+          outputTotalBytes: execution.outputTotalBytes,
+        }),
+        ...(typeof execution.outputOmittedBytes === "number" && {
+          outputOmittedBytes: execution.outputOmittedBytes,
+        }),
+        ...(typeof execution.outputOmittedLines === "number" && {
+          outputOmittedLines: execution.outputOmittedLines,
+        }),
         activity: payload.commandActivity ?? "ordinary",
       };
     }

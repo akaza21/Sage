@@ -205,25 +205,30 @@ where
     ) -> Option<sage_acp_protocol::lifecycle::TurnTerminalOutcome> {
         let cause = self.teardown_cause()?;
         let reason = sage_acp_protocol::lifecycle::TurnTerminalReason::from(cause.clone());
-        let message = match (&cause, self.teardown_detail) {
+        let (message, remediation) = match (&cause, self.teardown_detail) {
             (TeardownCause::RefusedVersion { observed }, _) => {
-                sage_acp_core::refused_version(observed.as_str(), &[])
+                (sage_acp_core::refused_version(observed.as_str(), &[]), None)
             }
-            (_, Some(TeardownDetail::Exit(exit))) => {
-                sage_acp_core::harness_exited_with_error(exit, self.harness_error.as_deref())
-            }
-            (_, Some(TeardownDetail::Structured(structured))) => {
-                sage_acp_core::protocol_error(structured.summary)
-            }
-            (_, Some(TeardownDetail::Frame(failure))) => {
-                sage_acp_core::protocol_error(&failure.summary())
-            }
-            (_, None) => None,
+            (_, Some(TeardownDetail::Exit(exit))) => (
+                sage_acp_core::harness_exited_with_error(exit, self.harness_error.as_deref()),
+                None,
+            ),
+            (_, Some(TeardownDetail::Structured(structured))) => (
+                sage_acp_core::protocol_error(&structured.message()),
+                sage_acp_core::remediation(structured.remediation()),
+            ),
+            (_, Some(TeardownDetail::Frame(failure))) => (
+                sage_acp_core::protocol_error(&failure.summary()),
+                sage_acp_core::remediation(Some(
+                    "Retry the turn; if it repeats, check the harness version.",
+                )),
+            ),
+            (_, None) => (None, None),
         };
         Some(sage_acp_protocol::lifecycle::TurnTerminalOutcome {
             reason,
             message,
-            remediation: None,
+            remediation,
             resets_at_ms: None,
         })
     }

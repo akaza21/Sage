@@ -1,8 +1,14 @@
 export const REFRESH_DEBOUNCE_MS = 50;
+export const PROJECTION_CHANGE_DEBOUNCE_MS = 100;
+
+export interface ScheduleRefreshOptions {
+  delayMs?: number;
+  trailing?: boolean;
+}
 
 export interface CoalescedRefresh {
   now(): void;
-  schedule(beforeLoad?: () => void): void;
+  schedule(beforeLoad?: () => void, options?: ScheduleRefreshOptions): void;
   dispose(): void;
 }
 
@@ -55,14 +61,19 @@ export function coalescedRefresh(
 
   return {
     now,
-    schedule(beforeLoad) {
-      if (disposed || timer) return;
+    schedule(beforeLoad, options) {
+      if (disposed) return;
+      const trailing = options?.trailing === true;
+      if (timer) {
+        if (!trailing) return;
+        clearTimeout(timer);
+      }
       timer = setTimeout(() => {
         timer = null;
         if (disposed) return;
         beforeLoad?.();
         now();
-      }, REFRESH_DEBOUNCE_MS);
+      }, options?.delayMs ?? REFRESH_DEBOUNCE_MS);
     },
     dispose() {
       disposed = true;

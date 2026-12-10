@@ -226,6 +226,29 @@ export function safeToolPresentation(value: unknown): ToolPresentation | null {
     }
     case "execute": {
       const act = value.activity;
+      const head = safeText(value.outputHead, 8_192);
+      const count = (v: unknown) =>
+        Number.isSafeInteger(v) && (v as number) >= 0
+          ? (v as number)
+          : undefined;
+      const rawSpill = value.outputSpill;
+      const spillDigest =
+        isRecord(rawSpill) &&
+        typeof rawSpill.digest === "string" &&
+        /^[0-9a-f]{64}$/.test(rawSpill.digest)
+          ? rawSpill.digest
+          : undefined;
+      const spillTotal = isRecord(rawSpill)
+        ? count(rawSpill.totalBytes)
+        : undefined;
+      const spillLines = isRecord(rawSpill) ? count(rawSpill.lines) : undefined;
+      const outputSpill =
+        spillDigest && spillTotal !== undefined && spillLines !== undefined
+          ? { digest: spillDigest, totalBytes: spillTotal, lines: spillLines }
+          : undefined;
+      const outputTotalBytes = count(value.outputTotalBytes);
+      const outputOmittedBytes = count(value.outputOmittedBytes);
+      const outputOmittedLines = count(value.outputOmittedLines);
       return ok({
         summary: optSummary(),
         cwd: safeOptionalResourceLocation(value.cwd),
@@ -236,6 +259,11 @@ export function safeToolPresentation(value: unknown): ToolPresentation | null {
         ),
         outputTail: safeOptionalText(value.outputTail, 16_384),
         outputTruncated: safeFlag(value.outputTruncated),
+        ...(head !== null && { outputHead: head }),
+        ...(outputTotalBytes !== undefined && { outputTotalBytes }),
+        ...(outputOmittedBytes !== undefined && { outputOmittedBytes }),
+        ...(outputOmittedLines !== undefined && { outputOmittedLines }),
+        ...(outputSpill && { outputSpill }),
         resources: toolRes(),
         activity:
           act === undefined

@@ -265,3 +265,31 @@ export function safeItem(value: unknown): AcpItem | null {
       return null;
   }
 }
+
+/**
+ * Decodes one transcript item, degrading a single malformed or oversized
+ * observation item to an honest `unsupported` placeholder instead of wiping
+ * the entire chat page. Control-plane `permissionRequest` items and rows
+ * missing valid identity still fail closed (`null`).
+ */
+export function safeItemOrDegrade(value: unknown): AcpItem | null {
+  const decoded = safeItem(value);
+  if (decoded !== null) return decoded;
+  if (!isRecord(value) || value.kind === "permissionRequest") return null;
+  const identity = safeItemIdentity(value);
+  if (!identity) return null;
+  const category =
+    typeof value.kind === "string"
+      ? (safeText(value.kind, 128) ?? "oversizedItem")
+      : "unknown";
+  return {
+    ...identity,
+    kind: "unsupported",
+    toolState: null,
+    payload: {
+      category,
+      summary: "Item omitted because its payload exceeded the display limit.",
+      truncated: true,
+    },
+  };
+}

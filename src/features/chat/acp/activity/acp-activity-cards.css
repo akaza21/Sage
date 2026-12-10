@@ -320,6 +320,30 @@
   color: inherit;
 }
 
+.acp-turn-failure__meta {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px var(--space-3);
+  margin: var(--space-1) 0 var(--space-2);
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-normal);
+}
+
+.acp-turn-failure__meta > div {
+  display: contents;
+}
+
+.acp-turn-failure__meta dt {
+  color: var(--color-text-muted);
+  font-weight: var(--font-weight-medium);
+}
+
+.acp-turn-failure__meta dd {
+  margin: 0;
+  color: var(--color-text-primary);
+  overflow-wrap: anywhere;
+}
+
 /* A stopped turn's line sits on the Worked-for row's inset and type. */
 .acp-turn__items > .acp-turn__header .acp-turn__reason {
   padding-inline: var(--space-2);
