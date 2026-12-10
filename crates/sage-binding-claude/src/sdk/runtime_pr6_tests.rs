@@ -1,9 +1,8 @@
 use serde_json::{Value, json};
 
-use super::super::fixture::*;
 use super::super::*;
-use super::prompted;
-use sage_acp_core::{EnvelopeReason, EnvelopeSpec, scan_envelope};
+use super::{ingest, prompted};
+use sage_acp_core::{EnvelopeReason, EnvelopeSpec, NoResources, scan_envelope};
 use sage_acp_protocol::intent::NormalizedPayload;
 
 #[test]
@@ -40,7 +39,7 @@ fn dense_control_request_is_refused_instead_of_echoing_corrupted_input() {
     for _ in 0..40 {
         deep = json!({ "nested": [deep] });
     }
-    let dense_req = json_frame(json!({
+    let dense_req = json_frame(&json!({
         "type": "control_request",
         "request_id": "req-dense-1",
         "request": {
