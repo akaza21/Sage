@@ -145,7 +145,7 @@ export function ToolOutputSliceViewer({
       } catch (err) {
         if (isCancelled()) return;
         const unavailable =
-          err instanceof AcpDesktopError && err.detail.kind === "unavailable";
+          err instanceof AcpDesktopError && err.failure.kind === "unavailable";
         setState((prev) => ({
           ...prev,
           loading: false,
