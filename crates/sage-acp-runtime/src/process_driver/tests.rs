@@ -1167,7 +1167,9 @@ fn malformed_pump_input_process_exit_and_mandatory_failure_all_request_teardown(
                 message: Some(
                     "harness sent a malformed protocol frame: invalid JSON syntax".to_owned()
                 ),
-                remediation: None,
+                remediation: Some(
+                    "Retry the turn; if it repeats, check the harness version.".to_owned(),
+                ),
                 resets_at_ms: None,
             })
         );
@@ -1192,7 +1194,9 @@ fn malformed_pump_input_process_exit_and_mandatory_failure_all_request_teardown(
             Some(sage_acp_protocol::lifecycle::TurnTerminalOutcome {
                 reason: sage_acp_protocol::lifecycle::TurnTerminalReason::HarnessExited,
                 message: Some("harness process exited with code 17".to_owned()),
-                remediation: None,
+                remediation: Some(
+                    "Retry the turn; if it repeats, check the harness version.".to_owned(),
+                ),
                 resets_at_ms: None,
             })
         );
