@@ -258,7 +258,7 @@ fn held_output_splits_over_capacity_events_and_control_egress_in_fifo_order() {
     let events: Vec<AdapterEvent> = (0..20).map(|_| AdapterEvent::Absorbed).collect();
     let egress: Vec<crate::AdapterEgress> = (0..20)
         .map(|idx| {
-            let req = ExternalId::parse(&format!("perm-{idx}")).unwrap();
+            let req = ExternalId::new("permissionRequest", format!("perm-{idx}")).unwrap();
             crate::AdapterEgress::new(
                 OutboundFrame::new(format!(r#"{{"id":{idx},"deny":true}}"#).into_bytes()).unwrap(),
                 EgressToken::mandatory_deny(req, false),
