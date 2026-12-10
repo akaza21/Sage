@@ -43,7 +43,7 @@ describe("AcpChatProjection", () => {
     const { AcpChatProjection: MemoProjection } =
       await import("./AcpChatProjection");
     const initial = page("completed");
-    initial.turns = Array.from({ length: 14 }, (_, index) => {
+    initial.turns = Array.from({ length: 12 }, (_, index) => {
       const turn = structuredClone(initial.turns[0]);
       turn.id = `turn-${index + 1}` as never;
       turn.ordinal = index + 1;
@@ -89,7 +89,7 @@ describe("AcpChatProjection", () => {
     await act(async () => {
       await vi.dynamicImportSettled();
     });
-    await screen.findByText("Unchanged sibling 14");
+    await screen.findByText("Unchanged sibling 12");
     expect(screen.queryByText(/Loading Chat history/)).not.toBeInTheDocument();
     for (const work of container.querySelectorAll<HTMLButtonElement>(
       ".chat-transcript-work__toggle",
@@ -97,7 +97,7 @@ describe("AcpChatProjection", () => {
       expect(work).toHaveAttribute("aria-expanded", "false");
       fireEvent.click(work);
     }
-    await screen.findByText("Retained row 14");
+    await screen.findByText("Retained row 12");
     chatMarkdown.mockClear();
     turnHeader.mockClear();
     turnEditSummary.mockClear();
@@ -105,7 +105,7 @@ describe("AcpChatProjection", () => {
     const before = Array.from(
       container.querySelectorAll<HTMLElement>(".acp-turn"),
     );
-    expect(before).toHaveLength(14);
+    expect(before).toHaveLength(12);
     const revised = structuredClone(initial);
     const changed = revised.turns[6]!;
     changed.revision = "2" as never;
@@ -135,7 +135,7 @@ describe("AcpChatProjection", () => {
     const after = Array.from(
       container.querySelectorAll<HTMLElement>(".acp-turn"),
     );
-    expect(after).toHaveLength(14);
+    expect(after).toHaveLength(12);
     expect(chatMarkdown).toHaveBeenCalledOnce();
     expect(turnHeader).toHaveBeenCalledOnce();
     expect(turnEditSummary).not.toHaveBeenCalled();
@@ -143,7 +143,7 @@ describe("AcpChatProjection", () => {
     expect(after[0]).toBe(before[0]);
     expect(after[6]).toBe(before[6]);
     expect(after[6]).toHaveTextContent("Revised row 7");
-    expect(after[13]).toBe(before[13]);
+    expect(after[11]).toBe(before[11]);
     vi.doUnmock("./ChatMarkdown");
     vi.doUnmock("./TurnHeader");
     vi.doUnmock("./TurnEditSummary");
