@@ -2937,6 +2937,16 @@ fn large_harness_replies_flow_through_active_drain_and_idle_pumps_without_teardo
         )
     };
 
+    #[derive(Default)]
+    struct CaptureTransport(Vec<usize>);
+
+    impl EgressTransport for CaptureTransport {
+        fn write(&mut self, frame: &OutboundFrame) -> FrameWriteOutcome {
+            self.0.push(frame.wire_len());
+            FrameWriteOutcome::Complete
+        }
+    }
+
     runtime().block_on(async {
         // 57 KiB (global.css incident) + 300 KiB (crosses old 256 KiB control batch cap)
         // both arriving in a single multi-frame chunk (active + drain path).
@@ -2950,7 +2960,7 @@ fn large_harness_replies_flow_through_active_drain_and_idle_pumps_without_teardo
             ],
             super::egress::queue().unwrap(),
         );
-        let mut transport = RecordingTransport::default();
+        let mut transport = CaptureTransport::default();
         assert!(pump.push_stdout_chunk(b"{}\n{}\n", 10).await.unwrap());
         assert_eq!(
             pump.flush_one(&mut transport).unwrap(),
@@ -2962,9 +2972,9 @@ fn large_harness_replies_flow_through_active_drain_and_idle_pumps_without_teardo
             FlushDisposition::Written
         );
         assert!(!pump.teardown_required());
-        assert_eq!(transport.frames.len(), 2);
-        assert!(transport.frames[0].len() >= 57 * 1024 - 10);
-        assert!(transport.frames[1].len() >= 300 * 1024 - 10);
+        assert_eq!(transport.0.len(), 2);
+        assert!(transport.0[0] >= 57 * 1024 - 10);
+        assert!(transport.0[1] >= 300 * 1024 - 10);
 
         // Finish turn and exercise idle pump (CompletedPumpParts) with a 300 KiB HarnessReply.
         assert!(pump.push_stdout_chunk(b"{}\n", 12).await.unwrap());
@@ -2972,10 +2982,10 @@ fn large_harness_replies_flow_through_active_drain_and_idle_pumps_without_teardo
             .try_into_completed_parts()
             .unwrap_or_else(|_| panic!("completed parts"));
         completed
-            .push_idle_stdout_chunk(b"{}\n", 13, &mut transport)
+            .accept_idle_stdout_chunk(b"{}\n", 13, &mut transport)
             .await
             .expect("idle pump must admit HarnessReply");
-        assert_eq!(transport.frames.len(), 3);
-        assert!(transport.frames[2].len() >= 300 * 1024 - 10);
+        assert_eq!(transport.0.len(), 3);
+        assert!(transport.0[2] >= 300 * 1024 - 10);
     });
 }

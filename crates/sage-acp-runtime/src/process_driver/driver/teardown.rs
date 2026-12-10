@@ -348,7 +348,11 @@ fn log_teardown_latch(cause: &TeardownCause, detail: Option<&TeardownDetail>) {
                 teardown_class = "frame",
                 teardown_resource = "wire",
                 frame_kind = ?failure.kind,
-                frame_method = failure.method.map(|tag| tag.as_str()).unwrap_or("none"),
+                frame_method = failure
+                    .method
+                    .as_ref()
+                    .map(|tag| tag.as_str())
+                    .unwrap_or("none"),
                 "ACP process driver latched teardown"
             );
         }

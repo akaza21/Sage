@@ -132,7 +132,9 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                 .is_err()
         {
             self.teardown = true;
-            return Err(AdapterPumpError::TeardownRequired);
+            return Err(AdapterPumpError::TeardownRequired(
+                super::super::error::TeardownReason::MandatoryCommitFailed,
+            ));
         }
         self.enqueue(egress).map(drop)
     }
