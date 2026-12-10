@@ -1099,11 +1099,12 @@ fn twelve_sequential_allowed_and_builtin_mcp_permissions_succeed_while_nine_conc
         if idx <= 8 {
             assert!(res.is_ok(), "concurrent pending #{idx} within 8 cap");
         } else {
-            assert_eq!(
-                res.err(),
-                Some(AdapterRuntimeError::MandatoryDenyTeardown),
-                "9th concurrent unresolved permission must reject at the 8-pending cap"
-            );
+            let batch = res.expect("9th concurrent unresolved permission auto-cancels cleanly");
+            assert_eq!(batch.egress().len(), 1);
+            assert!(batch.egress()[0].token().is_reply());
+            let wire: Value = serde_json::from_slice(batch.egress()[0].frame().payload()).unwrap();
+            assert_eq!(wire["id"], "pending-perm-9");
+            assert_eq!(wire["result"]["outcome"]["outcome"], "cancelled");
         }
     }
 }

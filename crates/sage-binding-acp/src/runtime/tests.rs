@@ -506,11 +506,13 @@ fn dense_acp_tool_update_recovers_while_dense_permission_request_fails_closed() 
         "method": "session/request_permission",
         "params": { "sessionId": SESSION, "options": vec![json!({"optionId":"allow","kind":"allow_once"}); 700] }
     }));
-    assert!(
-        fixture
-            .runtime
-            .recover_structural_frame(&dense_perm, StructuralError::ArrayTooLarge, &Mapper)
-            .is_err(),
-        "dense permission request must fail closed"
-    );
+    let refused = fixture
+        .runtime
+        .recover_structural_frame(&dense_perm, StructuralError::ArrayTooLarge, &Mapper)
+        .expect("unadmittable dense permission refuses cleanly instead of tearing down");
+    assert_eq!(refused.egress().len(), 1);
+    assert!(refused.egress()[0].token().is_reply());
+    let wire: Value = serde_json::from_slice(refused.egress()[0].frame().payload()).unwrap();
+    assert_eq!(wire["id"], 99);
+    assert_eq!(wire["error"]["code"], -32000);
 }

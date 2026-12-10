@@ -99,11 +99,11 @@ fn dense_permission_request_and_dense_plan_recover_without_teardown() {
         batch.events().iter().any(|event| matches!(
             event,
             AdapterEvent::Item {
-                payload: NormalizedPayload::Plan { .. },
+                payload: NormalizedPayload::PlanEntries { .. },
                 ..
             }
         )),
-        "recovered dense plan emits Plan item: {:?}",
+        "recovered dense plan emits PlanEntries item: {:?}",
         batch.events()
     );
 }
