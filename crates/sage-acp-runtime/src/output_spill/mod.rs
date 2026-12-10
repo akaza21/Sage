@@ -281,8 +281,7 @@ impl OutputSpillStore {
     ) -> Result<OutputChunk, SpillReadError> {
         if !is_safe_session_id(session_id)
             || !is_hex64(digest)
-            || max_bytes < MIN_SLICE_BYTES
-            || max_bytes > MAX_SLICE_BYTES
+            || !(MIN_SLICE_BYTES..=MAX_SLICE_BYTES).contains(&max_bytes)
         {
             return Err(SpillReadError::InvalidInput);
         }
