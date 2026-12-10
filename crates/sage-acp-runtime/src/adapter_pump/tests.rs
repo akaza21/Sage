@@ -2968,19 +2968,19 @@ fn oversized_file_pair_degrades_preceding_file_change_to_summary_only() {
     runtime().block_on(async {
         let oversized_side = "a".repeat(sage_core::limits::DIFF_SIDE_BYTES_MAX + 128);
         let item_id = identity("diff-oversize");
-        let diff_payload = NormalizedPayload::file_pending(
+        let diff_payload = NormalizedPayload::file_admitted(
             FileChangeFacts {
                 resource: SafeResourceLocation::Unavailable {
                     label: SafeText::new("label", "src/huge.rs").unwrap(),
                     display_resource: None,
-                    reason:
-                        sage_acp_protocol::intent::UnavailableResourceReason::OutsideProjectRoot,
+                    reason: sage_acp_protocol::intent::UnavailableResourceReason::Foreign,
                 },
                 summary: SafeText::new("summary", "Edited huge file").unwrap(),
                 additions: Some(10),
                 deletions: Some(5),
-                operation: FileChangeOperation::Modify,
+                operation: FileChangeOperation::Updated,
             },
+            0,
             (oversized_side.len() as u64, 16),
             "c".repeat(64),
         );

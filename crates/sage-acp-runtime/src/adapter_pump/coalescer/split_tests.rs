@@ -21,7 +21,7 @@ fn test_scope(chat_id: &str) -> TurnScope {
 
 fn streaming_tool_fact(chat_id: &str, external_id: &str, out: &str) -> NormalizedFact {
     let payload = NormalizedPayload::ToolCall {
-        category: ToolCategory::Command,
+        category: ToolCategory::Execute,
         label: SafeText::new("label", "cargo test").unwrap(),
         input_summary: None,
         output_summary: Some(SafeText::new("outputSummary", out.to_owned()).unwrap()),
@@ -35,7 +35,7 @@ fn streaming_tool_fact(chat_id: &str, external_id: &str, out: &str) -> Normalize
             scope: test_scope(chat_id),
             external_item_id: ExternalId::new("item", external_id).unwrap(),
             lifecycle: ItemLifecycle::Streaming,
-            tool_state: Some(ToolState::Running),
+            tool_state: Some(ToolState::InProgress),
             payload,
             payload_digest: String::new(),
             encoded_payload: None,
@@ -120,18 +120,19 @@ fn coalescer_splits_over_4mib_preserving_atomic_file_pairs() {
     let old_text = "old\n".repeat(40_000);
     let new_text = "new\n".repeat(40_000);
     let diff_id = ExternalId::new("item", "diff-pair").unwrap();
-    let diff_payload = NormalizedPayload::file_pending(
+    let diff_payload = NormalizedPayload::file_admitted(
         FileChangeFacts {
             resource: SafeResourceLocation::Unavailable {
                 label: SafeText::new("label", "src/main.rs").unwrap(),
                 display_resource: None,
-                reason: sage_acp_protocol::intent::UnavailableResourceReason::OutsideProjectRoot,
+                reason: sage_acp_protocol::intent::UnavailableResourceReason::Foreign,
             },
             summary: SafeText::new("summary", "Updated src/main.rs").unwrap(),
             additions: Some(1),
             deletions: Some(1),
-            operation: FileChangeOperation::Modify,
+            operation: FileChangeOperation::Updated,
         },
+        0,
         (old_text.len() as u64, new_text.len() as u64),
         "b".repeat(64),
     );

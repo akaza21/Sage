@@ -271,10 +271,6 @@ fn degrade_observation_payload(
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "destructured ToolCall variant fields"
-)]
 fn degrade_tool_call(
     category: sage_acp_protocol::intent::ToolCategory,
     label: SafeText<512>,
