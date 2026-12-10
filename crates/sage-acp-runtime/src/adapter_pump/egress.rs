@@ -182,6 +182,9 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         if delivery_unknown || (mandatory && disposition != FlushDisposition::Written) {
             self.teardown = true;
         }
+        if delivery_unknown && is_reply {
+            return Ok(disposition);
+        }
         if result.is_err() {
             self.teardown = true;
             return Err(AdapterPumpError::TeardownRequired(if is_reply {

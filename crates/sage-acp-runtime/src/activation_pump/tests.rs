@@ -934,13 +934,16 @@ fn activation_pump_admits_large_harness_reply_during_session_load() {
 
     runtime().block_on(async {
         let advertised = capabilities(true, true);
-        let mut payload = b"{\"jsonrpc\":\"2.0\",\"id\":9,\"result\":{\"content\":\"".to_vec();
-        payload.resize(300 * 1024, b'y');
-        payload.extend_from_slice(b"\"}}");
-        let reply_egress = AdapterEgress::new(
-            OutboundFrame::new(payload).expect("reply frame"),
-            EgressToken::harness_reply(HarnessReplyKind::FsRead),
-        );
+        let make_reply_batch = || {
+            let mut payload = b"{\"jsonrpc\":\"2.0\",\"id\":9,\"result\":{\"content\":\"".to_vec();
+            payload.resize(300 * 1024, b'y');
+            payload.extend_from_slice(b"\"}}");
+            let reply_egress = AdapterEgress::new(
+                OutboundFrame::new(payload).expect("reply frame"),
+                EgressToken::harness_reply(HarnessReplyKind::FsRead),
+            );
+            AdapterBatch::new(Vec::new(), vec![reply_egress]).expect("reply batch")
+        };
         let batches = vec![
             AdapterBatch::new(
                 vec![AdapterEvent::Initialized {
@@ -949,7 +952,8 @@ fn activation_pump_admits_large_harness_reply_during_session_load() {
                 vec![],
             )
             .unwrap(),
-            AdapterBatch::new(Vec::new(), vec![reply_egress]).expect("reply batch"),
+            make_reply_batch(),
+            make_reply_batch(),
             AdapterBatch::new(
                 vec![AdapterEvent::SessionReady {
                     id: identity("loaded-1", RuntimeEpoch::new(7).unwrap()),
@@ -972,14 +976,28 @@ fn activation_pump_admits_large_harness_reply_during_session_load() {
         )
         .await;
         let mut transport = CaptureActivationTransport::default();
-        // First inbound frame during session/load produces a 300 KiB HarnessReply.
+        // First inbound frame during session/load writes a 300 KiB HarnessReply cleanly.
         push_frame(&mut pump, 2)
             .await
             .expect("reply admitted during activation");
         while let ActivationFlush::Written = pump.flush_one(&mut transport).expect("flush") {}
         assert!(transport.0.iter().any(|&len| len >= 300 * 1024));
+        // Second reply hitting ZeroByteFailure must NOT re-queue session/load or advance phase.
+        push_frame(&mut pump, 3)
+            .await
+            .expect("second reply admitted during activation");
+        let mut zero_transport = Transport(VecDeque::from([FrameWriteOutcome::ZeroByteFailure]));
+        assert_eq!(
+            pump.flush_one(&mut zero_transport)
+                .expect("zero byte reply"),
+            ActivationFlush::RetriedZeroBytes
+        );
+        assert_eq!(
+            pump.flush_one(&mut transport).expect("idle after reply"),
+            ActivationFlush::Idle
+        );
         // Session load then completes cleanly without teardown.
-        push_frame(&mut pump, 3).await.expect("session ready");
+        push_frame(&mut pump, 4).await.expect("session ready");
         assert!(!pump.teardown_required());
         let parts = pump.try_into_idle_parts().ok().expect("idle parts");
         assert_eq!(parts.session().external_session_id.as_str(), "loaded-1");

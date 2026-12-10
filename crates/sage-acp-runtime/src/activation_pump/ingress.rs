@@ -11,6 +11,7 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
             return Ok(ActivationFlush::Idle);
         };
         let outcome = transport.write(egress.frame());
+        let is_reply = egress.token().is_reply();
         let token = egress.into_token();
         let resolution = EgressResolution::from(outcome);
         let disposition = match outcome {
@@ -18,15 +19,20 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
             FrameWriteOutcome::ZeroByteFailure => ActivationFlush::RetriedZeroBytes,
             FrameWriteOutcome::DeliveryUnknown { .. } => ActivationFlush::DeliveryUnknown,
         };
-        if self.adapter.resolve_egress(token, resolution).is_err() {
+        let resolved = self.adapter.resolve_egress(token, resolution);
+        if matches!(outcome, FrameWriteOutcome::DeliveryUnknown { .. }) {
+            self.fail_closed();
+            return Ok(ActivationFlush::DeliveryUnknown);
+        }
+        if resolved.is_err() {
             self.fail_closed();
             return Err(ActivationPumpError::TeardownRequired);
         }
+        if is_reply {
+            return Ok(disposition);
+        }
         match outcome {
-            FrameWriteOutcome::DeliveryUnknown { .. } => {
-                self.fail_closed();
-                Ok(ActivationFlush::DeliveryUnknown)
-            }
+            FrameWriteOutcome::DeliveryUnknown { .. } => unreachable!("handled above"),
             FrameWriteOutcome::ZeroByteFailure => {
                 self.retry_zero_bytes()?;
                 Ok(disposition)

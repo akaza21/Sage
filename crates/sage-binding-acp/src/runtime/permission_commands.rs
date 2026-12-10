@@ -139,17 +139,23 @@ impl StandardAcpRuntime {
         resolution: EgressResolution,
     ) -> Result<(), AdapterRuntimeError> {
         if token.is_reply() {
+            let reply_kind = token
+                .reply_kind()
+                .map(|kind| kind.as_str())
+                .unwrap_or("unknown");
             return match resolution {
-                EgressResolution::Queued
-                | EgressResolution::Written
-                | EgressResolution::WriteZeroBytes => Ok(()),
+                EgressResolution::Queued | EgressResolution::Written => Ok(()),
+                EgressResolution::WriteZeroBytes => {
+                    tracing::warn!(
+                        reply_kind,
+                        "ACP harness reply write returned zero bytes; leaving process-exit path to settle"
+                    );
+                    Ok(())
+                }
                 EgressResolution::QueueRejected => {
                     tracing::warn!(
-                        reply_kind = token
-                            .reply_kind()
-                            .map(|kind| kind.as_str())
-                            .unwrap_or("unknown"),
-                        "ACP harness reply queue rejected; degrading without teardown"
+                        reply_kind,
+                        "ACP harness reply queue rejected; returning non-mandatory backpressure"
                     );
                     Ok(())
                 }
