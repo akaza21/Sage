@@ -444,10 +444,19 @@ describe("ACP transcript cache (Phase 2.3) & incremental deltas (Phase 4.1)", ()
         });
       });
 
-    // Three streamed tokens: the whole-page reader follows each one...
+    const flushFrame = () =>
+      act(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => resolve()),
+          ),
+      );
+
+    // Three streamed tokens coalesced into 1 rAF commit: the whole-page reader follows them...
     stream("2", "Hello,");
     stream("3", "Hello, streaming");
     stream("4", "Hello, streaming world");
+    await flushFrame();
     expect(whole.result.current?.projectionRevision).toBe("8");
     expect(textOf(whole.result.current)).toBe("Hello, streaming world");
     // ...while the owner and the structural reader never re-render.
@@ -457,11 +466,64 @@ describe("ACP transcript cache (Phase 2.3) & incremental deltas (Phase 4.1)", ()
     // Completing the reply is structural: the reader takes the latest page
     // once, and the owner still renders nothing.
     stream("5", "Hello, streaming world!", "completed");
+    await flushFrame();
     expect(renders.structural).toBe(settled.structural + 1);
     expect(structural.result.current?.projectionRevision).toBe("9");
     expect(textOf(structural.result.current)).toBe("Hello, streaming world!");
     expect(renders.owner).toBe(settled.owner);
     expect(ipc.invoke).toHaveBeenCalledTimes(1);
+
+    // Advancing nativeTransitionEpoch on the same chat must not re-fetch getGoalChatPage.
+    act(() => {
+      useWorkbenchStore.setState((s) => ({
+        nativeTransitionEpoch: s.nativeTransitionEpoch + 1,
+      }));
+    });
+    await flushFrame();
+    expect(ipc.invoke).toHaveBeenCalledTimes(1);
+
+    // Other-chat deltas are dropped before queuing; hidden visibility and 64-event
+    // bursts flush immediately without waiting for requestAnimationFrame.
+    const rafSpy = vi.spyOn(globalThis, "requestAnimationFrame");
+    rafSpy.mockClear();
+    act(() => {
+      emitNative("acp-projection-delta-v1", {
+        projectId,
+        chatId: "chat-other",
+        sessionId,
+        projectionRevision: "100",
+        turnId: "turn-other",
+        items: [makeItem("chat-other", "turn-other", "item-o", 1, "1", "nope")],
+      });
+    });
+    expect(rafSpy).not.toHaveBeenCalled();
+
+    const visDesc = Object.getOwnPropertyDescriptor(
+      document,
+      "visibilityState",
+    );
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => "hidden",
+    });
+    try {
+      stream("6", "Hidden flush");
+      expect(whole.result.current?.projectionRevision).toBe("10");
+      expect(textOf(whole.result.current)).toBe("Hidden flush");
+      expect(rafSpy).not.toHaveBeenCalled();
+    } finally {
+      if (visDesc) Object.defineProperty(document, "visibilityState", visDesc);
+      else Reflect.deleteProperty(document, "visibilityState");
+    }
+
+    // Visible burst of 64 events flushes synchronously at the cap without waiting for rAF.
+    rafSpy.mockImplementation(() => 999);
+    for (let i = 7; i <= 70; i += 1) {
+      stream(String(i), `Chunk ${i}`);
+    }
+    expect(whole.result.current?.projectionRevision).toBe("74");
+    expect(textOf(whole.result.current)).toBe("Chunk 70");
+    rafSpy.mockRestore();
 
     structural.unmount();
     whole.unmount();

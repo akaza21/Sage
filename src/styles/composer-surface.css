@@ -213,9 +213,78 @@
 }
 
 .composer__mic[aria-pressed="true"] {
-  color: var(--color-danger);
-  background: var(--color-danger-muted);
+  --voice-level: 0;
+  color: var(--color-status-foreground);
+  background: var(--color-danger);
+  border-color: var(--color-danger);
+  border-radius: var(--radius-pill);
   opacity: 1;
+}
+
+.composer__mic[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--color-danger);
+  color: var(--color-status-foreground);
+  filter: brightness(1.06);
+}
+
+.composer__mic-bars {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  height: 14px;
+}
+
+.composer__mic-bars > span {
+  width: 2.5px;
+  height: 12px;
+  border-radius: var(--radius-pill);
+  background: currentColor;
+  transform-origin: center;
+  transition: transform 60ms linear;
+  transform: scaleY(calc(0.24 + var(--voice-level, 0) * 0.65));
+}
+
+.composer__mic-bars > span:nth-child(2) {
+  transform: scaleY(calc(0.28 + var(--voice-level, 0) * 0.72));
+}
+
+.composer__mic-bars > span:nth-child(3) {
+  transform: scaleY(calc(0.24 + var(--voice-level, 0) * 0.6));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer__mic-bars > span {
+    transition: none;
+    transform: scaleY(0.55);
+  }
+}
+
+.composer__dictation-mirror {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  padding: var(--space-2) var(--space-2) var(--space-1);
+  color: var(--color-text-emphasis);
+  font-family: inherit;
+  font-size: var(--font-size-md);
+  line-height: var(--line-height-normal);
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: break-word;
+}
+
+.composer__dictation-interim {
+  color: var(--color-text-muted);
+  font-style: italic;
+}
+
+.composer textarea[data-dictation-interim="true"] {
+  position: relative;
+  color: transparent;
+  caret-color: var(--color-text-emphasis);
+  background: transparent;
 }
 
 .composer__context-item--usage {

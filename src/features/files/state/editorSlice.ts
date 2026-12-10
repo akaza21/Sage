@@ -208,13 +208,22 @@ export const createEditorSlice: StateCreator<
       );
     },
 
-    flushActiveEditor: () =>
-      enqueueEditorOperation(async () => {
-        const active = get().activeEditor;
-        if (!loadedController && (!active || active.phase !== "ready")) return;
-        const ctrl = loadedController ?? (await loadEditorController());
-        await ctrl.flush(editorState);
-      }),
+    flushActiveEditor: () => {
+      const active = get().activeEditor;
+      if (
+        !loadedController &&
+        (active?.phase !== "ready" ||
+          (active.revision === active.persistedRevision &&
+            !active.document.dirty))
+      )
+        return Promise.resolve();
+      return enqueueEditorOperation(async () => {
+        if (!loadedController && get().activeEditor?.phase !== "ready") return;
+        await (loadedController ?? (await loadEditorController())).flush(
+          editorState,
+        );
+      });
+    },
 
     saveActiveEditor: async () => {
       const savedResource = await runEditorTransition(

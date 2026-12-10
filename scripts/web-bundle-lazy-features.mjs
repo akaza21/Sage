@@ -15,7 +15,7 @@
 
 // Finite catalog input capacity, independent of the byte budgets below.
 // Agent and Editor features share this catalog, including demand-only tools.
-const MAX_LAZY_FEATURES = 142;
+const MAX_LAZY_FEATURES = 143;
 const MAX_REASON_LENGTH = 200;
 const LAZY_GROUP_KEY = /^[a-z0-9][a-z0-9-]*$/u;
 const LAZY_ENTRY_PATH = /^src\/[\w./-]+\.(?:ts|tsx)$/u;

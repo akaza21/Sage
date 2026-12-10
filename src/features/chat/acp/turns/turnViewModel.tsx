@@ -250,3 +250,19 @@ export function buildTurnParts(
     stopped ? null : header,
   ] as const;
 }
+
+export function estimateTurnBlockCount(turn: TurnProjection): number {
+  let count =
+    1 +
+    Math.max(0, turn.items.length - 6) +
+    Math.max(0, turn.activities.length - 4);
+  for (const item of turn.items) {
+    if (
+      item.kind === "text" &&
+      item.payload.role === "assistant" &&
+      item.payload.text.length > 2_400
+    )
+      count += Math.ceil(item.payload.text.length / 1_800);
+  }
+  return count;
+}

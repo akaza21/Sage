@@ -33,7 +33,6 @@ import {
 import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
 import {
   activeReviewSession,
-  EDITOR_DOCK_SELECTOR,
   edgeStyle,
   RESIZE_EDGES,
   reviewChatTitle,
@@ -283,8 +282,8 @@ export function EditorChatPopover() {
           />
         </div>
       </header>
-      <AgentChatOwnerScopeContext.Provider value>
-        <AgentSessionChromeContext.Provider value={noop}>
+      <AgentChatOwnerScopeContext value>
+        <AgentSessionChromeContext value={noop}>
           <div
             className="editor-chat-popover__body"
             data-chat-id={activeSession.chatId}
@@ -297,8 +296,8 @@ export function EditorChatPopover() {
               )}
             />
           </div>
-        </AgentSessionChromeContext.Provider>
-      </AgentChatOwnerScopeContext.Provider>
+        </AgentSessionChromeContext>
+      </AgentChatOwnerScopeContext>
       {isDocked ? (
         <div
           className="editor-chat-popover__resize editor-chat-popover__dock-resize"
@@ -341,10 +340,7 @@ export function EditorChatPopover() {
     </aside>
   );
 
-  const dockTarget = isFloating
-    ? null
-    : (globalThis.document?.querySelector(EDITOR_DOCK_SELECTOR) ?? null);
-  return dockTarget ? createPortal(popoverNode, dockTarget) : popoverNode;
+  return rz.host ? createPortal(popoverNode, rz.host) : popoverNode;
 }
 
 export default EditorChatPopover;

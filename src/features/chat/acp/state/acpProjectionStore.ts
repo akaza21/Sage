@@ -87,7 +87,7 @@ interface AcpProjectionState {
     page: AcpChatPage,
   ) => ProjectionCommitDisposition;
   applyProjectionDelta: (
-    event: AcpProjectionDeltaEvent,
+    event: AcpProjectionDeltaEvent | readonly AcpProjectionDeltaEvent[],
     patchPage: (
       current: AcpChatPage,
       event: AcpProjectionDeltaEvent,
@@ -143,15 +143,6 @@ const initialState = {
 
 export function createAcpProjectionStore(options?: { sharedCache?: boolean }) {
   const sharedCache = options?.sharedCache ?? false;
-  const persistCache = (
-    page: AcpChatPage,
-    retainedBytes: number,
-    retentionIncomplete: boolean,
-  ) => {
-    if (sharedCache) {
-      writeCachedAcpPage({ page, retainedBytes, retentionIncomplete });
-    }
-  };
   return create<AcpProjectionState>((set, get) => {
     const commitPage = (
       state: AcpProjectionState,
@@ -161,7 +152,8 @@ export function createAcpProjectionStore(options?: { sharedCache?: boolean }) {
       extra: Partial<AcpProjectionState>,
     ) => {
       const retentionIncomplete = state.retentionIncomplete || incomplete;
-      persistCache(page, retainedBytes, retentionIncomplete);
+      if (sharedCache)
+        writeCachedAcpPage({ page, retainedBytes, retentionIncomplete });
       set({ page, retainedBytes, retentionIncomplete, ...extra });
     };
     const takePending = <K extends "pendingChange" | "pendingConfigChange">(
@@ -171,6 +163,13 @@ export function createAcpProjectionStore(options?: { sharedCache?: boolean }) {
       if (pending) set({ [key]: null });
       return pending;
     };
+    const staleIntent = (s: AcpProjectionState, i: AcpPageLoadIntent) =>
+      s[loadSlot(i)]?.requestSequence !== i.requestSequence ||
+      !sameScope(s.scope, i);
+    const sameChatScope = (
+      s: AcpProjectionState,
+      e: { projectId: string; chatId: string },
+    ) => s.scope?.projectId === e.projectId && s.scope.chatId === e.chatId;
     return {
       ...initialState,
 
@@ -232,8 +231,7 @@ export function createAcpProjectionStore(options?: { sharedCache?: boolean }) {
           [errorField(intent)]: null,
         };
         if (
-          state[loadSlot(intent)]?.requestSequence !== intent.requestSequence ||
-          !sameScope(state.scope, intent) ||
+          staleIntent(state, intent) ||
           page.projectId !== intent.projectId ||
           page.chatId !== intent.chatId
         ) {
@@ -269,12 +267,7 @@ export function createAcpProjectionStore(options?: { sharedCache?: boolean }) {
 
       failPageLoad: (intent, message) => {
         const state = get();
-        if (
-          state[loadSlot(intent)]?.requestSequence !== intent.requestSequence ||
-          !sameScope(state.scope, intent)
-        ) {
-          return false;
-        }
+        if (staleIntent(state, intent)) return false;
         set({ [loadSlot(intent)]: null, [errorField(intent)]: message });
         return true;
       },
@@ -312,45 +305,43 @@ export function createAcpProjectionStore(options?: { sharedCache?: boolean }) {
         return "accepted";
       },
 
-      applyProjectionDelta: (event, patchPage) => {
+      applyProjectionDelta: (input, patchPage) => {
         const state = get();
-        if (
-          state.scope?.projectId !== event.projectId ||
-          state.scope.chatId !== event.chatId
-        )
-          return "ignoredStale";
-        if (!state.page) return "requiresRefresh";
-        const cmp = compareDecimalRevision(
-          event.projectionRevision,
-          state.page.projectionRevision,
-        );
-        if (cmp === null || cmp <= 0) return "ignoredStale";
-        const patched = patchPage(state.page, event);
-        if (!patched) return "requiresRefresh";
-        const retained = trimToByteLimit(patched);
+        let page = state.page;
+        let lastDelta = state.lastDelta;
+        let disposition: ProjectionDeltaDisposition = "ignoredStale";
+        for (const event of Array.isArray(input) ? input : [input]) {
+          if (!sameChatScope(state, event)) continue;
+          if (!page) return "requiresRefresh";
+          const cmp = compareDecimalRevision(
+            event.projectionRevision,
+            page.projectionRevision,
+          );
+          if (cmp === null || cmp <= 0) continue;
+          const patched = patchPage(page, event);
+          if (!patched) return "requiresRefresh";
+          page = patched;
+          lastDelta = {
+            sessionId: event.sessionId,
+            projectionRevision: event.projectionRevision,
+          };
+          disposition = "applied";
+        }
+        if (disposition !== "applied" || !page) return disposition;
+        const retained = trimToByteLimit(page);
         commitPage(
           state,
           retained.page,
           retained.retainedBytes,
           retained.retentionIncomplete,
-          {
-            lastDelta: {
-              sessionId: event.sessionId,
-              projectionRevision: event.projectionRevision,
-            },
-            error: null,
-          },
+          { lastDelta, error: null },
         );
         return "applied";
       },
 
       enqueueProjectionChange: (event) => {
         const state = get();
-        if (
-          state.scope?.projectId !== event.projectId ||
-          state.scope.chatId !== event.chatId
-        )
-          return "ignoredStale";
+        if (!sameChatScope(state, event)) return "ignoredStale";
         if (
           state.lastDelta?.sessionId === event.sessionId &&
           (compareDecimalRevision(

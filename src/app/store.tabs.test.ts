@@ -1409,4 +1409,47 @@ describe("workbench resource and project navigation", () => {
     expect(repository).toHaveBeenCalledOnce();
     expect(directory).toHaveBeenCalledWith(resource(""));
   });
+
+  it("defers Explorer reveal while Explorer is hidden and reveals selectedResource when Explorer opens", async () => {
+    const nested = resource("src/nested/file.ts");
+    vi.spyOn(editorPort, "openEditorDocument").mockResolvedValue(
+      document(nested, "export const x = 1;\n", 0, false),
+    );
+    const listDir = vi.spyOn(projectPort, "listDirectory").mockResolvedValue({
+      resource: resource(""),
+      entries: [],
+      truncated: false,
+    });
+    useWorkbenchStore.setState({
+      sidebarOpen: true,
+      sidebarView: "search",
+      expandedDirectories: {},
+    });
+
+    await useWorkbenchStore.getState().openFile(nested);
+    expect(listDir).not.toHaveBeenCalled();
+    expect(useWorkbenchStore.getState().expandedDirectories).toEqual({});
+
+    useWorkbenchStore.getState().setSidebarView("explorer");
+    await vi.waitFor(() => {
+      expect(useWorkbenchStore.getState().expandedDirectories).toMatchObject({
+        [resourceKey(resource("src"))]: true,
+        [resourceKey(resource("src/nested"))]: true,
+      });
+    });
+
+    // Also reveals when sidebar is re-opened via toggleSidebar on Explorer.
+    useWorkbenchStore.setState({
+      sidebarOpen: false,
+      sidebarView: "explorer",
+      expandedDirectories: {},
+    });
+    useWorkbenchStore.getState().toggleSidebar();
+    await vi.waitFor(() => {
+      expect(useWorkbenchStore.getState().expandedDirectories).toMatchObject({
+        [resourceKey(resource("src"))]: true,
+        [resourceKey(resource("src/nested"))]: true,
+      });
+    });
+  });
 });

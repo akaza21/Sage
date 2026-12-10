@@ -7,14 +7,18 @@ import {
   type RefObject,
 } from "react";
 
-import { dispatchFlushActiveEditor } from "../../../app/workbenchReads";
+import {
+  dispatchFlushActiveEditor,
+  useNativeTransitionEpoch,
+  useProjectGeneration,
+  useProjectTransitioning,
+} from "../../../app/workbenchReads";
 import {
   dispatchConsumeFileNavigationTarget,
+  dispatchLoadEditor,
   dispatchSaveActiveEditor,
-  dispatchUpdateEditorContent,
   filesEditorBridge,
   useActiveFileDocument,
-  dispatchLoadEditor,
   useFileNavigationTarget,
 } from "../state/fileEditorSelectors";
 import { resourceKey, sameResource } from "../../../domain/resourceIdentity";
@@ -30,11 +34,6 @@ import {
   registerSaveFormatting,
   useFileEditorLifecycle,
 } from "./useFileEditorLifecycle";
-import {
-  useNativeTransitionEpoch,
-  useProjectGeneration,
-  useProjectTransitioning,
-} from "../../../app/workbenchReads";
 
 registerSaveFormatting();
 
@@ -52,37 +51,28 @@ export function useFileSurfaceModel(
   const fileNavigationTarget = useFileNavigationTarget();
   const projectGeneration = useProjectGeneration();
   const nativeTransitionEpoch = useNativeTransitionEpoch();
-  const loadEditor = dispatchLoadEditor;
-  const updateEditorContent = dispatchUpdateEditorContent;
-  const flushActiveEditor = dispatchFlushActiveEditor;
-  const saveActiveEditor = dispatchSaveActiveEditor;
-  const consumeFileNavigationTarget = dispatchConsumeFileNavigationTarget;
-  const controller = getFileEditorController();
-  const watchBridge = filesEditorBridge;
   const currentEditor =
     editor?.phase === "ready" && sameResource(editor.resource, resource)
       ? editor
       : null;
-  const watchedResource = currentEditor ? resource : undefined;
   const content = currentEditor?.content ?? "";
-  const largeFile = currentEditor ? isLargeFileContent(content) : false;
-  useFileEditorLifecycle(controller, {
+  useFileEditorLifecycle(getFileEditorController(), {
     resource,
     editor,
     dirty: tab.dirty,
     readOnly,
-    skipPeriodicSnapshot: largeFile,
-    loadEditor,
-    flushActiveEditor,
-    saveActiveEditor,
+    skipPeriodicSnapshot: !!currentEditor && isLargeFileContent(content),
+    loadEditor: dispatchLoadEditor,
+    flushActiveEditor: dispatchFlushActiveEditor,
+    saveActiveEditor: dispatchSaveActiveEditor,
   });
   const editorFocusBoundary = useCallback(
     () => editorInputRef.current?.view()?.dom ?? null,
     [editorInputRef],
   );
   const unwatchedMessage = useEditorExternalWatch(
-    watchedResource,
-    watchBridge,
+    currentEditor ? resource : undefined,
+    filesEditorBridge,
     editorFocusBoundary,
   );
   // Not being watched is a compact header warning, never an editor notice.
@@ -103,28 +93,25 @@ export function useFileSurfaceModel(
       projectTransitioning ||
       fileNavigationTarget.transitionEpoch !== nativeTransitionEpoch ||
       fileNavigationTarget.projectGeneration !== projectGeneration ||
-      editor?.phase !== "ready" ||
-      !sameResource(editor.resource, fileNavigationTarget.resource) ||
-      !sameResource(resource, fileNavigationTarget.resource)
+      !currentEditor ||
+      !sameResource(currentEditor.resource, fileNavigationTarget.resource)
     ) {
       return;
     }
     const selection = fileNavigationSelection(
-      contentText(editor.content),
+      contentText(currentEditor.content),
       fileNavigationTarget,
     );
     input.focus();
     input.setSelection(selection.start, selection.end);
-    consumeFileNavigationTarget(fileNavigationTarget);
+    dispatchConsumeFileNavigationTarget(fileNavigationTarget);
   }, [
-    consumeFileNavigationTarget,
-    editor,
+    currentEditor,
     editorInputRef,
     fileNavigationTarget,
     nativeTransitionEpoch,
     projectGeneration,
     projectTransitioning,
-    resource,
   ]);
   const closeFind = () => {
     setFindRequest(null);
@@ -138,11 +125,13 @@ export function useFileSurfaceModel(
     const { from, to } = view?.state.selection.main ?? { from: 0, to: 0 };
     let raw = typing ? "" : (view?.state.sliceDoc(from, to) ?? "");
     const sel = !typing && !raw && view ? getSelection() : null;
+    const dom = view?.contentDOM;
     if (
       sel &&
+      dom &&
       !sel.isCollapsed &&
-      view!.contentDOM.contains(sel.anchorNode) &&
-      view!.contentDOM.contains(sel.focusNode)
+      dom.contains(sel.anchorNode) &&
+      dom.contains(sel.focusNode)
     )
       raw = sel.toString();
     const selected = raw.replace(/\r?\n$/, "");
@@ -163,8 +152,6 @@ export function useFileSurfaceModel(
     // A File surface only receives state for its own resource.
     editor: sameResource(shownEditor?.resource, resource) ? shownEditor : null,
     projectTransitioning,
-    updateEditorContent,
-    saveActiveEditor,
     openFind,
     closeFind,
     hideFind: () => setFindRequest(null),

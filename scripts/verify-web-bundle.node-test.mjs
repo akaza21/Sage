@@ -27,26 +27,26 @@ const pathLimits = Object.fromEntries(
   Object.keys(WEB_BUNDLE_PATH_ROOTS).map((name) => [name, 1000]),
 );
 
-test("lazy feature catalog admits 142 distinct entries and rejects 143", () => {
+test("lazy feature catalog admits 143 distinct entries and rejects 144", () => {
   const manifestLazy = Object.fromEntries(
-    Array.from({ length: 143 }, (_, index) => [
+    Array.from({ length: 144 }, (_, index) => [
       `deferred-${index}`,
       `src/features/Deferred${index}.tsx`,
     ]),
   );
-  const features = Array.from({ length: 142 }, (_, index) => ({
+  const features = Array.from({ length: 143 }, (_, index) => ({
     group: `deferred-${index}`,
     maxGzipBytes: 1000,
     reason: "Explicitly opened deferred surface.",
   }));
   const parsed = parseLazyFeatureBudgets(features, [], manifestLazy);
-  assert.equal(parsed.length, 142);
+  assert.equal(parsed.length, 143);
   assert.equal(parsed[0].group, "deferred-0");
   assert.equal(parsed[0].entry, "src/features/Deferred0.tsx");
   assert.throws(
     () =>
       parseLazyFeatureBudgets(
-        [...features, { ...features[0], group: "deferred-142" }],
+        [...features, { ...features[0], group: "deferred-143" }],
         [],
         manifestLazy,
       ),

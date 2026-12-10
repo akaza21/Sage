@@ -1,4 +1,4 @@
-import { useContext, useEffect, useLayoutEffect } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo } from "react";
 import { useStore } from "zustand";
 import { useShallowRead } from "../state/acpPageSelectors";
 
@@ -10,6 +10,7 @@ import {
 import { useActiveTabKind } from "../../state/selectors";
 import type {
   AcpChatPage,
+  AcpProjectionDeltaEvent,
   ProjectGeneration,
   SageChatId,
   SageProjectId,
@@ -27,7 +28,7 @@ import { coalescedRefresh } from "./coalescedRefresh";
 import { harnessSignInFailures } from "../../../../services/acpHarnessDesktop";
 import {
   useProjectGeneration,
-  useNativeTransitionEpoch,
+  readNativeTransitionEpoch,
   useProjectTransitioning,
   useActiveTabId,
   useOpenProjectId,
@@ -85,7 +86,6 @@ export function useAcpChatProjection<T>(
     (!!boundChatId && owners?.has(boundChatId) === true);
   const projectId = useOpenProjectId();
   const projectGeneration = useProjectGeneration();
-  const nativeTransitionEpoch = useNativeTransitionEpoch();
   const projectTransitioning = useProjectTransitioning();
   const activeTabId = useActiveTabId();
   const activeTabKind = useActiveTabKind();
@@ -103,39 +103,37 @@ export function useAcpChatProjection<T>(
     return () => releaseAcpProjectionStore(boundChatId);
   }, [boundChatId, externallyOwned]);
 
+  const scope = useMemo(
+    () =>
+      !externallyOwned &&
+      enabled &&
+      projectId &&
+      resolvedChatId &&
+      !projectTransitioning
+        ? {
+            projectId: projectId as SageProjectId,
+            projectGeneration: String(projectGeneration) as ProjectGeneration,
+            chatId: resolvedChatId as SageChatId,
+          }
+        : null,
+    [
+      enabled,
+      externallyOwned,
+      projectGeneration,
+      projectId,
+      projectTransitioning,
+      resolvedChatId,
+    ],
+  );
+
   useLayoutEffect(() => {
-    if (externallyOwned) return;
-    if (!enabled || !projectId || !resolvedChatId || projectTransitioning) {
-      return;
-    }
-    store.getState().activateScope({
-      projectId: projectId as SageProjectId,
-      projectGeneration: String(projectGeneration) as ProjectGeneration,
-      chatId: resolvedChatId as SageChatId,
-    });
-  }, [
-    enabled,
-    externallyOwned,
-    projectGeneration,
-    projectId,
-    projectTransitioning,
-    resolvedChatId,
-    store,
-  ]);
+    if (scope) store.getState().activateScope(scope);
+  }, [scope, store]);
 
   useEffect(() => {
-    const s = store.getState();
     if (externallyOwned) return;
-    if (!enabled || !projectId || !resolvedChatId || projectTransitioning) {
-      s.clear(true);
-      return;
-    }
-
-    const scope = {
-      projectId: projectId as SageProjectId,
-      projectGeneration: String(projectGeneration) as ProjectGeneration,
-      chatId: resolvedChatId as SageChatId,
-    };
+    const s = store.getState();
+    if (!scope) return s.clear(true);
     s.activateScope(scope);
     let disposed = false;
     let unlisten: (() => void) | null = null;
@@ -154,7 +152,9 @@ export function useAcpChatProjection<T>(
         const intent = s.beginPageLoad(null);
         return getGoalChatPage({
           projectId: scope.projectId,
-          projectGeneration: String(nativeTransitionEpoch) as ProjectGeneration,
+          projectGeneration: String(
+            readNativeTransitionEpoch(),
+          ) as ProjectGeneration,
           chatId: scope.chatId,
           cursor: null,
         })
@@ -162,9 +162,8 @@ export function useAcpChatProjection<T>(
             if (disposed) return;
             retry = 0;
             retryTimer = void clearTimeout(retryTimer);
-            if (s.completePageLoad(intent, projection) === "accepted") {
+            if (s.completePageLoad(intent, projection) === "accepted")
               harnessSignInFailures.page(projection);
-            }
           })
           .catch((error: unknown) => {
             if (disposed) return;
@@ -187,14 +186,42 @@ export function useAcpChatProjection<T>(
         s.takeSessionConfigChange();
       });
     };
+    const MAX_QUEUED_DELTAS = 64;
+    let deltaQueue: AcpProjectionDeltaEvent[] = [];
+    let deltaFrame = 0;
+    const flushDeltas = () => {
+      if (deltaFrame) {
+        cancelAnimationFrame(deltaFrame);
+        deltaFrame = 0;
+      }
+      if (disposed || !deltaQueue.length) return;
+      const batch = deltaQueue;
+      deltaQueue = [];
+      if (s.applyProjectionDelta(batch, applyDeltaToPage) === "requiresRefresh")
+        scheduleRefresh("requiresRefresh");
+    };
     // Install wake and delta channels before the authoritative bootstrap snapshot.
     void Promise.allSettled([
       acpDesktop.subscribeProjectionDeltas((event) => {
-        if (!disposed) s.applyProjectionDelta(event, applyDeltaToPage);
+        if (
+          disposed ||
+          event.projectId !== scope.projectId ||
+          event.chatId !== scope.chatId
+        )
+          return;
+        deltaQueue.push(event);
+        if (
+          deltaQueue.length >= MAX_QUEUED_DELTAS ||
+          globalThis.document?.visibilityState === "hidden" ||
+          typeof requestAnimationFrame !== "function"
+        )
+          flushDeltas();
+        else deltaFrame ||= requestAnimationFrame(flushDeltas);
       }),
-      acpDesktop.subscribeProjectionChanges((event) =>
-        scheduleRefresh(s.enqueueProjectionChange(event)),
-      ),
+      acpDesktop.subscribeProjectionChanges((event) => {
+        if (deltaQueue.length) flushDeltas();
+        scheduleRefresh(s.enqueueProjectionChange(event));
+      }),
       acpDesktop.subscribeSessionConfigChanges((event) =>
         scheduleRefresh(s.enqueueSessionConfigChange(scope, event)),
       ),
@@ -211,42 +238,25 @@ export function useAcpChatProjection<T>(
         )
           scheduleRefresh("goalChanged");
       }),
-    ])
-      .then((listeners) => {
-        const disposeListener = () =>
-          listeners.forEach((listener) => {
-            if (listener.status === "fulfilled") listener.value();
-          });
-        if (disposed) {
-          disposeListener();
-        } else {
-          unlisten = disposeListener;
-          refresh.now();
-        }
-      })
-      .catch(() => {
-        // Bootstrap remains authoritative when the disposable event listener
-        // is unavailable. A later scope activation retries once.
+    ]).then((listeners) => {
+      const disposeListener = () =>
+        listeners.forEach((l) => l.status === "fulfilled" && l.value());
+      if (disposed) disposeListener();
+      else {
+        unlisten = disposeListener;
         refresh.now();
-      });
+      }
+    });
 
     return () => {
       disposed = true;
+      if (deltaFrame) cancelAnimationFrame(deltaFrame);
+      deltaQueue = [];
       clearTimeout(retryTimer);
       refresh.dispose();
       unlisten?.();
     };
-  }, [
-    resolvedChatId,
-    enabled,
-    externallyOwned,
-    loadNonce,
-    nativeTransitionEpoch,
-    projectGeneration,
-    projectId,
-    projectTransitioning,
-    store,
-  ]);
+  }, [externallyOwned, loadNonce, scope, store]);
 
   const live =
     projectionScope?.projectId === projectId &&

@@ -1,4 +1,4 @@
-import { useId, useRef } from "react";
+import { useCallback, useId, useRef } from "react";
 import { Mic } from "../../../ui/leanIcons";
 import type { useFieldDictation } from "./useFieldDictation";
 
@@ -20,8 +20,16 @@ export function DictationMicButton({
     error,
     unreadyOpen,
     Popover,
+    bindLevelTarget,
   } = d;
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const setButtonRef = useCallback(
+    (node: HTMLButtonElement | null) => {
+      triggerRef.current = node;
+      bindLevelTarget?.(node);
+    },
+    [bindLevelTarget],
+  );
   const popoverId = useId();
   const stop = useRef(false);
   const down = (e: { type: string; key?: string; repeat?: boolean }) =>
@@ -40,7 +48,7 @@ export function DictationMicButton({
   return (
     <span className="voice-mic-wrap">
       <button
-        ref={triggerRef}
+        ref={setButtonRef}
         type="button"
         className={className}
         aria-label={label}
@@ -65,7 +73,15 @@ export function DictationMicButton({
           stop.current = false;
         }}
       >
-        <Mic aria-hidden="true" />
+        {listening ? (
+          <span className="composer__mic-bars" aria-hidden="true">
+            <span />
+            <span />
+            <span />
+          </span>
+        ) : (
+          <Mic aria-hidden="true" />
+        )}
       </button>
       {unreadyOpen && Popover ? (
         <Popover

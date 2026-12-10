@@ -20,6 +20,7 @@ import { loadProjectProjection } from "./projectProjectionLoader";
 import type { WorkbenchState } from "../../../app/storeTypes";
 import { closeLiveWorkbench } from "./workbenchClose";
 import { agentPaneStores } from "../../../shared/state/featureAdapters";
+import { purgeEditorStateCache } from "../../../shared/state/settingWriteQueue";
 
 const MAX_COMMITTED_BOOTSTRAP_ATTEMPTS = 2;
 
@@ -49,6 +50,7 @@ export const createProjectSlice: StateCreator<
   };
 
   const invalidateProjectIntents = () => {
+    purgeEditorStateCache();
     const generation = nextProjectGeneration(get().projectGeneration);
     set({ projectGeneration: generation, repositoryRefreshing: false });
     return generation;

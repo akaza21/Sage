@@ -18,46 +18,61 @@ import type { VirtualTurnBlock } from "./virtualTurnLayout";
 import {
   anchorAt,
   computeBlockLayout,
+  readCachedRowHeights,
   visibleWindow,
+  writeCachedRowHeights,
   type BlockLayout,
   type SavedAnchor,
 } from "./virtualTurnLayout";
+import {
+  VirtualTurnRow,
+  createTurnBlocksCache,
+  projectTurnBlocks,
+} from "./turnPresentationBlocks";
+import type { TurnRenderContext } from "./turnViewModel";
 import { createDeferredResizeObserver } from "../../../../ui/resizeSession";
 
 const ESTIMATED_ROW_HEIGHT = 264;
 const listTop = (l: HTMLElement, sp: HTMLElement) =>
   l.getBoundingClientRect().top - sp.getBoundingClientRect().top + sp.scrollTop;
-const atEnd = (sp: HTMLElement) =>
-  sp.scrollHeight - sp.scrollTop - sp.clientHeight <= 1;
+const maxScroll = (sp: HTMLElement) => sp.scrollHeight - sp.clientHeight;
+const atEnd = (sp: HTMLElement) => maxScroll(sp) - sp.scrollTop <= 1;
 
 export function VirtualTurnList({
+  chatKey,
   turns,
   blocks: suppliedBlocks,
+  blockContext,
   renderTurn,
   navigationRef,
 }: {
+  chatKey?: string;
   turns: readonly TurnProjection[];
   blocks?: readonly VirtualTurnBlock[];
+  blockContext?: TurnRenderContext;
   renderTurn?: (turn: TurnProjection, index: number) => ReactNode;
   navigationRef?: RefObject<TurnListHost | null>;
 }) {
+  const [blocksCache] = useState(createTurnBlocksCache);
   const blocks = useMemo<readonly VirtualTurnBlock[]>(
     () =>
       suppliedBlocks ??
-      turns.map((turn, turnIndex) => [
-        turn.id,
-        turn,
-        turnIndex,
-        true,
-        ESTIMATED_ROW_HEIGHT,
-        () => renderTurn?.(turn, turnIndex) ?? null,
-      ]),
-    [renderTurn, suppliedBlocks, turns],
+      (blockContext && renderTurn
+        ? projectTurnBlocks(turns, blockContext, renderTurn, blocksCache)
+        : turns.map((turn, turnIndex) => [
+            turn.id,
+            turn,
+            turnIndex,
+            true,
+            ESTIMATED_ROW_HEIGHT,
+            () => renderTurn?.(turn, turnIndex) ?? null,
+          ])),
+    [blockContext, blocksCache, renderTurn, suppliedBlocks, turns],
   );
 
   const listRef = useRef<HTMLDivElement>(null);
-  const [heights, setHeights] = useState<ReadonlyMap<string, number>>(
-    () => new Map(),
+  const [heights, setHeights] = useState<ReadonlyMap<string, number>>(() =>
+    readCachedRowHeights(chatKey),
   );
   const [viewport, setViewport] = useState<readonly [number, number]>([
     Infinity,
@@ -66,7 +81,7 @@ export function VirtualTurnList({
   const navigationAnchor = useRef<VirtualTurnTarget | null>(null);
   // Short internal keys avoid repeating long property names in the bundle.
   const stRef = useRef({
-    h: new Map<string, number>(),
+    h: new Map<string, number>(heights),
     k: new WeakMap<Element, string>(),
     n: new Map<string, HTMLDivElement>(),
     o: null as ResizeObserver | null,
@@ -90,7 +105,10 @@ export function VirtualTurnList({
     layout;
   const totalHeight = blockOffsets[blocks.length]!;
 
-  const syncHeights = () => setHeights(new Map(stRef.current.h));
+  const syncHeights = useCallback(() => {
+    writeCachedRowHeights(chatKey, stRef.current.h);
+    setHeights(new Map(stRef.current.h));
+  }, [chatKey]);
 
   useLayoutEffect(() => {
     const st = stRef.current;
@@ -104,7 +122,7 @@ export function VirtualTurnList({
       }
     }
     if (pruned) syncHeights();
-  }, [blockIndexByKey, blocks, layout]);
+  }, [blockIndexByKey, blocks, layout, syncHeights]);
 
   const [top0, vh] = viewport;
   const [start, end] = visibleWindow(blockOffsets, blocks.length, top0, vh);
@@ -224,9 +242,7 @@ export function VirtualTurnList({
       measureEntries,
       () => measureEntries([]),
       () => {
-        if (st.e && scrollport)
-          scrollport.scrollTop =
-            scrollport.scrollHeight - scrollport.clientHeight;
+        if (st.e && scrollport) scrollport.scrollTop = maxScroll(scrollport);
       },
     );
     st.o = observer;
@@ -243,7 +259,7 @@ export function VirtualTurnList({
       st.o = null;
       scrollport?.removeEventListener("scroll", readViewport);
     };
-  }, [readViewport]);
+  }, [readViewport, syncHeights]);
 
   useLayoutEffect(() => {
     const list = listRef.current;
@@ -304,8 +320,11 @@ export function VirtualTurnList({
       st.p ??= [st.a, scrollport.scrollTop];
     }
     if (st.e) {
-      scrollport.scrollTop = scrollport.scrollHeight - scrollport.clientHeight;
-      readViewport();
+      const targetTop = maxScroll(scrollport);
+      if (Math.abs(scrollport.scrollTop - targetTop) >= 1) {
+        scrollport.scrollTop = targetTop;
+        readViewport();
+      }
     } else if (navigationAnchor.current) {
       navigationAnchor.current.align(
         list,
@@ -364,19 +383,13 @@ export function VirtualTurnList({
     >
       <div aria-hidden="true" style={{ height: blockOffsets[start] }} />
       {blocks.slice(start, end).map(([key, , , isTurnEnd, , render], off) => (
-        <div
+        <VirtualTurnRow
           key={key}
-          className={
-            isTurnEnd
-              ? "acp-virtual-turn-row"
-              : "acp-virtual-turn-row acp-virtual-turn-row--part"
-          }
-          role="listitem"
-          aria-posinset={start + off + 1}
-          aria-setsize={blocks.length}
-        >
-          {render()}
-        </div>
+          isTurnEnd={isTurnEnd}
+          posInSet={start + off + 1}
+          setSize={blocks.length}
+          render={render}
+        />
       ))}
       <div
         aria-hidden="true"

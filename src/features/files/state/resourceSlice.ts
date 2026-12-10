@@ -12,10 +12,10 @@ import type { ResourceRef } from "../../../domain/resource";
 import { runLoadDiff } from "./diffLoad";
 import { MAX_CACHED_DIRECTORIES, runLoadDirectory } from "./directoryLoad";
 import { editorNavigationUpdate } from "../../../shared/state/workbenchSlots";
-import { matchesResourceIntent } from "../../project";
 import {
   hasCreateMoveOrTransition,
   hasFileMoveOrTransition,
+  matchesResourceIntent,
 } from "../../project";
 import { boundedExpandedUpdate } from "./resourceStateHelpers";
 import { resourceTabUpdate } from "./resourceTabs";
@@ -83,6 +83,12 @@ export const createResourceSlice: StateCreator<
     return tab;
   };
 
+  const revealIfExplorer = (resource: ResourceRef) => {
+    const s = get();
+    if (s.sidebarOpen && s.sidebarView === "explorer")
+      void s.revealFile(resource);
+  };
+
   return {
     directoryListings: {},
     expandedDirectories: {},
@@ -117,7 +123,7 @@ export const createResourceSlice: StateCreator<
       );
       if (!tab) return;
       void get().loadDiff(resource, tab.repository ?? repository, tab.diffRef);
-      void get().revealFile(resource);
+      revealIfExplorer(resource);
     },
 
     openFile: async (resource) => {
@@ -149,7 +155,7 @@ export const createResourceSlice: StateCreator<
       const tab = await commitOpenTab("file", resource, gen, projectId);
       if (!tab) return;
       await get().loadEditor(resource);
-      void get().revealFile(resource);
+      revealIfExplorer(resource);
     },
 
     loadDirectory: (resource, refresh) =>

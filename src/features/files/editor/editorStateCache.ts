@@ -1,4 +1,30 @@
-import type { EditorState, Text } from "@codemirror/state";
+import {
+  Compartment,
+  type EditorState,
+  type Extension,
+  type Text,
+} from "@codemirror/state";
+import type { EditorView } from "@codemirror/view";
+import { bindEditorCachePurge } from "../../../shared/state/settingWriteQueue";
+import type { EditorContent } from "./editorContent";
+
+export const editorCompartments = [
+  new Compartment(), // callbacks
+  new Compartment(), // editable
+  new Compartment(), // appearance
+  new Compartment(), // editing
+  new Compartment(), // themeMode
+  new Compartment(), // language
+] as const;
+
+export function reconfigureRestoredView(
+  view: EditorView,
+  ...exts: [Extension, Extension, Extension, Extension, Extension]
+): void {
+  view.dispatch({
+    effects: exts.map((ext, i) => editorCompartments[i]!.reconfigure(ext)),
+  });
+}
 
 const MAX_CACHED_EDITOR_STATES = 16;
 const MAX_CACHED_EDITOR_BYTES = 24 * 1024 * 1024;
@@ -32,10 +58,12 @@ export interface CachedEditorViewportState {
  * The viewport-only entry for `next` while it still describes the same path
  * and, when both sides know it, the same document; otherwise undefined.
  */
-export function matchingViewport(
-  viewport: CachedEditorViewportState | undefined,
+export function matchingViewport<
+  T extends { path: string; documentIdentity?: string },
+>(
+  viewport: T | undefined,
   next: { path: string; documentIdentity?: string },
-): CachedEditorViewportState | undefined {
+): T | undefined {
   return viewport &&
     viewport.path === next.path &&
     (next.documentIdentity === undefined ||
@@ -89,20 +117,21 @@ export class EditorStateCache {
     );
   }
 
+  private touch<T>(map: Map<string, T>, key: string): T | undefined {
+    const hit = map.get(key);
+    if (hit !== undefined) {
+      map.delete(key);
+      map.set(key, hit);
+    }
+    return hit;
+  }
+
   get(key: string): CachedEditorTabState | undefined {
-    const hit = this.entries.get(key);
-    if (!hit) return undefined;
-    this.entries.delete(key);
-    this.entries.set(key, hit);
-    return hit.value;
+    return this.touch(this.entries, key)?.value;
   }
 
   getViewport(key: string): CachedEditorViewportState | undefined {
-    const hit = this.viewportOnly.get(key);
-    if (!hit) return undefined;
-    this.viewportOnly.delete(key);
-    this.viewportOnly.set(key, hit);
-    return hit;
+    return this.touch(this.viewportOnly, key);
   }
 
   set(key: string, value: CachedEditorTabState): void {
@@ -113,31 +142,28 @@ export class EditorStateCache {
     }
     const bytes = estimateEditorTabStateBytes(value);
     if (bytes > this.maxEntryBytes) {
-      const main = value.state.selection.main;
+      const { anchor, head } = value.state.selection.main;
+      const { scrollTop, scrollLeft, documentIdentity, path } = value;
       this.viewportOnly.delete(key);
       this.viewportOnly.set(key, {
-        anchor: main.anchor,
-        head: main.head,
-        scrollTop: value.scrollTop,
-        scrollLeft: value.scrollLeft,
-        documentIdentity: value.documentIdentity,
-        path: value.path,
+        anchor,
+        head,
+        scrollTop,
+        scrollLeft,
+        documentIdentity,
+        path,
       });
-      while (this.viewportOnly.size > this.maxViewportEntries) {
-        const oldest = this.viewportOnly.keys().next().value;
-        if (oldest === undefined) break;
-        this.viewportOnly.delete(oldest);
-      }
+      while (this.viewportOnly.size > this.maxViewportEntries)
+        this.viewportOnly.delete(this.viewportOnly.keys().next().value!);
       return;
     }
     this.viewportOnly.delete(key);
     this.entries.set(key, { value, bytes });
     this.bytes += bytes;
     while (this.entries.size > this.maxEntries || this.bytes > this.maxBytes) {
-      const oldest = this.entries.entries().next().value;
-      if (!oldest) break;
-      this.entries.delete(oldest[0]);
-      this.bytes -= oldest[1].bytes;
+      const [oldKey, oldVal] = this.entries.entries().next().value!;
+      this.entries.delete(oldKey);
+      this.bytes -= oldVal.bytes;
     }
   }
 
@@ -159,3 +185,79 @@ export class EditorStateCache {
     return this.bytes;
   }
 }
+
+const IDLE_PURGE_MS = 5 * 60 * 1000;
+const sharedEditorStateCache = new EditorStateCache();
+let activeEditorRuntimes = 0;
+let idlePurgeTimer: ReturnType<typeof setTimeout> | null = null;
+const clearPurgeTimer = () => {
+  if (idlePurgeTimer !== null) {
+    clearTimeout(idlePurgeTimer);
+    idlePurgeTimer = null;
+  }
+};
+
+export function acquireEditorStateCache(): EditorStateCache {
+  activeEditorRuntimes += 1;
+  clearPurgeTimer();
+  return sharedEditorStateCache;
+}
+
+export function releaseEditorStateCache(): void {
+  activeEditorRuntimes = Math.max(0, activeEditorRuntimes - 1);
+  if (activeEditorRuntimes === 0 && idlePurgeTimer === null) {
+    idlePurgeTimer = setTimeout(() => {
+      idlePurgeTimer = null;
+      if (activeEditorRuntimes === 0) sharedEditorStateCache.clear();
+    }, IDLE_PURGE_MS);
+  }
+}
+
+export function matchingCachedState(
+  cache: EditorStateCache,
+  props: {
+    stateKey?: string;
+    path: string;
+    documentIdentity?: string;
+    content: EditorContent;
+  },
+): CachedEditorTabState | undefined {
+  const hit =
+    props.stateKey !== undefined
+      ? matchingViewport(cache.get(props.stateKey), props)
+      : undefined;
+  const len = props.content.length;
+  if (!hit || hit.state.doc.length !== len) return undefined;
+  return props.documentIdentity !== undefined &&
+    hit.documentIdentity !== undefined &&
+    len > 65_536
+    ? hit
+    : typeof props.content !== "string"
+      ? hit.state.doc.eq(props.content)
+        ? hit
+        : undefined
+      : hit.state.doc.toString() === props.content
+        ? hit
+        : undefined;
+}
+
+export function restoreViewScroll(
+  view: EditorView,
+  { scrollTop, scrollLeft }: { scrollTop: number; scrollLeft: number },
+  stillActive: () => boolean,
+): void {
+  const apply = () => {
+    view.scrollDOM.scrollTop = scrollTop;
+    view.scrollDOM.scrollLeft = scrollLeft;
+  };
+  apply();
+  view.requestMeasure({
+    read: () => undefined,
+    write: () => stillActive() && apply(),
+  });
+}
+
+bindEditorCachePurge(() => {
+  clearPurgeTimer();
+  sharedEditorStateCache.clear();
+});

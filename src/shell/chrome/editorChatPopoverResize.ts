@@ -46,14 +46,13 @@ const lim = () => {
   ] as const;
 };
 
-export const EDITOR_DOCK_SELECTOR =
-  ".workbench--editor .workbench__body[data-editor-tools]";
+const queryEditorDock = () =>
+  globalThis.document?.querySelector<HTMLElement>(
+    ".workbench--editor .workbench__body[data-editor-tools]",
+  ) ?? null;
 
 const setDock = (w: number | null) => {
-  const s =
-    globalThis.document?.querySelector<HTMLElement>(
-      EDITOR_DOCK_SELECTOR,
-    )?.style;
+  const s = queryEditorDock()?.style;
   if (!s) return;
   if (w === null) s.removeProperty("--editor-chat-docked-w");
   else s.setProperty("--editor-chat-docked-w", `${w}px`);
@@ -111,23 +110,32 @@ export function useEditorChatResize(
   cardRef: RefObject<HTMLElement | null>,
 ) {
   const live = useRef(DEF);
-  const [widths, setWidths] = useState({ w: DEF.w, dock: DEF.dock });
+  const [widths, setWidths] = useState({
+    w: DEF.w,
+    dock: DEF.dock,
+    host: null as HTMLElement | null,
+  });
   const drag = useRef<DragState>({ ptr: null, f: 0, endRoot: null, q: null });
 
   const commit = (patch: Partial<Box>, targetMode = mode, syncState = true) => {
     const prev = live.current;
     const next = (live.current = clampBox({ ...prev, ...patch }));
+    const host = queryEditorDock();
     setDock(targetMode === "docked" ? next.dock : null);
     const s = cardRef.current?.style;
     if (s) {
-      if (targetMode === "floating")
-        for (const k of KEYS)
+      for (const k of KEYS)
+        if (targetMode === "floating")
           s.setProperty(`--editor-chat-${k}`, `${next[k]}px`);
-      else if (targetMode === "docked")
-        for (const k of KEYS) s.removeProperty(`--editor-chat-${k}`);
+        else if (targetMode === "docked")
+          s.removeProperty(`--editor-chat-${k}`);
     }
-    if (syncState && (next.w !== prev.w || next.dock !== prev.dock))
-      setWidths({ w: next.w, dock: next.dock });
+    if (syncState)
+      setWidths((c) =>
+        c.w === next.w && c.dock === next.dock && c.host === host
+          ? c
+          : { w: next.w, dock: next.dock, host },
+      );
   };
 
   useLayoutEffect(() => {
@@ -266,6 +274,7 @@ export function useEditorChatResize(
     },
     width: widths.w,
     dockWidth: widths.dock,
+    host: widths.host,
     maxWidth,
     maxDockWidth,
     toDocked: () => commit({ dock: live.current.w }, "docked"),

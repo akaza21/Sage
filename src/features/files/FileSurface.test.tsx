@@ -14,6 +14,7 @@ import type { WorkbenchTab } from "../../domain/chat";
 import type { EditorDocument } from "../../domain/editor";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { contentText } from "./editor/editorContent";
+import { purgeEditorStateCache } from "../../shared/state/settingWriteQueue";
 import { FileSurface } from "./FileSurface";
 import { MAX_EDITABLE_CONTENT_BYTES } from "./editor/editorContent";
 // Preload the lazy modules, so a first open does not race its cold import
@@ -107,6 +108,7 @@ function setReadyEditor(
 }
 
 afterEach(() => {
+  purgeEditorStateCache();
   useWorkbenchStore.setState(initialState, true);
   useEditorCaretStore.setState(initialCaret, true);
   vi.useRealTimers();

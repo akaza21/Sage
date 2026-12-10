@@ -136,6 +136,7 @@
             "sessionAction",
             "toolHost",
             "VirtualTurnList",
+            "turnPresentationBlocks",
             "virtualTurnLayout"
           ]
         },
@@ -175,6 +176,7 @@
             "sessionAction",
             "toolHost",
             "VirtualTurnList",
+            "turnPresentationBlocks",
             "virtualTurnLayout"
           ]
         },
@@ -214,6 +216,7 @@
             "sessionAction",
             "toolHost",
             "VirtualTurnList",
+            "turnPresentationBlocks",
             "virtualTurnLayout"
           ]
         },
@@ -253,6 +256,7 @@
             "sessionAction",
             "toolHost",
             "VirtualTurnList",
+            "turnPresentationBlocks",
             "virtualTurnLayout"
           ]
         },
@@ -292,6 +296,7 @@
             "sessionAction",
             "toolHost",
             "VirtualTurnList",
+            "turnPresentationBlocks",
             "virtualTurnLayout"
           ]
         }
@@ -463,8 +468,6 @@
         "src/features/chat/state/openAgentArtifact.ts",
         "src/features/chat/acp/turns/ChatMarkdown.tsx",
         "src/features/chat/acp/turns/ChatMarkdownFileRefCache.ts",
-        "src/features/chat/acp/turns/VirtualTurnList.tsx",
-        "src/features/chat/acp/turns/virtualTurnLayout.ts",
         "src/features/chat/acp/turns/chatEditSummary.ts",
         "src/features/chat/commands/ComposerMcpServers.tsx",
         "src/features/chat/commands/ComposerSuggestionMenu.tsx",
@@ -685,7 +688,8 @@
     "chat-live-activity-footer": "src/features/chat/ChatLiveActivityFooter.tsx",
     "overview-quick-nav": "src/shell/agent/OverviewQuickNav.tsx",
     "overview-store": "src/shared/state/overviewStore.ts",
-    "file-conflict-notice": "src/features/files/FileConflictNotice.tsx"
+    "file-conflict-notice": "src/features/files/FileConflictNotice.tsx",
+    "virtual-turn-list": "src/features/chat/acp/turns/VirtualTurnList.tsx"
   },
   "dynamicFacades": {
     "composerMenu": [
@@ -750,7 +754,6 @@
       "src/features/chat/ChatQueueRuntime.tsx",
       "src/features/chat/acp/controls/sessionAction.ts",
       "src/features/chat/acp/projection/rendererRecreationPacket.ts",
-      "src/features/chat/acp/turns/VirtualTurnList.tsx",
       "src/features/chat/conversation/ImportedHistory.tsx",
       "src/features/chat/harness-controls/ChatAccessSelection.tsx",
       "src/features/chat/state/openAgentInEditor.ts",
@@ -800,7 +803,6 @@
       "src/features/chat/acp/controls/sessionAction.ts",
       "src/features/chat/acp/projection/rendererRecreationPacket.ts",
       "src/features/chat/acp/turns/ChatMarkdown.tsx",
-      "src/features/chat/acp/turns/VirtualTurnList.tsx",
       "src/features/chat/conversation/ImportedHistory.tsx",
       "src/features/chat/state/openAgentInEditor.ts",
       "src/features/files/FileConflictCompare.tsx",

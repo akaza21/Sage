@@ -93,15 +93,14 @@ export function hasBlockingResourceMutation(
   );
 }
 
-export function patchSameProjectProjection(
-  state: WorkbenchState,
-  snapshot: BootstrapReply,
-) {
+const keepEqual = <T>(prev: T, next: T): T =>
+  prev === next || JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
+
+function baseProjection(snapshot: BootstrapReply) {
   const selectedHarnessId = snapshot.sessionId
     ? snapshot.selectedHarnessId
     : (preferredAvailableHarness(snapshot.harnesses, snapshot.selectedHarnessId)
         ?.id ?? null);
-  const sameHarness = selectedHarnessId === state.selectedHarnessId;
   return {
     nativeTransitionEpoch: snapshot.transitionEpoch,
     phase: "ready" as const,
@@ -122,47 +121,38 @@ export function patchSameProjectProjection(
         : null,
     sessionId: snapshot.sessionId,
     messages: snapshot.messages,
-    ...(snapshot.repositories.roots.length > 0 && {
-      repositories: snapshot.repositories,
-    }),
     turnChanges: snapshot.turnChanges,
     recoveryNotice: snapshot.recoveryNotice,
-    ...(!sameHarness && {
-      models: snapshot.rememberedModels ?? [],
-      harnessDiscoveryPhase: "idle" as const,
-      harnessDiscoveryError: null,
-      harnessAccount: null,
-    }),
     composerText: "",
     sending: false,
   };
 }
 
-export function snapshotProjection(snapshot: BootstrapReply) {
-  const selectedHarnessId = snapshot.sessionId
-    ? snapshot.selectedHarnessId
-    : (preferredAvailableHarness(snapshot.harnesses, snapshot.selectedHarnessId)
-        ?.id ?? null);
+export function patchSameProjectProjection(
+  state: WorkbenchState,
+  snapshot: BootstrapReply,
+) {
+  const base = baseProjection(snapshot);
+  for (const key of Object.keys(base) as Array<keyof typeof base>) {
+    (base as Record<string, unknown>)[key] = keepEqual(state[key], base[key]);
+  }
   return {
-    nativeTransitionEpoch: snapshot.transitionEpoch,
-    phase: "ready" as const,
-    error: null,
-    projects: snapshot.projects,
-    unscopedChats: snapshot.unscopedChats ?? [],
-    project: snapshot.project,
-    tabs: snapshot.tabs,
-    archivedChats: snapshot.archivedChats,
-    activeTabId: snapshot.activeTabId,
-    selectedRootId: snapshot.selectedRootId,
-    selectedResource: snapshot.selectedResource,
-    harnesses: snapshot.harnesses,
-    selectedHarnessId,
-    selectedModelId:
-      selectedHarnessId === snapshot.selectedHarnessId
-        ? snapshot.selectedModelId
-        : null,
-    sessionId: snapshot.sessionId,
-    messages: snapshot.messages,
+    ...base,
+    ...(snapshot.repositories.roots.length > 0 && {
+      repositories: keepEqual(state.repositories, snapshot.repositories),
+    }),
+    ...(base.selectedHarnessId !== state.selectedHarnessId && {
+      models: snapshot.rememberedModels ?? [],
+      harnessDiscoveryPhase: "idle" as const,
+      harnessDiscoveryError: null,
+      harnessAccount: null,
+    }),
+  };
+}
+
+export function snapshotProjection(snapshot: BootstrapReply) {
+  return {
+    ...baseProjection(snapshot),
     repositories: snapshot.repositories,
     repositoryRefreshing: false,
     repositoryRefreshSuperseded: false,
@@ -170,8 +160,6 @@ export function snapshotProjection(snapshot: BootstrapReply) {
     repositoryMutationError: null,
     repositoryCommit: null,
     repositoryCommitError: null,
-    turnChanges: snapshot.turnChanges,
-    recoveryNotice: snapshot.recoveryNotice,
     directoryListings: {},
     expandedDirectories: {},
     diffs: {},
@@ -198,8 +186,6 @@ export function snapshotProjection(snapshot: BootstrapReply) {
     harnessDiscoveryPhase: "idle" as const,
     harnessDiscoveryError: null,
     harnessAccount: null,
-    composerText: "",
-    sending: false,
   };
 }
 

@@ -1,4 +1,4 @@
-import { createElement, Fragment, type ReactNode } from "react";
+import { createElement, Fragment, memo, type ReactNode } from "react";
 import type {
   InlineFormat,
   MarkdownPreviewBlock,
@@ -6,7 +6,7 @@ import type {
 } from "./markdownPreview";
 import { WorkbenchMermaidFigure } from "../../../shared/state/workbenchSlots";
 
-export function MarkdownBlocks({
+export const MarkdownBlocks = memo(function MarkdownBlocks({
   document,
   renderLink = (index) => document.fileLinks[index].label,
   renderWebLink,
@@ -229,4 +229,4 @@ export function MarkdownBlocks({
   return document.blocks.map((block, index) =>
     render(block, index, index, { slot: 0 }),
   );
-}
+});

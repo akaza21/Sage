@@ -1,4 +1,9 @@
-import { useEffect, type RefObject } from "react";
+import {
+  useEffect,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type RefObject,
+} from "react";
+import { isImeComposing } from "../../../ui/imeComposition";
 
 import {
   keymapBinding,
@@ -95,4 +100,30 @@ export function useComposerFocusHotkey(
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [composerRef, enabled]);
+}
+
+export function handleComposerKeyDown(
+  event: ReactKeyboardEvent<HTMLTextAreaElement>,
+  slashLoading: boolean,
+  text: string,
+  listening: boolean,
+  stopDictation: () => void,
+  enabled: boolean,
+): void {
+  if (isImeComposing(event)) return;
+  if (
+    slashLoading &&
+    event.key === "Enter" &&
+    !event.shiftKey &&
+    /^\/\S*$/u.test(text)
+  )
+    return event.preventDefault();
+  if (event.key === "Escape" && listening) {
+    event.preventDefault();
+    return stopDictation();
+  }
+  if (enabled && matchesKeymapChord(keymapBinding("sendMessage"), event)) {
+    event.preventDefault();
+    event.currentTarget.form?.requestSubmit();
+  }
 }
