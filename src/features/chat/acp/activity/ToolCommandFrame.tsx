@@ -1,9 +1,21 @@
+import { useSyncExternalStore } from "react";
+import { LazyModuleBoundary } from "../../../../ui/LazyModuleBoundary";
+import {
+  expandedSpillItemForChat,
+  setExpandedSpillItem,
+  subscribeExpandedSpill,
+  type ToolOutputSpillTarget,
+} from "./toolCommandContent";
+
+const loadToolOutputSliceViewer = () => import("./ToolOutputSliceViewer");
+
 export function ToolCommandFrame({
   label,
   commandLine,
   output,
   outputHead,
   omittedNote,
+  spillTarget,
   descriptionId,
   outcome,
   stepTitle,
@@ -14,12 +26,21 @@ export function ToolCommandFrame({
   output: string | null;
   outputHead?: string;
   omittedNote?: string | null;
+  spillTarget?: ToolOutputSpillTarget | null;
   descriptionId?: string;
   outcome?: string | null;
   /** Flat AGY command step header + collapsible output instead of a nested Shell card. */
   stepTitle?: string | null;
   running?: boolean;
 }) {
+  const expandedItemId = useSyncExternalStore(
+    subscribeExpandedSpill,
+    () => (spillTarget ? expandedSpillItemForChat(spillTarget.chatId) : null),
+    () => null,
+  );
+  const spillExpanded = Boolean(
+    spillTarget && expandedItemId === spillTarget.itemId,
+  );
   const flat = stepTitle !== undefined;
   const outputLabel = label === "Shell" ? "Command output" : "Tool output";
   const status = outcome ? (
@@ -47,14 +68,42 @@ export function ToolCommandFrame({
               "output acp-tool-command--head",
             )
           : null}
-        {omittedNote ? (
+        {omittedNote || spillTarget ? (
           <div
             className="acp-tool-command__omitted"
             role="note"
             data-output-truncated=""
           >
-            {omittedNote}
+            <span>{omittedNote ?? "⋯ Output truncated ⋯"}</span>
+            {spillTarget ? (
+              <button
+                type="button"
+                className="acp-tool-command__spill-action"
+                onClick={() =>
+                  setExpandedSpillItem(
+                    spillTarget.chatId,
+                    spillExpanded ? null : spillTarget.itemId,
+                  )
+                }
+              >
+                {spillExpanded ? "Hide full output" : "Load full output"}
+              </button>
+            ) : null}
           </div>
+        ) : null}
+        {spillExpanded && spillTarget ? (
+          <LazyModuleBoundary
+            label="Full output"
+            load={loadToolOutputSliceViewer}
+            render={(Viewer) => (
+              <Viewer
+                target={spillTarget}
+                onCollapse={() =>
+                  setExpandedSpillItem(spillTarget.chatId, null)
+                }
+              />
+            )}
+          />
         ) : null}
         {output !== null
           ? pre(output || "No output", outputLabel, "output", descriptionId)

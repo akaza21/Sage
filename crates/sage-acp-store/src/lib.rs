@@ -128,13 +128,16 @@ pub use store::native_import::{
     install_import,
 };
 pub use store::projection_decode::decode_payload;
-pub use store::projection_delta::{ProjectionDeltaTracker, ProjectionDeltaV1};
+pub use store::projection_delta::{
+    ProjectionDeltaTracker, ProjectionDeltaV1, ProjectionItemAppendV1,
+};
 pub use store::prompt_metadata::{PromptMetadata, load_prompt_metadata};
 pub use store::queries::{
     ChatStatus, TurnStatus, background_output_session_and_activity, background_output_tool_payload,
     child_thread_parent_id, delegated_subthread_lineage, latest_active_turn_for_chat,
     load_chat_status, load_chat_statuses, session_binding_id, session_binding_ids,
-    session_capabilities_json, session_is_live, turn_client_intent_id, undoable_turn_capabilities,
+    session_capabilities_json, session_is_live, tool_output_spill_digest, turn_client_intent_id,
+    undoable_turn_capabilities,
 };
 pub use store::renderer_recreation::RendererRecreationNativeSnapshot;
 pub use store::repository_pause::{

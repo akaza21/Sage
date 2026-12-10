@@ -262,6 +262,11 @@
 }
 
 .acp-tool-command__omitted {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
   padding: 2px var(--space-2);
   border-top: var(--border-width) dashed var(--color-hairline);
   border-bottom: var(--border-width) dashed var(--color-hairline);
@@ -271,9 +276,22 @@
   font-size: var(--font-size-xs);
   line-height: var(--line-height-normal);
   text-align: center;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+}
+
+.acp-tool-command__spill-action {
+  padding: 1px var(--space-2);
+  border: var(--border-width) solid var(--color-hairline);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text-primary);
+  font-family: inherit;
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-normal);
+  cursor: pointer;
+}
+
+.acp-tool-command__spill-action:hover {
+  background: var(--color-fill-hover);
 }
 
 .acp-tool-output > .acp-tool-command__disclosure {

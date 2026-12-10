@@ -9,6 +9,8 @@ interface RuntimeBudgets {
   maxCommitsPerScrollFrame: number;
   maxCommitsPerKeystroke: number;
   maxCommitsPerStreamingUpdate: number;
+  dragFrameP95Ms: number;
+  streamFrameP95Ms: number;
 }
 
 declare global {
@@ -96,6 +98,42 @@ test("ChatSurface runtime interaction budgets stay within docs/performance/budge
   );
 
   const commitsPerStreamUpdate = streaming.commitCount / 30;
+  const p95 = (samples: readonly number[]) => {
+    if (samples.length === 0) return 0;
+    const sorted = [...samples].sort((a, b) => a - b);
+    return sorted[
+      Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))
+    ]!;
+  };
+  const streamFrameP95Ms = p95(streaming.durations);
+  const dragFrameP95Ms = await page.evaluate(
+    () =>
+      new Promise<number>((resolve) => {
+        const durations: number[] = [];
+        let step = 0;
+        const tick = () => {
+          const t0 = performance.now();
+          document.documentElement.style.setProperty(
+            "--perf-drag-probe",
+            `${280 + step * 4}px`,
+          );
+          durations.push(performance.now() - t0);
+          step += 1;
+          if (step >= 30) {
+            document.documentElement.style.removeProperty("--perf-drag-probe");
+            const sorted = durations.sort((a, b) => a - b);
+            resolve(
+              sorted[
+                Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))
+              ]!,
+            );
+            return;
+          }
+          requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      }),
+  );
   const report = {
     budgets,
     measured: {
@@ -104,6 +142,8 @@ test("ChatSurface runtime interaction budgets stay within docs/performance/budge
       commitsPerScrollFrame: scroll.commitsPerFrame,
       commitsPerKeystroke: typing.commitsPerKeystroke,
       commitsPerStreamingUpdate: commitsPerStreamUpdate,
+      dragFrameP95Ms,
+      streamFrameP95Ms,
     },
   };
   const outFile = path.resolve(
@@ -126,4 +166,6 @@ test("ChatSurface runtime interaction budgets stay within docs/performance/budge
   expect(commitsPerStreamUpdate).toBeLessThanOrEqual(
     budgets.maxCommitsPerStreamingUpdate,
   );
+  expect(dragFrameP95Ms).toBeLessThanOrEqual(budgets.dragFrameP95Ms);
+  expect(streamFrameP95Ms).toBeLessThanOrEqual(budgets.streamFrameP95Ms);
 });

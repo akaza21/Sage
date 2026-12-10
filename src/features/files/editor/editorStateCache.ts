@@ -5,6 +5,11 @@ import {
   type Text,
 } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
+import {
+  enforceRendererCacheBudget,
+  nextRendererCacheTouch,
+  registerRendererCache,
+} from "../../../app/rendererCacheBudget";
 import { bindEditorCachePurge } from "../../../shared/state/settingWriteQueue";
 import type { EditorContent } from "./editorContent";
 
@@ -99,7 +104,7 @@ const estimateEditorTabStateBytes = (v: CachedEditorTabState) =>
 export class EditorStateCache {
   private readonly entries = new Map<
     string,
-    { value: CachedEditorTabState; bytes: number }
+    { value: CachedEditorTabState; bytes: number; touchedAt: number }
   >();
   private readonly viewportOnly = new Map<string, CachedEditorViewportState>();
   private bytes = 0;
@@ -110,6 +115,7 @@ export class EditorStateCache {
     private readonly maxBytes = MAX_CACHED_EDITOR_BYTES,
     maxEntryBytes?: number,
     private readonly maxViewportEntries = MAX_VIEWPORT_ONLY_ENTRIES,
+    private readonly onChange?: () => void,
   ) {
     this.maxEntryBytes = Math.min(
       maxEntryBytes ?? MAX_CACHED_EDITOR_ENTRY_BYTES,
@@ -127,7 +133,9 @@ export class EditorStateCache {
   }
 
   get(key: string): CachedEditorTabState | undefined {
-    return this.touch(this.entries, key)?.value;
+    const hit = this.touch(this.entries, key);
+    if (hit) hit.touchedAt = nextRendererCacheTouch();
+    return hit?.value;
   }
 
   getViewport(key: string): CachedEditorViewportState | undefined {
@@ -158,13 +166,28 @@ export class EditorStateCache {
       return;
     }
     this.viewportOnly.delete(key);
-    this.entries.set(key, { value, bytes });
+    this.entries.set(key, {
+      value,
+      bytes,
+      touchedAt: nextRendererCacheTouch(),
+    });
     this.bytes += bytes;
     while (this.entries.size > this.maxEntries || this.bytes > this.maxBytes) {
-      const [oldKey, oldVal] = this.entries.entries().next().value!;
-      this.entries.delete(oldKey);
-      this.bytes -= oldVal.bytes;
+      this.evictOldest();
     }
+    this.onChange?.();
+  }
+
+  oldestTouchedAt(): number | null {
+    return this.entries.values().next().value?.touchedAt ?? null;
+  }
+
+  evictOldest(): boolean {
+    const oldest = this.entries.entries().next().value;
+    if (!oldest) return false;
+    this.entries.delete(oldest[0]);
+    this.bytes = Math.max(0, this.bytes - oldest[1].bytes);
+    return true;
   }
 
   clear(): void {
@@ -187,7 +210,20 @@ export class EditorStateCache {
 }
 
 const IDLE_PURGE_MS = 5 * 60 * 1000;
-const sharedEditorStateCache = new EditorStateCache();
+const sharedEditorStateCache = new EditorStateCache(
+  MAX_CACHED_EDITOR_STATES,
+  MAX_CACHED_EDITOR_BYTES,
+  MAX_CACHED_EDITOR_ENTRY_BYTES,
+  MAX_VIEWPORT_ONLY_ENTRIES,
+  enforceRendererCacheBudget,
+);
+registerRendererCache({
+  id: "editorStates",
+  bytes: () => sharedEditorStateCache.totalBytes,
+  oldestTouchedAt: () => sharedEditorStateCache.oldestTouchedAt(),
+  evictOldest: () => sharedEditorStateCache.evictOldest(),
+  clear: () => sharedEditorStateCache.clear(),
+});
 let activeEditorRuntimes = 0;
 let idlePurgeTimer: ReturnType<typeof setTimeout> | null = null;
 const clearPurgeTimer = () => {

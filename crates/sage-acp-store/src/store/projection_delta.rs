@@ -2,15 +2,27 @@ use std::collections::HashMap;
 
 use rusqlite::{Connection, OptionalExtension, params};
 use sage_acp_protocol::contract::{
-    EntityRevision, ProjectionRevision, SageAgentSessionId, SageChatId, SageProjectId, SageRootId,
-    SageTurnId,
+    EntityRevision, ProjectionRevision, SageAgentSessionId, SageChatId, SageItemId, SageProjectId,
+    SageRootId, SageTurnId,
 };
+use sage_acp_protocol::intent::ItemLifecycle;
 use sage_core::encoded_len::encoded_len;
 use serde::Serialize;
 
 use sage_acp_core::ProjectionChangedV1;
 
-use crate::projection::ItemProjection;
+use crate::projection::{ItemContent, ItemProjection, TextRole};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectionItemAppendV1 {
+    pub item_id: SageItemId,
+    pub revision: EntityRevision,
+    pub field: &'static str,
+    pub offset: usize,
+    pub append_text: String,
+    pub updated_at: i64,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -23,6 +35,8 @@ pub struct ProjectionDeltaV1 {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub turn_revision: Option<EntityRevision>,
     pub items: Vec<ItemProjection>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub item_appends: Vec<ProjectionItemAppendV1>,
 }
 
 use super::{
@@ -31,14 +45,23 @@ use super::{
 };
 
 const MAX_TRACKED_STREAMS: usize = 32;
+const MAX_TRACKED_STREAM_TEXTS: usize = 16;
 const MAX_DELTA_ITEMS: usize = 8;
 const MAX_DELTA_BYTES: usize = 256 * 1024;
+
+struct StreamTextBaseline {
+    field: &'static str,
+    role: Option<TextRole>,
+    text: String,
+    utf16_len: usize,
+}
 
 #[derive(Default)]
 struct StreamState {
     turn_id: String,
     activity_count: i64,
     item_revisions: HashMap<String, i64>,
+    streaming_texts: HashMap<String, StreamTextBaseline>,
 }
 
 /// Tracks the last-emitted streaming turn item revisions per active
@@ -122,6 +145,7 @@ impl ProjectionDeltaTracker {
                     turn_id: turn_id_str,
                     activity_count,
                     item_revisions: next_revisions,
+                    streaming_texts: HashMap::new(),
                 },
             );
             return None;
@@ -145,16 +169,26 @@ impl ProjectionDeltaTracker {
             changed_ids.push(id.clone());
         }
         if ineligible_or_overflow || changed_ids.is_empty() {
+            if ineligible_or_overflow {
+                state.streaming_texts.clear();
+            }
             return None;
         }
 
         let project_roots = load_project_roots(connection, event.project_id.as_str()).ok()?;
         let mut items = Vec::with_capacity(changed_ids.len());
+        let mut item_appends = Vec::new();
         for id in &changed_ids {
-            let item = load_single_item(connection, id, &project_roots).ok()?;
-            items.push(item);
+            let Ok(item) = load_single_item(connection, id, &project_roots) else {
+                state.streaming_texts.clear();
+                return None;
+            };
+            classify_delta_item(state, item, &mut items, &mut item_appends);
         }
-        if encoded_len(&items).ok()? > MAX_DELTA_BYTES {
+        let items_bytes = encoded_len(&items).ok()?;
+        let appends_bytes = encoded_len(&item_appends).ok()?;
+        if items_bytes.saturating_add(appends_bytes) > MAX_DELTA_BYTES {
+            state.streaming_texts.clear();
             return None;
         }
         let turn_id = SageTurnId::parse(turn_id_str).ok()?;
@@ -169,8 +203,68 @@ impl ProjectionDeltaTracker {
             turn_id,
             turn_revision,
             items,
+            item_appends,
         })
     }
+}
+
+fn streaming_text_parts(item: &ItemProjection) -> Option<(&'static str, Option<TextRole>, &str)> {
+    if item.lifecycle != ItemLifecycle::Streaming || item.terminal_at.is_some() {
+        return None;
+    }
+    match &item.content {
+        ItemContent::Text { role, text } => Some(("text", Some(*role), text.as_str())),
+        ItemContent::ThoughtSummary { summary } => Some(("summary", None, summary.as_str())),
+        _ => None,
+    }
+}
+
+fn classify_delta_item(
+    state: &mut StreamState,
+    item: ItemProjection,
+    items: &mut Vec<ItemProjection>,
+    item_appends: &mut Vec<ProjectionItemAppendV1>,
+) {
+    let id_key = item.id.as_str().to_owned();
+    let Some((field, role, new_text)) = streaming_text_parts(&item) else {
+        state.streaming_texts.remove(&id_key);
+        items.push(item);
+        return;
+    };
+    if let Some(prev) = state.streaming_texts.get_mut(&id_key)
+        && prev.field == field
+        && prev.role == role
+        && new_text.len() > prev.text.len()
+        && new_text.starts_with(&prev.text)
+    {
+        let suffix = &new_text[prev.text.len()..];
+        let offset = prev.utf16_len;
+        prev.utf16_len += suffix.encode_utf16().count();
+        prev.text.push_str(suffix);
+        item_appends.push(ProjectionItemAppendV1 {
+            item_id: item.id,
+            revision: item.revision,
+            field,
+            offset,
+            append_text: suffix.to_owned(),
+            updated_at: item.updated_at,
+        });
+        return;
+    }
+    if state.streaming_texts.contains_key(&id_key)
+        || state.streaming_texts.len() < MAX_TRACKED_STREAM_TEXTS
+    {
+        state.streaming_texts.insert(
+            id_key,
+            StreamTextBaseline {
+                field,
+                role,
+                utf16_len: new_text.encode_utf16().count(),
+                text: new_text.to_owned(),
+            },
+        );
+    }
+    items.push(item);
 }
 
 fn is_delta_eligible_kind(kind: &str) -> bool {
@@ -264,136 +358,5 @@ fn load_single_item(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use sage_acp_protocol::contract::{
-        ProjectionRevision, SageAgentSessionId, SageChatId, SageProjectId,
-    };
-
-    #[test]
-    fn delta_tracker_emits_changed_item_updates_and_falls_back_on_terminal() {
-        let db = crate::test_database::open_database(std::path::Path::new(":memory:")).unwrap();
-        let conn = db.connection();
-        conn.execute_batch(
-            "INSERT INTO projects(id,name,created_at,updated_at,last_opened_at) VALUES('p','P',1,1,1);
-             INSERT INTO chats(id,project_id,ordinal,title,projection_revision,created_at,updated_at) VALUES('c','p',0,'C',1,1,1);
-             INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,binding_digest,external_session_id,capabilities_json,state,residency,legacy,revision,projection_revision,created_at,updated_at)
-               VALUES('s','p','c',0,'b','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','ext','{}','active','hot',0,0,1,1,1);
-             INSERT INTO session_runtime_epochs(project_id,chat_id,session_id,runtime_epoch,state,artifact_digest,started_at)
-               VALUES('p','c','s',1,'running','dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd',1);
-             INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,client_intent_id,state,delivery_state,revision,created_at,updated_at)
-               VALUES('t','p','c','s',1,0,'ci','running','correlated',0,1,1);",
-        )
-        .unwrap();
-        let make_event = |rev: u64| ProjectionChangedV1 {
-            project_id: SageProjectId::parse("p").unwrap(),
-            chat_id: SageChatId::parse("c").unwrap(),
-            session_id: SageAgentSessionId::parse("s").unwrap(),
-            projection_revision: ProjectionRevision::new(rev).unwrap(),
-            child_projection_epoch: 0,
-        };
-        let mut tracker = ProjectionDeltaTracker::default();
-        // First notice on a new turn seeds the baseline and falls back to full page load.
-        assert!(tracker.compute(&conn, &make_event(1)).is_none());
-
-        // Inserting a streaming text item emits a 1-item delta.
-        let p1 = r#"{"kind":"text","payload":{"text":"Hello"}}"#;
-        let d1 = crate::store::hex_digest(p1.as_bytes());
-        conn.execute(
-            "INSERT INTO items(id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,origin,kind,lifecycle,tool_state,external_item_id,payload_json,payload_bytes,payload_digest,revision,created_at,updated_at,terminal_at)
-             VALUES('i1','p','c','s','t',1,0,'primary','text','streaming',NULL,'e1',?1,?2,?3,0,1,1,NULL)",
-            params![p1, p1.len() as i64, d1],
-        )
-        .unwrap();
-        let delta1 = tracker
-            .compute(&conn, &make_event(2))
-            .expect("expected delta");
-        assert_eq!(delta1.turn_id.as_str(), "t");
-        assert_eq!(delta1.items.len(), 1);
-        assert_eq!(delta1.items[0].id.as_str(), "i1");
-
-        // Updating the item emits only the updated item.
-        let p2 = r#"{"kind":"text","payload":{"text":"Hello world"}}"#;
-        let d2 = crate::store::hex_digest(p2.as_bytes());
-        conn.execute(
-            "UPDATE items SET payload_json=?1,payload_bytes=?2,payload_digest=?3,revision=1,updated_at=2 WHERE id='i1'",
-            params![p2, p2.len() as i64, d2],
-        )
-        .unwrap();
-        let delta2 = tracker
-            .compute(&conn, &make_event(3))
-            .expect("expected delta");
-        assert_eq!(delta2.items.len(), 1);
-        assert_eq!(delta2.items[0].revision.get(), 1);
-
-        // Terminal turn falls back to full page load (returns None).
-        conn.execute(
-            "UPDATE turns SET state='completed',terminal_at=3 WHERE id='t'",
-            [],
-        )
-        .unwrap();
-        assert!(tracker.compute(&conn, &make_event(4)).is_none());
-    }
-
-    #[test]
-    fn delta_tracker_incremental_scan_handles_multi_item_and_same_ms_updates() {
-        let db = crate::test_database::open_database(std::path::Path::new(":memory:")).unwrap();
-        let conn = db.connection();
-        conn.execute_batch(
-            "INSERT INTO projects(id,name,created_at,updated_at,last_opened_at) VALUES('p','P',1,1,1);
-             INSERT INTO chats(id,project_id,ordinal,title,projection_revision,created_at,updated_at) VALUES('c','p',0,'C',1,1,1);
-             INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,binding_digest,external_session_id,capabilities_json,state,residency,legacy,revision,projection_revision,created_at,updated_at)
-               VALUES('s','p','c',0,'b','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','ext','{}','active','hot',0,0,1,1,1);
-             INSERT INTO session_runtime_epochs(project_id,chat_id,session_id,runtime_epoch,state,artifact_digest,started_at)
-               VALUES('p','c','s',1,'running','dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd',1);
-             INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,client_intent_id,state,delivery_state,revision,created_at,updated_at)
-               VALUES('t','p','c','s',1,0,'ci','running','correlated',0,1,1);",
-        )
-        .unwrap();
-        let make_event = |rev: u64| ProjectionChangedV1 {
-            project_id: SageProjectId::parse("p").unwrap(),
-            chat_id: SageChatId::parse("c").unwrap(),
-            session_id: SageAgentSessionId::parse("s").unwrap(),
-            projection_revision: ProjectionRevision::new(rev).unwrap(),
-            child_projection_epoch: 0,
-        };
-        let p_old = r#"{"kind":"text","payload":{"text":"old"}}"#;
-        let d_old = crate::store::hex_digest(p_old.as_bytes());
-        conn.execute(
-            "INSERT INTO items(id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,origin,kind,lifecycle,tool_state,external_item_id,payload_json,payload_bytes,payload_digest,revision,created_at,updated_at,terminal_at)
-             VALUES('i0','p','c','s','t',1,0,'primary','text','completed',NULL,'e0',?1,?2,?3,0,1,1,1)",
-            params![p_old, p_old.len() as i64, d_old],
-        )
-        .unwrap();
-        let mut tracker = ProjectionDeltaTracker::default();
-        assert!(tracker.compute(&conn, &make_event(1)).is_none());
-
-        let p1 = r#"{"kind":"text","payload":{"text":"live"}}"#;
-        let d1 = crate::store::hex_digest(p1.as_bytes());
-        conn.execute(
-            "INSERT INTO items(id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,origin,kind,lifecycle,tool_state,external_item_id,payload_json,payload_bytes,payload_digest,revision,created_at,updated_at,terminal_at)
-             VALUES('i1','p','c','s','t',1,1,'primary','text','streaming',NULL,'e1',?1,?2,?3,0,5,5,NULL)",
-            params![p1, p1.len() as i64, d1],
-        )
-        .unwrap();
-        let delta1 = tracker
-            .compute(&conn, &make_event(2))
-            .expect("new item delta");
-        assert_eq!(delta1.items.len(), 1);
-        assert_eq!(delta1.items[0].id.as_str(), "i1");
-
-        let p2 = r#"{"kind":"text","payload":{"text":"live more"}}"#;
-        let d2 = crate::store::hex_digest(p2.as_bytes());
-        conn.execute(
-            "UPDATE items SET payload_json=?1,payload_bytes=?2,payload_digest=?3,revision=1,updated_at=5 WHERE id='i1'",
-            params![p2, p2.len() as i64, d2],
-        )
-        .unwrap();
-        let delta2 = tracker
-            .compute(&conn, &make_event(3))
-            .expect("same-ms update delta");
-        assert_eq!(delta2.items.len(), 1);
-        assert_eq!(delta2.items[0].id.as_str(), "i1");
-        assert_eq!(delta2.items[0].revision.get(), 1);
-    }
-}
+#[path = "projection_delta_tests.rs"]
+mod tests;

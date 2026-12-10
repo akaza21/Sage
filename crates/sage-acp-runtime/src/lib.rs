@@ -13,6 +13,7 @@ mod live_engine;
 mod mailbox;
 mod notice_routes;
 mod notifier;
+pub mod output_spill;
 mod process_driver;
 mod projection_publisher;
 mod prompt_diagnostics;
@@ -57,6 +58,11 @@ pub use notice_routes::{ProjectionNoticeRoutes, route_projection_notice};
 pub use notifier::{
     NotificationError, NotificationRecovery, NotificationSink, NotificationSinkFuture,
     ProjectionNotifier, PublishError, PublishOutcome,
+};
+pub use output_spill::{
+    DEFAULT_SLICE_BYTES, MAX_SLICE_BYTES, MAX_SPILL_BLOB_BYTES, MAX_SPILL_GLOBAL_BYTES,
+    MAX_SPILL_SESSION_BYTES, MAX_SPILL_SLOTS, OutputSpillStore, SpillLimits, SpillReadError,
+    is_hex64,
 };
 pub(crate) use process_driver::ReaderTerminal;
 #[cfg(any(test, feature = "fixture"))]

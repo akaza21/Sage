@@ -156,6 +156,18 @@ pub(super) fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::
                 .join("voice")
         });
     app.manage(voice_input::VoiceInputState::new(voice_root));
+    let spill_root = profile
+        .disposable_root()
+        .map(|root| root.join("spill"))
+        .unwrap_or_else(|| {
+            app.path()
+                .app_local_data_dir()
+                .unwrap_or_else(|_| profile.durable_dir().to_owned())
+                .join("spill")
+        });
+    let output_spill = std::sync::Arc::new(sage_acp_runtime::OutputSpillStore::new(spill_root));
+    output_spill.sweep_stale();
+    app.manage(output_spill);
     launch_trace::mark(launch_trace::LaunchMilestone::BackendReady);
     super::window::build_main_window(app, &profile)?;
     launch_trace::mark(launch_trace::LaunchMilestone::WindowBuilt);

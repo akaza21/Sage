@@ -1,4 +1,9 @@
 import type { AcpChatPage } from "../../../../domain/acp";
+import {
+  enforceRendererCacheBudget,
+  nextRendererCacheTouch,
+  registerRendererCache,
+} from "../../../../app/rendererCacheBudget";
 import { onHiddenReclaim } from "../../../../ui/useRetainedElement";
 import { compareDecimalRevision } from "./acpProjectionMerge";
 
@@ -8,10 +13,14 @@ export interface CachedAcpProjection {
   retentionIncomplete: boolean;
 }
 
+interface TimedCachedAcpProjection extends CachedAcpProjection {
+  touchedAt: number;
+}
+
 export const MAX_CACHED_ACP_PAGES = 10;
 const MAX_CACHED_ACP_BYTES = 12 * 1024 * 1024;
 
-const recentPages = new Map<string, CachedAcpProjection>();
+const recentPages = new Map<string, TimedCachedAcpProjection>();
 let totalCachedBytes = 0;
 
 const keyOf = (p: string, c: string) => `${p}\0${c}`;
@@ -31,6 +40,7 @@ export function peekCachedAcpPage(
   const existing = recentPages.get(key);
   if (!existing) return null;
   recentPages.delete(key);
+  existing.touchedAt = nextRendererCacheTouch();
   recentPages.set(key, existing);
   return existing;
 }
@@ -49,7 +59,7 @@ export function writeCachedAcpPage(entry: CachedAcpProjection): void {
     return;
   dropKey(key);
   if (entry.retainedBytes > MAX_CACHED_ACP_BYTES) return;
-  recentPages.set(key, entry);
+  recentPages.set(key, { ...entry, touchedAt: nextRendererCacheTouch() });
   totalCachedBytes += entry.retainedBytes;
   while (
     recentPages.size > MAX_CACHED_ACP_PAGES ||
@@ -59,6 +69,7 @@ export function writeCachedAcpPage(entry: CachedAcpProjection): void {
     if (oldest === undefined) break;
     dropKey(oldest);
   }
+  enforceRendererCacheBudget();
 }
 
 export function evictCachedAcpPage(projectId: string, chatId: string): void {
@@ -69,6 +80,19 @@ export function clearCachedAcpPages(): void {
   recentPages.clear();
   totalCachedBytes = 0;
 }
+
+registerRendererCache({
+  id: "acpPages",
+  bytes: () => totalCachedBytes,
+  oldestTouchedAt: () => recentPages.values().next().value?.touchedAt ?? null,
+  evictOldest: () => {
+    const oldest = recentPages.keys().next().value;
+    if (oldest === undefined) return false;
+    dropKey(oldest);
+    return true;
+  },
+  clear: clearCachedAcpPages,
+});
 
 onHiddenReclaim(clearCachedAcpPages);
 
