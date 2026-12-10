@@ -1,8 +1,8 @@
 use serde_json::Value;
 
 use sage_acp_core::{
-    AdapterBatch, AdapterBatchBuilder, AdapterEvent as SharedEvent, AdapterIdentity,
-    AdapterRuntimeError, ResourceMapper as SharedResourceMapper, normalized_text,
+    AdapterBatch, AdapterEvent as SharedEvent, AdapterIdentity, AdapterRuntimeError,
+    ResourceMapper as SharedResourceMapper, normalized_text,
 };
 use sage_acp_protocol::{
     contract::RequiredText,
@@ -208,10 +208,18 @@ impl StandardAcpRuntime {
         &mut self,
         events: Vec<StandardEvent>,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
-        let mut batch = AdapterBatchBuilder::new();
+        let shared = self.translate_events(events)?;
+        self.held.split_batch(shared, Vec::new())
+    }
+
+    pub(super) fn translate_events(
+        &mut self,
+        events: Vec<StandardEvent>,
+    ) -> Result<Vec<SharedEvent>, AdapterRuntimeError> {
+        let mut out = Vec::with_capacity(events.len());
         let mut terminal = false;
         for event in events {
-            let Some(event) = self.push_child_event(&mut batch, event)? else {
+            let Some(event) = self.push_child_event(&mut out, event)? else {
                 continue;
             };
             match event {
@@ -220,38 +228,38 @@ impl StandardAcpRuntime {
                     lifecycle,
                     tool_state,
                     payload,
-                } => batch.push_event(SharedEvent::Item {
+                } => out.push(SharedEvent::Item {
                     id: self.item_identity(external_key)?,
                     lifecycle,
                     tool_state,
                     payload,
-                })?,
+                }),
                 StandardEvent::FilePair {
                     external_key,
                     old_text,
                     new_text,
-                } => batch.push_event(SharedEvent::FilePair {
+                } => out.push(SharedEvent::FilePair {
                     id: self.item_identity(external_key.clone())?,
                     external_item_id: external_key,
                     old_text,
                     new_text,
-                })?,
-                StandardEvent::TurnRunning => batch.push_event(SharedEvent::Turn {
+                }),
+                StandardEvent::TurnRunning => out.push(SharedEvent::Turn {
                     id: self.turn_identity()?,
                     state: TurnState::Running,
-                })?,
+                }),
                 StandardEvent::TurnTerminal(terminal_state) => {
-                    batch.push_event(SharedEvent::Turn {
+                    out.push(SharedEvent::Turn {
                         id: self.turn_identity()?,
                         state: turn_state(terminal_state),
-                    })?;
+                    });
                     terminal = true;
                 }
-                StandardEvent::Usage(payload) => batch.push_event(SharedEvent::Usage {
+                StandardEvent::Usage(payload) => out.push(SharedEvent::Usage {
                     turn_id: self.turn_identity()?,
                     payload,
-                })?,
-                StandardEvent::TurnSpend(report) => batch.push_event(SharedEvent::TurnSpend {
+                }),
+                StandardEvent::TurnSpend(report) => out.push(SharedEvent::TurnSpend {
                     turn_id: self.turn_identity()?,
                     input_tokens: report.input_tokens,
                     output_tokens: report.output_tokens,
@@ -262,23 +270,21 @@ impl StandardAcpRuntime {
                         .model_id
                         .or_else(|| self.effective_model_id().map(|m| m.as_str().to_owned())),
                     provider_id: report.provider_id,
-                })?,
+                }),
                 StandardEvent::Session(session_event) => {
                     let active = self.active.as_ref().ok_or(AdapterRuntimeError::Frame)?;
-                    batch.push_event(SharedEvent::Session {
+                    out.push(SharedEvent::Session {
                         id: self.session_identity(active.external_id.clone()),
                         event: session_event,
-                    })?;
+                    });
                 }
                 StandardEvent::UsageLimit(_)
                 | StandardEvent::ChildThreadItem { .. }
                 | StandardEvent::ChildLiveItem { .. }
                 | StandardEvent::ChildTurnStatus { .. } => unreachable!(),
-                StandardEvent::Absorbed => batch.push_event(SharedEvent::Absorbed)?,
-                StandardEvent::IgnoredDuplicate => {
-                    batch.push_event(SharedEvent::IgnoredDuplicate)?
-                }
-                StandardEvent::IgnoredLate => batch.push_event(SharedEvent::IgnoredLate)?,
+                StandardEvent::Absorbed => out.push(SharedEvent::Absorbed),
+                StandardEvent::IgnoredDuplicate => out.push(SharedEvent::IgnoredDuplicate),
+                StandardEvent::IgnoredLate => out.push(SharedEvent::IgnoredLate),
             }
         }
         if terminal {
@@ -302,7 +308,7 @@ impl StandardAcpRuntime {
                 active.turn = None;
             }
         }
-        Ok(batch.finish())
+        Ok(out)
     }
 
     pub(super) fn session_identity(&self, external_id: ExternalId) -> AdapterIdentity {

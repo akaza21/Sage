@@ -45,7 +45,7 @@ impl ClaudeSdkRuntime {
             observed |= self.translate(&mut batch, ended, resources)?;
         }
         if !observed {
-            batch.push_event(AdapterEvent::Absorbed)?;
+            self.held.push_event(&mut batch, AdapterEvent::Absorbed)?;
         }
         Ok(batch.finish())
     }
@@ -85,7 +85,7 @@ impl ClaudeSdkRuntime {
         let _ = prev_mode;
         let mut batch = AdapterBatchBuilder::new();
         if !self.translate(&mut batch, inbound, resources)? {
-            batch.push_event(AdapterEvent::Absorbed)?;
+            self.held.push_event(&mut batch, AdapterEvent::Absorbed)?;
         }
         Ok(batch.finish())
     }
@@ -105,7 +105,7 @@ impl ClaudeSdkRuntime {
             observed |= self.translate(&mut batch, inbound, resources)?;
         }
         if !observed {
-            batch.push_event(AdapterEvent::Absorbed)?;
+            self.held.push_event(&mut batch, AdapterEvent::Absorbed)?;
         }
         Ok(Some(batch.finish()))
     }
@@ -119,20 +119,19 @@ impl ClaudeSdkRuntime {
         let mut observed = false;
         for event in std::mem::take(&mut self.deferred) {
             observed = true;
-            batch.push_event(event)?;
+            self.held.push_event(batch, event)?;
         }
         for event in self.steering.answers(inbound.steers) {
             observed = true;
-            batch.push_event(event)?;
+            self.held.push_event(batch, event)?;
         }
         self.answered(inbound.native, inbound.usage);
         for event in inbound.session {
             if let Some(active) = &self.active {
+                let id = self.session_identity(active.external_id.clone());
                 observed = true;
-                batch.push_event(AdapterEvent::Session {
-                    id: self.session_identity(active.external_id.clone()),
-                    event,
-                })?;
+                self.held
+                    .push_event(batch, AdapterEvent::Session { id, event })?;
             }
         }
         if !inbound.children.is_empty() {
@@ -149,7 +148,7 @@ impl ClaudeSdkRuntime {
             }
             for event in out {
                 observed = true;
-                batch.push_event(event)?;
+                self.held.push_event(batch, event)?;
             }
         }
         for event in inbound.events {
@@ -158,7 +157,7 @@ impl ClaudeSdkRuntime {
             }
         }
         for reply in inbound.replies {
-            batch.push_egress(settling(&reply)?)?;
+            self.held.push_egress(batch, settling(&reply)?)?;
         }
         Ok(observed)
     }
@@ -186,7 +185,8 @@ impl ClaudeSdkRuntime {
                 capabilities.rewind.fork_at &= self.binding_is_characterised();
                 self.capabilities = Some(capabilities.clone());
                 *observed = true;
-                batch.push_event(AdapterEvent::Initialized { capabilities })?;
+                self.held
+                    .push_event(batch, AdapterEvent::Initialized { capabilities })?;
             }
             BridgeEvent::SessionReady { commands } => {
                 let expected = self
@@ -219,7 +219,8 @@ impl ClaudeSdkRuntime {
                 self.apply_commands(commands)?;
                 let id = self.session_identity(external_id);
                 *observed = true;
-                batch.push_event(AdapterEvent::SessionReady { id, loaded: false })?;
+                self.held
+                    .push_event(batch, AdapterEvent::SessionReady { id, loaded: false })?;
             }
             BridgeEvent::CommandsUpdated(commands) => {
                 self.apply_commands(commands)?;
@@ -277,16 +278,15 @@ impl ClaudeSdkRuntime {
                     return Err(AdapterRuntimeError::Frame);
                 }
                 let mut out = Vec::new();
-                let refusal = {
-                    let ids = super::delivery::turn_ids_of(
-                        &self.binding,
-                        self.epoch,
-                        &self.session_id,
-                        self.active.as_ref(),
-                    )?;
-                    self.translator
-                        .translate_turn_end(outcome, &ids, resources, &mut out)?
-                };
+                let ids = super::delivery::turn_ids_of(
+                    &self.binding,
+                    self.epoch,
+                    &self.session_id,
+                    self.active.as_ref(),
+                )?;
+                let refusal = self
+                    .translator
+                    .translate_turn_end(outcome, &ids, resources, &mut out)?;
                 if let Some(refusal) = refusal {
                     if let Some(active) = self.active.as_mut() {
                         active.turn = None;
@@ -297,7 +297,7 @@ impl ClaudeSdkRuntime {
                 }
                 for ev in out {
                     *observed = true;
-                    batch.push_event(ev)?;
+                    self.held.push_event(batch, ev)?;
                 }
                 if let Some(active) = self.active.as_mut() {
                     active.turn = None;
@@ -394,7 +394,7 @@ impl ClaudeSdkRuntime {
                 }
                 for ev in out {
                     *observed = true;
-                    batch.push_event(ev)?;
+                    self.held.push_event(batch, ev)?;
                 }
             }
         }

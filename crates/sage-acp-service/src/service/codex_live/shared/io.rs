@@ -4,8 +4,8 @@ use std::time::Instant;
 use serde_json::{Value, json};
 
 use sage_acp_core::{
-    EnvelopeId, EnvelopeKind, FrameWriteOutcome, IncrementalFrameDecoder, OutboundFrame,
-    StdoutEndpoint, TreeExit,
+    EnvelopeId, EnvelopeKind, FrameError, FrameWriteOutcome, IncrementalFrameDecoder,
+    OutboundFrame, StdoutEndpoint, TreeExit,
 };
 use sage_acp_runtime::shared_host::LeaseSlot;
 use sage_core::limits::LIMITS;
@@ -28,8 +28,15 @@ impl CodexSharedHost {
                 match step {
                     Ok(Some(frame)) => {
                         let Ok(value) = serde_json::from_slice::<Value>(frame.as_bytes()) else {
-                            self.mark_stream_failed();
-                            return;
+                            tracing::warn!(
+                                bytes = frame.len(),
+                                "Shared Codex host skipped malformed non-JSON stdout line"
+                            );
+                            if !decoder.has_pending_input() {
+                                break;
+                            }
+                            step = decoder.drain_pending();
+                            continue;
                         };
                         self.handle_inbound_value(value);
                     }
@@ -61,6 +68,19 @@ impl CodexSharedHost {
                             }
                         }
                     }
+                    Err(err @ (FrameError::Nul | FrameError::UnexpectedDelimiter)) => {
+                        tracing::warn!(
+                            error = ?err,
+                            "Shared Codex host discarded corrupt line fragment while preserving buffered sibling frames"
+                        );
+                        decoder.discard_current_line();
+                    }
+                    Err(err @ (FrameError::InvalidUtf8 | FrameError::Oversize)) => {
+                        tracing::warn!(
+                            error = ?err,
+                            "Shared Codex host skipped corrupt stdout line while preserving buffered sibling frames"
+                        );
+                    }
                     Err(_) => {
                         self.mark_stream_failed();
                         return;
@@ -79,6 +99,7 @@ impl CodexSharedHost {
     fn handle_inbound_value(&self, value: Value) {
         let mut to_send: Vec<(LeaseSlot, Vec<u8>)> = Vec::new();
         let replies;
+        let fault;
         {
             let mut inner = self
                 .inner
@@ -105,9 +126,19 @@ impl CodexSharedHost {
                 }
             }
             replies = routed.replies;
+            fault = routed.fault;
         }
         self.deliver_to_leases(to_send);
         self.write_values(replies);
+        if let Some((fault_slot, err)) = fault {
+            tracing::warn!(
+                error = ?err,
+                "Shared Codex host isolated lease fault during thread routing"
+            );
+            let (cleanup, _, _) =
+                self.release_slot_inner(fault_slot, Some(TreeExit::ProtocolFailure));
+            self.write_values(cleanup);
+        }
     }
 
     fn handle_oversize_reply(&self, host_id: u64) {

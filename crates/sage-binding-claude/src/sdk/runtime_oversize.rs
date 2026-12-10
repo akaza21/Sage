@@ -1,16 +1,34 @@
-use serde_json::{Map, Value};
+use std::sync::Arc;
+
+use serde_json::{Map, Value, json};
 
 use super::{ClaudeSdkRuntime, SdkBridge, sdk_frame};
+use crate::sdk::bridge::BridgeEvent;
 pub(super) use sage_acp_core::NoResources;
 use sage_acp_core::{
-    AdapterBatch, AdapterBatchBuilder, AdapterEgress, AdapterEvent, AdapterRuntimeError,
-    EgressToken, Frame, ResourceMapper, StructuralError, TRUNCATED_PAYLOAD_SUFFIX, decode_frame,
-    write_bounded_json_preview,
+    AdapterBatch, AdapterEgress, AdapterEvent, AdapterRuntimeError, DenseSchema, EgressToken,
+    Frame, HarnessReplyKind, ResourceMapper, ScannedEnvelope, StructuralError, compact_dense_frame,
+    decode_frame,
 };
 
-const BOUNDED_PREVIEW_BYTES: usize = 8_192;
-
 impl ClaudeSdkRuntime {
+    pub(super) fn handle_artifact_stream_event(&mut self, event: BridgeEvent) {
+        let capability = self.mcp.artifact_capability().map(Arc::as_ref);
+        match event {
+            BridgeEvent::ToolInputStart { id, name } => {
+                self.artifact_stream.start_tool(&id, &name);
+            }
+            BridgeEvent::ToolInputDelta { id, partial_json } => {
+                self.artifact_stream
+                    .push_json_delta(&id, &partial_json, capability);
+            }
+            BridgeEvent::ToolInputStop { id } => {
+                self.artifact_stream.finish_tool(&id, capability);
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn note_oversize_notification(
         &mut self,
         method: Option<sage_acp_core::BoundedMethodTag>,
@@ -22,6 +40,36 @@ impl ClaudeSdkRuntime {
             "Claude SDK skipped an oversized stream-json event"
         );
         Ok(None)
+    }
+
+    pub(super) fn refuse_oversized_control_request(
+        &mut self,
+        envelope: &ScannedEnvelope,
+    ) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
+        let Some(request_id) = envelope.id.as_ref().and_then(|id| id.as_str()) else {
+            return Ok(None);
+        };
+        tracing::warn!(
+            method = envelope
+                .method
+                .as_ref()
+                .map_or("control_request", |m| m.as_str()),
+            bytes = envelope.bytes,
+            "Claude SDK refusing oversized control_request exceeding frame size limit"
+        );
+        let reply = json!({
+            "type": "control_response",
+            "response": {
+                "subtype": "error",
+                "request_id": request_id,
+                "error": "Sage refused an oversized control request exceeding frame size limit",
+            }
+        });
+        let egress = AdapterEgress::new(
+            sdk_frame(&reply)?,
+            EgressToken::harness_reply(HarnessReplyKind::Rejected),
+        );
+        AdapterBatch::new(vec![AdapterEvent::Absorbed], vec![egress]).map(Some)
     }
 
     pub(super) fn ingest_oversize(
@@ -37,18 +85,14 @@ impl ClaudeSdkRuntime {
         error: StructuralError,
         resources: &dyn ResourceMapper,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
-        if !error.is_density_overflow() {
-            return Err(AdapterRuntimeError::Frame);
-        }
-        let mut sdk: Value =
-            serde_json::from_slice(frame.as_bytes()).map_err(|_| AdapterRuntimeError::Frame)?;
-        let object = sdk.as_object_mut().ok_or(AdapterRuntimeError::Frame)?;
-        let sdk_type = object
+        let (mut sdk, report) = compact_dense_frame(frame, error, &DenseSchema::CLAUDE)
+            .ok_or(AdapterRuntimeError::Frame)?;
+        let sdk_type = sdk
             .get("type")
             .and_then(Value::as_str)
             .unwrap_or("unknown")
             .to_owned();
-        let subtype = object
+        let subtype = sdk
             .get("subtype")
             .and_then(Value::as_str)
             .map(str::to_owned);
@@ -56,78 +100,64 @@ impl ClaudeSdkRuntime {
             claude_sdk_type = %sdk_type,
             claude_sdk_subtype = ?subtype,
             structural_error = error.diagnostic_label(),
-            "Compacting structurally dense Claude SDK frame"
+            pruned_keys = report.pruned_keys,
+            previewed_subtrees = report.previewed_subtrees,
+            "Compacted structurally dense Claude SDK frame"
         );
-        object.remove("tool_use_result");
-        object.remove("tool_result_meta");
-        let reduced = serde_json::to_vec(&sdk).map_err(|_| AdapterRuntimeError::Frame)?;
-        if let Ok(sdk) = decode_frame(&reduced) {
-            return self.ingest_sdk(sdk, resources);
+        if sdk_type == "control_request" {
+            // Never ingest a compacted `control_request`: compaction previews
+            // `request.input` into a string, and approving it would echo back
+            // a corrupted `updatedInput`. Always refuse on the reply lane.
+            let mut egress = Vec::new();
+            if let Some(reply) = SdkBridge::refusal(&sdk) {
+                egress.push(AdapterEgress::new(
+                    sdk_frame(&reply)?,
+                    EgressToken::harness_reply(HarnessReplyKind::Rejected),
+                ));
+            }
+            return self.held.split_batch(vec![AdapterEvent::Absorbed], egress);
         }
-        if compact_dense_sdk_message_content(&mut sdk)
-            && let Ok(compacted) = serde_json::to_vec(&sdk)
-            && let Ok(sdk) = decode_frame(&compacted)
-        {
-            return self.ingest_sdk(sdk, resources);
+        if let Some(obj) = sdk.as_object_mut() {
+            obj.remove("tool_use_result");
+            obj.remove("tool_result_meta");
+        }
+        normalize_compacted_sdk_content(&mut sdk);
+        if let Ok(batch) = self.ingest_sdk(sdk.clone(), resources) {
+            return Ok(batch);
         }
         if let Some(essentials) = SdkBridge::essentials(&sdk)
-            && let Ok(essentials) = serde_json::to_vec(&essentials)
-            && let Ok(sdk) = decode_frame(&essentials)
+            && let Ok(encoded) = serde_json::to_vec(&essentials)
+            && let Ok(decoded) = decode_frame(&encoded)
+            && let Ok(batch) = self.ingest_sdk(decoded, resources)
         {
-            return self.ingest_sdk(sdk, resources);
+            return Ok(batch);
         }
-        let mut batch = AdapterBatchBuilder::new();
+        let mut egress = Vec::new();
         if let Some(reply) = SdkBridge::refusal(&sdk) {
-            batch.push_egress(AdapterEgress::new(
+            egress.push(AdapterEgress::new(
                 sdk_frame(&reply)?,
-                EgressToken::settling(),
-            ))?;
+                EgressToken::harness_reply(HarnessReplyKind::Rejected),
+            ));
         }
-        batch.push_event(AdapterEvent::Absorbed)?;
-        Ok(batch.finish())
+        self.held.split_batch(vec![AdapterEvent::Absorbed], egress)
     }
 }
 
-fn compact_dense_sdk_message_content(sdk: &mut Value) -> bool {
+fn normalize_compacted_sdk_content(sdk: &mut Value) {
     let Some(content) = sdk
         .pointer_mut("/message/content")
         .and_then(Value::as_array_mut)
     else {
-        return false;
+        return;
     };
-    content.truncate(32);
     for block in content {
         let Some(block_obj) = block.as_object_mut() else {
             continue;
         };
-        match block_obj.get("type").and_then(Value::as_str) {
-            Some("tool_result") => {
-                if let Some(inner) = block_obj.get("content") {
-                    let mut preview = String::new();
-                    write_bounded_json_preview(inner, &mut preview, BOUNDED_PREVIEW_BYTES);
-                    if !preview.ends_with(TRUNCATED_PAYLOAD_SUFFIX) {
-                        preview.push_str(TRUNCATED_PAYLOAD_SUFFIX);
-                    }
-                    block_obj.insert("content".to_owned(), Value::String(preview));
-                }
-            }
-            Some("tool_use") => {
-                block_obj.insert("input".to_owned(), Value::Object(Map::new()));
-            }
-            Some("text") => {
-                if let Some(Value::String(text)) = block_obj.get_mut("text")
-                    && text.len() > BOUNDED_PREVIEW_BYTES
-                {
-                    let mut end = BOUNDED_PREVIEW_BYTES;
-                    while end > 0 && !text.is_char_boundary(end) {
-                        end -= 1;
-                    }
-                    text.truncate(end);
-                    text.push_str(TRUNCATED_PAYLOAD_SUFFIX);
-                }
-            }
-            _ => {}
+        if block_obj.get("type").and_then(Value::as_str) == Some("tool_use")
+            && block_obj.get("input").is_some_and(|val| !val.is_object())
+        {
+            block_obj.insert("input".to_owned(), Value::Object(Map::new()));
         }
     }
-    true
 }

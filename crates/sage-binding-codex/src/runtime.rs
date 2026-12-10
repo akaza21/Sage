@@ -193,6 +193,16 @@ impl CodexRuntime {
             IngressDisposition::DuplicateServerRequest {
                 denial: Some(bytes),
             } => Self::duplicate_server_request_batch(bytes),
+            IngressDisposition::AutoDeclineServerRequest { bytes } => {
+                let frame = OutboundFrame::new(bytes).map_err(|_| AdapterRuntimeError::Frame)?;
+                AdapterBatch::new(
+                    vec![AdapterEvent::IgnoredLate],
+                    vec![AdapterEgress::new(
+                        frame,
+                        EgressToken::harness_reply(sage_acp_core::HarnessReplyKind::Rejected),
+                    )],
+                )
+            }
         }
     }
 

@@ -199,18 +199,11 @@ impl PiRuntime {
         let resource =
             sage_acp_protocol::intent::SafeResourceRef::new(root_id, edit.relative.clone())
                 .map_err(|_| AdapterRuntimeError::Frame)?;
+        let admission = admit_pair(&edit.old, &edit.new);
         if let Err(refusal) = write::commit(&bridge.workspace, &edit) {
             return refused(refusal);
         }
         bridge.writes += 1;
-        let PairAdmission::Admitted {
-            old_bytes,
-            new_bytes,
-            digest,
-        } = admit_pair(&edit.old, &edit.new)
-        else {
-            return Err(AdapterRuntimeError::MandatoryDenyTeardown);
-        };
         let external = ExternalId::new("piFileId", format!("file-{}", edit.tool_id))
             .map_err(|_| AdapterRuntimeError::Frame)?;
         let (additions, deletions) = sage_acp_protocol::intent::line_delta(&edit.old, &edit.new);
@@ -227,26 +220,40 @@ impl PiRuntime {
                 FileChangeOperation::Updated
             },
         };
-        let payload = NormalizedPayload::file_admitted(
-            facts,
-            0,
-            (old_bytes as u64, new_bytes as u64),
-            digest,
-        );
-        let item = self.item(external.clone(), ItemLifecycle::Completed, None, payload)?;
-        let turn = self.turn_identity()?;
-        let pair = AdapterEvent::FilePair {
-            id: self.identity(
-                external.clone(),
-                Some(turn.external_id),
-                turn.turn_client_message_id,
-            ),
-            external_item_id: external,
-            old_text: edit.old,
-            new_text: edit.new,
+        let events = match admission {
+            PairAdmission::Admitted {
+                old_bytes,
+                new_bytes,
+                digest,
+            } => {
+                let payload = NormalizedPayload::file_admitted(
+                    facts,
+                    0,
+                    (old_bytes as u64, new_bytes as u64),
+                    digest,
+                );
+                let item = self.item(external.clone(), ItemLifecycle::Completed, None, payload)?;
+                let turn = self.turn_identity()?;
+                let pair = AdapterEvent::FilePair {
+                    id: self.identity(
+                        external.clone(),
+                        Some(turn.external_id),
+                        turn.turn_client_message_id,
+                    ),
+                    external_item_id: external,
+                    old_text: edit.old,
+                    new_text: edit.new,
+                };
+                vec![item, pair]
+            }
+            PairAdmission::SummaryOnly => {
+                let payload = NormalizedPayload::file_summary_only(facts, true);
+                let item = self.item(external, ItemLifecycle::Completed, None, payload)?;
+                vec![item]
+            }
         };
         AdapterBatch::new(
-            vec![item, pair],
+            events,
             vec![reply(id, "written", EgressToken::protocol_notification())?],
         )
     }

@@ -3,7 +3,9 @@ use serde_json::{Map, Value, json};
 use sage_core::limits::LIMITS;
 
 use super::{CodexAdapter, IngressError, record_unprojected};
-use sage_acp_core::{TRUNCATED_PAYLOAD_SUFFIX, write_bounded_json_preview};
+use sage_acp_core::{
+    DenseSchema, TRUNCATED_PAYLOAD_SUFFIX, compact_dense_value, write_bounded_json_preview,
+};
 
 const BOUNDED_PREVIEW_BYTES: usize = 8_192;
 const BOUNDED_ARRAY_KEEP: usize = 32;
@@ -12,6 +14,7 @@ const BOUNDED_FILE_CHANGES_KEEP: usize = 128;
 pub(super) enum DenseOutcome {
     Ingest,
     IgnoreUnprojected,
+    RefuseRequest(Value),
 }
 
 pub(super) fn compact_dense_notification(
@@ -19,7 +22,7 @@ pub(super) fn compact_dense_notification(
     adapter: &mut CodexAdapter,
 ) -> Option<Result<DenseOutcome, IngressError>> {
     let object = value.as_object_mut()?;
-    if object.contains_key("id") || object.contains_key("result") || object.contains_key("error") {
+    if object.contains_key("result") || object.contains_key("error") {
         return None;
     }
     let Some(method) = object.get("method").and_then(Value::as_str) else {
@@ -32,6 +35,32 @@ pub(super) fn compact_dense_notification(
         return Some(Err(IngressError::Malformed));
     }
     let method_owned = method.to_owned();
+    if let Some(wire_id) = object.get("id").cloned() {
+        // Only allowlist approval requests for compacted ingestion (where user
+        // reviews the summary and no compacted input is echoed back). Refuse
+        // all other dense `id`-bearing requests (such as dynamic `item/tool/call`,
+        // `requestUserInput`, or elicitation) cleanly on the reply lane.
+        if !matches!(
+            method_owned.as_str(),
+            "item/commandExecution/requestApproval"
+                | "item/fileChange/requestApproval"
+                | "item/permissions/requestApproval"
+                | "execCommandApproval"
+                | "applyPatchApproval"
+        ) {
+            tracing::warn!(
+                codex_method = %method_owned,
+                "Refusing structurally dense non-approval Codex server request"
+            );
+            return Some(Ok(DenseOutcome::RefuseRequest(wire_id)));
+        }
+        compact_dense_value(value, &DenseSchema::CODEX);
+        tracing::warn!(
+            codex_method = %method_owned,
+            "Compacted structurally dense Codex approval request"
+        );
+        return Some(Ok(DenseOutcome::Ingest));
+    }
     let Some(params) = object.get_mut("params").and_then(Value::as_object_mut) else {
         return Some(Err(IngressError::Malformed));
     };
@@ -110,7 +139,7 @@ pub(super) fn compact_dense_notification(
             Some(Ok(DenseOutcome::IgnoreUnprojected))
         }
         _ => {
-            prune_excess_containers(params);
+            compact_dense_value(value, &DenseSchema::CODEX);
             Some(Ok(DenseOutcome::Ingest))
         }
     }
@@ -363,23 +392,6 @@ fn prune_map_to_scalar_and_small_strings(map: &mut Map<String, Value>, keep: &[&
         .collect();
     for k in keys {
         map.remove(&k);
-    }
-}
-
-fn prune_excess_containers(map: &mut Map<String, Value>) {
-    for value in map.values_mut() {
-        match value {
-            Value::Array(arr) if arr.len() > BOUNDED_ARRAY_KEEP => {
-                arr.truncate(BOUNDED_ARRAY_KEEP);
-            }
-            Value::Object(obj) if obj.len() > BOUNDED_ARRAY_KEEP => {
-                let extra: Vec<String> = obj.keys().skip(BOUNDED_ARRAY_KEEP).cloned().collect();
-                for k in extra {
-                    obj.remove(&k);
-                }
-            }
-            _ => {}
-        }
     }
 }
 

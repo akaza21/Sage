@@ -6,13 +6,12 @@ mod message;
 mod permission;
 mod tool_result;
 mod turn;
-use tool_result::{shell_command, tool_exit_code, tool_images, tool_text};
 pub(super) use turn::failure_text;
 
-use super::{ActiveTurn, PiTranslator, TOOLS_PER_TURN, TurnPhase};
+use super::{ActiveTurn, PiTranslator, TurnPhase};
 use crate::{
-    decode::{bounded_string, external_id, redact_structured_text},
-    protocol::{AdapterError, AdapterOutput, TerminalOutcome, ToolOutcome},
+    decode::{external_id, redact_structured_text},
+    protocol::{AdapterError, AdapterOutput, TerminalOutcome},
 };
 use sage_acp_core::{clip_display, neutralized};
 use sage_acp_protocol::intent::session_event::{
@@ -234,118 +233,6 @@ impl PiTranslator {
             Vec::new()
         }
     }
-
-    fn tool_start(&mut self, value: &Value) -> Result<Vec<AdapterOutput>, AdapterError> {
-        let id = required_tool_id(value)?;
-        let name = bounded_string(
-            value.get("toolName").or_else(|| value.get("tool_name")),
-            128,
-        )?
-        .ok_or(AdapterError::Malformed)?;
-        if name != "read" && !self.bridge_tools {
-            self.live_turn()?.authority_denied = true;
-            return Ok(vec![AdapterOutput::AuthorityBlocked {
-                external_id: id,
-                tool: name,
-            }]);
-        }
-        let path = value
-            .get("args")
-            .filter(|_| {
-                matches!(
-                    name.as_str(),
-                    "read" | "write" | "edit" | "grep" | "find" | "ls"
-                )
-            })
-            .and_then(|args| args.get("path"))
-            .and_then(Value::as_str)
-            .filter(|path| {
-                path.len()
-                    <= sage_core::limits::LIMITS
-                        .wire
-                        .absolute_path_bytes_native_only as usize
-                    && !path.contains('\0')
-            })
-            .map(str::to_owned);
-        let command = shell_command(&name, value.get("args"));
-        let turn = self.live_turn()?;
-        if turn.tools.contains_key(&id) {
-            return Ok(vec![AdapterOutput::DuplicateIgnored]);
-        }
-        if turn.tools.len() >= TOOLS_PER_TURN {
-            return Err(AdapterError::Limit("tools per Turn"));
-        }
-        turn.tools.insert(id.clone(), None);
-        Ok(vec![AdapterOutput::ToolStarted {
-            external_id: id,
-            name,
-            path,
-            command,
-        }])
-    }
-
-    fn tool_update(&mut self, value: &Value) -> Result<Vec<AdapterOutput>, AdapterError> {
-        let id = required_tool_id(value)?;
-        let state = self
-            .live_turn()?
-            .tools
-            .get(&id)
-            .ok_or(AdapterError::Correlation)?;
-        if state.is_some() {
-            return Ok(vec![AdapterOutput::LateIgnored]);
-        }
-        let output = tool_text(
-            value
-                .get("partialResult")
-                .or_else(|| value.get("partial_result")),
-        )?;
-        Ok(vec![AdapterOutput::ToolUpdated {
-            external_id: id,
-            output,
-        }])
-    }
-
-    fn tool_end(&mut self, value: &Value) -> Result<Vec<AdapterOutput>, AdapterError> {
-        let id = required_tool_id(value)?;
-        let failed = value
-            .get("isError")
-            .or_else(|| value.get("is_error"))
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-
-        let outcome = match (failed, self.live_turn()?.lifecycle.stopping()) {
-            (false, _) => ToolOutcome::Completed,
-            (true, true) => ToolOutcome::Cancelled,
-            (true, false) => ToolOutcome::Failed,
-        };
-        let output = tool_text(value.get("result"))?;
-        let exit_code = tool_exit_code(value.get("result"));
-        let images = tool_images(value.get("result"))?;
-        let state = self
-            .live_turn()?
-            .tools
-            .get_mut(&id)
-            .ok_or(AdapterError::Correlation)?;
-        match state {
-            Some(current)
-                if (*current == ToolOutcome::Completed) == (outcome == ToolOutcome::Completed) =>
-            {
-                Ok(vec![AdapterOutput::DuplicateIgnored])
-            }
-            Some(_) => Err(AdapterError::TerminalConflict),
-            slot @ None => {
-                *slot = Some(outcome);
-                let mut outputs = vec![AdapterOutput::ToolTerminal {
-                    external_id: id,
-                    outcome,
-                    output,
-                    exit_code,
-                }];
-                outputs.extend(images);
-                Ok(outputs)
-            }
-        }
-    }
 }
 
 impl PiTranslator {
@@ -390,14 +277,6 @@ pub(super) fn diagnostic_notice(
             text,
         }
     })
-}
-
-fn required_tool_id(value: &Value) -> Result<String, AdapterError> {
-    let field = value
-        .get("toolCallId")
-        .or_else(|| value.get("tool_call_id"))
-        .or_else(|| value.get("id"));
-    external_id(field)?.ok_or(AdapterError::Malformed)
 }
 
 fn message_id(value: &Value) -> Result<Option<String>, AdapterError> {

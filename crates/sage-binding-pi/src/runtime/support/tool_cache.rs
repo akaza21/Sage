@@ -8,7 +8,7 @@ impl PiRuntime {
     pub(super) fn cache_tool(
         &mut self,
         external_id: String,
-        payload: NormalizedPayload,
+        mut payload: NormalizedPayload,
         terminal: bool,
     ) -> Result<(), AdapterRuntimeError> {
         let turn = self
@@ -26,30 +26,46 @@ impl PiRuntime {
             .map(payload_bytes)
             .transpose()?
             .unwrap_or(0);
-        let next = if terminal {
-            0
-        } else {
-            payload_bytes(&payload)?
-        };
+        if terminal {
+            turn.tools.remove(&external_id);
+            turn.tool_snapshot_bytes = turn.tool_snapshot_bytes.saturating_sub(previous);
+            return Ok(());
+        }
         let budget = LIMITS.wire.item_bytes_per_turn as usize;
-        let bytes = turn
+        let mut next = payload_bytes(&payload)?;
+        let mut bytes = turn
             .tool_snapshot_bytes
             .saturating_sub(previous)
             .saturating_add(next);
         if bytes > budget {
-            turn.tools.clear();
-            turn.tool_snapshot_bytes = 0;
-            if next <= budget && !terminal {
-                turn.tools.insert(external_id, payload);
-                turn.tool_snapshot_bytes = next;
+            // Strip large cached `output_summary` payloads from active tools
+            // while keeping every running tool entry present so subsequent
+            // updates never fail with `Operation`.
+            for (key, existing) in turn.tools.iter_mut() {
+                if key == &external_id {
+                    continue;
+                }
+                if let NormalizedPayload::ToolCall { output_summary, .. } = existing
+                    && let Some(stripped) = output_summary.take()
+                {
+                    bytes = bytes.saturating_sub(stripped.as_str().len());
+                    turn.tool_snapshot_bytes = turn
+                        .tool_snapshot_bytes
+                        .saturating_sub(stripped.as_str().len());
+                }
             }
-            return Ok(());
+            if bytes > budget
+                && let NormalizedPayload::ToolCall { output_summary, .. } = &mut payload
+            {
+                *output_summary = None;
+                next = payload_bytes(&payload)?;
+                bytes = turn
+                    .tool_snapshot_bytes
+                    .saturating_sub(previous)
+                    .saturating_add(next);
+            }
         }
-        if terminal {
-            turn.tools.remove(&external_id);
-        } else {
-            turn.tools.insert(external_id, payload);
-        }
+        turn.tools.insert(external_id, payload);
         turn.tool_snapshot_bytes = bytes;
         Ok(())
     }

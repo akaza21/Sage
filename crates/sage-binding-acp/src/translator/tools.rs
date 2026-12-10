@@ -6,7 +6,6 @@ use sage_acp_protocol::{
     intent::{ExternalId, NormalizedPayload, SafeResourceLocation, ToolCategory},
 };
 use sage_core::limits::COMMAND_RESOURCE_LIMIT;
-use sage_core::limits::LIMITS;
 
 use super::decode::{
     category_label, lifecycle_for_tool, parse_tool_state, string, structural_subagent,
@@ -20,9 +19,7 @@ use super::tool_input::{command_input_patch, web_search_query};
 use super::tool_snapshots::{
     CommandPatch, command_update_payload, content_update_payload, path_locations,
 };
-use super::{
-    AdapterEvent, MAX_TRACKED_TOOLS, ResourceMapper, StandardAcpTranslator, TranslationError,
-};
+use super::{AdapterEvent, ResourceMapper, StandardAcpTranslator, TranslationError};
 use sage_acp_core::normalized_label_text;
 
 pub(super) const POST_TERMINAL_TOOL_MUTATION: &str =
@@ -71,16 +68,17 @@ impl StandardAcpTranslator {
             update.get("status"),
             sage_acp_protocol::lifecycle::ToolState::Pending,
         )?;
-        if let Some(current) = self.tools.get(id.as_str()).copied() {
-            if current == state {
-                return Ok(vec![AdapterEvent::IgnoredDuplicate]);
+        match self.tools.lookup(id.as_str()) {
+            sage_acp_core::ToolLookup::Present(&current) => {
+                if current == state {
+                    return Ok(vec![AdapterEvent::IgnoredDuplicate]);
+                }
+                return Err(TranslationError::DuplicateTool);
             }
-            return Err(TranslationError::DuplicateTool);
-        }
-        if self.tools.len() >= MAX_TRACKED_TOOLS
-            || self.tracked_item_count() >= LIMITS.wire.items_per_turn as usize
-        {
-            return Err(TranslationError::ToolLimit);
+            sage_acp_core::ToolLookup::Tombstoned => {
+                return Ok(vec![AdapterEvent::IgnoredLate]);
+            }
+            sage_acp_core::ToolLookup::Unknown => {}
         }
         let command = category == ToolCategory::Execute;
         let protocol_locations = path_locations(category, update, resources)?;
@@ -88,7 +86,9 @@ impl StandardAcpTranslator {
             output_payload(category, update, protocol_locations)?.apply((None, Default::default()));
         let locations = snapshot.1.clone();
         let retained = self.admit_snapshot(id.as_str(), snapshot, command)?;
-        self.tools.insert(id.as_str().to_owned(), state);
+        if !self.admit_tool_state(id.as_str(), state) {
+            return Ok(vec![AdapterEvent::IgnoredLate]);
+        }
         self.tool_categories
             .insert(id.as_str().to_owned(), category);
         self.store_command_snapshot(id.as_str(), retained);
@@ -142,6 +142,7 @@ impl StandardAcpTranslator {
         });
         events.append(&mut outcome.events);
         self.settle_diffs(id.as_str(), state, Some(resources), &mut events)?;
+        self.sync_tool_pin(id.as_str());
         Ok(events)
     }
 
@@ -160,11 +161,15 @@ impl StandardAcpTranslator {
         if let Some(events) = self.try_collaboration_update(&id, update)? {
             return Ok(events);
         }
-        let current = self
-            .tools
-            .get(id.as_str())
-            .copied()
-            .ok_or(TranslationError::OrphanToolUpdate)?;
+        let current = match self.tools.lookup(id.as_str()) {
+            sage_acp_core::ToolLookup::Present(&current) => current,
+            sage_acp_core::ToolLookup::Tombstoned => {
+                return Ok(vec![AdapterEvent::IgnoredLate]);
+            }
+            sage_acp_core::ToolLookup::Unknown => {
+                return Err(TranslationError::OrphanToolUpdate);
+            }
+        };
         let parsed = parse_tool_state(update.get("status"), current)?;
         let next = if matches!(
             current,
@@ -315,12 +320,13 @@ impl StandardAcpTranslator {
         });
         events.append(&mut outcome.events);
         if next != current {
-            self.tools.insert(id.as_str().to_owned(), next);
+            self.update_tool_state(id.as_str(), next);
         }
         self.tool_categories
             .insert(id.as_str().to_owned(), category);
         self.store_command_snapshot(id.as_str(), (retained_output, retained_locations));
         self.settle_diffs(id.as_str(), next, Some(resources), &mut events)?;
+        self.sync_tool_pin(id.as_str());
         Ok(events)
     }
 }

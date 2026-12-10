@@ -46,12 +46,15 @@ impl StandardAcpTranslator {
             .collaborations
             .state(tool_call_id.as_str())
             .is_some();
-        let current = self
-            .tools
-            .get(tool_call_id.as_str())
-            .copied()
-            .or_else(|| self.structural.collaborations.state(tool_call_id.as_str()))
-            .ok_or(TranslationError::OrphanToolUpdate)?;
+        let current = match self.tools.lookup(tool_call_id.as_str()) {
+            sage_acp_core::ToolLookup::Present(&state) => state,
+            sage_acp_core::ToolLookup::Tombstoned => return Ok(vec![AdapterEvent::IgnoredLate]),
+            sage_acp_core::ToolLookup::Unknown => self
+                .structural
+                .collaborations
+                .state(tool_call_id.as_str())
+                .ok_or(TranslationError::OrphanToolUpdate)?,
+        };
         if current.is_terminal() {
             return Ok(vec![AdapterEvent::IgnoredLate]);
         }
@@ -97,15 +100,13 @@ impl StandardAcpTranslator {
                 .collaborations
                 .set_waiting(tool_call_id.as_str());
         } else {
-            self.tools.insert(
-                tool_call_id.as_str().to_owned(),
-                ToolState::WaitingForApproval,
-            );
+            self.update_tool_state(tool_call_id.as_str(), ToolState::WaitingForApproval);
         }
         self.permissions.insert(
             request_id.as_str().to_owned(),
             tool_call_id.as_str().to_owned(),
         );
+        self.sync_tool_pin(tool_call_id.as_str());
         let mut events = Vec::with_capacity(2);
         let relabel = match relabel {
             Some(label) => Some(label),
@@ -369,10 +370,11 @@ impl StandardAcpTranslator {
         let settled = current.is_terminal();
         if !settled {
             transition_tool(current, target)?;
-            self.tools.insert(tool_id.clone(), target);
+            self.update_tool_state(&tool_id, target);
         }
         self.record_resolved_permission(request_id, &tool_id);
         self.park_settled_diffs(&tool_id, target)?;
+        self.sync_tool_pin(&tool_id);
         if settled {
             return Ok(AdapterEvent::IgnoredDuplicate);
         }

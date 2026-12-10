@@ -133,6 +133,7 @@ pub(crate) enum PermissionRegistration {
     New(ScopedExternalId),
     DuplicatePending,
     DuplicateCommitted(Vec<u8>),
+    CapExceeded,
 }
 
 #[derive(Clone, PartialEq)]

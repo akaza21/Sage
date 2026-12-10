@@ -117,7 +117,10 @@ pub(in crate::incoming) fn turn_completed(
         "completed" => TurnState::Completed,
         "interrupted" => TurnState::Interrupted,
         "failed" => TurnState::Failed,
-        _ => return Err(IngressError::Malformed),
+        _ => {
+            super::super::record_unprojected("turn/completed");
+            return Ok(IngressDisposition::IgnoredLate);
+        }
     };
     Ok(IncomingEvent::ChildTurnStatus {
         child_thread_id: ExternalId::new("childThreadId", child.to_owned())

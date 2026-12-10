@@ -302,6 +302,10 @@ impl<P: ScopePolicy> HostRouter<P> {
 
     fn unscoped(&mut self, routed: &mut Routed, frame: Value) {
         let Some(id) = frame.get("id").cloned() else {
+            if !is_safe_unscoped_broadcast(&frame) {
+                tracing::warn!("Shared host dropped malformed unscoped broadcast before fan-out");
+                return;
+            }
             for slot in self.slots() {
                 routed.deliveries.push((slot, frame.clone()));
             }
@@ -354,4 +358,23 @@ impl<P: ScopePolicy> HostRouter<P> {
             .filter(|lease| lease.generation == slot.generation)
             .ok_or(RouterError::UnknownLease)
     }
+}
+
+fn is_safe_unscoped_broadcast(frame: &Value) -> bool {
+    let Some(object) = frame.as_object() else {
+        return false;
+    };
+    if object.contains_key("result") || object.contains_key("error") {
+        return false;
+    }
+    let Some(method) = object.get("method").and_then(Value::as_str) else {
+        return false;
+    };
+    if method.is_empty()
+        || method.len() > sage_core::limits::LIMITS.wire.method_bytes as usize
+        || method.bytes().any(|b| b < 0x20 || b == 0x7f)
+    {
+        return false;
+    }
+    object.get("params").is_none_or(Value::is_object)
 }

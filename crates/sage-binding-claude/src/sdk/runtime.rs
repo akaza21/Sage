@@ -54,6 +54,7 @@ pub(in crate::sdk) struct ClaudeSdkRuntime {
     titles: super::title_request::ClaudeTitleState,
     epoch: RuntimeEpoch,
     session_id: SageAgentSessionId,
+    held: sage_acp_core::HeldOutput,
 }
 
 impl ClaudeSdkRuntime {
@@ -90,23 +91,6 @@ impl ClaudeSdkRuntime {
         self.active
             .as_ref()
             .is_some_and(|active| active.turn.is_some())
-    }
-
-    pub(super) fn handle_artifact_stream_event(&mut self, event: super::bridge::BridgeEvent) {
-        let capability = self.mcp.artifact_capability().map(Arc::as_ref);
-        match event {
-            super::bridge::BridgeEvent::ToolInputStart { id, name } => {
-                self.artifact_stream.start_tool(&id, &name);
-            }
-            super::bridge::BridgeEvent::ToolInputDelta { id, partial_json } => {
-                self.artifact_stream
-                    .push_json_delta(&id, &partial_json, capability);
-            }
-            super::bridge::BridgeEvent::ToolInputStop { id } => {
-                self.artifact_stream.finish_tool(&id, capability);
-            }
-            _ => {}
-        }
     }
 
     pub(super) fn harness_turn_admitted(&self) -> bool {
@@ -416,8 +400,15 @@ impl HarnessAdapter for ClaudeSdkRuntime {
         self.resolve_egress_inner(token, resolution)
     }
 
+    fn accept_oversized_request(
+        &mut self,
+        envelope: &sage_acp_core::ScannedEnvelope,
+    ) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
+        self.refuse_oversized_control_request(envelope)
+    }
+
     fn held_batch(&mut self) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
-        Ok(None)
+        self.held.next_batch()
     }
 }
 

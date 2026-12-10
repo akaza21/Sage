@@ -134,6 +134,9 @@ fn project_server_request(
                 denial: Some(bytes),
             });
         }
+        PermissionRegistration::CapExceeded => {
+            return Ok(IngressDisposition::AutoDeclineServerRequest { bytes });
+        }
     };
     let event = IncomingEvent::Permission {
         turn_id: adapter.scoped_turn(turn).map_err(identity)?,

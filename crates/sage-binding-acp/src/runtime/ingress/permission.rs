@@ -1,7 +1,10 @@
 use serde_json::{Value, json};
 
 use sage_acp_core::{AdapterBatch, AdapterEvent as SharedEvent, AdapterRuntimeError};
-use sage_acp_protocol::intent::{ExternalId, NormalizedPayload};
+use sage_acp_protocol::{
+    access_mode::SessionAccessMode,
+    intent::{ExternalId, NormalizedPayload},
+};
 
 use super::super::super::translator::AdapterEvent as StandardEvent;
 use super::super::{
@@ -16,6 +19,7 @@ impl StandardAcpRuntime {
         &mut self,
         value: Value,
         request_digest: [u8; 32],
+        compacted: bool,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
         if value.get("method").and_then(Value::as_str) != Some("session/request_permission") {
             return Err(AdapterRuntimeError::MandatoryDenyTeardown);
@@ -80,61 +84,48 @@ impl StandardAcpRuntime {
                         .iter()
                         .find(|(_, record)| record.state == PermissionState::Written)
                 })
-                .map(|(key, _)| key.clone())
-                .ok_or(AdapterRuntimeError::MandatoryDenyTeardown)?;
-            self.permissions.remove(&retired);
+                .map(|(key, _)| key.clone());
+            match retired {
+                Some(key) => {
+                    self.permissions.remove(&key);
+                }
+                None => return auto_cancel_permission(&wire_id, Vec::new()),
+            }
         }
-        let builtin_sage_mcp = allow_once_option_id.is_some()
+        // Never auto-allow a compacted dense permission request (`_meta` and
+        // other non-protected fields may have been stripped during compaction).
+        let builtin_sage_mcp = !compacted
+            && allow_once_option_id.is_some()
             && is_builtin_sage_mcp_permission(&active.translator, &tool_id, &value);
         let reply = if self.profile.mode_governed_access {
             match access_mode {
-                sage_acp_protocol::access_mode::SessionAccessMode::Ask
-                | sage_acp_protocol::access_mode::SessionAccessMode::AcceptEdits
-                | sage_acp_protocol::access_mode::SessionAccessMode::Plan
-                | sage_acp_protocol::access_mode::SessionAccessMode::Auto => {
+                SessionAccessMode::Ask
+                | SessionAccessMode::AcceptEdits
+                | SessionAccessMode::Plan
+                | SessionAccessMode::Auto => {
                     if builtin_sage_mcp {
                         PermissionReply::AllowOnce
                     } else {
                         PermissionReply::AwaitUser
                     }
                 }
-                sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly
-                | sage_acp_protocol::access_mode::SessionAccessMode::WorkspaceWrite
-                | sage_acp_protocol::access_mode::SessionAccessMode::FullAccess => {
-                    active
-                        .translator
-                        .translate_permission_request_value(value.clone())
-                        .map_err(|_| AdapterRuntimeError::MandatoryDenyTeardown)?;
-                    PermissionReply::Deny
-                }
+                SessionAccessMode::ReadOnly
+                | SessionAccessMode::WorkspaceWrite
+                | SessionAccessMode::FullAccess => PermissionReply::Deny,
             }
         } else {
             match access_mode {
-                sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly => {
-                    if allow_once_option_id.is_some() && is_read_only_inspection_permission(&value)
-                    {
-                        PermissionReply::AllowOnce
-                    } else {
-                        active
-                            .translator
-                            .translate_permission_request_value(value.clone())
-                            .map_err(|_| AdapterRuntimeError::MandatoryDenyTeardown)?;
-                        PermissionReply::Deny
-                    }
+                SessionAccessMode::ReadOnly
+                    if !compacted
+                        && allow_once_option_id.is_some()
+                        && is_read_only_inspection_permission(&value) =>
+                {
+                    PermissionReply::AllowOnce
                 }
-                sage_acp_protocol::access_mode::SessionAccessMode::AcceptEdits
-                | sage_acp_protocol::access_mode::SessionAccessMode::Plan
-                | sage_acp_protocol::access_mode::SessionAccessMode::Auto
-                | sage_acp_protocol::access_mode::SessionAccessMode::FullAccess => {
-                    active
-                        .translator
-                        .translate_permission_request_value(value.clone())
-                        .map_err(|_| AdapterRuntimeError::MandatoryDenyTeardown)?;
-                    PermissionReply::Deny
-                }
-                sage_acp_protocol::access_mode::SessionAccessMode::WorkspaceWrite => {
+                SessionAccessMode::WorkspaceWrite => {
                     if builtin_sage_mcp
-                        || (allow_once_option_id.is_some()
+                        || (!compacted
+                            && allow_once_option_id.is_some()
                             && workspace_edit_target(&value, &self.workspace_root))
                     {
                         PermissionReply::AllowOnce
@@ -142,29 +133,43 @@ impl StandardAcpRuntime {
                         PermissionReply::AwaitUser
                     }
                 }
-                sage_acp_protocol::access_mode::SessionAccessMode::Ask => {
-                    if builtin_sage_mcp {
-                        PermissionReply::AllowOnce
-                    } else {
-                        PermissionReply::AwaitUser
-                    }
-                }
+                SessionAccessMode::Ask if builtin_sage_mcp => PermissionReply::AllowOnce,
+                SessionAccessMode::Ask => PermissionReply::AwaitUser,
+                _ => PermissionReply::Deny,
             }
         };
+        if reply == PermissionReply::Deny {
+            match active
+                .translator
+                .translate_permission_request_value(value.clone())
+            {
+                Ok(_) => {}
+                Err(super::super::super::translator::TranslationError::PermissionLimit) => {
+                    return auto_cancel_permission(&wire_id, Vec::new());
+                }
+                Err(_) => return Err(AdapterRuntimeError::MandatoryDenyTeardown),
+            }
+        }
         let mut published = Vec::new();
         let coalesced = active.coalescer.drain();
         if !coalesced.is_empty() {
-            published.extend(self.translate(coalesced)?.into_parts().0);
+            published.extend(self.translate_events(coalesced)?);
         }
         let active = self
             .active
             .as_mut()
             .ok_or(AdapterRuntimeError::MandatoryDenyTeardown)?;
         if reply != PermissionReply::Deny {
-            let translated = active
+            let translated = match active
                 .translator
                 .translate_permission_request_value(value.clone())
-                .map_err(|_| AdapterRuntimeError::MandatoryDenyTeardown)?;
+            {
+                Ok(events) => events,
+                Err(super::super::super::translator::TranslationError::PermissionLimit) => {
+                    return auto_cancel_permission(&wire_id, published);
+                }
+                Err(_) => return Err(AdapterRuntimeError::MandatoryDenyTeardown),
+            };
             let mut saw_permission = false;
             for event in translated {
                 match event {
@@ -235,8 +240,22 @@ impl StandardAcpRuntime {
                 created_file_written: false,
             },
         );
-        AdapterBatch::new(published, egress)
+        self.held.split_batch(published, egress)
     }
+}
+
+fn auto_cancel_permission(
+    wire_id: &Value,
+    published: Vec<SharedEvent>,
+) -> Result<AdapterBatch, AdapterRuntimeError> {
+    let reply = json!({"jsonrpc":"2.0","id":wire_id,"result":{"outcome":{"outcome":"cancelled"}}});
+    AdapterBatch::new(
+        published,
+        vec![sage_acp_core::AdapterEgress::new(
+            outbound(reply)?,
+            sage_acp_core::EgressToken::harness_reply(sage_acp_core::HarnessReplyKind::Rejected),
+        )],
+    )
 }
 
 const BUILTIN_SAGE_MCP_SERVER: &str = "sage-browser";

@@ -282,6 +282,9 @@ impl PiTranslator {
                 }])
             }
             Some(_) => Err(AdapterError::Correlation),
+            None if self.evicted_completed.contains(&response.id) => {
+                Ok(vec![AdapterOutput::DuplicateIgnored])
+            }
             None => Err(AdapterError::Correlation),
         }
     }
@@ -291,6 +294,14 @@ impl PiTranslator {
             && let Some(oldest) = self.completed_order.pop_front()
         {
             self.completed.remove(&oldest);
+            if self.evicted_completed.insert(oldest.clone()) {
+                if self.evicted_completed_order.len() == super::EVICTED_COMPLETED_COMMANDS
+                    && let Some(expired) = self.evicted_completed_order.pop_front()
+                {
+                    self.evicted_completed.remove(&expired);
+                }
+                self.evicted_completed_order.push_back(oldest);
+            }
         }
         self.completed.insert(
             response.id.clone(),

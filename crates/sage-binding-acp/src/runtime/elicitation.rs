@@ -105,7 +105,7 @@ impl StandardAcpRuntime {
         if let Some(coalesced) = self.active.as_mut().map(|active| active.coalescer.drain())
             && !coalesced.is_empty()
         {
-            events.extend(self.translate(coalesced)?.into_parts().0);
+            events.extend(self.translate_events(coalesced)?);
         }
         let event = AdapterEvent::PermissionRequest {
             turn_id: self.turn_identity()?,
@@ -137,7 +137,7 @@ impl StandardAcpRuntime {
                 turn_request_id,
             },
         );
-        AdapterBatch::new(events, Vec::new())
+        self.held.split_batch(events, Vec::new())
     }
 
     pub(super) fn retire_turn_elicitations(&mut self, turn_request_id: u64) {

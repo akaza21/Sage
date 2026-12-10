@@ -10,7 +10,7 @@ use sage_acp_protocol::{
 use sage_core::limits::COMMAND_RESOURCE_LIMIT;
 use sage_core::limits::LIMITS;
 
-use sage_acp_core::ReplyStream;
+use sage_acp_core::{ReplyStream, ToolLedger};
 
 use super::{
     profile::StandardAcpProfile,
@@ -35,6 +35,7 @@ mod structural_tools;
 mod terminal;
 mod tool_execution;
 mod tool_input;
+mod tool_ledger_ops;
 mod tool_snapshots;
 mod tools;
 pub(crate) mod usage;
@@ -62,7 +63,7 @@ pub(crate) use sage_acp_core::ResourceMapper;
 pub struct StandardAcpTranslator {
     profile: &'static StandardAcpProfile,
     external_session_id: ExternalId,
-    tools: BTreeMap<String, ToolState>,
+    tools: ToolLedger<ToolState>,
     structural: structural_tools::StructuralToolState,
     async_activity: async_activity::AsyncActivityState,
     tool_categories: BTreeMap<String, ToolCategory>,
@@ -117,7 +118,7 @@ impl StandardAcpTranslator {
         Ok(Self {
             profile,
             external_session_id: RequiredText::new("externalSessionId", external_session_id)?,
-            tools: BTreeMap::new(),
+            tools: ToolLedger::new(MAX_TRACKED_TOOLS),
             structural: structural_tools::StructuralToolState::default(),
             async_activity: async_activity::AsyncActivityState::default(),
             tool_categories: BTreeMap::new(),
@@ -229,9 +230,6 @@ impl StandardAcpTranslator {
         self.remember_open(&mut events);
         if let Some(running) = self.turn_running() {
             events.insert(0, running);
-        }
-        if events.len() > MAX_EVENTS_PER_FRAME {
-            return Err(TranslationError::EventLimit);
         }
         Ok(events)
     }

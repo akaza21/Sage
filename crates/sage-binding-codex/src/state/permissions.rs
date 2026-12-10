@@ -102,7 +102,7 @@ impl CodexAdapter {
                         | ServerRequestState::Cancelled
                 )
             }) else {
-                return Err(AdapterError::PermissionTeardownRequired);
+                return Ok(PermissionRegistration::CapExceeded);
             };
             self.permission_requests.swap_remove(index);
         }

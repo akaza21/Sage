@@ -45,7 +45,7 @@ impl SdkBridge {
             Some("active_goal") => self.active_goal(sdk),
             Some("result") => self.result(sdk, &mut inbound),
             Some(_) => {}
-            None => return Err(BridgeError::Frame),
+            None => tracing::warn!("Claude SDK ignored frame missing `type` field"),
         }
         self.continue_stop(&mut inbound);
         Ok(inbound)

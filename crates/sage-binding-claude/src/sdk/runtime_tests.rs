@@ -10,6 +10,8 @@ mod elicitation;
 mod parity;
 #[path = "runtime_plan_tests.rs"]
 mod plan;
+#[path = "runtime_pr6_tests.rs"]
+mod pr6;
 #[path = "runtime_refresh_tests.rs"]
 mod refresh;
 use sage_acp_core::{

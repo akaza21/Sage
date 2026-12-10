@@ -1268,13 +1268,16 @@ fn goal_updates_are_ignored_for_the_live_thread_and_rejected_for_a_foreign_one()
 }
 
 #[test]
-fn unrecognized_thread_status_notification_is_rejected() {
+fn unrecognized_thread_status_notification_degrades_to_ignored_late() {
     let mut runtime = fixture_runtime();
-    let notification = runtime.feed(json!({
-        "method": "thread/status/changed",
-        "params": {"status": { "type": "running" }, "threadId": "thread-observed"}
-    }));
-    assert!(matches!(notification, Err(AdapterRuntimeError::Frame)));
+    let notification = runtime.feed_expect(
+        json!({
+            "method": "thread/status/changed",
+            "params": {"status": { "type": "running" }, "threadId": "thread-observed"}
+        }),
+        "unknown thread status enum degrades to IgnoredLate",
+    );
+    assert!(ignored_late(&notification));
 }
 
 #[test]
@@ -1367,10 +1370,14 @@ fn failed_optional_browser_mcp_does_not_abort_chat_activation() {
 }
 
 #[test]
-fn unknown_mcp_startup_status_fails_closed() {
+fn unknown_mcp_startup_status_degrades_to_ignored_late() {
     let mut runtime = fixture_runtime();
     let unknown = mcp_status("developer", "unknown", "thread-observed", Value::Null);
-    assert!(runtime.feed(unknown).is_err());
+    let batch = runtime.feed_expect(
+        unknown,
+        "unknown MCP startup status degrades to IgnoredLate",
+    );
+    assert!(ignored_late(&batch));
 }
 
 #[cfg(windows)]

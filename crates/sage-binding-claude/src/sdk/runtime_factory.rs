@@ -55,6 +55,7 @@ impl RuntimeFactory for ClaudeSdkRuntimeFactory {
             titles: ClaudeTitleState::default(),
             epoch: runtime_epoch,
             session_id,
+            held: sage_acp_core::HeldOutput::default(),
         }))
     }
 }

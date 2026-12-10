@@ -58,7 +58,10 @@ pub(super) fn notification<M: ResourceMapper + ?Sized>(
             let _server = text(params, "serverName", 512)?;
             match text(params, "status", 32)? {
                 "disabled" | "enabled" => Ok(IngressDisposition::IgnoredLate),
-                _ => Err(IngressError::Malformed),
+                _ => {
+                    record_unprojected("remoteControl/status/changed");
+                    Ok(IngressDisposition::IgnoredLate)
+                }
             }
         }
         "skills/changed" => {
@@ -124,7 +127,10 @@ pub(super) fn notification<M: ResourceMapper + ?Sized>(
                         TurnStartFailure::Late => Ok(IngressDisposition::DuplicateTerminal),
                     }
                 }
-                _ => Err(IngressError::Malformed),
+                _ => {
+                    record_unprojected("thread/status/changed");
+                    Ok(IngressDisposition::IgnoredLate)
+                }
             }
         }
         "thread/goal/cleared" => {
@@ -172,7 +178,10 @@ pub(super) fn notification<M: ResourceMapper + ?Sized>(
                     }
                     return Ok(super::browser_mcp_unavailable()?.into());
                 }
-                _ => return Err(IngressError::Malformed),
+                _ => {
+                    record_unprojected("mcpServer/startupStatus/updated");
+                    return Ok(IngressDisposition::IgnoredLate);
+                }
             }
             Ok(IngressDisposition::IgnoredLate)
         }

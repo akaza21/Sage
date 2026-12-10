@@ -79,6 +79,7 @@ pub(super) struct StandardAcpRuntime {
     usage_cell: Option<Arc<sage_acp_protocol::usage::UsageCell>>,
     artifact_capability: Option<Arc<dyn sage_acp_core::ArtifactCapability>>,
     artifact_stream: sage_acp_core::ArtifactStreamTracker,
+    held: sage_acp_core::HeldOutput,
 }
 
 struct ActiveSession {
@@ -224,6 +225,7 @@ impl StandardAcpRuntime {
             usage_cell,
             artifact_capability,
             artifact_stream: sage_acp_core::ArtifactStreamTracker::default(),
+            held: sage_acp_core::HeldOutput::default(),
         }
     }
 
