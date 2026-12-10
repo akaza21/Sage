@@ -32,6 +32,7 @@ export const ToolItem = memo(function ToolItem({
     output: outputSummary,
     outputHead,
     omittedNote,
+    spillTarget,
   } = toolCommandContent(item);
   const detail =
     kind === "mcp" || kind === "webSearch"
@@ -100,6 +101,7 @@ export const ToolItem = memo(function ToolItem({
           output={outputSummary}
           outputHead={outputHead}
           omittedNote={omittedNote}
+          spillTarget={spillTarget}
           descriptionId={descriptionId}
         />
       ) : null}

@@ -11,6 +11,7 @@
       "priority": 1,
       "comment": "Shared page-layer state and the shared Notice belong to the shell, not Agent UI, so Editor notices never load the Agent chunk.",
       "modules": [
+        "src/app/rendererCacheBudget.ts",
         "src/domain/acp/acpSessionConfig.ts",
         "src/features/chat/acp/state/acpProjectionBytes.ts",
         "src/features/chat/acp/state/acpProjectionCache.ts",
@@ -137,6 +138,7 @@
             "toolHost",
             "VirtualTurnList",
             "HarnessActivity",
+            "ToolOutputSliceViewer",
             "turnPresentationBlocks",
             "virtualTurnLayout"
           ]
@@ -178,6 +180,7 @@
             "toolHost",
             "VirtualTurnList",
             "HarnessActivity",
+            "ToolOutputSliceViewer",
             "turnPresentationBlocks",
             "virtualTurnLayout"
           ]
@@ -219,6 +222,7 @@
             "toolHost",
             "VirtualTurnList",
             "HarnessActivity",
+            "ToolOutputSliceViewer",
             "turnPresentationBlocks",
             "virtualTurnLayout"
           ]
@@ -260,6 +264,7 @@
             "toolHost",
             "VirtualTurnList",
             "HarnessActivity",
+            "ToolOutputSliceViewer",
             "turnPresentationBlocks",
             "virtualTurnLayout"
           ]
@@ -301,6 +306,7 @@
             "toolHost",
             "VirtualTurnList",
             "HarnessActivity",
+            "ToolOutputSliceViewer",
             "turnPresentationBlocks",
             "virtualTurnLayout"
           ]
@@ -695,7 +701,8 @@
     "overview-store": "src/shared/state/overviewStore.ts",
     "file-conflict-notice": "src/features/files/FileConflictNotice.tsx",
     "virtual-turn-list": "src/features/chat/acp/turns/VirtualTurnList.tsx",
-    "harness-activity": "src/features/chat/acp/activity/HarnessActivity.tsx"
+    "harness-activity": "src/features/chat/acp/activity/HarnessActivity.tsx",
+    "tool-output-slice-viewer": "src/features/chat/acp/activity/ToolOutputSliceViewer.tsx"
   },
   "dynamicFacades": {
     "composerMenu": [

@@ -2,6 +2,7 @@ import { invokeNative } from "../ports/nativeInvoke";
 import {
   TURN_STATES,
   type AcpChatStatus,
+  type AcpProjectionItemAppend,
   type GetAcpChatPageRequest,
   type TurnState,
   type AcpProjectionChangedEvent,
@@ -14,12 +15,41 @@ import {
   safeIdentifier,
   safeIds,
   safeList,
+  safeOrdinal,
   safeText,
+  safeTimestamp,
   safeTurnTimes,
 } from "./acpDesktopGuards";
 import { safeItemOrDegrade } from "./acpDesktopResponseItems";
 
 const MAX_DELTA_ITEMS = 8;
+
+function safeItemAppend(value: unknown): AcpProjectionItemAppend | null {
+  if (!isRecord(value)) return null;
+  const itemId = safeIdentifier(value.itemId);
+  const revision = safeCounter(value.revision, true);
+  const offset = safeOrdinal(value.offset);
+  const appendText = safeText(value.appendText, 262_144);
+  const updatedAt = safeTimestamp(value.updatedAt);
+  if (
+    !itemId ||
+    !revision ||
+    !isOneOf(value.field, ["text", "summary"] as const) ||
+    offset === null ||
+    !appendText ||
+    updatedAt === null
+  ) {
+    return null;
+  }
+  return {
+    itemId: itemId as AcpProjectionItemAppend["itemId"],
+    revision: revision as AcpProjectionItemAppend["revision"],
+    field: value.field,
+    offset,
+    appendText,
+    updatedAt,
+  };
+}
 
 export function safeProjectionChanged(
   value: unknown,
@@ -43,10 +73,16 @@ export function safeProjectionDelta(
       ? undefined
       : safeCounter(value.turnRevision, true);
   const items = safeList(value.items, MAX_DELTA_ITEMS, safeItemOrDegrade);
+  const itemAppends =
+    value.itemAppends === undefined
+      ? []
+      : safeList(value.itemAppends, MAX_DELTA_ITEMS, safeItemAppend);
   if (
     !turnId ||
     turnRevision === null ||
-    !items?.length ||
+    !items ||
+    !itemAppends ||
+    (items.length === 0 && itemAppends.length === 0) ||
     items.some(
       (item) =>
         item.projectId !== base.projectId ||
@@ -68,6 +104,7 @@ export function safeProjectionDelta(
         }
       : {}),
     items,
+    ...(itemAppends.length > 0 ? { itemAppends } : {}),
   };
 }
 

@@ -267,6 +267,34 @@ pub fn background_output_tool_payload(
         .optional()?)
 }
 
+pub fn tool_output_spill_digest(
+    database: &Database,
+    project_id: &str,
+    chat_id: &str,
+    session_id: &str,
+    item_id: &str,
+) -> Result<Option<String>, StoreError> {
+    let encoded: Option<String> = database
+        .read_connection()
+        .query_row(
+            "SELECT payload_json FROM items
+             WHERE id=?1 AND project_id=?2 AND chat_id=?3 AND session_id=?4 AND kind='toolCall'
+             LIMIT 1",
+            params![item_id, project_id, chat_id, session_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(json) = encoded else { return Ok(None) };
+    match serde_json::from_str::<sage_acp_protocol::intent::NormalizedPayload>(&json) {
+        Ok(sage_acp_protocol::intent::NormalizedPayload::ToolCall { execution, .. }) => {
+            Ok(execution
+                .output_spill
+                .map(|spill| spill.digest.as_str().to_owned()))
+        }
+        _ => Ok(None),
+    }
+}
+
 pub fn load_chat_statuses(
     database: &Database,
     project_id: SageProjectId,

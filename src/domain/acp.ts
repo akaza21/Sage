@@ -67,6 +67,7 @@ import type {
   RuntimeEpoch,
   SageAgentSessionId,
   SageChatId,
+  SageItemId,
   SageProjectId,
   SageTurnId,
   TurnState,
@@ -222,6 +223,15 @@ export interface AcpProjectionChangedEvent {
   projectionRevision: ProjectionRevision;
 }
 
+export interface AcpProjectionItemAppend {
+  itemId: SageItemId;
+  revision: EntityRevision;
+  field: "text" | "summary";
+  offset: number;
+  appendText: string;
+  updatedAt: number;
+}
+
 export interface AcpProjectionDeltaEvent {
   projectId: SageProjectId;
   chatId: SageChatId;
@@ -230,6 +240,7 @@ export interface AcpProjectionDeltaEvent {
   turnId: SageTurnId;
   turnRevision?: EntityRevision;
   items: readonly AcpItem[];
+  itemAppends?: readonly AcpProjectionItemAppend[];
 }
 
 type AcpCommandFailureDetail =

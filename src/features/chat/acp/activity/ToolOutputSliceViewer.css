@@ -1,0 +1,48 @@
+.acp-tool-slice-viewer {
+  border-top: var(--border-width) solid var(--color-hairline);
+  border-bottom: var(--border-width) solid var(--color-hairline);
+  background: var(--color-surface-subtle, var(--color-fill-hover));
+}
+
+.acp-tool-slice-viewer__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border-bottom: var(--border-width) solid var(--color-hairline);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+}
+
+.acp-tool-slice-viewer__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.acp-tool-slice-viewer__btn {
+  padding: 2px var(--space-2);
+  border: var(--border-width) solid var(--color-hairline);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+}
+
+.acp-tool-slice-viewer__btn:hover {
+  background: var(--color-fill-hover);
+}
+
+.acp-tool-slice-viewer__status {
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  color: var(--color-danger-text, var(--color-danger));
+  font-size: var(--font-size-xs);
+}
+
+.acp-tool-slice-viewer__pre {
+  max-height: 22rem;
+}

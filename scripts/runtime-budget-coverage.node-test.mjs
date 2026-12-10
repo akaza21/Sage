@@ -96,6 +96,20 @@ const RUNTIME_BUDGET_ENFORCERS = {
     ciWorkflow: ".github/workflows/ci.yml",
     ciJob: "playwright-smoke",
   },
+  dragFrameP95Ms: {
+    enforcer: "tests/ui/chat-performance-budgets.spec.ts",
+    testFile: "tests/ui/chat-performance-budgets.spec.ts",
+    producer: "tests/ui/chat-performance-budgets.spec.ts",
+    ciWorkflow: ".github/workflows/ci.yml",
+    ciJob: "playwright-smoke",
+  },
+  streamFrameP95Ms: {
+    enforcer: "tests/ui/chat-performance-budgets.spec.ts",
+    testFile: "tests/ui/chat-performance-budgets.spec.ts",
+    producer: "tests/ui/chat-performance-budgets.spec.ts",
+    ciWorkflow: ".github/workflows/ci.yml",
+    ciJob: "playwright-smoke",
+  },
   quickOpenFirstResultP95Ms: {
     enforcer: "crates/sage-workspace/tests/search_budget.rs",
     testFile: "crates/sage-workspace/tests/search_budget.rs",

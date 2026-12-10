@@ -27,6 +27,7 @@ mod sign_in_evidence;
 pub(crate) mod slash_commands;
 pub(crate) mod standard_auth;
 mod start_recovery;
+pub(crate) mod tool_output_slice;
 pub(crate) mod turn_workspace;
 pub(crate) mod usage;
 pub(crate) mod user_input;

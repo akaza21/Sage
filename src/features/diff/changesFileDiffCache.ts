@@ -1,4 +1,9 @@
 import { useCallback, useState, useSyncExternalStore } from "react";
+import {
+  enforceRendererCacheBudget,
+  nextRendererCacheTouch,
+  registerRendererCache,
+} from "../../app/rendererCacheBudget";
 import { acpProjectionStoreFor } from "../chat";
 import type { AcpChatPage } from "../../domain/acp/acpProjection";
 import type { FileDiff } from "../../domain/editor";
@@ -8,7 +13,10 @@ const MAX_ENTRIES = 32;
 const MAX_BYTES = 12 * 1024 * 1024;
 const MAX_ENTRY_BYTES = 4 * 1024 * 1024;
 
-const diffCache = new Map<string, { diff: FileDiff; bytes: number }>();
+const diffCache = new Map<
+  string,
+  { diff: FileDiff; bytes: number; touchedAt: number }
+>();
 let diffCacheBytes = 0;
 
 function estimateFileDiffBytes(diff: FileDiff): number {
@@ -25,6 +33,7 @@ export function readCachedDiff(cacheKey: string): FileDiff | undefined {
   const hit = diffCache.get(cacheKey);
   if (!hit) return undefined;
   diffCache.delete(cacheKey);
+  hit.touchedAt = nextRendererCacheTouch();
   diffCache.set(cacheKey, hit);
   return hit.diff;
 }
@@ -44,7 +53,11 @@ export function writeCachedDiff(
   const bytes = estimateFileDiffBytes(diff);
   if (bytes > Math.min(limits?.maxEntryBytes ?? MAX_ENTRY_BYTES, maxBytes))
     return;
-  diffCache.set(cacheKey, { diff, bytes });
+  diffCache.set(cacheKey, {
+    diff,
+    bytes,
+    touchedAt: nextRendererCacheTouch(),
+  });
   diffCacheBytes += bytes;
   while (diffCache.size > maxEntries || diffCacheBytes > maxBytes) {
     const oldest = diffCache.entries().next().value;
@@ -52,12 +65,27 @@ export function writeCachedDiff(
     diffCache.delete(oldest[0]);
     diffCacheBytes -= oldest[1].bytes;
   }
+  enforceRendererCacheBudget();
 }
 
 function clearChangesFileDiffCache(): void {
   diffCache.clear();
   diffCacheBytes = 0;
 }
+
+registerRendererCache({
+  id: "diffs",
+  bytes: () => diffCacheBytes,
+  oldestTouchedAt: () => diffCache.values().next().value?.touchedAt ?? null,
+  evictOldest: () => {
+    const oldest = diffCache.entries().next().value;
+    if (!oldest) return false;
+    diffCache.delete(oldest[0]);
+    diffCacheBytes = Math.max(0, diffCacheBytes - oldest[1].bytes);
+    return true;
+  },
+  clear: clearChangesFileDiffCache,
+});
 
 export function clearChangesFileDiffCacheForTest(): void {
   clearChangesFileDiffCache();

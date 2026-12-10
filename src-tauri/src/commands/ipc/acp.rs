@@ -46,6 +46,7 @@ macro_rules! acp_commands {
             crate::commands::acp::delegation::open_delegated_subthread_command,
             crate::commands::acp::delegation::cancel_delegated_subthread_command,
             crate::commands::acp::background_output::get_background_task_output,
+            crate::commands::acp::tool_output_slice::get_acp_tool_output_slice,
             crate::commands::acp::background_terminals::get_background_terminals,
             crate::commands::acp::background_terminals::stop_background_terminals,
             crate::commands::acp::mcp::read_acp_mcp_servers,

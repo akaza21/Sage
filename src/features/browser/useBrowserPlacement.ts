@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
+import { createManagedLruMap } from "../../app/rendererCacheBudget";
 import {
   isNativePageDragCovered,
   nativePageOverlapped,
@@ -13,19 +14,11 @@ import {
 } from "../../ports/nativeBrowserPort";
 
 const COVER_SNAPSHOT_RE = /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/;
-const MAX_CACHED_COVER_SNAPSHOTS = 4;
 const pendingHide = new Map<string, Promise<unknown>>();
-const lastCoverSnapshots = new Map<string, string>();
-
-function rememberCoverSnapshot(tabId: string, snapshot: string) {
-  if (lastCoverSnapshots.has(tabId)) lastCoverSnapshots.delete(tabId);
-  lastCoverSnapshots.set(tabId, snapshot);
-  while (lastCoverSnapshots.size > MAX_CACHED_COVER_SNAPSHOTS) {
-    const oldest = lastCoverSnapshots.keys().next().value;
-    if (oldest === undefined) break;
-    lastCoverSnapshots.delete(oldest);
-  }
-}
+const lastCoverSnapshots = createManagedLruMap<string>("browserSnapshots", 4);
+const readCoverSnapshot = (tabId: string) => lastCoverSnapshots.get(tabId);
+const rememberCoverSnapshot = (tabId: string, snapshot: string) =>
+  lastCoverSnapshots.set(tabId, snapshot, snapshot.length * 2);
 
 function trackHide<T>(tabId: string, run: () => Promise<T>): Promise<T> {
   const next = afterPendingHide(tabId, run);
@@ -55,7 +48,7 @@ export function useBrowserPlacement(
 ): string | null {
   const [coverSnapshot, setCoverSnapshot] = useState<[string, string] | null>(
     () => {
-      const remembered = lastCoverSnapshots.get(tabId);
+      const remembered = readCoverSnapshot(tabId);
       return remembered ? [tabId, remembered] : null;
     },
   );
@@ -85,7 +78,7 @@ export function useBrowserPlacement(
         if (value === null) return prev === null ? prev : null;
         return prev?.[0] === tabId && prev[1] === value ? prev : [tabId, value];
       });
-    const remembered = lastCoverSnapshots.get(tabId);
+    const remembered = readCoverSnapshot(tabId);
     if (remembered) setSnapshot(remembered);
     const applyCover = (snapshot: unknown) => {
       if (
@@ -213,7 +206,7 @@ export function useBrowserPlacement(
         cancelAnimationFrame(frameId);
         update("hidden", () => hideBrowser(tabId));
       } else {
-        const cached = lastCoverSnapshots.get(tabId);
+        const cached = readCoverSnapshot(tabId);
         if (cached) setSnapshot(cached);
         place();
       }

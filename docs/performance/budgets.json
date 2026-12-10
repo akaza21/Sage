@@ -792,6 +792,12 @@
         "group": "harness-activity",
         "maxGzipBytes": 1800,
         "reason": "Nested harness activity tree disclosure view; loads lazily only when a turn reports root harness activities. Measured 1692 B JS."
+      },
+      {
+        "group": "tool-output-slice-viewer",
+        "maxGzipBytes": 1800,
+        "maxCssGzipBytes": 500,
+        "reason": "Windowed 1 MiB-capped full tool output slice viewer; loads lazily only when Load full output is clicked on a spilled execute tool item."
       }
     ],
     "windowsInstallerMb": 45,
@@ -815,6 +821,8 @@
     "maxCommitsPerScrollFrame": 0.1,
     "maxCommitsPerKeystroke": 1,
     "maxCommitsPerStreamingUpdate": 1,
+    "dragFrameP95Ms": 16.7,
+    "streamFrameP95Ms": 16.7,
     "quickOpenFirstResultP95Ms": 100,
     "searchFirstBatchP95Ms": 200,
     "gitStatusP95Ms": 350
