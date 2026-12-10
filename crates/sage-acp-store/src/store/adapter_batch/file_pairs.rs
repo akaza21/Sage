@@ -149,12 +149,15 @@ where
             Ok(applied)
         }
         Err(error) => {
-            transaction
-                .execute_batch("ROLLBACK TO SAVEPOINT obs_event; RELEASE SAVEPOINT obs_event")?;
             if let Some((resource, limit)) = is_turn_retention_capacity(&error) {
+                transaction.execute_batch(
+                    "ROLLBACK TO SAVEPOINT obs_event; RELEASE SAVEPOINT obs_event",
+                )?;
                 retention.record(resource, limit, approx_bytes, now_millis);
                 Ok(false)
             } else {
+                let _ = transaction
+                    .execute_batch("ROLLBACK TO SAVEPOINT obs_event; RELEASE SAVEPOINT obs_event");
                 Err(error)
             }
         }

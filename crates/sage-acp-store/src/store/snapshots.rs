@@ -134,15 +134,26 @@ pub(super) fn apply_pair_in(
             super::item_usage::update(transaction, &command, 0, pair_bytes)?;
         }
         let mutation = super::item_ingress::apply_file_change_ingress_in(transaction, &command)?;
+        if mutation.entity.disposition != MutationDisposition::Applied {
+            return Ok(false);
+        }
         if retained.is_none() {
             rows::insert(transaction, &command, &mutation.item_id, pair)?;
         }
-        Ok(mutation.entity.disposition == MutationDisposition::Applied)
+        Ok(true)
     })();
     match attempt {
-        Ok(applied) => {
+        Ok(true) => {
             transaction.execute_batch("RELEASE acp_file_pair_admission")?;
-            Ok(applied)
+            Ok(true)
+        }
+        Ok(false) => {
+            // Roll back any pre-reserved `pair_bytes` when ingress was a no-op
+            // duplicate so no unreferenced snapshot or usage charge leaks.
+            transaction.execute_batch(
+                "ROLLBACK TO acp_file_pair_admission; RELEASE acp_file_pair_admission",
+            )?;
+            Ok(false)
         }
         Err(StoreError::Capacity { .. }) => {
             transaction.execute_batch(
@@ -151,7 +162,12 @@ pub(super) fn apply_pair_in(
             command.payload = summary_only;
             persist_item(transaction, command)
         }
-        Err(error) => Err(error),
+        Err(error) => {
+            let _ = transaction.execute_batch(
+                "ROLLBACK TO acp_file_pair_admission; RELEASE acp_file_pair_admission",
+            );
+            Err(error)
+        }
     }
 }
 

@@ -54,10 +54,21 @@ impl AcpStore for DatabaseAcpStore {
                     tracing::warn!(
                         %error,
                         batch_count = batches.len(),
-                        "group commit BEGIN IMMEDIATE failed; retrying each batch individually"
+                        "group commit BEGIN IMMEDIATE failed"
                     );
-                    drop(connection);
-                    return batches.iter().map(|batch| self.commit(batch)).collect();
+                    let sqlite_err = match error {
+                        rusqlite::Error::SqliteFailure(sqlite, msg) => Some((sqlite, msg)),
+                        _ => None,
+                    };
+                    return batches
+                        .iter()
+                        .map(|_| match &sqlite_err {
+                            Some((sqlite, msg)) => Err(StoreError::Database(
+                                rusqlite::Error::SqliteFailure(*sqlite, msg.clone()),
+                            )),
+                            None => Err(StoreError::CommitUnknown),
+                        })
+                        .collect();
                 }
             };
         let mut outcomes = Vec::with_capacity(batches.len());
