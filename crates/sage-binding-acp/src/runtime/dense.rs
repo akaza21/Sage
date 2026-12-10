@@ -6,6 +6,7 @@ const BOUNDED_LOCATIONS_KEEP: usize = 32;
 
 pub(crate) enum DenseAcpFrame {
     Compacted(Value),
+    RefuseRequest(Value),
     IgnoreUnprojected,
 }
 
@@ -17,18 +18,27 @@ pub(crate) fn try_compact_dense_frame(
     let object = value.as_object_mut()?;
     // Response frames (`result` or `error` without `method`) are handled by
     // `discard_invalid_response`, never re-ingested as notifications/requests.
-    if object.get("method").is_none() {
-        return None;
-    }
     let method = object.get("method")?.as_str()?.trim().to_owned();
     if method.is_empty() || method.len() > 128 || method.contains('\0') {
         return None;
     }
 
-    // `id`-bearing requests (e.g. `session/request_permission`,
-    // `elicitation/create`, `fs/write_text_file`, or unknown methods) are
-    // compacted and passed straight to `ingest_notification`.
-    if object.contains_key("id") {
+    // Only allowlist interactive permission & elicitation requests for
+    // compacted ingestion. Refuse all other dense `id`-bearing requests (such
+    // as `fs/write_text_file`, where compaction would truncate file contents!)
+    // cleanly on the reply lane.
+    if let Some(id_val) = object.get("id").cloned() {
+        if !matches!(
+            method.as_str(),
+            "session/request_permission" | "elicitation/create"
+        ) {
+            tracing::warn!(
+                acp_method = %method,
+                structural_error = error.diagnostic_label(),
+                "Refusing structurally dense non-allowlisted ACP request"
+            );
+            return Some(DenseAcpFrame::RefuseRequest(id_val));
+        }
         tracing::warn!(
             acp_method = %method,
             structural_error = error.diagnostic_label(),
@@ -123,12 +133,13 @@ fn normalize_compacted_tool_update(update: &mut Map<String, Value>, update_kind:
             None
         }
     };
-    if let Some(preview) = content_preview.or(preview_from_raw) {
-        if !preview.is_empty() && !update.get("content").is_some_and(Value::is_array) {
-            update.insert(
-                "content".to_owned(),
-                json!([{ "type": "content", "content": { "type": "text", "text": preview } }]),
-            );
-        }
+    if let Some(preview) = content_preview.or(preview_from_raw)
+        && !preview.is_empty()
+        && !update.get("content").is_some_and(Value::is_array)
+    {
+        update.insert(
+            "content".to_owned(),
+            json!([{ "type": "content", "content": { "type": "text", "text": preview } }]),
+        );
     }
 }

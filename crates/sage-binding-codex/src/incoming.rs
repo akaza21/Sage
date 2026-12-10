@@ -301,26 +301,29 @@ pub(crate) fn ingest_dense_value<M: ResourceMapper + ?Sized>(
     }
     match dense::compact_dense_notification(&mut value, adapter) {
         Some(Ok(dense::DenseOutcome::IgnoreUnprojected)) => Ok(IngressDisposition::IgnoredLate),
+        Some(Ok(dense::DenseOutcome::RefuseRequest(wire_id))) => dense_refusal_disposition(wire_id),
         Some(Ok(dense::DenseOutcome::Ingest)) => {
             validate_shape(&value)?;
             let wire_id = value.get("id").cloned();
             match ingest_parsed_value(adapter, value, mapper, declarations) {
                 Ok(disposition) => Ok(disposition),
-                Err(_) if wire_id.is_some() => {
-                    let bytes = serde_json::to_vec(&serde_json::json!({
-                        "jsonrpc": "2.0",
-                        "id": wire_id.expect("checked"),
-                        "error": {"code": -32000, "message": "Dense request refused after compaction"}
-                    }))
-                    .map_err(|_| IngressError::Malformed)?;
-                    Ok(IngressDisposition::AutoDeclineServerRequest { bytes })
-                }
+                Err(_) if wire_id.is_some() => dense_refusal_disposition(wire_id.expect("checked")),
                 Err(error) => Err(error),
             }
         }
         Some(Err(error)) => Err(error),
         None => Err(IngressError::Malformed),
     }
+}
+
+fn dense_refusal_disposition(wire_id: Value) -> Result<IngressDisposition, IngressError> {
+    let bytes = serde_json::to_vec(&serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": wire_id,
+        "error": {"code": -32000, "message": "Dense request refused"}
+    }))
+    .map_err(|_| IngressError::Malformed)?;
+    Ok(IngressDisposition::AutoDeclineServerRequest { bytes })
 }
 
 fn ingest_inner<M: ResourceMapper + ?Sized>(
@@ -336,6 +339,9 @@ fn ingest_inner<M: ResourceMapper + ?Sized>(
         match dense::compact_dense_notification(&mut value, adapter) {
             Some(Ok(dense::DenseOutcome::IgnoreUnprojected)) => {
                 return Ok(IngressDisposition::IgnoredLate);
+            }
+            Some(Ok(dense::DenseOutcome::RefuseRequest(wire_id))) => {
+                return dense_refusal_disposition(wire_id);
             }
             Some(Ok(dense::DenseOutcome::Ingest)) => {
                 validate_shape(&value)?;

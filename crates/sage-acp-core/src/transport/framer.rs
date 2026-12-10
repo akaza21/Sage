@@ -179,6 +179,19 @@ impl IncrementalFrameDecoder {
         self.pending_cursor < self.pending.len()
     }
 
+    /// Discards any remaining bytes of the current line up to and including the
+    /// next `\n` while preserving all subsequent buffered lines in `pending`.
+    /// Used by shared-host readers to resync after mid-line framing errors
+    /// (`Nul`, `UnexpectedDelimiter`) without losing sibling frames in the same
+    /// read chunk.
+    pub fn discard_current_line(&mut self) {
+        self.assembly.clear();
+        self.pending_cr = false;
+        self.discarding = None;
+        self.resync_newline = true;
+        self.resync_bytes = 0;
+    }
+
     #[cfg(test)]
     pub fn reset(&mut self) {
         self.assembly.clear();

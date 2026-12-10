@@ -18,24 +18,12 @@ impl CodexSharedHost {
     pub(super) fn run_reader(&self, mut stdout: StdoutEndpoint) {
         let mut decoder = IncrementalFrameDecoder::new();
         let mut buf = [0_u8; 8 * 1024];
-        let mut discard_until_newline = false;
         loop {
             let n = match stdout.read(&mut buf) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => n,
             };
-            let mut slice = &buf[..n];
-            if discard_until_newline {
-                let Some(pos) = slice.iter().position(|&b| b == b'\n') else {
-                    continue;
-                };
-                discard_until_newline = false;
-                slice = &slice[pos + 1..];
-                if slice.is_empty() {
-                    continue;
-                }
-            }
-            let mut step = decoder.push_chunk(slice);
+            let mut step = decoder.push_chunk(&buf[..n]);
             loop {
                 match step {
                     Ok(Some(frame)) => {
@@ -80,19 +68,18 @@ impl CodexSharedHost {
                             }
                         }
                     }
-                    Err(
-                        err @ (FrameError::InvalidUtf8
-                        | FrameError::Nul
-                        | FrameError::Oversize
-                        | FrameError::UnexpectedDelimiter),
-                    ) => {
+                    Err(err @ (FrameError::Nul | FrameError::UnexpectedDelimiter)) => {
                         tracing::warn!(
                             error = ?err,
-                            "Shared Codex host recovered from corrupt stdout line without killing sibling chats"
+                            "Shared Codex host discarded corrupt line fragment while preserving buffered sibling frames"
                         );
-                        decoder = IncrementalFrameDecoder::new();
-                        discard_until_newline = !slice.ends_with(b"\n");
-                        break;
+                        decoder.discard_current_line();
+                    }
+                    Err(err @ (FrameError::InvalidUtf8 | FrameError::Oversize)) => {
+                        tracing::warn!(
+                            error = ?err,
+                            "Shared Codex host skipped corrupt stdout line while preserving buffered sibling frames"
+                        );
                     }
                     Err(_) => {
                         self.mark_stream_failed();

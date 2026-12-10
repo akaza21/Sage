@@ -71,17 +71,27 @@ rl.on("line", (line) => {{
   }} else if (msg.method === "turn/start") {{
     const threadId = msg.params.threadId;
     const rawInput = JSON.stringify(msg.params.input || "");
-    if (rawInput.includes("TRIGGER_FAULT_NOISE")) {{
-      process.stdout.write("NOT_JSON_NOISE_FROM_MCP_OR_STDERR\n");
-      send({{ method: 12345, params: [] }});
-      send({{ method: "remoteControl/status/changed", params: {{ installationId: "i", serverName: "s", status: "futureUnknown" }} }});
-    }}
     nextTurn += 1;
     const turnId = "turn-" + nextTurn;
     const itemId = "item-" + nextTurn;
     const text = "Reply from " + threadId;
     log({{ method: "turn/start", threadId, turnId }});
-    send({{ id: msg.id, result: {{ turn: {{ id: turnId, status: "inProgress" }} }} }});
+    if (rawInput.includes("TRIGGER_FAULT_NOISE")) {{
+      // Write a NUL-corrupted line, an invalid-UTF-8 line, a non-JSON line,
+      // malformed unscoped broadcasts, AND the valid turn/start reply in ONE
+      // atomic stdout write so they arrive in the same 8 KiB read chunk.
+      const chunk = Buffer.concat([
+        Buffer.from("bad\x00tail-fragment\n", "latin1"),
+        Buffer.from([0xff, 0xfe, 0x0a]),
+        Buffer.from("NOT_JSON_NOISE_FROM_MCP_OR_STDERR\n", "utf8"),
+        Buffer.from(JSON.stringify({{ method: 12345, params: [] }}) + "\n", "utf8"),
+        Buffer.from(JSON.stringify({{ method: "remoteControl/status/changed", params: {{ installationId: "i", serverName: "s", status: "futureUnknown" }} }}) + "\n", "utf8"),
+        Buffer.from(JSON.stringify({{ id: msg.id, result: {{ turn: {{ id: turnId, status: "inProgress" }} }} }}) + "\n", "utf8"),
+      ]);
+      process.stdout.write(chunk);
+    }} else {{
+      send({{ id: msg.id, result: {{ turn: {{ id: turnId, status: "inProgress" }} }} }});
+    }}
     send({{ method: "turn/started", params: {{ threadId, turn: {{ id: turnId, status: "inProgress" }} }} }});
     send({{ method: "item/started", params: {{ threadId, turnId, item: {{ type: "agentMessage", id: itemId, text: "", phase: "final_answer" }} }} }});
     send({{ method: "item/agentMessage/delta", params: {{ threadId, turnId, itemId, delta: text }} }});

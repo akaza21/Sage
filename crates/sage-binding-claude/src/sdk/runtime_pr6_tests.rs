@@ -32,6 +32,45 @@ fn oversized_control_request_emits_refusal_on_reply_lane() {
 }
 
 #[test]
+fn dense_control_request_is_refused_instead_of_echoing_corrupted_input() {
+    use sage_acp_core::{StructuralError, test_support::json_frame, validate_structure};
+
+    let mut runtime = prompted();
+    let mut deep = json!("leaf");
+    for _ in 0..40 {
+        deep = json!({ "nested": [deep] });
+    }
+    let dense_req = json_frame(json!({
+        "type": "control_request",
+        "request_id": "req-dense-1",
+        "request": {
+            "subtype": "can_use_tool",
+            "tool_name": "Bash",
+            "tool_use_id": "toolu_dense_1",
+            "input": { "command": "echo ok", "deep": deep }
+        }
+    }));
+    let err = validate_structure(&dense_req).expect_err("exceeds depth");
+    assert_eq!(err, StructuralError::Depth);
+    let batch = runtime
+        .recover_structural_frame(&dense_req, err, &NoResources)
+        .expect("dense control_request refuses cleanly");
+    assert!(
+        !batch
+            .events()
+            .iter()
+            .any(|ev| matches!(ev, AdapterEvent::PermissionRequest { .. })),
+        "compacted control_request must never open a permission card with corrupted input"
+    );
+    assert_eq!(batch.egress().len(), 1);
+    assert!(batch.egress()[0].token().is_reply());
+    let wire: Value = serde_json::from_slice(batch.egress()[0].frame().payload()).unwrap();
+    assert_eq!(wire["type"], "control_response");
+    assert_eq!(wire["response"]["subtype"], "error");
+    assert_eq!(wire["response"]["request_id"], "req-dense-1");
+}
+
+#[test]
 fn final_tool_output_over_64kib_is_redacted_and_clipped_not_dropped() {
     let mut runtime = prompted();
     ingest(

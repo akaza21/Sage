@@ -99,30 +99,17 @@ impl HarnessAdapter for StandardAcpRuntime {
                     .is_some()
                     .then(|| request_payload_digest(frame).map_err(|_| AdapterRuntimeError::Frame))
                     .transpose()?;
-                match self.ingest_notification(value, resources, digest) {
+                match self.ingest_notification(value, resources, digest, true) {
                     Ok(batch) => Ok(batch),
                     Err(_) if wire_id.is_some() => {
-                        let wire = wire_id.expect("checked");
-                        let reply = serde_json::json!({
-                            "jsonrpc": "2.0",
-                            "id": wire,
-                            "error": {
-                                "code": -32000,
-                                "message": "Dense request refused after compaction"
-                            }
-                        });
-                        AdapterBatch::new(
-                            Vec::new(),
-                            vec![AdapterEgress::new(
-                                super::outbound(reply)?,
-                                EgressToken::harness_reply(
-                                    sage_acp_core::HarnessReplyKind::Rejected,
-                                ),
-                            )],
-                        )
+                        dense_request_refusal_batch(wire_id.expect("checked"))
                     }
                     Err(err) => Err(err),
                 }
+            }
+            Some(super::dense::DenseAcpFrame::RefuseRequest(wire_val)) => {
+                let (_, _, wire) = super::permission_identity(Some(&wire_val))?;
+                dense_request_refusal_batch(wire)
             }
             Some(super::dense::DenseAcpFrame::IgnoreUnprojected) => {
                 AdapterBatch::new(vec![AdapterEvent::IgnoredLate], Vec::new())
@@ -342,7 +329,7 @@ impl HarnessAdapter for StandardAcpRuntime {
                 .is_some()
                 .then(|| request_payload_digest(frame).map_err(|_| AdapterRuntimeError::Frame))
                 .transpose()?;
-            self.ingest_notification(value, resources, digest)
+            self.ingest_notification(value, resources, digest, false)
         } else {
             self.ingest_response(value)
         }
@@ -363,4 +350,24 @@ impl HarnessAdapter for StandardAcpRuntime {
     fn held_batch(&mut self) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
         self.held.next_batch()
     }
+}
+
+fn dense_request_refusal_batch(
+    wire: serde_json::Value,
+) -> Result<AdapterBatch, AdapterRuntimeError> {
+    let reply = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": wire,
+        "error": {
+            "code": -32000,
+            "message": "Dense request refused"
+        }
+    });
+    AdapterBatch::new(
+        Vec::new(),
+        vec![AdapterEgress::new(
+            super::outbound(reply)?,
+            EgressToken::harness_reply(sage_acp_core::HarnessReplyKind::Rejected),
+        )],
+    )
 }

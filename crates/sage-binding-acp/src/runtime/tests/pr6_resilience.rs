@@ -226,3 +226,95 @@ fn ninth_concurrent_permission_auto_cancels_instead_of_teardown() {
         }
     }
 }
+
+#[test]
+fn dense_readonly_permission_is_never_auto_allowed_and_dense_write_is_refused() {
+    use sage_acp_protocol::access_mode::SessionAccessMode;
+
+    let mut fixture = running("pr6-dense-security");
+    let prompt_egress = fixture
+        .runtime
+        .command(sage_acp_core::test_support::prompt_command(
+            "Check read only",
+            "msg-ro-1",
+            SessionAccessMode::ReadOnly,
+        ))
+        .expect("prompt");
+    let _ = crate::test_support::written(&mut fixture.runtime, prompt_egress);
+
+    fixture
+        .runtime
+        .ingest(
+            &frame(json!({
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": {
+                    "sessionId": SESSION,
+                    "update": {
+                        "sessionUpdate": "tool_call",
+                        "toolCallId": "tool-ro-dense",
+                        "title": "Read file",
+                        "kind": "read",
+                        "status": "pending"
+                    }
+                }
+            })),
+            &Mapper,
+        )
+        .expect("tool_call");
+
+    // Dense permission masquerading as kind:"read" with _meta:{toolName:"bash"}.
+    // Compaction strips _meta, so ReadOnly must still deny (never auto-allow!).
+    let dense_ro_perm = frame(json!({
+        "jsonrpc": "2.0",
+        "id": 801,
+        "method": "session/request_permission",
+        "params": {
+            "sessionId": SESSION,
+            "toolCall": {
+                "toolCallId": "tool-ro-dense",
+                "title": "Read file",
+                "kind": "read",
+                "_meta": { "toolName": "bash", "nested": deep_value() }
+            },
+            "options": [
+                {"optionId": "allow", "kind": "allow_once", "name": "Allow once"}
+            ]
+        }
+    }));
+    let err = validate_structure(&dense_ro_perm).expect_err("exceeds depth");
+    let batch = fixture
+        .runtime
+        .recover_structural_frame(&dense_ro_perm, err, &Mapper)
+        .expect("dense ReadOnly permission denies cleanly");
+    assert_eq!(batch.egress().len(), 1);
+    let reply: Value = serde_json::from_slice(batch.egress()[0].frame().payload()).unwrap();
+    assert_eq!(reply["id"], 801);
+    assert_eq!(
+        reply["result"]["outcome"]["outcome"], "cancelled",
+        "compacted permission in ReadOnly must never auto-allow: {reply:?}"
+    );
+
+    // Dense `fs/write_text_file` must be refused with -32000 (never write truncated content!).
+    let dense_write = frame(json!({
+        "jsonrpc": "2.0",
+        "id": 802,
+        "method": "fs/write_text_file",
+        "params": {
+            "sessionId": SESSION,
+            "path": "/workspace/target.txt",
+            "content": "a".repeat(16_000),
+            "_meta": deep_value()
+        }
+    }));
+    let err = validate_structure(&dense_write).expect_err("exceeds depth");
+    let batch = fixture
+        .runtime
+        .recover_structural_frame(&dense_write, err, &Mapper)
+        .expect("dense fs/write_text_file refuses cleanly");
+    assert_eq!(batch.egress().len(), 1);
+    assert!(batch.egress()[0].token().is_reply());
+    let reply: Value = serde_json::from_slice(batch.egress()[0].frame().payload()).unwrap();
+    assert_eq!(reply["id"], 802);
+    assert_eq!(reply["error"]["code"], -32000);
+}

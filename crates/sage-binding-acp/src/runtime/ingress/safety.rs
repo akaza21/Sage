@@ -21,6 +21,7 @@ impl StandardAcpRuntime {
         mut value: Value,
         resources: &dyn SharedResourceMapper,
         request_digest: Option<[u8; 32]>,
+        compacted: bool,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
         if self.safety_alerted {
             return AdapterBatch::new(vec![SharedEvent::IgnoredLate], Vec::new());
@@ -36,6 +37,7 @@ impl StandardAcpRuntime {
             return self.ingest_permission_request(
                 value,
                 request_digest.ok_or(AdapterRuntimeError::Frame)?,
+                compacted,
             );
         }
         let method = value

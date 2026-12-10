@@ -14,6 +14,7 @@ const BOUNDED_FILE_CHANGES_KEEP: usize = 128;
 pub(super) enum DenseOutcome {
     Ingest,
     IgnoreUnprojected,
+    RefuseRequest(Value),
 }
 
 pub(super) fn compact_dense_notification(
@@ -34,11 +35,29 @@ pub(super) fn compact_dense_notification(
         return Some(Err(IngressError::Malformed));
     }
     let method_owned = method.to_owned();
-    if object.contains_key("id") {
+    if let Some(wire_id) = object.get("id").cloned() {
+        // Only allowlist approval requests for compacted ingestion (where user
+        // reviews the summary and no compacted input is echoed back). Refuse
+        // all other dense `id`-bearing requests (such as dynamic `item/tool/call`,
+        // `requestUserInput`, or elicitation) cleanly on the reply lane.
+        if !matches!(
+            method_owned.as_str(),
+            "item/commandExecution/requestApproval"
+                | "item/fileChange/requestApproval"
+                | "item/permissions/requestApproval"
+                | "execCommandApproval"
+                | "applyPatchApproval"
+        ) {
+            tracing::warn!(
+                codex_method = %method_owned,
+                "Refusing structurally dense non-approval Codex server request"
+            );
+            return Some(Ok(DenseOutcome::RefuseRequest(wire_id)));
+        }
         compact_dense_value(value, &DenseSchema::CODEX);
         tracing::warn!(
             codex_method = %method_owned,
-            "Compacted structurally dense Codex server request"
+            "Compacted structurally dense Codex approval request"
         );
         return Some(Ok(DenseOutcome::Ingest));
     }

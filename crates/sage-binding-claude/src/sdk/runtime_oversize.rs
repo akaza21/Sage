@@ -102,6 +102,19 @@ impl ClaudeSdkRuntime {
             previewed_subtrees = report.previewed_subtrees,
             "Compacted structurally dense Claude SDK frame"
         );
+        if sdk_type == "control_request" {
+            // Never ingest a compacted `control_request`: compaction previews
+            // `request.input` into a string, and approving it would echo back
+            // a corrupted `updatedInput`. Always refuse on the reply lane.
+            let mut egress = Vec::new();
+            if let Some(reply) = SdkBridge::refusal(&sdk) {
+                egress.push(AdapterEgress::new(
+                    sdk_frame(&reply)?,
+                    EgressToken::harness_reply(HarnessReplyKind::Rejected),
+                ));
+            }
+            return self.held.split_batch(vec![AdapterEvent::Absorbed], egress);
+        }
         if let Some(obj) = sdk.as_object_mut() {
             obj.remove("tool_use_result");
             obj.remove("tool_result_meta");
