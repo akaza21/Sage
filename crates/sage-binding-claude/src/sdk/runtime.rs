@@ -415,6 +415,10 @@ impl HarnessAdapter for ClaudeSdkRuntime {
     ) -> Result<(), AdapterRuntimeError> {
         self.resolve_egress_inner(token, resolution)
     }
+
+    fn held_batch(&mut self) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
+        Ok(None)
+    }
 }
 
 #[path = "runtime_commands.rs"]

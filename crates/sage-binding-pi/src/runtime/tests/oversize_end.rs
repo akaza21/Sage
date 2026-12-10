@@ -122,6 +122,15 @@ fn pi_envelope_spec_distinguishes_responses_requests_and_notifications() {
         runtime.accept_oversized_response(scanned.id.as_ref().unwrap()),
         OversizedResponseOutcome::Violation
     );
+    let unknown_str = scan_envelope(
+        br#"{"id":"unknown-cmd-id","type":"response","data":{}}"#,
+        EnvelopeSpec::PI_RPC,
+        EnvelopeReason::Oversize,
+    );
+    assert_eq!(
+        runtime.accept_oversized_response(unknown_str.id.as_ref().unwrap()),
+        OversizedResponseOutcome::Unknown
+    );
     assert_eq!(
         runtime.accept_oversized_response(&EnvelopeId::Num(999)),
         OversizedResponseOutcome::Unknown
