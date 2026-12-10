@@ -54,9 +54,9 @@ fn pi_bridge_300kib_edit_writes_and_degrades_to_summary_only_without_teardown() 
     assert!(matches!(
         &batch.events()[0],
         AdapterEvent::Item {
-            payload: NormalizedPayload::FileChange {
+            payload: NormalizedPayload::FileChangeDiff {
                 truncated: true,
-                diff_pair: None,
+                pair_available: false,
                 ..
             },
             ..
