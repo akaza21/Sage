@@ -506,9 +506,12 @@ fn dense_child_and_parent_mcp_notifications_preserve_live_turns_and_fail_closed_
         "threadId":"thread-1","turnId":"turn-1","itemId":"cmd-1","extra":vec![1; 600]
     }});
     assert!(
-        adapter_req
-            .ingest(&serde_json::to_vec(&dense_req).unwrap(), &Mapper)
-            .is_err(),
-        "dense server request must still fail closed"
+        matches!(
+            adapter_req
+                .ingest(&serde_json::to_vec(&dense_req).unwrap(), &Mapper)
+                .expect("dense approval request compacts and projects cleanly"),
+            IngressDisposition::Events(_)
+        ),
+        "dense approval request should project cleanly"
     );
 }
