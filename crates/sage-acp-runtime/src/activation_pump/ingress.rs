@@ -29,6 +29,9 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
             return Err(ActivationPumpError::TeardownRequired);
         }
         if is_reply {
+            if self.phase == Phase::Initialized && self.queues_empty() {
+                self.queue_session()?;
+            }
             return Ok(disposition);
         }
         match outcome {
