@@ -10,7 +10,7 @@ pub(super) use turn::failure_text;
 
 use super::{ActiveTurn, PiTranslator, TurnPhase};
 use crate::{
-    decode::{bounded_string, external_id, redact_structured_text},
+    decode::{external_id, redact_structured_text},
     protocol::{AdapterError, AdapterOutput, TerminalOutcome},
 };
 use sage_acp_core::{clip_display, neutralized};

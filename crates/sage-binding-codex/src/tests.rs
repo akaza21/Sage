@@ -1319,6 +1319,33 @@ fn unknown_enum_values_and_dense_approval_requests_do_not_tear_down() {
         adapter.feed_ok(&dense_approval),
         IngressDisposition::Events(_)
     ));
+
+    // Non-approval dense request (`item/tool/call`) is refused with -32000.
+    let mut deep_tool = json!("leaf");
+    for _ in 0..40 {
+        deep_tool = json!({ "nested": [deep_tool] });
+    }
+    let dense_tool_call = json!({
+        "id": "dense-tool-call-1",
+        "method": "item/tool/call",
+        "params": {
+            "threadId": "thread-1",
+            "turnId": "turn-1",
+            "callId": "call-dense-1",
+            "tool": "custom_tool",
+            "arguments": deep_tool
+        }
+    });
+    match adapter.feed_ok(&dense_tool_call) {
+        IngressDisposition::AutoDeclineServerRequest { bytes } => {
+            let reply: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(reply["id"], "dense-tool-call-1");
+            assert_eq!(reply["error"]["code"], -32000);
+        }
+        other => {
+            panic!("expected AutoDeclineServerRequest for dense item/tool/call, got {other:?}")
+        }
+    }
 }
 
 #[test]

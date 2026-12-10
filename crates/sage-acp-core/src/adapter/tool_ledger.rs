@@ -32,6 +32,7 @@ pub enum ToolLookup<T> {
     Unknown,
 }
 
+#[derive(Debug)]
 struct LedgerEntry<T> {
     value: T,
     seq: u64,
@@ -41,6 +42,7 @@ struct LedgerEntry<T> {
 
 /// Bounded per-turn tool ledger with insertion-sequence LRU eviction of
 /// terminal unpinned tools and a fixed-size 8-byte hash tombstone ring.
+#[derive(Debug)]
 pub struct ToolLedger<T> {
     entries: BTreeMap<String, LedgerEntry<T>>,
     max_entries: usize,
