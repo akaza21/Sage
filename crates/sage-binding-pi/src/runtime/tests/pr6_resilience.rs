@@ -132,7 +132,7 @@ fn pi_dense_agent_end_recovers_and_completes_turn() {
         .expect("dense agent_end must recover cleanly");
     assert!(any_event(&recovered, |ev| matches!(
         ev,
-        AdapterEvent::TurnSpend { .. }
+        AdapterEvent::Usage { .. }
     )));
     let settled = feed(
         &mut runtime,
