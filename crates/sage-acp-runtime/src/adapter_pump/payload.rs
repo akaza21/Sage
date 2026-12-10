@@ -4,7 +4,11 @@ use sage_acp_protocol::intent::{NormalizedPayload, SafeResourceLocation};
 use sage_acp_store::EncodedItemPayload;
 use sage_core::limits::LIMITS;
 
-use super::{error::AdapterPumpError, events::DurableAdapterEvent};
+use super::{
+    error::AdapterPumpError,
+    events::DurableAdapterEvent,
+    payload_degrade::{encode_observation_or_degrade, measure_observation_or_degrade},
+};
 
 #[cfg(test)]
 std::thread_local! {
@@ -164,7 +168,7 @@ pub(super) fn payload_encode(
 pub(super) fn finalize_event_payload(
     event: &mut DurableAdapterEvent,
 ) -> Result<Option<usize>, AdapterPumpError> {
-    let (payload, digest): (&NormalizedPayload, &mut String) = match event {
+    let (payload, digest): (&mut NormalizedPayload, &mut String) = match event {
         DurableAdapterEvent::Item {
             payload,
             payload_digest,
@@ -177,7 +181,7 @@ pub(super) fn finalize_event_payload(
             if !payload_digest.is_empty() {
                 return Ok(None);
             }
-            let encoded = payload_encode(payload)?;
+            let encoded = encode_observation_or_degrade(payload)?;
             *payload_digest = encoded.digest().to_owned();
             let bytes = encoded.len();
             *encoded_payload = Some(encoded);
@@ -198,13 +202,13 @@ pub(super) fn finalize_event_payload(
             payload_digest,
             ..
         } => (payload, payload_digest),
-        DurableAdapterEvent::ActivityItem(a) => (&a.payload, &mut a.payload_digest),
+        DurableAdapterEvent::ActivityItem(a) => (&mut a.payload, &mut a.payload_digest),
         _ => return Ok(None),
     };
     if !digest.is_empty() {
         return Ok(None);
     }
-    let measured = payload_measure(payload)?;
+    let measured = measure_observation_or_degrade(payload)?;
     *digest = measured.digest;
     Ok(Some(measured.bytes))
 }

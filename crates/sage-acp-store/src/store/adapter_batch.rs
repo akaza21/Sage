@@ -255,7 +255,8 @@ pub(super) fn apply_adapter_inbound_batch_ref(
     command: &AdapterInboundBatchCommand,
 ) -> Result<AdapterBatchMutation, StoreError> {
     scope::preflight(command)?;
-    let transaction = connection.transaction()?;
+    let transaction =
+        connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let result = apply_adapter_inbound_batch_in(&transaction, command)?;
     transaction
         .commit()

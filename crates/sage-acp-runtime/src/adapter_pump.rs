@@ -28,6 +28,7 @@ pub use events::{DurableActivityItem, DurableAdapterEvent, SessionScope, TurnSco
 pub(crate) mod ingress;
 mod normalize;
 mod payload;
+mod payload_degrade;
 mod permission_resolve;
 mod provisional;
 mod receipt;

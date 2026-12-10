@@ -2894,18 +2894,32 @@ fn streaming_50_coalesced_deltas_hashes_once_per_flush_and_enforces_exact_payloa
             Vec::new(),
         )]);
         super::payload::reset_payload_hash_count();
-        let escaped_push = escaped_pump
+        escaped_pump
             .push_stdout_chunk_deferred(b"{}\n", 2_000)
-            .await;
-        let escaped_result = match escaped_push {
-            Ok(_) => escaped_pump.flush_deferred().await,
-            Err(error) => Err(error),
-        };
-        assert!(matches!(
-            escaped_result,
-            Err(AdapterPumpError::BatchCapacity)
-        ));
-        assert!(escaped_shared.0.lock().unwrap().durable_batches.is_empty());
+            .await
+            .unwrap();
+        let _ = escaped_pump.flush_deferred().await.unwrap();
+        assert!(!escaped_pump.teardown_required());
+        {
+            let state = escaped_shared.0.lock().unwrap();
+            assert_eq!(state.durable_batches.len(), 1);
+            match state.durable_batches[0].as_slice() {
+                [
+                    DurableAdapterEvent::Item {
+                        payload: NormalizedPayload::Text { text },
+                        encoded_payload: Some(encoded),
+                        ..
+                    },
+                ] => {
+                    assert!(encoded.len() <= LIMITS.wire.normalized_item_bytes as usize);
+                    assert!(
+                        text.as_str()
+                            .contains("truncated to fit 256 KiB item limit")
+                    );
+                }
+                other => panic!("expected degraded escaped item, got: {other:?}"),
+            }
+        }
 
         let raw_oversize = "x".repeat(LIMITS.wire.normalized_item_bytes as usize - 10);
         let (mut raw_pump, raw_shared) = build_pump(vec![owned(
@@ -2918,12 +2932,100 @@ fn streaming_50_coalesced_deltas_hashes_once_per_flush_and_enforces_exact_payloa
             Vec::new(),
         )]);
         super::payload::reset_payload_hash_count();
-        assert!(matches!(
-            raw_pump.push_stdout_chunk_deferred(b"{}\n", 3_000).await,
-            Err(AdapterPumpError::BatchCapacity)
-        ));
-        assert_eq!(super::payload::payload_hash_count(), 0);
-        assert!(raw_shared.0.lock().unwrap().durable_batches.is_empty());
+        raw_pump
+            .push_stdout_chunk_deferred(b"{}\n", 3_000)
+            .await
+            .unwrap();
+        let _ = raw_pump.flush_deferred().await.unwrap();
+        assert!(!raw_pump.teardown_required());
+        {
+            let state = raw_shared.0.lock().unwrap();
+            assert_eq!(state.durable_batches.len(), 1);
+            match state.durable_batches[0].as_slice() {
+                [
+                    DurableAdapterEvent::Item {
+                        payload: NormalizedPayload::Text { text },
+                        encoded_payload: Some(encoded),
+                        ..
+                    },
+                ] => {
+                    assert!(encoded.len() <= LIMITS.wire.normalized_item_bytes as usize);
+                    assert!(
+                        text.as_str()
+                            .contains("truncated to fit 256 KiB item limit")
+                    );
+                }
+                other => panic!("expected degraded raw item, got: {other:?}"),
+            }
+        }
+    });
+}
+
+#[test]
+fn oversized_file_pair_degrades_preceding_file_change_to_summary_only() {
+    use sage_acp_protocol::intent::{FileChangeFacts, FileChangeOperation, SafeResourceLocation};
+
+    runtime().block_on(async {
+        let oversized_side = "a".repeat(sage_core::limits::DIFF_SIDE_BYTES_MAX + 128);
+        let item_id = identity("diff-oversize");
+        let diff_payload = NormalizedPayload::file_pending(
+            FileChangeFacts {
+                resource: SafeResourceLocation::Unavailable {
+                    label: SafeText::new("label", "src/huge.rs").unwrap(),
+                    display_resource: None,
+                    reason:
+                        sage_acp_protocol::intent::UnavailableResourceReason::OutsideProjectRoot,
+                },
+                summary: SafeText::new("summary", "Edited huge file").unwrap(),
+                additions: Some(10),
+                deletions: Some(5),
+                operation: FileChangeOperation::Modify,
+            },
+            (oversized_side.len() as u64, 16),
+            "c".repeat(64),
+        );
+        let (mut pump, shared) = build_pump(vec![owned(
+            vec![
+                AdapterEvent::Item {
+                    id: item_id.clone(),
+                    lifecycle: ItemLifecycle::Completed,
+                    tool_state: None,
+                    payload: diff_payload,
+                },
+                AdapterEvent::FilePair {
+                    id: item_id.clone(),
+                    external_item_id: item_id.external_id.clone(),
+                    old_text: oversized_side,
+                    new_text: "replacement text".to_owned(),
+                },
+            ],
+            Vec::new(),
+        )]);
+        pump.push_stdout_chunk_deferred(b"{}\n", 4_000)
+            .await
+            .unwrap();
+        let _ = pump.flush_deferred().await.unwrap();
+        assert!(!pump.teardown_required());
+        let state = shared.0.lock().unwrap();
+        assert_eq!(state.durable_batches.len(), 1);
+        match state.durable_batches[0].as_slice() {
+            [
+                DurableAdapterEvent::Item {
+                    payload:
+                        NormalizedPayload::FileChangeDiff {
+                            pair_available: false,
+                            truncated: true,
+                            snapshot_revision: 0,
+                            old_bytes: 0,
+                            new_bytes: 0,
+                            content_digest,
+                            ..
+                        },
+                    ..
+                },
+            ] => assert!(content_digest.is_empty()),
+            other => panic!("expected summary-only downgraded file change, got: {other:?}"),
+        }
     });
 }
 

@@ -6,23 +6,44 @@ use sage_acp_protocol::{
 };
 use sage_core::limits::LIMITS;
 
+mod split;
+#[cfg(test)]
+mod split_tests;
+
 use super::{
-    error::AdapterPumpError,
-    events::DurableAdapterEvent,
-    payload::{finalize_event_payload, payload_encode},
+    error::AdapterPumpError, events::DurableAdapterEvent,
+    payload_degrade::encode_observation_or_degrade,
 };
 
 pub(super) const FLUSH_INTERVAL_MILLIS: i64 = 50;
+pub(super) const TOOL_OUTPUT_FLUSH_INTERVAL_MILLIS: i64 = 250;
 pub(super) const FLUSH_PAYLOAD_BYTES: usize = 4 * 1024;
+const TOOL_OUTPUT_FLUSH_PAYLOAD_BYTES: usize = 32 * 1024;
 const HIDDEN_FLUSH_INTERVAL_MILLIS: i64 = 750;
 const HIDDEN_FLUSH_PAYLOAD_BYTES: usize = 32 * 1024;
 
-fn flush_cadence(visible: bool) -> (i64, usize) {
-    if visible {
-        (FLUSH_INTERVAL_MILLIS, FLUSH_PAYLOAD_BYTES)
-    } else {
+fn flush_cadence(visible: bool, tool_output_only: bool) -> (i64, usize) {
+    if !visible {
         (HIDDEN_FLUSH_INTERVAL_MILLIS, HIDDEN_FLUSH_PAYLOAD_BYTES)
+    } else if tool_output_only {
+        (
+            TOOL_OUTPUT_FLUSH_INTERVAL_MILLIS,
+            TOOL_OUTPUT_FLUSH_PAYLOAD_BYTES,
+        )
+    } else {
+        (FLUSH_INTERVAL_MILLIS, FLUSH_PAYLOAD_BYTES)
     }
+}
+
+fn is_streaming_tool_update(pending: &PendingFact) -> bool {
+    matches!(
+        &pending.fact.event,
+        DurableAdapterEvent::Item {
+            lifecycle: ItemLifecycle::Streaming,
+            payload: NormalizedPayload::ToolCall { .. },
+            ..
+        }
+    )
 }
 
 fn event_chat_visible(event: &DurableAdapterEvent) -> bool {
@@ -109,7 +130,9 @@ impl PendingIngress {
             .facts
             .iter()
             .any(|pending| event_chat_visible(&pending.fact.event));
-        flush_cadence(visible)
+        let tool_output_only =
+            !self.facts.is_empty() && self.facts.iter().all(is_streaming_tool_update);
+        flush_cadence(visible, tool_output_only)
     }
 
     pub(super) fn deadline_millis(&self) -> Option<i64> {
@@ -209,60 +232,7 @@ impl PendingIngress {
     }
 
     pub(super) fn take(&mut self) -> Result<(Vec<DurableAdapterEvent>, usize), AdapterPumpError> {
-        let actual_bytes = self.actual_bytes;
-        let mut facts = std::mem::take(&mut self.facts);
-        self.first_queued_millis = None;
-        self.retained_payload_bytes = 0;
-        self.pending_delta_bytes = 0;
-        self.actual_bytes = 0;
-        let mut exact_batch_bytes = 0usize;
-        for entry in &mut facts {
-            let exact_bytes = match finalize_event_payload(&mut entry.fact.event)? {
-                Some(bytes) => {
-                    entry.fact.exact_payload_bytes = Some(bytes);
-                    bytes
-                }
-                None => entry
-                    .fact
-                    .exact_payload_bytes
-                    .unwrap_or(entry.fact.payload_bytes),
-            };
-            exact_batch_bytes = exact_batch_bytes.saturating_add(exact_bytes);
-            if exact_batch_bytes > LIMITS.queues.journal_bytes_per_transaction as usize {
-                return Err(AdapterPumpError::BatchCapacity);
-            }
-        }
-        let max_tracked = LIMITS.wire.items_per_turn as usize;
-        for entry in &facts {
-            if let DurableAdapterEvent::Item {
-                external_item_id,
-                lifecycle,
-                tool_state,
-                payload,
-                payload_digest,
-                ..
-            } = &entry.fact.event
-                && !is_pair_anchor(payload)
-                && (self.committed_items.len() < max_tracked
-                    || self.committed_items.contains_key(external_item_id.as_str()))
-            {
-                self.committed_items.insert(
-                    external_item_id.as_str().to_owned(),
-                    CommittedItemSummary {
-                        payload_bytes: entry.fact.payload_bytes,
-                        payload_digest: payload_digest.clone(),
-                        lifecycle: *lifecycle,
-                        tool_state: *tool_state,
-                    },
-                );
-            }
-        }
-        let mut events = Vec::new();
-        events
-            .try_reserve_exact(facts.len())
-            .map_err(|_| AdapterPumpError::BatchCapacity)?;
-        events.extend(facts.into_iter().map(|entry| entry.fact.event));
-        Ok((events, actual_bytes))
+        split::take_bounded_chunk(self)
     }
 
     pub(super) fn clear(&mut self) {
@@ -302,7 +272,7 @@ impl PendingIngress {
         if prev.payload_bytes != fact.payload_bytes {
             return Ok(false);
         }
-        let encoded = payload_encode(payload)?;
+        let encoded = encode_observation_or_degrade(payload)?;
         *payload_digest = encoded.digest().to_owned();
         fact.exact_payload_bytes = Some(encoded.len());
         *encoded_payload = Some(encoded);
@@ -577,9 +547,14 @@ mod tests {
             })
             .collect();
         pending.push(updated_facts, 128, 1_010).unwrap();
-        assert!(matches!(
-            pending.take(),
-            Err(AdapterPumpError::BatchCapacity)
-        ));
+        let (first_chunk, first_actual) = pending.take().unwrap();
+        assert!(!first_chunk.is_empty());
+        assert!(first_chunk.len() < item_count);
+        assert!(first_actual >= 1);
+        assert!(!pending.is_empty());
+        let (second_chunk, second_actual) = pending.take().unwrap();
+        assert_eq!(first_chunk.len() + second_chunk.len(), item_count);
+        assert!(second_actual >= 1);
+        assert!(pending.is_empty());
     }
 }

@@ -47,15 +47,19 @@ impl AcpStore for DatabaseAcpStore {
                     .collect();
             }
         };
-        let transaction = match connection.transaction() {
-            Ok(tx) => tx,
-            Err(_) => {
-                return batches
-                    .iter()
-                    .map(|_| Err(StoreError::CommitUnknown))
-                    .collect();
-            }
-        };
+        let transaction =
+            match connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate) {
+                Ok(tx) => tx,
+                Err(error) => {
+                    tracing::warn!(
+                        %error,
+                        batch_count = batches.len(),
+                        "group commit BEGIN IMMEDIATE failed; retrying each batch individually"
+                    );
+                    drop(connection);
+                    return batches.iter().map(|batch| self.commit(batch)).collect();
+                }
+            };
         let mut outcomes = Vec::with_capacity(batches.len());
         let mut spends = Vec::new();
         let mut indexed_items = Vec::new();
@@ -90,7 +94,31 @@ impl AcpStore for DatabaseAcpStore {
             };
             outcomes.push(outcome);
         }
-        if transaction.commit().is_err() {
+        if let Err(error) = transaction.commit() {
+            // Only retry individually when SQLite cleanly rolled back on a
+            // deterministic non-I/O error (busy/locked/constraint). I/O or
+            // disk-full failures remain CommitUnknown so uncertain commits are
+            // never masked.
+            let safe_to_retry = connection.is_autocommit()
+                && matches!(
+                    error,
+                    rusqlite::Error::SqliteFailure(sqlite, _)
+                        if matches!(
+                            sqlite.code,
+                            rusqlite::ErrorCode::DatabaseBusy
+                                | rusqlite::ErrorCode::DatabaseLocked
+                                | rusqlite::ErrorCode::ConstraintViolation
+                        )
+                );
+            if safe_to_retry {
+                tracing::warn!(
+                    %error,
+                    batch_count = batches.len(),
+                    "group commit rolled back; retrying each batch individually"
+                );
+                drop(connection);
+                return batches.iter().map(|batch| self.commit(batch)).collect();
+            }
             return outcomes
                 .into_iter()
                 .map(|outcome| match outcome {

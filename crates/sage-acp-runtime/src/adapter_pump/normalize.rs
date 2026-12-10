@@ -12,6 +12,7 @@ use super::{
     error::AdapterPumpError,
     events::{DurableActivityItem, DurableAdapterEvent},
     payload::payload_estimate_bytes,
+    payload_degrade::{fit_observation_meta, fit_observation_payload},
 };
 
 mod agent_write;
@@ -23,7 +24,9 @@ mod validate;
 pub(super) use critical::control_critical;
 use permission::PermissionRequestEvent;
 pub(super) use session::session_fact;
-pub(super) use validate::validate_batch;
+pub(super) use validate::{
+    downgrade_preceding_file_change, file_pair_exceeds_diff_caps, validate_batch,
+};
 
 impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A, J, R> {
     fn synthetic_item_id(&mut self) -> Result<ExternalId, AdapterPumpError> {
@@ -90,20 +93,25 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                 tool_state,
                 payload,
             } if self.exact_turn(&id) && terminal.is_none() => {
-                let payload_bytes = payload_estimate_bytes(&payload)?;
-                Ok(Some(NormalizedFact::new(
-                    DurableAdapterEvent::Item {
+                let (payload, encoded_payload, payload_bytes) = fit_observation_payload(payload)?;
+                let exact_payload_bytes = encoded_payload.as_ref().map(|e| e.len());
+                let payload_digest = encoded_payload
+                    .as_ref()
+                    .map_or_else(String::new, |e| e.digest().to_owned());
+                Ok(Some(NormalizedFact {
+                    event: DurableAdapterEvent::Item {
                         scope: self.scope(),
                         external_item_id: id.external_id,
                         lifecycle,
                         tool_state,
                         payload,
-                        payload_digest: String::new(),
-                        encoded_payload: None,
+                        payload_digest,
+                        encoded_payload,
                         now_millis,
                     },
                     payload_bytes,
-                )))
+                    exact_payload_bytes,
+                }))
             }
             AdapterEvent::ChildThreadItem {
                 id,
@@ -116,19 +124,21 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                 {
                     return Err(AdapterPumpError::Intent);
                 }
-                let payload_bytes = payload_estimate_bytes(&payload)?;
-                Ok(Some(NormalizedFact::new(
-                    DurableAdapterEvent::ChildThreadItem {
+                let (payload, payload_digest, payload_bytes, exact_payload_bytes) =
+                    fit_observation_meta(payload)?;
+                Ok(Some(NormalizedFact {
+                    event: DurableAdapterEvent::ChildThreadItem {
                         scope: self.scope(),
                         external_item_id: id.external_id,
                         lifecycle,
                         payload,
-                        payload_digest: String::new(),
+                        payload_digest,
                         child_thread_id,
                         now_millis,
                     },
                     payload_bytes,
-                )))
+                    exact_payload_bytes,
+                }))
             }
             AdapterEvent::ChildLiveItem {
                 child_thread_id,
@@ -139,9 +149,10 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                 tool_state,
                 payload,
             } => {
-                let payload_bytes = payload_estimate_bytes(&payload)?;
-                Ok(Some(NormalizedFact::new(
-                    DurableAdapterEvent::ChildLiveItem {
+                let (payload, payload_digest, payload_bytes, exact_payload_bytes) =
+                    fit_observation_meta(payload)?;
+                Ok(Some(NormalizedFact {
+                    event: DurableAdapterEvent::ChildLiveItem {
                         scope: self.scope(),
                         child_thread_id,
                         child_turn_id,
@@ -150,11 +161,12 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                         lifecycle,
                         tool_state,
                         payload,
-                        payload_digest: String::new(),
+                        payload_digest,
                         now_millis,
                     },
                     payload_bytes,
-                )))
+                    exact_payload_bytes,
+                }))
             }
             AdapterEvent::ChildTurnStatus {
                 child_thread_id,
@@ -219,9 +231,10 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                     item_tool_state,
                     payload,
                 } = *activity;
-                let payload_bytes = payload_estimate_bytes(&payload)?;
-                Ok(Some(NormalizedFact::new(
-                    DurableAdapterEvent::ActivityItem(Box::new(DurableActivityItem {
+                let (payload, payload_digest, payload_bytes, exact_payload_bytes) =
+                    fit_observation_meta(payload)?;
+                Ok(Some(NormalizedFact {
+                    event: DurableAdapterEvent::ActivityItem(Box::new(DurableActivityItem {
                         scope: self.scope(),
                         external_activity_id: activity_id.external_id,
                         external_item_id: item_id.external_id,
@@ -237,11 +250,12 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                         item_lifecycle,
                         item_tool_state,
                         payload,
-                        payload_digest: String::new(),
+                        payload_digest,
                         now_millis,
                     })),
                     payload_bytes,
-                )))
+                    exact_payload_bytes,
+                }))
             }
             AdapterEvent::Usage { turn_id, payload } if self.exact_turn(&turn_id) => {
                 let NormalizedPayload::Usage {
@@ -358,20 +372,22 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         now_millis: i64,
         external_item_id: Option<ExternalId>,
     ) -> Result<Option<NormalizedFact>, AdapterPumpError> {
-        let payload_bytes = payload_estimate_bytes(&payload)?;
-        Ok(Some(NormalizedFact::new(
-            DurableAdapterEvent::RuntimePayload {
+        let (payload, payload_digest, payload_bytes, exact_payload_bytes) =
+            fit_observation_meta(payload)?;
+        Ok(Some(NormalizedFact {
+            event: DurableAdapterEvent::RuntimePayload {
                 scope: self.scope(),
                 external_item_id: match external_item_id {
                     Some(value) => value,
                     None => self.synthetic_item_id()?,
                 },
                 payload,
-                payload_digest: String::new(),
+                payload_digest,
                 now_millis,
             },
             payload_bytes,
-        )))
+            exact_payload_bytes,
+        }))
     }
 
     #[cfg(any(test, feature = "test-support"))]
