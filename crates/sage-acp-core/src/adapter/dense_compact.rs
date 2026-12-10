@@ -238,6 +238,7 @@ impl CompactState<'_> {
 
     fn compact_object(&mut self, map: &mut Map<String, Value>, depth: usize) {
         let mut kept = Map::new();
+        let mut previewed = Vec::new();
         let mut overflow = Vec::new();
         let original = std::mem::take(map);
 
@@ -248,19 +249,31 @@ impl CompactState<'_> {
                 self.report.pruned_keys += 1;
                 continue;
             }
-            if !protected && self.schema.is_preview(&key) && needs_preview(&entry, self.schema) {
+            let is_preview = !protected && self.schema.is_preview(&key);
+            if is_preview && needs_preview(&entry, self.schema) {
                 entry = Value::String(preview_value(&entry, self.schema.max_string_bytes));
                 self.report.compacted = true;
                 self.report.previewed_subtrees += 1;
             }
             if protected {
                 kept.insert(key, entry);
+            } else if is_preview {
+                previewed.push((key, entry));
             } else {
                 overflow.push((key, entry));
             }
         }
 
-        let remaining_slots = self.schema.max_object_members.saturating_sub(kept.len());
+        let mut remaining_slots = self.schema.max_object_members.saturating_sub(kept.len());
+        if previewed.len() > remaining_slots {
+            previewed.truncate(remaining_slots);
+            self.report.compacted = true;
+            self.report.truncated_objects += 1;
+        }
+        remaining_slots = remaining_slots.saturating_sub(previewed.len());
+        for (key, entry) in previewed {
+            kept.insert(key, entry);
+        }
         if overflow.len() > remaining_slots {
             overflow.truncate(remaining_slots);
             self.report.compacted = true;
