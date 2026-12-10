@@ -40,22 +40,27 @@ const ANSWER_SPLIT_THRESHOLD = 2_400;
 const ANSWER_CHUNK_CHARS = 1_800;
 const ROLLUP_SPLIT_THRESHOLD = 8;
 
-const chunkItemCache = new WeakMap<
-  object,
-  Map<number, { text: string; item: unknown }>
+const MAX_CHUNK_CACHE = 256;
+const chunkItemCache = new Map<
+  string,
+  { text: string; state: unknown; item: unknown }
 >();
 
-function stableAnswerChunk<T extends { payload: { text: string } }>(
-  source: T,
-  idx: number,
-  text: string,
-): T {
-  let byIdx = chunkItemCache.get(source);
-  if (!byIdx) chunkItemCache.set(source, (byIdx = new Map()));
-  const hit = byIdx.get(idx);
-  if (hit?.text === text) return hit.item as T;
+function stableAnswerChunk<
+  T extends { id: string; state?: unknown; payload: { text: string } },
+>(source: T, idx: number, text: string): T {
+  const key = `${source.id}\0${idx}`;
+  const hit = chunkItemCache.get(key);
+  if (hit && hit.text === text && hit.state === source.state) {
+    chunkItemCache.delete(key);
+    chunkItemCache.set(key, hit);
+    return hit.item as T;
+  }
   const item = { ...source, payload: { ...source.payload, text } };
-  byIdx.set(idx, { text, item });
+  chunkItemCache.delete(key);
+  chunkItemCache.set(key, { text, state: source.state, item });
+  if (chunkItemCache.size > MAX_CHUNK_CACHE)
+    chunkItemCache.delete(chunkItemCache.keys().next().value!);
   return item;
 }
 

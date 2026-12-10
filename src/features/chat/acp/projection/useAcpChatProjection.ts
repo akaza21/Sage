@@ -186,10 +186,14 @@ export function useAcpChatProjection<T>(
         s.takeSessionConfigChange();
       });
     };
+    const MAX_QUEUED_DELTAS = 64;
     let deltaQueue: AcpProjectionDeltaEvent[] = [];
     let deltaFrame = 0;
     const flushDeltas = () => {
-      deltaFrame = 0;
+      if (deltaFrame) {
+        cancelAnimationFrame(deltaFrame);
+        deltaFrame = 0;
+      }
       if (disposed || !deltaQueue.length) return;
       const batch = deltaQueue;
       deltaQueue = [];
@@ -199,17 +203,23 @@ export function useAcpChatProjection<T>(
     // Install wake and delta channels before the authoritative bootstrap snapshot.
     void Promise.allSettled([
       acpDesktop.subscribeProjectionDeltas((event) => {
-        if (disposed) return;
+        if (
+          disposed ||
+          event.projectId !== scope.projectId ||
+          event.chatId !== scope.chatId
+        )
+          return;
         deltaQueue.push(event);
-        if (typeof requestAnimationFrame === "function")
-          deltaFrame ||= requestAnimationFrame(flushDeltas);
-        else flushDeltas();
+        if (
+          deltaQueue.length >= MAX_QUEUED_DELTAS ||
+          globalThis.document?.visibilityState === "hidden" ||
+          typeof requestAnimationFrame !== "function"
+        )
+          flushDeltas();
+        else deltaFrame ||= requestAnimationFrame(flushDeltas);
       }),
       acpDesktop.subscribeProjectionChanges((event) => {
-        if (deltaFrame) {
-          cancelAnimationFrame(deltaFrame);
-          flushDeltas();
-        }
+        if (deltaQueue.length) flushDeltas();
         scheduleRefresh(s.enqueueProjectionChange(event));
       }),
       acpDesktop.subscribeSessionConfigChanges((event) =>

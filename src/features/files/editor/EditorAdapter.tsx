@@ -36,6 +36,7 @@ interface EditorAdapterProps {
   path: string;
   content: EditorContent;
   disabled: boolean;
+  loading?: boolean;
   readOnly?: boolean;
   maxContentLength: number;
   onChange: (content: Text, base: EditorContentBase | null) => void;
@@ -117,12 +118,11 @@ export const EditorAdapter = forwardRef<
 
   useLayoutEffect(() => {
     const runtime = runtimeRef.current;
-    if (!runtime) return;
-    const cur = latestPropsRef.current;
-    runtime.update(runtimeConfig(settings, cur));
-    if (cur.stateKey !== lastViewStateKeyRef.current) {
+    if (!runtime || props.loading) return;
+    runtime.update(runtimeConfig(settings, props));
+    if (props.stateKey !== lastViewStateKeyRef.current) {
       pendingSelectionRef.current = null;
-      emitView(runtime, cur);
+      emitView(runtime, props);
     }
   });
 
@@ -134,10 +134,11 @@ export const EditorAdapter = forwardRef<
         runtimeRef.current?.focus();
       },
       selection: () =>
-        lastViewStateKeyRef.current === latestPropsRef.current.stateKey
-          ? (runtimeRef.current?.selection() ??
-            pendingSelectionRef.current ?? { start: 0, end: 0 })
-          : { start: 0, end: 0 },
+        (lastViewStateKeyRef.current === latestPropsRef.current.stateKey &&
+          (runtimeRef.current?.selection() ?? pendingSelectionRef.current)) || {
+          start: 0,
+          end: 0,
+        },
       setSelection: (start, end) => {
         pendingSelectionRef.current = { start, end };
         runtimeRef.current?.setSelection(start, end);

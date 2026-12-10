@@ -55,6 +55,14 @@ registerFeatureAdapters({
     ),
 });
 
+const revealIfExplorer = (
+  s: WorkbenchState,
+  resource: WorkbenchState["selectedResource"],
+) => {
+  if (resource && s.sidebarOpen && s.sidebarView === "explorer")
+    void s.revealFile(resource);
+};
+
 const emptyRepositories: ProjectRepositoryStatus = {
   roots: [],
   truncated: false,
@@ -170,7 +178,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get, store) => {
         const s2 = get();
         if (tab.kind === "file" && tab.resource) {
           await s2.loadEditor(tab.resource);
-          void s2.revealFile(tab.resource);
+          revealIfExplorer(get(), tab.resource);
         } else if (tab.kind === "diff" && tab.resource) {
           const key = diffCacheKey(tab.repository, tab.resource, tab.diffRef);
           if (s2.diffs[key]?.phase === "loading") {
@@ -181,7 +189,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get, store) => {
             });
           }
           void s2.loadDiff(tab.resource, tab.repository, tab.diffRef);
-          void s2.revealFile(tab.resource);
+          revealIfExplorer(get(), tab.resource);
         }
       },
 
@@ -272,9 +280,14 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get, store) => {
         }
       },
 
-      setSidebarView: (sidebarView) => set({ sidebarView, sidebarOpen: true }),
-      toggleSidebar: () =>
-        set((state) => ({ sidebarOpen: !state.sidebarOpen })),
+      setSidebarView: (sidebarView) => {
+        set({ sidebarView, sidebarOpen: true });
+        revealIfExplorer(get(), get().selectedResource);
+      },
+      toggleSidebar: () => {
+        set((state) => ({ sidebarOpen: !state.sidebarOpen }));
+        revealIfExplorer(get(), get().selectedResource);
+      },
     } satisfies Partial<WorkbenchState>,
   ) as WorkbenchState;
 });

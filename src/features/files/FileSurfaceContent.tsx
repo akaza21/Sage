@@ -22,6 +22,7 @@ import {
   type EditorContentBase,
 } from "./editor/editorContent";
 import { type ActiveEditorState } from "./editor/fileEditorController";
+import { useOpenProjectName } from "./state/fileEditorSelectors";
 import { FileEditorHeader } from "./editor/FileEditorHeader";
 import { FileEditorNotices } from "./editor/FileEditorNotices";
 import { type FindControl, type FindOpenRequest } from "./editor/FileFindBar";
@@ -103,7 +104,6 @@ export function FileSurfaceContent(p: {
   find: FileSurfaceFindView | null;
   goTo: FileSurfaceGoToView | null;
   status: string;
-  projectName?: string;
   previewing: boolean;
   transitioning: boolean;
   readOnly?: boolean;
@@ -122,6 +122,7 @@ export function FileSurfaceContent(p: {
     const timer = setTimeout(() => void loadFindBar(), 1000);
     return () => clearTimeout(timer);
   }, []);
+  const projectName = useOpenProjectName();
   const { editor, editorRef, previewing } = p;
   const path = editor.resource.relativePath;
   const key = `${editor.resource.rootId}:${path}`;
@@ -139,7 +140,7 @@ export function FileSurfaceContent(p: {
       {!p.hostHeader ? (
         <FileEditorHeader
           path={path}
-          projectName={p.projectName}
+          projectName={p.readOnly ? projectName : undefined}
           lineEnding={doc.lineEnding}
           diskByteLen={doc.disk.byteLen}
           deleted={
@@ -203,6 +204,7 @@ export function FileSurfaceContent(p: {
             disabled={
               !!(editor.saving || p.transitioning || p.readOnly || p.loading)
             }
+            loading={p.loading}
             readOnly={!!p.readOnly}
             maxContentLength={MAX_EDITABLE_CONTENT_BYTES}
             onChange={p.onChange}

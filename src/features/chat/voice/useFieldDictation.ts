@@ -39,10 +39,10 @@ export function useFieldDictation(options: FieldDictationOpts) {
     [],
   );
 
-  const bindLevelTarget = (el: HTMLElement | null) => {
+  const bindLevelTarget = useCallback((el: HTMLElement | null) => {
     levelTargetRef.current = el;
     handleRef.current?.setLevelTarget(el);
-  };
+  }, []);
 
   useEffect(() => {
     if (suspended) return;

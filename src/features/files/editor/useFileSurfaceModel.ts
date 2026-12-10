@@ -61,7 +61,7 @@ export function useFileSurfaceModel(
     editor,
     dirty: tab.dirty,
     readOnly,
-    skipPeriodicSnapshot: currentEditor ? isLargeFileContent(content) : false,
+    skipPeriodicSnapshot: !!currentEditor && isLargeFileContent(content),
     loadEditor: dispatchLoadEditor,
     flushActiveEditor: dispatchFlushActiveEditor,
     saveActiveEditor: dispatchSaveActiveEditor,
@@ -93,27 +93,25 @@ export function useFileSurfaceModel(
       projectTransitioning ||
       fileNavigationTarget.transitionEpoch !== nativeTransitionEpoch ||
       fileNavigationTarget.projectGeneration !== projectGeneration ||
-      editor?.phase !== "ready" ||
-      !sameResource(editor.resource, fileNavigationTarget.resource) ||
-      !sameResource(resource, fileNavigationTarget.resource)
+      !currentEditor ||
+      !sameResource(currentEditor.resource, fileNavigationTarget.resource)
     ) {
       return;
     }
     const selection = fileNavigationSelection(
-      contentText(editor.content),
+      contentText(currentEditor.content),
       fileNavigationTarget,
     );
     input.focus();
     input.setSelection(selection.start, selection.end);
     dispatchConsumeFileNavigationTarget(fileNavigationTarget);
   }, [
-    editor,
+    currentEditor,
     editorInputRef,
     fileNavigationTarget,
     nativeTransitionEpoch,
     projectGeneration,
     projectTransitioning,
-    resource,
   ]);
   const closeFind = () => {
     setFindRequest(null);
@@ -127,11 +125,13 @@ export function useFileSurfaceModel(
     const { from, to } = view?.state.selection.main ?? { from: 0, to: 0 };
     let raw = typing ? "" : (view?.state.sliceDoc(from, to) ?? "");
     const sel = !typing && !raw && view ? getSelection() : null;
+    const dom = view?.contentDOM;
     if (
       sel &&
+      dom &&
       !sel.isCollapsed &&
-      view!.contentDOM.contains(sel.anchorNode) &&
-      view!.contentDOM.contains(sel.focusNode)
+      dom.contains(sel.anchorNode) &&
+      dom.contains(sel.focusNode)
     )
       raw = sel.toString();
     const selected = raw.replace(/\r?\n$/, "");

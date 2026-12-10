@@ -23,7 +23,6 @@ import {
   dispatchLoadEditor,
   dispatchSaveActiveEditor,
   dispatchUpdateEditorContent,
-  useOpenProjectName,
 } from "./state/fileEditorSelectors";
 import {
   keymapBinding,
@@ -114,7 +113,6 @@ function TextFileSurface({
   hostHeader?: boolean;
 }) {
   const editorInputRef = useRef<EditorAdapterHandle>(null);
-  const projectName = useOpenProjectName();
   const findInputRef = useRef<HTMLInputElement>(null);
   const {
     resource,
@@ -270,7 +268,7 @@ function TextFileSurface({
 
   const [lastReady, setLastReady] = useState<ReadyEditorState | null>(null);
   const ready = resource && editor?.phase === "ready" ? editor : null;
-  if (ready && lastReady !== ready) setLastReady(ready);
+  if (ready && lastReady?.resource !== ready.resource) setLastReady(ready);
   else if ((!resource || editor?.phase === "error") && lastReady)
     setLastReady(null);
   const shown = ready ?? (resource ? lastReady : null);
@@ -350,7 +348,6 @@ function TextFileSurface({
           : null
       }
       status={languageNavigationStatus}
-      projectName={readOnly ? projectName : undefined}
       previewing={previewing}
       transitioning={projectTransitioning}
       readOnly={readOnly}
