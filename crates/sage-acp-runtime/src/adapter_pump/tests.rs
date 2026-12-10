@@ -3077,15 +3077,7 @@ fn pr4_reply_lane_downgrade_cancel_priority_oversized_requests_and_delivery_unkn
         lane_pump.push_stdout_chunk(b"{}\n", 21).await.unwrap();
         lane_pump.push_stdout_chunk(b"{}\n", 22).await.unwrap();
         assert!(!lane_pump.teardown_required());
-        let cancel_intent = intent();
-        lane_pump
-            .queue_cancel_notification(
-                &cancel_intent.session_id,
-                cancel_intent.runtime_epoch,
-                &cancel_intent.active_turn.turn_id,
-                &cancel_intent.active_turn.client_message_id,
-            )
-            .unwrap();
+        cancel_turn_one(&mut lane_pump, "one").unwrap();
 
         let mut lane_transport = RecordTransport::default();
         assert_eq!(
