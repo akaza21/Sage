@@ -143,7 +143,7 @@ fn count_limit_and_foreign_scope_reject_before_journal_allocation() {
         .collect();
     assert!(matches!(
         build_command(&intent, over, 128),
-        Err(PumpJournalError::Rejected)
+        Err(PumpJournalError::Rejected(_))
     ));
     assert!(matches!(
         build_command(
@@ -151,7 +151,7 @@ fn count_limit_and_foreign_scope_reject_before_journal_allocation() {
             vec![turn_event(TurnState::Running)],
             LIMITS.queues.journal_bytes_per_transaction as usize + 1
         ),
-        Err(PumpJournalError::Rejected)
+        Err(PumpJournalError::Rejected(_))
     ));
     let mut foreign = turn_event(TurnState::Running);
     let DurableAdapterEvent::Turn { scope, .. } = &mut foreign else {
@@ -160,7 +160,7 @@ fn count_limit_and_foreign_scope_reject_before_journal_allocation() {
     scope.binding_digest = "f".repeat(64);
     assert!(matches!(
         build_command(&intent, vec![foreign], 128),
-        Err(PumpJournalError::Rejected)
+        Err(PumpJournalError::Rejected(_))
     ));
 }
 
@@ -207,7 +207,7 @@ fn pre_encoded_item_skips_journal_reserialization_and_reaches_the_store_command(
     let tampered = item_event(payload.clone(), &"0".repeat(64), Some(encoded));
     assert!(matches!(
         build_command(&intent(), vec![tampered], 64),
-        Err(PumpJournalError::Rejected)
+        Err(PumpJournalError::Rejected(_))
     ));
 
     let fallback_digest = digest(&serde_json::to_vec(&payload).unwrap());

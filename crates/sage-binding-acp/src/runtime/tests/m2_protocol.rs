@@ -32,11 +32,22 @@ fn antigravity_runtime(label: &str) -> AgyRuntime {
     agy_runtime(dir, root, &executable, &format!("agy-{label}"))
 }
 
+fn read_enabled_runtime(label: &str) -> AgyRuntime {
+    let dir = scratch(&format!("sage-acp-read-{label}"));
+    let root = dir.canonicalize().expect("canonical root");
+    let executable = agy_exe(&root, b"synthetic-agy-m2");
+    agy_runtime_with_client_read(dir, root, &executable, &format!("read-{label}"))
+}
+
 fn init_agy(runtime: &mut NativeRuntime) {
+    init_with_read_cap(runtime, false);
+}
+
+fn init_with_read_cap(runtime: &mut NativeRuntime, expect_read: bool) {
     let sent = runtime.send(AdapterCommand::Initialize, "init");
     assert_eq!(
         sent["params"]["clientCapabilities"]["fs"]["readTextFile"],
-        true
+        expect_read
     );
     assert_eq!(
         sent["params"]["clientCapabilities"]["fs"]["writeTextFile"],
@@ -412,8 +423,23 @@ fn eight_concurrent_elicitations_are_admitted_and_ninth_is_refused_until_written
 
 #[test]
 fn fs_read_text_file_reads_bounded_workspace_slices_and_refuses_unsafe_targets() {
-    let mut fix = antigravity_runtime("fs-read");
-    open_agy_session(&mut fix);
+    let mut fix = read_enabled_runtime("fs-read");
+    init_with_read_cap(&mut fix.runtime, true);
+    let new_req = fix.runtime.send(
+        AdapterCommand::NewSession {
+            native_root: fix.root.to_string_lossy().into_owned(),
+            model: None,
+        },
+        "new session",
+    );
+    fix.runtime.feed(
+        reply(
+            &new_req["id"],
+            agy_modes_and_config("gemini-4-neon", &["high"]),
+        ),
+        &Mapper,
+        "ready",
+    );
 
     let sample = fix.root.join("notes.txt");
     std::fs::write(&sample, "line1\nline2\nline3\nline4\n").expect("write sample");
@@ -772,8 +798,23 @@ fn initial_model_error_rejects_and_load_session_preserves_available_commands() {
 
 #[test]
 fn fs_read_text_file_rejects_reparse_points_and_trailing_slash_paths() {
-    let mut fix = antigravity_runtime("fs-reparse");
-    open_agy_session(&mut fix);
+    let mut fix = read_enabled_runtime("fs-reparse");
+    init_with_read_cap(&mut fix.runtime, true);
+    let new_req = fix.runtime.send(
+        AdapterCommand::NewSession {
+            native_root: fix.root.to_string_lossy().into_owned(),
+            model: None,
+        },
+        "new session",
+    );
+    fix.runtime.feed(
+        reply(
+            &new_req["id"],
+            agy_modes_and_config("gemini-4-neon", &["high"]),
+        ),
+        &Mapper,
+        "ready",
+    );
 
     let sub = fix.root.join("real_dir");
     std::fs::create_dir_all(&sub).unwrap();
@@ -1228,4 +1269,124 @@ fn command_channel_publish_reannounces_commands_received_during_activation() {
     assert_eq!(snap.commands.len(), 4);
     assert!(snap.commands.iter().any(|c| c.name == "plan"));
     assert!(snap.commands.iter().any(|c| c.name == "swarm"));
+}
+
+#[test]
+fn fs_read_text_file_handles_large_files_encoded_overflow_and_followup_reads() {
+    let mut fix = read_enabled_runtime("fs-large-incident");
+    init_with_read_cap(&mut fix.runtime, true);
+    let new_req = fix.runtime.send(
+        AdapterCommand::NewSession {
+            native_root: fix.root.to_string_lossy().into_owned(),
+            model: None,
+        },
+        "new session",
+    );
+    fix.runtime.feed(
+        reply(
+            &new_req["id"],
+            agy_modes_and_config("gemini-4-neon", &["high"]),
+        ),
+        &Mapper,
+        "ready",
+    );
+
+    let css_57k = fix.root.join("global.css");
+    let css_body = "a".repeat(57 * 1024);
+    std::fs::write(&css_57k, &css_body).unwrap();
+    let big_300k = fix.root.join("big.txt");
+    let big_body = "b".repeat(300 * 1024);
+    std::fs::write(&big_300k, &big_body).unwrap();
+    let over_600k = fix.root.join("over.txt");
+    std::fs::write(&over_600k, "c".repeat(600 * 1024)).unwrap();
+    let escape_200k = fix.root.join("escaped.txt");
+    // 200 KiB of \x01 is valid UTF-8 under 512 KiB raw, but JSON-escapes 6x (~1.2 MiB > 1 MiB).
+    std::fs::write(&escape_200k, "\x01".repeat(200 * 1024)).unwrap();
+
+    // 57 KiB & 300 KiB succeed as non-control, idle-writable HarnessReply frames.
+    for (id, path, expected) in [(70, &css_57k, &css_body), (71, &big_300k, &big_body)] {
+        let batch = fix.runtime.feed(
+            fs_read(id, SESSION, path.to_string_lossy().as_ref()),
+            &Mapper,
+            "large read",
+        );
+        assert_eq!(batch.egress().len(), 1);
+        let egress = &batch.egress()[0];
+        assert!(egress.token().is_reply());
+        assert!(!egress.token().is_control());
+        assert!(egress.token().idle_writable());
+        assert_eq!(wire(egress)["result"]["content"], expected.as_str());
+        // QueueRejected degrades without MandatoryDenyTeardown; DeliveryUnknown returns ReplyUndeliverable.
+        assert_eq!(
+            fix.runtime.resolve_egress(
+                egress.token().clone(),
+                sage_acp_core::EgressResolution::QueueRejected
+            ),
+            Ok(())
+        );
+    }
+
+    // 600 KiB raw cap and 200 KiB escape-heavy (>1 MiB encoded) both return clean -32000 replies.
+    for (id, path, expected_msg) in [
+        (72, &over_600k, "Request refused"),
+        (73, &escape_200k, "Response too large; use line/limit"),
+    ] {
+        let batch = fix.runtime.feed(
+            fs_read(id, SESSION, path.to_string_lossy().as_ref()),
+            &Mapper,
+            "oversize read refusal",
+        );
+        let egress = &batch.egress()[0];
+        assert!(egress.token().is_reply());
+        assert!(!egress.token().is_control());
+        let reply = wire(egress);
+        assert_eq!(reply["error"]["code"], -32000);
+        assert_eq!(reply["error"]["message"], expected_msg);
+    }
+
+    // Multi-state check: a follow-up read after downgraded replies succeeds cleanly.
+    let followup = fix.runtime.feed(
+        fs_read(74, SESSION, css_57k.to_string_lossy().as_ref()),
+        &Mapper,
+        "followup read",
+    );
+    assert_eq!(wire(&followup.egress()[0])["result"]["content"], css_body);
+
+    // DeliveryUnknown on a reply stays fatal with ReplyUndeliverable (not MandatoryDenyTeardown).
+    let token = followup.egress()[0].token().clone();
+    assert_eq!(
+        fix.runtime
+            .resolve_egress(token, sage_acp_core::EgressResolution::DeliveryUnknown),
+        Err(AdapterRuntimeError::ReplyUndeliverable)
+    );
+}
+
+#[test]
+fn antigravity_refuses_client_fs_read_and_write_without_teardown() {
+    let mut fix = antigravity_runtime("fs-disabled");
+    open_agy_session(&mut fix);
+
+    let sample = fix.root.join("notes.txt");
+    std::fs::write(&sample, "hello\n").unwrap();
+    let path = sample.to_string_lossy().into_owned();
+
+    let read = fix
+        .runtime
+        .feed(fs_read(80, SESSION, &path), &Mapper, "read refused");
+    assert_eq!(wire(&read.egress()[0])["error"]["code"], -32000);
+    assert!(read.egress()[0].token().is_reply());
+    assert!(!read.egress()[0].token().is_control());
+
+    let write = fix.runtime.feed(
+        call(
+            81,
+            "fs/write_text_file",
+            json!({"sessionId": SESSION, "path": path, "content": "mutated"}),
+        ),
+        &Mapper,
+        "write refused",
+    );
+    assert_eq!(wire(&write.egress()[0])["error"]["code"], -32000);
+    assert!(write.egress()[0].token().is_reply());
+    assert_eq!(std::fs::read_to_string(&sample).unwrap(), "hello\n");
 }

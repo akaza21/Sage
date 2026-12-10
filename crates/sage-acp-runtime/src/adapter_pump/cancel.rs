@@ -6,7 +6,9 @@ use sage_acp_protocol::{
 use sage_core::limits::LIMITS;
 
 use super::{
-    AdapterPump, QueueDisposition, batch_journal::AdapterBatchJournal, error::AdapterPumpError,
+    AdapterPump, QueueDisposition,
+    batch_journal::{AdapterBatchJournal, PumpJournalError},
+    error::{AdapterPumpError, TeardownReason},
 };
 
 impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A, J, R> {
@@ -35,7 +37,9 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         {
             if intents.len() >= limit {
                 self.teardown = true;
-                return Err(AdapterPumpError::TeardownRequired);
+                return Err(AdapterPumpError::TeardownRequired(
+                    TeardownReason::PendingPermissionLimit,
+                ));
             }
             let external_request_id =
                 SageServerRequestId::parse(pending.intent.external_request_id.as_str())
@@ -48,16 +52,25 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                 .journal
                 .transition_permission(intent, ServerRequestState::Cancelled, now_millis)
                 .await
-                .map_err(|_| {
+                .map_err(|error| {
                     self.teardown = true;
-                    AdapterPumpError::TeardownRequired
+                    match error {
+                        PumpJournalError::Rejected(reason) => AdapterPumpError::TeardownRequired(
+                            TeardownReason::JournalRejected(reason),
+                        ),
+                        PumpJournalError::CommitUnknown => {
+                            AdapterPumpError::TeardownRequired(TeardownReason::CancelFailed)
+                        }
+                    }
                 })?;
             self.publish_revision(revision)?;
         }
         for value in &egress {
             if self.adapter.commit_mandatory_egress(value.token()).is_err() {
                 self.teardown = true;
-                return Err(AdapterPumpError::TeardownRequired);
+                return Err(AdapterPumpError::TeardownRequired(
+                    TeardownReason::MandatoryCommitFailed,
+                ));
             }
         }
         for value in egress {

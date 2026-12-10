@@ -4,7 +4,7 @@ pub(super) fn event_bytes(event: &AdapterEvent) -> Option<usize> {
     json_bytes(event)
 }
 
-pub(super) fn json_bytes(value: &impl serde::Serialize) -> Option<usize> {
+pub fn json_bytes(value: &impl serde::Serialize) -> Option<usize> {
     struct Counter(usize);
 
     impl std::io::Write for Counter {

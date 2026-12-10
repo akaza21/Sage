@@ -1,6 +1,11 @@
 use crate::{
-    adapter_pump::DurableAdapterEvent, adapter_pump::PumpJournalError, adapter_pump::TurnScope,
+    adapter_pump::DurableAdapterEvent, adapter_pump::JournalRejectReason as Reject,
+    adapter_pump::PumpJournalError, adapter_pump::TurnScope,
 };
+
+const fn reject(reason: Reject) -> PumpJournalError {
+    PumpJournalError::Rejected(reason)
+}
 use sage_acp_core::PumpIntent;
 use sage_acp_protocol::intent::NormalizedPayload;
 use sage_acp_store::{
@@ -29,7 +34,7 @@ pub(super) fn build_command(
     let mut converted = Vec::new();
     converted
         .try_reserve_exact(events.len())
-        .map_err(|_| PumpJournalError::Rejected)?;
+        .map_err(|_| reject(Reject::Capacity))?;
     for event in events {
         converted.push(convert(event)?);
     }
@@ -47,7 +52,7 @@ pub(super) fn build_command(
         retained_bytes,
         converted,
     )
-    .map_err(|_| PumpJournalError::Rejected)
+    .map_err(|_| reject(Reject::BatchShape))
 }
 
 fn preflight(
@@ -60,7 +65,7 @@ fn preflight(
         || actual_bytes == 0
         || actual_bytes > LIMITS.queues.journal_bytes_per_transaction as usize
     {
-        return Err(PumpJournalError::Rejected);
+        return Err(reject(Reject::BatchShape));
     }
     let mut retained = owner_bytes(intent)
         .checked_add(
@@ -68,12 +73,12 @@ fn preflight(
                 .len()
                 .saturating_mul(std::mem::size_of::<AdapterInboundEvent>()),
         )
-        .ok_or(PumpJournalError::Rejected)?;
+        .ok_or(reject(Reject::Capacity))?;
     for event in events {
         retained = retained
             .checked_add(event_bytes(intent, event)?)
             .filter(|bytes| *bytes <= LIMITS.queues.journal_bytes_per_transaction as usize)
-            .ok_or(PumpJournalError::Rejected)?;
+            .ok_or(reject(Reject::Capacity))?;
     }
     Ok(retained)
 }
@@ -102,7 +107,7 @@ fn event_bytes(
             if encoded.digest() != payload_digest
                 || encoded.len() > LIMITS.wire.normalized_item_bytes as usize
             {
-                return Err(PumpJournalError::Rejected);
+                return Err(reject(Reject::PayloadTooLarge));
             }
             Ok(scope_heap_bytes(scope)
                 + external_item_id.as_str().len()
@@ -134,7 +139,7 @@ fn event_bytes(
                             | NormalizedPayload::Unsupported { .. }
                     )
             ) {
-                return Err(PumpJournalError::Rejected);
+                return Err(reject(Reject::ScopeOrShape));
             }
             let payload_bytes = verify_payload(payload, payload_digest)?;
             Ok(scope_heap_bytes(scope)
@@ -157,7 +162,7 @@ fn event_bytes(
         } => {
             verify_scope(intent, scope)?;
             if child_thread_id == &intent.external_session_id || !status.is_terminal() {
-                return Err(PumpJournalError::Rejected);
+                return Err(reject(Reject::ScopeOrShape));
             }
             Ok(scope_heap_bytes(scope)
                 + child_thread_id.as_str().len()
@@ -178,10 +183,10 @@ fn event_bytes(
                 context_window: *context_window,
             };
             let payload_bytes = serde_json::to_vec(&payload)
-                .map_err(|_| PumpJournalError::Rejected)?
+                .map_err(|_| reject(Reject::ScopeOrShape))?
                 .len();
             if payload_bytes > LIMITS.wire.normalized_item_bytes as usize {
-                return Err(PumpJournalError::Rejected);
+                return Err(reject(Reject::PayloadTooLarge));
             }
             Ok(scope_heap_bytes(scope) + payload_bytes)
         }
@@ -225,7 +230,7 @@ fn event_bytes(
             if old_text.len() > sage_core::limits::DIFF_SIDE_BYTES_MAX
                 || new_text.len() > sage_core::limits::DIFF_SIDE_BYTES_MAX
             {
-                return Err(PumpJournalError::Rejected);
+                return Err(reject(Reject::PayloadTooLarge));
             }
             Ok(scope_heap_bytes(scope)
                 + external_item_id.as_str().len()
@@ -369,7 +374,7 @@ fn convert(event: DurableAdapterEvent) -> Result<AdapterInboundEvent, PumpJourna
             runtime_epoch: scope.runtime_epoch,
             external_item_id,
             activity_id: None,
-            lifecycle: runtime_lifecycle(&payload).ok_or(PumpJournalError::Rejected)?,
+            lifecycle: runtime_lifecycle(&payload).ok_or(reject(Reject::ScopeOrShape))?,
             tool_state: None,
             payload,
             payload_digest,
@@ -388,7 +393,7 @@ pub(super) fn verify_scope(intent: &PumpIntent, scope: &TurnScope) -> Result<(),
     {
         Ok(())
     } else {
-        Err(PumpJournalError::Rejected)
+        Err(reject(Reject::ScopeOrShape))
     }
 }
 

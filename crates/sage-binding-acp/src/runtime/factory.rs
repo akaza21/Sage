@@ -89,3 +89,30 @@ impl RuntimeFactory for StandardAcpRuntimeFactory {
         )))
     }
 }
+
+#[cfg(test)]
+impl StandardAcpRuntimeFactory {
+    pub(super) fn construct_with_profile(
+        self,
+        profile: &'static super::super::StandardAcpProfile,
+        runtime_epoch: RuntimeEpoch,
+        session_id: SageAgentSessionId,
+    ) -> NativeRuntime {
+        let Self {
+            source,
+            binding,
+            project_root,
+            additional_roots,
+            mcp,
+        } = self;
+        NativeRuntime::new(StandardAcpRuntime::new(
+            profile,
+            source,
+            binding.binding_digest(),
+            runtime_epoch,
+            session_id,
+            (project_root, additional_roots),
+            mcp,
+        ))
+    }
+}

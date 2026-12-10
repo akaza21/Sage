@@ -440,7 +440,7 @@ fn goal_active_provisional_turn_expires_without_another_wire_frame() {
         assert!(!pump.flush_deferred_if_needed(10_000).await.unwrap());
         assert!(matches!(
             pump.flush_deferred_if_needed(10_001).await,
-            Err(AdapterPumpError::TeardownRequired)
+            Err(AdapterPumpError::TeardownRequired(_))
         ));
         assert!(shared.0.lock().unwrap().durable_batches.is_empty());
     });
@@ -771,7 +771,10 @@ impl AdapterBatchJournal for FakeJournal {
             self.turn_revision = 1;
             Ok(self)
         } else {
-            Err((self, PumpJournalError::Rejected))
+            Err((
+                self,
+                PumpJournalError::Rejected(super::batch_journal::JournalRejectReason::Other),
+            ))
         }
     }
 }
@@ -1102,15 +1105,15 @@ fn delivery_unknown_reports_once_then_rejects_every_later_operation() {
         assert!(pump.teardown_required());
         assert!(matches!(
             pump.queue_command(AdapterCommand::Initialize),
-            Err(AdapterPumpError::TeardownRequired)
+            Err(AdapterPumpError::TeardownRequired(_))
         ));
         assert!(matches!(
             pump.push_stdout_chunk(b"{}\n", 1).await,
-            Err(AdapterPumpError::TeardownRequired)
+            Err(AdapterPumpError::TeardownRequired(_))
         ));
         assert!(matches!(
             pump.flush_one(&mut unknown),
-            Err(AdapterPumpError::TeardownRequired)
+            Err(AdapterPumpError::TeardownRequired(_))
         ));
     });
 }
@@ -1347,7 +1350,7 @@ fn mandatory_deny_state_failures_block_or_tear_down_at_the_exact_boundary() {
         let request_id = permission_request_id(&shared);
         shared.0.lock().unwrap().permission_failure = Some((
             ServerRequestState::ResponseQueued,
-            PumpJournalError::Rejected,
+            PumpJournalError::Rejected(super::batch_journal::JournalRejectReason::Other),
         ));
         assert!(matches!(
             queue_failure
@@ -1357,12 +1360,12 @@ fn mandatory_deny_state_failures_block_or_tear_down_at_the_exact_boundary() {
                     21,
                 )
                 .await,
-            Err(AdapterPumpError::TeardownRequired)
+            Err(AdapterPumpError::TeardownRequired(_))
         ));
         let mut queued = CountingTransport::default();
         assert!(matches!(
             queue_failure.flush_one(&mut queued),
-            Err(AdapterPumpError::TeardownRequired)
+            Err(AdapterPumpError::TeardownRequired(_))
         ));
         assert_eq!(queued.0, 0);
         assert_eq!(
@@ -1391,11 +1394,11 @@ fn mandatory_deny_state_failures_block_or_tear_down_at_the_exact_boundary() {
         );
         shared.0.lock().unwrap().permission_failure = Some((
             ServerRequestState::ResolvedDeclined,
-            PumpJournalError::Rejected,
+            PumpJournalError::Rejected(super::batch_journal::JournalRejectReason::Other),
         ));
         assert!(matches!(
             resolution_failure.settle_written_permission(21).await,
-            Err(AdapterPumpError::TeardownRequired)
+            Err(AdapterPumpError::TeardownRequired(_))
         ));
         assert_eq!(written.0, 1);
         assert_eq!(
@@ -1613,21 +1616,23 @@ fn consumed_failures_and_protocol_violations_latch_teardown() {
     runtime().block_on(async {
         let (mut pump, _) = pump_configured(
             vec![owned(vec![item("one")], Vec::new())],
-            VecDeque::from([Err(PumpJournalError::Rejected)]),
+            VecDeque::from([Err(PumpJournalError::Rejected(
+                super::batch_journal::JournalRejectReason::Other,
+            ))]),
             VecDeque::new(),
             queue_with(8, 1024, 2, 256),
         );
         assert!(matches!(
             pump.push_stdout_chunk(b"{}\n", 1).await,
-            Err(AdapterPumpError::TeardownRequired)
+            Err(AdapterPumpError::TeardownRequired(_))
         ));
         assert!(matches!(
             pump.queue_command(AdapterCommand::Initialize),
-            Err(AdapterPumpError::TeardownRequired)
+            Err(AdapterPumpError::TeardownRequired(_))
         ));
         assert!(matches!(
             pump.push_stdout_chunk(b"{}\n", 2).await,
-            Err(AdapterPumpError::TeardownRequired)
+            Err(AdapterPumpError::TeardownRequired(_))
         ));
 
         let (mut pump, _) = build_pump(Vec::new());
@@ -1637,7 +1642,7 @@ fn consumed_failures_and_protocol_violations_latch_teardown() {
         ));
         assert!(matches!(
             pump.queue_command(AdapterCommand::Initialize),
-            Err(AdapterPumpError::TeardownRequired)
+            Err(AdapterPumpError::TeardownRequired(_))
         ));
 
         let (mut pump, _) = build_pump(Vec::new());
@@ -1647,7 +1652,7 @@ fn consumed_failures_and_protocol_violations_latch_teardown() {
         ));
         assert!(matches!(
             pump.push_stdout_chunk(b"{}\n", 2).await,
-            Err(AdapterPumpError::TeardownRequired)
+            Err(AdapterPumpError::TeardownRequired(_))
         ));
 
         let (mut pump, shared) = build_pump(Vec::new());
@@ -1658,7 +1663,7 @@ fn consumed_failures_and_protocol_violations_latch_teardown() {
         ));
         assert!(matches!(
             pump.queue_command(AdapterCommand::Initialize),
-            Err(AdapterPumpError::TeardownRequired)
+            Err(AdapterPumpError::TeardownRequired(_))
         ));
     });
 }
@@ -1673,27 +1678,27 @@ fn readers_preserve_exact_teardown_error_after_latch() {
         ));
         assert!(matches!(
             pump.push_stdout_chunk(b"{}\n", 2).await,
-            Err(AdapterPumpError::TeardownRequired)
+            Err(AdapterPumpError::TeardownRequired(_))
         ));
         assert!(matches!(
             pump.drain_stdout(2).await,
-            Err(AdapterPumpError::TeardownRequired)
+            Err(AdapterPumpError::TeardownRequired(_))
         ));
         assert!(matches!(
             pump.finish_stdout(2).await,
-            Err(AdapterPumpError::TeardownRequired)
+            Err(AdapterPumpError::TeardownRequired(_))
         ));
         assert!(matches!(
             pump.push_stdout_chunk_deferred(b"{}\n", 2).await,
-            Err(AdapterPumpError::TeardownRequired)
+            Err(AdapterPumpError::TeardownRequired(_))
         ));
         assert!(matches!(
             pump.drain_stdout_deferred(2).await,
-            Err(AdapterPumpError::TeardownRequired)
+            Err(AdapterPumpError::TeardownRequired(_))
         ));
         assert!(matches!(
             pump.finish_stdout_deferred(2).await,
-            Err(AdapterPumpError::TeardownRequired)
+            Err(AdapterPumpError::TeardownRequired(_))
         ));
     });
 }
@@ -1983,7 +1988,7 @@ fn completed_turn_handoff_rebinds_without_dropping_session_authority() {
             .expect("rebind refusal retains parts");
         assert!(matches!(
             error,
-            AdapterPumpError::Journal(PumpJournalError::Rejected)
+            AdapterPumpError::Journal(PumpJournalError::Rejected(_))
         ));
         parts.journal.allow_rebind = true;
         let next = parts.bind_turn(next_turn()).ok().unwrap();
@@ -2535,7 +2540,7 @@ fn a_question_the_user_answered_first_keeps_the_answer_when_its_window_passes() 
         let request_id = permission_request_id(&shared);
         shared.0.lock().unwrap().permission_failure = Some((
             ServerRequestState::DeclinePending,
-            PumpJournalError::Rejected,
+            PumpJournalError::Rejected(super::batch_journal::JournalRejectReason::Other),
         ));
         assert!(!pump.auto_resolve_due(1_020).await.unwrap());
         assert!(!pump.teardown_required());
@@ -2915,5 +2920,62 @@ fn streaming_50_coalesced_deltas_hashes_once_per_flush_and_enforces_exact_payloa
         ));
         assert_eq!(super::payload::payload_hash_count(), 0);
         assert!(raw_shared.0.lock().unwrap().durable_batches.is_empty());
+    });
+}
+
+#[test]
+fn large_harness_replies_flow_through_active_drain_and_idle_pumps_without_teardown() {
+    use sage_acp_core::{EgressToken, HarnessReplyKind};
+
+    let make_reply = |bytes: usize| {
+        let mut payload = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":\"".to_vec();
+        payload.resize(bytes.saturating_sub(3), b'x');
+        payload.extend_from_slice(b"\"}}");
+        AdapterEgress::new(
+            OutboundFrame::new(payload).expect("reply frame"),
+            EgressToken::harness_reply(HarnessReplyKind::FsRead),
+        )
+    };
+
+    runtime().block_on(async {
+        // 57 KiB (global.css incident) + 300 KiB (crosses old 256 KiB control batch cap)
+        // both arriving in a single multi-frame chunk (active + drain path).
+        let (mut pump, _) = pump_with_queue(
+            vec![
+                owned(Vec::new(), vec![make_reply(57 * 1024)]),
+                owned(Vec::new(), vec![make_reply(300 * 1024)]),
+                owned(vec![terminal(TurnState::Completed)], Vec::new()),
+                // Third reply arrives AFTER turn completion (idle pump path).
+                owned(Vec::new(), vec![make_reply(300 * 1024)]),
+            ],
+            super::egress::queue().unwrap(),
+        );
+        let mut transport = RecordingTransport::default();
+        assert!(pump.push_stdout_chunk(b"{}\n{}\n", 10).await.unwrap());
+        assert_eq!(
+            pump.flush_one(&mut transport).unwrap(),
+            FlushDisposition::Written
+        );
+        assert!(pump.drain_stdout(11).await.unwrap());
+        assert_eq!(
+            pump.flush_one(&mut transport).unwrap(),
+            FlushDisposition::Written
+        );
+        assert!(!pump.teardown_required());
+        assert_eq!(transport.frames.len(), 2);
+        assert!(transport.frames[0].len() >= 57 * 1024 - 10);
+        assert!(transport.frames[1].len() >= 300 * 1024 - 10);
+
+        // Finish turn and exercise idle pump (CompletedPumpParts) with a 300 KiB HarnessReply.
+        assert!(pump.push_stdout_chunk(b"{}\n", 12).await.unwrap());
+        let mut completed = pump
+            .try_into_completed_parts()
+            .unwrap_or_else(|_| panic!("completed parts"));
+        completed
+            .push_idle_stdout_chunk(b"{}\n", 13, &mut transport)
+            .await
+            .expect("idle pump must admit HarnessReply");
+        assert_eq!(transport.frames.len(), 3);
+        assert!(transport.frames[2].len() >= 300 * 1024 - 10);
     });
 }

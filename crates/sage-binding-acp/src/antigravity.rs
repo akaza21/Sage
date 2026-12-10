@@ -287,7 +287,7 @@ mod tests {
         let admitted = registration.admitted().expect("admitted");
         assert_eq!(admitted.binding_id(), ANTIGRAVITY_BINDING_ID);
         assert_eq!(admitted.harness_version(), "1.5.19");
-        assert!(admitted.profile().client_capabilities.read_text_file);
+        assert!(!admitted.profile().client_capabilities.read_text_file);
         assert!(!admitted.profile().client_capabilities.write_text_file);
 
         write_test_executable(&binary, b"modified-agy-binary");

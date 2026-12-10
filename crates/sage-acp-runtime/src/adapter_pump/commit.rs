@@ -11,7 +11,7 @@ use sage_core::limits::LIMITS;
 use super::{
     AdapterPump, PendingPermission,
     batch_journal::{AdapterBatchJournal, JournalReceipt, PumpJournalError},
-    error::AdapterPumpError,
+    error::{AdapterPumpError, TeardownReason},
     events::DurableAdapterEvent,
 };
 
@@ -36,7 +36,9 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                     .is_none_or(|count| count >= permission_limit)
                 {
                     self.teardown = true;
-                    return Err(AdapterPumpError::TeardownRequired);
+                    return Err(AdapterPumpError::TeardownRequired(
+                        TeardownReason::PendingPermissionLimit,
+                    ));
                 }
                 new_permissions.push((intent.clone(), auto_resolve_at(intent, *now_millis)));
             }
@@ -63,7 +65,9 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         {
             self.pending.clear();
             self.teardown = true;
-            return Err(AdapterPumpError::TeardownRequired);
+            return Err(AdapterPumpError::TeardownRequired(
+                TeardownReason::OpenPermissionAtTurnEnd,
+            ));
         }
         let committed = if durable.is_empty() {
             None
@@ -75,10 +79,12 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                     self.teardown = true;
                     return Err(AdapterPumpError::Journal(error));
                 }
-                Err(PumpJournalError::Rejected) => {
+                Err(PumpJournalError::Rejected(reason)) => {
                     self.pending.clear();
                     self.teardown = true;
-                    return Err(AdapterPumpError::TeardownRequired);
+                    return Err(AdapterPumpError::TeardownRequired(
+                        TeardownReason::JournalRejected(reason),
+                    ));
                 }
             }
         };
@@ -87,7 +93,9 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         {
             self.pending.clear();
             self.teardown = true;
-            return Err(AdapterPumpError::TeardownRequired);
+            return Err(AdapterPumpError::TeardownRequired(
+                TeardownReason::ReceiptMismatch,
+            ));
         }
 
         for pending in &self.pending_permissions {
@@ -122,7 +130,9 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                 && self.adapter.commit_mandatory_egress(value.token()).is_err()
             {
                 self.teardown = true;
-                egress_error = Some(AdapterPumpError::TeardownRequired);
+                egress_error = Some(AdapterPumpError::TeardownRequired(
+                    TeardownReason::MandatoryCommitFailed,
+                ));
                 break;
             }
             if let Err(error) = self.enqueue(value) {

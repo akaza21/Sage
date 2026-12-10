@@ -174,6 +174,14 @@ struct ReplayHarness {
 
 impl ReplayHarness {
     fn new(label: &str) -> Self {
+        Self::build(label, false)
+    }
+
+    fn new_with_client_read(label: &str) -> Self {
+        Self::build(label, true)
+    }
+
+    fn build(label: &str, client_read: bool) -> Self {
         let dir = scratch(&format!("sage-agy-m4-{label}"));
         let root = dir.join("workspace");
         let foreign = dir.join("foreign");
@@ -190,7 +198,11 @@ impl ReplayHarness {
             runtime,
             owner,
             channel,
-        } = agy_runtime(dir, root, &executable, &format!("m4-{label}"));
+        } = if client_read {
+            agy_runtime_with_client_read(dir, root, &executable, &format!("m4-{label}"))
+        } else {
+            agy_runtime(dir, root, &executable, &format!("m4-{label}"))
+        };
         let mapper = WorkspaceMapper {
             root: root.clone(),
             root_id,
@@ -280,7 +292,7 @@ fn replay_scenario_1_smoke_turn_with_fs_read_diff_and_turn_spend() {
     );
     assert_eq!(
         init_wire["params"]["clientCapabilities"]["fs"]["readTextFile"],
-        true
+        false
     );
     assert_eq!(
         init_wire["params"]["clientCapabilities"]["fs"]["writeTextFile"],
@@ -318,10 +330,10 @@ fn replay_scenario_1_smoke_turn_with_fs_read_diff_and_turn_spend() {
             assert_eq!(egress.len(), 1);
             let reply = wire(&egress[0]);
             assert_eq!(reply["id"], "fs-read-1");
-            assert_eq!(
-                reply["result"]["content"],
-                "pub fn answer() -> u32 {\n    41\n}\n"
-            );
+            assert_eq!(reply["error"]["code"], -32000);
+            assert!(egress[0].token().is_reply());
+            assert!(!egress[0].token().is_control());
+            assert!(egress[0].token().idle_writable());
             saw_fs_read_reply = true;
         }
         for ev in events {
@@ -381,7 +393,10 @@ fn replay_scenario_1_smoke_turn_with_fs_read_diff_and_turn_spend() {
     assert!(caps.goal.set);
     assert!(saw_usage_1m, "usage_update size=1048576");
     assert!(saw_thought, "thought summary streamed");
-    assert!(saw_fs_read_reply, "fs/read_text_file read real disk file");
+    assert!(
+        saw_fs_read_reply,
+        "fs/read_text_file cleanly refused with -32000 when readTextFile is false"
+    );
     assert!(
         saw_diff && saw_file_pair,
         "native file edit diff + file pair"
@@ -988,7 +1003,7 @@ fn replay_scenario_7_barrier_gated_cancel_steer_and_eof_coalesce_drain() {
 
 #[test]
 fn antigravity_fs_read_and_path_norm_security_containment() {
-    let mut h = ReplayHarness::new("security");
+    let mut h = ReplayHarness::new_with_client_read("security");
     let lines = load_trace("smoke-turn", &h.root, &h.foreign);
     h.replay(&lines);
 

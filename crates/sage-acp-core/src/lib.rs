@@ -63,10 +63,10 @@ pub use access_policy::{
 pub use adapter::{
     AdapterActivityItem, AdapterBatch, AdapterBatchBuilder, AdapterCommand, AdapterEgress,
     AdapterEvent, AdapterIdentity, AdapterModel, AdapterOptionalEgress, AdapterRuntimeError,
-    EgressResolution, EgressToken, HarnessAdapter, HarnessTurnAuthority, HeldOutput,
-    ItemUpdateMode, NoResources, PROVISIONAL_TURN_HANDOFF_MILLIS, RefusalDetail, ResourceMapper,
-    TRUNCATED_PAYLOAD_SUFFIX, catalog_response_id, response_id_for_discard,
-    write_bounded_json_preview,
+    BATCH_REPLY_EGRESS_BYTES, EgressResolution, EgressToken, HarnessAdapter, HarnessReplyKind,
+    HarnessTurnAuthority, HeldOutput, ItemUpdateMode, NoResources, PROVISIONAL_TURN_HANDOFF_MILLIS,
+    RefusalDetail, ResourceMapper, TRUNCATED_PAYLOAD_SUFFIX, catalog_response_id, json_bytes,
+    response_id_for_discard, write_bounded_json_preview,
 };
 pub use artifact_types::{ArtifactKindDto, ArtifactVersionSummaryDto};
 pub use artifacts::mcp_tools::{ArtifactMutationEvent, execute_artifact_tool};

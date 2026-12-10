@@ -2,7 +2,7 @@ use std::io::Write;
 
 use sha2::{Digest, Sha256};
 
-use crate::adapter_pump::PumpJournalError;
+use crate::adapter_pump::{JournalRejectReason, PumpJournalError};
 use sage_acp_protocol::intent::NormalizedPayload;
 use sage_core::limits::LIMITS;
 
@@ -66,7 +66,8 @@ pub(crate) fn verify_payload(
     #[cfg(test)]
     record_verify();
     let mut sink = CountingDigest::default();
-    serde_json::to_writer(&mut sink, payload).map_err(|_| PumpJournalError::Rejected)?;
+    serde_json::to_writer(&mut sink, payload)
+        .map_err(|_| PumpJournalError::Rejected(JournalRejectReason::ScopeOrShape))?;
     sink.matched(expected_digest)
-        .ok_or(PumpJournalError::Rejected)
+        .ok_or(PumpJournalError::Rejected(JournalRejectReason::Corrupt))
 }

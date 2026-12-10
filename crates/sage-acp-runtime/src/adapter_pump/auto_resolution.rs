@@ -34,7 +34,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             .await
         {
             Ok(revision) => self.publish_revision(revision)?,
-            Err(PumpJournalError::Rejected) => return Ok(false),
+            Err(PumpJournalError::Rejected(_)) => return Ok(false),
             Err(error @ PumpJournalError::CommitUnknown) => {
                 self.teardown = true;
                 return Err(AdapterPumpError::Journal(error));

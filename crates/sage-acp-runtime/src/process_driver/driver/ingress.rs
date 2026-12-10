@@ -183,7 +183,12 @@ where
         if self.pending_exit.is_some() {
             return Err(self.settle_exit(now_millis).await);
         }
-        let _ = self.finish_stdout(now_millis).await;
+        if let Err(err) = self.finish_stdout(now_millis).await {
+            tracing::warn!(
+                ?err,
+                "ACP process driver finish_stdout failed while settling reader EOF"
+            );
+        }
         self.record_reader_eof(now_millis);
         Ok(())
     }

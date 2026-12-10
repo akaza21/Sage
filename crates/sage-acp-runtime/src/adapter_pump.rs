@@ -28,15 +28,18 @@ pub use events::{DurableActivityItem, DurableAdapterEvent, SessionScope, TurnSco
 mod ingress;
 mod normalize;
 mod payload;
+mod permission_resolve;
 mod provisional;
 mod receipt;
 pub(super) mod session_config;
 pub(super) mod steer;
 
-pub use batch_journal::{AdapterBatchJournal, JournalReceipt, PumpJournalError};
+pub use batch_journal::{
+    AdapterBatchJournal, JournalReceipt, JournalRejectReason, PumpJournalError,
+};
 use coalescer::PendingIngress;
 pub(crate) use completion::{JOINED_TURN_REFUSED, refused_turn_notice};
-pub use error::{AdapterPumpError, NonfatalRefusal};
+pub use error::{AdapterPumpError, NonfatalRefusal, TeardownReason};
 use payload::hex;
 use sage_acp_core::PumpIntent;
 use sage_acp_core::{ActiveTurnIntent, EgressTransport};
@@ -332,7 +335,9 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                 .iter()
                 .any(|permission| permission.written)
         {
-            Err(AdapterPumpError::TeardownRequired)
+            Err(AdapterPumpError::TeardownRequired(
+                TeardownReason::AlreadyTearingDown,
+            ))
         } else {
             Ok(())
         }

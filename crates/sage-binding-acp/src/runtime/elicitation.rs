@@ -2,6 +2,7 @@ use serde_json::{Value, json};
 
 use sage_acp_core::{
     AdapterBatch, AdapterEgress, AdapterEvent, AdapterRuntimeError, EgressResolution, EgressToken,
+    HarnessReplyKind,
 };
 use sage_acp_protocol::{
     intent::{ExternalId, user_input::UserInputRequest},
@@ -222,7 +223,7 @@ fn reply_now(wire_id: &Value, result: Value) -> Result<AdapterBatch, AdapterRunt
         Vec::new(),
         vec![AdapterEgress::new(
             outbound(json!({"jsonrpc": "2.0", "id": wire_id, "result": result}))?,
-            EgressToken::client_fs_response(),
+            EgressToken::harness_reply(HarnessReplyKind::Elicitation),
         )],
     )
 }

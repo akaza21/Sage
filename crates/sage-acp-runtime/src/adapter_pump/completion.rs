@@ -356,10 +356,20 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
 
     pub fn try_into_completed_parts(mut self) -> PumpHandoff<CompletedPumpParts<A, J, R>, Self> {
         if !self.completed_turn_ready() {
-            return Err(Box::new((self, AdapterPumpError::TeardownRequired)));
+            return Err(Box::new((
+                self,
+                AdapterPumpError::TeardownRequired(
+                    super::error::TeardownReason::CompletionNotReady,
+                ),
+            )));
         }
         let Some(terminal_cursor) = self.durable_turn_cursor.clone() else {
-            return Err(Box::new((self, AdapterPumpError::TeardownRequired)));
+            return Err(Box::new((
+                self,
+                AdapterPumpError::TeardownRequired(
+                    super::error::TeardownReason::CompletionNotReady,
+                ),
+            )));
         };
         self.foreground.take();
         if terminal_cursor.state() == TurnState::Completed {

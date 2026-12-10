@@ -16,6 +16,8 @@ use sage_core::limits::LIMITS;
 mod dense_preview;
 pub use dense_preview::{TRUNCATED_PAYLOAD_SUFFIX, write_bounded_json_preview};
 mod egress_resolution;
+mod egress_token;
+pub use egress_token::{EgressToken, HarnessReplyKind};
 mod invalid_response;
 pub use invalid_response::{catalog_response_id, response_id_for_discard};
 mod model;
@@ -233,153 +235,6 @@ pub enum AdapterEvent {
     IgnoredDuplicate,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EgressToken(EgressIntent);
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum EgressIntent {
-    Request(u64),
-    NativeRpcContinuation(u64),
-    ProtocolNotification,
-    Settling,
-    CancelRequest(u64),
-    CancelNotification,
-    MandatoryDeny {
-        request_id: ExternalId,
-        replay: bool,
-    },
-    PermissionCancel {
-        request_id: ExternalId,
-    },
-    PermissionAllow {
-        request_id: ExternalId,
-    },
-    ClientFsResponse,
-}
-
-impl EgressToken {
-    pub fn request(id: u64) -> Self {
-        Self(EgressIntent::Request(id))
-    }
-
-    /// A binding-reserved next step of an already admitted native RPC.
-    /// Idle pumps may write it without admitting an ordinary Turn request.
-    pub fn native_rpc_continuation(id: u64) -> Self {
-        Self(EgressIntent::NativeRpcContinuation(id))
-    }
-
-    pub fn protocol_notification() -> Self {
-        Self(EgressIntent::ProtocolNotification)
-    }
-
-    /// A frame that answers or stops what the harness started on its own
-    /// and starts nothing itself, so an idle pump may write it too.
-    pub fn settling() -> Self {
-        Self(EgressIntent::Settling)
-    }
-
-    /// What an idle pump may write: a settling frame, the next step of an
-    /// admitted native RPC, or a dialog's cancellation. Anything else needs
-    /// its own command admission.
-    pub fn idle_writable(&self) -> bool {
-        matches!(
-            self.0,
-            EgressIntent::Settling
-                | EgressIntent::NativeRpcContinuation(_)
-                | EgressIntent::PermissionCancel { .. }
-        )
-    }
-
-    pub fn cancel_request(id: u64) -> Self {
-        Self(EgressIntent::CancelRequest(id))
-    }
-
-    pub fn cancel_notification() -> Self {
-        Self(EgressIntent::CancelNotification)
-    }
-
-    pub fn mandatory_deny(request_id: ExternalId, replay: bool) -> Self {
-        Self(EgressIntent::MandatoryDeny { request_id, replay })
-    }
-
-    pub fn permission_allow(request_id: ExternalId) -> Self {
-        Self(EgressIntent::PermissionAllow { request_id })
-    }
-
-    pub fn permission_cancel(request_id: ExternalId) -> Self {
-        Self(EgressIntent::PermissionCancel { request_id })
-    }
-
-    pub fn client_fs_response() -> Self {
-        Self(EgressIntent::ClientFsResponse)
-    }
-
-    pub fn is_client_fs_response(&self) -> bool {
-        matches!(self.0, EgressIntent::ClientFsResponse)
-    }
-
-    pub fn is_mandatory(&self) -> bool {
-        self.deny_request().is_some() || self.cancelled_permission_request().is_some()
-    }
-
-    pub fn is_control(&self) -> bool {
-        matches!(
-            self.0,
-            EgressIntent::CancelRequest(_)
-                | EgressIntent::CancelNotification
-                | EgressIntent::MandatoryDeny { .. }
-                | EgressIntent::PermissionCancel { .. }
-                | EgressIntent::PermissionAllow { .. }
-                | EgressIntent::ClientFsResponse
-        )
-    }
-
-    pub fn request_id(&self) -> Option<u64> {
-        match self.0 {
-            EgressIntent::Request(id)
-            | EgressIntent::NativeRpcContinuation(id)
-            | EgressIntent::CancelRequest(id) => Some(id),
-            _ => None,
-        }
-    }
-
-    pub fn deny_request(&self) -> Option<(&str, bool)> {
-        match &self.0 {
-            EgressIntent::MandatoryDeny { request_id, replay } => {
-                Some((request_id.as_str(), *replay))
-            }
-            _ => None,
-        }
-    }
-
-    pub fn allow_request(&self) -> Option<&str> {
-        match &self.0 {
-            EgressIntent::PermissionAllow { request_id } => Some(request_id.as_str()),
-            _ => None,
-        }
-    }
-
-    pub fn cancelled_permission_request(&self) -> Option<&str> {
-        match &self.0 {
-            EgressIntent::PermissionCancel { request_id } => Some(request_id.as_str()),
-            _ => None,
-        }
-    }
-
-    pub fn is_notification(&self) -> bool {
-        matches!(
-            self.0,
-            EgressIntent::ProtocolNotification
-                | EgressIntent::Settling
-                | EgressIntent::CancelNotification
-        )
-    }
-
-    pub fn is_cancel(&self) -> bool {
-        self.is_control() && (self.request_id().is_some() || self.is_notification())
-    }
-}
-
 pub struct AdapterEgress {
     frame: OutboundFrame,
     token: EgressToken,
@@ -427,10 +282,12 @@ pub struct AdapterBatchBuilder {
     events: Vec<AdapterEvent>,
     egress: Vec<AdapterEgress>,
     event_bytes: usize,
-    egress_bytes: usize,
+    control_egress_bytes: usize,
+    reply_egress_bytes: usize,
 }
 
 mod batch_builder;
+pub use batch_builder::BATCH_REPLY_EGRESS_BYTES;
 mod held;
 pub use held::HeldOutput;
 
@@ -441,6 +298,7 @@ pub const PROVISIONAL_TURN_HANDOFF_MILLIS: u64 = 10_000;
 
 mod byte_count;
 use byte_count::event_bytes;
+pub use byte_count::json_bytes;
 
 #[cfg(test)]
 mod tests {

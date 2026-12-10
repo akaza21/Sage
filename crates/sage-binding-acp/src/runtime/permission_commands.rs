@@ -138,13 +138,26 @@ impl StandardAcpRuntime {
         token: EgressToken,
         resolution: EgressResolution,
     ) -> Result<(), AdapterRuntimeError> {
-        if token.is_client_fs_response() {
-            return matches!(
-                resolution,
-                EgressResolution::Queued | EgressResolution::Written
-            )
-            .then_some(())
-            .ok_or(AdapterRuntimeError::MandatoryDenyTeardown);
+        if token.is_reply() {
+            return match resolution {
+                EgressResolution::Queued
+                | EgressResolution::Written
+                | EgressResolution::WriteZeroBytes => Ok(()),
+                EgressResolution::QueueRejected => {
+                    tracing::warn!(
+                        reply_kind = token
+                            .reply_kind()
+                            .map(|kind| kind.as_str())
+                            .unwrap_or("unknown"),
+                        "ACP harness reply queue rejected; degrading without teardown"
+                    );
+                    Ok(())
+                }
+                EgressResolution::DeliveryUnknown => {
+                    self.delivery_unknown = Some(0);
+                    Err(AdapterRuntimeError::ReplyUndeliverable)
+                }
+            };
         }
         if let Some(request_id) = token
             .deny_request()

@@ -1,4 +1,6 @@
-use crate::{adapter_pump::PumpJournalError, adapter_pump::SessionScope};
+use crate::{
+    adapter_pump::JournalRejectReason, adapter_pump::PumpJournalError, adapter_pump::SessionScope,
+};
 use sage_acp_core::PumpIntent;
 use sage_acp_protocol::intent::session_event::SessionScopedEvent;
 use sage_acp_store::{AdapterInboundEvent, SessionEventCommand};
@@ -16,10 +18,12 @@ pub(super) fn event_bytes(
         || scope.runtime_epoch != intent.runtime_epoch
         || scope.binding_digest != hex(&intent.binding_digest)
     {
-        return Err(PumpJournalError::Rejected);
+        return Err(PumpJournalError::Rejected(
+            JournalRejectReason::ScopeOrShape,
+        ));
     }
     let event_bytes = serde_json::to_vec(event)
-        .map_err(|_| PumpJournalError::Rejected)?
+        .map_err(|_| PumpJournalError::Rejected(JournalRejectReason::ScopeOrShape))?
         .len();
     Ok(scope.project_id.as_str().len()
         + scope.chat_id.as_str().len()

@@ -1,4 +1,7 @@
-use crate::{adapter_pump::DurableAdapterEvent, adapter_pump::PumpJournalError};
+use crate::{
+    adapter_pump::DurableAdapterEvent, adapter_pump::JournalRejectReason,
+    adapter_pump::PumpJournalError,
+};
 use sage_acp_core::PumpIntent;
 use sage_acp_store::{AdapterInboundEvent, RequestStateCommand};
 use sage_core::limits::LIMITS;
@@ -21,7 +24,9 @@ pub(super) fn event_bytes(
                     > LIMITS.wire.permission_payload_bytes as usize
                 || digest(deny.normalized_payload_json.as_bytes()) != deny.normalized_payload_digest
             {
-                return Err(PumpJournalError::Rejected);
+                return Err(PumpJournalError::Rejected(
+                    JournalRejectReason::ScopeOrShape,
+                ));
             }
             Ok(deny.request_id.as_str().len()
                 + deny.project_id.as_str().len()
@@ -42,11 +47,15 @@ pub(super) fn event_bytes(
         } => {
             verify_scope(intent, scope)?;
             if !state.is_terminal() {
-                return Err(PumpJournalError::Rejected);
+                return Err(PumpJournalError::Rejected(
+                    JournalRejectReason::ScopeOrShape,
+                ));
             }
             Ok(scope_heap_bytes(scope) + request_id.as_str().len())
         }
-        _ => Err(PumpJournalError::Rejected),
+        _ => Err(PumpJournalError::Rejected(
+            JournalRejectReason::ScopeOrShape,
+        )),
     }
 }
 
@@ -73,6 +82,8 @@ pub(super) fn convert(event: DurableAdapterEvent) -> Result<AdapterInboundEvent,
                 now_millis,
             },
         )),
-        _ => Err(PumpJournalError::Rejected),
+        _ => Err(PumpJournalError::Rejected(
+            JournalRejectReason::ScopeOrShape,
+        )),
     }
 }

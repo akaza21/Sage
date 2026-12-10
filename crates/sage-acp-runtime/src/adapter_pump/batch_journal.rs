@@ -48,10 +48,47 @@ impl JournalReceipt {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JournalRejectReason {
+    Capacity,
+    Conflict,
+    InvalidTransition,
+    TerminalConflict,
+    Corrupt,
+    PayloadTooLarge,
+    BatchShape,
+    Database,
+    CounterExhausted,
+    Closed,
+    Deadline,
+    ScopeOrShape,
+    Other,
+}
+
+impl JournalRejectReason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Capacity => "capacity",
+            Self::Conflict => "conflict",
+            Self::InvalidTransition => "invalidTransition",
+            Self::TerminalConflict => "terminalConflict",
+            Self::Corrupt => "corrupt",
+            Self::PayloadTooLarge => "payloadTooLarge",
+            Self::BatchShape => "batchShape",
+            Self::Database => "database",
+            Self::CounterExhausted => "counterExhausted",
+            Self::Closed => "closed",
+            Self::Deadline => "deadline",
+            Self::ScopeOrShape => "scopeOrShape",
+            Self::Other => "other",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum PumpJournalError {
-    #[error("durable adapter batch was rejected")]
-    Rejected,
+    #[error("durable adapter batch was rejected ({0:?})")]
+    Rejected(JournalRejectReason),
     #[error("durable adapter commit outcome is unknown")]
     CommitUnknown,
 }
@@ -69,7 +106,7 @@ pub trait AdapterBatchJournal: Send {
         _state: ServerRequestState,
         _now_millis: i64,
     ) -> impl Future<Output = Result<ProjectionRevision, PumpJournalError>> + Send {
-        async { Err(PumpJournalError::Rejected) }
+        async { Err(PumpJournalError::Rejected(JournalRejectReason::Other)) }
     }
 
     #[cfg(feature = "fixture")]
@@ -79,6 +116,6 @@ pub trait AdapterBatchJournal: Send {
     where
         Self: Sized,
     {
-        Err((self, PumpJournalError::Rejected))
+        Err((self, PumpJournalError::Rejected(JournalRejectReason::Other)))
     }
 }

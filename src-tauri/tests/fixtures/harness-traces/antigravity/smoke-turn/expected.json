@@ -102,6 +102,6 @@
   ],
   "notes": [
     "Sanitized Antigravity ACP v1.5.19 smoke turn using <workspace> placeholder materialization.",
-    "conformance_tests.rs replays the shared translator with ForeignResources; full workspace ResourceMapper FilePair emission, fs/read_text_file disk reads, available_commands_update catalog derivation, and TurnSpend Gemini cachedReadTokens clamping are verified in runtime/tests/antigravity_replay.rs."
+    "conformance_tests.rs replays the shared translator with ForeignResources; full workspace ResourceMapper FilePair emission, fs/read_text_file -32000 refusal (readTextFile:false), available_commands_update catalog derivation, and TurnSpend Gemini cachedReadTokens clamping are verified in runtime/tests/antigravity_replay.rs."
   ]
 }

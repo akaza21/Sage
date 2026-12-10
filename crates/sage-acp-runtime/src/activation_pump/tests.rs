@@ -917,3 +917,53 @@ fn runtime() -> tokio::runtime::Runtime {
         .build()
         .unwrap()
 }
+
+#[test]
+fn activation_pump_admits_large_harness_reply_during_session_load() {
+    use sage_acp_core::{EgressToken, HarnessReplyKind};
+
+    runtime().block_on(async {
+        let advertised = capabilities(true, true);
+        let mut payload = b"{\"jsonrpc\":\"2.0\",\"id\":9,\"result\":{\"content\":\"".to_vec();
+        payload.resize(300 * 1024, b'y');
+        payload.extend_from_slice(b"\"}}");
+        let reply_egress = AdapterEgress::new(
+            OutboundFrame::new(payload).expect("reply frame"),
+            EgressToken::harness_reply(HarnessReplyKind::FsRead),
+        );
+        let mut batches =
+            vec![AdapterBatch::new(Vec::new(), vec![reply_egress]).expect("reply batch")];
+        batches.extend(ready_batches(
+            &advertised,
+            identity("loaded-1", RuntimeEpoch::new(7).unwrap()),
+            true,
+            Vec::new(),
+        ));
+        let (mut pump, mut transport, _) = pump_through_init(
+            advertised,
+            batches,
+            Ok(ActivationReceipt {
+                projection_revision: ProjectionRevision::new(17).unwrap(),
+            }),
+            "17",
+            intent(ActivationMode::Load {
+                external_session_id: ExternalId::new("externalSessionId", "loaded-1").unwrap(),
+            }),
+        )
+        .await;
+        // First inbound frame during session/load produces a 300 KiB HarnessReply.
+        push_frame(&mut pump, 2)
+            .await
+            .expect("reply admitted during activation");
+        let mut written = 0usize;
+        while let ActivationFlush::Written = pump.flush_one(&mut transport).expect("flush") {
+            written += 1;
+        }
+        assert!(written >= 1);
+        assert!(transport.written.iter().any(|f| f.len() >= 300 * 1024));
+        // Session load then completes cleanly without teardown.
+        push_frame(&mut pump, 3).await.expect("session ready");
+        assert!(!pump.teardown_required());
+        assert!(pump.activated_session().is_some());
+    });
+}

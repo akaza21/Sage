@@ -1,4 +1,7 @@
-use crate::{adapter_pump::DurableAdapterEvent, adapter_pump::PumpJournalError};
+use crate::{
+    adapter_pump::DurableAdapterEvent, adapter_pump::JournalRejectReason,
+    adapter_pump::PumpJournalError,
+};
 use sage_acp_core::PumpIntent;
 use sage_acp_protocol::intent::NormalizedPayload;
 use sage_acp_store::{AdapterInboundEvent, ItemIngressCommand};
@@ -18,13 +21,17 @@ pub(super) fn event_bytes(
         ..
     } = event
     else {
-        return Err(PumpJournalError::Rejected);
+        return Err(PumpJournalError::Rejected(
+            JournalRejectReason::ScopeOrShape,
+        ));
     };
     verify_scope(intent, scope)?;
     if !matches!(payload, NormalizedPayload::Collaboration { .. })
         || child_thread_id == &intent.external_session_id
     {
-        return Err(PumpJournalError::Rejected);
+        return Err(PumpJournalError::Rejected(
+            JournalRejectReason::ScopeOrShape,
+        ));
     }
     let payload_bytes = verify_payload(payload, payload_digest)?;
     Ok(scope_heap_bytes(scope)
@@ -82,7 +89,9 @@ pub(super) fn live_event_bytes(
         ..
     } = event
     else {
-        return Err(PumpJournalError::Rejected);
+        return Err(PumpJournalError::Rejected(
+            JournalRejectReason::ScopeOrShape,
+        ));
     };
     verify_scope(intent, scope)?;
     if child_thread_id == &intent.external_session_id
@@ -94,7 +103,9 @@ pub(super) fn live_event_bytes(
             _ => false,
         }
     {
-        return Err(PumpJournalError::Rejected);
+        return Err(PumpJournalError::Rejected(
+            JournalRejectReason::ScopeOrShape,
+        ));
     }
     let payload_bytes = verify_payload(payload, payload_digest)?;
     Ok(scope_heap_bytes(scope)

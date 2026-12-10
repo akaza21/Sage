@@ -1,4 +1,6 @@
-use crate::{adapter_pump::PumpJournalError, adapter_pump::TurnScope};
+use crate::{
+    adapter_pump::JournalRejectReason, adapter_pump::PumpJournalError, adapter_pump::TurnScope,
+};
 use sage_acp_core::PumpIntent;
 use sage_acp_protocol::lifecycle::TurnTerminalReason;
 use sage_acp_store::{AdapterInboundEvent, TurnTerminalReasonCommand};
@@ -16,7 +18,9 @@ pub(super) fn event_bytes(
     if message.map_or(0, String::len) > MESSAGE_BYTES
         || remediation.map_or(0, String::len) > MESSAGE_BYTES
     {
-        return Err(PumpJournalError::Rejected);
+        return Err(PumpJournalError::Rejected(
+            JournalRejectReason::PayloadTooLarge,
+        ));
     }
     Ok(super::command::scope_heap_bytes(scope) + message_bytes)
 }

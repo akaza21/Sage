@@ -37,9 +37,18 @@ pub enum TeardownCause {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct StructuredTeardown {
+    pub class: &'static str,
+    pub resource: Option<&'static str>,
+    pub limit: Option<u64>,
+    pub item_kind: Option<&'static str>,
+    pub summary: &'static str,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TeardownDetail {
     Exit(TreeExit),
-    Summary(&'static str),
+    Structured(StructuredTeardown),
     Frame(sage_acp_core::FrameFailure),
 }
 
