@@ -18,9 +18,9 @@ fn oversized_control_request_emits_refusal_on_reply_lane() {
         EnvelopeSpec::CLAUDE_STREAM_JSON,
         EnvelopeReason::Oversize,
     );
-    let id = scanned.id.expect("request_id scanned");
+    assert!(scanned.id.is_some());
     let batch = runtime
-        .accept_oversized_request(&id, scanned.method.as_ref(), payload.len() as u64)
+        .accept_oversized_request(&scanned)
         .expect("refusal must not fail")
         .expect("refusal batch");
     assert_eq!(batch.egress().len(), 1);

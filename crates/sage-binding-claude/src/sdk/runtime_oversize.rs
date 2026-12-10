@@ -3,25 +3,26 @@ use std::sync::Arc;
 use serde_json::{Map, Value, json};
 
 use super::{ClaudeSdkRuntime, SdkBridge, sdk_frame};
+use crate::sdk::bridge::BridgeEvent;
 pub(super) use sage_acp_core::NoResources;
 use sage_acp_core::{
     AdapterBatch, AdapterEgress, AdapterEvent, AdapterRuntimeError, DenseSchema, EgressToken,
-    EnvelopeId, Frame, HarnessReplyKind, ResourceMapper, StructuralError, compact_dense_frame,
+    Frame, HarnessReplyKind, ResourceMapper, ScannedEnvelope, StructuralError, compact_dense_frame,
     decode_frame,
 };
 
 impl ClaudeSdkRuntime {
-    pub(super) fn handle_artifact_stream_event(&mut self, event: super::bridge::BridgeEvent) {
+    pub(super) fn handle_artifact_stream_event(&mut self, event: BridgeEvent) {
         let capability = self.mcp.artifact_capability().map(Arc::as_ref);
         match event {
-            super::bridge::BridgeEvent::ToolInputStart { id, name } => {
+            BridgeEvent::ToolInputStart { id, name } => {
                 self.artifact_stream.start_tool(&id, &name);
             }
-            super::bridge::BridgeEvent::ToolInputDelta { id, partial_json } => {
+            BridgeEvent::ToolInputDelta { id, partial_json } => {
                 self.artifact_stream
                     .push_json_delta(&id, &partial_json, capability);
             }
-            super::bridge::BridgeEvent::ToolInputStop { id } => {
+            BridgeEvent::ToolInputStop { id } => {
                 self.artifact_stream.finish_tool(&id, capability);
             }
             _ => {}
@@ -43,16 +44,17 @@ impl ClaudeSdkRuntime {
 
     pub(super) fn refuse_oversized_control_request(
         &mut self,
-        id: &EnvelopeId,
-        method: Option<&sage_acp_core::BoundedMethodTag>,
-        bytes: u64,
+        envelope: &ScannedEnvelope,
     ) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
-        let Some(request_id) = id.as_str() else {
+        let Some(request_id) = envelope.id.as_ref().and_then(|id| id.as_str()) else {
             return Ok(None);
         };
         tracing::warn!(
-            method = method.map_or("control_request", |m| m.as_str()),
-            bytes,
+            method = envelope
+                .method
+                .as_ref()
+                .map_or("control_request", |m| m.as_str()),
+            bytes = envelope.bytes,
             "Claude SDK refusing oversized control_request exceeding frame size limit"
         );
         let reply = json!({

@@ -402,11 +402,9 @@ impl HarnessAdapter for ClaudeSdkRuntime {
 
     fn accept_oversized_request(
         &mut self,
-        id: &sage_acp_core::EnvelopeId,
-        method: Option<&sage_acp_core::BoundedMethodTag>,
-        bytes: u64,
+        envelope: &sage_acp_core::ScannedEnvelope,
     ) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
-        self.refuse_oversized_control_request(id, method, bytes)
+        self.refuse_oversized_control_request(envelope)
     }
 
     fn held_batch(&mut self) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
