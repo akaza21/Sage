@@ -63,10 +63,12 @@ pub use access_policy::{
 pub use adapter::{
     AdapterActivityItem, AdapterBatch, AdapterBatchBuilder, AdapterCommand, AdapterEgress,
     AdapterEvent, AdapterIdentity, AdapterModel, AdapterOptionalEgress, AdapterRuntimeError,
-    BATCH_REPLY_EGRESS_BYTES, EgressResolution, EgressToken, HarnessAdapter, HarnessReplyKind,
-    HarnessTurnAuthority, HeldOutput, ItemUpdateMode, NoResources, OversizedResponseOutcome,
-    PROVISIONAL_TURN_HANDOFF_MILLIS, RefusalDetail, ResourceMapper, TRUNCATED_PAYLOAD_SUFFIX,
-    catalog_response_id, json_bytes, response_id_for_discard, write_bounded_json_preview,
+    BATCH_REPLY_EGRESS_BYTES, CompactReport, DenseSchema, EgressResolution, EgressToken,
+    HarnessAdapter, HarnessReplyKind, HarnessTurnAuthority, HeldOutput, ItemUpdateMode,
+    MAX_HELD_ITEMS, NoResources, OversizedResponseOutcome, PROVISIONAL_TURN_HANDOFF_MILLIS,
+    RefusalDetail, ResourceMapper, TOOL_LEDGER_TOMBSTONE_CAPACITY, TRUNCATED_PAYLOAD_SUFFIX,
+    ToolInsertOutcome, ToolLedger, ToolLookup, catalog_response_id, compact_dense_frame,
+    compact_dense_value, json_bytes, response_id_for_discard, write_bounded_json_preview,
 };
 pub use artifact_types::{ArtifactKindDto, ArtifactVersionSummaryDto};
 pub use artifacts::mcp_tools::{ArtifactMutationEvent, execute_artifact_tool};
@@ -243,8 +245,8 @@ pub use runtime::{
     RuntimeFactory, TitleLane,
 };
 pub use sanitize::{
-    normalized_label_text, normalized_text, sanitized_command_output, sanitized_content_output,
-    sanitized_read_output,
+    bounded_redacted_output, bounded_redacted_safe_text, normalized_label_text, normalized_text,
+    sanitized_command_output, sanitized_content_output, sanitized_read_output,
 };
 pub use scope_policy::ScopePolicy;
 pub use semantic_ingress::{SemanticIngressError, validate_models};

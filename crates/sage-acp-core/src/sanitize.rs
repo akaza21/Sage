@@ -65,6 +65,56 @@ pub fn sanitized_command_output(input: &str) -> Result<String, ContractError> {
     redact("toolOutput", &input, maximum_output, Mode::CommandOutput)
 }
 
+/// Redacts secrets and neutralizes control characters *before* clipping to `cap`
+/// UTF-8 bytes, so secret expansion (`token=x` -> `token=[redacted]`) can never
+/// overflow a downstream `SafeText<MAX>` cap and a secret straddling `cap` is
+/// never exposed as an unredacted prefix.
+pub fn bounded_redacted_output(input: &str, cap: usize) -> String {
+    if cap == 0 || input.is_empty() {
+        return String::new();
+    }
+    let max_raw = LIMITS.wire.frame_bytes as usize;
+    let raw_slice = if input.len() <= max_raw {
+        input
+    } else {
+        let mut end = max_raw;
+        while end > 0 && !input.is_char_boundary(end) {
+            end -= 1;
+        }
+        &input[..end]
+    };
+    let no_nul = if raw_slice.contains('\0') {
+        std::borrow::Cow::Owned(raw_slice.replace('\0', " "))
+    } else {
+        std::borrow::Cow::Borrowed(raw_slice)
+    };
+    let clean = neutralized(&no_nul, false);
+    let max_redacted = clean
+        .len()
+        .saturating_mul(COMMAND_OUTPUT_REDACTION_BYTES)
+        .max(COMMAND_OUTPUT_REDACTION_BYTES);
+    let redacted = redact("toolOutput", &clean, max_redacted, Mode::CommandOutput)
+        .unwrap_or_else(|_| "[redacted]".to_owned());
+    let mut clipped = clip_display(&redacted, cap);
+    if clipped.len() > cap {
+        let mut end = cap;
+        while end > 0 && !clipped.is_char_boundary(end) {
+            end -= 1;
+        }
+        clipped.truncate(end);
+    }
+    clipped
+}
+
+/// Redacts then clips `input` directly into a `SafeText<MAX>` without failing on
+/// redaction growth or embedded NULs.
+pub fn bounded_redacted_safe_text<const MAX: usize>(
+    field: &'static str,
+    input: &str,
+) -> Result<SafeText<MAX>, ContractError> {
+    SafeText::new(field, bounded_redacted_output(input, MAX))
+}
+
 #[cfg(test)]
 #[path = "sanitize/tests.rs"]
 mod tests;
