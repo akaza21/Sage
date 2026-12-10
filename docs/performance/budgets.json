@@ -787,6 +787,11 @@
         "group": "virtual-turn-list",
         "maxGzipBytes": 3850,
         "reason": "Virtualized chat transcript list, block projection cache, memoized turn rows, and bounded per-chat measured row height LRU; loads lazily on idle or for chats > 12 turns / 16 blocks. Measured 3586 B."
+      },
+      {
+        "group": "harness-activity",
+        "maxGzipBytes": 1800,
+        "reason": "Nested harness activity tree disclosure view; loads lazily only when a turn reports root harness activities. Measured 1692 B JS."
       }
     ],
     "windowsInstallerMb": 45,

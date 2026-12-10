@@ -1,31 +1,9 @@
-function formatByteCount(bytes: number): string {
-  if (bytes >= 1_048_576) return `${(bytes / 1_048_576).toFixed(1)} MB`;
-  if (bytes >= 1_024) return `${(bytes / 1_024).toFixed(1)} KB`;
-  return `${bytes} B`;
-}
-
-function formatOmittedSummary(
-  omittedBytes?: number,
-  omittedLines?: number,
-): string {
-  const parts: string[] = [];
-  if (omittedBytes && omittedBytes > 0)
-    parts.push(formatByteCount(omittedBytes));
-  if (omittedLines && omittedLines > 0)
-    parts.push(`${omittedLines.toLocaleString("en-US")} lines`);
-  return parts.length
-    ? `⋯ ${parts.join(" / ")} omitted ⋯`
-    : "⋯ Output truncated ⋯";
-}
-
 export function ToolCommandFrame({
   label,
   commandLine,
   output,
   outputHead,
-  outputTruncated = false,
-  outputOmittedBytes,
-  outputOmittedLines,
+  omittedNote,
   descriptionId,
   outcome,
   stepTitle,
@@ -35,9 +13,7 @@ export function ToolCommandFrame({
   commandLine: string | null;
   output: string | null;
   outputHead?: string;
-  outputTruncated?: boolean;
-  outputOmittedBytes?: number;
-  outputOmittedLines?: number;
+  omittedNote?: string | null;
   descriptionId?: string;
   outcome?: string | null;
   /** Flat AGY command step header + collapsible output instead of a nested Shell card. */
@@ -46,61 +22,49 @@ export function ToolCommandFrame({
 }) {
   const flat = stepTitle !== undefined;
   const outputLabel = label === "Shell" ? "Command output" : "Tool output";
-  const showOmitted =
-    outputTruncated ||
-    Boolean(outputHead) ||
-    (outputOmittedBytes ?? 0) > 0 ||
-    (outputOmittedLines ?? 0) > 0;
   const status = outcome ? (
     <p className="acp-tool-command__outcome" role="status" aria-live="off">
       {outcome}
     </p>
   ) : null;
+  const pre = (text: string, ariaLabel: string, mod: string, id?: string) => (
+    <pre
+      id={id}
+      className={`acp-tool-command acp-tool-command--${mod}`}
+      aria-label={ariaLabel}
+      tabIndex={0}
+    >
+      {text}
+    </pre>
+  );
   const body =
     output !== null || outputHead ? (
       <>
-        {outputHead ? (
-          <pre
-            className="acp-tool-command acp-tool-command--output acp-tool-command--head"
-            aria-label={`${outputLabel} start`}
-            tabIndex={0}
-          >
-            {outputHead}
-          </pre>
-        ) : null}
-        {showOmitted ? (
+        {outputHead
+          ? pre(
+              outputHead,
+              `${outputLabel} start`,
+              "output acp-tool-command--head",
+            )
+          : null}
+        {omittedNote ? (
           <div
             className="acp-tool-command__omitted"
             role="note"
             data-output-truncated=""
           >
-            {formatOmittedSummary(outputOmittedBytes, outputOmittedLines)}
+            {omittedNote}
           </div>
         ) : null}
-        {output !== null ? (
-          <pre
-            id={descriptionId}
-            className="acp-tool-command acp-tool-command--output"
-            aria-label={outputLabel}
-            tabIndex={0}
-          >
-            {output || "No output"}
-          </pre>
-        ) : null}
+        {output !== null
+          ? pre(output || "No output", outputLabel, "output", descriptionId)
+          : null}
       </>
     ) : flat && running ? (
       <p className="acp-tool-command__outcome">Running… waiting for output</p>
     ) : null;
 
-  const cmdLine = commandLine ? (
-    <pre
-      className="acp-tool-command acp-tool-command--line"
-      aria-label="Command line"
-      tabIndex={0}
-    >
-      {commandLine}
-    </pre>
-  ) : null;
+  const cmdLine = commandLine ? pre(commandLine, "Command line", "line") : null;
 
   return (
     <div className={flat ? "acp-cmd" : "acp-tool-command-frame"}>

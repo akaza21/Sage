@@ -201,7 +201,6 @@ const TERMINAL_REASON_KINDS = [
   "refusedVersion",
   "timeout",
   "usageLimit",
-  "other",
 ] as const;
 
 function safeTerminalReason(
@@ -209,13 +208,12 @@ function safeTerminalReason(
 ): TurnProjection["terminalReason"] | undefined | null {
   if (value === undefined) return undefined;
   if (!isRecord(value)) return null;
-  if (typeof value.kind !== "string" || !value.kind || value.kind.length > 128)
-    return null;
-  const kind = isOneOf(value.kind, TERMINAL_REASON_KINDS)
-    ? value.kind
-    : "other";
-  const message = opt(value.message, (v) => safeText(v, 8192));
-  const remediation = opt(value.remediation, (v) => safeText(v, 8192));
+  const rawKind = safeText(value.kind, 128);
+  if (!rawKind) return null;
+  const kind = isOneOf(rawKind, TERMINAL_REASON_KINDS) ? rawKind : "other";
+  const text8k = (v: unknown) => opt(v, (x) => safeText(x, 8192));
+  const message = text8k(value.message);
+  const remediation = text8k(value.remediation);
   const resetsAtMs = opt(value.resetsAtMs, (r) =>
     safeInt(r, 1, Number.MAX_SAFE_INTEGER),
   );

@@ -31,9 +31,7 @@ export const ToolItem = memo(function ToolItem({
     commandLine,
     output: outputSummary,
     outputHead,
-    outputTruncated,
-    outputOmittedBytes,
-    outputOmittedLines,
+    omittedNote,
   } = toolCommandContent(item);
   const detail =
     kind === "mcp" || kind === "webSearch"
@@ -101,9 +99,7 @@ export const ToolItem = memo(function ToolItem({
           commandLine={commandLine ? `$ ${commandLine}` : null}
           output={outputSummary}
           outputHead={outputHead}
-          outputTruncated={outputTruncated}
-          outputOmittedBytes={outputOmittedBytes}
-          outputOmittedLines={outputOmittedLines}
+          omittedNote={omittedNote}
           descriptionId={descriptionId}
         />
       ) : null}

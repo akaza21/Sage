@@ -24,12 +24,7 @@ import {
 
 import { AcpProjectionOwnerContext } from "../acpChatPresentationTypes";
 import { applyDeltaToPage } from "./acpProjectionDelta";
-import {
-  PROJECTION_CHANGE_DEBOUNCE_MS,
-  PROJECTION_CHANGE_MAX_WAIT_MS,
-  coalescedRefresh,
-  type ScheduleRefreshOptions,
-} from "./coalescedRefresh";
+import { coalescedRefresh } from "./coalescedRefresh";
 import { harnessSignInFailures } from "../../../../services/acpHarnessDesktop";
 import {
   useProjectGeneration,
@@ -184,15 +179,15 @@ export function useAcpChatProjection<T>(
       },
     );
 
-    const scheduleRefresh = (
-      disposition: string,
-      options?: ScheduleRefreshOptions,
-    ) => {
+    const scheduleRefresh = (disposition: string, trailing = false) => {
       if (disposed || disposition === "ignoredStale") return;
-      refresh.schedule(() => {
-        s.takeProjectionChange();
-        s.takeSessionConfigChange();
-      }, options);
+      refresh.schedule(
+        () => {
+          s.takeProjectionChange();
+          s.takeSessionConfigChange();
+        },
+        trailing ? { trailing: true } : undefined,
+      );
     };
     const MAX_QUEUED_DELTAS = 64;
     let deltaQueue: AcpProjectionDeltaEvent[] = [];
@@ -231,13 +226,7 @@ export function useAcpChatProjection<T>(
         const disposition = s.enqueueProjectionChange(event);
         scheduleRefresh(
           disposition,
-          disposition === "queued" || disposition === "coalesced"
-            ? {
-                delayMs: PROJECTION_CHANGE_DEBOUNCE_MS,
-                trailing: true,
-                maxWaitMs: PROJECTION_CHANGE_MAX_WAIT_MS,
-              }
-            : undefined,
+          disposition === "queued" || disposition === "coalesced",
         );
       }),
       acpDesktop.subscribeSessionConfigChanges((event) =>

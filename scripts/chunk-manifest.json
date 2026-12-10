@@ -136,6 +136,7 @@
             "sessionAction",
             "toolHost",
             "VirtualTurnList",
+            "HarnessActivity",
             "turnPresentationBlocks",
             "virtualTurnLayout"
           ]
@@ -176,6 +177,7 @@
             "sessionAction",
             "toolHost",
             "VirtualTurnList",
+            "HarnessActivity",
             "turnPresentationBlocks",
             "virtualTurnLayout"
           ]
@@ -216,6 +218,7 @@
             "sessionAction",
             "toolHost",
             "VirtualTurnList",
+            "HarnessActivity",
             "turnPresentationBlocks",
             "virtualTurnLayout"
           ]
@@ -256,6 +259,7 @@
             "sessionAction",
             "toolHost",
             "VirtualTurnList",
+            "HarnessActivity",
             "turnPresentationBlocks",
             "virtualTurnLayout"
           ]
@@ -296,6 +300,7 @@
             "sessionAction",
             "toolHost",
             "VirtualTurnList",
+            "HarnessActivity",
             "turnPresentationBlocks",
             "virtualTurnLayout"
           ]
@@ -689,7 +694,8 @@
     "overview-quick-nav": "src/shell/agent/OverviewQuickNav.tsx",
     "overview-store": "src/shared/state/overviewStore.ts",
     "file-conflict-notice": "src/features/files/FileConflictNotice.tsx",
-    "virtual-turn-list": "src/features/chat/acp/turns/VirtualTurnList.tsx"
+    "virtual-turn-list": "src/features/chat/acp/turns/VirtualTurnList.tsx",
+    "harness-activity": "src/features/chat/acp/activity/HarnessActivity.tsx"
   },
   "dynamicFacades": {
     "composerMenu": [

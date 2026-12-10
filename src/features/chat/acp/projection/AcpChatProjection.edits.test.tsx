@@ -774,7 +774,7 @@ describe("AcpChatProjection", () => {
     );
   });
 
-  it("navigates real nested activity items without removing their controls from Tab order", () => {
+  it("navigates real nested activity items without removing their controls from Tab order", async () => {
     const nested = page("completed");
     nested.turns[0].items = [
       textItem(),
@@ -814,7 +814,7 @@ describe("AcpChatProjection", () => {
       <AcpChatProjection page={nested} active onOpenResource={openResource} />,
     );
 
-    const activityGroup = screen.getByRole("group", {
+    const activityGroup = await screen.findByRole("group", {
       name: "Harness activity: Root activity",
     });
     expect(activityGroup).toHaveAttribute(

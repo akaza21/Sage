@@ -252,30 +252,29 @@ export const ProjectChatNavigation = memo(function ProjectChatNavigation({
         />
       ) : null}
       {rows.map((row) => {
-        const { tab } = row;
-        const viewed = row.selected && tab.id === viewedChatId;
-        const focused =
-          !row.suppressActive && row.selected && tab.id === activeTabId;
+        const { tab, selected } = row;
+        const { id } = tab;
+        const viewed = selected && id === viewedChatId;
+        const focused = !row.suppressActive && selected && id === activeTabId;
         const inSplitPair =
-          row.selected &&
-          isChatInSplitPair(persistentPair, row.projectId, tab.id);
+          selected && isChatInSplitPair(persistentPair, row.projectId, id);
         const pairedUnfocused = inSplitPair && !focused;
         const canSplitRow =
-          row.selected &&
+          selected &&
           !projectTransitioning &&
           Boolean(viewedChatId) &&
-          tab.id !== viewedChatId &&
+          id !== viewedChatId &&
           !inSplitPair;
-        const status = parentChatStatus(tab.id, tab.status);
+        const status = parentChatStatus(id, tab.status);
         const unread =
-          interactions.unread.has(tab.id) ||
+          interactions.unread.has(id) ||
           sessionRailUnreadVisible({
             focused: viewed,
             status: tab.status,
             finishedAt: tab.finishedAt,
-            readThrough: readMarks.get(tab.id),
+            readThrough: readMarks.get(id),
           });
-        const attention = interactions.attention.get(tab.id);
+        const attention = interactions.attention.get(id);
         const trailingState = agentRailTrailingState({
           status,
           unread,
@@ -287,24 +286,23 @@ export const ProjectChatNavigation = memo(function ProjectChatNavigation({
         const archiveError =
           !row.recent &&
           rowError?.projectId === row.projectId &&
-          rowError.chatId === tab.id &&
+          rowError.chatId === id &&
           rowError.action === "archive"
             ? rowError
             : null;
-        const needsInput =
-          attention === "input" || awaitingInputIds.has(tab.id);
+        const needsInput = attention === "input" || awaitingInputIds.has(id);
         const approval = needsInput
           ? "Needs input"
-          : sessionRailPill(awaitingApprovalIds.has(tab.id), attention);
+          : sessionRailPill(awaitingApprovalIds.has(id), attention);
         return (
           <ProjectChatRow
             key={row.key}
             tab={tab}
             projectId={row.projectId}
-            selected={row.selected}
+            selected={selected}
             flat={flat}
             recent={row.recent}
-            renaming={renamingChatId === tab.id}
+            renaming={renamingChatId === id}
             focused={focused}
             paired={pairedUnfocused}
             canSplit={canSplitRow}
@@ -317,7 +315,7 @@ export const ProjectChatNavigation = memo(function ProjectChatNavigation({
             transitioning={projectTransitioning}
             archiveDisabled={archiveDisabled}
             archiveError={archiveError}
-            menuOpen={actionMenuChatId === tab.id}
+            menuOpen={actionMenuChatId === id}
             subtitle={row.subtitle}
             activeRef={activeRowRef}
             actions={rowActions}

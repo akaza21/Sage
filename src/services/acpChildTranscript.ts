@@ -192,6 +192,7 @@ function childToolPresentation(payload: Record<string, unknown>): unknown {
     case "execute": {
       const execution = isRecord(payload.execution) ? payload.execution : {};
       return {
+        ...execution,
         kind: "execute",
         label,
         resources,
@@ -200,18 +201,6 @@ function childToolPresentation(payload: Record<string, unknown>): unknown {
         exitCode: execution.exitCode ?? null,
         outputTail: execution.outputTail ?? null,
         outputTruncated: execution.outputTruncated ?? false,
-        ...(typeof execution.outputHead === "string" && {
-          outputHead: execution.outputHead,
-        }),
-        ...(typeof execution.outputTotalBytes === "number" && {
-          outputTotalBytes: execution.outputTotalBytes,
-        }),
-        ...(typeof execution.outputOmittedBytes === "number" && {
-          outputOmittedBytes: execution.outputOmittedBytes,
-        }),
-        ...(typeof execution.outputOmittedLines === "number" && {
-          outputOmittedLines: execution.outputOmittedLines,
-        }),
         activity: payload.commandActivity ?? "ordinary",
       };
     }
