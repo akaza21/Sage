@@ -506,7 +506,7 @@ fn http_sse_mcp_validation_process_per_session_and_browser_artifact_passthrough(
 
 #[test]
 fn multi_root_additional_directories_launch_args_and_secondary_fs_read() {
-    let mut fix = make_agy_fixture_with_client_read("multi-root", 1, McpAdmission::default());
+    let mut fix = make_agy_fixture("multi-root", 1, McpAdmission::default());
     let secondary = fix.extra_roots[0].clone();
     let secondary_str = secondary.to_string_lossy().into_owned();
     let expected_arg = secondary_str
@@ -530,23 +530,29 @@ fn multi_root_additional_directories_launch_args_and_secondary_fs_read() {
         json!([expected_arg])
     );
 
-    let inside = secondary.join("notes.txt");
+    let mut read_fix =
+        make_agy_fixture_with_client_read("multi-root-read", 1, McpAdmission::default());
+    init_and_open(&mut read_fix, true);
+    let read_secondary = read_fix.extra_roots[0].clone();
+    let inside = read_secondary.join("notes.txt");
     std::fs::write(&inside, "secondary-root-content").expect("write notes");
     let read_ok = fs_read(90, SESSION, inside.to_string_lossy());
-    let read_ok = fix.runtime.feed(read_ok, &Mapper, "read secondary");
+    let read_ok = read_fix.runtime.feed(read_ok, &Mapper, "read secondary");
     assert_eq!(read_ok.egress().len(), 1);
     let reply_ok = wire(&read_ok.egress()[0]);
     assert_eq!(reply_ok["id"], 90);
     assert_eq!(reply_ok["result"]["content"], "secondary-root-content");
 
-    let outside = fix
+    let outside = read_fix
         .root
         .parent()
         .expect("parent")
         .join("outside-secret.txt");
     std::fs::write(&outside, "do-not-leak").expect("write outside");
     let read_denied = fs_read(91, SESSION, outside.to_string_lossy());
-    let read_denied = fix.runtime.feed(read_denied, &Mapper, "refuse outside");
+    let read_denied = read_fix
+        .runtime
+        .feed(read_denied, &Mapper, "refuse outside");
     let _ = std::fs::remove_file(&outside);
     let reply_denied = wire(&read_denied.egress()[0]);
     assert_eq!(reply_denied["id"], 91);
