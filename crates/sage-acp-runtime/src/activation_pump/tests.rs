@@ -917,3 +917,171 @@ fn runtime() -> tokio::runtime::Runtime {
         .build()
         .unwrap()
 }
+
+#[test]
+fn activation_pump_admits_large_harness_reply_during_session_load() {
+    use sage_acp_core::{EgressToken, HarnessReplyKind, OutboundFrame};
+
+    #[derive(Default)]
+    struct CaptureActivationTransport(Vec<usize>);
+
+    impl ActivationTransport for CaptureActivationTransport {
+        fn write(&mut self, frame: &OutboundFrame) -> FrameWriteOutcome {
+            self.0.push(frame.wire_len());
+            FrameWriteOutcome::Complete
+        }
+    }
+
+    runtime().block_on(async {
+        let advertised = capabilities(true, true);
+        let make_reply_batch = || {
+            let mut payload = b"{\"jsonrpc\":\"2.0\",\"id\":9,\"result\":{\"content\":\"".to_vec();
+            payload.resize(300 * 1024, b'y');
+            payload.extend_from_slice(b"\"}}");
+            let reply_egress = AdapterEgress::new(
+                OutboundFrame::new(payload).expect("reply frame"),
+                EgressToken::harness_reply(HarnessReplyKind::FsRead),
+            );
+            AdapterBatch::new(Vec::new(), vec![reply_egress]).expect("reply batch")
+        };
+        let batches = vec![
+            AdapterBatch::new(
+                vec![AdapterEvent::Initialized {
+                    capabilities: advertised.clone(),
+                }],
+                vec![],
+            )
+            .unwrap(),
+            make_reply_batch(),
+            make_reply_batch(),
+            AdapterBatch::new(
+                vec![AdapterEvent::SessionReady {
+                    id: identity("loaded-1", RuntimeEpoch::new(7).unwrap()),
+                    loaded: true,
+                }],
+                vec![],
+            )
+            .unwrap(),
+        ];
+        let (mut pump, _init_transport, _) = pump_through_init(
+            advertised,
+            batches,
+            Ok(ActivationReceipt {
+                projection_revision: ProjectionRevision::new(17).unwrap(),
+            }),
+            "17",
+            intent(ActivationMode::Load {
+                external_session_id: ExternalId::new("externalSessionId", "loaded-1").unwrap(),
+            }),
+        )
+        .await;
+        let mut transport = CaptureActivationTransport::default();
+        // First inbound frame during session/load writes a 300 KiB HarnessReply cleanly.
+        push_frame(&mut pump, 2)
+            .await
+            .expect("reply admitted during activation");
+        while let ActivationFlush::Written = pump.flush_one(&mut transport).expect("flush") {}
+        assert!(transport.0.iter().any(|&len| len >= 300 * 1024));
+        // Second reply hitting ZeroByteFailure must NOT re-queue session/load or advance phase.
+        push_frame(&mut pump, 3)
+            .await
+            .expect("second reply admitted during activation");
+        let mut zero_transport = Transport(VecDeque::from([FrameWriteOutcome::ZeroByteFailure]));
+        assert_eq!(
+            pump.flush_one(&mut zero_transport)
+                .expect("zero byte reply"),
+            ActivationFlush::RetriedZeroBytes
+        );
+        assert_eq!(
+            pump.flush_one(&mut transport).expect("idle after reply"),
+            ActivationFlush::Idle
+        );
+        // Session load then completes cleanly without teardown.
+        push_frame(&mut pump, 4).await.expect("session ready");
+        assert!(!pump.teardown_required());
+        let parts = pump.try_into_idle_parts().ok().expect("idle parts");
+        assert_eq!(parts.session().external_session_id.as_str(), "loaded-1");
+    });
+}
+
+#[test]
+fn activation_reply_flushed_in_initialized_phase_still_queues_session() {
+    use sage_acp_core::{EgressToken, HarnessReplyKind, OutboundFrame};
+
+    runtime().block_on(async {
+        let advertised = capabilities(true, true);
+        let notification = AdapterEgress::new(
+            OutboundFrame::new(b"{\"method\":\"initialized\"}".to_vec()).unwrap(),
+            EgressToken::protocol_notification(),
+        );
+        let reply_egress = AdapterEgress::new(
+            OutboundFrame::new(b"{\"id\":1,\"error\":{\"code\":-32000}}".to_vec()).unwrap(),
+            EgressToken::harness_reply(HarnessReplyKind::Rejected),
+        );
+        let batches = vec![
+            AdapterBatch::new(
+                vec![AdapterEvent::Initialized {
+                    capabilities: advertised.clone(),
+                }],
+                vec![notification],
+            )
+            .unwrap(),
+            AdapterBatch::new(Vec::new(), vec![reply_egress]).unwrap(),
+            AdapterBatch::new(
+                vec![AdapterEvent::SessionReady {
+                    id: identity("after-init-reply", RuntimeEpoch::new(7).unwrap()),
+                    loaded: false,
+                }],
+                vec![],
+            )
+            .unwrap(),
+        ];
+        let (journal, _) = journal(Ok(ActivationReceipt {
+            projection_revision: ProjectionRevision::new(19).unwrap(),
+        }));
+        let mut pump = ActivationPump::new(
+            adapter(advertised, batches),
+            journal,
+            no_resources("19"),
+            intent(ActivationMode::New {
+                native_root: r"C:\repo".into(),
+                model: None,
+            }),
+        )
+        .unwrap();
+        let mut transport = Transport(VecDeque::new());
+        pump.begin().unwrap();
+        assert_eq!(
+            pump.flush_one(&mut transport).unwrap(),
+            ActivationFlush::Written
+        );
+        // 1. Initialized batch queues the `initialized` notification (queue non-empty).
+        push_frame(&mut pump, 1).await.unwrap();
+        // 2. Before flushing that notification, a harness request queues a HarnessReply.
+        push_frame(&mut pump, 2).await.unwrap();
+        // 3. Flush notification, then flush reply -> queue becomes empty and must queue session/new!
+        assert_eq!(
+            pump.flush_one(&mut transport).unwrap(),
+            ActivationFlush::Written
+        );
+        assert_eq!(
+            pump.flush_one(&mut transport).unwrap(),
+            ActivationFlush::Written
+        );
+        // 4. session/new must now be queued and flushable (would be Idle if stalled).
+        assert_eq!(
+            pump.flush_one(&mut transport).unwrap(),
+            ActivationFlush::Written
+        );
+        assert_eq!(
+            pump.flush_one(&mut transport).unwrap(),
+            ActivationFlush::Idle
+        );
+        push_frame(&mut pump, 3).await.unwrap();
+        let parts = pump.try_into_idle_parts().ok().expect("idle parts");
+        assert_eq!(
+            parts.session().external_session_id.as_str(),
+            "after-init-reply"
+        );
+    });
+}

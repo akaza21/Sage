@@ -1,4 +1,7 @@
-use crate::{adapter_pump::DurableActivityItem, adapter_pump::PumpJournalError};
+use crate::{
+    adapter_pump::DurableActivityItem, adapter_pump::JournalRejectReason,
+    adapter_pump::PumpJournalError,
+};
 use sage_acp_core::PumpIntent;
 use sage_acp_store::{AdapterActivityItemCommand, AdapterInboundEvent, ItemIngressCommand};
 use sage_core::limits::LIMITS;
@@ -11,11 +14,13 @@ pub(super) fn event_bytes(
     activity
         .provenance
         .validate_for_persistence()
-        .map_err(|_| PumpJournalError::Rejected)?;
-    let provenance_json =
-        serde_json::to_string(&activity.provenance).map_err(|_| PumpJournalError::Rejected)?;
+        .map_err(|_| PumpJournalError::Rejected(JournalRejectReason::ScopeOrShape))?;
+    let provenance_json = serde_json::to_string(&activity.provenance)
+        .map_err(|_| PumpJournalError::Rejected(JournalRejectReason::ScopeOrShape))?;
     if provenance_json.len() > LIMITS.wire.metadata_bytes as usize {
-        return Err(PumpJournalError::Rejected);
+        return Err(PumpJournalError::Rejected(
+            JournalRejectReason::PayloadTooLarge,
+        ));
     }
     let payload_bytes =
         super::command::verify_payload(&activity.payload, &activity.payload_digest)?;
@@ -36,7 +41,7 @@ pub(super) fn event_bytes(
         .and_then(|bytes| bytes.checked_add(provenance_json.len()))
         .and_then(|bytes| bytes.checked_add(activity.payload_digest.len()))
         .and_then(|bytes| bytes.checked_add(payload_bytes))
-        .ok_or(PumpJournalError::Rejected)
+        .ok_or(PumpJournalError::Rejected(JournalRejectReason::Capacity))
 }
 
 pub(super) fn convert(
@@ -44,7 +49,7 @@ pub(super) fn convert(
 ) -> Result<AdapterInboundEvent, PumpJournalError> {
     let provenance_digest = super::command::digest(
         serde_json::to_string(&activity.provenance)
-            .map_err(|_| PumpJournalError::Rejected)?
+            .map_err(|_| PumpJournalError::Rejected(JournalRejectReason::ScopeOrShape))?
             .as_bytes(),
     );
     Ok(AdapterInboundEvent::ActivityItem(Box::new(

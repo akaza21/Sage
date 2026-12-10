@@ -24,7 +24,7 @@ fn same_batch_permission_and_terminal_enters_teardown_without_response_or_handof
 
         assert!(matches!(
             pump.push_stdout_chunk(b"{}\n", 10).await,
-            Err(AdapterPumpError::TeardownRequired)
+            Err(AdapterPumpError::TeardownRequired(_))
         ));
         assert!(pump.teardown_required());
         assert!(!pump.completed_turn_ready());
@@ -50,7 +50,7 @@ fn permission_before_terminal_blocks_terminal_commit_and_handoff_without_respons
         assert!(!pump.completed_turn_ready());
         assert!(matches!(
             pump.push_stdout_chunk(b"{}\n", 11).await,
-            Err(AdapterPumpError::TeardownRequired)
+            Err(AdapterPumpError::TeardownRequired(_))
         ));
         assert!(pump.teardown_required());
         assert!(!pump.completed_turn_ready());

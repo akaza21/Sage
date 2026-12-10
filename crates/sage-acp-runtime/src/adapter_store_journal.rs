@@ -4,7 +4,10 @@ use sage_acp_protocol::lifecycle::ServerRequestState;
 use sage_acp_store::{RequestStateCommand, StoreError, StoreMutation, StoreMutationResult};
 
 use super::{
-    adapter_pump::{AdapterBatchJournal, DurableAdapterEvent, JournalReceipt, PumpJournalError},
+    adapter_pump::{
+        AdapterBatchJournal, DurableAdapterEvent, JournalReceipt, JournalRejectReason,
+        PumpJournalError,
+    },
     journal::{JournalError, JournalHandle, JournalLane},
     process_driver::{DriverClock, SystemDriverClock},
 };
@@ -112,13 +115,17 @@ impl AdapterBatchJournal for SqliteAdapterBatchJournal {
         let projection_revision = committed.projection_revision;
         let mut results = committed.results;
         let Some(StoreMutationResult::AdapterBatch(result)) = results.pop() else {
-            return Err(PumpJournalError::Rejected);
+            return Err(PumpJournalError::Rejected(
+                JournalRejectReason::ScopeOrShape,
+            ));
         };
         if !results.is_empty()
             || result.projection_revision != projection_revision
             || result.turn_cursor().projection_revision() != projection_revision
         {
-            return Err(PumpJournalError::Rejected);
+            return Err(PumpJournalError::Rejected(
+                JournalRejectReason::ScopeOrShape,
+            ));
         }
         let applied = result.disposition == sage_acp_store::MutationDisposition::Applied;
         let child_projection_epoch = result.child_projection_epoch;
@@ -182,10 +189,14 @@ impl AdapterBatchJournal for SqliteAdapterBatchJournal {
         let projection_revision = committed.projection_revision;
         let mut results = committed.results;
         let Some(StoreMutationResult::Entity(entity)) = results.pop() else {
-            return Err(PumpJournalError::Rejected);
+            return Err(PumpJournalError::Rejected(
+                JournalRejectReason::ScopeOrShape,
+            ));
         };
         if !results.is_empty() || entity.projection_revision != projection_revision {
-            return Err(PumpJournalError::Rejected);
+            return Err(PumpJournalError::Rejected(
+                JournalRejectReason::ScopeOrShape,
+            ));
         }
         Ok(projection_revision)
     }
@@ -358,7 +369,38 @@ fn store_error_variant(error: &StoreError) -> &'static str {
 fn map_journal(error: JournalError) -> PumpJournalError {
     match error {
         JournalError::Store(StoreError::CommitUnknown) => PumpJournalError::CommitUnknown,
-        _ => PumpJournalError::Rejected,
+        JournalError::Capacity { .. } | JournalError::Store(StoreError::Capacity { .. }) => {
+            PumpJournalError::Rejected(JournalRejectReason::Capacity)
+        }
+        JournalError::BatchLimit | JournalError::Store(StoreError::BatchShape) => {
+            PumpJournalError::Rejected(JournalRejectReason::BatchShape)
+        }
+        JournalError::Closed => PumpJournalError::Rejected(JournalRejectReason::Closed),
+        JournalError::SequenceExhausted | JournalError::Store(StoreError::CounterExhausted) => {
+            PumpJournalError::Rejected(JournalRejectReason::CounterExhausted)
+        }
+        JournalError::Deadline => PumpJournalError::Rejected(JournalRejectReason::Deadline),
+        JournalError::Store(StoreError::Conflict { .. }) => {
+            PumpJournalError::Rejected(JournalRejectReason::Conflict)
+        }
+        JournalError::Store(StoreError::InvalidTransition { .. }) => {
+            PumpJournalError::Rejected(JournalRejectReason::InvalidTransition)
+        }
+        JournalError::Store(StoreError::TerminalConflict { .. }) => {
+            PumpJournalError::Rejected(JournalRejectReason::TerminalConflict)
+        }
+        JournalError::Store(StoreError::Corrupt(_)) => {
+            PumpJournalError::Rejected(JournalRejectReason::Corrupt)
+        }
+        JournalError::Store(StoreError::PayloadTooLarge) => {
+            PumpJournalError::Rejected(JournalRejectReason::PayloadTooLarge)
+        }
+        JournalError::Store(StoreError::Database(_)) => {
+            PumpJournalError::Rejected(JournalRejectReason::Database)
+        }
+        JournalError::Store(
+            StoreError::RewindUnavailable { .. } | StoreError::RepositoryBusy(_),
+        ) => PumpJournalError::Rejected(JournalRejectReason::Other),
     }
 }
 

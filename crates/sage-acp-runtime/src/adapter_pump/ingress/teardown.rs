@@ -149,7 +149,9 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         if !self.pending.is_empty() && self.flush_deferred().await.is_err() {
             self.pending.clear();
             self.teardown = true;
-            return Err(AdapterPumpError::TeardownRequired);
+            return Err(AdapterPumpError::TeardownRequired(
+                super::super::error::TeardownReason::DeferredFlushFailed,
+            ));
         }
         self.pending.clear();
         self.teardown = true;
@@ -181,7 +183,9 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         {
             self.pending.clear();
             self.teardown = true;
-            return Err(AdapterPumpError::TeardownRequired);
+            return Err(AdapterPumpError::TeardownRequired(
+                super::super::error::TeardownReason::DeferredFlushFailed,
+            ));
         }
         self.pending.clear();
         self.teardown = true;

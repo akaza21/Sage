@@ -62,6 +62,31 @@ pub(super) fn agy_runtime(
     executable: &Path,
     ids: &str,
 ) -> AgyRuntime {
+    agy_runtime_with_profile(dir, root, executable, ids, None)
+}
+
+pub(super) fn agy_runtime_with_client_read(
+    dir: TestTempDir,
+    root: PathBuf,
+    executable: &Path,
+    ids: &str,
+) -> AgyRuntime {
+    static READ_ENABLED_PROFILE: std::sync::LazyLock<crate::StandardAcpProfile> =
+        std::sync::LazyLock::new(|| {
+            let mut profile = *crate::profile_for("antigravity").expect("antigravity profile");
+            profile.client_capabilities.read_text_file = true;
+            profile
+        });
+    agy_runtime_with_profile(dir, root, executable, ids, Some(&*READ_ENABLED_PROFILE))
+}
+
+fn agy_runtime_with_profile(
+    dir: TestTempDir,
+    root: PathBuf,
+    executable: &Path,
+    ids: &str,
+    profile_override: Option<&'static crate::StandardAcpProfile>,
+) -> AgyRuntime {
     let registration = Arc::new(AntigravityBindingRegistration::admitted_for_test(
         executable, "1.5.19",
     ));
@@ -78,13 +103,13 @@ pub(super) fn agy_runtime(
     )
     .expect("project root");
     let source: Arc<dyn StandardAcpBindingSource> = registration.clone();
-    let mut runtime = Box::new(StandardAcpRuntimeFactory::from_admitted_binding(
-        source,
-        binding,
-        project_root,
-    ))
-    .construct(epoch, session_id.clone())
-    .expect("construct");
+    let factory = StandardAcpRuntimeFactory::from_admitted_binding(source, binding, project_root);
+    let mut runtime = match profile_override {
+        Some(profile) => factory.construct_with_profile(profile, epoch, session_id.clone()),
+        None => Box::new(factory)
+            .construct(epoch, session_id.clone())
+            .expect("construct"),
+    };
     let owner = RuntimeOwner {
         project_id,
         chat_id: SageChatId::parse(format!("chat-{ids}")).unwrap(),

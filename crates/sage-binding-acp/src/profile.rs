@@ -162,7 +162,7 @@ pub const PROFILES: &[StandardAcpProfile] = &[
         version_probe_args: &["--version"],
         version_shape: StandardAcpVersionShape::DottedNumeric,
         client_capabilities: StandardAcpClientCapabilities {
-            read_text_file: true,
+            read_text_file: false,
             write_text_file: false,
         },
         package_manifest: None,

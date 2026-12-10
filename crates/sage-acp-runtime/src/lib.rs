@@ -38,8 +38,8 @@ pub use adapter_pump::normalized_payload_bytes;
 pub use adapter_pump::steer::steered_prompt_item;
 pub use adapter_pump::{
     AdapterBatchJournal, AdapterPump, AdapterPumpError, CompletedPumpParts, DurableActivityItem,
-    DurableAdapterEvent, FlushDisposition, JournalReceipt, NonfatalRefusal, PumpJournalError,
-    QueueDisposition, SessionPumpIntent, SessionScope, TurnScope,
+    DurableAdapterEvent, FlushDisposition, JournalReceipt, JournalRejectReason, NonfatalRefusal,
+    PumpJournalError, QueueDisposition, SessionPumpIntent, SessionScope, TeardownReason, TurnScope,
 };
 pub use adapter_store_journal::SqliteAdapterBatchJournal;
 pub use bounded_thread::{BoundedThread, ThreadWaitError};

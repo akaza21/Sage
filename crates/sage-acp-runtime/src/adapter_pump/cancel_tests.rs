@@ -101,7 +101,7 @@ fn exact_plus_one_is_rejected_without_an_unbounded_pending_collection() {
         }
         assert!(matches!(
             pump.push_stdout_chunk(b"{}\n", 10).await,
-            Err(AdapterPumpError::TeardownRequired)
+            Err(AdapterPumpError::TeardownRequired(_))
         ));
     });
 }
@@ -136,7 +136,7 @@ fn foreign_owner_and_commit_failure_publish_no_cancellation_response() {
                 20,
             )
             .await,
-            Err(AdapterPumpError::TeardownRequired)
+            Err(AdapterPumpError::TeardownRequired(_))
         ));
         assert!(shared.0.lock().unwrap().resolutions.is_empty());
     });
@@ -166,7 +166,7 @@ fn full_control_queue_fails_closed_without_writing_a_cancellation_response() {
                 20,
             )
             .await,
-            Err(AdapterPumpError::TeardownRequired)
+            Err(AdapterPumpError::TeardownRequired(_))
         ));
         let state = shared.0.lock().unwrap();
         assert_eq!(state.request_states, [ServerRequestState::Cancelled]);

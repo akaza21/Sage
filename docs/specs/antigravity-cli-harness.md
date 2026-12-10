@@ -123,8 +123,8 @@ Two capabilities exist in `agy` CLI today that ACP v1 does **not** yet expose ov
      - `harness_id: "antigravity"`, `binding_id: "antigravity-acp"`
      - `launch: StandardAcpLaunch::DirectExecutable`
      - `fixed_args: &["acp"]`, `version_probe_args: &["--version"]`, `version_shape: StandardAcpVersionShape::DottedNumeric`
-     - `client_capabilities: StandardAcpClientCapabilities { read_text_file: true, write_text_file: false }`
-       - **Critical rationale (`write_text_file: false`)**: In `accept-edits` and `auto` modes, `agy acp` performs workspace file writes natively under its own mode/sandbox/diff engine without emitting `session/request_permission`. Setting `write_text_file: true` would conflict with `client_fs.rs:98-107` (which requires a written single-use `self.permissions` approval for the sole pending tool and enforces a 256 KiB cap), causing every edit to fail with `-32000` (`noMatchingWrittenApproval`). Leaving `write_text_file: false` keeps `agy acp`'s native atomic writes + inline diff streaming working seamlessly while `read_text_file: true` activates once `client_fs_read.rs` lands in AGY-06.
+     - `client_capabilities: StandardAcpClientCapabilities { read_text_file: false, write_text_file: false }`
+       - **Critical rationale (`read_text_file: false, write_text_file: false`)**: In `accept-edits` and `auto` modes, `agy acp` performs workspace file reads and writes natively under its own `--sandbox` + `--add-dir` + mode engine without emitting `session/request_permission`. Leaving both flags `false` keeps `agy acp`'s native file reads, atomic writes, and inline diff streaming working seamlessly (matching Claude Code, Codex, and Pi) without routing large workspace files over JSON-RPC stdio; the hardened `client_fs_read.rs` handler remains available for read-enabled ACP profiles.
      - `package_manifest: None` (standalone Go binary, not an npm shim)
      - `other_tool_label: "Tool"` (respects `harness-render-contract.md` ban on harness names as tool labels)
      - `task_tool_lifecycle: true`, `vendor_updates: &[]`
@@ -345,7 +345,7 @@ New and updated modules in `standard_acp/` and shared ACP code:
 
 ### 4.6 Safe `fs/read_text_file` Handler (`runtime/ingress/client_fs_read.rs`)
 
-Currently `client_fs.rs:29-30` unconditionally refuses `fs/read_text_file` with `-32000` even when `clientCapabilities.fs.readTextFile: true` is advertised.
+When a profile opts into `clientCapabilities.fs.readTextFile: true` (Antigravity itself advertises `false` so `agy` uses its native reader), `client_fs_read.rs` serves bounded workspace reads safely; when `read_text_file: false`, `fs/read_text_file` returns `-32000` cleanly without tearing down.
 
 **New Bounded Implementation**:
 - Request shape (ACP v1): `params: { sessionId: string, path: string, line?: number (1-based), limit?: number }`. Reject unexpected types or extra unknown keys with `-32602`.
@@ -355,7 +355,7 @@ Currently `client_fs.rs:29-30` unconditionally refuses `fs/read_text_file` with 
   3. Read at most `MAX_CLIENT_READ_BYTES = 512 * 1024` bytes (plus 1 sentinel byte to detect overflow). If file exceeds 512 KiB and no bounded `line`/`limit` slice fits within 512 KiB, refuse with `-32000`.
   4. Validate UTF-8 (reject binary files cleanly with `-32000`).
   5. If `line` (1-based, >= 1) and/or `limit` (>= 1, capped at `10_000` lines) are supplied, slice lines accurately; otherwise return full text.
-- Response: `{"jsonrpc":"2.0","id":wire_id,"result":{"content":"<utf8 text>"}}` via `EgressToken::client_fs_response()`.
+- Response: `{"jsonrpc":"2.0","id":wire_id,"result":{"content":"<utf8 text>"}}` via `EgressToken::harness_reply(HarnessReplyKind::FsRead)` (checked against `LIMITS.wire.frame_bytes` after JSON encoding, falling back to `-32000` if escaping overflows the frame cap).
 - Read-only operations are permitted across all `SessionAccessMode`s (including `ReadOnly` and `Plan`).
 
 ### 4.7 Mid-Turn Steering, `session/cancel` Early-Stop Gating, Terminal Cleanup & Streaming Coalescing
@@ -562,7 +562,7 @@ flowchart LR
    ```
    Includes:
    - **Deterministic NDJSON ACP Replay Fixtures** (`src-tauri/tests/fixtures/harness-traces/antigravity/`): Sanitized recordings from live `agy acp v1.5.19` with `<workspace>` placeholder materialization covering:
-     1. `initialize` (`auth.terminal: true`, `write_text_file: false`) -> `session/new` -> `available_commands_update` + `usage_update` (`size: 1048576`) -> streaming thought/text -> tool call + `fs/read_text_file` + native file edit diff -> prompt `usage`;
+     1. `initialize` (`auth.terminal: true`, `read_text_file: false`, `write_text_file: false`) -> `session/new` -> `available_commands_update` + `usage_update` (`size: 1048576`) -> streaming thought/text -> tool call + `fs/read_text_file` refusal (`-32000`) + native file edit diff -> prompt `usage`;
      2. `-32000` multi-method `authMethods` (untyped `oauth-personal`, `oauth-business`, `gemini-api-key`, `agent-platform` + `terminal-login`) -> `authenticate` -> `session/new`;
      3. `configOptions` (`model`, `thought_level`, `mode`) -> switching `model` to `gemini-4-carbon` (shrinking `thought_level`) and `gemini-pro-orchestrator` (removing `thought_level` -> `confirmed_effort = None`) -> `current_mode_update` + absent `auto` mode;
      4. `elicitation/create` with `q0`/`q0_other` multi-question form + concurrent forwarded subagent question;

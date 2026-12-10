@@ -138,13 +138,32 @@ impl StandardAcpRuntime {
         token: EgressToken,
         resolution: EgressResolution,
     ) -> Result<(), AdapterRuntimeError> {
-        if token.is_client_fs_response() {
-            return matches!(
-                resolution,
-                EgressResolution::Queued | EgressResolution::Written
-            )
-            .then_some(())
-            .ok_or(AdapterRuntimeError::MandatoryDenyTeardown);
+        if token.is_reply() {
+            let reply_kind = token
+                .reply_kind()
+                .map(|kind| kind.as_str())
+                .unwrap_or("unknown");
+            return match resolution {
+                EgressResolution::Queued | EgressResolution::Written => Ok(()),
+                EgressResolution::WriteZeroBytes => {
+                    tracing::warn!(
+                        reply_kind,
+                        "ACP harness reply write returned zero bytes; leaving process-exit path to settle"
+                    );
+                    Ok(())
+                }
+                EgressResolution::QueueRejected => {
+                    tracing::warn!(
+                        reply_kind,
+                        "ACP harness reply queue rejected; returning non-mandatory backpressure"
+                    );
+                    Ok(())
+                }
+                EgressResolution::DeliveryUnknown => {
+                    self.delivery_unknown = Some(0);
+                    Err(AdapterRuntimeError::ReplyUndeliverable)
+                }
+            };
         }
         if let Some(request_id) = token
             .deny_request()

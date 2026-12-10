@@ -202,7 +202,7 @@ async fn idle_dialog_cancellation_write_failures_require_teardown_before_and_bet
             activation
                 .parts
                 .accept_idle_batch(batch, &mut FailedIdleWrite(unknown)),
-            Err(sage_acp_runtime::AdapterPumpError::TeardownRequired)
+            Err(sage_acp_runtime::AdapterPumpError::TeardownRequired(_))
         ));
         assert!(
             activation
@@ -224,7 +224,7 @@ async fn idle_dialog_cancellation_write_failures_require_teardown_before_and_bet
                 &mut FailedIdleWrite(unknown)
             )
             .await,
-            Err(sage_acp_runtime::AdapterPumpError::TeardownRequired)
+            Err(sage_acp_runtime::AdapterPumpError::TeardownRequired(_))
         ));
         assert_eq!(fixture.item_count(), 0);
         let mut transport = Capture::default();

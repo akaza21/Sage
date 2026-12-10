@@ -122,7 +122,7 @@ fn every_profile_offers_remediation_and_passes_through_only_its_own_variables() 
 #[test]
 fn antigravity_profile_truthfully_advertises_filesystem_capabilities() {
     let profile = profile_for("antigravity").expect("Antigravity profile");
-    assert!(profile.client_capabilities.read_text_file);
+    assert!(!profile.client_capabilities.read_text_file);
     assert!(!profile.client_capabilities.write_text_file);
     assert_eq!(profile.fixed_args, ["acp"]);
 }

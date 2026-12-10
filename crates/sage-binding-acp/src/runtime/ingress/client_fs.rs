@@ -5,8 +5,12 @@ use sage_workspace::atomic_write_windows::atomic_write;
 
 use serde_json::{Value, json};
 
-use sage_acp_core::{AdapterBatch, AdapterEgress, AdapterEvent, AdapterRuntimeError, EgressToken};
+use sage_acp_core::{
+    AdapterBatch, AdapterEgress, AdapterEvent, AdapterRuntimeError, EgressToken, HarnessReplyKind,
+    json_bytes,
+};
 use sage_acp_protocol::{contract::SafeText, intent::NormalizedPayload};
+use sage_core::limits::LIMITS;
 
 use super::super::{PermissionReply, PermissionState, StandardAcpRuntime, outbound};
 use super::created_file::target_absent;
@@ -22,18 +26,37 @@ impl StandardAcpRuntime {
         let (_, _, wire_id) = super::super::permission_identity(value.get("id"))?;
         let method = value.get("method").and_then(Value::as_str).unwrap_or("");
         if method == "fs/read_text_file" {
-            let response = match self.read_client_file(&value) {
-                Ok(content) => json!({"jsonrpc":"2.0","id":wire_id,"result":{"content":content}}),
-                Err(code) => json!({
-                    "jsonrpc":"2.0","id":wire_id,
-                    "error":{"code":code,"message":if code == -32602 { "Invalid params" } else { "Request refused" }}
-                }),
+            let (response, kind) = match self.read_client_file(&value) {
+                Ok(content) => {
+                    let ok_reply =
+                        json!({"jsonrpc":"2.0","id":wire_id,"result":{"content":content}});
+                    if json_bytes(&ok_reply)
+                        .is_some_and(|bytes| bytes <= LIMITS.wire.frame_bytes as usize)
+                    {
+                        (ok_reply, HarnessReplyKind::FsRead)
+                    } else {
+                        (
+                            json!({
+                                "jsonrpc":"2.0","id":wire_id,
+                                "error":{"code":-32000,"message":"Response too large; use line/limit"}
+                            }),
+                            HarnessReplyKind::Rejected,
+                        )
+                    }
+                }
+                Err(code) => (
+                    json!({
+                        "jsonrpc":"2.0","id":wire_id,
+                        "error":{"code":code,"message":if code == -32602 { "Invalid params" } else { "Request refused" }}
+                    }),
+                    HarnessReplyKind::Rejected,
+                ),
             };
             return AdapterBatch::new(
                 Vec::new(),
                 vec![AdapterEgress::new(
                     outbound(response)?,
-                    EgressToken::client_fs_response(),
+                    EgressToken::harness_reply(kind),
                 )],
             );
         }
@@ -62,23 +85,32 @@ impl StandardAcpRuntime {
         } else {
             Vec::new()
         };
-        let response = match result {
-            Ok(()) => json!({"jsonrpc":"2.0","id":wire_id,"result":{}}),
-            Err(code) => json!({
-                "jsonrpc":"2.0","id":wire_id,
-                "error":{"code":code,"message":if code == -32601 { "Method not found" } else { "Request refused" }}
-            }),
+        let (response, kind) = match result {
+            Ok(()) => (
+                json!({"jsonrpc":"2.0","id":wire_id,"result":{}}),
+                HarnessReplyKind::FsWrite,
+            ),
+            Err(code) => (
+                json!({
+                    "jsonrpc":"2.0","id":wire_id,
+                    "error":{"code":code,"message":if code == -32601 { "Method not found" } else { "Request refused" }}
+                }),
+                HarnessReplyKind::Rejected,
+            ),
         };
         AdapterBatch::new(
             events,
             vec![AdapterEgress::new(
                 outbound(response)?,
-                EgressToken::client_fs_response(),
+                EgressToken::harness_reply(kind),
             )],
         )
     }
 
     fn write_client_file(&mut self, value: &Value) -> Result<(), i32> {
+        if !self.profile.client_capabilities.write_text_file {
+            return Err(-32000);
+        }
         let params = value
             .get("params")
             .and_then(Value::as_object)

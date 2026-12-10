@@ -3,26 +3,129 @@ use sage_acp_core::{HarnessAdapter, ResourceMapper};
 
 use super::super::{
     DriverError, ProcessTreeControl, StdinTransport, TeardownCause, TeardownDetail, TreeLeaseOwner,
-    types::tree_exit,
+    types::{StructuredTeardown, tree_exit},
 };
 use super::{DriverState, ProcessAdapterDriver};
 
-fn pump_error_summary(error: &AdapterPumpError) -> &'static str {
+fn structured_pump_error(error: &AdapterPumpError) -> StructuredTeardown {
     match error {
-        AdapterPumpError::Intent => "adapter event or command has stale or foreign intent",
-        AdapterPumpError::NoActiveTurn => "there is no exact active turn for cancellation",
-        AdapterPumpError::TeardownRequired => "adapter runtime tore down fail closed",
-        AdapterPumpError::BatchCapacity => "adapter batch exceeded a frozen count or byte limit",
-        AdapterPumpError::Backpressure => "adapter egress is backpressured at capacity",
-        AdapterPumpError::Journal(_) => "durable adapter journal failed",
-        AdapterPumpError::BootstrapRequired => "projection ownership changed",
-        AdapterPumpError::RecoveryRequired => "projection delivery failed",
-        AdapterPumpError::Frame(_) => "harness sent a malformed protocol frame",
-        AdapterPumpError::Refused(_) => "harness refused the request",
-        AdapterPumpError::Adapter(sage_acp_core::AdapterRuntimeError::HarnessTurnRefused) => {
-            crate::adapter_pump::JOINED_TURN_REFUSED
+        AdapterPumpError::Intent => StructuredTeardown {
+            class: "staleIntent",
+            resource: None,
+            limit: None,
+            item_kind: None,
+            summary: "adapter event or command has stale or foreign intent",
+        },
+        AdapterPumpError::NoActiveTurn => StructuredTeardown {
+            class: "noActiveTurn",
+            resource: Some("turn"),
+            limit: None,
+            item_kind: None,
+            summary: "there is no exact active turn for cancellation",
+        },
+        AdapterPumpError::TeardownRequired(reason) => StructuredTeardown {
+            class: reason.class(),
+            resource: reason.resource(),
+            limit: None,
+            item_kind: None,
+            summary: reason.summary(),
+        },
+        AdapterPumpError::BatchCapacity => StructuredTeardown {
+            class: "batchCapacity",
+            resource: Some("batch"),
+            limit: Some(
+                sage_core::limits::LIMITS
+                    .queues
+                    .journal_bytes_per_transaction,
+            ),
+            item_kind: None,
+            summary: "adapter batch exceeded a frozen count or byte limit",
+        },
+        AdapterPumpError::Backpressure => StructuredTeardown {
+            class: "backpressure",
+            resource: Some("egress"),
+            limit: Some(sage_core::limits::LIMITS.queues.egress_bytes),
+            item_kind: None,
+            summary: "adapter egress is backpressured at capacity",
+        },
+        AdapterPumpError::Journal(crate::PumpJournalError::CommitUnknown) => StructuredTeardown {
+            class: "journalCommitUnknown",
+            resource: Some("journal"),
+            limit: None,
+            item_kind: None,
+            summary: "durable adapter journal failed",
+        },
+        AdapterPumpError::Journal(crate::PumpJournalError::Rejected(reason)) => {
+            StructuredTeardown {
+                class: reason.as_str(),
+                resource: Some("journal"),
+                limit: None,
+                item_kind: None,
+                summary: "durable adapter journal failed",
+            }
         }
-        AdapterPumpError::Adapter(_) => "harness adapter rejected the exchange",
+        AdapterPumpError::BootstrapRequired => StructuredTeardown {
+            class: "bootstrapRequired",
+            resource: Some("projection"),
+            limit: None,
+            item_kind: None,
+            summary: "projection ownership changed",
+        },
+        AdapterPumpError::RecoveryRequired => StructuredTeardown {
+            class: "recoveryRequired",
+            resource: Some("projection"),
+            limit: None,
+            item_kind: None,
+            summary: "projection delivery failed",
+        },
+        AdapterPumpError::Frame(_) => StructuredTeardown {
+            class: "frame",
+            resource: Some("wire"),
+            limit: Some(sage_core::limits::LIMITS.wire.frame_bytes),
+            item_kind: None,
+            summary: "harness sent a malformed protocol frame",
+        },
+        AdapterPumpError::Refused(_) => StructuredTeardown {
+            class: "refused",
+            resource: None,
+            limit: None,
+            item_kind: None,
+            summary: "harness refused the request",
+        },
+        AdapterPumpError::Adapter(sage_acp_core::AdapterRuntimeError::HarnessTurnRefused) => {
+            StructuredTeardown {
+                class: "harnessTurnRefused",
+                resource: Some("turn"),
+                limit: None,
+                item_kind: None,
+                summary: crate::adapter_pump::JOINED_TURN_REFUSED,
+            }
+        }
+        AdapterPumpError::Adapter(sage_acp_core::AdapterRuntimeError::ReplyUndeliverable) => {
+            StructuredTeardown {
+                class: "replyUndeliverable",
+                resource: Some("egress"),
+                limit: None,
+                item_kind: None,
+                summary: "harness reply could not be delivered",
+            }
+        }
+        AdapterPumpError::Adapter(sage_acp_core::AdapterRuntimeError::MandatoryDenyTeardown) => {
+            StructuredTeardown {
+                class: "mandatoryDenyTeardown",
+                resource: Some("permissions"),
+                limit: None,
+                item_kind: None,
+                summary: "harness adapter rejected the exchange",
+            }
+        }
+        AdapterPumpError::Adapter(_) => StructuredTeardown {
+            class: "adapterError",
+            resource: Some("adapter"),
+            limit: None,
+            item_kind: None,
+            summary: "harness adapter rejected the exchange",
+        },
     }
 }
 
@@ -109,7 +212,9 @@ where
             (_, Some(TeardownDetail::Exit(exit))) => {
                 sage_acp_core::harness_exited_with_error(exit, self.harness_error.as_deref())
             }
-            (_, Some(TeardownDetail::Summary(summary))) => sage_acp_core::protocol_error(summary),
+            (_, Some(TeardownDetail::Structured(structured))) => {
+                sage_acp_core::protocol_error(structured.summary)
+            }
             (_, Some(TeardownDetail::Frame(failure))) => {
                 sage_acp_core::protocol_error(&failure.summary())
             }
@@ -178,7 +283,7 @@ where
         {
             return DriverError::Refused(nonfatal_refusal);
         }
-        let summary = pump_error_summary(&error);
+        let structured = structured_pump_error(&error);
         let (cause, detail) = match error {
             AdapterPumpError::Frame(failure) => (
                 TeardownCause::ProtocolFailure,
@@ -188,11 +293,11 @@ where
                 sage_acp_core::AdapterRuntimeError::MandatoryDenyTeardown,
             ) => (
                 TeardownCause::MandatoryDenyFailure,
-                Some(TeardownDetail::Summary(summary)),
+                Some(TeardownDetail::Structured(structured)),
             ),
             _ => (
                 TeardownCause::PumpFailure,
-                Some(TeardownDetail::Summary(summary)),
+                Some(TeardownDetail::Structured(structured)),
             ),
         };
         self.latch_detailed(cause, detail)
@@ -208,6 +313,7 @@ where
         detail: Option<TeardownDetail>,
     ) -> DriverError {
         if matches!(self.state, DriverState::Running) {
+            log_teardown_latch(&cause, detail.as_ref());
             self.transport.close();
             if self
                 .pending_exit
@@ -220,5 +326,52 @@ where
             self.teardown_detail = detail;
         }
         DriverError::TeardownRequired(self.teardown_cause().unwrap_or(cause))
+    }
+}
+
+fn log_teardown_latch(cause: &TeardownCause, detail: Option<&TeardownDetail>) {
+    match detail {
+        Some(TeardownDetail::Structured(s)) => {
+            tracing::warn!(
+                teardown_cause = ?cause,
+                teardown_class = s.class,
+                teardown_resource = s.resource.unwrap_or("none"),
+                teardown_limit = s.limit,
+                item_kind = s.item_kind.unwrap_or("none"),
+                summary = s.summary,
+                "ACP process driver latched teardown"
+            );
+        }
+        Some(TeardownDetail::Frame(failure)) => {
+            tracing::warn!(
+                teardown_cause = ?cause,
+                teardown_class = "frame",
+                teardown_resource = "wire",
+                frame_kind = ?failure.kind,
+                frame_method = failure
+                    .method
+                    .as_ref()
+                    .map(|tag| tag.as_str())
+                    .unwrap_or("none"),
+                "ACP process driver latched teardown"
+            );
+        }
+        Some(TeardownDetail::Exit(exit)) => {
+            tracing::warn!(
+                teardown_cause = ?cause,
+                teardown_class = "processExit",
+                teardown_resource = "process",
+                exit = ?exit,
+                "ACP process driver latched teardown"
+            );
+        }
+        None => {
+            tracing::warn!(
+                teardown_cause = ?cause,
+                teardown_class = "unspecified",
+                teardown_resource = "none",
+                "ACP process driver latched teardown"
+            );
+        }
     }
 }

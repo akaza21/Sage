@@ -92,6 +92,8 @@ pub enum AdapterRuntimeError {
     BatchBytes,
     #[error("mandatory deny egress failed closed and requires teardown")]
     MandatoryDenyTeardown,
+    #[error("harness reply could not be delivered")]
+    ReplyUndeliverable,
     #[error("egress resolution does not match the reserved adapter intent")]
     EgressIntent,
 }

@@ -2,16 +2,13 @@ use sage_acp_core::{
     AdapterCommand, AdapterEgress, AdapterRuntimeError, EgressResolution, EgressTransport,
     FrameWriteOutcome, HarnessAdapter, ReservedQueue, ResourceMapper,
 };
-use sage_acp_protocol::{
-    contract::{RequiredText, SageServerRequestId},
-    lifecycle::ServerRequestState,
-};
+use sage_acp_protocol::contract::RequiredText;
 use sage_core::limits::LIMITS;
 
 use super::{
     AdapterPump, FlushDisposition, QueueDisposition,
     batch_journal::{AdapterBatchJournal, PumpJournalError},
-    error::AdapterPumpError,
+    error::{AdapterPumpError, TeardownReason},
 };
 
 pub(super) fn queue() -> Result<ReservedQueue<AdapterEgress>, AdapterPumpError> {
@@ -44,15 +41,31 @@ pub(crate) fn write_idle_egress(
         if value.token().is_mandatory() {
             adapter
                 .commit_mandatory_egress(value.token())
-                .map_err(|_| AdapterPumpError::TeardownRequired)?;
+                .map_err(|_| {
+                    AdapterPumpError::TeardownRequired(TeardownReason::MandatoryCommitFailed)
+                })?;
         }
         adapter
             .resolve_egress(value.token().clone(), EgressResolution::Queued)
-            .map_err(|_| AdapterPumpError::TeardownRequired)?;
+            .map_err(|_| {
+                AdapterPumpError::TeardownRequired(TeardownReason::EgressResolutionFailed)
+            })?;
+        let is_reply = value.token().is_reply();
         let resolution = EgressResolution::from(transport.write(value.frame()));
         let result = adapter.resolve_egress(value.into_token(), resolution);
-        if resolution != EgressResolution::Written || result.is_err() {
-            return Err(AdapterPumpError::TeardownRequired);
+        if result.is_err() {
+            return Err(AdapterPumpError::TeardownRequired(if is_reply {
+                TeardownReason::ReplyUndeliverable
+            } else {
+                TeardownReason::IdleEgressFailed
+            }));
+        }
+        if resolution != EgressResolution::Written
+            && !(is_reply && resolution == EgressResolution::WriteZeroBytes)
+        {
+            return Err(AdapterPumpError::TeardownRequired(
+                TeardownReason::IdleEgressFailed,
+            ));
         }
     }
     Ok(())
@@ -69,113 +82,6 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         self.ensure_live()?;
         let egress = self.adapter.command(command)?;
         self.enqueue(egress)
-    }
-
-    pub async fn resolve_permission(
-        &mut self,
-        request_id: &SageServerRequestId,
-        decision: sage_acp_protocol::permissions::PermissionDecision,
-        now_millis: i64,
-    ) -> Result<(), AdapterPumpError> {
-        self.ensure_live()?;
-        let Some(pending) = self
-            .pending_permissions
-            .iter()
-            .find(|pending| &pending.intent.request_id == request_id)
-        else {
-            let withdrawn = self
-                .withdrawn_permissions
-                .iter()
-                .position(|id| id == request_id);
-            return match withdrawn {
-                Some(index) => {
-                    self.withdrawn_permissions.remove(index);
-                    Ok(())
-                }
-                None => Err(AdapterPumpError::Intent),
-            };
-        };
-        if pending.settles_as.is_some() {
-            return Err(AdapterPumpError::Intent);
-        }
-        if decision == sage_acp_protocol::permissions::PermissionDecision::Ask {
-            let None = sage_acp_core::resolve_later_permission(
-                request_id,
-                &sage_acp_protocol::permissions::PermissionDecision::Ask,
-                None,
-            )
-            .map_err(|_| AdapterPumpError::Intent)?
-            else {
-                return Err(AdapterPumpError::Intent);
-            };
-            return Ok(());
-        }
-        let allowed = decision.resolves_allowed();
-        let intent = pending.intent.clone();
-        let egress = self.adapter.command(AdapterCommand::ResolvePermission {
-            request_id: SageServerRequestId::parse(intent.external_request_id.as_str())
-                .map_err(|_| AdapterPumpError::Intent)?,
-            decision,
-        })?;
-        if egress.token().is_mandatory()
-            && self
-                .adapter
-                .commit_mandatory_egress(egress.token())
-                .is_err()
-        {
-            self.teardown = true;
-            return Err(AdapterPumpError::TeardownRequired);
-        }
-        let (committed, settles_as) = if allowed {
-            (
-                ServerRequestState::AllowCommitted,
-                ServerRequestState::ResolvedAllowed,
-            )
-        } else {
-            (
-                ServerRequestState::DeclineCommitted,
-                ServerRequestState::ResolvedDeclined,
-            )
-        };
-        let revision = match self
-            .journal
-            .transition_permission(&intent, committed, now_millis)
-            .await
-        {
-            Ok(revision) => revision,
-            Err(error @ PumpJournalError::CommitUnknown) => {
-                self.teardown = true;
-                return Err(AdapterPumpError::Journal(error));
-            }
-            Err(PumpJournalError::Rejected) => {
-                self.teardown = true;
-                return Err(AdapterPumpError::TeardownRequired);
-            }
-        };
-        self.publish_revision(revision)?;
-        self.enqueue(egress)?;
-        let revision = match self
-            .journal
-            .transition_permission(&intent, ServerRequestState::ResponseQueued, now_millis)
-            .await
-        {
-            Ok(revision) => revision,
-            Err(error @ PumpJournalError::CommitUnknown) => {
-                self.teardown = true;
-                return Err(AdapterPumpError::Journal(error));
-            }
-            Err(PumpJournalError::Rejected) => {
-                self.teardown = true;
-                return Err(AdapterPumpError::TeardownRequired);
-            }
-        };
-        let pending = self
-            .pending_permissions
-            .iter_mut()
-            .find(|pending| &pending.intent.request_id == request_id)
-            .ok_or(AdapterPumpError::TeardownRequired)?;
-        pending.settles_as = Some(settles_as);
-        self.publish_revision(revision)
     }
 
     pub fn queue_prompt(
@@ -270,14 +176,22 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             FrameWriteOutcome::ZeroByteFailure => FlushDisposition::ZeroBytes,
             FrameWriteOutcome::DeliveryUnknown { .. } => FlushDisposition::DeliveryUnknown,
         };
+        let is_reply = egress.token().is_reply();
         let result = self.adapter.resolve_egress(egress.into_token(), resolution);
         let delivery_unknown = disposition == FlushDisposition::DeliveryUnknown;
         if delivery_unknown || (mandatory && disposition != FlushDisposition::Written) {
             self.teardown = true;
         }
+        if delivery_unknown && is_reply {
+            return Ok(disposition);
+        }
         if result.is_err() {
             self.teardown = true;
-            return Err(AdapterPumpError::TeardownRequired);
+            return Err(AdapterPumpError::TeardownRequired(if is_reply {
+                TeardownReason::ReplyUndeliverable
+            } else {
+                TeardownReason::EgressResolutionFailed
+            }));
         }
         if disposition == FlushDisposition::Written
             && let Some(request) = written_permission
@@ -294,7 +208,9 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         if delivery_unknown {
             Ok(disposition)
         } else if self.teardown {
-            Err(AdapterPumpError::TeardownRequired)
+            Err(AdapterPumpError::TeardownRequired(
+                TeardownReason::MandatoryEgressFailed,
+            ))
         } else {
             Ok(disposition)
         }
@@ -318,7 +234,9 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         let intent = pending.intent.clone();
         let settles_as = pending
             .settles_as
-            .ok_or(AdapterPumpError::TeardownRequired)?;
+            .ok_or(AdapterPumpError::TeardownRequired(
+                TeardownReason::PermissionStateMismatch,
+            ))?;
         let revision = match self
             .journal
             .transition_permission(&intent, settles_as, now_millis)
@@ -329,9 +247,11 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                 self.teardown = true;
                 return Err(AdapterPumpError::Journal(error));
             }
-            Err(PumpJournalError::Rejected) => {
+            Err(PumpJournalError::Rejected(reason)) => {
                 self.teardown = true;
-                return Err(AdapterPumpError::TeardownRequired);
+                return Err(AdapterPumpError::TeardownRequired(
+                    TeardownReason::JournalRejected(reason),
+                ));
             }
         };
         self.pending_permissions.swap_remove(index);
@@ -373,13 +293,28 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         } else {
             self.egress.try_push_data_with(bytes, || value)
         };
-        if result.is_err() {
+        if let Err(queue_error) = result {
+            let reply_kind = token.reply_kind().map(|kind| kind.as_str());
+            tracing::warn!(
+                ?queue_error,
+                is_control = control,
+                is_reply = token.is_reply(),
+                reply_kind = reply_kind.unwrap_or("none"),
+                bytes,
+                "adapter pump egress queue rejected frame"
+            );
             let resolved = self
                 .adapter
                 .resolve_egress(token, EgressResolution::QueueRejected);
             if mandatory || resolved.is_err() {
                 self.teardown = true;
-                return Err(AdapterPumpError::TeardownRequired);
+                return Err(AdapterPumpError::TeardownRequired(if mandatory {
+                    TeardownReason::MandatoryEgressFailed
+                } else if reply_kind.is_some() {
+                    TeardownReason::ReplyUndeliverable
+                } else {
+                    TeardownReason::EgressResolutionFailed
+                }));
             }
             return Err(AdapterPumpError::Backpressure);
         }
@@ -389,7 +324,9 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             .is_err()
         {
             self.teardown = true;
-            return Err(AdapterPumpError::TeardownRequired);
+            return Err(AdapterPumpError::TeardownRequired(
+                TeardownReason::EgressResolutionFailed,
+            ));
         }
         Ok(QueueDisposition::Queued)
     }

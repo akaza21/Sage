@@ -2133,3 +2133,93 @@ fn malformed_and_oversized_frame_teardowns_surface_actionable_redacted_diagnosti
         assert!(msg.contains("(method: huge/frame)"), "{msg}");
     });
 }
+
+#[test]
+fn latch_detailed_emits_one_structured_redacted_tracing_warning() {
+    use std::collections::BTreeMap;
+
+    #[derive(Default)]
+    struct CaptureVisitor(BTreeMap<String, String>);
+
+    impl tracing::field::Visit for CaptureVisitor {
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            self.0.insert(field.name().to_owned(), format!("{value:?}"));
+        }
+
+        fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+            self.0.insert(field.name().to_owned(), value.to_owned());
+        }
+    }
+
+    struct CaptureSubscriber(Arc<Mutex<Vec<BTreeMap<String, String>>>>);
+
+    impl tracing::Subscriber for CaptureSubscriber {
+        fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
+            *metadata.level() <= tracing::Level::WARN
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            let mut visitor = CaptureVisitor::default();
+            event.record(&mut visitor);
+            self.0.lock().expect("capture lock").push(visitor.0);
+        }
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let subscriber = CaptureSubscriber(Arc::clone(&events));
+    let dispatch = tracing::Dispatch::new(subscriber);
+    let _guard = tracing::dispatcher::set_default(&dispatch);
+
+    runtime().block_on(async {
+        let (mut driver, shared, _, _) = build_driver(
+            vec![owned(vec![item(identity_one("secret-prompt-body"))])],
+            VecDeque::new(),
+        );
+        shared.0.lock().expect("shared").commit_error = Some(PumpJournalError::Rejected(
+            crate::JournalRejectReason::Capacity,
+        ));
+        let mailbox = DriverMailbox::new().expect("mailbox");
+        mailbox
+            .try_push_chunk(b"{\"secret\":\"sk-live-secret-99\"}\n".to_vec())
+            .expect("chunk");
+        // Trigger immediate commit rejection on a second frame or explicit flush.
+        driver.run_next(&mailbox).await.expect("deferred");
+        mailbox
+            .signal_reader_terminal(ReaderTerminal::Eof)
+            .expect("eof");
+        let _ = driver.run_next(&mailbox).await;
+    });
+
+    let recorded = events.lock().expect("capture lock");
+    let latch_events: Vec<_> = recorded
+        .iter()
+        .filter(|fields| {
+            fields
+                .get("message")
+                .is_some_and(|m| m.contains("ACP process driver latched teardown"))
+        })
+        .collect();
+    assert_eq!(
+        latch_events.len(),
+        1,
+        "expected exactly one latch event: {recorded:?}"
+    );
+    let fields = latch_events[0];
+    assert_eq!(
+        fields.get("teardown_class").map(String::as_str),
+        Some("capacity")
+    );
+    assert_eq!(
+        fields.get("teardown_resource").map(String::as_str),
+        Some("journal")
+    );
+    let serialized = format!("{fields:?}");
+    assert!(!serialized.contains("sk-live-secret-99"), "{serialized}");
+    assert!(!serialized.contains("secret-prompt-body"), "{serialized}");
+}

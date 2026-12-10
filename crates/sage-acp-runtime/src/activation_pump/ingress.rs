@@ -11,6 +11,7 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
             return Ok(ActivationFlush::Idle);
         };
         let outcome = transport.write(egress.frame());
+        let is_reply = egress.token().is_reply();
         let token = egress.into_token();
         let resolution = EgressResolution::from(outcome);
         let disposition = match outcome {
@@ -18,15 +19,23 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
             FrameWriteOutcome::ZeroByteFailure => ActivationFlush::RetriedZeroBytes,
             FrameWriteOutcome::DeliveryUnknown { .. } => ActivationFlush::DeliveryUnknown,
         };
-        if self.adapter.resolve_egress(token, resolution).is_err() {
+        let resolved = self.adapter.resolve_egress(token, resolution);
+        if matches!(outcome, FrameWriteOutcome::DeliveryUnknown { .. }) {
+            self.fail_closed();
+            return Ok(ActivationFlush::DeliveryUnknown);
+        }
+        if resolved.is_err() {
             self.fail_closed();
             return Err(ActivationPumpError::TeardownRequired);
         }
-        match outcome {
-            FrameWriteOutcome::DeliveryUnknown { .. } => {
-                self.fail_closed();
-                Ok(ActivationFlush::DeliveryUnknown)
+        if is_reply {
+            if self.phase == Phase::Initialized && self.queues_empty() {
+                self.queue_session()?;
             }
+            return Ok(disposition);
+        }
+        match outcome {
+            FrameWriteOutcome::DeliveryUnknown { .. } => unreachable!("handled above"),
             FrameWriteOutcome::ZeroByteFailure => {
                 self.retry_zero_bytes()?;
                 Ok(disposition)
@@ -236,7 +245,9 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
             }
         }
         for value in egress {
-            if self.phase.admits_initialization_request(ready.is_some()) {
+            if value.token().is_reply() {
+                self.enqueue(value)?;
+            } else if self.phase.admits_initialization_request(ready.is_some()) {
                 self.enqueue_initialization(value)?;
             } else if self.phase == Phase::Initialized && value.token().is_notification() {
                 self.enqueue(value)?;
