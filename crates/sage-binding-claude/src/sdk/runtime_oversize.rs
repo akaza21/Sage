@@ -17,7 +17,7 @@ impl ClaudeSdkRuntime {
         bytes: u64,
     ) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
         tracing::warn!(
-            method = method.map(|m| m.as_str()).unwrap_or("unknown"),
+            method = method.as_ref().map_or("unknown", |m| m.as_str()),
             bytes,
             "Claude SDK skipped an oversized stream-json event"
         );

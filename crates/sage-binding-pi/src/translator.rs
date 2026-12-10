@@ -111,7 +111,7 @@ impl PiTranslator {
         bytes: u64,
     ) {
         tracing::warn!(
-            method = method.map(|m| m.as_str()).unwrap_or("unknown"),
+            method = method.as_ref().map_or("unknown", |m| m.as_str()),
             bytes,
             "Pi skipped an oversized event exceeding frame byte limit"
         );

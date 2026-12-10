@@ -185,7 +185,7 @@ impl HarnessAdapter for CodexRuntime {
         bytes: u64,
     ) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
         tracing::warn!(
-            method = method.map(|m| m.as_str()).unwrap_or("unknown"),
+            method = method.as_ref().map_or("unknown", |m| m.as_str()),
             bytes,
             "Codex skipped an oversized protocol notification exceeding frame byte limit"
         );

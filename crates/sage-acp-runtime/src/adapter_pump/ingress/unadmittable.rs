@@ -29,7 +29,7 @@ pub(crate) fn route_unadmittable_envelope<A: HarnessAdapter>(
     match envelope.kind {
         EnvelopeKind::Request => {
             tracing::warn!(
-                method = envelope.method.map(|m| m.as_str()).unwrap_or("unknown"),
+                method = envelope.method.as_ref().map_or("unknown", |m| m.as_str()),
                 bytes = envelope.bytes,
                 dense_depth = envelope.dense_depth_exceeded,
                 "unadmittable harness request; emitting bounded error reply"
@@ -58,7 +58,7 @@ pub(crate) fn route_unadmittable_envelope<A: HarnessAdapter>(
         }
         EnvelopeKind::Notification => {
             tracing::warn!(
-                method = envelope.method.map(|m| m.as_str()).unwrap_or("unknown"),
+                method = envelope.method.as_ref().map_or("unknown", |m| m.as_str()),
                 bytes = envelope.bytes,
                 dense_depth = envelope.dense_depth_exceeded,
                 "skipped unadmittable notification"
