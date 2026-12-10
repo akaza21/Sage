@@ -26,7 +26,7 @@ impl EnvelopeSpec {
         method_key: b"type",
         result_key: None,
         error_key: None,
-        response_type: Some(b"control_response"),
+        response_type: None,
     };
 
     pub const PI_RPC: Self = Self {

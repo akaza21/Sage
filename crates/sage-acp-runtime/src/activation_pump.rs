@@ -261,8 +261,7 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
             && self.ready.is_some()
             && self.decoder_frame_aligned
             && !self.decoder.has_pending_input()
-            && self.egress.data_usage().0 == 0
-            && self.egress.control_usage().0 == 0
+            && self.queues_empty()
     }
 
     pub(crate) fn startup_step(&self) -> ActivationStartupStep {

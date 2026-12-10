@@ -104,8 +104,28 @@ fn settling_without_an_end_of_run_event_is_still_out_of_order_when_nothing_was_d
 
 #[test]
 fn pi_envelope_spec_distinguishes_responses_requests_and_notifications() {
-    let runtime = fixture_runtime(34);
+    use sage_acp_core::{EnvelopeId, EnvelopeReason, OversizedResponseOutcome, scan_envelope};
+
+    let mut runtime = fixture_runtime(34);
     assert_eq!(runtime.envelope_spec(), EnvelopeSpec::PI_RPC);
+    let init = runtime
+        .command(AdapterCommand::Initialize)
+        .expect("initialize");
+    let wire = deliver(&mut runtime, init);
+    let pending_id = wire["id"].as_str().expect("string command id");
+    let scanned = scan_envelope(
+        format!(r#"{{"id":"{pending_id}","type":"response","data":{{}}}}"#).as_bytes(),
+        EnvelopeSpec::PI_RPC,
+        EnvelopeReason::Oversize,
+    );
+    assert_eq!(
+        runtime.accept_oversized_response(scanned.id.as_ref().unwrap()),
+        OversizedResponseOutcome::Violation
+    );
+    assert_eq!(
+        runtime.accept_oversized_response(&EnvelopeId::Num(999)),
+        OversizedResponseOutcome::Unknown
+    );
 }
 
 #[test]

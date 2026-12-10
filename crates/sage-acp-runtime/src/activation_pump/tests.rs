@@ -1085,3 +1085,72 @@ fn activation_reply_flushed_in_initialized_phase_still_queues_session() {
         );
     });
 }
+
+#[test]
+fn activation_completion_ready_waits_for_queued_reply_lane_to_drain() {
+    use sage_acp_core::{EgressToken, HarnessReplyKind, OutboundFrame};
+
+    runtime().block_on(async {
+        let advertised = capabilities(true, true);
+        let reply_egress = AdapterEgress::new(
+            OutboundFrame::new(br#"{"jsonrpc":"2.0","id":77,"result":{"content":"ok"}}"#.to_vec())
+                .expect("reply frame"),
+            EgressToken::harness_reply(HarnessReplyKind::FsRead),
+        );
+        let batches = vec![
+            AdapterBatch::new(
+                vec![AdapterEvent::Initialized {
+                    capabilities: advertised.clone(),
+                }],
+                vec![],
+            )
+            .unwrap(),
+            AdapterBatch::new(Vec::new(), vec![reply_egress]).unwrap(),
+            AdapterBatch::new(
+                vec![AdapterEvent::SessionReady {
+                    id: identity("ready-with-queued-reply", RuntimeEpoch::new(7).unwrap()),
+                    loaded: false,
+                }],
+                vec![],
+            )
+            .unwrap(),
+        ];
+        let (mut pump, mut transport, _) = pump_through_init(
+            advertised,
+            batches,
+            Ok(ActivationReceipt {
+                projection_revision: ProjectionRevision::new(20).unwrap(),
+            }),
+            "20",
+            intent(ActivationMode::New {
+                native_root: r"C:\repo".into(),
+                model: None,
+            }),
+        )
+        .await;
+        // 1. Inbound request queues a HarnessReply on the Reply Lane (do NOT flush it yet).
+        push_frame(&mut pump, 2).await.unwrap();
+        // 2. SessionReady arrives while the Reply Lane still holds that queued reply.
+        push_frame(&mut pump, 3).await.unwrap();
+        assert!(!pump.completion_ready());
+        let (mut pump, err) = *pump
+            .try_into_idle_parts()
+            .err()
+            .expect("must stay NotQuiescent");
+        assert_eq!(err, ActivationPumpError::NotQuiescent);
+        // 3. Flushing the Reply Lane makes completion_ready() true and handoff succeeds.
+        assert_eq!(
+            pump.flush_one(&mut transport).unwrap(),
+            ActivationFlush::Written
+        );
+        assert!(pump.completion_ready());
+        let parts = pump
+            .try_into_idle_parts()
+            .ok()
+            .expect("idle parts after reply flush");
+        assert_eq!(
+            parts.session().external_session_id.as_str(),
+            "ready-with-queued-reply"
+        );
+    });
+}

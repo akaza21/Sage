@@ -129,7 +129,7 @@ impl<T: TitleLane, C: CatalogLane> HarnessAdapter for NativeRuntime<T, C> {
         ) -> Result<Option<AdapterBatch>, AdapterRuntimeError>;
         fn downgrade_reply(
             &mut self,
-            frame: &OutboundFrame,
+            frame: &crate::OutboundFrame,
             token: &EgressToken,
         ) -> Option<AdapterEgress>;
         fn usage(&self) -> Option<Arc<sage_acp_protocol::usage::UsageCell>>;

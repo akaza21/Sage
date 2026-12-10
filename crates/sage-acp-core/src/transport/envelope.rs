@@ -7,7 +7,7 @@ mod string;
 mod types;
 mod utf8;
 
-pub(super) use types::ID_STR_MAX;
+use types::ID_STR_MAX;
 pub use types::{EnvelopeId, EnvelopeKind, EnvelopeReason, EnvelopeSpec, ScannedEnvelope};
 use utf8::{Utf8Error, Utf8Validator};
 

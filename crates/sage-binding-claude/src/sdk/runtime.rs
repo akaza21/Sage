@@ -314,18 +314,12 @@ impl HarnessAdapter for ClaudeSdkRuntime {
     fn envelope_spec(&self) -> sage_acp_core::EnvelopeSpec {
         sage_acp_core::EnvelopeSpec::CLAUDE_STREAM_JSON
     }
-
     fn oversize_notification(
         &mut self,
         method: Option<sage_acp_core::BoundedMethodTag>,
         bytes: u64,
     ) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
-        tracing::warn!(
-            method = method.map(|m| m.as_str()).unwrap_or("unknown"),
-            bytes,
-            "Claude SDK skipped an oversized stream-json event"
-        );
-        Ok(None)
+        self.note_oversize_notification(method, bytes)
     }
 
     fn command(&mut self, command: AdapterCommand) -> Result<AdapterEgress, AdapterRuntimeError> {
@@ -420,10 +414,6 @@ impl HarnessAdapter for ClaudeSdkRuntime {
         resolution: EgressResolution,
     ) -> Result<(), AdapterRuntimeError> {
         self.resolve_egress_inner(token, resolution)
-    }
-
-    fn held_batch(&mut self) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
-        Ok(None)
     }
 }
 

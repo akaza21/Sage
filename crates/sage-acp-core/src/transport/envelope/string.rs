@@ -1,5 +1,6 @@
 use super::{
-    EnvelopeId, EnvelopeScanner, Expect, ID_STR_MAX, METHOD_CAPTURE_MAX, ScanError, Token, TopField,
+    EnvelopeId, EnvelopeScanner, Expect, METHOD_CAPTURE_MAX, ScanError, Token, TopField,
+    types::ID_STR_MAX,
 };
 
 impl EnvelopeScanner {

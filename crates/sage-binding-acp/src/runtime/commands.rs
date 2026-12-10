@@ -62,6 +62,9 @@ impl HarnessAdapter for StandardAcpRuntime {
             self.native_rpc_reply = Some(sage_acp_core::NativeRpcReply::TooLarge);
             return sage_acp_core::OversizedResponseOutcome::Matched;
         }
+        if self.pending.contains_key(&id) {
+            return sage_acp_core::OversizedResponseOutcome::Violation;
+        }
         sage_acp_core::OversizedResponseOutcome::Unknown
     }
     fn oversize_notification(

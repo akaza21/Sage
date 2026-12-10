@@ -1,7 +1,6 @@
-use super::{PiRuntime, support};
-use crate::PiTranslator;
-#[cfg(all(windows, feature = "fixture", debug_assertions))]
-use sage_acp_core::AdapterRuntimeError;
+use super::{PiRuntime, RequestKind, support};
+use crate::{Operation, PiTranslator};
+use sage_acp_core::{AdapterEgress, AdapterRuntimeError};
 use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
 use std::collections::{BTreeMap, VecDeque};
 
@@ -111,5 +110,33 @@ impl PiRuntime {
         capability: std::sync::Arc<dyn sage_acp_core::ArtifactCapability>,
     ) {
         self.artifact_capability = Some(capability);
+    }
+
+    pub(super) fn discover_commands_inner(
+        &mut self,
+    ) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
+        if self.poisoned
+            || self.external_session.is_none()
+            || self.active_turn.is_some()
+            || self.fork.is_some()
+            || self.commands_pending
+            || self.commands_discovered
+        {
+            return Ok(None);
+        }
+        let egress = self.begin_one(Operation::GetCommands, RequestKind::Commands)?;
+        self.commands_pending = true;
+        self.commands_discovered = true;
+        Ok(Some(egress))
+    }
+
+    pub(super) fn refresh_commands_inner(
+        &mut self,
+    ) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
+        if self.commands_pending || self.active_turn.is_some() {
+            return Ok(None);
+        }
+        self.commands_discovered = false;
+        self.discover_commands_inner()
     }
 }

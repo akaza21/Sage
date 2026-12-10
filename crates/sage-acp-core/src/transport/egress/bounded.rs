@@ -101,7 +101,7 @@ impl<T> BoundedQueue<T> {
     }
 
     #[cfg(test)]
-    pub(super) fn allocated_capacity(&self) -> usize {
+    pub(crate) fn allocated_capacity(&self) -> usize {
         self.entries.capacity()
     }
 }
