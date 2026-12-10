@@ -525,3 +525,68 @@ fn diagnostic_wire_tag_extracts_methods_past_leading_fields_and_redacts_secrets_
     );
     assert!(summary.contains("(method: item/completed)"), "{summary}");
 }
+
+#[test]
+fn reply_lane_pops_after_control_before_data_and_reserves_error_slots() {
+    use sage_core::limits::{
+        ERROR_REPLY_MAX_BYTES, REPLY_ERROR_SLOTS, REPLY_ITEM_BYTES, REPLY_LANE_BYTES,
+        REPLY_LANE_FRAMES,
+    };
+
+    let mut queue = ReservedQueue::new(
+        LIMITS.queues.egress_frames as usize,
+        LIMITS.queues.egress_bytes as usize,
+        LIMITS.queues.egress_control_frames_inside_total as usize,
+        LIMITS.queues.egress_control_bytes_inside_total as usize,
+    )
+    .unwrap()
+    .with_reply_lane(
+        REPLY_LANE_FRAMES,
+        REPLY_LANE_BYTES,
+        REPLY_ITEM_BYTES,
+        REPLY_ERROR_SLOTS,
+        ERROR_REPLY_MAX_BYTES,
+    );
+
+    // Queue data first, then two max-size replies, then fill all 32 reserved error slots.
+    queue.try_push_data_with(64, || "data-1").unwrap();
+    queue
+        .try_push_reply_with(REPLY_ITEM_BYTES, || "reply-1")
+        .unwrap();
+    queue
+        .try_push_reply_with(REPLY_ITEM_BYTES, || "reply-2")
+        .unwrap();
+    assert_eq!(
+        queue.try_push_reply_with(REPLY_ITEM_BYTES, || "reply-overflow"),
+        Err(QueueError::ByteCapacity)
+    );
+    assert_eq!(
+        queue.try_push_reply_with(REPLY_ITEM_BYTES + 1, || "reply-too-large"),
+        Err(QueueError::ReplyItemTooLarge)
+    );
+    assert_eq!(
+        queue.try_push_reply_error_with(ERROR_REPLY_MAX_BYTES + 1, || "err-too-large"),
+        Err(QueueError::ReplyItemTooLarge)
+    );
+    for _ in 0..REPLY_ERROR_SLOTS {
+        queue
+            .try_push_reply_error_with(ERROR_REPLY_MAX_BYTES, || "err-reply")
+            .unwrap();
+    }
+    assert_eq!(
+        queue.try_push_reply_error_with(128, || "err-33"),
+        Err(QueueError::CountCapacity)
+    );
+    // Queue control last: must still pop first ahead of replies and data.
+    queue.try_push_control_with(64, 0, || "cancel").unwrap();
+
+    assert_eq!(queue.pop(), Some("cancel"));
+    assert_eq!(queue.pop(), Some("reply-1"));
+    assert_eq!(queue.pop(), Some("reply-2"));
+    for _ in 0..REPLY_ERROR_SLOTS {
+        assert_eq!(queue.pop(), Some("err-reply"));
+    }
+    assert_eq!(queue.pop(), Some("data-1"));
+    assert_eq!(queue.pop(), None);
+    assert_eq!(queue.reply_usage(), (0, 0));
+}

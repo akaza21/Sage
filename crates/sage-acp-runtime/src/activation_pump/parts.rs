@@ -209,14 +209,32 @@ impl<A: HarnessAdapter, J, R: ResourceMapper> IdleActivationParts<A, J, R> {
     ) -> Result<(), crate::HostError> {
         crate::adapter_pump::session_config::write_fork(&mut self.adapter, transport)
     }
-    pub fn accept_oversized_response(&mut self, id: u64) -> Result<(), AdapterRuntimeError> {
-        self.adapter.accept_oversized_response(id)
+    pub fn envelope_spec(&self) -> sage_acp_core::EnvelopeSpec {
+        self.adapter.envelope_spec()
+    }
+    pub fn route_unadmittable(
+        &mut self,
+        envelope: sage_acp_core::ScannedEnvelope,
+    ) -> Result<Option<AdapterBatch>, sage_acp_core::FrameFailure> {
+        crate::adapter_pump::ingress::unadmittable::route_unadmittable_envelope(
+            &mut self.adapter,
+            envelope,
+        )
+    }
+    pub fn recover_or_route_dense(
+        &mut self,
+        frame: &Frame,
+        error: sage_acp_core::StructuralError,
+    ) -> Result<Option<AdapterBatch>, sage_acp_core::FrameFailure> {
+        crate::adapter_pump::ingress::unadmittable::recover_or_route_dense_frame(
+            &mut self.adapter,
+            frame,
+            error,
+            &self.resources,
+        )
     }
     pub fn child_read_pending(&self) -> bool {
         self.adapter.child_read_pending()
-    }
-    pub fn skips_oversize_frames(&self) -> bool {
-        self.adapter.skips_oversize_frames()
     }
     pub fn write_session_config(
         &mut self,

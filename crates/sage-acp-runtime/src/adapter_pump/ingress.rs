@@ -1,6 +1,5 @@
 use sage_acp_core::{
-    AdapterBatch, AdapterEgress, AdapterEvent, AdapterRuntimeError, Frame, HarnessAdapter,
-    ResourceMapper,
+    AdapterBatch, AdapterEgress, AdapterEvent, AdapterRuntimeError, HarnessAdapter, ResourceMapper,
 };
 use sage_core::limits::LIMITS;
 
@@ -21,7 +20,9 @@ mod held;
 mod request_deadlines;
 mod shape;
 mod teardown;
+pub(crate) mod unadmittable;
 use shape::IngestMode;
+use unadmittable::{DecodedStep, recover_or_route_dense_frame};
 
 impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A, J, R> {
     #[cfg(any(test, feature = "test-support"))]
@@ -99,38 +100,41 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         &mut self,
         now_millis: i64,
     ) -> Result<bool, AdapterPumpError> {
-        let frame = match self.decode_pending() {
-            Ok(frame) => frame,
+        let step = match self.decode_pending() {
+            Ok(step) => step,
             Err(AdapterPumpError::Frame(failure)) => {
                 return self.fail_deferred_frame(failure).await;
             }
             Err(error) => return Err(error),
         };
-        let Some(frame) = frame else {
-            return Ok(std::mem::take(&mut self.oversize_event));
+        let frame = match step {
+            DecodedStep::None => return Ok(false),
+            DecodedStep::Unadmittable(envelope) => {
+                return self
+                    .accept_unadmittable(*envelope, now_millis, IngestMode::Deferred)
+                    .await;
+            }
+            DecodedStep::Frame(frame) => frame,
         };
         self.enforce_provisional_deadline(now_millis)?;
         let decoded = match self.adapter.decode_ingress(&frame) {
             Ok(decoded) => decoded,
-            Err(structural_error) => match self.adapter.recover_structural_frame(
-                &frame,
-                structural_error,
-                &self.resources,
-            ) {
-                Ok(batch) => {
-                    self.accept_batch(batch, now_millis, IngestMode::Deferred)
-                        .await?;
-                    return Ok(true);
+            Err(structural_error) => {
+                match recover_or_route_dense_frame(
+                    &mut self.adapter,
+                    &frame,
+                    structural_error,
+                    &self.resources,
+                ) {
+                    Ok(Some(batch)) => {
+                        self.accept_batch(batch, now_millis, IngestMode::Deferred)
+                            .await?;
+                        return Ok(true);
+                    }
+                    Ok(None) => return Ok(true),
+                    Err(failure) => return self.fail_deferred_frame(failure).await,
                 }
-                Err(_) => {
-                    let failure = sage_acp_core::FrameFailure::from_structure(
-                        structural_error,
-                        &frame,
-                        self.adapter.frame_rejection_note(),
-                    );
-                    return self.fail_deferred_frame(failure).await;
-                }
-            },
+            }
         };
         match self
             .adapter
@@ -209,79 +213,6 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             return Ok(false);
         }
         self.commit_pending(Vec::new()).await?;
-        Ok(true)
-    }
-
-    async fn accept_optional(
-        &mut self,
-        frame: Option<Frame>,
-        now_millis: i64,
-        mode: IngestMode,
-    ) -> Result<bool, AdapterPumpError> {
-        let Some(frame) = frame else {
-            return Ok(std::mem::take(&mut self.oversize_event));
-        };
-        self.ensure_live()?;
-        self.enforce_provisional_deadline(now_millis)?;
-        let decoded = match self.adapter.decode_ingress(&frame) {
-            Ok(decoded) => decoded,
-            Err(structural_error) => {
-                if self.skip_stdout_preamble(&frame) {
-                    return Ok(false);
-                }
-                if let Ok(batch) =
-                    self.adapter
-                        .recover_structural_frame(&frame, structural_error, &self.resources)
-                {
-                    self.accept_batch(batch, now_millis, mode).await?;
-                    return Ok(true);
-                }
-                let failure = sage_acp_core::FrameFailure::from_structure(
-                    structural_error,
-                    &frame,
-                    self.adapter.frame_rejection_note(),
-                );
-                return self.fail_frame_for_mode(mode, failure).await;
-            }
-        };
-        self.stdout_preamble = None;
-        let batch = match self
-            .adapter
-            .ingest_decoded(&frame, decoded, &self.resources)
-        {
-            Ok(batch) => {
-                self.refresh_provisional_deadline(now_millis);
-                batch
-            }
-            Err(AdapterRuntimeError::MandatoryDenyTeardown) => {
-                return self.fail_deferred_mandatory_deny(mode).await;
-            }
-            Err(AdapterRuntimeError::Frame) => {
-                let failure = sage_acp_core::FrameFailure::from_adapter(
-                    &frame,
-                    self.adapter.frame_rejection_note(),
-                );
-                return self.fail_frame_for_mode(mode, failure).await;
-            }
-            Err(error) if let Some(refusal) = NonfatalRefusal::from_adapter(&error) => {
-                if matches!(mode, IngestMode::Deferred) && !self.pending.is_empty() {
-                    self.flush_deferred().await?;
-                }
-                if matches!(refusal, NonfatalRefusal::SignIn) {
-                    self.fail_turn_for_sign_in(now_millis, frame.len()).await?;
-                }
-                return Err(refusal.into());
-            }
-            Err(error) => {
-                if matches!(mode, IngestMode::Deferred) && !self.pending.is_empty() {
-                    let _ = self.flush_deferred().await;
-                }
-                self.pending.clear();
-                self.teardown = true;
-                return Err(error.into());
-            }
-        };
-        self.accept_ingested(batch, now_millis, mode).await?;
         Ok(true)
     }
 

@@ -150,37 +150,32 @@ impl HarnessAdapter for PiRuntime {
         self.poll_title();
         self.title_result.take()
     }
-    fn skips_oversize_frames(&self) -> bool {
-        self.translator.skips_oversize_frames()
+    fn envelope_spec(&self) -> sage_acp_core::EnvelopeSpec {
+        sage_acp_core::EnvelopeSpec::PI_RPC
     }
-    fn oversize_frame_skipped(&mut self) {
-        self.translator.note_dropped_frame();
+    fn accept_oversized_response(
+        &mut self,
+        id: &sage_acp_core::EnvelopeId,
+    ) -> sage_acp_core::OversizedResponseOutcome {
+        self.translator.accept_oversized_response(id)
+    }
+    fn oversize_notification(
+        &mut self,
+        method: Option<sage_acp_core::BoundedMethodTag>,
+        bytes: u64,
+    ) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
+        self.translator.note_oversize_notification(method, bytes);
+        Ok(None)
     }
     fn available_commands(&self) -> std::sync::Arc<sage_acp_core::CommandState> {
         self.project_terminal_handoff();
         std::sync::Arc::clone(&self.commands)
     }
     fn discover_commands(&mut self) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
-        if self.poisoned
-            || self.external_session.is_none()
-            || self.active_turn.is_some()
-            || self.fork.is_some()
-            || self.commands_pending
-            || self.commands_discovered
-        {
-            return Ok(None);
-        }
-        let egress = self.begin_one(Operation::GetCommands, RequestKind::Commands)?;
-        self.commands_pending = true;
-        self.commands_discovered = true;
-        Ok(Some(egress))
+        self.discover_commands_inner()
     }
     fn refresh_commands(&mut self) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
-        if self.commands_pending || self.active_turn.is_some() {
-            return Ok(None);
-        }
-        self.commands_discovered = false;
-        self.discover_commands()
+        self.refresh_commands_inner()
     }
     fn session_config(&self) -> Option<sage_acp_protocol::session_config::SessionConfig> {
         self.model_session_config()

@@ -33,16 +33,6 @@ impl PiTranslator {
         }
     }
 
-    pub(crate) fn skips_oversize_frames(&self) -> bool {
-        !self.awaits_large_response()
-            && self.active.as_ref().is_some_and(|turn| {
-                turn.lifecycle.phase == TurnPhase::ModelRunning
-                    && !turn.reply_open
-                    && !turn.compaction_active
-                    && turn.tools.values().all(Option::is_some)
-            })
-    }
-
     pub(super) fn agent_start(&mut self) -> Result<Vec<AdapterOutput>, AdapterError> {
         let mut output = self.end_dropped_run()?;
         let turn = self.live_turn_any_phase()?;

@@ -1,9 +1,9 @@
 mod command_catalog;
 mod diagnostic;
 mod egress;
+mod envelope;
 mod framer;
 mod ingress;
-mod oversize_id;
 mod request_digest;
 mod writer;
 
@@ -15,6 +15,10 @@ pub(crate) use egress::BoundedQueue;
 #[cfg(any(test, feature = "test-support"))]
 pub use egress::EgressQueue;
 pub use egress::{QueueError, ReservedQueue};
+pub use envelope::{
+    EnvelopeId, EnvelopeKind, EnvelopeReason, EnvelopeScanner, EnvelopeSpec, ScannedEnvelope,
+    scan_envelope,
+};
 #[cfg(any(test, feature = "test-support"))]
 pub use framer::FrameReader;
 pub use framer::{Frame, FrameError, IncrementalFrameDecoder};

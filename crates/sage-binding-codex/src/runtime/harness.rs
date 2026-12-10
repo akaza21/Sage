@@ -179,13 +179,17 @@ impl HarnessAdapter for CodexRuntime {
     fn child_read_pending(&self) -> bool {
         self.inner.oversize_recoverable() || self.may_receive_title_response()
     }
-    fn skips_oversize_frames(&self) -> bool {
-        self.inner.has_bound_thread()
-    }
-    fn oversize_frame_skipped(&mut self) {
+    fn oversize_notification(
+        &mut self,
+        method: Option<sage_acp_core::BoundedMethodTag>,
+        bytes: u64,
+    ) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
         tracing::warn!(
-            "Codex skipped an oversized idless protocol notification exceeding frame byte limit"
+            method = method.as_ref().map_or("unknown", |m| m.as_str()),
+            bytes,
+            "Codex skipped an oversized protocol notification exceeding frame byte limit"
         );
+        Ok(None)
     }
 
     fn answered_control(
@@ -220,22 +224,32 @@ impl HarnessAdapter for CodexRuntime {
         self.request(|adapter, id| adapter.native_read(id, read))
     }
 
-    fn accept_oversized_response(&mut self, id: u64) -> Result<(), AdapterRuntimeError> {
+    fn accept_oversized_response(
+        &mut self,
+        id: &sage_acp_core::EnvelopeId,
+    ) -> sage_acp_core::OversizedResponseOutcome {
+        let Some(id) = id.as_u64() else {
+            return sage_acp_core::OversizedResponseOutcome::Unknown;
+        };
         if self.reject_title_response(id) {
-            return Ok(());
+            return sage_acp_core::OversizedResponseOutcome::Matched;
         }
         if self.inner.skills_oversized(id) || self.accept_oversized_mcp_response(id) {
-            return Ok(());
+            return sage_acp_core::OversizedResponseOutcome::Matched;
         }
         let native = if self.inner.fork_pending() == Some(id) {
             self.inner.complete_fork(id).map(|_| true)
         } else {
             self.inner.oversized_child_response(id)
         };
-        if native.map_err(map_adapter)? {
-            self.native_rpc_reply = Some(NativeRpcReply::TooLarge);
+        match native {
+            Ok(true) => {
+                self.native_rpc_reply = Some(NativeRpcReply::TooLarge);
+                sage_acp_core::OversizedResponseOutcome::Matched
+            }
+            Ok(false) => sage_acp_core::OversizedResponseOutcome::Unknown,
+            Err(_) => sage_acp_core::OversizedResponseOutcome::Violation,
         }
-        Ok(())
     }
 
     fn take_native_rpc_reply(&mut self) -> Option<NativeRpcReply> {

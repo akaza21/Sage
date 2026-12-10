@@ -244,9 +244,10 @@ fn bulky_or_oversized_oauth_refresh_reply_handles_channel_and_recovery_cleanly()
             EgressResolution::Written,
         )
         .unwrap();
-    runtime
-        .accept_oversized_response(oversize_id)
-        .expect("oversized refresh does not fail session");
+    assert_eq!(
+        runtime.accept_oversized_response(&sage_acp_core::EnvelopeId::Num(oversize_id)),
+        sage_acp_core::OversizedResponseOutcome::Matched
+    );
     assert_eq!(runtime.take_native_rpc_reply(), None);
     assert_eq!(seen.lock().unwrap().len(), 1);
 }

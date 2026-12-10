@@ -23,8 +23,9 @@ pub use invalid_response::{catalog_response_id, response_id_for_discard};
 mod model;
 pub use model::{
     AdapterIdentity, AdapterModel, AdapterOptionalEgress, AdapterRuntimeError, HarnessAdapter,
-    HarnessTurnAuthority,
+    HarnessTurnAuthority, OversizedResponseOutcome,
 };
+mod safe_reply;
 
 /// Native-only command input. This type deliberately has no `Debug` or
 /// serialization implementation because it can contain a canonical absolute

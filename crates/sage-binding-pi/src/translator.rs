@@ -91,10 +91,31 @@ pub(crate) const ANSWER_ID: &str = "answer";
 pub(crate) const BRIDGE_WRITE_METHOD: &str = "sage-write";
 
 impl PiTranslator {
-    pub(crate) fn awaits_large_response(&self) -> bool {
-        self.pending
-            .values()
-            .any(|request| request.kind.awaits_large_reply())
+    pub(crate) fn accept_oversized_response(
+        &self,
+        id: &sage_acp_core::EnvelopeId,
+    ) -> sage_acp_core::OversizedResponseOutcome {
+        if id
+            .as_str()
+            .is_some_and(|key| self.pending.contains_key(key))
+        {
+            sage_acp_core::OversizedResponseOutcome::Violation
+        } else {
+            sage_acp_core::OversizedResponseOutcome::Unknown
+        }
+    }
+
+    pub(crate) fn note_oversize_notification(
+        &mut self,
+        method: Option<sage_acp_core::BoundedMethodTag>,
+        bytes: u64,
+    ) {
+        tracing::warn!(
+            method = method.as_ref().map_or("unknown", |m| m.as_str()),
+            bytes,
+            "Pi skipped an oversized event exceeding frame byte limit"
+        );
+        self.note_dropped_frame();
     }
 
     pub(crate) fn waiting_to_retry(&self) -> bool {

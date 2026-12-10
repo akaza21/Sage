@@ -106,6 +106,7 @@ pub(super) fn map_queue(error: QueueError) -> MailboxError {
         QueueError::CountCapacity
         | QueueError::ByteCapacity
         | QueueError::ControlItemTooLarge
+        | QueueError::ReplyItemTooLarge
         | QueueError::SequenceCapacity => MailboxError::Full,
     }
 }

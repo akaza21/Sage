@@ -311,8 +311,15 @@ impl HarnessAdapter for ClaudeSdkRuntime {
         self.native.take()
     }
 
-    fn skips_oversize_frames(&self) -> bool {
-        true
+    fn envelope_spec(&self) -> sage_acp_core::EnvelopeSpec {
+        sage_acp_core::EnvelopeSpec::CLAUDE_STREAM_JSON
+    }
+    fn oversize_notification(
+        &mut self,
+        method: Option<sage_acp_core::BoundedMethodTag>,
+        bytes: u64,
+    ) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
+        self.note_oversize_notification(method, bytes)
     }
 
     fn command(&mut self, command: AdapterCommand) -> Result<AdapterEgress, AdapterRuntimeError> {

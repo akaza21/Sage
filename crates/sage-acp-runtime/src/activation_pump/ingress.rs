@@ -1,52 +1,10 @@
 use super::{capabilities, *};
+use crate::adapter_pump::ingress::unadmittable::{
+    DecodedStep, recover_or_route_dense_frame, route_unadmittable_envelope,
+};
 use sage_acp_core::Frame;
 
 impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<A, J, R> {
-    pub fn flush_one<T: ActivationTransport>(
-        &mut self,
-        transport: &mut T,
-    ) -> Result<ActivationFlush, ActivationPumpError> {
-        self.ensure_live()?;
-        let Some(egress) = self.egress.pop() else {
-            return Ok(ActivationFlush::Idle);
-        };
-        let outcome = transport.write(egress.frame());
-        let is_reply = egress.token().is_reply();
-        let token = egress.into_token();
-        let resolution = EgressResolution::from(outcome);
-        let disposition = match outcome {
-            FrameWriteOutcome::Complete => ActivationFlush::Written,
-            FrameWriteOutcome::ZeroByteFailure => ActivationFlush::RetriedZeroBytes,
-            FrameWriteOutcome::DeliveryUnknown { .. } => ActivationFlush::DeliveryUnknown,
-        };
-        let resolved = self.adapter.resolve_egress(token, resolution);
-        if matches!(outcome, FrameWriteOutcome::DeliveryUnknown { .. }) {
-            self.fail_closed();
-            return Ok(ActivationFlush::DeliveryUnknown);
-        }
-        if resolved.is_err() {
-            self.fail_closed();
-            return Err(ActivationPumpError::TeardownRequired);
-        }
-        if is_reply {
-            if self.phase == Phase::Initialized && self.queues_empty() {
-                self.queue_session()?;
-            }
-            return Ok(disposition);
-        }
-        match outcome {
-            FrameWriteOutcome::DeliveryUnknown { .. } => unreachable!("handled above"),
-            FrameWriteOutcome::ZeroByteFailure => {
-                self.retry_zero_bytes()?;
-                Ok(disposition)
-            }
-            FrameWriteOutcome::Complete => {
-                self.advance_after_write()?;
-                Ok(disposition)
-            }
-        }
-    }
-
     pub async fn push_stdout_chunk(
         &mut self,
         chunk: &[u8],
@@ -63,11 +21,20 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
                 .or_else(|| sage_acp_core::extract_wire_tag(chunk));
             ActivationPumpError::Frame(sage_acp_core::FrameFailure::from_transport(error, method))
         })?;
-        self.decoder_frame_aligned = match &frame {
-            Some(_) => !self.decoder.has_pending_input(),
-            None => was_aligned && chunk.is_empty(),
+        let step = if let Some(envelope) = self.decoder.take_unadmittable() {
+            DecodedStep::Unadmittable(Box::new(envelope))
+        } else if let Some(frame) = frame {
+            DecodedStep::Frame(frame)
+        } else {
+            DecodedStep::None
         };
-        self.accept_optional(frame, now_millis).await
+        self.decoder_frame_aligned = match &step {
+            DecodedStep::Frame(_) | DecodedStep::Unadmittable(_) => {
+                !self.decoder.has_pending_input()
+            }
+            DecodedStep::None => was_aligned && chunk.is_empty(),
+        };
+        self.accept_optional(step, now_millis).await
     }
 
     pub(crate) async fn drain_stdout(
@@ -81,10 +48,17 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
             let method = self.decoder.take_rejected_method();
             ActivationPumpError::Frame(sage_acp_core::FrameFailure::from_transport(error, method))
         })?;
-        if frame.is_some() && !self.decoder.has_pending_input() {
+        let step = if let Some(envelope) = self.decoder.take_unadmittable() {
+            DecodedStep::Unadmittable(Box::new(envelope))
+        } else if let Some(frame) = frame {
+            DecodedStep::Frame(frame)
+        } else {
+            DecodedStep::None
+        };
+        if !matches!(step, DecodedStep::None) && !self.decoder.has_pending_input() {
             self.decoder_frame_aligned = true;
         }
-        self.accept_optional(frame, now_millis).await
+        self.accept_optional(step, now_millis).await
     }
 
     pub(crate) async fn finish_stdout(
@@ -98,16 +72,36 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
             let method = self.decoder.take_rejected_method();
             ActivationPumpError::Frame(sage_acp_core::FrameFailure::from_transport(error, method))
         })?;
+        let step = if let Some(envelope) = self.decoder.take_unadmittable() {
+            DecodedStep::Unadmittable(Box::new(envelope))
+        } else if let Some(frame) = frame {
+            DecodedStep::Frame(frame)
+        } else {
+            DecodedStep::None
+        };
         self.decoder_frame_aligned = !self.decoder.has_pending_input();
-        self.accept_optional(frame, now_millis).await
+        self.accept_optional(step, now_millis).await
     }
 
     async fn accept_optional(
         &mut self,
-        frame: Option<Frame>,
+        step: DecodedStep,
         now_millis: i64,
     ) -> Result<bool, ActivationPumpError> {
-        let Some(frame) = frame else { return Ok(false) };
+        let frame = match step {
+            DecodedStep::None => return Ok(false),
+            DecodedStep::Unadmittable(envelope) => {
+                return match route_unadmittable_envelope(&mut self.adapter, *envelope) {
+                    Ok(Some(batch)) => self.accept_batch(batch, now_millis).await.map(|()| true),
+                    Ok(None) => Ok(true),
+                    Err(failure) => {
+                        self.fail_closed();
+                        Err(ActivationPumpError::Frame(failure))
+                    }
+                };
+            }
+            DecodedStep::Frame(frame) => frame,
+        };
         let batch = match self.adapter.decode_ingress(&frame) {
             Ok(decoded) => {
                 if self.is_ready_handoff_available_commands_update(&frame) {
@@ -137,17 +131,21 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
                         }
                     })?
             }
-            Err(structural_error) => self
-                .adapter
-                .recover_structural_frame(&frame, structural_error, &self.resources)
-                .map_err(|_| {
-                    self.fail_closed();
-                    ActivationPumpError::Frame(sage_acp_core::FrameFailure::from_structure(
-                        structural_error,
-                        &frame,
-                        self.adapter.frame_rejection_note(),
-                    ))
-                })?,
+            Err(structural_error) => {
+                match recover_or_route_dense_frame(
+                    &mut self.adapter,
+                    &frame,
+                    structural_error,
+                    &self.resources,
+                ) {
+                    Ok(Some(batch)) => batch,
+                    Ok(None) => return Ok(true),
+                    Err(failure) => {
+                        self.fail_closed();
+                        return Err(ActivationPumpError::Frame(failure));
+                    }
+                }
+            }
         };
         match self.accept_batch(batch, now_millis).await {
             Ok(()) => Ok(true),
@@ -361,7 +359,7 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
         }
     }
 
-    fn retry_zero_bytes(&mut self) -> Result<(), ActivationPumpError> {
+    pub(super) fn retry_zero_bytes(&mut self) -> Result<(), ActivationPumpError> {
         match self.phase {
             Phase::InitializeQueued if self.initialize_attempts < 2 => self.queue_initialize(),
             Phase::SessionQueued if self.session_attempts < 2 => self.queue_session(),
@@ -372,7 +370,7 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
         }
     }
 
-    fn advance_after_write(&mut self) -> Result<(), ActivationPumpError> {
+    pub(super) fn advance_after_write(&mut self) -> Result<(), ActivationPumpError> {
         match self.phase {
             Phase::InitializeQueued => self.phase = Phase::AwaitingInitialized,
             Phase::SessionQueued => self.phase = Phase::AwaitingSession,
@@ -380,10 +378,6 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
             _ => {}
         }
         Ok(())
-    }
-
-    fn queues_empty(&self) -> bool {
-        self.egress.data_usage().0 == 0 && self.egress.control_usage().0 == 0
     }
 
     pub(super) fn protocol_error<T>(&mut self) -> Result<T, ActivationPumpError> {

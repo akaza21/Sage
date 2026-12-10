@@ -1399,3 +1399,26 @@ fn antigravity_refuses_client_fs_read_and_write_without_teardown() {
     assert!(write.egress()[0].token().is_reply());
     assert_eq!(std::fs::read_to_string(&sample).unwrap(), "hello\n");
 }
+
+#[test]
+fn oversized_response_for_pending_prompt_is_violation_while_unknown_id_is_dropped() {
+    use sage_acp_core::{EnvelopeId, OversizedResponseOutcome};
+
+    let mut fix = antigravity_runtime("oversize-pending");
+    open_agy_session(&mut fix);
+    let sent = fix
+        .runtime
+        .prompt("hello", "msg-oversize", SessionAccessMode::Ask);
+    let pending_id = sent["id"].as_u64().expect("numeric prompt id");
+
+    assert_eq!(
+        fix.runtime
+            .accept_oversized_response(&EnvelopeId::Num(pending_id)),
+        OversizedResponseOutcome::Violation
+    );
+    assert_eq!(
+        fix.runtime
+            .accept_oversized_response(&EnvelopeId::Num(pending_id + 999)),
+        OversizedResponseOutcome::Unknown
+    );
+}

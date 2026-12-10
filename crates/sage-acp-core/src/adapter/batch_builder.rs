@@ -1,6 +1,5 @@
 use super::*;
-
-pub const BATCH_REPLY_EGRESS_BYTES: usize = LIMITS.wire.frame_bytes as usize + 1;
+pub use sage_core::limits::BATCH_REPLY_EGRESS_BYTES;
 
 impl AdapterBatchBuilder {
     pub fn new() -> Self {

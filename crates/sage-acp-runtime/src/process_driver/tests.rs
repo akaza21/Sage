@@ -2080,14 +2080,11 @@ fn malformed_and_oversized_frame_teardowns_surface_actionable_redacted_diagnosti
 
         let (mut array_driver, _, _, _) = build_driver(Vec::new(), VecDeque::new());
         let mailbox = DriverMailbox::new().expect("mailbox");
-        let dense_values: Vec<u32> = (0..600).collect();
-        let unsafe_payload = serde_json::json!({
-            "method": r"C:\private\alice\sk-live-secret-99",
-            "values": dense_values
-        });
-        let mut line = serde_json::to_vec(&unsafe_payload).unwrap();
-        line.push(b'\n');
-        for chunk in line.chunks(4096) {
+        let unsafe_line = format!(
+            "{{\"method\":\"C:\\\\private\\\\alice\\\\sk-live-secret-99\",\"n\":{}}}\n",
+            "9".repeat(70)
+        );
+        for chunk in unsafe_line.as_bytes().chunks(4096) {
             mailbox.try_push_chunk(chunk.to_vec()).expect("chunk");
         }
         assert_eq!(
@@ -2100,7 +2097,7 @@ fn malformed_and_oversized_frame_teardowns_surface_actionable_redacted_diagnosti
             .terminal_outcome()
             .and_then(|o| o.message)
             .expect("message");
-        assert!(msg.contains("array entry count limit exceeded"), "{msg}");
+        assert!(msg.contains("numeric token"), "{msg}");
         assert!(!msg.contains("alice"), "{msg}");
         assert!(!msg.contains("sk-live-secret-99"), "{msg}");
 
@@ -2117,6 +2114,17 @@ fn malformed_and_oversized_frame_teardowns_surface_actionable_redacted_diagnosti
             if let Err(err) = oversize_driver.run_next(&mailbox).await {
                 hit_teardown = Some(err);
                 break;
+            }
+        }
+        if hit_teardown.is_none() {
+            mailbox
+                .try_push_chunk(b"\n".to_vec())
+                .expect("truncated newline");
+            for _ in 0..2 {
+                if let Err(err) = oversize_driver.run_next(&mailbox).await {
+                    hit_teardown = Some(err);
+                    break;
+                }
             }
         }
         assert_eq!(

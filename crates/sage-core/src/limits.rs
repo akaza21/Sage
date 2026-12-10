@@ -3,11 +3,14 @@ pub mod preview;
 pub use preview::PREVIEW_LIMITS;
 mod browser;
 pub use browser::{BROWSER_LIMITS, BrowserLimits};
+mod egress;
 mod fixture;
 mod images;
+mod invariants;
 pub mod prompt_files;
 #[cfg(test)]
 mod tests;
+pub use egress::*;
 pub use fixture::{FIXTURE_LIMITS, FixtureLimits};
 pub use images::*;
 

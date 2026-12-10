@@ -4,7 +4,8 @@ use std::time::Instant;
 use serde_json::{Value, json};
 
 use sage_acp_core::{
-    FrameWriteOutcome, IncrementalFrameDecoder, OutboundFrame, StdoutEndpoint, TreeExit,
+    EnvelopeId, EnvelopeKind, FrameWriteOutcome, IncrementalFrameDecoder, OutboundFrame,
+    StdoutEndpoint, TreeExit,
 };
 use sage_acp_runtime::shared_host::LeaseSlot;
 use sage_core::limits::LIMITS;
@@ -16,8 +17,6 @@ const HOST_IO_JOIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs
 impl CodexSharedHost {
     pub(super) fn run_reader(&self, mut stdout: StdoutEndpoint) {
         let mut decoder = IncrementalFrameDecoder::new();
-        decoder.enable_recoverable_oversize();
-        decoder.set_oversize_skip(true);
         let mut buf = [0_u8; 8 * 1024];
         loop {
             let n = match stdout.read(&mut buf) {
@@ -35,10 +34,32 @@ impl CodexSharedHost {
                         self.handle_inbound_value(value);
                     }
                     Ok(None) => {
-                        if let Some(oversize_id) = decoder.take_oversize_id() {
-                            self.handle_oversize_reply(oversize_id);
+                        if let Some(envelope) = decoder.take_unadmittable() {
+                            match envelope.kind {
+                                EnvelopeKind::Response => {
+                                    if let Some(oversize_id) =
+                                        envelope.id.as_ref().and_then(EnvelopeId::as_u64)
+                                    {
+                                        self.handle_oversize_reply(oversize_id);
+                                    }
+                                }
+                                EnvelopeKind::Request => {
+                                    if let Some(id_val) =
+                                        envelope.id.as_ref().and_then(EnvelopeId::to_json_value)
+                                    {
+                                        self.write_values(vec![json!({
+                                            "jsonrpc": "2.0",
+                                            "id": id_val,
+                                            "error": {
+                                                "code": -32000,
+                                                "message": "Request exceeded frame size limit"
+                                            }
+                                        })]);
+                                    }
+                                }
+                                EnvelopeKind::Notification | EnvelopeKind::Malformed => {}
+                            }
                         }
-                        let _ = decoder.take_skipped_oversize();
                     }
                     Err(_) => {
                         self.mark_stream_failed();

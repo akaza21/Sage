@@ -37,21 +37,6 @@ impl PendingKind {
         )
     }
 
-    pub(super) const fn awaits_large_reply(self) -> bool {
-        !matches!(
-            self,
-            Self::Prompt
-                | Self::Compact
-                | Self::Steer
-                | Self::ClearQueue
-                | Self::Abort
-                | Self::SetModel
-                | Self::SetThinkingLevel
-                | Self::SetAutoCompaction
-                | Self::Native(_)
-        )
-    }
-
     pub(super) const fn command(self) -> &'static str {
         match self {
             Self::Configuration => "get_state",

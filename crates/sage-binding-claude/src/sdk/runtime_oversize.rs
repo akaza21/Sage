@@ -11,6 +11,19 @@ use sage_acp_core::{
 const BOUNDED_PREVIEW_BYTES: usize = 8_192;
 
 impl ClaudeSdkRuntime {
+    pub(super) fn note_oversize_notification(
+        &mut self,
+        method: Option<sage_acp_core::BoundedMethodTag>,
+        bytes: u64,
+    ) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
+        tracing::warn!(
+            method = method.as_ref().map_or("unknown", |m| m.as_str()),
+            bytes,
+            "Claude SDK skipped an oversized stream-json event"
+        );
+        Ok(None)
+    }
+
     pub(super) fn ingest_oversize(
         &mut self,
         frame: &Frame,

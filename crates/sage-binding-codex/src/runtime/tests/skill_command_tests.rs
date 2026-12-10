@@ -272,7 +272,10 @@ fn an_oversized_skills_reply_is_a_refused_read_not_a_broken_session() {
         .resolve_egress(egress.into_token(), EgressResolution::Queued)
         .unwrap();
     assert!(runtime.child_read_pending());
-    runtime.accept_oversized_response(id).unwrap();
+    assert_eq!(
+        runtime.accept_oversized_response(&sage_acp_core::EnvelopeId::Num(id)),
+        sage_acp_core::OversizedResponseOutcome::Matched
+    );
     assert!(!runtime.child_read_pending());
     assert!(listed(&runtime).is_empty());
     runtime
@@ -350,7 +353,10 @@ fn an_oversized_skills_reply_tells_the_menu_the_list_changed() {
         .resolve_egress(egress.into_token(), EgressResolution::Queued)
         .unwrap();
     let shown = runtime.available_commands().snapshot().revision;
-    runtime.accept_oversized_response(id).unwrap();
+    assert_eq!(
+        runtime.accept_oversized_response(&sage_acp_core::EnvelopeId::Num(id)),
+        sage_acp_core::OversizedResponseOutcome::Matched
+    );
     let emptied = runtime.available_commands().snapshot();
     assert!(
         emptied

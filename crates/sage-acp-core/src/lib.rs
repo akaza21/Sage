@@ -64,9 +64,9 @@ pub use adapter::{
     AdapterActivityItem, AdapterBatch, AdapterBatchBuilder, AdapterCommand, AdapterEgress,
     AdapterEvent, AdapterIdentity, AdapterModel, AdapterOptionalEgress, AdapterRuntimeError,
     BATCH_REPLY_EGRESS_BYTES, EgressResolution, EgressToken, HarnessAdapter, HarnessReplyKind,
-    HarnessTurnAuthority, HeldOutput, ItemUpdateMode, NoResources, PROVISIONAL_TURN_HANDOFF_MILLIS,
-    RefusalDetail, ResourceMapper, TRUNCATED_PAYLOAD_SUFFIX, catalog_response_id, json_bytes,
-    response_id_for_discard, write_bounded_json_preview,
+    HarnessTurnAuthority, HeldOutput, ItemUpdateMode, NoResources, OversizedResponseOutcome,
+    PROVISIONAL_TURN_HANDOFF_MILLIS, RefusalDetail, ResourceMapper, TRUNCATED_PAYLOAD_SUFFIX,
+    catalog_response_id, json_bytes, response_id_for_discard, write_bounded_json_preview,
 };
 pub use artifact_types::{ArtifactKindDto, ArtifactVersionSummaryDto};
 pub use artifacts::mcp_tools::{ArtifactMutationEvent, execute_artifact_tool};
@@ -267,10 +267,11 @@ pub use title_process::{
     TitleStdout,
 };
 pub use transport::{
-    BoundedMethodTag, CommandWirePath, Frame, FrameError, FrameFailure, FrameFailureKind,
-    FrameWriteError, FrameWriteOutcome, IncrementalFrameDecoder, OutboundFrame, OutboundFrameClass,
-    QueueError, ReservedQueue, StructuralError, extract_wire_tag, request_payload_digest,
-    request_value_digest,
+    BoundedMethodTag, CommandWirePath, EnvelopeId, EnvelopeKind, EnvelopeReason, EnvelopeScanner,
+    EnvelopeSpec, Frame, FrameError, FrameFailure, FrameFailureKind, FrameWriteError,
+    FrameWriteOutcome, IncrementalFrameDecoder, OutboundFrame, OutboundFrameClass, QueueError,
+    ReservedQueue, ScannedEnvelope, StructuralError, extract_wire_tag, request_payload_digest,
+    request_value_digest, scan_envelope,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use transport::{EgressQueue, FrameReader, validate_structure};

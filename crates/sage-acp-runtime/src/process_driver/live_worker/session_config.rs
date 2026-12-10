@@ -115,7 +115,6 @@ where
                         return Err(HostError::State);
                     }
                     idle.parts.write_child(&mut idle.transport, read)?;
-                    idle.idle_decoder.enable_recoverable_oversize();
                     Ok(())
                 }
                 sage_acp_core::NativeRpcRequest::ForkSession => {
@@ -123,7 +122,6 @@ where
                         return Err(HostError::State);
                     }
                     idle.parts.write_fork(&mut idle.transport)?;
-                    idle.idle_decoder.enable_recoverable_oversize();
                     Ok(())
                 }
                 sage_acp_core::NativeRpcRequest::ReleaseFork { fork, committed } => idle
@@ -140,9 +138,6 @@ where
                         return Err(HostError::State);
                     }
                     idle.parts.write_control(&mut idle.transport, control)?;
-                    if control.may_read_history() {
-                        idle.idle_decoder.enable_recoverable_oversize();
-                    }
                     Ok(())
                 }
             },

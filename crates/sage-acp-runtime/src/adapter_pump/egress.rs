@@ -23,6 +23,13 @@ pub(super) fn queue() -> Result<ReservedQueue<AdapterEgress>, AdapterPumpError> 
         queue
             .with_prompt_reserve(sage_core::limits::PROMPT_EGRESS_RESERVE_BYTES)
             .with_control_reserve(cancelled_permissions)
+            .with_reply_lane(
+                sage_core::limits::REPLY_LANE_FRAMES,
+                sage_core::limits::REPLY_LANE_BYTES,
+                sage_core::limits::REPLY_ITEM_BYTES,
+                sage_core::limits::REPLY_ERROR_SLOTS,
+                sage_core::limits::ERROR_REPLY_MAX_BYTES,
+            )
     })
     .map_err(|_| AdapterPumpError::Backpressure)
 }
@@ -279,6 +286,9 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         reserved: bool,
     ) -> Result<QueueDisposition, AdapterPumpError> {
         let token = value.token().clone();
+        if token.is_reply() {
+            return self.enqueue_reply(value, token);
+        }
         let mandatory = token.is_mandatory();
         let control = token.is_control();
         let bytes = value.frame().wire_len();
@@ -294,12 +304,9 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             self.egress.try_push_data_with(bytes, || value)
         };
         if let Err(queue_error) = result {
-            let reply_kind = token.reply_kind().map(|kind| kind.as_str());
             tracing::warn!(
                 ?queue_error,
                 is_control = control,
-                is_reply = token.is_reply(),
-                reply_kind = reply_kind.unwrap_or("none"),
                 bytes,
                 "adapter pump egress queue rejected frame"
             );
@@ -310,8 +317,6 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                 self.teardown = true;
                 return Err(AdapterPumpError::TeardownRequired(if mandatory {
                     TeardownReason::MandatoryEgressFailed
-                } else if reply_kind.is_some() {
-                    TeardownReason::ReplyUndeliverable
                 } else {
                     TeardownReason::EgressResolutionFailed
                 }));
@@ -326,6 +331,66 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             self.teardown = true;
             return Err(AdapterPumpError::TeardownRequired(
                 TeardownReason::EgressResolutionFailed,
+            ));
+        }
+        Ok(QueueDisposition::Queued)
+    }
+
+    fn enqueue_reply(
+        &mut self,
+        value: AdapterEgress,
+        token: sage_acp_core::EgressToken,
+    ) -> Result<QueueDisposition, AdapterPumpError> {
+        let bytes = value.frame().wire_len();
+        let reply_kind = token.reply_kind().map_or("unknown", |kind| kind.as_str());
+        let mut slot = Some(value);
+        let is_small_rejected = token.reply_kind()
+            == Some(sage_acp_core::HarnessReplyKind::Rejected)
+            && bytes <= sage_core::limits::ERROR_REPLY_MAX_BYTES;
+        let result = if is_small_rejected {
+            self.egress
+                .try_push_reply_error_with(bytes, || slot.take().expect("reply slot"))
+        } else {
+            self.egress
+                .try_push_reply_with(bytes, || slot.take().expect("reply slot"))
+        };
+        if let Err(queue_error) = result {
+            tracing::warn!(
+                ?queue_error,
+                reply_kind,
+                bytes,
+                "reply lane rejected harness reply; attempting bounded error downgrade"
+            );
+            let _ = self
+                .adapter
+                .resolve_egress(token.clone(), EgressResolution::QueueRejected);
+            let rejected = slot.expect("rejected reply preserved");
+            if !is_small_rejected
+                && let Some(downgraded) = self.adapter.downgrade_reply(rejected.frame(), &token)
+            {
+                let err_token = downgraded.token().clone();
+                let err_bytes = downgraded.frame().wire_len();
+                if self
+                    .egress
+                    .try_push_reply_error_with(err_bytes, || downgraded)
+                    .is_ok()
+                {
+                    let _ = self
+                        .adapter
+                        .resolve_egress(err_token, EgressResolution::Queued);
+                    return Ok(QueueDisposition::Queued);
+                }
+            }
+            return Err(AdapterPumpError::Backpressure);
+        }
+        if self
+            .adapter
+            .resolve_egress(token, EgressResolution::Queued)
+            .is_err()
+        {
+            self.teardown = true;
+            return Err(AdapterPumpError::TeardownRequired(
+                TeardownReason::ReplyUndeliverable,
             ));
         }
         Ok(QueueDisposition::Queued)

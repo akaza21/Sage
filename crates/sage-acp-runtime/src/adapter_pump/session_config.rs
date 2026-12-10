@@ -290,9 +290,6 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             return Err(crate::HostError::State);
         }
         write_control(&mut self.adapter, transport, control)?;
-        if control.may_read_history() {
-            self.decoder.enable_recoverable_oversize();
-        }
         Ok(())
     }
     pub(crate) fn write_child(
@@ -306,7 +303,6 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             return Err(crate::HostError::State);
         }
         write_child(&mut self.adapter, transport, read)?;
-        self.decoder.enable_recoverable_oversize();
         Ok(())
     }
 }
@@ -369,7 +365,6 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
             return Err(crate::HostError::State);
         }
         write_child(&mut self.adapter, transport, read)?;
-        self.idle_decoder.enable_recoverable_oversize();
         Ok(())
     }
     pub(crate) fn write_control(
@@ -381,9 +376,6 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
             return Err(crate::HostError::State);
         }
         write_control(&mut self.adapter, transport, control)?;
-        if control.may_read_history() {
-            self.idle_decoder.enable_recoverable_oversize();
-        }
         Ok(())
     }
     pub(crate) fn write_fork(
@@ -394,7 +386,6 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
             return Err(crate::HostError::State);
         }
         write_fork(&mut self.adapter, transport)?;
-        self.idle_decoder.enable_recoverable_oversize();
         Ok(())
     }
     pub(crate) fn write_release_fork(
