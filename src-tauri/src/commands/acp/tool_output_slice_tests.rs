@@ -42,8 +42,8 @@ fn seed_tool_with_spill(
            VALUES('s1','p1','c1',0,'b','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','ext','{}','active','hot',0,0,1,1,1);
          INSERT INTO session_runtime_epochs(project_id,chat_id,session_id,runtime_epoch,state,artifact_digest,started_at)
            VALUES('p1','c1','s1',1,'running','dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd',1);
-         INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,client_intent_id,state,delivery_state,revision,created_at,updated_at)
-           VALUES('t1','p1','c1','s1',1,0,'ci','completed','correlated',0,1,1);",
+         INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,client_intent_id,state,delivery_state,revision,created_at,updated_at,terminal_at)
+           VALUES('t1','p1','c1','s1',1,0,'ci','completed','correlated',0,1,1,1);",
     )
     .unwrap();
     conn.execute(
