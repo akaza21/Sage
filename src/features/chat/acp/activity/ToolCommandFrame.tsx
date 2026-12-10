@@ -4,7 +4,7 @@ function formatByteCount(bytes: number): string {
   return `${bytes} B`;
 }
 
-export function formatOmittedSummary(
+function formatOmittedSummary(
   omittedBytes?: number,
   omittedLines?: number,
 ): string {

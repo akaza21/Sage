@@ -4,6 +4,7 @@ import {
   type AcpItemIdentity,
   type ToolPresentation,
 } from "../domain/acp";
+import { utf8ByteLength } from "../domain/text";
 import {
   isOneOf,
   isRecord,
@@ -266,16 +267,68 @@ export function safeItem(value: unknown): AcpItem | null {
   }
 }
 
+function isDisplayTextOverflow(value: Record<string, unknown>): boolean {
+  const { kind, payload, toolState } = value;
+  if (!isRecord(payload)) return false;
+  if (
+    kind === "text" &&
+    toolState === null &&
+    isOneOf(payload.role, ["user", "assistant", "system"] as const) &&
+    typeof payload.text === "string"
+  ) {
+    return utf8ByteLength(payload.text) > 262_144;
+  }
+  if (
+    kind === "thoughtSummary" &&
+    toolState === null &&
+    typeof payload.summary === "string"
+  ) {
+    return utf8ByteLength(payload.summary) > 262_144;
+  }
+  if (
+    kind === "toolCall" &&
+    isOneOf(toolState, TOOL_STATES) &&
+    isRecord(payload.presentation)
+  ) {
+    const outOver =
+      typeof payload.outputSummary === "string" &&
+      utf8ByteLength(payload.outputSummary) > 65_536;
+    const inOver =
+      typeof payload.inputSummary === "string" &&
+      utf8ByteLength(payload.inputSummary) > 65_536;
+    const tailOver =
+      payload.presentation.kind === "execute" &&
+      typeof payload.presentation.outputTail === "string" &&
+      utf8ByteLength(payload.presentation.outputTail) > 16_384;
+    if (!outOver && !inOver && !tailOver) return false;
+    const strippedPresentation = tailOver
+      ? { ...payload.presentation, outputTail: null }
+      : payload.presentation;
+    if (!safeToolPresentation(strippedPresentation)) return false;
+    if (!inOver && safeNullableText(payload.inputSummary, 65_536) === undefined)
+      return false;
+    if (
+      !outOver &&
+      safeNullableText(payload.outputSummary ?? null, 65_536) === undefined
+    )
+      return false;
+    return true;
+  }
+  return false;
+}
+
 /**
- * Decodes one transcript item, degrading a single malformed or oversized
- * observation item to an honest `unsupported` placeholder instead of wiping
- * the entire chat page. Control-plane `permissionRequest` items and rows
- * missing valid identity still fail closed (`null`).
+ * Decodes one transcript item, degrading a single observation item whose
+ * display text (`outputSummary`, `inputSummary`, `outputTail`, `text`,
+ * `thoughtSummary.summary`) exceeded its UTF-8 byte bound to an honest
+ * `unsupported` placeholder instead of wiping the entire chat page. Security,
+ * identity, discriminant, array-limit, and control-plane `permissionRequest`
+ * violations remain strictly fail-closed (`null`).
  */
 export function safeItemOrDegrade(value: unknown): AcpItem | null {
   const decoded = safeItem(value);
   if (decoded !== null) return decoded;
-  if (!isRecord(value) || value.kind === "permissionRequest") return null;
+  if (!isRecord(value) || !isDisplayTextOverflow(value)) return null;
   const identity = safeItemIdentity(value);
   if (!identity) return null;
   const category =

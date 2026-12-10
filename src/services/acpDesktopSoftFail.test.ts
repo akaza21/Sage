@@ -40,7 +40,6 @@ function baseTurn(overrides: Record<string, unknown> = {}) {
     terminalAt: 100,
     items: [baseItem()],
     activities: [],
-    usage: null,
     ...overrides,
   };
 }
@@ -101,6 +100,16 @@ describe("PR 8 item-level soft-fail and soft optional decoders", () => {
       payload: { requestId: "", label: 42 },
     });
     expect(safeTurn(baseTurn({ items: [badPermission] }))).toBeNull();
+
+    const unsafeImage = baseItem({
+      id: "img-svg",
+      kind: "image",
+      payload: {
+        mediaType: "image/svg+xml",
+        dataUrl: "data:image/svg+xml,<svg/>",
+      },
+    });
+    expect(safeTurn(baseTurn({ items: [unsafeImage] }))).toBeNull();
   });
 
   it("maps an unknown future terminalReason.kind to other instead of returning null", () => {
