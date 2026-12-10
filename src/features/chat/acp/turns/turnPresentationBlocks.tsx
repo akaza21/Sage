@@ -43,22 +43,37 @@ const ROLLUP_SPLIT_THRESHOLD = 8;
 const MAX_CHUNK_CACHE = 256;
 const chunkItemCache = new Map<
   string,
-  { text: string; state: unknown; item: unknown }
+  { text: string; lifecycle: unknown; terminalAt: unknown; item: unknown }
 >();
 
 function stableAnswerChunk<
-  T extends { id: string; state?: unknown; payload: { text: string } },
+  T extends {
+    id: string;
+    lifecycle: unknown;
+    terminalAt?: unknown;
+    payload: { text: string };
+  },
 >(source: T, idx: number, text: string): T {
   const key = `${source.id}\0${idx}`;
   const hit = chunkItemCache.get(key);
-  if (hit && hit.text === text && hit.state === source.state) {
+  if (
+    hit &&
+    hit.text === text &&
+    hit.lifecycle === source.lifecycle &&
+    hit.terminalAt === source.terminalAt
+  ) {
     chunkItemCache.delete(key);
     chunkItemCache.set(key, hit);
     return hit.item as T;
   }
   const item = { ...source, payload: { ...source.payload, text } };
   chunkItemCache.delete(key);
-  chunkItemCache.set(key, { text, state: source.state, item });
+  chunkItemCache.set(key, {
+    text,
+    lifecycle: source.lifecycle,
+    terminalAt: source.terminalAt,
+    item,
+  });
   if (chunkItemCache.size > MAX_CHUNK_CACHE)
     chunkItemCache.delete(chunkItemCache.keys().next().value!);
   return item;

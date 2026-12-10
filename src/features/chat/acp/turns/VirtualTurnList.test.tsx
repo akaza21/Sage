@@ -537,3 +537,88 @@ it("restores measured row heights across unmount and remount for the same chatKe
   expect(measuredSpacer).not.toBe(bottomSpacer(cold.container));
   cold.unmount();
 });
+
+it("invalidates cached answer chunks when item lifecycle completes with unchanged text", () => {
+  const samplePage = page("completed");
+  const baseTurn = samplePage.turns[0]!;
+  const baseAssistant = baseTurn.items.find(
+    (i) => i.kind === "text" && i.payload.role === "assistant",
+  )!;
+  const longText = Array.from(
+    { length: 4 },
+    (_, idx) =>
+      `## Part ${idx}\n\n${`Long streaming paragraph ${idx}. `.repeat(30)}`,
+  ).join("\n\n");
+  expect(splitMarkdownChunks(longText, 1_800).length).toBeGreaterThan(1);
+
+  const buildTurn = (
+    turnState: TurnProjection["state"],
+    lifecycle: "streaming" | "completed",
+    revision: string,
+    terminalAt: number | null,
+    text = longText,
+  ): TurnProjection => ({
+    ...baseTurn,
+    state: turnState,
+    items: [
+      ...baseTurn.items.filter(
+        (i) => !(i.kind === "text" && i.payload.role === "assistant"),
+      ),
+      {
+        ...baseAssistant,
+        id: "item-lifecycle-complete" as typeof baseAssistant.id,
+        revision: revision as typeof baseAssistant.revision,
+        lifecycle,
+        terminalAt,
+        payload: { role: "assistant", text },
+      } as TurnProjection["items"][number],
+    ],
+  });
+
+  const projectFirstAnswer = (turn: TurnProjection) => {
+    const turnPage = { ...samplePage, turns: [turn] };
+    const blocks = projectTurnBlocks(
+      [turn],
+      {
+        page: turnPage,
+        dayTimestamps: [undefined],
+        incompleteTurnIds: new Set(),
+        fileSummaryInDock: false,
+      },
+      () => null,
+    );
+    const firstAns = blocks.find(([k]) => k.endsWith(":ans:0"));
+    expect(firstAns).toBeDefined();
+    return { turnPage, renderChunk: firstAns![5] };
+  };
+
+  // First project while streaming (populates chunk cache with lifecycle="streaming").
+  const streamingTurn = buildTurn("cancelled", "streaming", "1", null);
+  const streamingProj = projectFirstAnswer(streamingTurn);
+  const view = render(
+    <PromptPageContext value={streamingProj.turnPage}>
+      {streamingProj.renderChunk()}
+    </PromptPageContext>,
+  );
+  expect(
+    view.container
+      .querySelector("article.acp-message")
+      ?.getAttribute("data-answer-state"),
+  ).toBe("partial");
+
+  // Transition to completed with IDENTICAL text (next revision): cached streaming
+  // chunk must be invalidated so the earlier chunk renders as completed.
+  const completedTurn = buildTurn("cancelled", "completed", "2", 999);
+  const completedProj = projectFirstAnswer(completedTurn);
+  view.rerender(
+    <PromptPageContext value={completedProj.turnPage}>
+      {completedProj.renderChunk()}
+    </PromptPageContext>,
+  );
+  expect(
+    view.container
+      .querySelector("article.acp-message")
+      ?.getAttribute("data-answer-state"),
+  ).toBeNull();
+  view.unmount();
+});
