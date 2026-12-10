@@ -3077,7 +3077,15 @@ fn pr4_reply_lane_downgrade_cancel_priority_oversized_requests_and_delivery_unkn
         lane_pump.push_stdout_chunk(b"{}\n", 21).await.unwrap();
         lane_pump.push_stdout_chunk(b"{}\n", 22).await.unwrap();
         assert!(!lane_pump.teardown_required());
-        lane_pump.request_cancel().unwrap();
+        let cancel_intent = intent();
+        lane_pump
+            .queue_cancel_notification(
+                &cancel_intent.session_id,
+                cancel_intent.runtime_epoch,
+                &cancel_intent.active_turn.turn_id,
+                &cancel_intent.active_turn.client_message_id,
+            )
+            .unwrap();
 
         let mut lane_transport = RecordTransport::default();
         assert_eq!(
@@ -3085,9 +3093,12 @@ fn pr4_reply_lane_downgrade_cancel_priority_oversized_requests_and_delivery_unkn
             FlushDisposition::Written
         );
         let first: serde_json::Value = serde_json::from_slice(&lane_transport.written[0]).unwrap();
-        assert_eq!(first["method"], "session/cancel");
+        assert_eq!(first["id"], 1);
         while lane_pump.flush_one(&mut lane_transport).unwrap() == FlushDisposition::Written {}
         assert_eq!(lane_transport.written.len(), 4);
+        let first_reply: serde_json::Value =
+            serde_json::from_slice(&lane_transport.written[1]).unwrap();
+        assert_eq!(first_reply["id"], 601);
         let downgraded: serde_json::Value =
             serde_json::from_slice(&lane_transport.written[3]).unwrap();
         assert_eq!(downgraded["id"], 603);

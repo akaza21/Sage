@@ -1137,7 +1137,7 @@ fn activation_completion_ready_waits_for_queued_reply_lane_to_drain() {
             .try_into_idle_parts()
             .err()
             .expect("must stay NotQuiescent");
-        assert_eq!(err, ActivationPumpError::NotQuiescent);
+        assert!(matches!(err, ActivationPumpError::NotQuiescent));
         // 3. Flushing the Reply Lane makes completion_ready() true and handoff succeeds.
         assert_eq!(
             pump.flush_one(&mut transport).unwrap(),

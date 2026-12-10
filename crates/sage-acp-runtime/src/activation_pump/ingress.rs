@@ -2,6 +2,7 @@ use super::{capabilities, *};
 use crate::adapter_pump::ingress::unadmittable::{
     DecodedStep, recover_or_route_dense_frame, route_unadmittable_envelope,
 };
+use sage_acp_core::Frame;
 
 impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<A, J, R> {
     pub async fn push_stdout_chunk(

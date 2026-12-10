@@ -25,7 +25,7 @@ pub(super) use egress::write_idle_egress;
 mod error;
 mod events;
 pub use events::{DurableActivityItem, DurableAdapterEvent, SessionScope, TurnScope};
-mod ingress;
+pub(crate) mod ingress;
 mod normalize;
 mod payload;
 mod permission_resolve;
