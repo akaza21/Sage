@@ -46,11 +46,20 @@ fn sized_item(
 #[test]
 fn turn_item_2049_degrades_via_savepoint_and_commits_terminal_turn() {
     let mut fixture = migrated_fixture();
+    let existing: usize = fixture
+        .connection
+        .query_row(
+            "SELECT COUNT(*) FROM items WHERE turn_id=?1",
+            [fixture.owner.turn_id.as_str()],
+            |row| row.get::<_, i64>(0),
+        )
+        .unwrap() as usize;
     let cap = LIMITS.wire.items_per_turn as usize;
+    let to_insert = cap.saturating_sub(existing);
     let chunk_size = LIMITS.queues.journal_facts_per_transaction as usize;
     let mut inserted = 0usize;
-    while inserted < cap {
-        let take = (cap - inserted).min(chunk_size);
+    while inserted < to_insert {
+        let take = (to_insert - inserted).min(chunk_size);
         let events: Vec<_> = (inserted..inserted + take)
             .map(|idx| AdapterInboundEvent::Item(item(&fixture.owner, &format!("item-{idx}"))))
             .collect();
