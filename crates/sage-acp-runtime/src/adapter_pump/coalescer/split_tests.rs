@@ -110,7 +110,7 @@ fn coalescer_splits_over_4mib_preserving_atomic_file_pairs() {
     let mut pending = PendingIngress::new();
     let escaped = "\"".repeat(115_000);
     let mut facts = Vec::new();
-    for idx in 0..16 {
+    for idx in 0..18 {
         facts.push(streaming_text_fact(
             "chat-split",
             &format!("item-{idx}"),
