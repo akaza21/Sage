@@ -1,6 +1,6 @@
 use sage_acp_core::{AdapterEgress, AdapterEvent, BATCH_REPLY_EGRESS_BYTES};
 use sage_acp_protocol::intent::{ExternalId, FileChangeFacts, NormalizedPayload};
-use sage_core::limits::{DIFF_PAIR_BYTES_MAX, DIFF_SIDE_BYTES_MAX, LIMITS};
+use sage_core::limits::{DIFF_SIDE_BYTES_MAX, LIMITS};
 
 use super::super::{
     coalescer::NormalizedFact, error::AdapterPumpError, events::DurableAdapterEvent,
@@ -8,9 +8,7 @@ use super::super::{
 };
 
 pub(crate) fn file_pair_exceeds_diff_caps(old_text: &str, new_text: &str) -> bool {
-    old_text.len() > DIFF_SIDE_BYTES_MAX
-        || new_text.len() > DIFF_SIDE_BYTES_MAX
-        || old_text.len().saturating_add(new_text.len()) > DIFF_PAIR_BYTES_MAX
+    old_text.len() > DIFF_SIDE_BYTES_MAX || new_text.len() > DIFF_SIDE_BYTES_MAX
 }
 
 pub(crate) fn downgrade_preceding_file_change(

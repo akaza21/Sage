@@ -282,7 +282,7 @@ fn degrade_tool_call(
     output_summary: Option<SafeText<65536>>,
     locations: BoundedVec<
         sage_acp_protocol::intent::SafeResourceLocation,
-        { sage_acp_protocol::intent::COMMAND_RESOURCE_LIMIT },
+        { sage_core::limits::COMMAND_RESOURCE_LIMIT },
     >,
     command_activity: sage_acp_protocol::declared_test::CommandActivity,
     execution: ToolExecution,
