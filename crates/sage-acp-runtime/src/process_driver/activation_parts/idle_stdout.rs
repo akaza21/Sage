@@ -27,14 +27,13 @@ where
         })?;
         let mut nonfatal_refusal = None;
         loop {
-            if let Some(envelope) = self.idle_decoder.take_unadmittable() {
-                if let Some(batch) = self
+            if let Some(envelope) = self.idle_decoder.take_unadmittable()
+                && let Some(batch) = self
                     .parts
                     .route_unadmittable(envelope)
                     .map_err(AdapterPumpError::Frame)?
-                {
-                    self.parts.accept_idle_batch(batch, &mut self.transport)?;
-                }
+            {
+                self.parts.accept_idle_batch(batch, &mut self.transport)?;
             }
             if let Some(frame) = frame {
                 match self.parts.decode_ingress(&frame) {

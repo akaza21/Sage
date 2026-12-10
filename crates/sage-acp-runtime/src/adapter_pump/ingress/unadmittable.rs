@@ -16,7 +16,7 @@ use super::{
 pub(crate) enum DecodedStep {
     None,
     Frame(Frame),
-    Unadmittable(ScannedEnvelope),
+    Unadmittable(Box<ScannedEnvelope>),
 }
 
 /// Unified Plane A router for oversized (`> 1 MiB`) and structurally dense
@@ -127,7 +127,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         let frame = match step {
             DecodedStep::None => return Ok(false),
             DecodedStep::Unadmittable(envelope) => {
-                return self.accept_unadmittable(envelope, now_millis, mode).await;
+                return self.accept_unadmittable(*envelope, now_millis, mode).await;
             }
             DecodedStep::Frame(frame) => frame,
         };

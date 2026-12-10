@@ -111,7 +111,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             DecodedStep::None => return Ok(false),
             DecodedStep::Unadmittable(envelope) => {
                 return self
-                    .accept_unadmittable(envelope, now_millis, IngestMode::Deferred)
+                    .accept_unadmittable(*envelope, now_millis, IngestMode::Deferred)
                     .await;
             }
             DecodedStep::Frame(frame) => frame,
@@ -216,7 +216,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         Ok(true)
     }
 
-    pub(super) async fn accept_batch(
+    async fn accept_batch(
         &mut self,
         batch: AdapterBatch,
         now_millis: i64,

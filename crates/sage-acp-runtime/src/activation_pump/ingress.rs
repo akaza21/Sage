@@ -22,7 +22,7 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
             ActivationPumpError::Frame(sage_acp_core::FrameFailure::from_transport(error, method))
         })?;
         let step = if let Some(envelope) = self.decoder.take_unadmittable() {
-            DecodedStep::Unadmittable(envelope)
+            DecodedStep::Unadmittable(Box::new(envelope))
         } else if let Some(frame) = frame {
             DecodedStep::Frame(frame)
         } else {
@@ -49,7 +49,7 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
             ActivationPumpError::Frame(sage_acp_core::FrameFailure::from_transport(error, method))
         })?;
         let step = if let Some(envelope) = self.decoder.take_unadmittable() {
-            DecodedStep::Unadmittable(envelope)
+            DecodedStep::Unadmittable(Box::new(envelope))
         } else if let Some(frame) = frame {
             DecodedStep::Frame(frame)
         } else {
@@ -73,7 +73,7 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
             ActivationPumpError::Frame(sage_acp_core::FrameFailure::from_transport(error, method))
         })?;
         let step = if let Some(envelope) = self.decoder.take_unadmittable() {
-            DecodedStep::Unadmittable(envelope)
+            DecodedStep::Unadmittable(Box::new(envelope))
         } else if let Some(frame) = frame {
             DecodedStep::Frame(frame)
         } else {
@@ -91,7 +91,7 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
         let frame = match step {
             DecodedStep::None => return Ok(false),
             DecodedStep::Unadmittable(envelope) => {
-                return match route_unadmittable_envelope(&mut self.adapter, envelope) {
+                return match route_unadmittable_envelope(&mut self.adapter, *envelope) {
                     Ok(Some(batch)) => self.accept_batch(batch, now_millis).await.map(|()| true),
                     Ok(None) => Ok(true),
                     Err(failure) => {

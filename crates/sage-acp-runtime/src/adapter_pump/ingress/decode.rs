@@ -21,7 +21,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             AdapterPumpError::Frame(sage_acp_core::FrameFailure::from_transport(error, method))
         })?;
         let step = if let Some(envelope) = self.decoder.take_unadmittable() {
-            DecodedStep::Unadmittable(envelope)
+            DecodedStep::Unadmittable(Box::new(envelope))
         } else if let Some(frame) = frame {
             DecodedStep::Frame(frame)
         } else {
@@ -47,7 +47,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             AdapterPumpError::Frame(sage_acp_core::FrameFailure::from_transport(error, method))
         })?;
         let step = if let Some(envelope) = self.decoder.take_unadmittable() {
-            DecodedStep::Unadmittable(envelope)
+            DecodedStep::Unadmittable(Box::new(envelope))
         } else if let Some(frame) = frame {
             DecodedStep::Frame(frame)
         } else {
@@ -70,7 +70,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             AdapterPumpError::Frame(sage_acp_core::FrameFailure::from_transport(error, method))
         })?;
         let step = if let Some(envelope) = self.decoder.take_unadmittable() {
-            DecodedStep::Unadmittable(envelope)
+            DecodedStep::Unadmittable(Box::new(envelope))
         } else if let Some(frame) = frame {
             DecodedStep::Frame(frame)
         } else {

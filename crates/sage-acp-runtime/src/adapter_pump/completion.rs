@@ -75,16 +75,15 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
         let mut nonfatal_refusal = None;
         let mut session_events = PendingSessionEvents::default();
         loop {
-            if let Some(envelope) = self.idle_decoder.take_unadmittable() {
-                if let Some(batch) = super::ingress::unadmittable::route_unadmittable_envelope(
+            if let Some(envelope) = self.idle_decoder.take_unadmittable()
+                && let Some(batch) = super::ingress::unadmittable::route_unadmittable_envelope(
                     &mut self.adapter,
                     envelope,
                 )
                 .map_err(AdapterPumpError::Frame)?
-                {
-                    let (_, egress) = batch.into_parts();
-                    super::write_idle_egress(&mut self.adapter, egress, transport)?;
-                }
+            {
+                let (_, egress) = batch.into_parts();
+                super::write_idle_egress(&mut self.adapter, egress, transport)?;
             }
             if let Some(current) = frame {
                 let batch = match self.adapter.decode_ingress(&current) {

@@ -31,6 +31,10 @@ pub(crate) struct IdleCloseFailure<S> {
     pub error: IdleCloseError,
 }
 
+#[expect(
+    clippy::large_enum_variant,
+    reason = "transient idle-close handoff enum; ReplyLane adds ~96B to PreparedActivationTurn"
+)]
 pub(crate) enum IdleCloseBeginState<A, R, T, C>
 where
     C: ProcessTreeControl,
