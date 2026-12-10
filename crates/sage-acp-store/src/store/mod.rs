@@ -309,7 +309,8 @@ fn commit_batch(
     if batch[0].is_standalone() {
         return mutations::standalone_commit(connection, &batch[0]);
     }
-    let transaction = connection.transaction()?;
+    let transaction =
+        connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let mut results = Vec::with_capacity(batch.len());
     let mut projection_revision = ProjectionRevision::ZERO;
     for mutation in batch {
@@ -418,6 +419,8 @@ mod extended_tests;
 mod ingress_tests;
 #[cfg(test)]
 mod journal_store_tests;
+#[cfg(test)]
+mod pr7_resilience_tests;
 #[cfg(test)]
 mod terminal_reason_tests;
 #[cfg(any(test, feature = "test-support"))]

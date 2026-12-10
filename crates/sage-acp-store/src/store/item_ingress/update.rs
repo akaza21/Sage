@@ -31,6 +31,9 @@ pub(super) fn update_existing(
     }
     let replaceable_snapshot = current == command.lifecycle && file_revision;
     if current.is_terminal() && !replaceable_snapshot {
+        if !matches!(command.payload, NormalizedPayload::PermissionRequest { .. }) {
+            return duplicate(transaction, command, existing);
+        }
         return Err(StoreError::TerminalConflict { resource: "item" });
     }
     if current != command.lifecycle && !current.can_transition_to(command.lifecycle) {

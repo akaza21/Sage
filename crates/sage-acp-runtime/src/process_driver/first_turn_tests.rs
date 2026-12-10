@@ -1008,7 +1008,7 @@ fn idle_handoff_consumes_validated_late_stdout_before_the_first_turn() {
                     .accept_idle_stdout_chunk(
                         b"{\"emittedAtMs\":1787930996883,\"method\":\"mcpServer/startupStatus/updated\",\"params\":{\"error\":null,\"failureReason\":null,\"name\":\"developer\",\"status\":\"unknown\",\"threadId\":\"f12d7062-15e0-4d7b-94a2-8a52382a4611\"}}\n",
                     )
-                    .is_err()
+                    .is_ok()
             );
             assert!(completed.accept_idle_stdout_chunk(b"[]\n").is_err());
         },

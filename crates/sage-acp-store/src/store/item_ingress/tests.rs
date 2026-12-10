@@ -101,6 +101,6 @@ fn encoded_item_payload_matches_serde_json_and_enforces_the_item_cap() {
     };
     assert!(matches!(
         EncodedItemPayload::encode(&oversized),
-        Err(StoreError::Corrupt("normalized item digest"))
+        Err(StoreError::PayloadTooLarge)
     ));
 }

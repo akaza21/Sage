@@ -120,7 +120,7 @@ fn normalized_item_and_activity_ingress_are_exact_idempotent_and_terminal_safe()
             .disposition,
         MutationDisposition::Applied
     );
-    assert!(matches!(
+    assert_eq!(
         apply_item_ingress(
             &mut connection,
             ItemIngressCommand {
@@ -128,7 +128,30 @@ fn normalized_item_and_activity_ingress_are_exact_idempotent_and_terminal_safe()
                 lifecycle: ItemLifecycle::Failed,
                 ..terminal
             }
-        ),
-        Err(StoreError::TerminalConflict { resource: "item" })
+        )
+        .unwrap()
+        .entity
+        .disposition,
+        MutationDisposition::Duplicate
+    );
+    let stored_lifecycle: String = connection
+        .query_row(
+            "SELECT lifecycle FROM items WHERE external_item_id='item-external'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(stored_lifecycle, "completed");
+}
+
+#[test]
+fn oversized_item_returns_payload_too_large_not_corrupt() {
+    let escaped = "\"".repeat(140_000);
+    let payload = NormalizedPayload::Text {
+        text: sage_acp_protocol::contract::SafeText::new("text", escaped).unwrap(),
+    };
+    assert!(matches!(
+        EncodedItemPayload::encode(&payload),
+        Err(StoreError::PayloadTooLarge)
     ));
 }

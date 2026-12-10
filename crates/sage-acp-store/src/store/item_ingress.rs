@@ -55,8 +55,13 @@ impl EncodedItemPayload {
         #[cfg(test)]
         ENCODE_COUNT.with(|count| count.set(count.get().saturating_add(1)));
         let mut writer = PayloadWriter::new(LIMITS.wire.normalized_item_bytes as usize, true);
-        serde_json::to_writer(&mut writer, payload)
-            .map_err(|_| StoreError::Corrupt("normalized item digest"))?;
+        serde_json::to_writer(&mut writer, payload).map_err(|error| {
+            if error.is_io() {
+                StoreError::PayloadTooLarge
+            } else {
+                StoreError::Corrupt("normalized item serialization")
+            }
+        })?;
         let (json, measurement) = writer
             .finish()
             .ok_or(StoreError::Corrupt("normalized item serialization"))?;
@@ -134,9 +139,10 @@ fn apply_ingress_in(
     };
     let payload = encoded.json();
     let bytes = i64::try_from(payload.len()).map_err(|_| StoreError::PayloadTooLarge)?;
-    if bytes > LIMITS.wire.normalized_item_bytes as i64
-        || encoded.digest() != command.payload_digest
-    {
+    if bytes > LIMITS.wire.normalized_item_bytes as i64 {
+        return Err(StoreError::PayloadTooLarge);
+    }
+    if encoded.digest() != command.payload_digest {
         return Err(StoreError::Corrupt("normalized item digest"));
     }
     verify_turn_owner(transaction, command)?;

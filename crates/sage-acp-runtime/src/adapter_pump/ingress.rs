@@ -11,7 +11,10 @@ use super::{
     coalescer::DeferredIngressState,
     error::{AdapterPumpError, NonfatalRefusal},
     events::DurableAdapterEvent,
-    normalize::{control_critical, validate_batch},
+    normalize::{
+        control_critical, downgrade_preceding_file_change, file_pair_exceeds_diff_caps,
+        validate_batch,
+    },
 };
 
 mod decode;
@@ -255,6 +258,19 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             {
                 self.steer_response = Some(*accepted);
             }
+            if let AdapterEvent::FilePair {
+                id,
+                external_item_id,
+                old_text,
+                new_text,
+            } = &event
+                && self.exact_turn(id)
+                && prospective_terminal.is_none()
+                && file_pair_exceeds_diff_caps(old_text, new_text)
+                && downgrade_preceding_file_change(&mut facts, external_item_id)
+            {
+                continue;
+            }
             let fact = match self.normalize(event, now_millis, prospective_terminal) {
                 Ok(value) => value,
                 Err(error) => return self.fail_deferred_protocol(mode, error).await,
@@ -328,9 +344,23 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
     }
 
     async fn commit_pending(&mut self, egress: Vec<AdapterEgress>) -> Result<(), AdapterPumpError> {
-        let (durable, actual_bytes) = self.pending.take().inspect_err(|_| {
-            self.teardown = true;
-        })?;
-        self.commit_and_egress(durable, actual_bytes, egress).await
+        let mut egress = Some(egress);
+        loop {
+            let (durable, actual_bytes) = self.pending.take().inspect_err(|_| {
+                self.teardown = true;
+            })?;
+            let is_last = self.pending.is_empty();
+            let chunk_egress = if is_last {
+                egress.take().unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            self.commit_and_egress(durable, actual_bytes, chunk_egress)
+                .await?;
+            if is_last {
+                break;
+            }
+        }
+        Ok(())
     }
 }

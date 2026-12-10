@@ -203,19 +203,31 @@ fn durable_turn_item_limit_accepts_exact_and_rejects_plus_one_atomically() {
         .unwrap();
     assert_eq!(exact, LIMITS.wire.items_per_turn as i64);
 
-    assert!(matches!(
-        apply_adapter_inbound_batch(
-            &mut fixture.connection,
-            batch(
-                &fixture.owner,
-                vec![AdapterInboundEvent::Item(item(&fixture.owner, "item-over"))]
-            )
+    let degraded = apply_adapter_inbound_batch(
+        &mut fixture.connection,
+        batch(
+            &fixture.owner,
+            vec![AdapterInboundEvent::Item(item(&fixture.owner, "item-over"))],
         ),
-        Err(StoreError::Capacity {
-            resource: "turnItems",
-            limit
-        }) if limit == LIMITS.wire.items_per_turn
-    ));
+    )
+    .unwrap();
+    assert_eq!(degraded.disposition, MutationDisposition::Applied);
+    let retention_fact: String = fixture
+        .connection
+        .query_row(
+            "SELECT payload_json FROM session_facts
+             WHERE session_id=?1 AND turn_id=?2 AND kind='turnRetentionLimited'",
+            [
+                fixture.owner.session_id.as_str(),
+                fixture.owner.turn_id.as_str(),
+            ],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let parsed: serde_json::Value = serde_json::from_str(&retention_fact).unwrap();
+    assert_eq!(parsed["resource"], "turnItems");
+    assert_eq!(parsed["limit"], LIMITS.wire.items_per_turn);
+    assert_eq!(parsed["droppedItems"], 1);
     let retained: i64 = fixture
         .connection
         .query_row(
