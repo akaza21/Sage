@@ -3,7 +3,6 @@ use serde_json::Value;
 use super::protocol::AdapterError;
 use sage_acp_core::CommandWirePath;
 use sage_acp_core::reply_text;
-use sage_acp_core::sanitized_content_output;
 
 pub(super) const FRAME_BYTES: usize = 1_048_576;
 pub(super) const EXTERNAL_ID_BYTES: usize = 512;
@@ -155,10 +154,6 @@ pub(super) fn validate_opaque_text(text: &str, limit: usize) -> Result<(), Adapt
 
 pub(super) fn redact_structured_text(text: &str) -> String {
     reply_text(text)
-}
-
-pub(super) fn redact_tool_output(text: &str) -> String {
-    sanitized_content_output(text).unwrap_or_else(|_| "[redacted]".to_owned())
 }
 
 fn is_sensitive_token(token: &str) -> bool {
