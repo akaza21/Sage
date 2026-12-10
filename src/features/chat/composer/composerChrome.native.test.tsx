@@ -1,6 +1,7 @@
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, render, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRef } from "react";
+import { DictationMicButton } from "../voice/DictationMicButton";
 
 const nativeInvokeMock = await vi.hoisted(async () =>
   (await import("../../../test/__tests__/tauri")).createNativeInvokeMock(
@@ -14,6 +15,7 @@ const native = {
   invoke: nativeInvokeMock.invokeNative,
   listen: nativeEvents.listen,
   emit: null as null | ((payload: unknown) => void),
+  emitLevel: null as null | ((payload: unknown) => void),
 };
 vi.mock("../../../ports/nativeInvoke", () => ({
   isTauriRuntime: nativeInvokeMock.isTauriRuntime,
@@ -41,9 +43,12 @@ beforeEach(() => {
   native.listen.mockImplementation(async (name, callback) => {
     if (name === "voice-input") {
       native.emit = (payload: unknown) => callback({ payload });
+    } else if (name === "voice-level") {
+      native.emitLevel = (payload: unknown) => callback({ payload });
     }
     return () => {
       if (name === "voice-input") native.emit = null;
+      if (name === "voice-level") native.emitLevel = null;
     };
   });
 });
@@ -51,6 +56,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   native.emit = null;
+  native.emitLevel = null;
 });
 
 describe("offline Parakeet composer dictation", () => {
@@ -216,5 +222,118 @@ describe("offline Parakeet composer dictation", () => {
     expect(result.current.error).toMatch(/microphone/i);
     expect(result.current.listening).toBe(false);
     expect(change).not.toHaveBeenCalled();
+  });
+
+  it("discard() cancels native dictation immediately and ignores late trailing speech chunks", async () => {
+    const input = document.createElement("textarea");
+    document.body.appendChild(input);
+    const ref = createRef<HTMLTextAreaElement>();
+    Object.defineProperty(ref, "current", { value: input });
+    let text = "";
+    const change = vi.fn((next: string) => {
+      text = next;
+      input.value = next;
+    });
+    const { result } = renderHook(() =>
+      useComposerDictation(text, change, "chat-a", false, ref),
+    );
+    await act(async () => result.current.start());
+    const id = (native.invoke.mock.calls[0]?.[1] as { id: string }).id;
+    act(() =>
+      native.emit?.({ id, kind: "partial", utteranceId: 1, text: "send now" }),
+    );
+    expect(result.current.activeSpan).toEqual({ start: 0, end: 8 });
+    expect(change).toHaveBeenCalledTimes(1);
+
+    // Submit discards dictation and clears the input; late trailing chunks must be dropped.
+    change.mockClear();
+    const staleEmit = native.emit;
+    act(() => result.current.discard());
+    expect(native.invoke).toHaveBeenCalledWith("stop_voice_input", {
+      id,
+      cancel: true,
+    });
+    expect(result.current.listening).toBe(false);
+    expect(result.current.activeSpan).toBeNull();
+    act(() => {
+      staleEmit?.({
+        id,
+        kind: "partial",
+        utteranceId: 1,
+        text: "late partial",
+      });
+      staleEmit?.({ id, kind: "final", utteranceId: 1, text: "late final" });
+    });
+    expect(change).not.toHaveBeenCalled();
+    input.remove();
+  });
+
+  it("tracks activeSpan, renders equalizer bars & interim mirror, and drives --voice-level in rAF with zero React re-renders", async () => {
+    const input = document.createElement("textarea");
+    document.body.appendChild(input);
+    const ref = createRef<HTMLTextAreaElement>();
+    Object.defineProperty(ref, "current", { value: input });
+    let text = "Hello ";
+    input.value = text;
+    input.setSelectionRange(6, 6);
+    let renderCount = 0;
+    const { result, rerender } = renderHook(() => {
+      renderCount += 1;
+      return useComposerDictation(
+        text,
+        (next) => {
+          text = next;
+          input.value = next;
+        },
+        "chat-a",
+        false,
+        ref,
+      );
+    });
+    await act(async () => result.current.start());
+    const id = (native.invoke.mock.calls[0]?.[1] as { id: string }).id;
+    const mic = render(<DictationMicButton dictation={result.current} />);
+    const button = mic.getByRole("button", { name: "Stop dictation" });
+    expect(button.querySelectorAll(".composer__mic-bars > span")).toHaveLength(
+      3,
+    );
+
+    const rendersBeforeLevels = renderCount;
+    act(() => {
+      native.emitLevel?.({ rms: 0.25 });
+      native.emitLevel?.({ rms: 0.4 });
+    });
+    await act(
+      () =>
+        new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+    );
+    expect(renderCount).toBe(rendersBeforeLevels);
+    expect(
+      Number(button.style.getPropertyValue("--voice-level")),
+    ).toBeGreaterThan(0);
+
+    act(() =>
+      native.emit?.({ id, kind: "partial", utteranceId: 1, text: "world" }),
+    );
+    rerender();
+    expect(result.current.activeSpan).toEqual({ start: 6, end: 11 });
+    const Mirror = result.current.Mirror!;
+    const mirror = render(
+      <Mirror inputRef={ref} text={text} span={result.current.activeSpan!} />,
+    );
+    expect(
+      mirror.container.querySelector(".composer__dictation-interim")
+        ?.textContent,
+    ).toBe("world");
+
+    act(() =>
+      native.emit?.({ id, kind: "final", utteranceId: 1, text: "world!" }),
+    );
+    expect(result.current.activeSpan).toBeNull();
+    act(() => result.current.stop());
+    expect(button.style.getPropertyValue("--voice-level")).toBe("");
+    mirror.unmount();
+    mic.unmount();
+    input.remove();
   });
 });

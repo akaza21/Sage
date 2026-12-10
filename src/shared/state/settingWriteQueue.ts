@@ -20,6 +20,7 @@ export interface EditorSettingsClose {
 }
 
 let editorSettingsClose: EditorSettingsClose | null = null;
+let editorCachePurge: (() => void) | null = null;
 
 export function bindEditorSettingsClose(close: EditorSettingsClose): void {
   editorSettingsClose = close;
@@ -27,6 +28,14 @@ export function bindEditorSettingsClose(close: EditorSettingsClose): void {
 
 export function getEditorSettingsClose(): EditorSettingsClose | null {
   return editorSettingsClose;
+}
+
+export function bindEditorCachePurge(purge: () => void): void {
+  editorCachePurge = purge;
+}
+
+export function purgeEditorStateCache(): void {
+  editorCachePurge?.();
 }
 
 export function createSettingWriter<T>(initial: T): SettingWriter<T> {

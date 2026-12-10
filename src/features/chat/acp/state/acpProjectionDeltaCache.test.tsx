@@ -444,10 +444,19 @@ describe("ACP transcript cache (Phase 2.3) & incremental deltas (Phase 4.1)", ()
         });
       });
 
-    // Three streamed tokens: the whole-page reader follows each one...
+    const flushFrame = () =>
+      act(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => resolve()),
+          ),
+      );
+
+    // Three streamed tokens coalesced into 1 rAF commit: the whole-page reader follows them...
     stream("2", "Hello,");
     stream("3", "Hello, streaming");
     stream("4", "Hello, streaming world");
+    await flushFrame();
     expect(whole.result.current?.projectionRevision).toBe("8");
     expect(textOf(whole.result.current)).toBe("Hello, streaming world");
     // ...while the owner and the structural reader never re-render.
@@ -457,10 +466,20 @@ describe("ACP transcript cache (Phase 2.3) & incremental deltas (Phase 4.1)", ()
     // Completing the reply is structural: the reader takes the latest page
     // once, and the owner still renders nothing.
     stream("5", "Hello, streaming world!", "completed");
+    await flushFrame();
     expect(renders.structural).toBe(settled.structural + 1);
     expect(structural.result.current?.projectionRevision).toBe("9");
     expect(textOf(structural.result.current)).toBe("Hello, streaming world!");
     expect(renders.owner).toBe(settled.owner);
+    expect(ipc.invoke).toHaveBeenCalledTimes(1);
+
+    // Advancing nativeTransitionEpoch on the same chat must not re-fetch getGoalChatPage.
+    act(() => {
+      useWorkbenchStore.setState((s) => ({
+        nativeTransitionEpoch: s.nativeTransitionEpoch + 1,
+      }));
+    });
+    await flushFrame();
     expect(ipc.invoke).toHaveBeenCalledTimes(1);
 
     structural.unmount();

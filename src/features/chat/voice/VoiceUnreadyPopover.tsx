@@ -2,6 +2,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useRef,
   useState,
   type RefObject,
 } from "react";
@@ -55,6 +56,40 @@ export async function refreshVoiceStatus(
 }
 
 const refreshAfterDownload = () => refreshVoiceStatus();
+
+export interface DictationTextMirrorProps {
+  inputRef: RefObject<HTMLTextAreaElement | null>;
+  text: string;
+  span: { start: number; end: number };
+}
+
+export function DictationTextMirror({
+  inputRef,
+  text,
+  span,
+}: DictationTextMirrorProps) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el || !ref.current) return;
+    const sync = () => {
+      if (ref.current) ref.current.scrollTop = el.scrollTop;
+    };
+    sync();
+    el.addEventListener("scroll", sync, { passive: true });
+    return () => el.removeEventListener("scroll", sync);
+  }, [inputRef, span, text]);
+  return (
+    <div ref={ref} className="composer__dictation-mirror" aria-hidden="true">
+      {text.slice(0, span.start)}
+      <span className="composer__dictation-interim">
+        {text.slice(span.start, span.end)}
+      </span>
+      {text.slice(span.end)}
+      {text.endsWith("\n") ? "\u200b" : null}
+    </div>
+  );
+}
 
 export default function VoiceUnreadyPopover({
   id,

@@ -90,3 +90,33 @@ export function visibleWindow(
   );
   return [start, end];
 }
+
+const MAX_CACHED_CHATS = 10;
+const MAX_KEYS_PER_CHAT = 2_000;
+const heightCacheByChat = new Map<string, Map<string, number>>();
+
+export function readCachedRowHeights(chatKey?: string): Map<string, number> {
+  const hit = chatKey ? heightCacheByChat.get(chatKey) : undefined;
+  if (!hit) return new Map();
+  heightCacheByChat.delete(chatKey!);
+  heightCacheByChat.set(chatKey!, hit);
+  return new Map(hit);
+}
+
+export function writeCachedRowHeights(
+  chatKey: string | undefined,
+  heights: ReadonlyMap<string, number>,
+): void {
+  if (!chatKey || !heights.size) return;
+  heightCacheByChat.delete(chatKey);
+  heightCacheByChat.set(
+    chatKey,
+    new Map(
+      heights.size > MAX_KEYS_PER_CHAT
+        ? [...heights].slice(-MAX_KEYS_PER_CHAT)
+        : heights,
+    ),
+  );
+  if (heightCacheByChat.size > MAX_CACHED_CHATS)
+    heightCacheByChat.delete(heightCacheByChat.keys().next().value!);
+}

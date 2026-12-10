@@ -1,4 +1,10 @@
-import { dispatchCloseTab } from "../../app/workbenchReads";
+import {
+  dispatchCloseTab,
+  dispatchRevealFile,
+  dispatchSelectDirectory,
+  dispatchSelectRoot,
+  dispatchSetSidebarView,
+} from "../../app/workbenchReads";
 import { TracedFallback } from "../../ui/LazyModuleBoundary";
 import type { EditorView } from "@codemirror/view";
 import {
@@ -14,13 +20,9 @@ import {
 import { useEditorCaretPublisher } from "./state/editorCaretStore";
 import { watchEditorHistory } from "./state/editorHistory";
 import {
-  dispatchRevealFile,
-  dispatchSelectDirectory,
-  dispatchSelectRoot,
-  dispatchSetSidebarView,
-} from "../../app/workbenchReads";
-import {
   dispatchLoadEditor,
+  dispatchSaveActiveEditor,
+  dispatchUpdateEditorContent,
   useOpenProjectName,
 } from "./state/fileEditorSelectors";
 import {
@@ -31,16 +33,17 @@ import type { WorkbenchTab } from "../../domain/chat";
 import { usesMetaModifier } from "../../ui/shortcutLabel";
 import type { EditorAdapterHandle } from "./editor/EditorAdapter";
 import { MAX_EDITABLE_CONTENT_MIB } from "./editor/editorContent";
-import { isLargeFileContent } from "./fileSurfaceCommandBus";
+import type { ReadyEditorState } from "./editor/fileEditorController";
+import {
+  isLargeFileContent,
+  registerFileSurfaceCommands,
+  type FileSurfaceCommands,
+} from "./fileSurfaceCommandBus";
 import {
   subscribeEditorFocusRequest,
   takeEditorFocusRequest,
 } from "../../shared/state/workbenchSlots";
 import { registerReplaceEditor } from "./editor/editorTextReplace";
-import {
-  registerFileSurfaceCommands,
-  type FileSurfaceCommands,
-} from "./fileSurfaceCommandBus";
 import { handleFileSurfaceCommandKey } from "./fileSurfaceCommands";
 import {
   FileSurfaceContent,
@@ -119,8 +122,6 @@ function TextFileSurface({
     activeResourceKey,
     editor,
     projectTransitioning,
-    updateEditorContent,
-    saveActiveEditor,
     openFind,
     closeFind,
     hideFind,
@@ -148,11 +149,11 @@ function TextFileSurface({
     !readOnly,
   );
   const reportLimitExceeded = () => setStatusText(LIMIT_EXCEEDED_STATUS);
-  const editorChanged: typeof updateEditorContent = (...change) => {
+  const editorChanged: typeof dispatchUpdateEditorContent = (...change) => {
     setStatus((cur) =>
       cur.text === LIMIT_EXCEEDED_STATUS ? { key: "", text: "" } : cur,
     );
-    return updateEditorContent(...change);
+    return dispatchUpdateEditorContent(...change);
   };
 
   // A pending "focus the opened File" request (New File > Create) is taken
@@ -214,8 +215,7 @@ function TextFileSurface({
     if (!dir && !hit("find")) return;
     event.preventDefault();
     setGoToSessionKey("");
-    if (dir && findOpen && findControlRef.current)
-      findControlRef.current.move(dir);
+    if (dir) moveFind(dir);
     else openFind();
   });
   useEffect(() => {
@@ -239,7 +239,7 @@ function TextFileSurface({
   });
   const runCommand = useEffectEvent<FileSurfaceCommands["run"]>((command) => {
     ({
-      save: () => void saveActiveEditor(),
+      save: () => void dispatchSaveActiveEditor(),
       find: openFindFromSurface,
       replace: () => openFindFromSurface(true),
       goToLine: openGoToLine,
@@ -268,12 +268,17 @@ function TextFileSurface({
     if (message) setStatusText(message);
   }
 
-  if (!resource || !editor || editor.phase === "loading") {
-    return (
-      <FileSurfaceResourceState path={path} identity={activeResourceKey} />
-    );
-  }
-  if (editor.phase === "error") {
+  const [lastReady, setLastReady] = useState<ReadyEditorState | null>(null);
+  const ready = resource && editor?.phase === "ready" ? editor : null;
+  if (ready && lastReady !== ready) setLastReady(ready);
+  else if ((!resource || editor?.phase === "error") && lastReady)
+    setLastReady(null);
+  const shown = ready ?? (resource ? lastReady : null);
+  if (!shown) {
+    if (!resource || editor?.phase !== "error")
+      return (
+        <FileSurfaceResourceState path={path} identity={activeResourceKey} />
+      );
     if (editor.kind === "mixedLineEndings")
       return (
         <Suspense
@@ -326,11 +331,11 @@ function TextFileSurface({
   };
   return (
     <FileSurfaceContent
-      resourceKey={activeResourceKey}
       dirty={tab.dirty}
-      editor={editor}
+      editor={shown}
+      loading={!ready}
       editorRef={editorInputRef}
-      find={find}
+      find={ready ? find : null}
       goTo={
         goToOpen
           ? {
@@ -345,7 +350,6 @@ function TextFileSurface({
           : null
       }
       status={languageNavigationStatus}
-      path={path}
       projectName={readOnly ? projectName : undefined}
       previewing={previewing}
       transitioning={projectTransitioning}
@@ -359,7 +363,7 @@ function TextFileSurface({
       onFolder={
         readOnly
           ? undefined
-          : (dir) => selectBreadcrumbFolder(resource.rootId, dir)
+          : (dir) => selectBreadcrumbFolder(resource!.rootId, dir)
       }
       onKeyDown={(event) => {
         handleFileSurfaceCommandKey(event, {
@@ -377,7 +381,7 @@ function TextFileSurface({
           moveFind,
           openGoToLine,
           goToLocalSymbol,
-          save: readOnly ? noop : saveActiveEditor,
+          save: readOnly ? noop : dispatchSaveActiveEditor,
         });
       }}
       onPreview={() => {

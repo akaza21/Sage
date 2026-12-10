@@ -52,10 +52,13 @@ export const ChatCodeBlock = memo(function ChatCodeBlock({
     spans: CodeSpan[];
   } | null>(null);
   const region = useRef<HTMLElement>(null);
+  const lastHighlightAt = useRef(0);
   useEffect(() => {
     if (admitted === "plain") return;
     let current = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const load = () => {
+      lastHighlightAt.current = Date.now();
       void featureLoaders
         .codeMirror()
         .then((module) =>
@@ -68,22 +71,28 @@ export const ChatCodeBlock = memo(function ChatCodeBlock({
         })
         .catch(() => {});
     };
+    const schedule = () => {
+      const wait = streaming ? 250 - (Date.now() - lastHighlightAt.current) : 0;
+      if (wait > 0) timer = setTimeout(load, wait);
+      else load();
+    };
     const observer =
       typeof IntersectionObserver === "undefined"
         ? null
         : new IntersectionObserver((entries) => {
             if (entries.some((entry) => entry.isIntersecting)) {
               observer?.disconnect();
-              load();
+              schedule();
             }
           });
     if (observer && region.current) observer.observe(region.current);
-    else load();
+    else schedule();
     return () => {
       current = false;
+      clearTimeout(timer);
       observer?.disconnect();
     };
-  }, [admitted, identity, source]);
+  }, [admitted, identity, source, streaming]);
   const parts: ReactNode[] = [];
   let offset = 0;
   if (

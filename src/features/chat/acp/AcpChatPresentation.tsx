@@ -4,6 +4,7 @@ import {
   lazy,
   memo,
   useCallback,
+  useEffect,
   useMemo,
   useRef,
 } from "react";
@@ -19,18 +20,17 @@ import {
   projectRootLabelKey,
   projectRootLabels,
 } from "./turns/turnOwnerHelpers";
-const LazyVirtualTurnList = lazy(() =>
+import { whenIdle } from "../../../ui/useRetainedElement";
+const loadVirtualTurnList = () =>
   import("./turns/VirtualTurnList").then((m) => ({
     default: m.VirtualTurnList,
-  })),
-);
+  }));
+const LazyVirtualTurnList = lazy(loadVirtualTurnList);
 import {
-  createTurnBlocksCache,
+  buildTurnParts,
   estimateTurnBlockCount,
-  projectTurnBlocks,
-  type TurnBlocksCache,
-} from "./turns/turnPresentationBlocks";
-import { buildTurnParts, renderTurnShell } from "./turns/turnViewModel";
+  renderTurnShell,
+} from "./turns/turnViewModel";
 import { PromptPageContext } from "./acpChatPresentationTypes";
 import { useTurnWorkspaceChanges } from "./turns/turnWorkspaceBridge";
 import type { TurnWorkspaceChange } from "./turns/turnWorkspaceChanges";
@@ -168,31 +168,23 @@ export const AcpChatPresentation = memo(function AcpChatPresentation({
       </Fragment>
     );
   }, []);
-  const virtualize = useMemo(
-    () =>
-      page.turns.length > 40 ||
-      page.turns.reduce((sum, turn) => sum + estimateTurnBlockCount(turn), 0) >
-        48,
-    [page.turns],
+  useEffect(
+    () => whenIdle(() => void loadVirtualTurnList().catch(() => {})),
+    [],
   );
-  const blocksCacheRef = useRef<TurnBlocksCache | null>(null);
-  const virtualBlocks = useMemo(() => {
-    if (!virtualize) return [];
-    blocksCacheRef.current ??= createTurnBlocksCache();
-    return projectTurnBlocks(
-      page.turns,
-      { ...turnContext, dayTimestamps, incompleteTurnIds },
-      renderTurn,
-      blocksCacheRef.current,
-    );
-  }, [
-    dayTimestamps,
-    incompleteTurnIds,
-    page.turns,
-    renderTurn,
-    turnContext,
-    virtualize,
-  ]);
+  const virtualize = useMemo(() => {
+    if (page.turns.length > 12) return true;
+    let blocks = 0;
+    for (const t of page.turns) {
+      blocks += estimateTurnBlockCount(t);
+      if (blocks > 16) return true;
+    }
+    return false;
+  }, [page.turns]);
+  const blockContext = useMemo(
+    () => ({ ...turnContext, dayTimestamps, incompleteTurnIds }),
+    [dayTimestamps, incompleteTurnIds, turnContext],
+  );
   const chatKey = `${page.projectId}:${page.chatId}`;
   return (
     <>
@@ -218,11 +210,13 @@ export const AcpChatPresentation = memo(function AcpChatPresentation({
       )}
       <PromptPageContext value={page}>
         {virtualize ? (
-          <Suspense fallback={page.turns.map(renderTurn)}>
+          <Suspense fallback={page.turns.slice(-8).map(renderTurn)}>
             <LazyVirtualTurnList
               key={`turns:${chatKey}`}
+              chatKey={chatKey}
               turns={page.turns}
-              blocks={virtualBlocks}
+              blockContext={blockContext}
+              renderTurn={renderTurn}
               navigationRef={navigationRef}
             />
           </Suspense>

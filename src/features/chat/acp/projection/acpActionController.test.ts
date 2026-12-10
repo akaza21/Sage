@@ -755,8 +755,12 @@ describe("ACP action controller", () => {
     starting.resolve({ projection: page("2", session("cold", null, "1")) });
 
     await expect(action).resolves.toBe("ignoredStale");
-    expect(test.cleared).toEqual([]);
-    expect(test.restored).toEqual([]);
+    expect(test.cleared).toEqual([
+      { prompt: "Keep in A", attachedContext: [] },
+    ]);
+    expect(test.restored).toEqual([
+      { prompt: "Keep in A", attachedContext: [] },
+    ]);
     expect(test.commands.activateSession).not.toHaveBeenCalled();
     expect(test.commands.sendTurn).not.toHaveBeenCalled();
   });
@@ -787,8 +791,12 @@ describe("ACP action controller", () => {
     });
 
     await expect(action).resolves.toBe("ignoredStale");
-    expect(test.cleared).toEqual([]);
-    expect(test.restored).toEqual([]);
+    expect(test.cleared).toEqual([
+      { prompt: "Keep activation prompt", attachedContext: [] },
+    ]);
+    expect(test.restored).toEqual([
+      { prompt: "Keep activation prompt", attachedContext: [] },
+    ]);
     expect(test.commands.sendTurn).not.toHaveBeenCalled();
   });
 
@@ -883,4 +891,29 @@ describe("ACP action controller", () => {
       expect(test.restored).toEqual([]);
     },
   );
+
+  it("clears a non-slash draft optimistically before startSession resolves and restores on failure", async () => {
+    const test = harness(page("1", null));
+    const starting = deferred<{ projection: AcpChatPage }>();
+    vi.mocked(test.commands.startSession).mockReturnValue(starting.promise);
+
+    const action = test.controller.submit(
+      "Cold start prompt",
+      [],
+      bindingId,
+      modelId,
+    );
+    await nextMicrotask();
+    // Cleared immediately while startSession is still pending.
+    expect(test.cleared).toEqual([
+      { prompt: "Cold start prompt", attachedContext: [] },
+    ]);
+    expect(test.restored).toEqual([]);
+
+    starting.reject(new Error("harness unavailable"));
+    await expect(action).resolves.toBe("rejected");
+    expect(test.restored).toEqual([
+      { prompt: "Cold start prompt", attachedContext: [] },
+    ]);
+  });
 });

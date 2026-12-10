@@ -1128,5 +1128,21 @@ describe("Option C Editor review flow", () => {
     expect(agentBody.querySelector(".editor-chat-popover--docked")).toBeNull();
     expect(dockedPopover).not.toBeNull();
     expect(dockedPopover).toBeVisible();
+
+    // Toggling docked -> floating -> docked keeps the same popover body mounted.
+    const chatBody = dockedPopover!.querySelector(".editor-chat-popover__body");
+    expect(chatBody).not.toBeNull();
+    act(() => {
+      useEditorReviewScopeStore.getState().setPopoverMode("floating");
+    });
+    expect(editorBody.querySelector(".editor-chat-popover__body")).toBe(
+      chatBody,
+    );
+    act(() => {
+      useEditorReviewScopeStore.getState().setPopoverMode("docked");
+    });
+    expect(editorBody.querySelector(".editor-chat-popover__body")).toBe(
+      chatBody,
+    );
   });
 });

@@ -14,10 +14,10 @@ import { page } from "../acpProjection.fixture";
 import { PromptPageContext } from "../acpChatPresentationTypes";
 import { VirtualTurnList } from "./VirtualTurnList";
 import {
-  estimateTurnBlockCount,
   projectTurnBlocks,
   splitMarkdownChunks,
 } from "./turnPresentationBlocks";
+import { estimateTurnBlockCount } from "./turnViewModel";
 import type { TurnListHost } from "../../transcript/chatScroll";
 import { useTurnListNavigation } from "../../transcript/useTurnListNavigation";
 
@@ -471,4 +471,69 @@ it("virtualizes a single giant turn into bounded blocks while keeping code fence
   const renderedRows = document.querySelectorAll(".acp-virtual-turn-row");
   expect(renderedRows.length).toBeLessThan(blocks.length);
   expect(renderedRows.length).toBeLessThanOrEqual(16);
+});
+
+it("restores measured row heights across unmount and remount for the same chatKey", () => {
+  const sampleTurns = turns(1, 20);
+  const samplePage = { ...page("completed"), turns: sampleTurns };
+  rowHeights.set("turn-20", 340);
+  const renderTurn = (turn: TurnProjection) => (
+    <article className="acp-turn" data-turn-id={turn.id}>
+      {turn.id}
+    </article>
+  );
+
+  const first = render(
+    <div className="message-list">
+      <PromptPageContext value={samplePage}>
+        <VirtualTurnList
+          chatKey="proj:height-cache-test"
+          turns={sampleTurns}
+          renderTurn={renderTurn}
+        />
+      </PromptPageContext>
+    </div>,
+  );
+  act(() => {
+    vi.runAllTimers();
+  });
+  first.unmount();
+
+  // Remount with a fresh default row height (72) before ResizeObserver fires:
+  // spacer height reflects the cached 340px measurement immediately.
+  rowHeights.clear();
+  const second = render(
+    <div className="message-list">
+      <PromptPageContext value={samplePage}>
+        <VirtualTurnList
+          chatKey="proj:height-cache-test"
+          turns={sampleTurns}
+          renderTurn={renderTurn}
+        />
+      </PromptPageContext>
+    </div>,
+  );
+  const bottomSpacer = (root: HTMLElement) => {
+    const spacers = root.querySelectorAll<HTMLElement>(
+      ".acp-virtual-turns > div[aria-hidden='true']",
+    );
+    return Number.parseFloat(spacers[spacers.length - 1]?.style.height || "0");
+  };
+  const measuredSpacer = bottomSpacer(second.container);
+  second.unmount();
+
+  // Compare against an uncached chatKey which starts from estimated 264px rows.
+  const cold = render(
+    <div className="message-list">
+      <PromptPageContext value={samplePage}>
+        <VirtualTurnList
+          chatKey="proj:height-cache-cold"
+          turns={sampleTurns}
+          renderTurn={renderTurn}
+        />
+      </PromptPageContext>
+    </div>,
+  );
+  expect(measuredSpacer).not.toBe(bottomSpacer(cold.container));
+  cold.unmount();
 });

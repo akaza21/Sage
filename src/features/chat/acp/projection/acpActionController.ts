@@ -251,6 +251,30 @@ export function createAcpActionController(dependencies: AcpActionDependencies) {
       async (updateState) => {
         let page = getContext()?.page ?? captured.page;
         let promptCallStarted = false;
+        let composerCleared = false;
+        const clearComposerOnce = () => {
+          if (composerCleared) return;
+          composerCleared = true;
+          dependencies.clearComposer?.(
+            captured,
+            normalizedPrompt,
+            boundedContext,
+          );
+        };
+        const restore = () =>
+          dependencies.restoreComposer?.(
+            captured,
+            normalizedPrompt,
+            boundedContext,
+          );
+        const stale = () => {
+          if (composerCleared) restore();
+          return "ignoredStale" as const;
+        };
+        // Clear non-slash drafts optimistically before slow session start/activation
+        // so the sent prompt never lingers dimmed in the composer; pre-dispatch
+        // failures restore it below.
+        if (!normalizedPrompt.startsWith("/")) clearComposerOnce();
         try {
           if (
             dependencies.settleAccessMode &&
@@ -289,7 +313,7 @@ export function createAcpActionController(dependencies: AcpActionDependencies) {
               ),
             });
             chatAccessDraftPort.spendEffort?.(captured.scope.chatId);
-            if (!(session = advanceSession(started))) return "ignoredStale";
+            if (!(session = advanceSession(started))) return stale();
             // Access chosen before the session existed is given to it first.
             await chatAccessDraftPort.spend?.(captured.scope.chatId, session);
           }
@@ -303,7 +327,7 @@ export function createAcpActionController(dependencies: AcpActionDependencies) {
               sessionId: session.id,
               runtimeEpoch: session.nextRuntimeEpoch,
             });
-            if (!(session = advanceSession(activated))) return "ignoredStale";
+            if (!(session = advanceSession(activated))) return stale();
           }
 
           // Every path above already checked the session against the selection.
@@ -337,24 +361,14 @@ export function createAcpActionController(dependencies: AcpActionDependencies) {
             : null;
           // The composer took a terminal-only command; nothing is sent.
           if (runCommand === false) return "applied";
-          dependencies.clearComposer?.(
-            captured,
-            normalizedPrompt,
-            boundedContext,
-          );
+          clearComposerOnce();
           promptCallStarted = true;
           const sent = await (runCommand?.() ?? commands.sendTurn(request));
           return apply(captured, sent) ? "applied" : "ignoredStale";
         } catch (value) {
           const error = typedError(value);
           updateState({ error, bindingId });
-          if (!promptCallStarted || definitePromptNonDispatch(error)) {
-            dependencies.restoreComposer?.(
-              captured,
-              normalizedPrompt,
-              boundedContext,
-            );
-          }
+          if (!promptCallStarted || definitePromptNonDispatch(error)) restore();
           return "rejected";
         }
       },

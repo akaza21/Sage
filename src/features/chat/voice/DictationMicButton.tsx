@@ -20,6 +20,7 @@ export function DictationMicButton({
     error,
     unreadyOpen,
     Popover,
+    bindLevelTarget,
   } = d;
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverId = useId();
@@ -40,7 +41,10 @@ export function DictationMicButton({
   return (
     <span className="voice-mic-wrap">
       <button
-        ref={triggerRef}
+        ref={(node) => {
+          triggerRef.current = node;
+          bindLevelTarget?.(node);
+        }}
         type="button"
         className={className}
         aria-label={label}
@@ -65,7 +69,15 @@ export function DictationMicButton({
           stop.current = false;
         }}
       >
-        <Mic aria-hidden="true" />
+        {listening ? (
+          <span className="composer__mic-bars" aria-hidden="true">
+            <span />
+            <span />
+            <span />
+          </span>
+        ) : (
+          <Mic aria-hidden="true" />
+        )}
       </button>
       {unreadyOpen && Popover ? (
         <Popover

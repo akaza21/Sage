@@ -8,6 +8,18 @@
   container-type: inline-size;
 }
 
+.file-surface__loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--color-canvas) 72%, transparent);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  pointer-events: none;
+}
+
 .file-header {
   display: flex;
   min-width: 0;

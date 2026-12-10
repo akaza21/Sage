@@ -96,14 +96,13 @@ const loadFindBar = () =>
 type FileSurfaceGoToView = Omit<FileGoToLineProps, "content">;
 
 export function FileSurfaceContent(p: {
-  resourceKey: string;
   dirty: boolean;
   editor: ReadyEditorState;
+  loading?: boolean;
   editorRef: RefObject<EditorAdapterHandle | null>;
   find: FileSurfaceFindView | null;
   goTo: FileSurfaceGoToView | null;
   status: string;
-  path: string;
   projectName?: string;
   previewing: boolean;
   transitioning: boolean;
@@ -123,7 +122,9 @@ export function FileSurfaceContent(p: {
     const timer = setTimeout(() => void loadFindBar(), 1000);
     return () => clearTimeout(timer);
   }, []);
-  const { editor, editorRef, path, previewing } = p;
+  const { editor, editorRef, previewing } = p;
+  const path = editor.resource.relativePath;
+  const key = `${editor.resource.rootId}:${path}`;
   const doc = editor.document;
   const reviewReadOnly = !!p.readOnly && !p.transitioning;
   const isMd = canPreviewMarkdown(path);
@@ -191,29 +192,17 @@ export function FileSurfaceContent(p: {
         />
       ) : (
         <div className="file-editor-stage">
-          {p.find ? (
-            <LazyModuleBoundary
-              load={loadFindBar}
-              label="Find"
-              fallback={null}
-              render={(FileFindBar) => (
-                <FileFindBar
-                  {...p.find!}
-                  editorRef={editorRef}
-                  canReplace={!(p.readOnly || p.transitioning || editor.saving)}
-                />
-              )}
-            />
-          ) : null}
           <EditorAdapter
             key={reviewReadOnly ? "read-only" : "editable"}
             ref={editorRef}
-            stateKey={p.resourceKey}
+            stateKey={key}
             ariaLabel={`Edit ${path}`}
-            documentIdentity={`${p.resourceKey}\0${editor.revision}\0${doc.buffer.fingerprint}`}
+            documentIdentity={`${key}\0${editor.revision}\0${doc.buffer.fingerprint}`}
             path={path}
             content={editor.content}
-            disabled={!!(editor.saving || p.transitioning || p.readOnly)}
+            disabled={
+              !!(editor.saving || p.transitioning || p.readOnly || p.loading)
+            }
             readOnly={!!p.readOnly}
             maxContentLength={MAX_EDITABLE_CONTENT_BYTES}
             onChange={p.onChange}
@@ -221,6 +210,26 @@ export function FileSurfaceContent(p: {
             onLimitExceeded={p.onLimit}
             onView={p.onView}
           />
+          {p.find ? (
+            <LazyModuleBoundary
+              load={loadFindBar}
+              label="Find"
+              fallback={null}
+              render={(FileFindBar) => (
+                <FileFindBar
+                  key={key}
+                  {...p.find!}
+                  editorRef={editorRef}
+                  canReplace={!(p.readOnly || p.transitioning || editor.saving)}
+                />
+              )}
+            />
+          ) : null}
+          {p.loading ? (
+            <div className="file-surface__loading" role="status">
+              Loading…
+            </div>
+          ) : null}
         </div>
       )}
     </section>

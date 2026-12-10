@@ -117,10 +117,22 @@ export function createDictation(
     options.input?.selectionEnd ?? initialText.length,
   );
   let active = true;
+  let discardTrailing = false;
   let unlistenInput: (() => void) | undefined;
   let unlistenLevel: (() => void) | undefined;
   let detachDom: (() => void) | undefined;
   let clipboardBackedUp = false;
+  let lastSpanStart = -1;
+  let lastSpanEnd = -1;
+
+  const emitActiveSpan = (span: { start: number; end: number } | null) => {
+    const start = span ? span.start : -1;
+    const end = span ? span.end : -1;
+    if (start === lastSpanStart && end === lastSpanEnd) return;
+    lastSpanStart = start;
+    lastSpanEnd = end;
+    options.onActiveSpan?.(span ? { start, end } : null);
+  };
 
   const syncSelectionFromDom = () => {
     const el = options.input;
@@ -142,6 +154,7 @@ export function createDictation(
       el.selectionEnd ?? el.value.length,
     );
     state = result.state;
+    emitActiveSpan(state.activeSpan);
     if (result.sealedUtteranceId !== null) {
       void options
         .invoke("seal_voice_utterance", { id })
@@ -163,19 +176,17 @@ export function createDictation(
   const attachDomListeners = () => {
     const el = options.input;
     if (!el) return;
-    el.addEventListener("input", handleDomInput);
-    el.addEventListener("select", syncSelectionFromDom);
-    el.addEventListener("keyup", syncSelectionFromDom);
-    el.addEventListener("mouseup", syncSelectionFromDom);
-    el.addEventListener("compositionstart", handleCompositionStart);
-    el.addEventListener("compositionend", handleCompositionEnd);
+    const pairs: [string, EventListener][] = [
+      ["input", handleDomInput],
+      ["select", syncSelectionFromDom],
+      ["keyup", syncSelectionFromDom],
+      ["mouseup", syncSelectionFromDom],
+      ["compositionstart", handleCompositionStart],
+      ["compositionend", handleCompositionEnd],
+    ];
+    for (const [ev, fn] of pairs) el.addEventListener(ev, fn);
     detachDom = () => {
-      el.removeEventListener("input", handleDomInput);
-      el.removeEventListener("select", syncSelectionFromDom);
-      el.removeEventListener("keyup", syncSelectionFromDom);
-      el.removeEventListener("mouseup", syncSelectionFromDom);
-      el.removeEventListener("compositionstart", handleCompositionStart);
-      el.removeEventListener("compositionend", handleCompositionEnd);
+      for (const [ev, fn] of pairs) el.removeEventListener(ev, fn);
     };
   };
 
@@ -185,8 +196,15 @@ export function createDictation(
     void writeVoiceClipboardFallback(options.invoke, text, message);
   };
 
+  const backupIfGone = (msg: string) => {
+    const spoken = fullSessionTranscript(state);
+    if (spoken && options.input && !options.input.isConnected)
+      backupToClipboard(spoken, msg);
+  };
+
   const applyReconcilerResult = (res: ReturnType<typeof applySpeech>) => {
     state = res.state;
+    emitActiveSpan(state.activeSpan);
     const targetGone = Boolean(options.input && !options.input.isConnected);
     if (res.changed && !targetGone) {
       options.onText(state.text);
@@ -194,13 +212,11 @@ export function createDictation(
       const selEnd = state.selectionEnd;
       queueMicrotask(() => {
         const el = options.input;
-        if (!el || !el.isConnected) return;
-        if (document.activeElement === el) {
-          try {
-            el.setSelectionRange(selStart, selEnd);
-          } catch {
-            // Some input types disallow selection ranges.
-          }
+        if (!el?.isConnected || document.activeElement !== el) return;
+        try {
+          el.setSelectionRange(selStart, selEnd);
+        } catch {
+          // Some input types disallow selection ranges.
         }
       });
     }
@@ -210,9 +226,8 @@ export function createDictation(
         "Input limit reached — remaining dictation copied to clipboard (press Ctrl+V).",
       );
       close(false);
-    } else if (targetGone && res.changed) {
-      backupToClipboard(
-        fullSessionTranscript(state),
+    } else if (res.changed) {
+      backupIfGone(
         "Input closed — spoken transcript copied to clipboard (press Ctrl+V).",
       );
     }
@@ -231,9 +246,19 @@ export function createDictation(
     cancelMode: boolean,
     onStopError?: (message: string) => void,
     copyIfDismissed = false,
+    discard = false,
   ) => {
     if (!active) return;
     active = false;
+    discardTrailing = discard;
+    emitActiveSpan(null);
+    if (discard) {
+      cleanupListeners();
+      void options
+        .invoke("stop_voice_input", { id, cancel: true })
+        .catch(() => undefined);
+      return;
+    }
     const spoken = fullSessionTranscript(state);
     const targetGone = Boolean(options.input && !options.input.isConnected);
     if ((copyIfDismissed || targetGone) && spoken) {
@@ -255,9 +280,14 @@ export function createDictation(
 
   return {
     getSpokenTranscript: () => fullSessionTranscript(state),
-    stop: (onStopError) => close(false, onStopError, false),
+    stop: (onStopError) => close(false, onStopError, false, false),
     cancel: (opts) =>
-      close(true, undefined, opts?.copyToClipboardIfDismissed ?? false),
+      close(
+        true,
+        undefined,
+        opts?.copyToClipboardIfDismissed ?? false,
+        opts?.discard ?? false,
+      ),
     start: async () => {
       attachDomListeners();
       const listen = await loadNativeListen();
@@ -269,15 +299,12 @@ export function createDictation(
         "voice-input",
         (event) => {
           const payload = event.payload;
-          if (payload.id !== id) return;
+          if (discardTrailing || payload.id !== id) return;
           if (payload.kind === "error") {
-            const spoken = fullSessionTranscript(state);
-            if (spoken && options.input && !options.input.isConnected) {
-              backupToClipboard(
-                spoken,
-                "Dictation interrupted — transcript copied to clipboard.",
-              );
-            }
+            emitActiveSpan(null);
+            backupIfGone(
+              "Dictation interrupted — transcript copied to clipboard.",
+            );
             cleanupListeners();
             active = false;
             options.onError(
@@ -287,15 +314,11 @@ export function createDictation(
             return;
           }
           if (payload.kind === "ended") {
-            if (payload.reason === "duration_cap") {
-              const spoken = fullSessionTranscript(state);
-              if (spoken && options.input && !options.input.isConnected) {
-                backupToClipboard(
-                  spoken,
-                  "Maximum dictation length reached — transcript copied to clipboard.",
-                );
-              }
-            }
+            emitActiveSpan(null);
+            if (payload.reason === "duration_cap")
+              backupIfGone(
+                "Maximum dictation length reached — transcript copied to clipboard.",
+              );
             cleanupListeners();
             active = false;
             options.onEnded();

@@ -782,6 +782,11 @@
         "maxGzipBytes": 1320,
         "maxCssGzipBytes": 280,
         "reason": "External file-conflict banner and reload/keep/compare actions; loads lazily only when an open Editor file changes or is deleted on disk. Measured 1259 B JS, 240 B CSS."
+      },
+      {
+        "group": "virtual-turn-list",
+        "maxGzipBytes": 3850,
+        "reason": "Virtualized chat transcript list, block projection cache, memoized turn rows, and bounded per-chat measured row height LRU; loads lazily on idle or for chats > 12 turns / 16 blocks. Measured 3586 B."
       }
     ],
     "windowsInstallerMb": 45,

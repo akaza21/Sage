@@ -1,4 +1,4 @@
-import { type ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 
 import type { TurnProjection } from "../../../../domain/acp";
 import { TurnDaySeparator } from "./AcpTurnDates";
@@ -13,9 +13,51 @@ import type { VirtualTurnBlock } from "./virtualTurnLayout";
 
 export type { VirtualTurnBlock };
 
+export const VirtualTurnRow = memo(function VirtualTurnRow({
+  isTurnEnd,
+  posInSet,
+  setSize,
+  render,
+}: {
+  isTurnEnd: boolean;
+  posInSet: number;
+  setSize: number;
+  render: () => ReactNode;
+}) {
+  return (
+    <div
+      className={`acp-virtual-turn-row${isTurnEnd ? "" : " acp-virtual-turn-row--part"}`}
+      role="listitem"
+      aria-posinset={posInSet}
+      aria-setsize={setSize}
+    >
+      {render()}
+    </div>
+  );
+});
+
 const ANSWER_SPLIT_THRESHOLD = 2_400;
 const ANSWER_CHUNK_CHARS = 1_800;
 const ROLLUP_SPLIT_THRESHOLD = 8;
+
+const chunkItemCache = new WeakMap<
+  object,
+  Map<number, { text: string; item: unknown }>
+>();
+
+function stableAnswerChunk<T extends { payload: { text: string } }>(
+  source: T,
+  idx: number,
+  text: string,
+): T {
+  let byIdx = chunkItemCache.get(source);
+  if (!byIdx) chunkItemCache.set(source, (byIdx = new Map()));
+  const hit = byIdx.get(idx);
+  if (hit?.text === text) return hit.item as T;
+  const item = { ...source, payload: { ...source.payload, text } };
+  byIdx.set(idx, { text, item });
+  return item;
+}
 
 export function splitMarkdownChunks(
   text: string,
@@ -53,48 +95,17 @@ const isLongAnswer = (
   item.payload.role === "assistant" &&
   item.payload.text.length > ANSWER_SPLIT_THRESHOLD;
 
-export function estimateTurnBlockCount(turn: TurnProjection): number {
-  let count = 1 + Math.max(0, turn.items.length - 6);
-  for (const item of turn.items) {
-    if (isLongAnswer(item))
-      count += Math.ceil(item.payload.text.length / ANSWER_CHUNK_CHARS);
-  }
-  return count + Math.max(0, turn.activities.length - 4);
-}
-
-interface TurnBlockCacheEntry {
-  turn: TurnProjection;
-  revision: TurnProjection["revision"];
-  turnIndex: number;
-  latest: boolean;
-  dayTs: number | null | undefined;
-  workspaceIncomplete: boolean;
-  onRetry: TurnRenderContext["onRetry"];
-  sessionSurface: unknown;
-  blocks: VirtualTurnBlock[];
-}
-
 export interface TurnBlocksCache {
-  shared: {
-    projectId: string;
-    chatId: string;
-    currentSessionId: string | null;
-    rootLabels: TurnRenderContext["rootLabels"];
-    workspaceChanges: TurnRenderContext["workspaceChanges"];
-    onOpenResource: TurnRenderContext["onOpenResource"];
-    onOpenInEditor: TurnRenderContext["onOpenInEditor"];
-    onReviewChanges: TurnRenderContext["onReviewChanges"];
-    countIncomplete: boolean | undefined;
-    fileSummaryInDock: boolean | undefined;
-    inherited: boolean;
-    renderCompactTurn: (turn: TurnProjection, index: number) => ReactNode;
-  } | null;
-  byTurnId: Map<string, TurnBlockCacheEntry>;
+  shared: readonly unknown[] | null;
+  byTurnId: Map<string, readonly [readonly unknown[], VirtualTurnBlock[]]>;
 }
 
 export function createTurnBlocksCache(): TurnBlocksCache {
   return { shared: null, byTurnId: new Map() };
 }
+
+const sameTuple = (a: readonly unknown[] | null, b: readonly unknown[]) =>
+  a !== null && a.length === b.length && b.every((v, i) => a[i] === v);
 
 export function projectTurnBlocks(
   turns: readonly TurnProjection[],
@@ -105,27 +116,21 @@ export function projectTurnBlocks(
   const blocks: VirtualTurnBlock[] = [];
   const { dayTimestamps, incompleteTurnIds, inherited = false } = ctx;
   if (cache) {
-    const nextShared = {
-      projectId: ctx.page.projectId,
-      chatId: ctx.page.chatId,
-      currentSessionId: ctx.page.currentSessionId,
-      rootLabels: ctx.rootLabels,
-      workspaceChanges: ctx.workspaceChanges,
-      onOpenResource: ctx.onOpenResource,
-      onOpenInEditor: ctx.onOpenInEditor,
-      onReviewChanges: ctx.onReviewChanges,
-      countIncomplete: ctx.countIncomplete,
-      fileSummaryInDock: ctx.fileSummaryInDock,
+    const nextShared = [
+      ctx.page.projectId,
+      ctx.page.chatId,
+      ctx.page.currentSessionId,
+      ctx.rootLabels,
+      ctx.workspaceChanges,
+      ctx.onOpenResource,
+      ctx.onOpenInEditor,
+      ctx.onReviewChanges,
+      ctx.countIncomplete,
+      ctx.fileSummaryInDock,
       inherited,
       renderCompactTurn,
-    };
-    const prev = cache.shared;
-    if (
-      !prev ||
-      (Object.keys(nextShared) as Array<keyof typeof nextShared>).some(
-        (key) => prev[key] !== nextShared[key],
-      )
-    ) {
+    ];
+    if (!sameTuple(cache.shared, nextShared)) {
       cache.byTurnId.clear();
       cache.shared = nextShared;
     }
@@ -136,23 +141,23 @@ export function projectTurnBlocks(
     const latest = turnIndex === turns.length - 1;
     const dayTs = dayTimestamps[turnIndex];
     const workspaceIncomplete = incompleteTurnIds.has(turn.id);
-    const turnRetry = latest ? ctx.onRetry : undefined;
-    const turnSurface = latest ? ctx.page.sessionSurface : undefined;
+    const keyTuple = cache
+      ? [
+          turn,
+          turn.revision,
+          turnIndex,
+          latest,
+          dayTs,
+          workspaceIncomplete,
+          latest ? ctx.onRetry : undefined,
+          latest ? ctx.page.sessionSurface : undefined,
+        ]
+      : null;
     seenIds?.add(turn.id);
-    if (cache) {
+    if (cache && keyTuple) {
       const hit = cache.byTurnId.get(turn.id);
-      if (
-        hit &&
-        hit.turn === turn &&
-        hit.revision === turn.revision &&
-        hit.turnIndex === turnIndex &&
-        hit.latest === latest &&
-        hit.dayTs === dayTs &&
-        hit.workspaceIncomplete === workspaceIncomplete &&
-        hit.onRetry === turnRetry &&
-        hit.sessionSurface === turnSurface
-      ) {
-        blocks.push(...hit.blocks);
+      if (hit && sameTuple(hit[0], keyTuple)) {
+        blocks.push(...hit[1]);
         return;
       }
     }
@@ -163,19 +168,8 @@ export function projectTurnBlocks(
         turn.items.length > ROLLUP_SPLIT_THRESHOLD) ||
       turn.items.some(isLongAnswer);
     const storeAndPush = () => {
-      if (cache) {
-        cache.byTurnId.set(turn.id, {
-          turn,
-          revision: turn.revision,
-          turnIndex,
-          latest,
-          dayTs,
-          workspaceIncomplete,
-          onRetry: turnRetry,
-          sessionSurface: turnSurface,
-          blocks: turnBlocks,
-        });
-      }
+      if (cache && keyTuple)
+        cache.byTurnId.set(turn.id, [keyTuple, turnBlocks]);
       blocks.push(...turnBlocks);
     };
     const compact = () => {
@@ -272,13 +266,9 @@ export function projectTurnBlocks(
     }
 
     chunks.forEach((chunk, idx) => {
+      const chunkItem = stableAnswerChunk(finalAnswer!, idx, chunk);
       push(`ans:${idx}`, Math.max(48, Math.ceil(chunk.length / 4)), () =>
-        shell(
-          answer({
-            ...finalAnswer!,
-            payload: { ...finalAnswer!.payload, text: chunk },
-          }),
-        ),
+        shell(answer(chunkItem)),
       );
     });
 

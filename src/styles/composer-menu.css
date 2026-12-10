@@ -43,7 +43,6 @@
   padding: 6px 0 8px;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scroll-behavior: smooth;
   scroll-padding-top: 14px;
   scroll-padding-bottom: 10px;
   scrollbar-color: transparent transparent;

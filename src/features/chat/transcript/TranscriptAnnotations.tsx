@@ -51,6 +51,7 @@ export function TranscriptAnnotations({
     }
     let frame = 0;
     let relookup = true;
+    let lastRanges: Range[] | null = null;
     const resolved = cache.current;
     const observed = new Set<Node>();
     const schedule = () => {
@@ -147,11 +148,30 @@ export function TranscriptAnnotations({
       });
       relookup = false;
       observe();
-      setBadges((p) => (p.length === next.length && !next.length ? p : next));
+      setBadges((prev) =>
+        prev.length === next.length &&
+        prev.every(
+          (b, i) =>
+            b.quote === next[i]!.quote &&
+            b.number === next[i]!.number &&
+            b.left === next[i]!.left &&
+            b.top === next[i]!.top,
+        )
+          ? prev
+          : next,
+      );
       const Highlight = (window as HighlightWindow).Highlight;
       if (Highlight && typeof CSS !== "undefined") {
-        const registry = (CSS as HighlightCss).highlights;
-        registry?.set(name, new Highlight(...ranges));
+        const prevRanges = lastRanges;
+        if (
+          prevRanges === null ||
+          prevRanges.length !== ranges.length ||
+          prevRanges.some((r, i) => r !== ranges[i])
+        ) {
+          lastRanges = ranges;
+          const registry = (CSS as HighlightCss).highlights;
+          registry?.set(name, new Highlight(...ranges));
+        }
       }
     }
     const unobserve = observeResizeSettled(content, mounted);

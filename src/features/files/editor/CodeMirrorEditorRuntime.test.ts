@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DEFAULT_EDITOR_APPEARANCE } from "../../../domain/editorAppearance";
 import { createCodeMirrorEditorRuntime } from "./CodeMirrorEditorRuntime";
+import { purgeEditorStateCache } from "../../../shared/state/settingWriteQueue";
 
 function runtimeForPath(
   path: string,
@@ -839,5 +840,70 @@ describe("CodeMirrorEditorRuntime read-only editor", () => {
     expect(undo(runtime.view)).toBe(true);
     expect(runtime.view.state.doc.toString()).toBe("alpha\n");
     runtime.destroy();
+    purgeEditorStateCache();
+  });
+
+  it("preserves undo history and scroll across destroy/remount and purges after 5 min idle", () => {
+    vi.useFakeTimers();
+    purgeEditorStateCache();
+    try {
+      const parent = document.createElement("div");
+      document.body.append(parent);
+      const onChange1 = vi.fn();
+      const first = createCodeMirrorEditorRuntime({
+        parent,
+        ariaLabel: "Edit persist.ts",
+        stateKey: "tab:persist",
+        documentIdentity: "tab:persist\0rev1\0fp1",
+        path: "persist.ts",
+        content: "hello\n",
+        disabled: false,
+        maxContentLength: 1024,
+        onChange: onChange1,
+      });
+      first.view.dispatch({ changes: { from: 6, insert: "world\n" } });
+      first.view.scrollDOM.scrollTop = 96;
+      first.destroy();
+
+      // Remounting reuses cached EditorState with fresh runtime callbacks.
+      const onChange2 = vi.fn();
+      const second = createCodeMirrorEditorRuntime({
+        parent,
+        ariaLabel: "Edit persist.ts",
+        stateKey: "tab:persist",
+        documentIdentity: "tab:persist\0rev1\0fp1",
+        path: "persist.ts",
+        content: "hello\nworld\n",
+        disabled: false,
+        maxContentLength: 1024,
+        onChange: onChange2,
+      });
+      expect(second.view.scrollDOM.scrollTop).toBe(96);
+      expect(undo(second.view)).toBe(true);
+      expect(second.view.state.doc.toString()).toBe("hello\n");
+      expect(onChange2).toHaveBeenCalledTimes(1);
+      expect(onChange1).toHaveBeenCalledTimes(1);
+      second.destroy();
+
+      // Idle timer purges the hoisted cache after 5 minutes with 0 active runtimes.
+      vi.advanceTimersByTime(5 * 60 * 1000);
+      const third = createCodeMirrorEditorRuntime({
+        parent,
+        ariaLabel: "Edit persist.ts",
+        stateKey: "tab:persist",
+        documentIdentity: "tab:persist\0rev1\0fp1",
+        path: "persist.ts",
+        content: "hello\n",
+        disabled: false,
+        maxContentLength: 1024,
+        onChange: vi.fn(),
+      });
+      expect(third.view.scrollDOM.scrollTop).toBe(0);
+      expect(undo(third.view)).toBe(false);
+      third.destroy();
+    } finally {
+      purgeEditorStateCache();
+      vi.useRealTimers();
+    }
   });
 });

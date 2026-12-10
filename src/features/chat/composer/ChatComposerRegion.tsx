@@ -1,10 +1,5 @@
 import { useRef, useState } from "react";
 import type { ChatComposerRegionProps } from "./chatComposerRegionProps";
-import { isImeComposing } from "../../../ui/imeComposition";
-import {
-  keymapBinding,
-  matchesKeymapChord,
-} from "../../../domain/keymapRegistry";
 import { isTranscriptQuote } from "../../../domain/transcriptQuote";
 import "../../../styles/queued-messages.css";
 import { ChatHarnessControls } from "../harness-controls/ChatHarnessControls";
@@ -12,6 +7,7 @@ import {
   composerPromptPlaceholder,
   composerShortcutLabel,
   composerWorkspaceName,
+  handleComposerKeyDown,
   useComposerDictation,
   usesMetaModifier,
 } from "./composerChrome";
@@ -34,8 +30,6 @@ import { useComposerPaste } from "../transcript/transcriptSummary";
 export function ChatComposerRegion(props: ChatComposerRegionProps) {
   const {
     hidden,
-    approvalSlot,
-    onEditSummaryMount,
     composerRef,
     fieldId,
     dictationScope,
@@ -43,22 +37,16 @@ export function ChatComposerRegion(props: ChatComposerRegionProps) {
     sessionId,
     project,
     newChat,
-    usage,
-    onCompact,
     descriptionId,
     disabledReasonId,
     text,
     attachedContext,
-    pasteSession,
-    imagePreviews,
     imageUploading = false,
     enabled,
     sendBlocked,
     actionBusy,
     activeTurn,
     queueAvailable,
-    queuedPrompts,
-    steerAvailable,
     projectTransitioning,
     workbenchError,
     chatError,
@@ -71,17 +59,25 @@ export function ChatComposerRegion(props: ChatComposerRegionProps) {
     sessionPromptUnavailable,
     missingBindingNotice,
     disabledReason,
-    onRetryLoad,
-    goal,
-    goalCapabilities,
     onSubmit,
     onTextChange,
-    onRemoveContext,
     imageInputAvailable = false,
     imageInputDisabledReason,
     onAddImages,
     onCancelTurn,
     onStop,
+    approvalSlot,
+    onEditSummaryMount,
+    usage,
+    onCompact,
+    pasteSession,
+    imagePreviews,
+    queuedPrompts,
+    steerAvailable,
+    onRetryLoad,
+    goal,
+    goalCapabilities,
+    onRemoveContext,
     onDeleteQueuedPrompt,
     onRetryQueuedPrompt,
     onSteerQueuedPrompt,
@@ -117,10 +113,6 @@ export function ChatComposerRegion(props: ChatComposerRegionProps) {
     imageInput.sendBlocked ||
     paste.blocksSend;
   const queueing = activeTurn && queueAvailable && !composerDisabled;
-  const hasContent = Boolean(
-    text.trim() || attachedContext.length || paste.revision,
-  );
-  const projectName = composerWorkspaceName(project);
   const files = useComposerFiles({
     text,
     chatId: dictationScope,
@@ -181,14 +173,14 @@ export function ChatComposerRegion(props: ChatComposerRegionProps) {
           className="chat-dock surface surface--dock"
           data-working={(activeTurn && !hidden) || undefined}
         >
-          {newChat && !hidden ? (
+          {newChat && !hidden && (
             <LocationPart
               part="ComposerLocationStrip"
-              projectName={projectName ?? "Choose project"}
+              projectName={composerWorkspaceName(project) ?? "Choose project"}
               disabled={actionDisabled || !!sessionId}
               activeTurn={activeTurn}
             />
-          ) : null}
+          )}
           <div className="chat-edit-summary-zone" ref={onEditSummaryMount} />
           <form
             className="composer"
@@ -200,7 +192,7 @@ export function ChatComposerRegion(props: ChatComposerRegionProps) {
             onPaste={imageInput.onPaste}
             onSubmit={(event) => {
               if (dispatchBlocked) return event.preventDefault();
-              dictation.stop();
+              dictation.discard();
               onSubmit(event, paste.revision);
               composerRef.current?.focus();
             }}
@@ -209,9 +201,9 @@ export function ChatComposerRegion(props: ChatComposerRegionProps) {
               {/* Usage limits lead, outside the sign-in surface's swap so
                 their dismissals survive a refusal; then the one notice stack.
                 Hidden, it drops status problems as before. */}
-              {chatAuth?.page?.sessionNotices ? (
+              {chatAuth?.page?.sessionNotices && (
                 <NoticePart part="UsageLimitBanner" page={chatAuth.page} />
-              ) : null}
+              )}
               <ComposerStatusNotices
                 {...notices}
                 {...(!hidden && {
@@ -227,7 +219,7 @@ export function ChatComposerRegion(props: ChatComposerRegionProps) {
                   ),
                 })}
               />
-              {otherContext.length < attachedContext.length ? (
+              {otherContext.length < attachedContext.length && (
                 <TranscriptPart
                   part="ComposerAnnotations"
                   contexts={attachedContext}
@@ -235,13 +227,13 @@ export function ChatComposerRegion(props: ChatComposerRegionProps) {
                   onRemove={onRemoveContext}
                   chatId={dictationScope}
                 />
-              ) : null}
+              )}
             </div>
             <div className="composer__body">
-              {goal?.kind === "goal" ||
-              (goalCapabilities &&
-                (!goalCapabilities.observes ||
-                  (goal?.kind === "noGoal" && goalCapabilities.set))) ? (
+              {(goal?.kind === "goal" ||
+                (goalCapabilities &&
+                  (!goalCapabilities.observes ||
+                    (goal?.kind === "noGoal" && goalCapabilities.set)))) && (
                 <GoalPart
                   part="BoundChatGoalControl"
                   key={dictationScope}
@@ -251,12 +243,12 @@ export function ChatComposerRegion(props: ChatComposerRegionProps) {
                   details={goalDetails}
                   capabilities={goalCapabilities}
                 />
-              ) : null}
+              )}
               <span className="sr-only" id={descriptionId}>
                 {queueing ? "Queue" : "Send"} a message to the selected harness
                 and model
               </span>
-              {!composerDisabled ? (
+              {!composerDisabled && (
                 <span className="sr-only" id={`${descriptionId}-shortcut`}>
                   {composerShortcutLabel(usesMetaModifier())} focuses the
                   composer.{" "}
@@ -265,11 +257,18 @@ export function ChatComposerRegion(props: ChatComposerRegionProps) {
                     : "Enter sends."}{" "}
                   Shift+Enter adds a new line.
                 </span>
-              ) : null}
+              )}
               <div className="composer__input-area">
-                {chatAuth?.page?.sessionSurface ? (
+                {Boolean(chatAuth?.page?.sessionSurface) && (
                   <NoticePart part="ComposerChromeGate" {...props} />
-                ) : null}
+                )}
+                {dictation.Mirror && dictation.activeSpan && (
+                  <dictation.Mirror
+                    inputRef={composerRef}
+                    text={text}
+                    span={dictation.activeSpan}
+                  />
+                )}
                 <textarea
                   ref={composerRef}
                   id={fieldId}
@@ -284,6 +283,9 @@ export function ChatComposerRegion(props: ChatComposerRegionProps) {
                   aria-describedby={`${descriptionId}${composerDisabled ? "" : ` ${descriptionId}-shortcut`}${disabledReason ? ` ${disabledReasonId}` : ""}${paste.describedBy}`}
                   value={text}
                   rows={2}
+                  data-dictation-interim={
+                    dictation.activeSpan ? "true" : undefined
+                  }
                   placeholder={composerPromptPlaceholder(
                     canPrompt,
                     sessionPromptUnavailable,
@@ -294,33 +296,18 @@ export function ChatComposerRegion(props: ChatComposerRegionProps) {
                     : { onChange: (e) => onTextChange(e.target.value) })}
                   onFocus={() => setSlashArmed(true)}
                   onBlur={() => dictation.stop()}
-                  onKeyDown={(event) => {
-                    // An IME composition owns its keys, Enter included.
-                    if (isImeComposing(event)) return;
-                    // While suggestions load, Enter must not send a half-typed
-                    // command.
-                    if (
-                      slashArmed &&
-                      !slashReady.current &&
-                      event.key === "Enter" &&
-                      !event.shiftKey &&
-                      /^\/\S*$/u.test(text)
+                  onKeyDown={(event) =>
+                    handleComposerKeyDown(
+                      event,
+                      slashArmed && !slashReady.current,
+                      text,
+                      dictation.listening,
+                      dictation.stop,
+                      enabled,
                     )
-                      return event.preventDefault();
-                    if (event.key === "Escape" && dictation.listening) {
-                      event.preventDefault();
-                      return dictation.stop();
-                    }
-                    if (
-                      enabled &&
-                      matchesKeymapChord(keymapBinding("sendMessage"), event)
-                    ) {
-                      event.preventDefault();
-                      event.currentTarget.form?.requestSubmit();
-                    }
-                  }}
+                  }
                 />
-                {slashArmed ? (
+                {slashArmed && (
                   <SlashPart
                     part="ComposerSlashController"
                     fieldRef={composerRef}
@@ -332,7 +319,7 @@ export function ChatComposerRegion(props: ChatComposerRegionProps) {
                     text={text}
                     onTextChange={onTextChange}
                   />
-                ) : null}
+                )}
               </div>
               <ComposerPasteSlot
                 paste={paste}
@@ -344,7 +331,7 @@ export function ChatComposerRegion(props: ChatComposerRegionProps) {
                 disabled={actionDisabled}
               />
               {describedReason}
-              {otherContext.length > 0 ? (
+              {otherContext.length > 0 && (
                 <div className="composer__attachment-row">
                   <AttachmentsPart
                     part="ComposerAttachments"
@@ -354,11 +341,11 @@ export function ChatComposerRegion(props: ChatComposerRegionProps) {
                     onRemove={onRemoveContext}
                   />
                 </div>
-              ) : null}
+              )}
               {files.parts}
             </div>
             <div className="composer__toolbar">
-              {!hidden ? (
+              {!hidden && (
                 <ChatHarnessControls
                   {...harnessControls}
                   discoveryPhase={discoveryPhase}
@@ -371,7 +358,7 @@ export function ChatComposerRegion(props: ChatComposerRegionProps) {
                   selectedHarnessId={selectedHarnessId}
                   modelLabelScope={JSON.stringify([dictationScope, sessionId])}
                   inheritScope={dictationScope}
-                  projectName={projectName}
+                  projectName={composerWorkspaceName(project)}
                   projectReadOnly={!!sessionId}
                   turnBusy={actionBusy || activeTurn}
                   contextUsage={usage}
@@ -386,13 +373,15 @@ export function ChatComposerRegion(props: ChatComposerRegionProps) {
                   }}
                   optionsTriggerId={`${fieldId}-options`}
                 />
-              ) : null}
+              )}
               {!hidden && chatAuth?.page?.sessionNotices && (
                 <NoticePart part="McpStatusChip" page={chatAuth.page} />
               )}
               <ComposerTurnControl
                 activeTurn={activeTurn}
-                hasContent={hasContent}
+                hasContent={Boolean(
+                  text.trim() || attachedContext.length || paste.revision,
+                )}
                 disabledReason={disabledReason}
                 disabledReasonId={disabledReasonId}
                 dictation={dictation}

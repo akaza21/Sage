@@ -71,39 +71,41 @@ export const EditorAdapter = forwardRef<
     editing: cur.readOnly ? null : editorEditingFrom(nextSettings),
   });
 
+  const emitView = (
+    runtime: CodeMirrorEditorRuntime,
+    cur: EditorAdapterProps,
+  ) => {
+    lastViewStateKeyRef.current = cur.stateKey;
+    cur.onView?.(
+      runtime.view,
+      typeof cur.content === "string" ? cur.content : null,
+    );
+  };
+
   useLayoutEffect(() => {
     const parent = mountRef.current;
-    if (!parent) {
-      return;
-    }
+    if (!parent) return;
     let active = true;
     void import("./CodeMirrorEditorRuntime")
       .then(({ createCodeMirrorEditorRuntime }) => {
-        if (!active) {
-          return;
-        }
+        if (!active) return;
         const cur = latestPropsRef.current;
         const runtime = createCodeMirrorEditorRuntime({
           parent,
           ...runtimeConfig(useEditorSettingsStore.getState().settings, cur),
         });
         runtimeRef.current = runtime;
-        const { content, onView, stateKey } = cur;
-        lastViewStateKeyRef.current = stateKey;
-        onView?.(runtime.view, typeof content === "string" ? content : null);
+        emitView(runtime, cur);
         const selection = pendingSelectionRef.current;
         if (selection) {
           runtime.setSelection(selection.start, selection.end);
+          pendingSelectionRef.current = null;
         }
-        if (pendingFocusRef.current) {
-          runtime.focus();
-        }
+        if (pendingFocusRef.current) runtime.focus();
         setLoadState("ready");
       })
       .catch(() => {
-        if (active) {
-          setLoadState("error");
-        }
+        if (active) setLoadState("error");
       });
     return () => {
       active = false;
@@ -113,14 +115,14 @@ export const EditorAdapter = forwardRef<
     };
   }, []);
 
-  const { stateKey, content, onView } = props;
   useLayoutEffect(() => {
     const runtime = runtimeRef.current;
     if (!runtime) return;
-    runtime.update(runtimeConfig(settings, latestPropsRef.current));
-    if (stateKey !== lastViewStateKeyRef.current) {
-      lastViewStateKeyRef.current = stateKey;
-      onView?.(runtime.view, typeof content === "string" ? content : null);
+    const cur = latestPropsRef.current;
+    runtime.update(runtimeConfig(settings, cur));
+    if (cur.stateKey !== lastViewStateKeyRef.current) {
+      pendingSelectionRef.current = null;
+      emitView(runtime, cur);
     }
   });
 
@@ -132,8 +134,10 @@ export const EditorAdapter = forwardRef<
         runtimeRef.current?.focus();
       },
       selection: () =>
-        runtimeRef.current?.selection() ??
-        pendingSelectionRef.current ?? { start: 0, end: 0 },
+        lastViewStateKeyRef.current === latestPropsRef.current.stateKey
+          ? (runtimeRef.current?.selection() ??
+            pendingSelectionRef.current ?? { start: 0, end: 0 })
+          : { start: 0, end: 0 },
       setSelection: (start, end) => {
         pendingSelectionRef.current = { start, end };
         runtimeRef.current?.setSelection(start, end);
