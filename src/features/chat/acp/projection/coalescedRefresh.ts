@@ -1,9 +1,11 @@
 export const REFRESH_DEBOUNCE_MS = 50;
 export const PROJECTION_CHANGE_DEBOUNCE_MS = 100;
+export const PROJECTION_CHANGE_MAX_WAIT_MS = 250;
 
 export interface ScheduleRefreshOptions {
   delayMs?: number;
   trailing?: boolean;
+  maxWaitMs?: number;
 }
 
 export interface CoalescedRefresh {
@@ -32,6 +34,7 @@ export function coalescedRefresh(
   let newest = 0;
   let rerun = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let firstScheduledAt: number | null = null;
 
   const now = () => {
     if (disposed) return;
@@ -63,22 +66,44 @@ export function coalescedRefresh(
     now,
     schedule(beforeLoad, options) {
       if (disposed) return;
+      const delayMs = options?.delayMs ?? REFRESH_DEBOUNCE_MS;
       const trailing = options?.trailing === true;
+      const nowMs = Date.now();
       if (timer) {
         if (!trailing) return;
+        const maxWait = options?.maxWaitMs;
+        const remaining =
+          maxWait !== undefined && firstScheduledAt !== null
+            ? Math.max(0, firstScheduledAt + maxWait - nowMs)
+            : delayMs;
+        if (remaining <= 0) return;
         clearTimeout(timer);
+        timer = setTimeout(
+          () => {
+            timer = null;
+            firstScheduledAt = null;
+            if (disposed) return;
+            beforeLoad?.();
+            now();
+          },
+          Math.min(delayMs, remaining),
+        );
+        return;
       }
+      firstScheduledAt = nowMs;
       timer = setTimeout(() => {
         timer = null;
+        firstScheduledAt = null;
         if (disposed) return;
         beforeLoad?.();
         now();
-      }, options?.delayMs ?? REFRESH_DEBOUNCE_MS);
+      }, delayMs);
     },
     dispose() {
       disposed = true;
       if (timer) clearTimeout(timer);
       timer = null;
+      firstScheduledAt = null;
     },
   };
 }

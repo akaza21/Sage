@@ -6,8 +6,10 @@ pub const TOOL_PROGRESS_BYTES: usize = 512;
 pub const TOOL_OUTPUT_HEAD_BYTES: usize = 8 * 1024;
 
 /// Path-free reference to a disposable redacted tool-output spill blob.
+/// Intentionally omits `deny_unknown_fields` so future additive fields stay
+/// forward- and backward-compatible with v38 rows.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct SpillRef {
     pub digest: SafeText<64>,
     pub total_bytes: u64,
@@ -91,6 +93,7 @@ mod tests {
         };
         let mut json = serde_json::to_value(&exec).expect("encode");
         json["futureField"] = serde_json::json!("ignored");
+        json["outputSpill"]["futureSpillField"] = serde_json::json!(true);
         let decoded: ToolExecution = serde_json::from_value(json).expect("decode");
         assert_eq!(decoded, exec);
     }

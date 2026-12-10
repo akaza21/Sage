@@ -3,7 +3,11 @@ use std::collections::VecDeque;
 use sage_core::limits::{LIMITS, RETAINED_TOOL_OUTPUT_LINES};
 
 const TRUNCATED_PREFIX: &str = "[output truncated] ";
+/// Default head budget (`ToolExecution::output_head`: `SafeText<8192>`).
 pub const HEAD_OUTPUT_BYTES: usize = 8 * 1024;
+/// Default tail budget for `ToolCall::output_summary` (`SafeText<65536>`);
+/// callers populating `ToolExecution::output_tail` (`SafeText<16384>`) pass a
+/// ≤ 16 KiB `tail_bytes` cap.
 pub const TAIL_OUTPUT_BYTES: usize = 56 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

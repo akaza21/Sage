@@ -26,6 +26,7 @@ import { AcpProjectionOwnerContext } from "../acpChatPresentationTypes";
 import { applyDeltaToPage } from "./acpProjectionDelta";
 import {
   PROJECTION_CHANGE_DEBOUNCE_MS,
+  PROJECTION_CHANGE_MAX_WAIT_MS,
   coalescedRefresh,
   type ScheduleRefreshOptions,
 } from "./coalescedRefresh";
@@ -231,7 +232,11 @@ export function useAcpChatProjection<T>(
         scheduleRefresh(
           disposition,
           disposition === "queued" || disposition === "coalesced"
-            ? { delayMs: PROJECTION_CHANGE_DEBOUNCE_MS, trailing: true }
+            ? {
+                delayMs: PROJECTION_CHANGE_DEBOUNCE_MS,
+                trailing: true,
+                maxWaitMs: PROJECTION_CHANGE_MAX_WAIT_MS,
+              }
             : undefined,
         );
       }),
