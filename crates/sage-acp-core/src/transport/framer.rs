@@ -118,9 +118,8 @@ impl IncrementalFrameDecoder {
         self.pending.clear();
         self.pending_cursor = 0;
         if self.pending.capacity() < chunk.len() {
-            let additional = chunk.len() - self.pending.capacity();
             self.pending
-                .try_reserve_exact(additional)
+                .try_reserve_exact(chunk.len())
                 .map_err(|_| FrameError::Io)?;
             if self.pending.capacity() > READ_CHUNK_BYTES {
                 self.pending = Vec::new();

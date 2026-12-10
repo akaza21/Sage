@@ -180,7 +180,7 @@ fn a_list_past_the_frame_bound_is_too_large_and_keeps_the_session() {
     assert!(runtime.child_read_pending());
     assert_eq!(
         runtime.accept_oversized_response(&sage_acp_core::EnvelopeId::Num(abandoned)),
-        sage_acp_core::OversizedResponseOutcome::Unknown
+        sage_acp_core::OversizedResponseOutcome::Matched
     );
     assert_eq!(runtime.take_native_rpc_reply(), None);
     assert!(!runtime.child_read_pending());

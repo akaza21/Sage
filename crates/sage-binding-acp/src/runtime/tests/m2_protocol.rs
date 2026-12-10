@@ -1408,7 +1408,7 @@ fn oversized_response_for_pending_prompt_is_violation_while_unknown_id_is_droppe
     open_agy_session(&mut fix);
     let sent = fix
         .runtime
-        .prompt("hello", "msg-oversize", SessionAccessMode::WorkspaceWrite);
+        .prompt("hello", "msg-oversize", SessionAccessMode::Ask);
     let pending_id = sent["id"].as_u64().expect("numeric prompt id");
 
     assert_eq!(
