@@ -9,8 +9,8 @@ use crate::{
 
 use super::DenseSchema;
 
-fn make_frame(value: &Value) -> crate::Frame {
-    let mut bytes = serde_json::to_vec(value).unwrap();
+fn make_raw_frame(raw: &str) -> crate::Frame {
+    let mut bytes = raw.as_bytes().to_vec();
     bytes.push(b'\n');
     let mut decoder = IncrementalFrameDecoder::new();
     let mut out = None;
@@ -20,6 +20,11 @@ fn make_frame(value: &Value) -> crate::Frame {
         }
     }
     out.expect("frame")
+}
+
+fn make_frame(value: &Value) -> crate::Frame {
+    let raw = serde_json::to_string(value).unwrap();
+    make_raw_frame(&raw)
 }
 
 #[test]
@@ -87,6 +92,54 @@ fn dense_schema_recursively_compacts_arrays_deep_subtrees_and_objects_while_pres
         compact_dense_frame(&frame, StructuralError::DuplicateKey, &DenseSchema::ACP).is_none()
     );
     assert!(compact_dense_frame(&frame, StructuralError::Syntax, &DenseSchema::ACP).is_none());
+}
+
+#[test]
+fn dense_compactor_rejects_duplicate_keys_and_bad_method_after_dense_subtree() {
+    let deep = format!("{}0{}", "[".repeat(40), "]".repeat(40));
+
+    // Duplicate key placed AFTER a depth-overflow subtree: strict decode stops
+    // on `Depth`, so `compact_dense_frame` must still reject the duplicate key.
+    let dup_raw = format!(
+        r#"{{"jsonrpc":"2.0","method":"session/update","params":{{"x":{deep},"sessionId":"a","sessionId":"b"}}}}"#
+    );
+    let dup_frame = make_raw_frame(&dup_raw);
+    assert_eq!(validate_structure(&dup_frame), Err(StructuralError::Depth));
+    assert!(compact_dense_frame(&dup_frame, StructuralError::Depth, &DenseSchema::ACP).is_none());
+
+    // Non-string `method` placed AFTER a depth-overflow subtree.
+    let bad_method_type_raw = format!(r#"{{"jsonrpc":"2.0","params":{{"x":{deep}}},"method":7}}"#);
+    let bad_method_type_frame = make_raw_frame(&bad_method_type_raw);
+    assert_eq!(
+        validate_structure(&bad_method_type_frame),
+        Err(StructuralError::Depth)
+    );
+    assert!(
+        compact_dense_frame(
+            &bad_method_type_frame,
+            StructuralError::Depth,
+            &DenseSchema::ACP
+        )
+        .is_none()
+    );
+
+    // Oversize `method` (> 128 bytes) placed AFTER a depth-overflow subtree.
+    let long_method = "m".repeat(129);
+    let long_method_raw =
+        format!(r#"{{"jsonrpc":"2.0","params":{{"x":{deep}}},"method":"{long_method}"}}"#);
+    let long_method_frame = make_raw_frame(&long_method_raw);
+    assert_eq!(
+        validate_structure(&long_method_frame),
+        Err(StructuralError::Depth)
+    );
+    assert!(
+        compact_dense_frame(
+            &long_method_frame,
+            StructuralError::Depth,
+            &DenseSchema::ACP
+        )
+        .is_none()
+    );
 }
 
 #[test]
@@ -198,17 +251,17 @@ fn bounded_redacted_output_redacts_before_clipping_and_never_exceeds_cap() {
 
 #[test]
 fn held_output_splits_over_capacity_events_and_control_egress_in_fifo_order() {
-    use sage_acp_protocol::contract::SageServerRequestId;
+    use sage_acp_protocol::intent::ExternalId;
 
     let mut held = HeldOutput::default();
     // 20 control egress frames (exceeds per-batch control cap of 8) + 20 events.
     let events: Vec<AdapterEvent> = (0..20).map(|_| AdapterEvent::Absorbed).collect();
     let egress: Vec<crate::AdapterEgress> = (0..20)
         .map(|idx| {
-            let req = SageServerRequestId::parse(format!("perm-{idx}")).unwrap();
+            let req = ExternalId::parse(&format!("perm-{idx}")).unwrap();
             crate::AdapterEgress::new(
                 OutboundFrame::new(format!(r#"{{"id":{idx},"deny":true}}"#).into_bytes()).unwrap(),
-                EgressToken::permission_deny(req, false),
+                EgressToken::mandatory_deny(req, false),
             )
         })
         .collect();

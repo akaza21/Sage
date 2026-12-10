@@ -163,7 +163,10 @@ pub fn compact_dense_value(value: &mut Value, schema: &DenseSchema) -> CompactRe
 
 /// Parses and recursively compacts a `<= 1 MiB` frame that failed structural
 /// validation with a density overflow (`error.is_density_overflow()`).
-/// Syntax, duplicate-key, batch, and non-density errors always return `None`.
+/// Syntax, duplicate-key, bad-`method`, oversize-number, batch, and
+/// non-density errors — even when they appear after the dense subtree —
+/// always return `None`, as does any compacted result that fails strict
+/// transport validation or exceeds `LIMITS.wire.frame_bytes`.
 pub fn compact_dense_frame(
     frame: &Frame,
     error: StructuralError,
@@ -172,11 +175,10 @@ pub fn compact_dense_frame(
     if !error.is_density_overflow() {
         return None;
     }
-    let mut value: Value = serde_json::from_slice(frame.as_bytes()).ok()?;
-    if !value.is_object() {
-        return None;
-    }
+    let mut value = crate::transport::decode_relaxed_density(frame).ok()?;
     let report = compact_dense_value(&mut value, schema);
+    let encoded = serde_json::to_vec(&value).ok()?;
+    crate::transport::validate_transport_bytes(&encoded).ok()?;
     Some((value, report))
 }
 

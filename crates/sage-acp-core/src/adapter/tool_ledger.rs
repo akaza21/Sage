@@ -98,7 +98,7 @@ impl<T> ToolLedger<T> {
     pub fn lookup_mut(&mut self, id: &str) -> ToolLookup<&mut T> {
         if let Some(entry) = self.entries.get_mut(id) {
             ToolLookup::Present(&mut entry.value)
-        } else if self.is_tombstoned(id) {
+        } else if self.tombstones_set.contains(&hash_id(id)) {
             ToolLookup::Tombstoned
         } else {
             ToolLookup::Unknown
