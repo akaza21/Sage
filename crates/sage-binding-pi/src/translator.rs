@@ -32,6 +32,7 @@ use super::{
 
 const PENDING_COMMANDS: usize = 16;
 const COMPLETED_COMMANDS: usize = 32;
+const EVICTED_COMPLETED_COMMANDS: usize = 256;
 const TOOLS_PER_TURN: usize = 512;
 const UNKNOWN_KINDS_PER_TURN: usize = 32;
 
@@ -46,7 +47,7 @@ struct ActiveTurn {
     prompt_command_id: String,
     lifecycle: TurnLifecycle,
     authority_denied: bool,
-    tools: BTreeMap<String, Option<ToolOutcome>>,
+    tools: sage_acp_core::ToolLedger<Option<ToolOutcome>>,
     compaction_active: bool,
     compaction_failure_shown: bool,
     thought_active: bool,
@@ -74,6 +75,8 @@ pub(crate) struct PiTranslator {
     pending: BTreeMap<String, PendingRequest>,
     completed: BTreeMap<String, CompletedResponse>,
     completed_order: VecDeque<String>,
+    evicted_completed: BTreeSet<String>,
+    evicted_completed_order: VecDeque<String>,
     active: Option<ActiveTurn>,
     initialization: Option<InitializationIntent>,
     pending_ui: Option<PendingUiRequest>,
@@ -175,6 +178,8 @@ impl PiTranslator {
             pending: BTreeMap::new(),
             completed: BTreeMap::new(),
             completed_order: VecDeque::new(),
+            evicted_completed: BTreeSet::new(),
+            evicted_completed_order: VecDeque::new(),
             active: None,
             initialization: None,
             pending_ui: None,

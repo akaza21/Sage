@@ -20,7 +20,7 @@ pub(in crate::sdk) use super::permission_text::{DenialRecord, DenialState, Permi
 use super::permission_text::{
     always_allow_scopes_of, build_reason, build_summary, displayable_command, reserve_denial,
 };
-use super::{MAX_TRACKED_TOOLS, SdkTranslator, TrackedTool, TurnIds, map_locations};
+use super::{SdkTranslator, TrackedTool, TurnIds, map_locations};
 use crate::option_admitted;
 use sage_acp_core::normalized_label_text;
 use sage_acp_core::{AdapterEvent, AdapterRuntimeError, ResourceMapper};
@@ -108,9 +108,6 @@ impl SdkTranslator {
             }
             (changed, tracked.category, tracked.label.clone())
         } else {
-            if self.tools.len() >= MAX_TRACKED_TOOLS {
-                return Err(AdapterRuntimeError::BatchCount);
-            }
             let generic = spec.generic_label;
             let label = requested_label(generic).unwrap_or_else(|| {
                 normalized_label_text::<512>("toolLabel", &spec.label).expect("spec label")
@@ -130,7 +127,13 @@ impl SdkTranslator {
                 locations,
                 execution: ToolExecution::default(),
             };
-            self.tools.insert(ask.tool_call_id.clone(), tracked);
+            if matches!(
+                self.tools.insert(ask.tool_call_id.clone(), tracked),
+                sage_acp_core::ToolInsertOutcome::ActiveCapReached
+            ) {
+                return Ok(());
+            }
+            self.tools.set_pinned(&ask.tool_call_id, true);
             (true, spec.category, label)
         };
 

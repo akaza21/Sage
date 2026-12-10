@@ -34,6 +34,41 @@ fn pi_bridge_journey_asked_allowed_and_single_use_write_emits_saved_pair() {
     assert!(j.runtime.bridge.as_ref().unwrap().pending.is_none());
 }
 #[test]
+fn pi_bridge_300kib_edit_writes_and_degrades_to_summary_only_without_teardown() {
+    let mut j = Journey::new(SessionAccessMode::WorkspaceWrite);
+    let big = "line-of-text-for-300kib-edit\n".repeat(11_000);
+    assert!(big.len() > 262_144 && big.len() < 1_048_576);
+    let batch = j.prepare("write", json!({"path":"big.txt","content": big}));
+    assert!(matches!(
+        batch.events(),
+        [AdapterEvent::PermissionRequest { .. }]
+    ));
+    j.allow();
+    let batch = j.dialog("commit-big", "sage.pi.commit.v1", "tool-1");
+    assert_eq!(
+        batch.events().len(),
+        1,
+        "summary-only edit emits FileChange item without FilePair: {:?}",
+        batch.events()
+    );
+    assert!(matches!(
+        &batch.events()[0],
+        AdapterEvent::Item {
+            payload: NormalizedPayload::FileChange {
+                truncated: true,
+                diff_pair: None,
+                ..
+            },
+            ..
+        }
+    ));
+    assert_eq!(request(&batch.egress()[0])["value"], "written");
+    assert_eq!(
+        std::fs::read_to_string(j.root.join("big.txt")).unwrap(),
+        big
+    );
+}
+#[test]
 fn pi_bridge_journey_read_only_denies_edits_and_commands_without_side_effects() {
     for (mode, tool, args, refusal) in [
         (

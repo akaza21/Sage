@@ -66,6 +66,10 @@ pub(super) struct DiffRecord {
 }
 
 impl DiffRecord {
+    pub(super) fn tool_id(&self) -> &str {
+        &self.tool_id
+    }
+
     pub(super) fn settled(&self) -> bool {
         self.settled
     }

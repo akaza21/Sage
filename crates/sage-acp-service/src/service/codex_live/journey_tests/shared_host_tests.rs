@@ -70,6 +70,12 @@ rl.on("line", (line) => {{
     send({{ id: msg.id, result: {{ rateLimits: null }} }});
   }} else if (msg.method === "turn/start") {{
     const threadId = msg.params.threadId;
+    const rawInput = JSON.stringify(msg.params.input || "");
+    if (rawInput.includes("TRIGGER_FAULT_NOISE")) {{
+      process.stdout.write("NOT_JSON_NOISE_FROM_MCP_OR_STDERR\n");
+      send({{ method: 12345, params: [] }});
+      send({{ method: "remoteControl/status/changed", params: {{ installationId: "i", serverName: "s", status: "futureUnknown" }} }});
+    }}
     nextTurn += 1;
     const turnId = "turn-" + nextTurn;
     const itemId = "item-" + nextTurn;
@@ -267,6 +273,63 @@ fn concurrent_codex_app_server_chats_share_one_host_isolate_turns_and_survive_si
             0,
             "closing last chat must release the OS host"
         );
+        setup.wait_for_job_zero();
+        setup.service.shutdown_blocking().unwrap();
+    });
+}
+
+#[test]
+fn shared_host_isolates_corrupt_stdout_line_and_malformed_broadcast_from_siblings() {
+    let _serial = sage_test_support::test_wait::serial_process_guard();
+    crate::test_support::block_on(async {
+        let server = TempLiveAppServer::new("fault-isolation");
+        let setup = FixtureSetup::in_memory(server.registration()).await;
+
+        let owner_a = setup
+            .start_and_activate(RuntimeEpoch::new(1).unwrap())
+            .await;
+        let owner_b = setup
+            .start_session_for_chat(setup.create_chat(), RuntimeEpoch::new(1).unwrap())
+            .await;
+        setup.activate(&owner_b).await.unwrap();
+        setup.wait_for_ready(&owner_b);
+        assert_eq!(live_trees(), 1, "both chats share one OS host");
+
+        // Trigger a stray non-JSON stdout line + malformed unscoped broadcasts during chat A's turn.
+        let before_a = setup.completed_turns(&owner_a);
+        let mut cmd_a = setup.turn_command(&owner_a);
+        cmd_a.prompt = sage_acp_core::Prompt::new("prompt", "TRIGGER_FAULT_NOISE hello").unwrap();
+        setup.service.send_codex_turn(cmd_a).unwrap();
+        let turn_a = setup.wait_for_completed_after(&owner_a, &before_a);
+        assert_completed_turns(&setup, &owner_a, std::slice::from_ref(&turn_a));
+
+        // Sibling chat B must stay alive on the exact same shared host and complete its turn.
+        assert_eq!(
+            live_trees(),
+            1,
+            "corrupt line and malformed broadcast must not kill shared host"
+        );
+        let turn_b = setup.send_and_wait_completed(&owner_b).await;
+        assert_completed_turns(&setup, &owner_b, std::slice::from_ref(&turn_b));
+
+        let log = server.read_log();
+        let pids: BTreeSet<u64> = log
+            .iter()
+            .filter_map(|entry| entry["pid"].as_u64())
+            .collect();
+        assert_eq!(
+            pids.len(),
+            1,
+            "sibling chats stayed on the single OS process"
+        );
+
+        setup.close(&owner_a);
+        setup.close(&owner_b);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while live_trees() != 0 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert_eq!(live_trees(), 0);
         setup.wait_for_job_zero();
         setup.service.shutdown_blocking().unwrap();
     });

@@ -88,9 +88,41 @@ impl HarnessAdapter for StandardAcpRuntime {
         if let Ok(batch) = self.discard_invalid_response(frame) {
             return Ok(batch);
         }
-        match super::dense::try_compact_dense_notification(frame, error) {
+        match super::dense::try_compact_dense_frame(frame, error) {
             Some(super::dense::DenseAcpFrame::Compacted(value)) => {
-                self.ingest_notification(value, resources, None)
+                let wire_id = value
+                    .get("id")
+                    .and_then(|id| super::permission_identity(Some(id)).ok())
+                    .map(|(_, _, wire)| wire);
+                let digest = value
+                    .get("id")
+                    .is_some()
+                    .then(|| request_payload_digest(frame).map_err(|_| AdapterRuntimeError::Frame))
+                    .transpose()?;
+                match self.ingest_notification(value, resources, digest) {
+                    Ok(batch) => Ok(batch),
+                    Err(_) if wire_id.is_some() => {
+                        let wire = wire_id.expect("checked");
+                        let reply = serde_json::json!({
+                            "jsonrpc": "2.0",
+                            "id": wire,
+                            "error": {
+                                "code": -32000,
+                                "message": "Dense request refused after compaction"
+                            }
+                        });
+                        AdapterBatch::new(
+                            Vec::new(),
+                            vec![AdapterEgress::new(
+                                super::outbound(reply)?,
+                                EgressToken::harness_reply(
+                                    sage_acp_core::HarnessReplyKind::Rejected,
+                                ),
+                            )],
+                        )
+                    }
+                    Err(err) => Err(err),
+                }
             }
             Some(super::dense::DenseAcpFrame::IgnoreUnprojected) => {
                 AdapterBatch::new(vec![AdapterEvent::IgnoredLate], Vec::new())
@@ -280,7 +312,7 @@ impl HarnessAdapter for StandardAcpRuntime {
             }
             _ => return Ok(Vec::new()),
         };
-        Ok(self.translate(events)?.into_parts().0)
+        self.translate_events(events)
     }
 
     fn ingest(
@@ -329,6 +361,6 @@ impl HarnessAdapter for StandardAcpRuntime {
     }
 
     fn held_batch(&mut self) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
-        Ok(None)
+        self.held.next_batch()
     }
 }

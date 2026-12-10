@@ -324,6 +324,9 @@ impl HarnessAdapter for PiRuntime {
             Some(super::dense::DensePiFrame::Compacted(value)) => {
                 self.ingest_dense_value(value, resources)
             }
+            Some(super::dense::DensePiFrame::CancelUiRequest(id)) => {
+                super::dense::cancel_ui_batch(&id)
+            }
             Some(super::dense::DensePiFrame::IgnoreNonCritical) => {
                 AdapterBatch::new(vec![AdapterEvent::IgnoredLate], Vec::new())
             }

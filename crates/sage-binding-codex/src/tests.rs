@@ -1252,11 +1252,72 @@ fn unresolved_permission_requests_are_bounded_at_exact_and_plus_one() {
     "method":"item/commandExecution/requestApproval","params":{
         "threadId":"thread-1","turnId":"turn-1","itemId":"item-over"
     }});
+    match adapter.feed_ok(&over) {
+        IngressDisposition::AutoDeclineServerRequest { bytes } => {
+            let reply: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(reply["id"], "approval-over");
+            assert_eq!(reply["result"]["decision"], "decline");
+        }
+        other => panic!("expected AutoDeclineServerRequest, got {other:?}"),
+    }
+}
+
+#[test]
+fn unknown_enum_values_and_dense_approval_requests_do_not_tear_down() {
+    let mut adapter = adapter();
+    ready(&mut adapter);
+    arm_turn(&mut adapter, 2, "client-pr6-codex");
+    let turn = json!({"method":"turn/started","params":{
+        "threadId":"thread-1","turn":{"id":"turn-1","status":"inProgress"}
+    }});
+    adapter.feed_ok(&turn);
+
+    // Unknown enum value in `remoteControl/status/changed` degrades cleanly.
+    let unknown_rc = json!({
+        "method": "remoteControl/status/changed",
+        "params": {
+            "installationId": "inst-1",
+            "serverName": "srv-1",
+            "status": "futureUnknownState"
+        }
+    });
     assert!(matches!(
-        adapter.feed(&over),
-        Err(AdapterError::Ingress(
-            IngressError::PermissionTeardownRequired
-        ))
+        adapter.feed_ok(&unknown_rc),
+        IngressDisposition::IgnoredLate
+    ));
+
+    // Unknown enum value in `thread/status/changed` degrades cleanly.
+    let unknown_thread_status = json!({
+        "method": "thread/status/changed",
+        "params": {
+            "threadId": "thread-1",
+            "status": { "type": "futureSyncingState" }
+        }
+    });
+    assert!(matches!(
+        adapter.feed_ok(&unknown_thread_status),
+        IngressDisposition::IgnoredLate
+    ));
+
+    // Dense approval request (deep nested params) compacts & projects cleanly.
+    let mut deep = json!("leaf");
+    for _ in 0..40 {
+        deep = json!({ "nested": [deep] });
+    }
+    let dense_approval = json!({
+        "id": "dense-approval-1",
+        "method": "item/commandExecution/requestApproval",
+        "params": {
+            "threadId": "thread-1",
+            "turnId": "turn-1",
+            "itemId": "item-dense-approval",
+            "command": "echo ok",
+            "extra": deep
+        }
+    });
+    assert!(matches!(
+        adapter.feed_ok(&dense_approval),
+        IngressDisposition::Events(_)
     ));
 }
 

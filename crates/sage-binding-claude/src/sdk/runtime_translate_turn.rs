@@ -6,11 +6,11 @@ use sage_acp_protocol::{
     },
     lifecycle::{ItemLifecycle, ToolState, TurnState},
 };
-use sage_core::limits::{COMMAND_RESOURCE_LIMIT, LIMITS};
+use sage_core::limits::COMMAND_RESOURCE_LIMIT;
 use sha2::{Digest, Sha256};
 
 use super::super::{bridge::TurnOutcome, tools::ToolSpec};
-use super::{MAX_TRACKED_TOOLS, SdkTranslator, TrackedTool, TurnIds};
+use super::{SdkTranslator, TrackedTool, TurnIds};
 use crate::SIGN_IN_REMEDIATION;
 use sage_acp_core::redact_reply;
 use sage_acp_core::{
@@ -43,19 +43,14 @@ impl SdkTranslator {
         self.ensure_running(identity, out)?;
         self.close_thought(identity, out)?;
         self.flush_open_streams_before_tool(identity, out)?;
-        if self.tools.contains_key(&id) {
-            if !self.can_enrich_tracked_tool(&id, &input) {
-                return Ok(());
+        match self.tools.lookup(&id) {
+            sage_acp_core::ToolLookup::Present(_) => {
+                if !self.can_enrich_tracked_tool(&id, &input) {
+                    return Ok(());
+                }
             }
-        } else {
-            if self.tools.len() >= MAX_TRACKED_TOOLS {
-                self.tools.retain(|_, tool| !tool.state.is_terminal());
-            }
-            if self.tools.len() >= MAX_TRACKED_TOOLS
-                || self.tracked_item_count() >= LIMITS.wire.items_per_turn as usize
-            {
-                return Err(AdapterRuntimeError::BatchCount);
-            }
+            sage_acp_core::ToolLookup::Tombstoned => return Ok(()),
+            sage_acp_core::ToolLookup::Unknown => {}
         }
         let spec = ToolSpec::from_call(&name, &input);
         let locations = map_locations(&spec.paths, resources)?;
@@ -89,19 +84,24 @@ impl SdkTranslator {
             .filter(|s| !s.is_empty())
             .and_then(|s| sanitized_content_output(s).ok())
             .and_then(|s| SafeText::new("toolOutput", s).ok());
-        self.tools.insert(
-            id.clone(),
-            TrackedTool {
-                state: ToolState::InProgress,
-                category: spec.category,
-                label,
-                generic_label,
-                input_summary,
-                output_summary,
-                locations,
-                execution: ToolExecution::default(),
-            },
-        );
+        if matches!(
+            self.tools.insert(
+                id.clone(),
+                TrackedTool {
+                    state: ToolState::InProgress,
+                    category: spec.category,
+                    label,
+                    generic_label,
+                    input_summary,
+                    output_summary,
+                    locations,
+                    execution: ToolExecution::default(),
+                },
+            ),
+            sage_acp_core::ToolInsertOutcome::ActiveCapReached
+        ) {
+            return Ok(());
+        }
         self.push_tool_event(&id, ItemLifecycle::Streaming, identity, out)?;
         if !spec.diffs.is_empty() {
             self.diffs.open_tool_diffs(
@@ -151,12 +151,16 @@ impl SdkTranslator {
                 ToolCategory::Read => sanitized_read_output(&raw).ok(),
                 _ => sanitized_content_output(&raw).ok(),
             };
-            if let Some(safe) = formatted.and_then(|s| SafeText::new("toolOutput", s).ok()) {
+            if let Some(safe) = formatted.and_then(|s| {
+                sage_acp_core::bounded_redacted_safe_text::<65_536>("toolOutput", &s).ok()
+            }) {
                 tool.output_summary = Some(safe);
             }
         } else if !failed && self.diffs.has_for_tool(&id) {
             tool.output_summary = None;
         }
+        self.tools.mark_terminal(&id);
+        self.tools.set_pinned(&id, false);
         self.push_tool_event(&id, ItemLifecycle::Completed, identity, out)?;
         self.diffs.settle_tool_diffs(
             &id,

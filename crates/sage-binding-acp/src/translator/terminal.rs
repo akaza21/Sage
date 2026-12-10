@@ -132,9 +132,6 @@ impl StandardAcpTranslator {
         )?;
         events.push(AdapterEvent::TurnTerminal(terminal));
         self.clear_turn_items();
-        if events.len() > MAX_EVENTS_PER_FRAME {
-            return Err(TranslationError::EventLimit);
-        }
         Ok(events)
     }
 

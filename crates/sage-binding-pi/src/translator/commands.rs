@@ -145,7 +145,7 @@ impl PiTranslator {
             prompt_command_id: outbound.command_id.clone(),
             lifecycle: TurnLifecycle::new(self.next_command),
             authority_denied: false,
-            tools: BTreeMap::new(),
+            tools: sage_acp_core::ToolLedger::new(super::TOOLS_PER_TURN),
             compaction_active: false,
             compaction_failure_shown: false,
             thought_active: false,

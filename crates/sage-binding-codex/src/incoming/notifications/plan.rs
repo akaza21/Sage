@@ -34,7 +34,10 @@ pub(super) fn structured_plan(
             "pending" => NormalizedPlanState::Pending,
             "inProgress" | "in_progress" => NormalizedPlanState::InProgress,
             "completed" => NormalizedPlanState::Completed,
-            _ => return Err(IngressError::Malformed),
+            _ => {
+                super::super::record_unprojected("turn/plan/updated");
+                return Ok(IngressDisposition::IgnoredLate);
+            }
         };
         entries.push(NormalizedPlanEntry {
             label: SafeText::new("planStep", text(entry, "step", 512)?).map_err(content)?,

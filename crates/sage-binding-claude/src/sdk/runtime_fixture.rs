@@ -68,6 +68,7 @@ pub(in crate::sdk) fn runtime_at(native_root: &str) -> ClaudeSdkRuntime {
         titles: Default::default(),
         epoch: RuntimeEpoch::new(1).unwrap(),
         session_id: SageAgentSessionId::parse("session-claude-sdk").unwrap(),
+        held: Default::default(),
     };
     runtime.bind_activation(&ActivationMode::New {
         native_root: native_root.into(),

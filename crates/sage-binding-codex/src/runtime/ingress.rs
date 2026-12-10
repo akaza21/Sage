@@ -20,10 +20,13 @@ impl CodexRuntime {
         if let Ok(batch) = self.discard_invalid_answer(frame) {
             return Ok(batch);
         }
-        let value: serde_json::Value = serde_json::from_slice(frame.as_bytes()).map_err(|_| {
-            self.last_rejection_note = Some("incoming frame is not valid JSON");
-            AdapterRuntimeError::Frame
-        })?;
+        let (value, _) =
+            sage_acp_core::compact_dense_frame(frame, error, &sage_acp_core::DenseSchema::CODEX)
+                .ok_or_else(|| {
+                    self.last_rejection_note =
+                        Some("incoming frame failed strict dense compaction");
+                    AdapterRuntimeError::Frame
+                })?;
         let artifact_snapshot = self.snapshot_artifact_stream_frame(&value);
         let request_digest = sage_acp_core::request_value_digest(&value);
         let disposition = super::super::incoming::ingest_dense_value(

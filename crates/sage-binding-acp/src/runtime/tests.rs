@@ -14,6 +14,7 @@ use crate::{StandardAcpBindingSource, test_support::*};
 mod antigravity_replay;
 mod m2_protocol;
 mod m3_protocol;
+mod pr6_resilience;
 mod protocol_support;
 mod session_info;
 mod title_read;

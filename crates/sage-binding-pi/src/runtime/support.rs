@@ -222,8 +222,14 @@ impl PiRuntime {
             ),
 
             AdapterOutput::TextStarted { external_id } => {
-                self.start_text(external_id)?;
-                (Some(AdapterEvent::Absorbed), None)
+                let closed = self
+                    .start_text(external_id)?
+                    .filter(|(_, snapshot)| !snapshot.is_empty())
+                    .map(|(id, snapshot)| {
+                        self.item(id, ItemLifecycle::Completed, None, text_payload(snapshot))
+                    })
+                    .transpose()?;
+                (Some(closed.unwrap_or(AdapterEvent::Absorbed)), None)
             }
             AdapterOutput::TextDelta { text } => {
                 let (id, snapshot) = self.append_text(&text)?;

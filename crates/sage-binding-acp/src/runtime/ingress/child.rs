@@ -1,4 +1,4 @@
-use sage_acp_core::{AdapterBatchBuilder, AdapterEvent as SharedEvent, AdapterRuntimeError};
+use sage_acp_core::{AdapterEvent as SharedEvent, AdapterRuntimeError};
 
 use super::super::super::translator::AdapterEvent as StandardEvent;
 use super::StandardAcpRuntime;
@@ -6,7 +6,7 @@ use super::StandardAcpRuntime;
 impl StandardAcpRuntime {
     pub(super) fn push_child_event(
         &self,
-        batch: &mut AdapterBatchBuilder,
+        out: &mut Vec<SharedEvent>,
         event: StandardEvent,
     ) -> Result<Option<StandardEvent>, AdapterRuntimeError> {
         match event {
@@ -16,12 +16,12 @@ impl StandardAcpRuntime {
                 payload,
                 child_thread_id,
             } => {
-                batch.push_event(SharedEvent::ChildThreadItem {
+                out.push(SharedEvent::ChildThreadItem {
                     id: self.item_identity(external_key)?,
                     lifecycle,
                     payload,
                     child_thread_id,
-                })?;
+                });
                 Ok(None)
             }
             StandardEvent::ChildLiveItem {
@@ -33,7 +33,7 @@ impl StandardAcpRuntime {
                 tool_state,
                 payload,
             } => {
-                batch.push_event(SharedEvent::ChildLiveItem {
+                out.push(SharedEvent::ChildLiveItem {
                     child_thread_id,
                     child_turn_id,
                     item_id,
@@ -41,7 +41,7 @@ impl StandardAcpRuntime {
                     lifecycle,
                     tool_state,
                     payload,
-                })?;
+                });
                 Ok(None)
             }
             StandardEvent::ChildTurnStatus {
@@ -49,11 +49,11 @@ impl StandardAcpRuntime {
                 child_turn_id,
                 status,
             } => {
-                batch.push_event(SharedEvent::ChildTurnStatus {
+                out.push(SharedEvent::ChildTurnStatus {
                     child_thread_id,
                     child_turn_id,
                     status,
-                })?;
+                });
                 Ok(None)
             }
             StandardEvent::UsageLimit(limit) => {
@@ -64,14 +64,14 @@ impl StandardAcpRuntime {
                             &limit,
                         )
                 {
-                    batch.push_event(SharedEvent::Session {
+                    out.push(SharedEvent::Session {
                         id: self.session_identity(active.external_id.clone()),
                         event: sage_acp_protocol::intent::session_event::SessionScopedEvent::Notice(
                             notice,
                         ),
-                    })?;
+                    });
                 }
-                batch.push_event(SharedEvent::TerminalReason {
+                out.push(SharedEvent::TerminalReason {
                     id: self.turn_identity()?,
                     reason: sage_acp_protocol::lifecycle::TurnTerminalReason::UsageLimit,
                     message: sage_acp_protocol::contract::SafeText::new(
@@ -83,7 +83,7 @@ impl StandardAcpRuntime {
                         "Wait until your usage limit resets, or switch to another model or harness.",
                     ),
                     resets_at_ms: limit.resets_at_ms,
-                })?;
+                });
                 Ok(None)
             }
             other => Ok(Some(other)),

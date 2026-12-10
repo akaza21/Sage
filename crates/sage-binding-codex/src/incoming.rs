@@ -218,6 +218,9 @@ pub enum IngressDisposition {
     DuplicateServerRequest {
         denial: Option<Vec<u8>>,
     },
+    AutoDeclineServerRequest {
+        bytes: Vec<u8>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -300,7 +303,20 @@ pub(crate) fn ingest_dense_value<M: ResourceMapper + ?Sized>(
         Some(Ok(dense::DenseOutcome::IgnoreUnprojected)) => Ok(IngressDisposition::IgnoredLate),
         Some(Ok(dense::DenseOutcome::Ingest)) => {
             validate_shape(&value)?;
-            ingest_parsed_value(adapter, value, mapper, declarations)
+            let wire_id = value.get("id").cloned();
+            match ingest_parsed_value(adapter, value, mapper, declarations) {
+                Ok(disposition) => Ok(disposition),
+                Err(_) if wire_id.is_some() => {
+                    let bytes = serde_json::to_vec(&serde_json::json!({
+                        "jsonrpc": "2.0",
+                        "id": wire_id.expect("checked"),
+                        "error": {"code": -32000, "message": "Dense request refused after compaction"}
+                    }))
+                    .map_err(|_| IngressError::Malformed)?;
+                    Ok(IngressDisposition::AutoDeclineServerRequest { bytes })
+                }
+                Err(error) => Err(error),
+            }
         }
         Some(Err(error)) => Err(error),
         None => Err(IngressError::Malformed),

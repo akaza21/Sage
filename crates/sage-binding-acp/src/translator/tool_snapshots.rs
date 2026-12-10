@@ -264,8 +264,12 @@ fn output_patch(
         Some(Value::Array(content)) => {
             let mut blocks = content.iter().filter_map(text_of).peekable();
             let emitted = blocks.peek().is_some();
-            let joined =
-                join_command_output_blocks(blocks).ok_or(TranslationError::MalformedFrame)?;
+            let joined = join_command_output_blocks(blocks).unwrap_or_else(|| {
+                join_bounded_blocks(
+                    content.iter().filter_map(text_of),
+                    LIMITS.wire.frame_bytes as usize,
+                )
+            });
             Some(
                 (emitted && (preserve_empty || !joined.is_empty()))
                     .then(|| retain(&joined))
@@ -291,6 +295,33 @@ fn retained_sanitized_output(sanitized: &str) -> Result<SafeText<65536>, Transla
         .and_then(|retained| retained.display_text())
         .ok_or(TranslationError::MalformedFrame)?;
     SafeText::new("toolOutput", text).map_err(Into::into)
+}
+
+fn join_bounded_blocks<'a>(blocks: impl Iterator<Item = &'a str>, max_bytes: usize) -> String {
+    let mut joined = String::new();
+    for block in blocks {
+        if !joined.is_empty() {
+            if joined.len() >= max_bytes {
+                break;
+            }
+            joined.push('\n');
+        }
+        let remaining = max_bytes.saturating_sub(joined.len());
+        if remaining == 0 {
+            break;
+        }
+        if block.len() <= remaining {
+            joined.push_str(block);
+        } else {
+            let mut end = remaining;
+            while end > 0 && !block.is_char_boundary(end) {
+                end -= 1;
+            }
+            joined.push_str(&block[..end]);
+            break;
+        }
+    }
+    joined
 }
 
 #[cfg(test)]

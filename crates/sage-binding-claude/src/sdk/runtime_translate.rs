@@ -10,8 +10,7 @@ use sage_acp_protocol::{
 };
 use sage_core::limits::{COMMAND_RESOURCE_LIMIT, LIMITS};
 
-use sage_acp_core::ReplyStream;
-use sage_acp_core::{AdapterEvent, AdapterIdentity, AdapterRuntimeError};
+use sage_acp_core::{AdapterEvent, AdapterIdentity, AdapterRuntimeError, ReplyStream, ToolLedger};
 
 #[path = "runtime_translate_diffs.rs"]
 pub(super) mod diffs;
@@ -80,11 +79,11 @@ pub(super) struct TrackedTool {
     pub execution: ToolExecution,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct SdkTranslator {
     pub(super) turn_scope: Option<String>,
     pub(super) turn_running_emitted: bool,
-    pub(super) tools: BTreeMap<String, TrackedTool>,
+    pub(super) tools: ToolLedger<TrackedTool>,
     text_snapshots: BTreeMap<String, ReplyStream>,
     text_bytes: usize,
     open_items: BTreeMap<String, (ExternalId, NormalizedPayload)>,
@@ -92,6 +91,23 @@ pub(super) struct SdkTranslator {
     pub(super) context_window: Option<u64>,
     diffs: diffs::DiffStore,
     children: subagents::ChildTranslator,
+}
+
+impl Default for SdkTranslator {
+    fn default() -> Self {
+        Self {
+            turn_scope: None,
+            turn_running_emitted: false,
+            tools: ToolLedger::new(MAX_TRACKED_TOOLS),
+            text_snapshots: BTreeMap::new(),
+            text_bytes: 0,
+            open_items: BTreeMap::new(),
+            thought_block: 0,
+            context_window: None,
+            diffs: diffs::DiffStore::default(),
+            children: subagents::ChildTranslator::default(),
+        }
+    }
 }
 
 impl SdkTranslator {

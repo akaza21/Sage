@@ -21,6 +21,12 @@ pub(super) struct CommandOutcome {
     mcp_tool: Option<SafeText<128>>,
 }
 
+impl CommandOutcome {
+    pub(super) fn tail_bytes(&self) -> usize {
+        self.tail.as_ref().map_or(0, |text| text.as_str().len())
+    }
+}
+
 impl StandardAcpTranslator {
     pub(crate) fn parse_mcp_tool_name(raw: &str) -> Option<(&str, &str)> {
         if let Some(rest) = raw.strip_prefix("mcp__") {

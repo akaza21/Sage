@@ -125,7 +125,7 @@ impl PiRuntime {
     pub(super) fn start_text(
         &mut self,
         value: Option<String>,
-    ) -> Result<ExternalId, AdapterRuntimeError> {
+    ) -> Result<Option<(ExternalId, String)>, AdapterRuntimeError> {
         let id = match value {
             Some(value) => external("piItemId", value)?,
             None => self.next_local_item("text")?,
@@ -134,12 +134,15 @@ impl PiRuntime {
             .active_turn
             .as_mut()
             .ok_or(AdapterRuntimeError::Operation)?;
-        if turn.text_id.is_some() {
-            return Err(AdapterRuntimeError::Operation);
-        }
-        turn.text_id = Some(id.clone());
+        let closed = if let Some(prev_id) = turn.text_id.take() {
+            let snapshot = closed_snapshot(&mut turn.text_snapshot)?;
+            Some((prev_id, snapshot))
+        } else {
+            None
+        };
+        turn.text_id = Some(id);
         turn.text_snapshot = Some(ReplyStream::default());
-        Ok(id)
+        Ok(closed)
     }
 
     pub(super) fn append_text(
@@ -240,7 +243,9 @@ impl PiRuntime {
             .ok_or(AdapterRuntimeError::Operation)?;
         if let NormalizedPayload::ToolCall { output_summary, .. } = &mut payload {
             *output_summary = output
-                .map(|output| SafeText::new("toolOutput", output))
+                .map(|output| {
+                    sage_acp_core::bounded_redacted_safe_text::<65_536>("toolOutput", &output)
+                })
                 .transpose()
                 .map_err(|_| AdapterRuntimeError::Frame)?;
         }

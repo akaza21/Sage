@@ -13,6 +13,7 @@ mod fork;
 mod harness;
 mod native_rpc;
 mod oversize_end;
+mod pr6_resilience;
 mod prompt_images;
 mod question_queue;
 mod questions;
@@ -853,12 +854,17 @@ fn dense_pi_tool_execution_recovers_while_dense_ui_request_fails_closed() {
     let dense_ui = frame(
         json!({"type": "extension_ui_request", "id": "ui-1", "method": "select", "options": vec!["a"; 700]}),
     );
-    assert!(
-        runtime
-            .recover_structural_frame(&dense_ui, StructuralError::ArrayTooLarge, &Mapper)
-            .is_err(),
-        "dense extension_ui_request must fail closed"
-    );
+    let cancelled = runtime
+        .recover_structural_frame(&dense_ui, StructuralError::ArrayTooLarge, &Mapper)
+        .expect("dense extension_ui_request auto-cancels instead of tearing down");
+    assert_eq!(cancelled.events(), &[AdapterEvent::IgnoredLate]);
+    assert_eq!(cancelled.egress().len(), 1);
+    assert!(cancelled.egress()[0].token().is_reply());
+    let cancel_wire: Value =
+        serde_json::from_slice(cancelled.egress()[0].frame().payload()).unwrap();
+    assert_eq!(cancel_wire["type"], "extension_ui_response");
+    assert_eq!(cancel_wire["id"], "ui-1");
+    assert_eq!(cancel_wire["cancelled"], true);
 }
 
 #[test]
