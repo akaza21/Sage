@@ -34,7 +34,8 @@ use sage_project::ProjectRootAuthority;
 
 use super::protocol_support::*;
 use crate::test_support::{
-    AgyM3Fixture, Mapper, SESSION, init_and_open, make_agy_fixture, send_commands, wire, written,
+    AgyM3Fixture, Mapper, SESSION, init_and_open, make_agy_fixture,
+    make_agy_fixture_with_client_read, send_commands, wire, written,
 };
 
 fn agy(label: &str) -> AgyM3Fixture {
@@ -505,7 +506,7 @@ fn http_sse_mcp_validation_process_per_session_and_browser_artifact_passthrough(
 
 #[test]
 fn multi_root_additional_directories_launch_args_and_secondary_fs_read() {
-    let mut fix = make_agy_fixture("multi-root", 1, McpAdmission::default());
+    let mut fix = make_agy_fixture_with_client_read("multi-root", 1, McpAdmission::default());
     let secondary = fix.extra_roots[0].clone();
     let secondary_str = secondary.to_string_lossy().into_owned();
     let expected_arg = secondary_str

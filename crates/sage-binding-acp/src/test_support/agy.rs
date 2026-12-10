@@ -34,11 +34,45 @@ pub fn make_agy_fixture(label: &str, extra_count: usize, mcp: McpAdmission) -> A
     fix
 }
 
+#[cfg(test)]
+pub fn make_agy_fixture_with_client_read(
+    label: &str,
+    extra_count: usize,
+    mcp: McpAdmission,
+) -> AgyM3Fixture {
+    static READ_ENABLED_PROFILE: std::sync::LazyLock<crate::StandardAcpProfile> =
+        std::sync::LazyLock::new(|| {
+            let mut profile = *crate::profile_for("antigravity").expect("antigravity profile");
+            profile.client_capabilities.read_text_file = true;
+            profile
+        });
+    let base = sage_test_support::temp_dir::TestTempDir::new(&format!("sage-agy-m3-{label}"));
+    let mut fix = make_agy_fixture_in_with_profile(
+        label,
+        base.path(),
+        extra_count,
+        mcp,
+        Some(&*READ_ENABLED_PROFILE),
+    );
+    fix._cleanup = Some(Box::new(base));
+    fix
+}
+
 pub fn make_agy_fixture_in(
     label: &str,
     base: &Path,
     extra_count: usize,
     mcp: McpAdmission,
+) -> AgyM3Fixture {
+    make_agy_fixture_in_with_profile(label, base, extra_count, mcp, None)
+}
+
+fn make_agy_fixture_in_with_profile(
+    label: &str,
+    base: &Path,
+    extra_count: usize,
+    mcp: McpAdmission,
+    profile_override: Option<&'static crate::StandardAcpProfile>,
 ) -> AgyM3Fixture {
     let root = base.join("primary");
     std::fs::create_dir_all(&root).expect("primary root");
@@ -78,18 +112,33 @@ pub fn make_agy_fixture_in(
         extra_authorities.push(authority);
     }
 
-    let runtime = Box::new(StandardAcpRuntimeFactory::with_mcp_and_additional_roots(
+    let factory = StandardAcpRuntimeFactory::with_mcp_and_additional_roots(
         registration,
         binding,
         project_root,
         extra_authorities,
         mcp,
-    ))
-    .construct(
-        RuntimeEpoch::new(1).unwrap(),
-        SageAgentSessionId::parse(format!("session-m3-{label}")).unwrap(),
-    )
-    .expect("construct");
+    );
+    let epoch = RuntimeEpoch::new(1).unwrap();
+    let session_id = SageAgentSessionId::parse(format!("session-m3-{label}")).unwrap();
+    let runtime = match profile_override {
+        Some(profile) => {
+            #[cfg(test)]
+            {
+                factory.construct_with_profile(profile, epoch, session_id)
+            }
+            #[cfg(not(test))]
+            {
+                let _ = profile;
+                Box::new(factory)
+                    .construct(epoch, session_id)
+                    .expect("construct")
+            }
+        }
+        None => Box::new(factory)
+            .construct(epoch, session_id)
+            .expect("construct"),
+    };
 
     AgyM3Fixture {
         root,

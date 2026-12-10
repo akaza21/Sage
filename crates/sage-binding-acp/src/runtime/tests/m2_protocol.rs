@@ -435,7 +435,10 @@ fn fs_read_text_file_reads_bounded_workspace_slices_and_refuses_unsafe_targets()
     fix.runtime.feed(
         reply(
             &new_req["id"],
-            agy_modes_and_config("gemini-4-neon", &["high"]),
+            with(
+                agy_modes_and_config("gemini-4-neon", &["high"]),
+                json!({"sessionId": SESSION}),
+            ),
         ),
         &Mapper,
         "ready",
@@ -810,7 +813,10 @@ fn fs_read_text_file_rejects_reparse_points_and_trailing_slash_paths() {
     fix.runtime.feed(
         reply(
             &new_req["id"],
-            agy_modes_and_config("gemini-4-neon", &["high"]),
+            with(
+                agy_modes_and_config("gemini-4-neon", &["high"]),
+                json!({"sessionId": SESSION}),
+            ),
         ),
         &Mapper,
         "ready",
@@ -1285,7 +1291,10 @@ fn fs_read_text_file_handles_large_files_encoded_overflow_and_followup_reads() {
     fix.runtime.feed(
         reply(
             &new_req["id"],
-            agy_modes_and_config("gemini-4-neon", &["high"]),
+            with(
+                agy_modes_and_config("gemini-4-neon", &["high"]),
+                json!({"sessionId": SESSION}),
+            ),
         ),
         &Mapper,
         "ready",

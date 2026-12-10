@@ -92,7 +92,7 @@ impl RuntimeFactory for StandardAcpRuntimeFactory {
 
 #[cfg(test)]
 impl StandardAcpRuntimeFactory {
-    pub(super) fn construct_with_profile(
+    pub(crate) fn construct_with_profile(
         self,
         profile: &'static super::super::StandardAcpProfile,
         runtime_epoch: RuntimeEpoch,
