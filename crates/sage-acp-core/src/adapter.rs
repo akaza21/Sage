@@ -13,6 +13,8 @@ use sage_acp_protocol::{
 };
 use sage_core::limits::LIMITS;
 
+mod dense_compact;
+pub use dense_compact::{CompactReport, DenseSchema, compact_dense_frame, compact_dense_value};
 mod dense_preview;
 pub use dense_preview::{TRUNCATED_PAYLOAD_SUFFIX, write_bounded_json_preview};
 mod egress_resolution;
@@ -26,6 +28,8 @@ pub use model::{
     HarnessTurnAuthority, OversizedResponseOutcome,
 };
 mod safe_reply;
+mod tool_ledger;
+pub use tool_ledger::{TOOL_LEDGER_TOMBSTONE_CAPACITY, ToolInsertOutcome, ToolLedger, ToolLookup};
 
 /// Native-only command input. This type deliberately has no `Debug` or
 /// serialization implementation because it can contain a canonical absolute
@@ -290,7 +294,7 @@ pub struct AdapterBatchBuilder {
 mod batch_builder;
 pub use batch_builder::BATCH_REPLY_EGRESS_BYTES;
 mod held;
-pub use held::HeldOutput;
+pub use held::{HeldOutput, MAX_HELD_ITEMS};
 
 mod refusal_detail;
 pub use refusal_detail::RefusalDetail;

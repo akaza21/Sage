@@ -22,9 +22,11 @@ pub use envelope::{
 #[cfg(any(test, feature = "test-support"))]
 pub use framer::FrameReader;
 pub use framer::{Frame, FrameError, IncrementalFrameDecoder};
-pub(crate) use ingress::decode_structure_with_catalog;
 #[cfg(any(test, feature = "test-support"))]
 pub use ingress::validate_structure;
+pub(crate) use ingress::{
+    decode_relaxed_density, decode_structure_with_catalog, validate_transport_bytes,
+};
 pub use request_digest::{request_payload_digest, request_value_digest};
 pub(crate) use writer::write_json_line_blocking;
 pub use writer::{FrameWriteError, FrameWriteOutcome, OutboundFrame, OutboundFrameClass};

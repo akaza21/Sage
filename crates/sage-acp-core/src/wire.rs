@@ -29,6 +29,7 @@ pub(crate) struct StrictDecodeConfig {
     pub check_method: bool,
     pub defer_scalars: bool,
     pub check_raw_numeric_tokens: bool,
+    pub relax_density: bool,
 }
 
 const WIRE_CONFIG: StrictDecodeConfig = StrictDecodeConfig {
@@ -37,6 +38,7 @@ const WIRE_CONFIG: StrictDecodeConfig = StrictDecodeConfig {
     check_method: false,
     defer_scalars: true,
     check_raw_numeric_tokens: false,
+    relax_density: false,
 };
 
 pub fn decode_frame(raw: &[u8]) -> Result<Value, WireError> {
@@ -217,7 +219,7 @@ impl Decoder<'_> {
         if self.method {
             return Err(E::custom(TAG_METHOD_TYPE));
         }
-        if self.depth > LIMITS.wire.json_depth {
+        if !self.config.relax_density && self.depth > LIMITS.wire.json_depth {
             return Err(E::custom(TAG_DEPTH));
         }
         Ok(())
@@ -250,14 +252,14 @@ impl<'de> DeserializeSeed<'de> for Decoder<'_> {
     where
         D: Deserializer<'de>,
     {
-        if self.depth > LIMITS.wire.json_depth {
+        if !self.config.relax_density && self.depth > LIMITS.wire.json_depth {
             if self.config.defer_scalars {
                 self.state.defer(StructuralError::Depth);
             } else {
                 return Err(de::Error::custom(TAG_DEPTH));
             }
         }
-        if self.count_node {
+        if !self.config.relax_density && self.count_node {
             self.state.nodes = self.state.nodes.saturating_add(1);
             if self.state.nodes > LIMITS.wire.json_nodes {
                 if self.config.defer_scalars {
@@ -350,7 +352,7 @@ impl<'de> de::Visitor<'de> for Decoder<'_> {
         let mut values = Vec::with_capacity(sequence.size_hint().unwrap_or(0).min(limit as usize));
         let element = self.path.element();
         while let Some(value) = sequence.next_element_seed(self.child(element, false))? {
-            if values.len() as u64 >= limit {
+            if !self.config.relax_density && values.len() as u64 >= limit {
                 return Err(de::Error::custom(TAG_ARRAY_ENTRIES));
             }
             values.push(value);
@@ -365,10 +367,10 @@ impl<'de> de::Visitor<'de> for Decoder<'_> {
         self.container()?;
         let mut values = Map::new();
         while let Some(key) = map.next_key::<String>()? {
-            if values.len() as u64 >= self.path.member_limit() {
+            if !self.config.relax_density && values.len() as u64 >= self.path.member_limit() {
                 return Err(de::Error::custom(TAG_OBJECT_MEMBERS));
             }
-            if key.len() as u64 > LIMITS.wire.decoded_key_bytes {
+            if !self.config.relax_density && key.len() as u64 > LIMITS.wire.decoded_key_bytes {
                 return Err(de::Error::custom(TAG_DECODED_KEY));
             }
             if values.contains_key(&key) {
