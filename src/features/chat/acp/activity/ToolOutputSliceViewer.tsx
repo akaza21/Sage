@@ -19,9 +19,7 @@ export interface ToolOutputSliceChunk {
   size: number;
 }
 
-export function decodeToolOutputSlice(
-  value: unknown,
-): ToolOutputSliceChunk | null {
+function decodeToolOutputSlice(value: unknown): ToolOutputSliceChunk | null {
   if (!isRecord(value) || typeof value.text !== "string") return null;
   const nums = [value.start, value.next, value.dropped, value.size];
   if (
@@ -39,7 +37,7 @@ export function decodeToolOutputSlice(
   return { text: value.text, start, next, dropped, size };
 }
 
-export async function readToolOutputSlice(
+async function readToolOutputSlice(
   target: ToolOutputSpillTarget,
   cursor: number,
   maxBytes = SLICE_PAGE_BYTES,
