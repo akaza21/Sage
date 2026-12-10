@@ -1,18 +1,25 @@
+mod codec;
+
 use std::collections::{HashMap, VecDeque};
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+pub use codec::is_hex64;
+use codec::{
+    count_lines, is_safe_session_id, remove_paths, sha256_hex, trim_trailing_incomplete_utf8,
+    trim_utf8_prefix,
+};
 use sage_acp_core::OutputChunk;
 use sage_acp_protocol::contract::SafeText;
 use sage_acp_protocol::intent::SpillRef;
-use sha2::{Digest, Sha256};
 
 pub const MAX_SPILL_BLOB_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_SPILL_SESSION_BYTES: u64 = 256 * 1024 * 1024;
 pub const MAX_SPILL_GLOBAL_BYTES: u64 = 1024 * 1024 * 1024;
 pub const MAX_SPILL_SLOTS: usize = 256;
+pub const MIN_SLICE_BYTES: usize = 4;
 pub const MAX_SLICE_BYTES: usize = 256 * 1024;
 pub const DEFAULT_SLICE_BYTES: usize = 64 * 1024;
 
@@ -123,14 +130,31 @@ impl OutputSpillStore {
 
     /// Removes stale spill files left behind by previous app sessions.
     pub fn sweep_stale(&self) {
+        if let Some(detached) = self.detach_stale_dir() {
+            let _ = fs::remove_dir_all(detached);
+        }
+    }
+
+    /// Atomically detaches an existing spill directory so startup can delete
+    /// stale files on a background thread without racing with new writes.
+    pub fn detach_stale_dir(&self) -> Option<PathBuf> {
         let mut index = self.lock_index();
         index.order.clear();
         index.entries.clear();
         index.session_bytes.clear();
         index.global_bytes = 0;
         drop(index);
-        if self.root.exists() {
+        if !self.root.exists() {
+            return None;
+        }
+        let stale = self
+            .root
+            .with_file_name(format!("spill.stale.{}", uuid::Uuid::new_v4()));
+        if fs::rename(&self.root, &stale).is_ok() {
+            Some(stale)
+        } else {
             let _ = fs::remove_dir_all(&self.root);
+            None
         }
     }
 
@@ -257,7 +281,7 @@ impl OutputSpillStore {
     ) -> Result<OutputChunk, SpillReadError> {
         if !is_safe_session_id(session_id)
             || !is_hex64(digest)
-            || max_bytes == 0
+            || max_bytes < MIN_SLICE_BYTES
             || max_bytes > MAX_SLICE_BYTES
         {
             return Err(SpillReadError::InvalidInput);
@@ -353,74 +377,6 @@ impl OutputSpillStore {
         self.index
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-}
-
-pub fn is_hex64(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-}
-
-fn is_safe_session_id(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 128
-        && !value.contains("..")
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
-}
-
-fn sha256_hex(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    let mut out = String::with_capacity(64);
-    for byte in digest {
-        use std::fmt::Write as _;
-        let _ = write!(&mut out, "{byte:02x}");
-    }
-    out
-}
-
-fn count_lines(bytes: &[u8]) -> u64 {
-    if bytes.is_empty() {
-        return 0;
-    }
-    let newlines = bytes.iter().filter(|&&b| b == b'\n').count() as u64;
-    if bytes.ends_with(b"\n") {
-        newlines
-    } else {
-        newlines + 1
-    }
-}
-
-fn trim_utf8_prefix(bytes: &[u8], max_bytes: usize) -> &[u8] {
-    if bytes.len() <= max_bytes {
-        return bytes;
-    }
-    let end = trim_trailing_incomplete_utf8(&bytes[..max_bytes]);
-    &bytes[..end]
-}
-
-fn trim_trailing_incomplete_utf8(bytes: &[u8]) -> usize {
-    if bytes.is_empty() {
-        return 0;
-    }
-    let mut start = bytes.len() - 1;
-    let floor = bytes.len().saturating_sub(4);
-    while start > floor && (bytes[start] & 0b1100_0000) == 0b1000_0000 {
-        start -= 1;
-    }
-    match std::str::from_utf8(&bytes[start..]) {
-        Ok(_) => bytes.len(),
-        Err(err) if err.error_len().is_none() => start + err.valid_up_to(),
-        Err(_) => bytes.len(),
-    }
-}
-
-fn remove_paths(paths: &[PathBuf]) {
-    for path in paths {
-        let _ = fs::remove_file(path);
     }
 }
 

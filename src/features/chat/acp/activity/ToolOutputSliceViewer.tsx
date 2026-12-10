@@ -87,11 +87,12 @@ export function ToolOutputSliceViewer({
   target: ToolOutputSpillTarget;
   onCollapse: () => void;
 }) {
+  const { projectId, chatId, sessionId, itemId, digest, totalBytes } = target;
   const [state, setState] = useState<SliceWindowState>({
     text: "",
     windowStart: 0,
     nextCursor: 0,
-    totalBytes: target.totalBytes,
+    totalBytes,
     loading: true,
     unavailable: false,
     error: null,
@@ -107,7 +108,15 @@ export function ToolOutputSliceViewer({
       }));
       try {
         const chunk = await readToolOutputSlice(
-          target,
+          {
+            projectId,
+            chatId,
+            sessionId,
+            itemId,
+            digest,
+            totalBytes,
+            lines: 0,
+          },
           cursor,
           SLICE_PAGE_BYTES,
         );
@@ -149,7 +158,7 @@ export function ToolOutputSliceViewer({
         }));
       }
     },
-    [target],
+    [projectId, chatId, sessionId, itemId, digest, totalBytes],
   );
 
   useEffect(() => {

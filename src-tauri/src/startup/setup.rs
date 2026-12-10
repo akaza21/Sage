@@ -166,7 +166,11 @@ pub(super) fn setup_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::
                 .join("spill")
         });
     let output_spill = std::sync::Arc::new(sage_acp_runtime::OutputSpillStore::new(spill_root));
-    output_spill.sweep_stale();
+    if let Some(stale_dir) = output_spill.detach_stale_dir() {
+        tauri::async_runtime::spawn_blocking(move || {
+            let _ = std::fs::remove_dir_all(stale_dir);
+        });
+    }
     app.manage(output_spill);
     launch_trace::mark(launch_trace::LaunchMilestone::BackendReady);
     super::window::build_main_window(app, &profile)?;

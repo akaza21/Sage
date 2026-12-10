@@ -3,7 +3,8 @@ use std::sync::Arc;
 use sage_acp_core::OutputChunk;
 use sage_acp_protocol::contract::{SageAgentSessionId, SageChatId, SageItemId, SageProjectId};
 use sage_acp_runtime::{
-    DEFAULT_SLICE_BYTES, MAX_SLICE_BYTES, OutputSpillStore, SpillReadError, is_hex64,
+    DEFAULT_SLICE_BYTES, MAX_SLICE_BYTES, MIN_SLICE_BYTES, OutputSpillStore, SpillReadError,
+    is_hex64,
 };
 use sage_acp_service::{AcpIpcError, AcpUnavailableReason};
 use sage_db::database::Database;
@@ -55,9 +56,9 @@ pub(crate) fn read_tool_output_slice(
         });
     }
     let max_bytes = match request.max_bytes {
-        Some(0) => {
+        Some(bytes) if (bytes as usize) < MIN_SLICE_BYTES => {
             return Err(AcpIpcError::InvalidRequest {
-                message: safe_message("The requested slice size must be greater than zero."),
+                message: safe_message("The requested slice size must be at least 4 bytes."),
             });
         }
         Some(bytes) if (bytes as usize) > MAX_SLICE_BYTES => {

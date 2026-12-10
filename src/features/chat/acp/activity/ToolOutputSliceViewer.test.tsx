@@ -106,7 +106,7 @@ describe("ToolOutputSliceViewer lazy slice loading & single-expanded-item cap", 
     native.slices.set("tool-1", "FIRST_SLICE_SECOND_SLICE");
     native.slices.set("tool-2", "OTHER_TOOL_FULL_OUTPUT!!");
 
-    render(
+    const { rerender } = render(
       <>
         <ToolItem item={spilledToolItem("tool-1")} />
         <ToolItem item={spilledToolItem("tool-2")} />
@@ -131,6 +131,17 @@ describe("ToolOutputSliceViewer lazy slice loading & single-expanded-item cap", 
 
     fireEvent.click(screen.getByRole("button", { name: "Load next slice" }));
     expect(await screen.findByText("FIRST_SLICE_SECOND_SLICE")).toBeVisible();
+    expect(native.calls).toHaveLength(2);
+
+    // Re-rendering with a fresh item object preserves loaded slices without refetching.
+    rerender(
+      <>
+        <ToolItem item={spilledToolItem("tool-1")} />
+        <ToolItem item={spilledToolItem("tool-2")} />
+      </>,
+    );
+    expect(screen.getByText("FIRST_SLICE_SECOND_SLICE")).toBeVisible();
+    expect(native.calls).toHaveLength(2);
 
     // Expanding tool-2 automatically collapses tool-1 (max 1 expanded per chat).
     fireEvent.click(screen.getByRole("button", { name: "Load full output" }));

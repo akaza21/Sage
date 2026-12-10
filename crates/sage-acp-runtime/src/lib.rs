@@ -61,8 +61,8 @@ pub use notifier::{
 };
 pub use output_spill::{
     DEFAULT_SLICE_BYTES, MAX_SLICE_BYTES, MAX_SPILL_BLOB_BYTES, MAX_SPILL_GLOBAL_BYTES,
-    MAX_SPILL_SESSION_BYTES, MAX_SPILL_SLOTS, OutputSpillStore, SpillLimits, SpillReadError,
-    is_hex64,
+    MAX_SPILL_SESSION_BYTES, MAX_SPILL_SLOTS, MIN_SLICE_BYTES, OutputSpillStore, SpillLimits,
+    SpillReadError, is_hex64,
 };
 pub(crate) use process_driver::ReaderTerminal;
 #[cfg(any(test, feature = "fixture"))]

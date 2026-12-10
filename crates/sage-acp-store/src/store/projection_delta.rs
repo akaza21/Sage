@@ -5,7 +5,7 @@ use sage_acp_protocol::contract::{
     EntityRevision, ProjectionRevision, SageAgentSessionId, SageChatId, SageItemId, SageProjectId,
     SageRootId, SageTurnId,
 };
-use sage_acp_protocol::intent::ItemLifecycle;
+use sage_acp_protocol::lifecycle::ItemLifecycle;
 use sage_core::encoded_len::encoded_len;
 use serde::Serialize;
 
@@ -237,16 +237,16 @@ fn classify_delta_item(
         && new_text.len() > prev.text.len()
         && new_text.starts_with(&prev.text)
     {
-        let suffix = &new_text[prev.text.len()..];
+        let append_text = new_text[prev.text.len()..].to_owned();
         let offset = prev.utf16_len;
-        prev.utf16_len += suffix.encode_utf16().count();
-        prev.text.push_str(suffix);
+        prev.utf16_len += append_text.encode_utf16().count();
+        prev.text.push_str(&append_text);
         item_appends.push(ProjectionItemAppendV1 {
             item_id: item.id,
             revision: item.revision,
             field,
             offset,
-            append_text: suffix.to_owned(),
+            append_text,
             updated_at: item.updated_at,
         });
         return;
