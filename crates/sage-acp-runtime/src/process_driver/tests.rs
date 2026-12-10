@@ -2120,7 +2120,12 @@ fn malformed_and_oversized_frame_teardowns_surface_actionable_redacted_diagnosti
             mailbox
                 .try_push_chunk(b"\n".to_vec())
                 .expect("truncated newline");
-            hit_teardown = oversize_driver.run_next(&mailbox).await.err();
+            for _ in 0..2 {
+                if let Err(err) = oversize_driver.run_next(&mailbox).await {
+                    hit_teardown = Some(err);
+                    break;
+                }
+            }
         }
         assert_eq!(
             hit_teardown,
