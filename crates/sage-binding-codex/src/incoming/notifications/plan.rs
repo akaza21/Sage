@@ -20,27 +20,32 @@ pub(super) fn structured_plan(
     if adapter.turn_is_terminal(turn) {
         return Ok(IngressDisposition::IgnoredLate);
     }
-    let raw = params
-        .get("plan")
-        .and_then(Value::as_array)
-        .ok_or(IngressError::Malformed)?;
-    if raw.len() > sage_acp_protocol::intent::MAX_PLAN_ENTRIES {
-        return Err(IngressError::Malformed);
-    }
-    let mut entries = Vec::with_capacity(raw.len());
-    for entry in raw {
-        let entry = entry.as_object().ok_or(IngressError::Malformed)?;
-        let state = match text(entry, "status", 32)? {
-            "pending" => NormalizedPlanState::Pending,
-            "inProgress" | "in_progress" => NormalizedPlanState::InProgress,
-            "completed" => NormalizedPlanState::Completed,
+    let Some(raw) = params.get("plan").and_then(Value::as_array) else {
+        super::super::record_unprojected("turn/plan/updated");
+        return Ok(IngressDisposition::IgnoredLate);
+    };
+    let cap = sage_acp_protocol::intent::MAX_PLAN_ENTRIES;
+    let mut entries = Vec::with_capacity(raw.len().min(cap));
+    for entry in raw.iter().take(cap) {
+        let Some(entry) = entry.as_object() else {
+            super::super::record_unprojected("turn/plan/updated");
+            return Ok(IngressDisposition::IgnoredLate);
+        };
+        let state = match text(entry, "status", 32).ok() {
+            Some("pending") => NormalizedPlanState::Pending,
+            Some("inProgress" | "in_progress") => NormalizedPlanState::InProgress,
+            Some("completed") => NormalizedPlanState::Completed,
             _ => {
                 super::super::record_unprojected("turn/plan/updated");
                 return Ok(IngressDisposition::IgnoredLate);
             }
         };
+        let Ok(step) = text(entry, "step", 512) else {
+            super::super::record_unprojected("turn/plan/updated");
+            return Ok(IngressDisposition::IgnoredLate);
+        };
         entries.push(NormalizedPlanEntry {
-            label: SafeText::new("planStep", text(entry, "step", 512)?).map_err(content)?,
+            label: SafeText::new("planStep", step).map_err(content)?,
             state,
         });
     }

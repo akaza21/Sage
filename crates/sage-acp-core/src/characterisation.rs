@@ -1,6 +1,7 @@
 pub(crate) use sage_domain::harness::HarnessCharacterisation as Characterisation;
 
-use super::release_version::characterise_against;
+use super::release_version::{characterise_against, characterise_floor};
+use sage_acp_protocol::codex_compatibility::{CODEX_MIN_VERSION, CODEX_TESTED_VERSION};
 
 const OPENCODE_TESTED_VERSION: &str = "1.18.21";
 pub const ANTIGRAVITY_TESTED_VERSION: &str = "1.5.19";
@@ -20,13 +21,7 @@ pub fn valid_numeric_version(
 }
 
 pub fn codex_characterisation(reported_version: &str) -> Characterisation {
-    if sage_acp_protocol::codex_compatibility::observed_capabilities(reported_version)
-        .characterised()
-    {
-        Characterisation::Characterised
-    } else {
-        Characterisation::Uncharacterised
-    }
+    characterise_floor(reported_version, CODEX_MIN_VERSION, CODEX_TESTED_VERSION)
 }
 
 pub fn opencode_characterisation(reported_version: &str) -> Characterisation {
@@ -56,39 +51,32 @@ mod tests {
     }
 
     #[test]
-    fn unproven_codex_releases_do_not_inherit_tested_features() {
-        let [major, minor, patch] = PINNED_CODEX_VERSION
-            .split('.')
-            .map(|part| part.parse::<u32>().unwrap())
-            .collect::<Vec<_>>()[..]
-        else {
-            panic!("the pinned version has three components");
-        };
-        let previous_minor = minor
-            .checked_sub(1)
-            .expect("the pinned version has an earlier minor release");
-        for version in [
-            format!("{major}.{minor}.{}", patch + 2),
-            format!("{major}.{}.0", minor + 1),
-            format!("{major}.{}.0-alpha.1", minor + 1),
-            format!("{}.0.0", major + 1),
-        ] {
+    fn codex_releases_follow_floor_characterisation_without_locking_out_newer_builds() {
+        for version in ["0.167.0", "0.167.1", "0.170.0", "codex-cli 0.170.0"] {
             assert_eq!(
-                codex_characterisation(&version),
-                Characterisation::Uncharacterised,
+                codex_characterisation(version),
+                Characterisation::Characterised,
+                "{version}"
+            );
+        }
+        for version in ["0.168.0-alpha.1", "0.171.0", "0.175.0", "codex-cli 0.175.0"] {
+            assert_eq!(
+                codex_characterisation(version),
+                Characterisation::NewerThanTested,
                 "{version}"
             );
         }
         for version in [
-            format!("{major}.{previous_minor}.0"),
-            format!("{PINNED_CODEX_VERSION}-rc.1"),
-            "0.146.0".to_owned(),
-            String::new(),
-            "codex-cli".to_owned(),
-            "latest".to_owned(),
+            "0.166.9",
+            "0.167.0-rc.1",
+            "0.146.0",
+            "1.0.0",
+            "",
+            "codex-cli",
+            "latest",
         ] {
             assert_eq!(
-                codex_characterisation(&version),
+                codex_characterisation(version),
                 Characterisation::Uncharacterised,
                 "{version}"
             );

@@ -68,7 +68,7 @@ const reviewedSpawnModules = new Map([
     "crates/sage-acp-core/src/process/unix/spawn.rs",
     "Contained ACP harness launch on Unix",
   ],
-  ["src-tauri/src/user_terminal/unix.rs", "User terminal shell launch on Unix"],
+  ["crates/sage-terminal/src/unix.rs", "User terminal shell launch on Unix"],
   [
     "src-tauri/src/commands/project/app_preview/runtime/lifecycle.rs",
     "User-requested app preview server",

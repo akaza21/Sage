@@ -57,8 +57,10 @@ pub mod visibility;
 mod wire;
 
 pub use access_policy::{
-    BRIDGE_PI_VERSION, CLAUDE_SDK_ACCESS_MODES, CODEX_ASK_NATIVE_APPROVAL_PROVEN, NativeAccessMode,
-    Unavailable, admitted_modes, effective_among, native_access_modes, session_mode, turn_among,
+    AccessDowngrade, AccessDowngradeReason, BRIDGE_PI_VERSION, CLAUDE_SDK_ACCESS_MODES,
+    CODEX_ASK_NATIVE_APPROVAL_PROVEN, NativeAccessMode, ResolvedTurnAccess, Unavailable,
+    admitted_modes, effective_among, native_access_modes, resolve_turn_among, session_mode,
+    turn_among,
 };
 pub use adapter::{
     AdapterActivityItem, AdapterBatch, AdapterBatchBuilder, AdapterCommand, AdapterEgress,
@@ -110,6 +112,7 @@ pub use command_list::{
 };
 pub use command_summary::{
     CommandSummaryError, escape_hidden_format, is_hidden_format, sanitize_command_summary,
+    sanitize_command_summary_with_roots,
 };
 pub use config_channel::{
     ChoiceRecorder, ConfigChannel, ConfigChannelError, NoticeSink, SnapshotRecorder,
@@ -233,7 +236,7 @@ pub use redaction::text::{
 pub use redaction::{
     DiagnosticCode, SafeDiagnostic, SafeStderrDiagnostic, StderrRing, sanitize_diagnostic_text,
 };
-pub use release_version::{ReleaseVersion, characterise_against};
+pub use release_version::{ReleaseVersion, characterise_against, characterise_floor};
 #[cfg(all(any(test, feature = "test-support"), feature = "fixture"))]
 pub use resource_mapper::validate_native_path_bytes;
 pub use resource_mapper::{

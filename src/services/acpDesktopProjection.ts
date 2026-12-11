@@ -108,6 +108,16 @@ export function safeProjectionDelta(
   };
 }
 
+const RAIL_STATUSES = [
+  "idle",
+  "working",
+  "waiting",
+  "recovering",
+  "complete",
+  "failed",
+] as const;
+const RAIL_ATTENTIONS = ["approval", "input", "signIn"] as const;
+
 export function safeChatStatus(value: unknown): AcpChatStatus | null {
   if (!isRecord(value)) return null;
   const ids = safeIds(value, ["projectId", "chatId"] as const);
@@ -127,7 +137,33 @@ export function safeChatStatus(value: unknown): AcpChatStatus | null {
       background: turn.background === true || undefined,
     };
   }
-  return { ...ids, title, latestTurn } as AcpChatStatus;
+  const rawRail = value.rail;
+  if (
+    !isRecord(rawRail) ||
+    !isOneOf(rawRail.status, RAIL_STATUSES) ||
+    typeof rawRail.live !== "boolean"
+  )
+    return null;
+  const label = safeText(rawRail.label, 64);
+  if (label === null) return null;
+  const attention =
+    rawRail.attention === undefined
+      ? undefined
+      : isOneOf(rawRail.attention, RAIL_ATTENTIONS)
+        ? rawRail.attention
+        : null;
+  if (attention === null) return null;
+  return {
+    ...ids,
+    title,
+    latestTurn,
+    rail: {
+      status: rawRail.status,
+      ...(attention ? { attention } : {}),
+      label,
+      live: rawRail.live,
+    },
+  } as AcpChatStatus;
 }
 
 const MAX_CHAT_STATUS_BATCH = 64;

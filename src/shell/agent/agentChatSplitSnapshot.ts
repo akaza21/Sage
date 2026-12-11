@@ -46,6 +46,16 @@ export function publishActiveSplitSnapshot(
   listeners.forEach((l) => l());
 }
 
+export const isChatInSplitPair = (
+  pair: PersistentChatSplit | null,
+  projectId: string,
+  chatId: string,
+) =>
+  Boolean(
+    pair?.projectId === projectId &&
+    (pair.primaryChatId === chatId || pair.secondaryChatId === chatId),
+  );
+
 export const getActiveSplitSnapshot = () => snapshot;
 export const subscribeActiveSplitSnapshot = (l: () => void) => {
   listeners.add(l);

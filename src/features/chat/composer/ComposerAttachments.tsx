@@ -42,7 +42,7 @@ export function ComposerAttachments({
   imagePreviews?: Readonly<Record<string, string>>;
 }) {
   const [previewId, setPreviewId] = useState<string | null>(null);
-  if (contexts.length === 0) return null;
+  if (!contexts.length) return null;
   const elements = contexts.filter(isBrowserElement);
   const others = contexts.filter((context) => !isBrowserElement(context));
   const preview = previewId
@@ -51,20 +51,22 @@ export function ComposerAttachments({
           context.kind === "image" && context.artifactId === previewId,
       )
     : undefined;
-  const previewSrc = preview ? imagePreviews[preview.artifactId] : undefined;
+  const previewSrc = preview && imagePreviews[preview.artifactId];
 
   return (
     <>
       <ul className="composer__attachments" aria-label="Attached context">
-        {elements.length ? (
+        {elements.length > 0 && (
           <BrowserElementChipsSlot
             {...{ contexts: elements, disabled, onRemove }}
           />
-        ) : null}
+        )}
         {others.map((context) => {
           const label = attachmentLabel(context);
           const isImage = context.kind === "image";
           const src = isImage ? imagePreviews[context.artifactId] : undefined;
+          // A narrow chip cuts a comment's folders, never its file and lines.
+          const fileAt = "diffRef" in context ? label.lastIndexOf("/") : -1;
           return (
             <li
               className={`composer__attachment${isImage ? " composer__attachment--image" : ""}`}
@@ -96,16 +98,25 @@ export function ComposerAttachments({
                 </button>
               ) : (
                 <span
+                  className={
+                    fileAt < 0 ? undefined : "composer__attachment-path"
+                  }
                   title={
-                    context.kind === "browserPage"
+                    "url" in context
                       ? context.url
-                      : context.kind === "transcriptQuote" ||
-                          context.kind === "artifactAnnotation"
-                        ? context.comment
-                        : context.note
+                      : "note" in context
+                        ? context.note
+                        : context.comment
                   }
                 >
-                  {label}
+                  {fileAt < 0 ? (
+                    label
+                  ) : (
+                    <>
+                      <span>{label.slice(0, fileAt)}</span>
+                      <span>{label.slice(fileAt)}</span>
+                    </>
+                  )}
                 </span>
               )}
               <button
@@ -121,7 +132,7 @@ export function ComposerAttachments({
           );
         })}
       </ul>
-      {preview && previewSrc ? (
+      {preview && previewSrc && (
         <ComposerAttachmentsLightbox
           image={preview}
           src={previewSrc}
@@ -132,7 +143,7 @@ export function ComposerAttachments({
             onRemove(preview);
           }}
         />
-      ) : null}
+      )}
     </>
   );
 }

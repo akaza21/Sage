@@ -7,11 +7,11 @@ use super::helpers::durable_binding_id;
 use super::session_config::map_config_error;
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::{
-    contract::{RequiredText, SageAgentSessionId},
+    contract::{RequiredText, SageAgentSessionId, SageChatId},
     session_config::{ConfigIntent, ModeSelection, SessionConfigOverlay},
 };
 use sage_acp_runtime::HostError;
-use sage_acp_service::{AcpService, session_mode_for_binding, turn_mode_for_binding};
+use sage_acp_service::{AcpService, resolve_turn_mode_for_binding, session_mode_for_binding};
 use serde::{Deserialize, Serialize};
 
 pub(crate) mod chat;
@@ -36,6 +36,20 @@ pub(crate) struct GrantChatAccessRequest {
     pub session_id: SageAgentSessionId,
     pub mode: SessionAccessMode,
     pub confirm_token: RequiredText<64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct ChatDraftAccessRequest {
+    pub chat_id: SageChatId,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct SetChatDraftAccessRequest {
+    pub chat_id: SageChatId,
+    pub binding_id: RequiredText<256>,
+    pub mode: Option<SessionAccessMode>,
 }
 
 #[derive(Debug, Serialize)]
@@ -69,11 +83,22 @@ pub(super) fn turn_access_mode(
         .get(binding_id)
         .or_else(|| defaults.get(default_binding_key(binding_id)))
         .copied();
-    turn_mode_for_binding(state.acp.binding_registry(), binding_id, chat, default).ok_or_else(
-        || AcpIpcError::InvalidRequest {
-            message: safe_message("Choose a supported access mode before sending."),
-        },
-    )
+    let resolved =
+        resolve_turn_mode_for_binding(state.acp.binding_registry(), binding_id, chat, default)
+            .ok_or_else(|| AcpIpcError::InvalidRequest {
+                message: safe_message("Choose a supported access mode before sending."),
+            })?;
+    if let Some(downgrade) = resolved.downgrade {
+        tracing::warn!(
+            session_id = session_id.as_str(),
+            binding_id,
+            chosen = ?downgrade.chosen,
+            applied = ?downgrade.applied,
+            reason = ?downgrade.reason,
+            "Session access mode downgraded from requested choice"
+        );
+    }
+    Ok(resolved.applied)
 }
 
 pub(crate) fn harness_turn_grant(
@@ -124,6 +149,34 @@ pub(super) fn carry_chat_access(
         return Err(access_unreadable());
     }
     let now = sage_core::time::now_millis();
+    if let Some(root_session) = chain.last()
+        && state
+            .settings
+            .chat_access(root_session.as_str())
+            .map_err(|_| access_unreadable())?
+            .is_none()
+        && let Some((chat_id, binding_id)) =
+            sage_acp_store::session_chat_and_binding(&state.database, root_session)
+                .map_err(|_| access_unreadable())?
+    {
+        match state
+            .settings
+            .seed_session_from_draft_access(&chat_id, root_session.as_str(), &binding_id, now)
+            .map_err(|_| access_unreadable())?
+        {
+            sage_workbench_store::DraftSeedOutcome::RequiresConfirmation(mode) => {
+                tracing::info!(
+                    session_id = root_session.as_str(),
+                    binding_id,
+                    ?mode,
+                    "Permissive draft access kept pending native confirmation"
+                );
+            }
+            sage_workbench_store::DraftSeedOutcome::Applied(_)
+            | sage_workbench_store::DraftSeedOutcome::AlreadySet
+            | sage_workbench_store::DraftSeedOutcome::None => {}
+        }
+    }
     for pair in chain.windows(2).rev() {
         state
             .settings

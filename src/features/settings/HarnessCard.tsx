@@ -162,6 +162,7 @@ export function HarnessCard({
                 <button
                   className="button button--compact"
                   type="button"
+                  aria-label={`Set active: ${harness.name}`}
                   disabled={disabled}
                   onClick={onSelect}
                 >
@@ -182,6 +183,7 @@ export function HarnessCard({
               ref={configureButtonRef}
               className="agent-settings__action"
               type="button"
+              aria-label={`Configure ${harness.name}`}
               aria-expanded={open}
               onMouseEnter={preloadDrawer}
               onFocus={preloadDrawer}

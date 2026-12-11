@@ -10,8 +10,8 @@ use sage_workbench_store::test_support::{
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::harnesses::HarnessCatalog;
 use crate::workbench::persistence::store::WorkbenchStore;
+use sage_harness_catalog::HarnessCatalog;
 
 mod last_used;
 mod unavailable_binding;

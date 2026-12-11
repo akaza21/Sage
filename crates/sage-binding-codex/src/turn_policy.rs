@@ -24,10 +24,8 @@ impl TurnPolicySurface {
         let supported = match observed {
             Some(characterisation) => {
                 characterisation.runs_tested_features()
-                    && sage_acp_protocol::codex_compatibility::observed_capabilities(
-                        runtime_version,
-                    )
-                    .access_policy
+                    && sage_acp_protocol::codex_compatibility::codex_build_policy(runtime_version)
+                        .access_policy
             }
             None => runtime_version == PINNED_CODEX_VERSION,
         };
@@ -101,7 +99,7 @@ mod tests {
     use serde_json::Value;
 
     #[test]
-    fn the_turn_policy_requires_proven_wire_or_the_curated_pin() {
+    fn the_turn_policy_admits_floor_versions_and_blocks_uncharacterised_builds() {
         use HarnessCharacterisation::{Characterised, NewerThanTested, Uncharacterised};
         for (observed, runtime_version, expected) in [
             (
@@ -111,7 +109,17 @@ mod tests {
             ),
             (
                 Some(NewerThanTested),
+                "0.175.0",
+                TurnPolicySurface::Supported,
+            ),
+            (
+                Some(NewerThanTested),
                 "99.0.0",
+                TurnPolicySurface::Unsupported,
+            ),
+            (
+                Some(NewerThanTested),
+                "0.166.9",
                 TurnPolicySurface::Unsupported,
             ),
             (
@@ -134,7 +142,7 @@ mod tests {
     fn advertised_codex_policies_emit_the_enforced_sandbox() {
         for capability in sage_acp_core::admitted_modes(
             "codex-app-server",
-            sage_acp_protocol::codex_compatibility::observed_capabilities(PINNED_CODEX_VERSION)
+            sage_acp_protocol::codex_compatibility::codex_build_policy(PINNED_CODEX_VERSION)
                 .access_policy,
             Err(sage_acp_core::Unavailable::UnsupportedVersion),
         ) {

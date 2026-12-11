@@ -75,8 +75,9 @@ pub use service::prompt_files::{
     release_detached, retry_origin,
 };
 pub use service::registry::access::{
-    governs_session_modes, lists_mode, offers_mode, session_mode_for_binding,
-    starting_access_modes, turn_mode_for_binding,
+    admitted_access_modes_for_binding, governs_session_modes, lists_mode, offers_mode,
+    resolve_turn_mode_for_binding, session_mode_for_binding, starting_access_modes,
+    turn_mode_for_binding,
 };
 pub use service::registry::{
     AdmittedBindingRecord, AuthProvider, BindingIdentity, BindingProjectRoot,

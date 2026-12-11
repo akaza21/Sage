@@ -36,7 +36,7 @@ impl SessionAccessMode {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccessModeCapability {
     pub id: SessionAccessMode,

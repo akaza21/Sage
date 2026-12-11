@@ -93,6 +93,26 @@ pub struct RecoveredEditorBuffer {
     pub revision: u64,
 }
 
+#[derive(Debug, Clone)]
+pub struct PersistedEditorBuffer {
+    pub resource: ResourceRef,
+    pub base_fingerprint: String,
+    pub base_byte_len: u64,
+    pub base_modified_at: Option<u64>,
+    pub line_ending: String,
+    pub content: String,
+    pub byte_len: u64,
+    pub buffer_fingerprint: String,
+    pub revision: u64,
+    pub pending_temp_path: Option<String>,
+}
+
+pub struct ReplaceRecord<'a> {
+    pub resource: &'a ResourceRef,
+    pub temp_path: &'a str,
+    pub fingerprint: &'a str,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiffLine {

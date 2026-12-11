@@ -92,13 +92,22 @@ pub(super) fn parse_tool_state(status: &str) -> Option<ToolState> {
     }
 }
 
-pub(super) fn declared_tool_state(item: &Map<String, Value>) -> Result<ToolState, IngressError> {
-    parse_tool_state(
-        item.get("status")
-            .and_then(Value::as_str)
-            .unwrap_or("inProgress"),
-    )
-    .ok_or(IngressError::Malformed)
+pub(super) fn declared_tool_state(
+    item: &Map<String, Value>,
+    lifecycle: ItemLifecycle,
+) -> ToolState {
+    let fallback = if lifecycle.is_terminal() {
+        ToolState::Failed
+    } else {
+        ToolState::InProgress
+    };
+    let Some(raw) = item.get("status").and_then(Value::as_str) else {
+        return fallback;
+    };
+    parse_tool_state(raw).unwrap_or_else(|| {
+        super::super::record_unprojected("item.status");
+        fallback
+    })
 }
 
 pub(super) fn lenient_tool_state(item: &Map<String, Value>, lifecycle: ItemLifecycle) -> ToolState {
@@ -114,14 +123,24 @@ pub(super) fn lenient_tool_state(item: &Map<String, Value>, lifecycle: ItemLifec
 
 pub(super) fn tool(
     item: &Map<String, Value>,
+    lifecycle: ItemLifecycle,
     category: ToolCategory,
     label: &str,
 ) -> Result<ItemNormalization, IngressError> {
-    tool_with_summary(item, category, label, None, None, Default::default())
+    tool_with_summary(
+        item,
+        lifecycle,
+        category,
+        label,
+        None,
+        None,
+        Default::default(),
+    )
 }
 
 pub(super) fn tool_with_summary(
     item: &Map<String, Value>,
+    lifecycle: ItemLifecycle,
     category: ToolCategory,
     label: &str,
     input_summary: Option<String>,
@@ -131,7 +150,7 @@ pub(super) fn tool_with_summary(
     tool_with_summary_status(ToolPresentationInput {
         category,
         label,
-        tool_state: declared_tool_state(item)?,
+        tool_state: declared_tool_state(item, lifecycle),
         input_summary,
         output_summary,
         locations,

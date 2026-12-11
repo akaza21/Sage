@@ -5,15 +5,9 @@ use sage_core::{
 };
 use sage_db::error::SqliteResultExt;
 
-use super::{PersistedEditorBuffer, limits::preflight_dirty_recovery, set_matching_tab_dirty};
+use super::{limits::preflight_dirty_recovery, set_matching_tab_dirty};
 use sage_db::database::Database;
-use sage_domain::resource::ResourceRef;
-
-pub struct ReplaceRecord<'a> {
-    pub resource: &'a ResourceRef,
-    pub temp_path: &'a str,
-    pub fingerprint: &'a str,
-}
+use sage_domain::editor::{PersistedEditorBuffer, ReplaceRecord};
 
 const MATCHES_RECORD: &str = "project_id = ?1 AND root_id = ?2 AND relative_path = ?3
      AND pending_temp_path = ?4 AND buffer_fingerprint = ?5";

@@ -326,6 +326,23 @@
   font-size: var(--font-size-xs);
 }
 
+.composer__attachment > .composer__attachment-path {
+  display: flex;
+  min-width: 0;
+}
+
+.composer__attachment-path > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+/* The folders give way first; the file name truncates only when alone. */
+.composer__attachment-path > span:last-child {
+  max-width: 100%;
+  flex: none;
+}
+
 .composer__attachment-remove {
   display: grid;
   width: 24px;

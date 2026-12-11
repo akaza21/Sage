@@ -24,6 +24,7 @@ pub mod lifecycle;
 pub mod native_cases;
 pub mod page_admission;
 pub mod permissions;
+pub mod release_version;
 pub mod scheduler;
 pub mod session_config;
 pub mod session_control;

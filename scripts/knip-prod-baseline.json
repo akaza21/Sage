@@ -1,5 +1,5 @@
 {
-  "count": 283,
+  "count": 282,
   "entries": [
     "export:src/app/perfDiagnostics.ts:installPerfDiagnosticsShortcut",
     "export:src/app/perfDiagnostics.ts:resetPerfDiagnosticsForTest",
@@ -243,7 +243,6 @@
     "export:src/shell/navigation/agentRailViewPrefs.ts:resetAgentRailViewPrefs",
     "export:src/shell/navigation/agentRailViewPrefs.ts:restoreAgentRailViewPrefs",
     "export:src/shell/navigation/useAgentRailProjection.ts:mirrorAgentRailStatus",
-    "export:src/shell/navigation/useAgentRailProjection.ts:railStatusForTurn",
     "export:src/shell/tabs/spacesDrag.ts:setBrowserTabDrag",
     "export:src/shell/workbenchLayoutStorage.ts:WORKBENCH_LAYOUT_STORAGE_KEY",
     "export:src/shell/workbenchLayoutStorage.ts:resetWorkbenchLayoutCache",

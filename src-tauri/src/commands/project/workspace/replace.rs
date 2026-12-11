@@ -3,12 +3,12 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use crate::{
-    editor::{DiskReplace, read_for_replace, replace_on_disk, replaced_file_text},
-    editor_runtime::coordination::EditorOperationKind,
+    editor_runtime::{coordination::EditorOperationKind, persistence::SqliteEditorStore},
     state::AppState,
 };
 use sage_db::database::Database;
 use sage_domain::resource::ResourceRef;
+use sage_editor::{DiskReplace, read_for_replace, replace_on_disk, replaced_file_text};
 use sage_workbench_store::ProjectRegistryStore;
 use sage_workspace::MAX_EDITABLE_BYTES;
 use sage_workspace::search::{
@@ -244,7 +244,9 @@ pub(crate) fn preview(
     for resource in resources {
         let read = database
             .resolve_active_resource(resource)
-            .and_then(|workspace| read_for_replace(database, &workspace, resource));
+            .and_then(|workspace| {
+                read_for_replace(&SqliteEditorStore(database), &workspace, resource)
+            });
         let source = match read {
             Ok(source) => source,
             Err(error) => {
@@ -311,7 +313,7 @@ pub(crate) fn apply(
             .resolve_active_resource(&target.resource)
             .and_then(|workspace| {
                 replace_on_disk(
-                    database,
+                    &SqliteEditorStore(database),
                     &workspace,
                     &target.resource,
                     &target.fingerprint,

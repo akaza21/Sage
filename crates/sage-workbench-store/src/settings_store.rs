@@ -15,6 +15,7 @@ pub(crate) mod browser_download_folder;
 pub(crate) mod browser_preferences;
 pub(crate) mod browser_site_permissions;
 pub(crate) mod chat_access;
+pub(crate) mod chat_access_draft;
 pub(crate) mod chat_goals;
 pub(crate) mod chat_pull_requests;
 pub(crate) mod chat_read_marks;

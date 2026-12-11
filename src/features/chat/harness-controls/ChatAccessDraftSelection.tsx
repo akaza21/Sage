@@ -1,6 +1,7 @@
 import { useEffect, type ReactNode } from "react";
 import {
   draftChatAccess,
+  loadChatAccessDraft,
   useChatAccessDrafts,
 } from "../state/chatAccessDrafts";
 import {
@@ -54,6 +55,10 @@ export function ChatAccessDraftSelection({
   const draft = useChatAccessDrafts((state) =>
     chatId ? state.drafts[chatId] : undefined,
   );
+  useEffect(() => {
+    if (!chatId) return;
+    void loadChatAccessDraft(chatId);
+  }, [chatId]);
   const drafted = candidates.find(
     (candidate) =>
       draft?.bindingId === bindingId && candidate.id === draft.mode,

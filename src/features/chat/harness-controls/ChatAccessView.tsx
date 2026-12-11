@@ -4,7 +4,6 @@ import {
   useChatAccessStore,
 } from "../state/sessionAccessActions";
 import { useSessionAccessModeStore } from "../../../shared/state/sessionAccessModeStore";
-import type { AcpSessionConfig } from "../../../domain/acp/acpSessionConfig";
 import type { SessionAccessModeCapability } from "../../../domain/sessionAccessMode";
 import { chatAccessCandidates, chatAccessEffective } from "./chatAccessMode";
 import { CHAT_ACCESS_ICONS } from "./chatAccessIcons";
@@ -26,15 +25,32 @@ export function ChatAccessView(
   props: AccessSelectionProps &
     Pick<
       ComposerAccessControlProps,
-      "sessionConfig" | "chatId" | "endedPage" | "value" | "onChange"
+      | "sessionConfig"
+      | "chatId"
+      | "liveSessionId"
+      | "endedPage"
+      | "value"
+      | "onChange"
     >,
 ) {
-  const { sessionConfig: session, chatId } = props;
-  // A chat with no head drafts the access of the session its next send
-  // starts, even while it shows its last session's config; a removed session
-  // is past, and its chat drafts too.
-  return session && !session.removed && !chatId ? (
-    <LiveChatAccess {...props} session={session} />
+  const { sessionConfig: session, chatId, liveSessionId } = props;
+  // A chat with a live session reads that session's access even before ACP
+  // `sessionConfig` arrives (e.g. Pi after a Turn 1 auth failure); a chat with
+  // no head or switching harness/model drafts for its next session instead.
+  const activeSessionId =
+    session && !session.removed
+      ? session.sageAgentSessionId
+      : !session
+        ? liveSessionId
+        : undefined;
+  return activeSessionId && !chatId ? (
+    <LiveChatAccess
+      {...props}
+      sessionId={activeSessionId}
+      advertisedModes={
+        session?.modes?.availableModes.map((mode) => mode.id) ?? null
+      }
+    />
   ) : (
     <ChatAccessDraftSelection {...props} />
   );
@@ -47,11 +63,14 @@ export function ChatAccessView(
 function LiveChatAccess({
   bindingId,
   capabilities,
-  session,
+  sessionId,
+  advertisedModes,
   error,
   children,
-}: AccessSelectionProps & { session: AcpSessionConfig }) {
-  const sessionId = session.sageAgentSessionId;
+}: AccessSelectionProps & {
+  sessionId: string;
+  advertisedModes: readonly string[] | null;
+}) {
   const stored = useSessionAccessModeStore((state) => state.modes[bindingId]);
   const chat = useChatAccessStore((state) => state.modes[sessionId]);
   const chatError = useChatAccessStore((state) => state.error);
@@ -59,10 +78,7 @@ function LiveChatAccess({
   useEffect(() => {
     if (unread) void loadChatAccess(sessionId);
   }, [sessionId, unread]);
-  const candidates = chatAccessCandidates(
-    capabilities,
-    session.modes?.availableModes.map((mode) => mode.id) ?? null,
-  );
+  const candidates = chatAccessCandidates(capabilities, advertisedModes);
   const effective = chatAccessEffective(stored, candidates, chat);
   return children({
     candidates,

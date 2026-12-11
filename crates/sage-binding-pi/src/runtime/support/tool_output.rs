@@ -185,9 +185,12 @@ pub(super) fn tool_start_payload(
             None => Default::default(),
         };
 
+        let roots = resources.lexical_roots();
         let input_summary = command
             .filter(|_| category == ToolCategory::Execute)
-            .and_then(|command| sage_acp_core::sanitize_command_summary(command).ok());
+            .and_then(|command| {
+                sage_acp_core::sanitize_command_summary_with_roots(command, &roots).ok()
+            });
         (category, label, locations, input_summary)
     };
     Ok(NormalizedPayload::ToolCall {

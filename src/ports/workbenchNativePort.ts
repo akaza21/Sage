@@ -41,14 +41,11 @@ export const getAgentChatSplitNative = <T>(
   projectId: string,
 ): Promise<T | null> =>
   invokeNative<T | null>("get_agent_chat_split", { projectId });
-export const setAgentChatSplitNative = /*#__PURE__*/ withArg<unknown>(
-  "set_agent_chat_split",
-  "record",
-);
-export const clearAgentChatSplitNative = /*#__PURE__*/ withArg<string>(
-  "clear_agent_chat_split",
-  "projectId",
-);
+export const applyAgentChatSplitIntentNative = <T>(
+  projectId: string,
+  intent: Record<string, unknown>,
+): Promise<T> =>
+  invokeNative<T>("apply_agent_chat_split_intent", { projectId, intent });
 export const recordLoadingTrace = (event: {
   surface: string;
   trigger: string;

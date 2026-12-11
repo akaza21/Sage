@@ -2,12 +2,13 @@ mod harness_refresh;
 
 use sage_core::error::AppResult;
 
-use crate::{editor_runtime::coordination::EditorOperationCoordinator, harnesses::HarnessCatalog};
+use crate::editor_runtime::coordination::EditorOperationCoordinator;
 use sage_acp_core::ProjectionChangedV1;
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId};
 use sage_acp_runtime::{NotificationError, NotificationSink, NotificationSinkFuture};
 use sage_acp_service::{ACP_PROJECTION_CHANGED_EVENT, AcpService, BindingRegistry};
 use sage_db::database::Database;
+use sage_harness_catalog::HarnessCatalog;
 use sage_workbench_store::ProjectRegistryStore;
 use sage_workbench_store::SettingsStore;
 use tauri::Manager;
@@ -69,7 +70,7 @@ pub(crate) struct AppState {
     pub editor_operations: EditorOperationCoordinator,
     pub project_transitions: ProjectTransitionLock,
     pub startup_recovery_notice: Option<String>,
-    pub terminals: crate::user_terminal::TerminalSessionPort,
+    pub terminals: sage_terminal::TerminalSessionPort,
     pub archive_releases: crate::commands::chat::archive::ArchiveReleases,
 }
 
@@ -184,7 +185,7 @@ impl AppState {
             editor_operations: EditorOperationCoordinator::default(),
             project_transitions: ProjectTransitionLock::new(transition_epoch),
             startup_recovery_notice: trash_recovery.map(|recovery| recovery.notice),
-            terminals: crate::user_terminal::TerminalSessionPort::desktop(),
+            terminals: sage_terminal::TerminalSessionPort::desktop(),
             archive_releases: Default::default(),
         })
     }
@@ -295,7 +296,7 @@ impl AppState {
             editor_operations: EditorOperationCoordinator::default(),
             project_transitions: ProjectTransitionLock::new(transition_epoch),
             startup_recovery_notice: trash_recovery.map(|recovery| recovery.notice),
-            terminals: crate::user_terminal::TerminalSessionPort::desktop(),
+            terminals: sage_terminal::TerminalSessionPort::desktop(),
             archive_releases: Default::default(),
         })
     }
@@ -339,7 +340,7 @@ impl AppState {
             editor_operations: EditorOperationCoordinator::default(),
             project_transitions: ProjectTransitionLock::new(transition_epoch),
             startup_recovery_notice: trash_recovery.map(|recovery| recovery.notice),
-            terminals: crate::user_terminal::TerminalSessionPort::desktop(),
+            terminals: sage_terminal::TerminalSessionPort::desktop(),
             archive_releases: Default::default(),
         })
     }
@@ -373,7 +374,7 @@ impl AppState {
             editor_operations: EditorOperationCoordinator::default(),
             project_transitions: ProjectTransitionLock::new(transition_epoch),
             startup_recovery_notice: trash_recovery.map(|recovery| recovery.notice),
-            terminals: crate::user_terminal::TerminalSessionPort::desktop(),
+            terminals: sage_terminal::TerminalSessionPort::desktop(),
             archive_releases: Default::default(),
         })
     }

@@ -1,5 +1,9 @@
 import { create } from "zustand";
-import type { SessionAccessMode } from "../../../domain/sessionAccessMode";
+import {
+  SESSION_ACCESS_MODES,
+  type SessionAccessMode,
+} from "../../../domain/sessionAccessMode";
+import { chatAccessChanges } from "../../../ports/chatAccessChanges";
 import { AcpDesktopError } from "../../../services/acpDesktopCommand";
 import { chatAccessDraftPort } from "./chatAccessDraftPort";
 import { applyChatAccessDraft } from "./sessionAccessActions";
@@ -21,6 +25,7 @@ function withoutDraft(chatId: string) {
 }
 
 export function draftChatAccess(chatId: string, draft: ChatAccessDraft | null) {
+  const previous = useChatAccessDrafts.getState().drafts[chatId];
   const rest = withoutDraft(chatId);
   useChatAccessDrafts.setState({
     drafts: draft
@@ -31,6 +36,33 @@ export function draftChatAccess(chatId: string, draft: ChatAccessDraft | null) {
         )
       : rest,
   });
+  const bindingId = draft?.bindingId ?? previous?.bindingId;
+  if (bindingId) {
+    void chatAccessChanges()
+      .setDraft?.(chatId, bindingId, draft?.mode ?? null)
+      ?.catch(() => {});
+  }
+}
+
+export async function loadChatAccessDraft(chatId: string): Promise<void> {
+  if (useChatAccessDrafts.getState().drafts[chatId]) return;
+  try {
+    const persisted = await chatAccessChanges().getDraft?.(chatId);
+    if (!persisted) return;
+    const mode = SESSION_ACCESS_MODES.find((known) => known === persisted.mode);
+    if (!mode || useChatAccessDrafts.getState().drafts[chatId]) return;
+    const rest = withoutDraft(chatId);
+    useChatAccessDrafts.setState({
+      drafts: Object.fromEntries(
+        [
+          ...Object.entries(rest),
+          [chatId, { bindingId: persisted.bindingId, mode }] as const,
+        ].slice(-MAX_DRAFTS),
+      ),
+    });
+  } catch {
+    // Non-fatal: chat falls back to default binding access.
+  }
 }
 
 function takeChatAccessDraft(
@@ -43,13 +75,19 @@ function takeChatAccessDraft(
   return draft.bindingId === bindingId ? draft.mode : null;
 }
 
-/** The draft is spent even when applying it fails: the new session owns it. */
+/** Spends the draft into session 1 and clears durable storage once applied. */
 async function spendChatAccessDraft(
   chatId: string,
   session: { id: string; bindingId: string },
 ): Promise<void> {
   const mode = takeChatAccessDraft(chatId, session.bindingId);
-  if (!mode || (await applyChatAccessDraft(session.id, mode))) return;
+  if (!mode) return;
+  if (await applyChatAccessDraft(session.id, mode)) {
+    void chatAccessChanges()
+      .setDraft?.(chatId, session.bindingId, null)
+      ?.catch(() => {});
+    return;
+  }
   throw new AcpDesktopError({
     kind: "invalidRequest",
     message:

@@ -1,124 +1,103 @@
 import { create } from "zustand";
-import { createSettingWriter } from "../../shared/state/settingWriteQueue";
 import { isTauriRuntime } from "../../ports/desktopRuntime";
 import {
-  clearAgentChatSplitNative,
+  applyAgentChatSplitIntentNative,
   getAgentChatSplitNative,
-  setAgentChatSplitNative,
 } from "../../ports/workbenchNativePort";
 import {
-  AGENT_CHAT_SPLIT_MAX,
-  AGENT_CHAT_SPLIT_MIN,
+  AGENT_CHAT_SPLIT_STORAGE_KEY,
+  clampSplitPct as clampPct,
+  normalizeSplit,
+  readLocalSplits as readLocal,
+  writeLocalSplit as writeLocal,
+} from "./agentChatSplitLocal";
+import {
+  isChatInSplitPair,
   isPersistentChatId,
   publishActiveSplitSnapshot,
   type PersistentChatSplit,
 } from "./agentChatSplitSnapshot";
 
-export { isPersistentChatId, type PersistentChatSplit };
-export const AGENT_CHAT_SPLIT_STORAGE_KEY = "sage.agent.chatSplit.v1";
+export {
+  AGENT_CHAT_SPLIT_STORAGE_KEY,
+  isPersistentChatId,
+  type PersistentChatSplit,
+};
 
-type StoredMap = Record<string, PersistentChatSplit & { updatedAt: number }>;
-const clampPct = (v: unknown) =>
-  typeof v === "number" && Number.isFinite(v)
-    ? Math.min(
-        AGENT_CHAT_SPLIT_MAX,
-        Math.max(AGENT_CHAT_SPLIT_MIN, Math.round(v)),
-      )
-    : 50;
+type SplitIntent =
+  | { kind: "openToSide"; focusedChatId: string; targetChatId: string }
+  | { kind: "replaceFocused"; focusedChatId: string | null; nextChatId: string }
+  | { kind: "swapPanes" }
+  | { kind: "setPercent"; splitPercent: number }
+  | { kind: "closeSlot"; closingChatId: string }
+  | { kind: "clear" };
 
-const isObj = (v: unknown): v is Record<string, unknown> =>
-  Boolean(v) && typeof v === "object";
+type SplitTransition = {
+  pair: PersistentChatSplit | null;
+  survivor?: string | null;
+  changed: boolean;
+};
 
-function normalizeSplit(v: unknown): PersistentChatSplit | null {
-  if (!isObj(v)) return null;
-  if (
-    typeof v.projectId !== "string" ||
-    !v.projectId ||
-    v.projectId.length > 512 ||
-    !isPersistentChatId(v.primaryChatId as string) ||
-    !isPersistentChatId(v.secondaryChatId as string) ||
-    v.primaryChatId === v.secondaryChatId
-  )
-    return null;
-  return {
-    projectId: v.projectId,
-    primaryChatId: v.primaryChatId as string,
-    secondaryChatId: v.secondaryChatId as string,
-    splitPercent: clampPct(v.splitPercent),
-  };
-}
-
-const trimStored = (
-  entries: [string, PersistentChatSplit & { updatedAt: number }][],
-) =>
-  Object.fromEntries(
-    entries.sort((a, b) => b[1].updatedAt - a[1].updatedAt).slice(0, 32),
-  );
-
-function readLocal(): StoredMap {
-  try {
-    const raw = JSON.parse(
-      localStorage.getItem(AGENT_CHAT_SPLIT_STORAGE_KEY) || "null",
-    );
-    if (!isObj(raw)) return {};
-    return trimStored(
-      Object.entries(raw).flatMap(([k, v]) => {
-        const n = normalizeSplit(v);
-        return n && n.projectId === k
-          ? [
-              [
-                k,
-                {
-                  ...n,
-                  updatedAt:
-                    isObj(v) && typeof v.updatedAt === "number"
-                      ? v.updatedAt
-                      : 0,
-                },
-              ],
-            ]
-          : [];
-      }),
-    );
-  } catch {
-    return {};
-  }
-}
-
-const writer = createSettingWriter<PersistentChatSplit | null>(null);
+let intentChain: Promise<void> = Promise.resolve();
+let intentSeq = 0;
 let hydrateSeq = 0;
 let ratioTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingRatio: { projectId: string; splitPercent: number } | null = null;
+
 const cancelRatio = () => {
   if (ratioTimer !== null) {
     clearTimeout(ratioTimer);
     ratioTimer = null;
   }
+  pendingRatio = null;
 };
 
-function persist(projectId: string, record: PersistentChatSplit | null) {
-  cancelRatio();
-  if (!isTauriRuntime()) {
-    try {
-      const map = readLocal();
-      if (record) map[projectId] = { ...record, updatedAt: Date.now() };
-      else delete map[projectId];
-      localStorage.setItem(
-        AGENT_CHAT_SPLIT_STORAGE_KEY,
-        JSON.stringify(trimStored(Object.entries(map))),
+function enqueueNativeIntent(
+  projectId: string,
+  intent: SplitIntent,
+  options?: {
+    hydrate?: boolean;
+    onOutcome?: (outcome: SplitTransition) => void;
+  },
+) {
+  const mySeq = ++intentSeq;
+  intentChain = intentChain
+    .then(async () => {
+      const outcome = await applyAgentChatSplitIntentNative<SplitTransition>(
+        projectId,
+        intent,
       );
-    } catch {
-      // Ignore unavailable localStorage.
-    }
-    return;
+      if (
+        mySeq === intentSeq &&
+        (options?.hydrate ||
+          useAgentChatSplitStore.getState().hydratedProjectId === projectId)
+      ) {
+        useAgentChatSplitStore.setState(
+          options?.hydrate
+            ? { persistentPair: outcome.pair, hydratedProjectId: projectId }
+            : { persistentPair: outcome.pair },
+        );
+      }
+      options?.onOutcome?.(outcome);
+    })
+    .catch(() => undefined);
+}
+
+/** Flush any debounced local percent drag before queueing a dependent intent. */
+function flushPendingRatio(projectId: string) {
+  const pending = pendingRatio;
+  if (!pending) return;
+  cancelRatio();
+  if (pending.projectId !== projectId) return;
+  if (isTauriRuntime()) {
+    enqueueNativeIntent(projectId, {
+      kind: "setPercent",
+      splitPercent: pending.splitPercent,
+    });
+  } else {
+    const cur = useAgentChatSplitStore.getState().persistentPair;
+    if (cur?.projectId === projectId) writeLocal(projectId, cur);
   }
-  writer.write(
-    record,
-    async (next) => {
-      if (next) await setAgentChatSplitNative(next);
-      else await clearAgentChatSplitNative(projectId);
-    },
-    () => undefined,
-  );
 }
 
 export interface AgentChatSplitState {
@@ -138,7 +117,11 @@ export interface AgentChatSplitState {
   ) => boolean;
   swapSplitPanes: (projectId: string) => void;
   setSplitPercent: (projectId: string, splitPercent: number) => void;
-  closeSplitSlot: (projectId: string, closingChatId: string) => string | null;
+  closeSplitSlot: (
+    projectId: string,
+    closingChatId: string,
+    onSurvivor?: (survivor: string) => void,
+  ) => string | null;
   clearChatSplit: (projectId: string) => void;
   setPendingSplitOrigin: (originChatId: string | null) => void;
   consumePendingSplitOrigin: (projectId: string, newChatId: string) => boolean;
@@ -150,18 +133,6 @@ export const useAgentChatSplitStore = create<AgentChatSplitState>(
     const currentFor = (projectId: string) => {
       const cur = get().persistentPair;
       return cur?.projectId === projectId ? cur : null;
-    };
-    const save = (
-      projectId: string,
-      next: PersistentChatSplit,
-      hydrate?: boolean,
-    ) => {
-      set(
-        hydrate
-          ? { persistentPair: next, hydratedProjectId: projectId }
-          : { persistentPair: next },
-      );
-      persist(projectId, next);
     };
     return {
       persistentPair: null,
@@ -181,10 +152,9 @@ export const useAgentChatSplitStore = create<AgentChatSplitState>(
               await getAgentChatSplitNative<PersistentChatSplit>(projectId),
             );
             if (seq !== hydrateSeq) return;
-            writer.persisted(n);
             if (n?.projectId === projectId) next = n;
           } catch {
-            // Ignore unavailable localStorage.
+            // Ignore unavailable backend.
           }
         }
         if (seq === hydrateSeq)
@@ -198,6 +168,15 @@ export const useAgentChatSplitStore = create<AgentChatSplitState>(
           focusedChatId === targetChatId
         )
           return null;
+        flushPendingRatio(projectId);
+        if (isTauriRuntime()) {
+          enqueueNativeIntent(
+            projectId,
+            { kind: "openToSide", focusedChatId, targetChatId },
+            { hydrate: true },
+          );
+          return get().persistentPair;
+        }
         const cur = get().persistentPair;
         if (isChatInSplitPair(cur, projectId, targetChatId)) return cur;
         const next: PersistentChatSplit =
@@ -211,56 +190,98 @@ export const useAgentChatSplitStore = create<AgentChatSplitState>(
                 secondaryChatId: targetChatId,
                 splitPercent: 50,
               };
-        save(projectId, next, true);
+        set({ persistentPair: next, hydratedProjectId: projectId });
+        writeLocal(projectId, next);
         return next;
       },
       replaceFocusedSlot(projectId, focusedChatId, nextChatId) {
         const cur = currentFor(projectId);
         if (!cur || !isPersistentChatId(nextChatId)) return false;
         if (isChatInSplitPair(cur, projectId, nextChatId)) return true;
-        save(
-          projectId,
+        flushPendingRatio(projectId);
+        if (isTauriRuntime()) {
+          enqueueNativeIntent(projectId, {
+            kind: "replaceFocused",
+            focusedChatId,
+            nextChatId,
+          });
+          return true;
+        }
+        const next =
           focusedChatId === cur.secondaryChatId
             ? { ...cur, secondaryChatId: nextChatId }
-            : { ...cur, primaryChatId: nextChatId },
-        );
+            : { ...cur, primaryChatId: nextChatId };
+        set({ persistentPair: next });
+        writeLocal(projectId, next);
         return true;
       },
       swapSplitPanes(projectId) {
         const cur = currentFor(projectId);
         if (!cur) return;
-        save(projectId, {
+        flushPendingRatio(projectId);
+        if (isTauriRuntime()) {
+          enqueueNativeIntent(projectId, { kind: "swapPanes" });
+          return;
+        }
+        const next: PersistentChatSplit = {
           projectId,
           primaryChatId: cur.secondaryChatId,
           secondaryChatId: cur.primaryChatId,
           splitPercent: clampPct(100 - cur.splitPercent),
-        });
+        };
+        set({ persistentPair: next });
+        writeLocal(projectId, next);
       },
       setSplitPercent(projectId, splitPercent) {
         const cur = currentFor(projectId);
         const clamped = clampPct(splitPercent);
         if (!cur || clamped === cur.splitPercent) return;
+        // Bump intentSeq immediately so any in-flight backend response cannot
+        // overwrite a newer local drag before the debounced percent flushes.
+        intentSeq += 1;
         set({ persistentPair: { ...cur, splitPercent: clamped } });
-        cancelRatio();
-        ratioTimer = setTimeout(() => {
-          ratioTimer = null;
-          const latest = currentFor(projectId);
-          if (latest) persist(projectId, latest);
-        }, 150);
+        if (ratioTimer !== null) clearTimeout(ratioTimer);
+        pendingRatio = { projectId, splitPercent: clamped };
+        ratioTimer = setTimeout(() => flushPendingRatio(projectId), 150);
       },
-      closeSplitSlot(projectId, closingChatId) {
+      closeSplitSlot(projectId, closingChatId, onSurvivor) {
         const cur = currentFor(projectId);
         if (!cur) return null;
+        cancelRatio();
+        if (isTauriRuntime()) {
+          enqueueNativeIntent(
+            projectId,
+            { kind: "closeSlot", closingChatId },
+            {
+              onOutcome: (o) => {
+                if (o.survivor) onSurvivor?.(o.survivor);
+              },
+            },
+          );
+          return null;
+        }
+        if (
+          closingChatId !== cur.primaryChatId &&
+          closingChatId !== cur.secondaryChatId
+        )
+          return null;
         const survivor =
           closingChatId === cur.primaryChatId
             ? cur.secondaryChatId
             : cur.primaryChatId;
-        get().clearChatSplit(projectId);
+        set({ persistentPair: null });
+        writeLocal(projectId, null);
+        onSurvivor?.(survivor);
         return survivor;
       },
       clearChatSplit(projectId) {
+        cancelRatio();
+        if (isTauriRuntime()) {
+          enqueueNativeIntent(projectId, { kind: "clear" });
+          return;
+        }
         if (currentFor(projectId)) set({ persistentPair: null });
-        persist(projectId, null);
+        writeLocal(projectId, null);
       },
       setPendingSplitOrigin: (pendingSplitOriginChatId) =>
         set({ pendingSplitOriginChatId }),
@@ -268,12 +289,24 @@ export const useAgentChatSplitStore = create<AgentChatSplitState>(
         const origin = get().pendingSplitOriginChatId;
         if (!origin) return false;
         set({ pendingSplitOriginChatId: null });
+        if (isTauriRuntime()) {
+          if (
+            !projectId ||
+            !isPersistentChatId(origin) ||
+            !isPersistentChatId(newChatId) ||
+            origin === newChatId
+          )
+            return false;
+          get().openChatToSide(projectId, origin, newChatId);
+          return true;
+        }
         return Boolean(get().openChatToSide(projectId, origin, newChatId));
       },
       resetForTest() {
         cancelRatio();
+        intentChain = Promise.resolve();
         hydrateSeq += 1;
-        writer.persisted(null);
+        intentSeq += 1;
         set({
           persistentPair: null,
           hydratedProjectId: null,
@@ -287,16 +320,6 @@ export const useAgentChatSplitStore = create<AgentChatSplitState>(
 useAgentChatSplitStore.subscribe((s) =>
   publishActiveSplitSnapshot(s.persistentPair, s.hydratedProjectId),
 );
-
-export const isChatInSplitPair = (
-  pair: PersistentChatSplit | null,
-  projectId: string,
-  chatId: string,
-) =>
-  Boolean(
-    pair?.projectId === projectId &&
-    (pair.primaryChatId === chatId || pair.secondaryChatId === chatId),
-  );
 
 export function resizeAgentChatSplit({
   containerWidth,

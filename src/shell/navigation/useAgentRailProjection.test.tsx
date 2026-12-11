@@ -14,10 +14,7 @@ import {
   agentRailTrailingState,
   compareAgentRailViewChats,
 } from "./agentRailStatusView";
-import {
-  mirrorAgentRailStatus,
-  railStatusForTurn,
-} from "./useAgentRailProjection";
+import { mirrorAgentRailStatus } from "./useAgentRailProjection";
 import { chatTab } from "../../test/__tests__/factories";
 
 const initial = useWorkbenchStore.getState();
@@ -67,9 +64,6 @@ it("mirrors real lifecycle status, native first-prompt titles, and approval atte
   act(() => mirrorAgentRailProjection(page("completed")));
   expect(result.current.attention.has("chat-1")).toBe(false);
   expect(useWorkbenchStore.getState().tabs[0].status).toBe("complete");
-  expect(railStatusForTurn("waitingUser")).toBe("waiting");
-  expect(railStatusForTurn("deliveryUnknown")).toBe("failed");
-  expect(railStatusForTurn("cancelled")).toBe("idle");
 });
 
 it("does not update the rail or recency per streamed token, and rejects foreign projects", () => {
@@ -128,10 +122,44 @@ it("creates honestly untitled and unpinned browser chats", () => {
   });
 });
 
+function fakeNativeRail(
+  turn: AcpChatStatus["latestTurn"],
+): AcpChatStatus["rail"] {
+  const status = !turn
+    ? "idle"
+    : turn.background
+      ? "working"
+      : turn.state === "completed"
+        ? "complete"
+        : turn.state === "failed" || turn.state === "deliveryUnknown"
+          ? "failed"
+          : turn.state === "interrupted" || turn.state === "cancelled"
+            ? "idle"
+            : turn.state === "waitingApproval" || turn.state === "waitingUser"
+              ? "waiting"
+              : "working";
+  const attention =
+    turn?.state === "waitingApproval"
+      ? "approval"
+      : turn?.state === "waitingUser"
+        ? "input"
+        : turn?.signIn
+          ? "signIn"
+          : undefined;
+  return {
+    status,
+    ...(attention ? { attention } : {}),
+    label: "",
+    live: status === "working" || status === "waiting",
+  };
+}
+
 function mirrorAgentRailProjection(page: AcpChatPage) {
+  const latestTurn = normalizeProjectionPage(page).turns.at(-1) ?? null;
   mirrorAgentRailStatus({
     ...page,
-    latestTurn: normalizeProjectionPage(page).turns.at(-1) ?? null,
+    latestTurn,
+    rail: fakeNativeRail(latestTurn),
   });
 }
 
@@ -148,6 +176,7 @@ function mirrorLatest(latestTurn: AcpChatStatus["latestTurn"]) {
       chatId: "chat-1" as never,
       title: "Chat",
       latestTurn,
+      rail: fakeNativeRail(latestTurn),
     }),
   );
   return useWorkbenchStore.getState().tabs[0];

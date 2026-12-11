@@ -17,11 +17,12 @@ import { isTauriRuntime } from "../../../../ports/desktopRuntime";
 import { acpDesktop } from "../../../../services/acpDesktop";
 import { useAgentChangesState } from "../../../../shared/state/agentChangesState";
 import { editDiffAction, projectChatEditSummary } from "./chatEditSummary";
-import { chatFileChipBasename } from "../activity/FileChip";
 import { DeferredInlineSavedDiff as InlineSavedDiff } from "../activity/DeferredChatDetails";
-import { FileChangeTotals } from "../activity/FileChangeTotals";
-import { ChatFileChip } from "../activity/FileChip";
-import { rootDisplayName } from "../activity/FileChangeTotals";
+import {
+  FileChangeTotals,
+  rootDisplayName,
+} from "../activity/FileChangeTotals";
+import { ChatFileChip, chatFileChipBasename } from "../activity/FileChip";
 import { useTurnWorkspaceChanges } from "./turnWorkspaceBridge";
 import type { TurnWorkspaceChange } from "./turnWorkspaceChanges";
 import { projectChangeResource } from "./agentEditSummary";
@@ -43,6 +44,8 @@ interface TurnEditSummaryProps {
 }
 
 const EMPTY_LABELS: Readonly<Record<string, string>> = {};
+const revealCard = (el: HTMLElement | null) =>
+  el?.parentElement?.scrollIntoView?.({ block: "nearest" });
 
 /** The composer dock keeps only the background terminals. */
 export const DockTerminals = memo(function DockTerminals({
@@ -88,7 +91,8 @@ export const TurnEditSummary = memo(function TurnEditSummary({
       ),
     [page, turn, workspace, incomplete],
   );
-  const ownerKey = page.chatId + page.currentSessionId;
+  const { projectId, chatId, currentSessionId: sessionId, turns } = page;
+  const ownerKey = chatId + sessionId;
   const [expandedOwner, setExpandedOwner] = useState<string | null>(null);
   const [recording, setRecording] = useState<AgentEditDispositionState | null>(
     null,
@@ -104,53 +108,48 @@ export const TurnEditSummary = memo(function TurnEditSummary({
     summary.omittedCount > 0 ||
     summary.sourceTruncated ||
     summary.rejectedUnsafeOrStale;
-  const inCurrentSession = (t: TurnProjection) =>
-    t.sessionId === page.currentSessionId;
-  const owner = {
-    projectId: page.projectId,
-    chatId: page.chatId,
-    sessionId: page.currentSessionId,
+  const inCurrentSession = (t: TurnProjection) => t.sessionId === sessionId;
+  const owner = { projectId, chatId, sessionId };
+  type ActiveOwner = Omit<typeof owner, "sessionId"> & {
+    sessionId: NonNullable<AcpChatPage["currentSessionId"]>;
   };
 
-  async function recordDisposition(
+  const recordDisposition = (
     state: AgentEditDispositionState,
     t: TurnProjection,
-  ) {
+  ) => {
     if (recording) return;
     setRecording(state);
     setDispositionError(false);
-    try {
-      await onRecordDisposition({
-        ...owner,
-        sessionId: t.sessionId,
-        turnId: t.id,
-        expectedRevision: t.revision,
-        state,
-      });
-    } catch {
-      setDispositionError(true);
-    } finally {
-      setRecording(null);
-    }
-  }
+    void onRecordDisposition({
+      ...(owner as ActiveOwner),
+      turnId: t.id,
+      expectedRevision: t.revision,
+      state,
+    })
+      .catch(() => setDispositionError(true))
+      .finally(() => setRecording(null));
+  };
 
   const noun = count === 1 ? "file" : "files";
-  const latestTurnId = page.turns.filter(inCurrentSession).at(-1)?.id;
+  const latestTurnId = turns.filter(inCurrentSession).at(-1)?.id;
   const reviewScope =
     latestTurnId && summary.changes.every((c) => c.turn.id === latestTurnId)
       ? "thisTurn"
       : "thisChat";
   const openDiff = onOpenInEditor ?? onOpenResource;
-  const reviewable = onOpenResource
-    ? summary.changes.find(
-        (c) => inCurrentSession(c.turn) && editDiffAction(c).resource,
-      )
-    : undefined;
+  const reviewResource = onOpenResource
+    ? summary.changes
+        .map((c) =>
+          inCurrentSession(c.turn) ? editDiffAction(c).resource : null,
+        )
+        .find(Boolean)
+    : null;
   const openChanges = (
     focusResourceKey: string | null = turn &&
     reviewScope === "thisChat" &&
-    reviewable
-      ? resourceKey(editDiffAction(reviewable).resource!)
+    reviewResource
+      ? resourceKey(reviewResource)
       : null,
   ) =>
     useAgentChangesState.getState().show(owner, readProjectGeneration(), {
@@ -161,16 +160,18 @@ export const TurnEditSummary = memo(function TurnEditSummary({
   const reviewTurns = [
     ...new Set(
       summary.changes
-        .filter((c) => c.resource.kind === "resource")
+        .filter(
+          (c) => c.resource.kind === "resource" && inCurrentSession(c.turn),
+        )
         .map((c) => c.turn),
     ),
-  ].filter(inCurrentSession);
+  ];
 
   return (
     <section
       className={`acp-file-changes${!expanded ? " acp-file-changes--collapsed" : ""}`}
       aria-label="Files edited in this chat"
-      data-chat-id={page.chatId}
+      data-chat-id={chatId}
     >
       <div className="acp-file-changes__bar">
         <button
@@ -187,15 +188,15 @@ export const TurnEditSummary = memo(function TurnEditSummary({
               ? `Showing ${count} changed ${noun}`
               : `${count} ${noun} changed`}
           </strong>
-          {dispositionError ? (
+          {dispositionError && (
             <span className="acp-file-changes__error">Needs attention</span>
-          ) : null}
+          )}
           <FileChangeTotals
             changes={summary.changes}
             incomplete={summaryIncomplete}
           />
         </button>
-        {reviewable ? (
+        {reviewResource && (
           <button
             type="button"
             className="acp-file-changes__open"
@@ -205,35 +206,35 @@ export const TurnEditSummary = memo(function TurnEditSummary({
             <FileText size={14} aria-hidden="true" />
             Review
           </button>
-        ) : null}
+        )}
       </div>
       {expanded && (
         <>
-          <ul>
+          <ul ref={revealCard}>
             {summary.changes.map((change) => {
-              const action = editDiffAction(change);
+              const { resource: diffRes, title: diffTitle } =
+                editDiffAction(change);
               // The projection admits only changes that name a project file.
               const resource = projectChangeResource(change)!;
+              const { rootId, relativePath } = resource;
               const key = resourceKey(resource);
-              const rootName = rootDisplayName(rootLabels, resource.rootId);
-              const qualifiedLabel = `${rootName} / ${resource.relativePath}`;
-              const admitted = chatFileChipBasename(resource.relativePath);
+              const rootName = rootDisplayName(rootLabels, rootId);
+              const qualifiedLabel = `${rootName} / ${relativePath}`;
+              const admitted = chatFileChipBasename(relativePath);
+              const { additions, deletions, diffRef, operation } = change;
               const chip = admitted ? (
                 <ChatFileChip
-                  path={resource.relativePath}
+                  path={relativePath}
                   rootLabel={multiRoot ? rootName : null}
-                  additions={change.additions}
-                  deletions={change.deletions}
+                  additions={additions}
+                  deletions={deletions}
                 />
               ) : (
                 <span className="acp-resource-unavailable">unavailable</span>
               );
-              const counted =
-                change.additions !== null || change.deletions !== null;
+              const counted = additions != null || deletions != null;
               const canAct = admitted && inCurrentSession(change.turn);
-              const diffKey = change.diffRef
-                ? agentDiffKey(change.diffRef)
-                : null;
+              const diffKey = diffRef ? agentDiffKey(diffRef) : null;
               return (
                 <li key={key}>
                   {canAct && onOpenResource ? (
@@ -250,27 +251,25 @@ export const TurnEditSummary = memo(function TurnEditSummary({
                   ) : (
                     chip
                   )}
-                  {change.operation === "deleted" && (
-                    <span className="acp-change-operation">
-                      {change.operation}
-                    </span>
+                  {operation === "deleted" && (
+                    <span className="acp-change-operation">deleted</span>
                   )}
                   {!(admitted && counted) && (
                     <FileChangeTotals changes={[change]} />
                   )}
-                  {canAct && action.resource && openDiff && (
+                  {canAct && diffRes && openDiff && (
                     <button
                       type="button"
                       className="acp-file-changes__preview-toggle"
                       aria-label={`Open diff ${qualifiedLabel}`}
-                      title={action.title}
+                      title={diffTitle}
                       data-tooltip="Open in Editor"
                       onClick={() =>
                         openDiff(
-                          action.resource!,
-                          change.diffRef ? "diff" : "workingTreeDiff",
-                          { ...owner, sessionId: change.turn.sessionId },
-                          change.diffRef,
+                          diffRes,
+                          diffRef ? "diff" : "workingTreeDiff",
+                          owner as ActiveOwner,
+                          diffRef,
                         )
                       }
                     >
@@ -290,11 +289,11 @@ export const TurnEditSummary = memo(function TurnEditSummary({
                       Preview
                     </button>
                   )}
-                  {change.diffRef && previewKey === diffKey && (
+                  {diffRef && previewKey === diffKey && (
                     <InlineSavedDiff
                       key={previewKey}
                       resource={resource}
-                      diffRef={change.diffRef}
+                      diffRef={diffRef}
                     />
                   )}
                 </li>
@@ -302,12 +301,12 @@ export const TurnEditSummary = memo(function TurnEditSummary({
             })}
           </ul>
           {reviewTurns.map((t) => {
-            const n = page.turns.indexOf(t) + 1 || t.ordinal + 1;
+            const n = turns.indexOf(t) + 1 || t.ordinal + 1;
             return (
               <div
                 key={t.id}
                 className="acp-file-changes__disposition"
-                aria-label={"Review turn " + n}
+                aria-label={`Review turn ${n}`}
               >
                 {reviewTurns.length > 1 && <span>Turn {n}</span>}
                 {(
@@ -320,7 +319,7 @@ export const TurnEditSummary = memo(function TurnEditSummary({
                     key={state}
                     type="button"
                     disabled={recording !== null}
-                    onClick={() => void recordDisposition(state, t)}
+                    onClick={() => recordDisposition(state, t)}
                   >
                     {recording === state ? "Recording…" : label}
                   </button>

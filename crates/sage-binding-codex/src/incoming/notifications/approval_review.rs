@@ -27,7 +27,10 @@ pub(super) fn approval_review(
     let Ok(review_id) = text(params, "reviewId", 512) else {
         return Ok(IngressDisposition::IgnoredLate);
     };
-    if !adapter.complete_approval_review(text(params, "turnId", 512)?, review_id) {
+    let Ok(turn_id) = text(params, "turnId", 512) else {
+        return Ok(IngressDisposition::IgnoredLate);
+    };
+    if !adapter.complete_approval_review(turn_id, review_id) {
         return Ok(IngressDisposition::IgnoredLate);
     }
     let subject = match field(params.get("action").and_then(Value::as_object), "type") {
@@ -42,7 +45,7 @@ pub(super) fn approval_review(
         let _ = write!(message, " (risk: {risk})");
     }
     message.push('.');
-    if let Some(rationale) = review.and_then(|review| human(review, "rationale").ok()) {
+    if let Some(rationale) = review.and_then(|review| human(review, "rationale")) {
         let _ = write!(message, " {rationale}");
     }
     single(

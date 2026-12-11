@@ -16,7 +16,7 @@ use sage_db::error::SqliteResultExt;
 use crate::workbench::restore::validate_resource_for_project;
 use sage_db::database::Database;
 use sage_domain::{
-    editor::{BufferSnapshotAck, BufferSnapshotRequest},
+    editor::{BufferSnapshotAck, BufferSnapshotRequest, PersistedEditorBuffer},
     resource::ResourceRef,
 };
 
@@ -24,20 +24,6 @@ use self::{limits::preflight_dirty_recovery, snapshot_revision::settled_by_store
 #[cfg(test)]
 use sage_acp_store::MAX_TOTAL_DIRTY_METADATA_BYTES;
 use sage_acp_store::{MAX_DIRTY_BUFFERS, MAX_TOTAL_DIRTY_BYTES};
-
-#[derive(Debug, Clone)]
-pub struct PersistedEditorBuffer {
-    pub resource: ResourceRef,
-    pub base_fingerprint: String,
-    pub base_byte_len: u64,
-    pub base_modified_at: Option<u64>,
-    pub line_ending: String,
-    pub content: String,
-    pub byte_len: u64,
-    pub buffer_fingerprint: String,
-    pub revision: u64,
-    pub pending_temp_path: Option<String>,
-}
 
 fn write_editor_buffer(
     database: &Database,

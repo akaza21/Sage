@@ -20,6 +20,7 @@ export function usePlanAccess({
   harness,
   available,
   draftChatId,
+  liveSessionId,
   draftPickers,
   endedPage,
   sessionConfig,
@@ -29,6 +30,7 @@ export function usePlanAccess({
   harness: HarnessDefinition | undefined;
   available: boolean;
   draftChatId?: string;
+  liveSessionId?: string;
   /** The new-chat draft, whose own access the "+" menu's Plan mode drives. */
   draftPickers?: ControlledDraftPickers;
   endedPage?: EndedPage;
@@ -40,7 +42,7 @@ export function usePlanAccess({
   const target = String([
     harness?.bindingId,
     draftChatId,
-    sessionConfig?.sageAgentSessionId,
+    sessionConfig?.sageAgentSessionId ?? liveSessionId,
   ]);
   const [held, setHeld] = useState<{
     target: string;
@@ -52,10 +54,14 @@ export function usePlanAccess({
     available &&
     harness?.bindingId &&
     governedPlanMode(harness.accessModes) &&
-    (draftChatId || draftPickers || (sessionConfig && !sessionConfig.removed))
+    (draftChatId ||
+      draftPickers ||
+      (sessionConfig && !sessionConfig.removed) ||
+      (!sessionConfig && liveSessionId))
       ? {
           bindingId: harness.bindingId,
           chatId: draftChatId,
+          liveSessionId,
           endedPage,
           sessionConfig,
           capabilities: harness.accessModes,

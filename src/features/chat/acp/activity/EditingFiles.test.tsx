@@ -86,3 +86,62 @@ it("shows Editing files only while a genuinely active owned edit is in flight", 
   );
   expect(screen.queryByText("Editing files")).toBeNull();
 });
+
+it("does not duplicate Editing files when an edit tool is pending or waitingForApproval", () => {
+  for (const toolState of ["pending", "waitingForApproval"] as const) {
+    const projection = page("waitingApproval");
+    const base = {
+      projectId: "project-1",
+      chatId: "chat-1",
+      sessionId: "session-1",
+      turnId: "turn-1",
+      runtimeEpoch: "2",
+      origin: "primary",
+      activityId: null,
+      createdAt: 1,
+      updatedAt: 1,
+      terminalAt: null,
+      lifecycle: "streaming",
+    };
+    projection.turns[0].items = [
+      {
+        ...base,
+        id: `edit-tool-${toolState}`,
+        revision: "1",
+        ordinal: 1,
+        kind: "toolCall",
+        toolState,
+        payload: {
+          presentation: {
+            kind: "edit",
+            label: "Edit src/lib.rs",
+            resources: [],
+          },
+          inputSummary: null,
+          outputSummary: null,
+        },
+      } as unknown as AcpItem,
+      {
+        ...base,
+        id: `live-diff-${toolState}`,
+        revision: "2",
+        ordinal: 2,
+        kind: "fileChangeDiff",
+        toolState: null,
+        payload: { changes: [], truncated: false },
+      } as unknown as AcpItem,
+    ];
+    const { unmount } = render(
+      <AcpChatPresentation
+        page={projection}
+        hasEarlier={false}
+        loadingEarlier={false}
+        historyError={null}
+        projectRoots={[]}
+        retentionIncomplete={false}
+      />,
+    );
+    expect(screen.getAllByText("Editing files")).toHaveLength(1);
+    unmount();
+  }
+});

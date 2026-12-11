@@ -530,7 +530,7 @@ mod tests {
                 .unwrap()
         );
         let catalog =
-            crate::harnesses::HarnessCatalog::with_registry(std::sync::Arc::new(registry));
+            sage_harness_catalog::HarnessCatalog::with_registry(std::sync::Arc::new(registry));
         catalog.apply_presence(Vec::new());
         let codex_row = catalog
             .definitions()

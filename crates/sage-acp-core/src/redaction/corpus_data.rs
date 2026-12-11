@@ -76,7 +76,7 @@ pub(super) fn diagnostic_cases(root_in_prose: &str, check: impl FnOnce(&[Case<'_
         ("ls /home/alice && echo done", &["/home/alice"], &["ls", "&& echo done"], Tail::All, Permission::Hide, &[(Mode::Prose, &[], &["ls /home/alice && echo done"])]),
         ("your home /Users/jane is ready", &["/Users/jane"], &["your home", "is ready"], Tail::All, Permission::Hide, &[(Mode::Prose, &[], &["your home /Users/jane is ready"])]),
         ("code=query-canary", &[], &["code=query-canary"], Tail::All, Permission::Show, &[(Mode::Diagnostic, &["query-canary"], &["[redacted]"])]),
-        ("https://host/callback?code=query-canary&state=state-canary", &[], &["https://host/callback?code=query-canary&state=state-canary"], Tail::All, Permission::Show, &[(Mode::Diagnostic, &["query-canary", "state-canary"], &["[redacted]"])]),
+        ("https://host/callback?code=query-canary&state=state-canary", &[], &["https://host/callback?code=query-canary&state=state-canary"], Tail::All, Permission::Show, &[(Mode::Diagnostic, &["query-canary", "state-canary"], &["https://host/callback", "[redacted]"])]),
         ("https://host/file?sig=signature-canary", &["signature-canary"], &["[redacted]"], Tail::All, Permission::Show, &[]),
         ("https://host/file?X-Amz-Signature=signature-canary", &["signature-canary"], &["[redacted]"], Tail::All, Permission::Show, &[]),
         ("Credentials: credential-canary", &[], &["Credentials: credential-canary"], Tail::All, Permission::Show, &[(Mode::Diagnostic, &["credential-canary"], &["Credentials:"])]),

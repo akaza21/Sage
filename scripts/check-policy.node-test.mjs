@@ -592,6 +592,13 @@ test("workspaceLayeringErrors rejects every upward edge in the section 7 layer t
       dependencies: [layerDep("sage-dev-bridge"), layerDep("sage-acp-store")],
     },
     { name: "sage-acp-service", dependencies: [layerDep("sage")] },
+    {
+      name: "sage-editor",
+      dependencies: [
+        layerDep("sage-workspace"),
+        layerDep("sage-workbench-store"),
+      ],
+    },
   ]);
 
   assert.deepEqual(workspaceLayeringErrors(meta, new Set()), [
@@ -602,6 +609,7 @@ test("workspaceLayeringErrors rejects every upward edge in the section 7 layer t
     "sage-acp-service may not depend on the app shell crate sage.",
     "sage-core (L0) may not depend upward on sage-domain (L1).",
     "sage-db (L1) may not depend upward on sage-acp-core (L2).",
+    "sage-editor (L2) may not depend upward on sage-workbench-store (L3).",
     "sage-process (L0) may not depend upward on sage-acp-core (L2).",
   ]);
 });
@@ -736,7 +744,7 @@ test("the layer table lists every workspace crate directory and the shell", () =
   assert.equal(CRATE_LAYERS.sage, 6);
 });
 
-test("workspaceLayeringErrors rejects direct normal binding deps in sage while permitting dev-deps", () => {
+test("workspaceLayeringErrors rejects direct normal binding deps in sage and sage-harness-catalog while permitting dev-deps", () => {
   const meta = layerMetadata([
     {
       name: "sage",
@@ -746,14 +754,23 @@ test("workspaceLayeringErrors rejects direct normal binding deps in sage while p
         layerDep("sage-binding-acp", { kind: "dev" }),
       ],
     },
+    {
+      name: "sage-harness-catalog",
+      dependencies: [
+        layerDep("sage-acp-service"),
+        layerDep("sage-binding-claude"),
+        layerDep("sage-binding-codex", { kind: "dev" }),
+      ],
+    },
   ]);
 
   assert.deepEqual(workspaceLayeringErrors(meta, new Set()), [
     "sage may not depend directly on binding crate sage-binding-codex (route through sage-acp-service).",
+    "sage-harness-catalog may not depend directly on binding crate sage-binding-claude (route through sage-acp-service).",
   ]);
 });
 
-test("workspaceLayeringErrors rejects non-optional rusqlite in sage, sage-acp-runtime, and sage-acp-service", () => {
+test("workspaceLayeringErrors rejects non-optional rusqlite in non-store crates", () => {
   const meta = layerMetadata([
     {
       name: "sage",
@@ -770,6 +787,10 @@ test("workspaceLayeringErrors rejects non-optional rusqlite in sage, sage-acp-ru
       name: "sage-acp-service",
       dependencies: [layerDep("rusqlite")],
     },
+    { name: "sage-editor", dependencies: [layerDep("rusqlite")] },
+    { name: "sage-harness-catalog", dependencies: [layerDep("rusqlite")] },
+    { name: "sage-terminal", dependencies: [layerDep("rusqlite")] },
+    { name: "sage-ui-model", dependencies: [layerDep("rusqlite")] },
     {
       name: "sage-workbench-store",
       dependencies: [layerDep("rusqlite")],
@@ -780,6 +801,10 @@ test("workspaceLayeringErrors rejects non-optional rusqlite in sage, sage-acp-ru
     "sage may not take a non-optional normal dependency on rusqlite (route SQL through sage-acp-store or sage-workbench-store).",
     "sage-acp-runtime may not take a non-optional normal dependency on rusqlite (route SQL through sage-acp-store or sage-workbench-store).",
     "sage-acp-service may not take a non-optional normal dependency on rusqlite (route SQL through sage-acp-store or sage-workbench-store).",
+    "sage-editor may not take a non-optional normal dependency on rusqlite (route SQL through sage-acp-store or sage-workbench-store).",
+    "sage-harness-catalog may not take a non-optional normal dependency on rusqlite (route SQL through sage-acp-store or sage-workbench-store).",
+    "sage-terminal may not take a non-optional normal dependency on rusqlite (route SQL through sage-acp-store or sage-workbench-store).",
+    "sage-ui-model may not take a non-optional normal dependency on rusqlite (route SQL through sage-acp-store or sage-workbench-store).",
   ]);
 
   const optionalMeta = layerMetadata([

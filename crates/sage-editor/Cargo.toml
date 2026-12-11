@@ -1,0 +1,34 @@
+[package]
+name = "sage-editor"
+description = "Portable editor documents, buffered saves, and workspace replacement."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+sage-core.workspace = true
+sage-domain.workspace = true
+sage-workspace.workspace = true
+sha2.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+sage-acp-store.workspace = true
+sage-db.workspace = true
+sage-test-support.workspace = true
+sage-workbench-store.workspace = true
+
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true

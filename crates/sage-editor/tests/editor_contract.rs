@@ -1,0 +1,354 @@
+mod support;
+
+use std::fs;
+
+use sage_core::error::AppError;
+use sage_domain::editor::BufferRebaseRequest;
+use sage_editor::{
+    DiskReplace, EditorPersistence, SaveFormatOptions, discard_document, open_document,
+    read_for_replace, rebase_buffer, recover_pending_saves, recovered_buffers, replace_on_disk,
+    replaced_file_text, revert_document, save_document_with_options, snapshot_buffer,
+};
+use sage_workspace::MAX_EDITABLE_BYTES;
+
+use support::Fixture;
+
+#[test]
+fn editable_text_is_utf8_and_bounded_on_disk_and_after_encoding() {
+    let fixture = Fixture::new();
+    let path = fixture.root.join("text");
+    for (contents, message) in [
+        (b"\xff".as_slice(), "valid UTF-8"),
+        (b"a\0b", "binary"),
+        (b"a\r\nb\n", "mixed"),
+    ] {
+        fs::write(&path, contents).unwrap();
+        let error = fixture.open("text").unwrap_err().to_string().to_lowercase();
+        assert!(error.contains(&message.to_lowercase()), "{error}");
+    }
+
+    let cap = MAX_EDITABLE_BYTES as usize;
+    fs::write(&path, vec![b'a'; cap]).unwrap();
+    let disk = fixture.open("text").unwrap().disk;
+    assert_eq!(disk.byte_len, MAX_EDITABLE_BYTES);
+    fs::write(&path, vec![b'a'; cap + 1]).unwrap();
+    assert!(matches!(
+        fixture.open("text"),
+        Err(AppError::ResourceLimit(_))
+    ));
+
+    fs::write(&path, "old\r\n").unwrap();
+    let mut snapshot = fixture.snapshot_request("text", &"\n".repeat(cap / 2));
+    let admitted = snapshot_buffer(&fixture.store, &fixture.workspace, snapshot.clone()).unwrap();
+    assert!(admitted.dirty);
+    snapshot.revision += 1;
+    snapshot.content.push('x');
+    assert!(matches!(
+        snapshot_buffer(&fixture.store, &fixture.workspace, snapshot),
+        Err(AppError::ResourceLimit(_))
+    ));
+    assert_eq!(fixture.open("text").unwrap().buffer.revision, 1);
+}
+
+#[test]
+fn formatted_save_round_trips_unicode_and_crlf_then_settles_recovery() {
+    let fixture = Fixture::new();
+    let path = fixture.root.join("text");
+    fs::write(&path, "\u{feff}start\r\n").unwrap();
+    let snapshot = fixture.snapshot_request("text", "\u{feff}caf\u{e9} \r\n\u{7d42}\t");
+    snapshot_buffer(&fixture.store, &fixture.workspace, snapshot).unwrap();
+    let saved = save_document_with_options(
+        &fixture.store,
+        &fixture.workspace,
+        &fixture.resource("text"),
+        SaveFormatOptions {
+            trim_trailing_whitespace: true,
+            insert_final_newline: true,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(path).unwrap(),
+        "\u{feff}caf\u{e9}\r\n\u{7d42}\r\n"
+    );
+    assert_eq!(
+        saved.document.buffer.content,
+        "\u{feff}caf\u{e9}\n\u{7d42}\n"
+    );
+    assert!(!saved.document.dirty);
+    assert_eq!(fixture.save("text").unwrap().outcome, "unchanged");
+    fixture.assert_no_temps();
+}
+
+#[test]
+fn external_changes_are_preserved_until_the_current_version_is_rebased() {
+    let fixture = Fixture::new();
+    let path = fixture.root.join("text");
+    fs::write(&path, "old\n").unwrap();
+    let snapshot = fixture.snapshot_request("text", "mine\n");
+    snapshot_buffer(&fixture.store, &fixture.workspace, snapshot).unwrap();
+    fs::write(&path, "new\n").unwrap();
+    let conflict = fixture.save("text").unwrap();
+    assert_eq!(conflict.outcome, "conflict");
+    assert_eq!(conflict.document.buffer.content, "mine\n");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "new\n");
+
+    let mut request = BufferRebaseRequest {
+        resource: fixture.resource("text"),
+        expected_disk: conflict.document.disk,
+        line_ending: "lf".into(),
+        content: "mine\n".into(),
+        revision: 2,
+    };
+    fs::write(&path, "yet\n").unwrap();
+    let conflict = rebase_buffer(&fixture.store, &fixture.workspace, request.clone()).unwrap();
+    assert_eq!(conflict.outcome, "conflict");
+    assert_eq!(conflict.document.buffer.revision, 1);
+    request.expected_disk = conflict.document.disk;
+    let rebased = rebase_buffer(&fixture.store, &fixture.workspace, request).unwrap();
+    assert_eq!(rebased.outcome, "rebased");
+    assert_eq!(fixture.save("text").unwrap().outcome, "saved");
+    assert_eq!(fs::read_to_string(path).unwrap(), "mine\n");
+}
+
+#[test]
+fn deleted_file_retains_edits_and_only_an_opened_resource_can_be_recreated() {
+    let fixture = Fixture::new();
+    let other_project = Fixture::new();
+    let path = fixture.root.join("docs/text");
+    fs::create_dir(fixture.root.join("docs")).unwrap();
+    fs::write(&path, "old\n").unwrap();
+    let snapshot = fixture.snapshot_request("docs/text", "mine\n");
+    fs::remove_file(&path).unwrap();
+    fs::remove_dir(fixture.root.join("docs")).unwrap();
+
+    let (other_store, other_ws) = (&other_project.store, &other_project.workspace);
+    assert!(snapshot_buffer(other_store, other_ws, snapshot.clone()).is_err());
+    snapshot_buffer(&fixture.store, &fixture.workspace, snapshot).unwrap();
+    let resource = fixture.resource("docs/text");
+    let deleted = revert_document(&fixture.store, &fixture.workspace, &resource).unwrap();
+    assert_eq!(deleted.conflict.unwrap().kind, "deleted");
+    assert_eq!(deleted.buffer.content, "mine\n");
+    let mut request = BufferRebaseRequest {
+        resource,
+        expected_disk: deleted.disk,
+        line_ending: "lf".into(),
+        content: "mine\n".into(),
+        revision: 2,
+    };
+    assert!(rebase_buffer(other_store, other_ws, request.clone()).is_err());
+    let rebased = rebase_buffer(&fixture.store, &fixture.workspace, request.clone()).unwrap();
+    assert_eq!(rebased.outcome, "rebased");
+    assert_eq!(fixture.save("docs/text").unwrap().outcome, "saved");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "mine\n");
+
+    request.revision += 1;
+    request.expected_disk = fixture.open("docs/text").unwrap().disk;
+    request.content = "unsaved\n".into();
+    rebase_buffer(&fixture.store, &fixture.workspace, request).unwrap();
+    let discarded = discard_document(
+        &fixture.store,
+        &fixture.workspace,
+        &fixture.resource("docs/text"),
+    )
+    .unwrap();
+    assert!(!discarded.dirty);
+    assert_eq!(discarded.buffer.content, "mine\n");
+}
+
+#[test]
+fn recovery_is_repeatable_before_and_after_the_install() {
+    for installed in [false, true] {
+        let fixture = Fixture::new();
+        let path = fixture.root.join("text");
+        fs::write(&path, "old\n").unwrap();
+        let snapshot = fixture.snapshot_request("text", "new\n");
+        snapshot_buffer(&fixture.store, &fixture.workspace, snapshot).unwrap();
+        let project = fixture.workspace.project_id();
+        let resource = fixture.resource("text");
+        let temp = ".text.sage-recovery.tmp";
+        fixture
+            .store
+            .set_editor_pending_temp(project, &resource, temp)
+            .unwrap();
+        fs::write(fixture.root.join(temp), "new\n").unwrap();
+        let expected_disk = if installed { "new\n" } else { "old\n" };
+        fs::write(&path, expected_disk).unwrap();
+
+        for _ in 0..2 {
+            recover_pending_saves(&fixture.store, &fixture.workspace).unwrap();
+            let recovered = recovered_buffers(&fixture.store, project).unwrap();
+            assert_eq!(recovered.len(), usize::from(!installed));
+            assert_eq!(fixture.open("text").unwrap().buffer.content, "new\n");
+            assert_eq!(fs::read_to_string(&path).unwrap(), expected_disk);
+            fixture.assert_no_temps();
+        }
+    }
+}
+
+#[test]
+fn replace_refuses_stale_and_invalid_edits_and_retries_atomically() {
+    let fixture = Fixture::new();
+    let path = fixture.root.join("text");
+    let resource = fixture.resource("text");
+    fs::write(&path, "\u{feff}old\r\n").unwrap();
+    let original = read_for_replace(&fixture.store, &fixture.workspace, &resource).unwrap();
+    assert!(replaced_file_text(&original.content, "broken", &original.line_ending).is_err());
+    let outcome = replace_on_disk(
+        &fixture.store,
+        &fixture.workspace,
+        &resource,
+        &original.fingerprint,
+        |text| {
+            fs::write(&path, "\u{feff}yet\r\n").unwrap();
+            Ok((text.replace("old", "new"), 1))
+        },
+    )
+    .unwrap();
+    assert_eq!(outcome, DiskReplace::Stale);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "\u{feff}yet\r\n");
+    fixture.assert_no_temps();
+    let recovered = recovered_buffers(&fixture.store, fixture.workspace.project_id()).unwrap();
+    assert!(recovered.is_empty());
+
+    let latest = read_for_replace(&fixture.store, &fixture.workspace, &resource).unwrap();
+    let outcome = replace_on_disk(
+        &fixture.store,
+        &fixture.workspace,
+        &resource,
+        &latest.fingerprint,
+        |text| Ok((text.replace("yet", "new"), 1)),
+    )
+    .unwrap();
+    let DiskReplace::Written {
+        count: 1,
+        fingerprint,
+    } = outcome
+    else {
+        panic!("{outcome:?}")
+    };
+    assert_eq!(fs::read_to_string(&path).unwrap(), "\u{feff}new\r\n");
+    assert_eq!(fixture.open("text").unwrap().disk.fingerprint, fingerprint);
+    fixture.assert_no_temps();
+}
+
+#[test]
+fn path_admission_keeps_edits_inside_the_workspace() {
+    let fixture = Fixture::new();
+    let outside = Fixture::new();
+    let outside_path = outside.root.join("victim");
+    fs::write(&outside_path, "unchanged").unwrap();
+    fs::create_dir(fixture.root.join(".git")).unwrap();
+    fs::write(fixture.root.join(".git/config"), "old").unwrap();
+
+    let mut wrong_root = outside.resource("victim");
+    wrong_root.root_id = "bad".into();
+    for resource in [wrong_root, fixture.resource("../victim")] {
+        assert!(open_document(&fixture.store, &fixture.workspace, &resource).is_err());
+    }
+    let git_config = fixture.resource(".git/config");
+    assert!(read_for_replace(&fixture.store, &fixture.workspace, &git_config).is_err());
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&outside_path, fixture.root.join("link")).unwrap();
+        assert!(fixture.open("link").is_err());
+        assert!(fixture.save("link").is_err());
+    }
+    #[cfg(windows)]
+    {
+        // NTFS directory junction pointing outside the project must never admit open/save/recreate.
+        let junction = fixture.root.join("junc");
+        let status = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&junction)
+            .arg(outside.root.path())
+            .status()
+            .unwrap();
+        assert!(status.success(), "mklink /J failed");
+        assert!(fixture.open("junc/victim").is_err());
+        assert!(fixture.save("junc/victim").is_err());
+
+        // Held handle without FILE_SHARE_DELETE fails save cleanly while retaining buffered edits.
+        use std::os::windows::fs::OpenOptionsExt;
+        let held_path = fixture.root.join("held.txt");
+        fs::write(&held_path, "orig\n").unwrap();
+        let req = fixture.snapshot_request("held.txt", "edited\n");
+        snapshot_buffer(&fixture.store, &fixture.workspace, req).unwrap();
+        let _lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0x1 | 0x2) // FILE_SHARE_READ | FILE_SHARE_WRITE (no DELETE)
+            .open(&held_path)
+            .unwrap();
+        assert!(fixture.save("held.txt").is_err());
+        drop(_lock);
+        assert_eq!(fs::read_to_string(&held_path).unwrap(), "orig\n");
+        assert_eq!(fixture.open("held.txt").unwrap().buffer.content, "edited\n");
+        fixture.assert_no_temps();
+    }
+    assert_eq!(fs::read_to_string(outside_path).unwrap(), "unchanged");
+}
+
+#[test]
+fn sqlite_revision_ordering_resurrection_and_dirty_buffer_cap_contracts() {
+    let fixture = Fixture::new();
+    let path = fixture.root.join("rev.txt");
+    fs::write(&path, "disk\n").unwrap();
+
+    // Newer snapshot wins; stale snapshot revision cannot overwrite it.
+    let mut newer = fixture.snapshot_request("rev.txt", "v2\n");
+    newer.revision = 2;
+    let ack2 = snapshot_buffer(&fixture.store, &fixture.workspace, newer.clone()).unwrap();
+    assert!(ack2.applied && ack2.dirty);
+
+    let mut stale = newer.clone();
+    stale.revision = 1;
+    stale.content = "stale\n".into();
+    let ack1 = snapshot_buffer(&fixture.store, &fixture.workspace, stale).unwrap();
+    assert!(!ack1.applied);
+    assert_eq!(fixture.open("rev.txt").unwrap().buffer.content, "v2\n");
+
+    // After save (or discard), a delayed snapshot at the old revision cannot resurrect edits.
+    fixture.save("rev.txt").unwrap();
+    let delayed = snapshot_buffer(&fixture.store, &fixture.workspace, newer);
+    assert!(delayed.is_err() || !delayed.unwrap().applied);
+    assert!(!fixture.open("rev.txt").unwrap().dirty);
+
+    // Partial/corrupt leftover temp file never alters the target on recovery.
+    let partial_rel = ".rev.txt.sage-00000000-0000-0000-0000-000000000001.tmp";
+    let partial = fixture.root.join(partial_rel);
+    fs::write(&partial, b"\xff\xfe\x00partial").unwrap();
+    let req = fixture.snapshot_request("rev.txt", "unsaved\n");
+    snapshot_buffer(&fixture.store, &fixture.workspace, req).unwrap();
+    fixture
+        .store
+        .set_editor_pending_temp(
+            fixture.workspace.project_id(),
+            &fixture.resource("rev.txt"),
+            partial_rel,
+        )
+        .unwrap();
+    recover_pending_saves(&fixture.store, &fixture.workspace).unwrap();
+    let recovered = recovered_buffers(&fixture.store, fixture.workspace.project_id()).unwrap();
+    assert_eq!(recovered.len(), 1);
+    assert!(!partial.exists());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "v2\n");
+    discard_document(
+        &fixture.store,
+        &fixture.workspace,
+        &fixture.resource("rev.txt"),
+    )
+    .unwrap();
+
+    // Real SQLite dirty-buffer count cap refuses the N+1st dirty file.
+    for i in 0..=sage_acp_store::MAX_DIRTY_BUFFERS {
+        let name = format!("cap_{i}.txt");
+        fs::write(fixture.root.join(&name), "a\n").unwrap();
+        let req = fixture.snapshot_request(&name, "b\n");
+        let res = snapshot_buffer(&fixture.store, &fixture.workspace, req);
+        if i < sage_acp_store::MAX_DIRTY_BUFFERS {
+            assert!(res.is_ok(), "dirty buffer {i} should succeed");
+        } else {
+            assert!(res.is_err(), "N+1st dirty buffer must be refused");
+        }
+    }
+}

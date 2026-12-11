@@ -1,0 +1,109 @@
+use sage_acp_protocol::lifecycle::TurnState;
+use sage_acp_store::{ChatStatus, TurnStatus};
+use serde::Serialize;
+
+/// Presentation status badge for a chat row in the Agent navigation rail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RailSessionStatus {
+    Idle,
+    Working,
+    Waiting,
+    Recovering,
+    Complete,
+    Failed,
+}
+
+/// Actionable attention indicator for a chat row waiting on the user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RailAttention {
+    Approval,
+    Input,
+    SignIn,
+}
+
+/// Deterministic, GPUI-ready rail badge/attention projection owned by Rust.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatRailStatusViewModel {
+    pub status: RailSessionStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attention: Option<RailAttention>,
+    pub label: &'static str,
+    pub live: bool,
+}
+
+/// Wire envelope combining durable `ChatStatus` with its Rust-projected rail view model.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatStatusView {
+    #[serde(flatten)]
+    pub status: ChatStatus,
+    pub rail: ChatRailStatusViewModel,
+}
+
+fn rail_status_for_turn(turn: Option<&TurnStatus>) -> RailSessionStatus {
+    let Some(turn) = turn else {
+        return RailSessionStatus::Idle;
+    };
+    if turn.background {
+        return RailSessionStatus::Working;
+    }
+    match turn.state {
+        TurnState::Completed => RailSessionStatus::Complete,
+        TurnState::Failed | TurnState::DeliveryUnknown => RailSessionStatus::Failed,
+        TurnState::Interrupted | TurnState::Cancelled => RailSessionStatus::Idle,
+        TurnState::WaitingApproval | TurnState::WaitingUser => RailSessionStatus::Waiting,
+        TurnState::Queued
+        | TurnState::Sending
+        | TurnState::Running
+        | TurnState::WaitingModel
+        | TurnState::WaitingTool
+        | TurnState::Cancelling => RailSessionStatus::Working,
+    }
+}
+
+fn rail_attention_for_turn(turn: Option<&TurnStatus>) -> Option<RailAttention> {
+    let turn = turn?;
+    match turn.state {
+        TurnState::WaitingApproval => Some(RailAttention::Approval),
+        TurnState::WaitingUser => Some(RailAttention::Input),
+        _ if turn.sign_in => Some(RailAttention::SignIn),
+        _ => None,
+    }
+}
+
+fn rail_label(status: RailSessionStatus, attention: Option<RailAttention>) -> &'static str {
+    if status == RailSessionStatus::Failed && attention == Some(RailAttention::SignIn) {
+        return "Sign in";
+    }
+    match status {
+        RailSessionStatus::Working => "Working…",
+        RailSessionStatus::Waiting => "Waiting",
+        RailSessionStatus::Recovering => "Recovering",
+        RailSessionStatus::Failed => "Failed",
+        RailSessionStatus::Complete => "Done",
+        RailSessionStatus::Idle => "",
+    }
+}
+
+pub fn project_chat_rail_status(turn: Option<&TurnStatus>) -> ChatRailStatusViewModel {
+    let status = rail_status_for_turn(turn);
+    let attention = rail_attention_for_turn(turn);
+    let live = matches!(
+        status,
+        RailSessionStatus::Working | RailSessionStatus::Waiting | RailSessionStatus::Recovering
+    );
+    ChatRailStatusViewModel {
+        status,
+        attention,
+        label: rail_label(status, attention),
+        live,
+    }
+}
+
+pub fn project_chat_status(status: ChatStatus) -> ChatStatusView {
+    let rail = project_chat_rail_status(status.latest_turn.as_ref());
+    ChatStatusView { status, rail }
+}

@@ -39,10 +39,16 @@ impl CodexAdapter {
         prompt: &Prompt,
         client_message_id: &RequiredText<512>,
     ) -> Result<OutgoingRequest, AdapterError> {
-        self.prompt_with_access_mode(id, prompt, client_message_id, SessionAccessMode::ReadOnly)
+        self.prompt_with_settings(
+            id,
+            prompt,
+            client_message_id,
+            SessionAccessMode::ReadOnly,
+            TurnSettings::default(),
+        )
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub(crate) fn prompt_with_access_mode(
         &mut self,
         id: u64,

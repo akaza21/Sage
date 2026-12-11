@@ -15,10 +15,7 @@ mod dev_bridge;
 compile_error!("browser-bridge is available only in debug builds");
 #[cfg(all(feature = "browser-bridge", feature = "custom-protocol"))]
 compile_error!("browser-bridge cannot be included in desktop bundles");
-mod editor;
 mod editor_runtime;
-mod harness_discovery;
-mod harnesses;
 mod helper_entrypoints;
 mod launch_profile;
 mod launch_trace;

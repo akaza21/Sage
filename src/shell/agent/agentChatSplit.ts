@@ -83,8 +83,9 @@ export function useAgentPersistentSplit({
     (closingId: string) => {
       if (!projectId) return;
       withSplitStore((s) => {
-        const survivor = s.closeSplitSlot(projectId, closingId);
-        if (survivor) void dispatchActivateTab(survivor);
+        s.closeSplitSlot(projectId, closingId, (survivor) => {
+          void dispatchActivateTab(survivor);
+        });
       });
     },
     [projectId],

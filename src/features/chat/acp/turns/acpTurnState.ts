@@ -8,6 +8,7 @@ import type {
 } from "../../../../domain/acp";
 import {
   terminalItemLifecycles,
+  terminalToolStates,
   terminalTurnStates,
   turnReasonErrorItem,
 } from "./statusSemantics";
@@ -238,7 +239,7 @@ export function analyzeTurnItems(
     !turn.items.some(
       (i) =>
         i.kind === "toolCall" &&
-        i.toolState === "inProgress" &&
+        !terminalToolStates.has(i.toolState) &&
         i.payload.presentation.kind === "edit",
     );
   const hasActivities = turnHasActivities(

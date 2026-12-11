@@ -136,6 +136,58 @@ it("hands nothing on from a session of another harness", () => {
   expect(port.get).not.toHaveBeenCalled();
 });
 
+it("keeps a live non-session-modes session's Workspace edits when sessionConfig is absent, and ignores liveSessionId for drafts or removed sessions", async () => {
+  const view = render(
+    <ComposerAccessControl
+      bindingId="pi-rpc"
+      harnessName="Pi"
+      liveSessionId="pi-failed"
+      capabilities={pi}
+      sessionConfig={null}
+      disabled={false}
+      open={false}
+      onToggle={() => undefined}
+      onDismiss={() => undefined}
+    />,
+  );
+  await waitFor(() => expect(chip()).toHaveTextContent("Workspace edits"));
+  expect(port.get).toHaveBeenCalledWith("pi-failed");
+
+  port.get.mockClear();
+  view.rerender(
+    <ComposerAccessControl
+      bindingId="pi-rpc"
+      harnessName="Pi"
+      chatId="chat-switching"
+      liveSessionId="pi-other"
+      capabilities={pi}
+      sessionConfig={null}
+      disabled={false}
+      open={false}
+      onToggle={() => undefined}
+      onDismiss={() => undefined}
+    />,
+  );
+  expect(chip()).toHaveTextContent("Read-only");
+  expect(port.get).not.toHaveBeenCalled();
+
+  view.rerender(
+    <ComposerAccessControl
+      bindingId="pi-rpc"
+      harnessName="Pi"
+      liveSessionId="pi-other"
+      capabilities={pi}
+      sessionConfig={{ ...restored, removed: true }}
+      disabled={false}
+      open={false}
+      onToggle={() => undefined}
+      onDismiss={() => undefined}
+    />,
+  );
+  expect(chip()).toHaveTextContent("Read-only");
+  expect(port.get).not.toHaveBeenCalled();
+});
+
 describe("endedSession", () => {
   const session = (id: string, ordinal: number, legacy = false) => ({
     id,

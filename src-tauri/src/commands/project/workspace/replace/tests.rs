@@ -1,8 +1,8 @@
 use std::fs;
 
 use super::*;
-use crate::editor;
 use sage_domain::editor::BufferSnapshotRequest;
+use sage_editor as editor;
 use sage_workbench_store::ProjectCreateStore;
 use sage_workspace::Workspace;
 
@@ -150,7 +150,12 @@ fn previews_then_replaces_each_file_whole() {
             .mode();
         assert_eq!(mode & 0o777, 0o640);
     }
-    let reread = editor::read_for_replace(fixture.database(), &fixture.workspace, &first).unwrap();
+    let reread = editor::read_for_replace(
+        &SqliteEditorStore(fixture.database()),
+        &fixture.workspace,
+        &first,
+    )
+    .unwrap();
     assert_eq!(reread.fingerprint, applied.replaced[0].fingerprint);
 }
 
@@ -192,7 +197,14 @@ fn refuses_protected_folders_and_leaves_them_alone() {
                 && problem.message.contains("protected folders"))
     );
 
-    let fingerprint = crate::editor_runtime::content::fingerprint(b"url = old\n");
+    let fingerprint = editor::open_document(
+        &SqliteEditorStore(fixture.database()),
+        &fixture.workspace,
+        &git,
+    )
+    .unwrap()
+    .disk
+    .fingerprint;
     let applied = fixture.apply(
         &spec("old", "new"),
         &[ReplaceTarget {
@@ -232,10 +244,14 @@ fn leaves_a_file_with_unsaved_editor_changes_to_the_editor() {
     let fixture = Fixture::new();
     let resource = fixture.write("draft.txt", "old\n");
     let preview = fixture.preview(&spec("old", "new"), std::slice::from_ref(&resource));
-    let document =
-        editor::open_document(fixture.database(), &fixture.workspace, &resource).unwrap();
+    let document = editor::open_document(
+        &SqliteEditorStore(fixture.database()),
+        &fixture.workspace,
+        &resource,
+    )
+    .unwrap();
     editor::snapshot_buffer(
-        fixture.database(),
+        &SqliteEditorStore(fixture.database()),
         &fixture.workspace,
         BufferSnapshotRequest {
             resource: resource.clone(),

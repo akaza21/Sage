@@ -21,6 +21,12 @@ const response = {
     createdAt: 2,
     terminalAt: null,
   },
+  rail: {
+    status: "waiting",
+    attention: "approval",
+    label: "Waiting",
+    live: true,
+  },
 };
 
 it("decodes bounded status and rejects malformed native fields", () => {
@@ -34,6 +40,8 @@ it("decodes bounded status and rejects malformed native fields", () => {
     { ...response, latestTurn: {} },
     { ...response, latestTurn: { state: "invented", updatedAt: 3 } },
     { ...response, latestTurn: { state: "running", updatedAt: Infinity } },
+    { ...response, rail: undefined },
+    { ...response, rail: { status: "invented", label: "", live: false } },
   ])
     expect(safeChatStatus(invalid)).toBeNull();
 });

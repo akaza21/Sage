@@ -58,8 +58,8 @@ pub(crate) async fn set_terminal_dock_visible(
 #[tauri::command]
 pub(crate) async fn set_workbench_layout(
     state: State<'_, AppState>,
-    layout: sage_workbench_store::WorkbenchLayout,
-) -> Result<sage_workbench_store::WorkbenchLayout, String> {
+    layout: sage_domain::chat::WorkbenchLayout,
+) -> Result<sage_domain::chat::WorkbenchLayout, String> {
     run_settings(state.settings.clone(), move |settings| {
         settings.set_workbench_layout(layout)
     })

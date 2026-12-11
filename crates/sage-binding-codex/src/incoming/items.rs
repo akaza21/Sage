@@ -35,8 +35,8 @@ use tool_kinds::{explore_presentation, mcp_tool, read_path, web_search};
 
 use presentation::{
     ToolPresentationInput, bounded_command_summary, bounded_label, bounded_summary,
-    context_compaction, declared_tool_state, lenient_tool_state, parse_tool_state,
-    terminal_lifecycle, tool, tool_with_summary, tool_with_summary_status,
+    context_compaction, declared_tool_state, lenient_tool_state, terminal_lifecycle, tool,
+    tool_with_summary, tool_with_summary_status,
 };
 
 pub(super) fn normalize_materialized_command(
@@ -51,7 +51,7 @@ pub(super) fn normalize_materialized_command(
     let (payload, tool_state, terminal) = tool_with_summary_status(ToolPresentationInput {
         category,
         label: &label,
-        tool_state: parse_tool_state(command.status.as_str()).ok_or(IngressError::Malformed)?,
+        tool_state: command.status.to_tool_state(),
         input_summary: command
             .command
             .as_deref()
@@ -99,10 +99,10 @@ pub(super) fn normalize_item<M: ResourceMapper + ?Sized>(
             None,
         ))),
         "reasoning" => reasoning(item),
-        "commandExecution" => command_execution(item, mapper).map(Some),
+        "commandExecution" => command_execution(item, lifecycle, mapper).map(Some),
         "mcpToolCall" => mcp_tool(item, lifecycle).map(Some),
         "contextCompaction" => context_compaction(item, lifecycle).map(Some),
-        "dynamicToolCall" => dynamic_tool(item).map(Some),
+        "dynamicToolCall" => dynamic_tool(item, lifecycle).map(Some),
         "webSearch" => web_search(item, lifecycle).map(Some),
         "collabAgentToolCall" | "subAgentActivity" => presentation::collaboration(item).map(Some),
         "fileChange" if !lifecycle.is_terminal() => Ok(None),
@@ -169,13 +169,17 @@ fn other_item(
 }
 
 fn reasoning(item: &Map<String, Value>) -> Result<Option<ItemNormalization>, IngressError> {
-    let parts = item
+    let parts: Vec<&str> = item
         .get("summary")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .map(|entry| entry.as_str().ok_or(IngressError::Malformed))
-        .collect::<Result<Vec<_>, IngressError>>()?;
+        .filter_map(|entry| {
+            entry
+                .as_str()
+                .or_else(|| entry.get("text").and_then(Value::as_str))
+        })
+        .collect();
     let joined = parts.join("\n\n");
     if joined.is_empty() {
         return Ok(None);
@@ -192,7 +196,10 @@ fn reasoning(item: &Map<String, Value>) -> Result<Option<ItemNormalization>, Ing
     )))
 }
 
-fn dynamic_tool(item: &Map<String, Value>) -> Result<ItemNormalization, IngressError> {
+fn dynamic_tool(
+    item: &Map<String, Value>,
+    lifecycle: ItemLifecycle,
+) -> Result<ItemNormalization, IngressError> {
     let label = text(item, "tool", 128)?;
     if label == CODEX_BROWSE_TOOL_NAME {
         let href = item
@@ -204,6 +211,7 @@ fn dynamic_tool(item: &Map<String, Value>) -> Result<ItemNormalization, IngressE
             .ok_or(IngressError::Malformed)?;
         return tool_with_summary(
             item,
+            lifecycle,
             ToolCategory::Fetch,
             CURATED_BROWSE_TOOL_NAME,
             Some(href),
@@ -214,11 +222,12 @@ fn dynamic_tool(item: &Map<String, Value>) -> Result<ItemNormalization, IngressE
     if is_browse_alias(label) {
         return Err(IngressError::UnsupportedServerRequest);
     }
-    tool(item, ToolCategory::Other, "Tool")
+    tool(item, lifecycle, ToolCategory::Other, "Tool")
 }
 
 fn command_execution<M: ResourceMapper + ?Sized>(
     item: &Map<String, Value>,
+    lifecycle: ItemLifecycle,
     mapper: &M,
 ) -> Result<ItemNormalization, IngressError> {
     let command = item
@@ -264,7 +273,7 @@ fn command_execution<M: ResourceMapper + ?Sized>(
     tool_with_summary_status(ToolPresentationInput {
         category,
         label: &label,
-        tool_state: declared_tool_state(item)?,
+        tool_state: declared_tool_state(item, lifecycle),
         input_summary: command
             .as_deref()
             .filter(|_| category != ToolCategory::Read || read_path(&locations).is_none())

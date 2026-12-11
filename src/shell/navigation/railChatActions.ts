@@ -39,7 +39,7 @@ export function useRailHoverCard() {
   const hide = useCallback(() => {
     if (timer.current !== null) window.clearTimeout(timer.current);
     timer.current = null;
-    setCard((current) => (current === null ? null : null));
+    setCard(null);
   }, []);
   useEffect(() => {
     if (!card) return;
@@ -136,10 +136,12 @@ export function useSplitMenuState(projectId: string, chatId: string) {
       void loadAgentChatSplitStore().then(({ useAgentChatSplitStore }) => {
         const s = useAgentChatSplitStore.getState();
         if (inSplit) {
-          const target = s.closeSplitSlot(projectId, chatId);
-          if (target && readActiveTabId() === chatId) {
-            void dispatchActivateTab(target);
-          }
+          s.closeSplitSlot(
+            projectId,
+            chatId,
+            (target) =>
+              readActiveTabId() === chatId && void dispatchActivateTab(target),
+          );
         } else {
           s.openChatToSide(projectId, focused!, chatId);
         }

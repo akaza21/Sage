@@ -59,18 +59,29 @@ fn a_cleared_or_blank_thread_name_keeps_the_shown_title() {
 }
 
 #[test]
-fn malformed_or_foreign_thread_names_are_rejected() {
+fn foreign_thread_names_are_rejected_while_additive_or_malformed_shapes_degrade_safely() {
+    let mut runtime = fixture_runtime();
+    ready(&mut runtime);
+    assert!(
+        name_update(
+            &mut runtime,
+            json!({ "threadId": "other-thread", "threadName": "x" }),
+        )
+        .is_err()
+    );
+
+    let batch = name_update(
+        &mut runtime,
+        json!({ "threadId": "thread-1", "threadName": "x", "extra": true }),
+    )
+    .unwrap();
+    assert_eq!(session_title(&batch).as_deref(), Some("x"));
+
     for params in [
         json!({ "threadId": "thread-1", "threadName": 7 }),
-        json!({ "threadId": "thread-1", "threadName": "x", "extra": true }),
         json!({ "threadName": "x" }),
-        json!({ "threadId": "other-thread", "threadName": "x" }),
     ] {
-        let mut runtime = fixture_runtime();
-        ready(&mut runtime);
-        assert!(
-            name_update(&mut runtime, params.clone()).is_err(),
-            "{params}"
-        );
+        let batch = name_update(&mut runtime, params.clone()).unwrap();
+        assert_eq!(session_title(&batch), None, "{params}");
     }
 }

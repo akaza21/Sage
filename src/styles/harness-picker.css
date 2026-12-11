@@ -62,7 +62,7 @@
   line-height: var(--line-height-caption);
 }
 
-.composer-access-menu__option {
+.composer-access-menu .composer-access-menu__option {
   display: grid;
   grid-template-columns: 14px minmax(0, 1fr) 14px;
   gap: 4px 8px;

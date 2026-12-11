@@ -56,8 +56,12 @@ pub(crate) fn follow_live_catalog(app: &AppHandle, notice: &CommandsChangedV1) {
         };
         let commands = list.snapshot().commands;
         let project = Some(owner.project_id.as_str());
-        if crate::harnesses::record_draft_commands(&state.settings, &harness_id, project, &commands)
-        {
+        if sage_harness_catalog::record_draft_commands(
+            &state.settings,
+            &harness_id,
+            project,
+            &commands,
+        ) {
             changed(&app, &harness_id);
         }
     });

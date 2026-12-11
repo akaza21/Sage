@@ -76,7 +76,7 @@ fn the_protocol_identity_names_the_pinned_version_and_schema_prefix() {
 }
 
 #[test]
-fn native_service_gates_admit_only_exact_managed_or_observed_identity() {
+fn native_service_gates_admit_managed_pin_and_observed_builds_at_or_above_floor() {
     assert!(sage_acp_protocol::codex_protocol::speaks_pinned_protocol(
         PINNED_PROTOCOL_IDENTITY
     ));
@@ -86,10 +86,20 @@ fn native_service_gates_admit_only_exact_managed_or_observed_identity() {
     let (major, rest) = PINNED_CODEX_VERSION.split_once('.').unwrap();
     let minor: u64 = rest.split_once('.').unwrap().0.parse().unwrap();
     let next_minor = format!("{major}.{}.0", minor + 1);
+    for admitted in [
+        format!("codex-app-server-observed-{next_minor}"),
+        "codex-app-server-observed-0.175.0".to_owned(),
+    ] {
+        assert!(
+            sage_acp_protocol::codex_protocol::speaks_pinned_protocol(&admitted),
+            "{admitted}"
+        );
+    }
     for unknown in [
         "codex-app-server-0.146.0-d3992fec".to_owned(),
         "codex-app-server-observed-0.146.0".to_owned(),
-        format!("codex-app-server-observed-{next_minor}"),
+        "codex-app-server-observed-0.166.9".to_owned(),
+        "codex-app-server-observed-0.167.0-rc.1".to_owned(),
         format!("codex-app-server-{PINNED_CODEX_VERSION}-unknown"),
     ] {
         assert!(
@@ -516,7 +526,7 @@ fn pinned_codex_dispatches_saved_ask_as_read_only() {
         sage_acp_core::effective_among(
             &sage_acp_core::admitted_modes(
                 "codex-app-server",
-                sage_acp_protocol::codex_compatibility::observed_capabilities(PINNED_CODEX_VERSION)
+                sage_acp_protocol::codex_compatibility::codex_build_policy(PINNED_CODEX_VERSION)
                     .access_policy,
                 Err(sage_acp_core::Unavailable::UnsupportedVersion),
             ),
@@ -1668,7 +1678,7 @@ fn codex_turns_and_steers_carry_attached_files_in_their_text_input() {
 }
 
 #[test]
-fn goals_require_schema_proof_or_the_curated_pin() {
+fn goals_follow_floor_policy_for_observed_builds_and_curated_pin() {
     use sage_domain::harness::HarnessCharacterisation::{
         Characterised, NewerThanTested, Uncharacterised,
     };
@@ -1676,7 +1686,9 @@ fn goals_require_schema_proof_or_the_curated_pin() {
         (version_line("codex-cli"), Characterised, true),
         ("codex-cli 0.167.1".to_owned(), Characterised, true),
         ("codex-cli 0.170.0".to_owned(), Characterised, true),
+        ("codex-cli 0.175.0".to_owned(), NewerThanTested, true),
         ("codex-cli 99.0.0".to_owned(), NewerThanTested, false),
+        ("codex-cli 0.166.9".to_owned(), Uncharacterised, false),
         ("codex-cli 0.1.0".to_owned(), Uncharacterised, false),
     ] {
         let mut observed = adapter();
@@ -1687,4 +1699,59 @@ fn goals_require_schema_proof_or_the_curated_pin() {
     let mut curated = adapter();
     negotiate(&mut curated);
     assert!(curated.goal_supported());
+}
+
+#[test]
+fn newer_than_tested_codex_still_refuses_mismatched_turn_access() {
+    use sage_acp_protocol::access_mode::SessionAccessMode;
+    use sage_domain::harness::HarnessCharacterisation::NewerThanTested;
+
+    let mut active = adapter();
+    ready(&mut active);
+    active.observe_build_for_test("codex-cli 0.175.0", NewerThanTested);
+    let prompt = sage_acp_core::Prompt::new("prompt", "first").unwrap();
+    let client = sage_acp_protocol::contract::RequiredText::new("client", "c-1").unwrap();
+    let _ = active
+        .prompt_with_access_mode(2, &prompt, &client, SessionAccessMode::WorkspaceWrite)
+        .unwrap();
+    let _ =
+        active.feed_ok(&json!({"id":2,"result":{"turn":{"id":"turn-1","status":"inProgress"}}}));
+    let _ = active.feed_ok(
+        &json!({"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-1"}}}),
+    );
+    let _ = active.feed_ok(&json!({"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}}}));
+
+    // Request a ReadOnly turn on the same thread; if Codex joins an unknown turn id
+    // while thread_access is WorkspaceWrite, TurnAccessRefused must still fire.
+    let prompt2 = sage_acp_core::Prompt::new("prompt", "second").unwrap();
+    let client2 = sage_acp_protocol::contract::RequiredText::new("client", "c-2").unwrap();
+    let _ = active
+        .prompt_with_access_mode(3, &prompt2, &client2, SessionAccessMode::ReadOnly)
+        .unwrap();
+    let err = active
+        .feed(&json!({"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"uncorrelated-turn"}}}))
+        .unwrap_err();
+    assert!(matches!(
+        err,
+        AdapterError::Ingress(IngressError::TurnAccessRefused)
+    ));
+}
+
+#[test]
+fn ignored_codex_notifications_degrade_to_ignored_late_on_wire_drift() {
+    let mut active = adapter();
+    ready(&mut active);
+
+    for drifted in [
+        json!({"method":"remoteControl/status/changed","params":{"status":"reconnecting"}}),
+        json!({"method":"remoteControl/status/changed","params":{"extra":true}}),
+        json!({"method":"thread/status/changed","params":{"threadId":"thread-1","status":{"type":"active","activeFlags":[{"kind":"newFlag"}]}}}),
+        json!({"method":"thread/status/changed","params":{"status":{"type":"active"}}}),
+    ] {
+        assert_eq!(
+            active.feed_ok(&drifted),
+            IngressDisposition::IgnoredLate,
+            "{drifted}"
+        );
+    }
 }

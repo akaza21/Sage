@@ -50,6 +50,11 @@ name = "codex_menu_tests"
 path = "tests/codex_menu_tests.rs"
 required-features = ["fixture", "test-support"]
 
+[[test]]
+name = "malformed_triage_tests"
+path = "tests/malformed_triage_tests.rs"
+required-features = ["test-support"]
+
 [features]
 fixture = [
     "dep:sage-test-fixtures",

@@ -69,12 +69,12 @@ pub(crate) fn prepare(workspace: &Workspace, request: Request) -> Result<Prepare
         return super::extension::prepare(request).map(Prepared::Extension);
     }
     if request.tool == "bash" {
-        return shell(request).map(Prepared::Shell);
+        return shell(workspace, request).map(Prepared::Shell);
     }
     prepare_edit(workspace, request).map(Prepared::Edit)
 }
 
-fn shell(request: Request) -> Result<Shell, Refusal> {
+fn shell(workspace: &Workspace, request: Request) -> Result<Shell, Refusal> {
     let args = request.args.as_object().ok_or(Refusal::Unsupported)?;
     if args.keys().any(|key| key != "command" && key != "timeout")
         || args
@@ -97,8 +97,9 @@ fn shell(request: Request) -> Result<Shell, Refusal> {
     {
         return Err(Refusal::Undisplayable);
     }
-    let shown =
-        sage_acp_core::sanitize_command_summary(command).map_err(|_| Refusal::Undisplayable)?;
+    let roots = [workspace.root()];
+    let shown = sage_acp_core::sanitize_command_summary_with_roots(command, &roots)
+        .map_err(|_| Refusal::Undisplayable)?;
     Ok(Shell {
         tool_id: request.tool_call_id,
         shown: shown.as_str().to_owned(),

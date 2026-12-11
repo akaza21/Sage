@@ -67,12 +67,13 @@ impl SdkTranslator {
             return Ok(());
         }
 
+        let roots = resources.lexical_roots();
         let spec = ToolSpec::from_call(&ask.tool_name, &ask.input);
         let command_input = spec
             .command
             .as_deref()
             .filter(|cmd| !cmd.trim().is_empty())
-            .map(displayable_command);
+            .map(|cmd| displayable_command(cmd, resources));
         let requested_label = |generic: bool| {
             ask.elicitation_title
                 .as_deref()
@@ -119,9 +120,9 @@ impl SdkTranslator {
                 label: label.clone(),
                 generic_label: generic && ask.title.is_none() && ask.elicitation_title.is_none(),
                 input_summary: command_input.or_else(|| {
-                    spec.command
-                        .as_deref()
-                        .and_then(|c| sage_acp_core::sanitize_command_summary(c).ok())
+                    spec.command.as_deref().and_then(|c| {
+                        sage_acp_core::sanitize_command_summary_with_roots(c, &roots).ok()
+                    })
                 }),
                 output_summary: None,
                 locations,

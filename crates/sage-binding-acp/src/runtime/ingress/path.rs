@@ -106,6 +106,15 @@ pub(super) fn workspace_edit_target(request: &Value, root: &Path) -> bool {
     true
 }
 
+pub(super) fn workspace_roots<'a>(
+    primary: &'a Path,
+    additional: &'a [std::path::PathBuf],
+) -> Vec<&'a Path> {
+    std::iter::once(primary)
+        .chain(additional.iter().map(std::path::PathBuf::as_path))
+        .collect()
+}
+
 pub(super) fn workspace_edit_path(request: &Value, root: &Path) -> Option<std::path::PathBuf> {
     workspace_edit_target(request, root).then(|| {
         std::path::PathBuf::from(

@@ -131,6 +131,9 @@ impl JwtScan {
 pub(super) const AWS_KEY_TAIL_SCAN: usize = 17;
 
 pub(crate) fn contains_token(value: &str) -> bool {
+    if url_path_secret_span(value).is_some() {
+        return true;
+    }
     let bytes = value.as_bytes();
     let mut jwt = JwtScan::default();
     for index in 0..bytes.len() {
@@ -184,6 +187,80 @@ pub(crate) fn contains_token(value: &str) -> bool {
         }
     }
     false
+}
+
+/// Detects path-embedded credentials inside webhook and bot URLs:
+/// - Slack webhooks: `hooks.slack.com/services/T.../B.../<secret>`
+/// - Discord webhooks: `discord.com/api/webhooks/<id>/<token>` (or `discordapp.com`)
+/// - Telegram bot URLs: `api.telegram.org/bot<id>:<token>`
+///
+/// Returns the byte span `(start, end)` of the secret portion inside `value`.
+pub(crate) fn url_path_secret_span(value: &str) -> Option<(usize, usize)> {
+    let lower = value.to_ascii_lowercase();
+    if let Some(pos) = lower.find("hooks.slack.com/services/") {
+        let start = pos + "hooks.slack.com/services/".len();
+        let rest = &value[start..];
+        let end_rel = rest
+            .find(['?', '#', '"', '\'', ')', ']', '}', '>', ',', ';'])
+            .unwrap_or(rest.len());
+        let tail = &rest[..end_rel];
+        let mut parts = tail.split('/');
+        let team = parts.next().unwrap_or_default();
+        let bot = parts.next().unwrap_or_default();
+        let secret = parts.next().unwrap_or_default();
+        if team.len() >= 2
+            && bot.len() >= 2
+            && secret.len() >= 6
+            && team.as_bytes()[0].eq_ignore_ascii_case(&b't')
+            && bot.as_bytes()[0].eq_ignore_ascii_case(&b'b')
+            && secret
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        {
+            return Some((start, start + end_rel));
+        }
+    }
+    for marker in ["discord.com/api/webhooks/", "discordapp.com/api/webhooks/"] {
+        if let Some(pos) = lower.find(marker) {
+            let start = pos + marker.len();
+            let rest = &value[start..];
+            let end_rel = rest
+                .find(['?', '#', '"', '\'', ')', ']', '}', '>', ',', ';'])
+                .unwrap_or(rest.len());
+            let tail = &rest[..end_rel];
+            if let Some((id, token)) = tail.split_once('/') {
+                let token = token.split('/').next().unwrap_or(token);
+                if id.len() >= 5
+                    && id.bytes().all(|b| b.is_ascii_digit())
+                    && token.len() >= 8
+                    && token
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+                {
+                    return Some((start, start + id.len() + 1 + token.len()));
+                }
+            }
+        }
+    }
+    if let Some(pos) = lower.find("api.telegram.org/bot") {
+        let start = pos + "api.telegram.org/bot".len();
+        let rest = &value[start..];
+        let seg_end = rest
+            .find(['/', '?', '#', '"', '\'', ')', ']', '}', '>', ',', ';'])
+            .unwrap_or(rest.len());
+        let seg = &rest[..seg_end];
+        if let Some((bot_id, token)) = seg.split_once(':')
+            && bot_id.len() >= 4
+            && bot_id.bytes().all(|b| b.is_ascii_digit())
+            && token.len() >= 8
+            && token
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        {
+            return Some((start, start + seg_end));
+        }
+    }
+    None
 }
 
 /// Test-only accounting of the work the shape scanners do on this thread, so

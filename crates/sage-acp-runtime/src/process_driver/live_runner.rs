@@ -358,7 +358,10 @@ where
     C: crate::ProcessTreeControl,
     C::ZeroProof: CoordinatorZeroToken,
 {
-    let reason = if state.has_durable_completed_cursor() || state.has_durable_cancelled_cursor() {
+    let reason = if matches!(state, FirstTurnWorkerState::Closed)
+        || state.has_durable_completed_cursor()
+        || state.has_durable_cancelled_cursor()
+    {
         TreeExit::Cancelled
     } else {
         TreeExit::ParentShutdown

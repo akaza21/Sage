@@ -22,6 +22,14 @@ impl StandardAcpTranslator {
         &mut self,
         frame: Value,
     ) -> Result<Vec<AdapterEvent>, TranslationError> {
+        self.translate_permission_request_value_with_roots(frame, &[])
+    }
+
+    pub fn translate_permission_request_value_with_roots(
+        &mut self,
+        frame: Value,
+        workspace_roots: &[&std::path::Path],
+    ) -> Result<Vec<AdapterEvent>, TranslationError> {
         if self.terminal.is_some() {
             return Ok(vec![AdapterEvent::IgnoredLate]);
         }
@@ -85,7 +93,7 @@ impl StandardAcpTranslator {
         } else {
             self.permission_category(tool_call_id.as_str(), tool)
         };
-        let command = permission_command(tool)?;
+        let command = permission_command(tool, workspace_roots)?;
         let relabel = if is_collab {
             None
         } else {

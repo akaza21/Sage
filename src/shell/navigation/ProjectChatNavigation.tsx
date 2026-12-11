@@ -42,10 +42,8 @@ import {
   useParentChatStatus,
 } from "../../shared/state/sideChatState";
 import { useRailChatId } from "./agentRailViewPrefs";
-import {
-  isChatInSplitPair,
-  useAgentChatSplitStore,
-} from "../agent/agentChatSplitStore";
+import { useActiveSplitSnapshot } from "../agent/agentChatSplit";
+import { isChatInSplitPair } from "../agent/agentChatSplitSnapshot";
 
 const loadArchivedChatList = () => import("./ArchivedChatList");
 
@@ -158,7 +156,7 @@ export const ProjectChatNavigation = memo(function ProjectChatNavigation({
   const rowError = useProjectChatRowError(projectId, Boolean(items), recent);
   const activeTabId = useRailChatId(useActiveTabId());
   const viewedChatId = useRailChatId(usePinnedAgentChatOwner() ?? activeTabId);
-  const persistentPair = useAgentChatSplitStore((s) => s.persistentPair);
+  const { pair: persistentPair } = useActiveSplitSnapshot();
   const projects = useProjectList();
   const openProject = useOpenProject();
   const singleProjectName = items

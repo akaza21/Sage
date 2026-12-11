@@ -244,15 +244,62 @@ pub fn effective_among(
         .map(|mode| mode.id)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AccessDowngradeReason {
+    NotAdmittedByHarness,
+    FallbackToDefault,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccessDowngrade {
+    pub chosen: SessionAccessMode,
+    pub applied: SessionAccessMode,
+    pub reason: AccessDowngradeReason,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResolvedTurnAccess {
+    pub applied: SessionAccessMode,
+    pub downgrade: Option<AccessDowngrade>,
+}
+
+pub fn resolve_turn_among(
+    admitted: &[AccessModeCapability],
+    chat: Option<SessionAccessMode>,
+    default: Option<SessionAccessMode>,
+) -> Option<ResolvedTurnAccess> {
+    if let Some(chosen) = chat
+        && effective_among(admitted, Some(chosen)) == Some(chosen)
+    {
+        return Some(ResolvedTurnAccess {
+            applied: chosen,
+            downgrade: None,
+        });
+    }
+    let applied = effective_among(admitted, default)?;
+    let downgrade = match (chat, default) {
+        (Some(chosen), _) if chosen != applied => Some(AccessDowngrade {
+            chosen,
+            applied,
+            reason: AccessDowngradeReason::NotAdmittedByHarness,
+        }),
+        (None, Some(chosen)) if chosen != applied => Some(AccessDowngrade {
+            chosen,
+            applied,
+            reason: AccessDowngradeReason::FallbackToDefault,
+        }),
+        _ => None,
+    };
+    Some(ResolvedTurnAccess { applied, downgrade })
+}
+
 pub fn turn_among(
     admitted: &[AccessModeCapability],
     chat: Option<SessionAccessMode>,
     default: Option<SessionAccessMode>,
 ) -> Option<SessionAccessMode> {
-    if let Some(chat) = chat
-        && effective_among(admitted, Some(chat)) == Some(chat)
-    {
-        return Some(chat);
-    }
-    effective_among(admitted, default)
+    resolve_turn_among(admitted, chat, default).map(|resolved| resolved.applied)
 }

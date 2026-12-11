@@ -110,3 +110,61 @@ pub struct SimulatorTurnResult {
     pub session_id: String,
     pub messages: Vec<ChatMessage>,
 }
+
+pub const MIN_SPLIT_PERCENT: u8 = 30;
+pub const MAX_SPLIT_PERCENT: u8 = 70;
+pub const DEFAULT_SPLIT_PERCENT: u8 = 50;
+
+/// Bounded side-by-side persistent chat pair (max 2 visible chats in Agent mode).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AgentChatSplit {
+    pub project_id: String,
+    pub primary_chat_id: String,
+    pub secondary_chat_id: String,
+    pub split_percent: u8,
+}
+
+/// Top-level two-mode workbench switch owned by the title bar (D0).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WorkbenchWindowMode {
+    #[default]
+    Agent,
+    Editor,
+}
+
+pub const EDITOR_TOOL_RAIL_BOUNDS: (u16, u16, u16) = (200, 272, 420);
+pub const AGENT_SIDEBAR_BOUNDS: (u16, u16, u16) = (256, 256, 456);
+
+fn clamp_width(value: f64, (min, default, max): (u16, u16, u16)) -> u16 {
+    if value.is_finite() {
+        value.round().clamp(f64::from(min), f64::from(max)) as u16
+    } else {
+        default
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkbenchLayout {
+    pub editor_tool_rail_width: f64,
+    pub window_mode: WorkbenchWindowMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_sidebar_width: Option<f64>,
+    #[serde(default)]
+    pub agent_pane_open: bool,
+    #[serde(default)]
+    pub agent_pane_maximized: bool,
+}
+
+impl WorkbenchLayout {
+    pub fn normalized_widths(self) -> (u16, Option<u16>, bool) {
+        let rail = clamp_width(self.editor_tool_rail_width, EDITOR_TOOL_RAIL_BOUNDS);
+        let sidebar = self
+            .agent_sidebar_width
+            .map(|width| clamp_width(width, AGENT_SIDEBAR_BOUNDS));
+        let maximized = self.agent_pane_open && self.agent_pane_maximized;
+        (rail, sidebar, maximized)
+    }
+}

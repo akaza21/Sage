@@ -1351,3 +1351,23 @@ fn server_tool_use_and_ambient_housekeeping_tasks_are_handled_accurately() {
     let skipped = bridge.recv(task("skip_1", "Hidden task", "skip_transcript"));
     assert!(skipped.session.is_empty());
 }
+
+#[test]
+fn claude_initialize_degrades_drifted_command_catalog_without_failing_frame() {
+    let mut bridge = SdkBridge::new(SESSION.into(), None);
+    let sdk = bridge.outbound(BridgeCommand::Initialize).unwrap();
+    let reply = json!({
+        "commands": "unexpected-shape-from-newer-cli",
+        "current_permission_mode": "default",
+        "models": [{"value":"sonnet","displayName":"Sonnet","supportsEffort":true,"supportedEffortLevels":["low","high"]}],
+    });
+    let init = bridge.inbound(&success(&sdk, reply)).unwrap();
+    let [BridgeEvent::Initialized { settings, commands }] = &init.events[..] else {
+        panic!(
+            "expected Initialized despite drifted commands: {:?}",
+            init.events
+        );
+    };
+    assert_eq!(settings.mode, "default");
+    assert!(commands.is_empty());
+}

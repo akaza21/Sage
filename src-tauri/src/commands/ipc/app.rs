@@ -3,11 +3,11 @@ macro_rules! app_commands {
         $next!([$($commands)*
             #[cfg(windows)]
             crate::window::frame::set_window_caption_controls,
-            crate::user_terminal::ipc::terminal_create,
-            crate::user_terminal::ipc::terminal_write,
-            crate::user_terminal::ipc::terminal_resize,
-            crate::user_terminal::ipc::terminal_read,
-            crate::user_terminal::ipc::terminal_close,
+            crate::user_terminal::terminal_create,
+            crate::user_terminal::terminal_write,
+            crate::user_terminal::terminal_resize,
+            crate::user_terminal::terminal_read,
+            crate::user_terminal::terminal_close,
             crate::launch_trace::mark_frontend_launch_milestone,
             crate::app_log::record_loading_trace,
             crate::notifications::get_notification_preference,

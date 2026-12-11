@@ -11,15 +11,13 @@ use std::time::Duration;
 
 use tauri::State;
 
-use crate::{
-    harnesses::{HarnessCatalog, SIMULATOR_DEFAULT_MODEL_ID},
-    state::AppState,
-};
+use crate::state::AppState;
 use sage_acp_store::SIMULATOR_ID;
 use sage_domain::{
     chat::SimulatorTurnResult,
     harness::{HarnessDefinition, ModelOption},
 };
+use sage_harness_catalog::{HarnessCatalog, SIMULATOR_DEFAULT_MODEL_ID, simulator_in_catalog};
 use sage_workbench_store::SessionEventStore;
 
 const MAX_PROMPT_BYTES: usize = 100_000;
@@ -178,7 +176,7 @@ pub(crate) async fn send_simulated_prompt(
     if harness_id != SIMULATOR_ID {
         return Err("install and initialize this harness before sending a prompt".into());
     }
-    if !crate::harnesses::simulator_in_catalog() {
+    if !simulator_in_catalog() {
         return Err("the development simulator is not part of this build".into());
     }
     let advertised_models = state

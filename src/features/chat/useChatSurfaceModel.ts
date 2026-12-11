@@ -341,6 +341,10 @@ export function useChatSurfaceModel({
     accessTarget: {
       bindingId: accessBindingId,
       draftChatId: headless || switching ? page?.chatId : undefined,
+      liveSessionId:
+        !headless && !switching
+          ? (page?.currentSessionId ?? undefined)
+          : undefined,
       endedPage: headless,
     },
     foregroundError: acpActions.error ?? chatError,

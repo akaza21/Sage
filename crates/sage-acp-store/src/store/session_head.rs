@@ -168,3 +168,19 @@ pub fn preceding_session(
         })
         .transpose()
 }
+
+/// Returns `(chat_id, binding_id)` for a durable session so access seeding can
+/// carry a chat's pre-session draft choice into session 1.
+pub fn session_chat_and_binding(
+    database: &Database,
+    session: &SageAgentSessionId,
+) -> Result<Option<(String, String)>, StoreError> {
+    Ok(database
+        .connection()
+        .query_row(
+            "SELECT chat_id, binding_id FROM agent_sessions WHERE id=?1",
+            [session.as_str()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?)
+}

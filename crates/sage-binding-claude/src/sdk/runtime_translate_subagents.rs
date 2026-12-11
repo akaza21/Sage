@@ -14,7 +14,9 @@ use super::super::{
 use super::diffs::DiffStore;
 use super::{SdkTranslator, TurnIds, map_locations};
 use sage_acp_core::ReplyStream;
-use sage_acp_core::{AdapterEvent, AdapterRuntimeError, ResourceMapper, sanitize_command_summary};
+use sage_acp_core::{
+    AdapterEvent, AdapterRuntimeError, ResourceMapper, sanitize_command_summary_with_roots,
+};
 use sage_acp_core::{
     normalized_label_text, normalized_text, sanitized_command_output, sanitized_content_output,
 };
@@ -173,14 +175,15 @@ impl SdkTranslator {
                     Some(label) => label,
                     None => safe_tool_label(&spec.label, &name)?,
                 };
+                let roots = resources.lexical_roots();
                 let input_summary = spec
                     .command
                     .as_deref()
-                    .and_then(|c| sanitize_command_summary(c).ok())
+                    .and_then(|c| sanitize_command_summary_with_roots(c, &roots).ok())
                     .or_else(|| {
                         spec.web_search_query
                             .as_deref()
-                            .and_then(|q| sanitize_command_summary(q).ok())
+                            .and_then(|q| sanitize_command_summary_with_roots(q, &roots).ok())
                     });
                 let payload = NormalizedPayload::ToolCall {
                     category: spec.category,

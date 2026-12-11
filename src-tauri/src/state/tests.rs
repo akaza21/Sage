@@ -14,7 +14,7 @@ fn app_state_shares_one_codex_registration_with_service_and_catalog() {
         state
             .acp
             .codex_registration()
-            .same_authority(&state.harnesses.codex_registration())
+            .same_authority(state.harnesses.binding_registry().codex_admission())
     );
 }
 

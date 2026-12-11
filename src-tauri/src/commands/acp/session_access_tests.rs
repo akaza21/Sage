@@ -573,7 +573,7 @@ fn claude_chat_in_plan(root: &std::path::Path) -> AppState {
             std::sync::Arc::clone(&registry),
         )
         .unwrap(),
-        harnesses: crate::harnesses::HarnessCatalog::with_registry(registry),
+        harnesses: sage_harness_catalog::HarnessCatalog::with_registry(registry),
         ..plain
     }
 }

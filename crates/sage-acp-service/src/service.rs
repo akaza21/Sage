@@ -56,6 +56,7 @@ mod page_bytes;
 pub(crate) use live_lanes::ChatRuntimeRelease;
 pub use live_lanes::{LIVE_RUNTIME_LANES, explicit_close_deadline};
 mod permission;
+mod view_model;
 #[cfg(all(test, feature = "fixture"))]
 pub(crate) use permission::tests::support::{
     admit_permission_request, service_with_pending_requests,

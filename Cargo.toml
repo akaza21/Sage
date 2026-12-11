@@ -26,13 +26,17 @@ sage-core = { path = "crates/sage-core" }
 sage-db = { path = "crates/sage-db" }
 sage-dev-bridge = { path = "crates/sage-dev-bridge" }
 sage-domain = { path = "crates/sage-domain" }
+sage-editor = { path = "crates/sage-editor" }
 sage-git = { path = "crates/sage-git" }
+sage-harness-catalog = { path = "crates/sage-harness-catalog" }
 sage-images = { path = "crates/sage-images" }
 sage-process = { path = "crates/sage-process" }
 sage-resource-monitor = { path = "crates/sage-resource-monitor" }
 sage-project = { path = "crates/sage-project" }
+sage-terminal = { path = "crates/sage-terminal" }
 sage-test-fixtures = { path = "crates/sage-test-fixtures" }
 sage-test-support = { path = "crates/sage-test-support" }
+sage-ui-model = { path = "crates/sage-ui-model" }
 sage-voice = { path = "crates/sage-voice" }
 sage-workbench-store = { path = "crates/sage-workbench-store" }
 sage-workspace = { path = "crates/sage-workspace" }

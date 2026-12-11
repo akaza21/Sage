@@ -1,7 +1,7 @@
 use serde_json::{Map, Value};
 
 use super::{ResourceMapper, StandardAcpTranslator};
-use sage_acp_core::sanitize_command_summary;
+use sage_acp_core::sanitize_command_summary_with_roots;
 use sage_acp_protocol::{
     contract::SafeText,
     intent::{SafeResourceLocation, ToolCategory, UnavailableResourceReason},
@@ -12,9 +12,10 @@ pub(super) fn command_input_patch(
     category: ToolCategory,
     update: &Map<String, Value>,
     has_existing_input: bool,
+    resources: &impl ResourceMapper,
 ) -> Option<Option<SafeText<65536>>> {
     if category == ToolCategory::WebSearch {
-        return web_search_query(update).map(sanitized_command_input);
+        return web_search_query(update).map(|q| sanitized_command_input(q, resources));
     }
     if category != ToolCategory::Execute {
         return None;
@@ -25,7 +26,11 @@ pub(super) fn command_input_patch(
             .get("command")
             .or_else(|| input.get("CommandLine"))
             .or_else(|| input.get("cmd"))?;
-        return Some(command.as_str().and_then(sanitized_command_input));
+        return Some(
+            command
+                .as_str()
+                .and_then(|cmd| sanitized_command_input(cmd, resources)),
+        );
     }
     if has_existing_input {
         return None;
@@ -34,7 +39,7 @@ pub(super) fn command_input_patch(
     if title.is_empty() || is_generic_execute_title(title) {
         return None;
     }
-    sanitized_command_input(title).map(Some)
+    sanitized_command_input(title, resources).map(Some)
 }
 
 pub(super) fn command_cwd(
@@ -117,8 +122,12 @@ impl StandardAcpTranslator {
     }
 }
 
-fn sanitized_command_input(command: &str) -> Option<SafeText<65536>> {
-    let shown = sanitize_command_summary(command).ok()?;
+fn sanitized_command_input(
+    command: &str,
+    resources: &impl ResourceMapper,
+) -> Option<SafeText<65536>> {
+    let roots = resources.lexical_roots();
+    let shown = sanitize_command_summary_with_roots(command, &roots).ok()?;
     let text = shown.as_str().trim();
     if text.is_empty() {
         return None;

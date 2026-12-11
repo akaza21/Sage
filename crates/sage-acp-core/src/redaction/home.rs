@@ -138,6 +138,10 @@ impl HomePrefix {
             .as_ref()
     }
 
+    pub(crate) fn as_str(&self) -> &str {
+        &self.path
+    }
+
     /// Replaces each whole occurrence of the home folder with `~`, keeping the
     /// separator that follows it as written. A `file://` URL that names the
     /// home folder becomes the plain `~` path.

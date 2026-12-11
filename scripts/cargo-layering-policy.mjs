@@ -10,6 +10,10 @@ const NO_DIRECT_SQL_CRATES = new Set([
   SHELL_CRATE,
   "sage-acp-runtime",
   "sage-acp-service",
+  "sage-editor",
+  "sage-harness-catalog",
+  "sage-terminal",
+  "sage-ui-model",
 ]);
 const BINDING_PREFIX = "sage-binding-";
 const STORE_CRATES = new Set(["sage-acp-store", "sage-workbench-store"]);
@@ -33,6 +37,8 @@ export const CRATE_LAYERS = Object.freeze({
   "sage-project": 1,
   "sage-resource-monitor": 1,
   "sage-acp-core": 2,
+  "sage-editor": 2,
+  "sage-terminal": 2,
   "sage-acp-store": 3,
   "sage-workbench-store": 3,
   "sage-binding-claude": 3,
@@ -40,9 +46,11 @@ export const CRATE_LAYERS = Object.freeze({
   "sage-binding-acp": 3,
   "sage-binding-codex": 3,
   "sage-acp-runtime": 4,
+  "sage-ui-model": 4,
   "sage-acp-service": 5,
   "sage-browser": 5,
   "sage-dev-bridge": 5,
+  "sage-harness-catalog": 5,
   sage: 6,
 });
 
@@ -73,7 +81,10 @@ function isBinding(name) {
 
 // Same-layer or downward edges that the layer order alone would admit.
 function forbiddenLayerEdgeError(from, to) {
-  if (from === SHELL_CRATE && isBinding(to)) {
+  if (
+    (from === SHELL_CRATE || from === "sage-harness-catalog") &&
+    isBinding(to)
+  ) {
     return `${from} may not depend directly on binding crate ${to} (route through sage-acp-service).`;
   }
   if (isBinding(from) && isBinding(to)) {
@@ -84,6 +95,12 @@ function forbiddenLayerEdgeError(from, to) {
   }
   if (from === "sage-acp-runtime" && isBinding(to)) {
     return `${from} may not depend on binding crate ${to}.`;
+  }
+  if (
+    from === "sage-ui-model" &&
+    (isBinding(to) || to === "sage-acp-runtime")
+  ) {
+    return `${from} may not depend on ${to}.`;
   }
   if (STORE_CRATES.has(from) && isBinding(to)) {
     return `${from} may not depend on binding crate ${to}.`;

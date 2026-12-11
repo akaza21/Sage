@@ -79,23 +79,16 @@ pub(super) fn sleep(
     item: &Map<String, Value>,
     lifecycle: ItemLifecycle,
 ) -> Result<ItemNormalization, IngressError> {
-    let duration = item
-        .get("durationMs")
-        .and_then(Value::as_u64)
-        .ok_or(IngressError::Malformed)?;
     let verb = if lifecycle.is_terminal() {
         "Waited"
     } else {
         "Waiting"
     };
-    row(
-        item,
-        lifecycle,
-        ToolCategory::Other,
-        &format!("{verb} {}", duration_label(duration)),
-        None,
-        None,
-    )
+    let label = match item.get("durationMs").and_then(Value::as_u64) {
+        Some(duration) => format!("{verb} {}", duration_label(duration)),
+        None => verb.to_owned(),
+    };
+    row(item, lifecycle, ToolCategory::Other, &label, None, None)
 }
 
 fn duration_label(millis: u64) -> String {
