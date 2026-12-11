@@ -35,11 +35,51 @@ function withChatMode(
   );
 }
 
-export async function loadChatAccess(sessionId: string): Promise<void> {
+const ACCESS_LABELS: Readonly<Record<SessionAccessMode, string>> = {
+  readOnly: "Read-only",
+  ask: "Ask",
+  workspaceWrite: "Workspace write",
+  acceptEdits: "Accept edits",
+  plan: "Plan",
+  auto: "Auto",
+  fullAccess: "Full access",
+};
+
+function formatAccessDowngrade(
+  downgrade: {
+    chosen: SessionAccessMode;
+    applied: SessionAccessMode;
+    reason: string;
+  },
+  candidates?: readonly { id: SessionAccessMode; label: string }[],
+): string {
+  const labelFor = (mode: SessionAccessMode) =>
+    candidates?.find((c) => c.id === mode)?.label ?? ACCESS_LABELS[mode];
+  const chosen = labelFor(downgrade.chosen);
+  const applied = labelFor(downgrade.applied);
+  if (downgrade.reason === "fallbackToDefault") {
+    return `Default access ${chosen} is not available here; using ${applied}.`;
+  }
+  return `Access stepped down from ${chosen} to ${applied} because this harness does not admit ${chosen}.`;
+}
+
+export async function loadChatAccess(
+  sessionId: string,
+  options?: { preserveError?: boolean },
+): Promise<void> {
   try {
-    const mode = await chatAccessChanges().get(sessionId);
+    const port = chatAccessChanges();
+    const [mode, view] = await Promise.all([
+      port.get(sessionId),
+      port.getView?.(sessionId).catch(() => null) ?? Promise.resolve(null),
+    ]);
+    const downgradeMessage = view?.downgrade
+      ? formatAccessDowngrade(view.downgrade, view.candidates)
+      : null;
     store.setState((state) => ({
       modes: withChatMode(state.modes, sessionId, mode),
+      error:
+        options?.preserveError && state.error ? state.error : downgradeMessage,
     }));
   } catch {
     store.setState({ error: "This chat's access could not be loaded." });
@@ -74,7 +114,7 @@ export async function chooseChatAccess(
     store.setState({
       error: "This chat's access could not be changed. Try again.",
     });
-    await loadChatAccess(sessionId);
+    await loadChatAccess(sessionId, { preserveError: true });
     return false;
   }
 }
@@ -107,7 +147,7 @@ export async function grantChatAccess(
     store.setState({
       error: "This access was not granted. Confirm again.",
     });
-    await loadChatAccess(sessionId);
+    await loadChatAccess(sessionId, { preserveError: true });
     return false;
   }
 }

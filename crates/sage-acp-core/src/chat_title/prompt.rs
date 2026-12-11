@@ -73,7 +73,14 @@ pub fn prompt_title(text: &str) -> Option<String> {
     let mut title = String::new();
     let mut characters = 0;
     let mut truncated = prefix_truncated;
-    for (index, word) in content.split_whitespace().enumerate() {
+    let words: Vec<&str> = content.split_whitespace().collect();
+    let start_index = if words.len() > 1 && words[0].chars().count() > TITLE_CHARS {
+        truncated = true;
+        1
+    } else {
+        0
+    };
+    for (index, word) in words[start_index..].iter().copied().enumerate() {
         if index == TITLE_WORDS {
             truncated = true;
             break;
@@ -104,7 +111,12 @@ pub fn prompt_title(text: &str) -> Option<String> {
             break;
         }
     }
-    let mut title = title.trim_end_matches(trailing_punctuation);
+    let cleaned = if truncated {
+        trim_unbalanced_word_start_openers(&title)
+    } else {
+        title.clone()
+    };
+    let mut title = cleaned.trim_end_matches(trailing_punctuation);
     while truncated
         && let Some(last) = title.split_whitespace().next_back()
         && CONNECTORS
@@ -116,6 +128,72 @@ pub fn prompt_title(text: &str) -> Option<String> {
             .trim_end_matches(trailing_punctuation);
     }
     super::canonical_chat_title(title).ok()
+}
+
+/// Trims an unclosed opening delimiter introduced at a word start (`"`, `'`, `` ` ``,
+/// `(`, `[`, `{`) when a prompt title was truncated mid-span. In-word apostrophes
+/// (`don't`, `Pi's`) and balanced inline backticks (`` `cargo test` ``) are untouched.
+fn trim_unbalanced_word_start_openers(title: &str) -> String {
+    let mut result = title.to_owned();
+    for (open, close) in [
+        ('"', '"'),
+        ('\'', '\''),
+        ('`', '`'),
+        ('(', ')'),
+        ('[', ']'),
+        ('{', '}'),
+    ] {
+        let mut open_pos: Option<usize> = None;
+        let mut depth = 0usize;
+        let bytes = result.as_bytes();
+        for (idx, ch) in result.char_indices() {
+            let at_word_start = idx == 0 || bytes[idx - 1].is_ascii_whitespace();
+            if open == close {
+                if ch == open {
+                    if depth == 0 {
+                        if at_word_start {
+                            depth = 1;
+                            open_pos = Some(idx);
+                        }
+                    } else {
+                        // Ignore in-word apostrophes like `don't` while inside a `'...'` span.
+                        let next_is_alnum = result[idx + ch.len_utf8()..]
+                            .chars()
+                            .next()
+                            .is_some_and(char::is_alphanumeric);
+                        if !(open == '\'' && !at_word_start && next_is_alnum) {
+                            depth = 0;
+                            open_pos = None;
+                        }
+                    }
+                }
+            } else if ch == open {
+                if depth == 0 && at_word_start {
+                    open_pos = Some(idx);
+                }
+                if open_pos.is_some() {
+                    depth += 1;
+                }
+            } else if ch == close && depth > 0 {
+                depth -= 1;
+                if depth == 0 {
+                    open_pos = None;
+                }
+            }
+        }
+        if depth > 0
+            && let Some(pos) = open_pos
+        {
+            let before = result[..pos].trim_end();
+            if !before.is_empty() {
+                result = before.to_owned();
+            } else {
+                // Entire remaining title starts with an unclosed opener: strip just the opener.
+                result = result[pos + open.len_utf8()..].trim_start().to_owned();
+            }
+        }
+    }
+    result
 }
 
 #[cfg(test)]
@@ -270,6 +348,25 @@ mod tests {
         assert_eq!(
             prompt_title(&format!("{}é\nFix Sage", " ".repeat(4095))),
             None
+        );
+        // Unbalanced quotes/openers trimmed on truncation; balanced backticks and
+        // in-word apostrophes (`don't`, `Pi's`) stay untouched.
+        assert_eq!(
+            prompt_title(r#"Explain "why does the idle park warn" in logs"#),
+            Some("Chat: Explain".into())
+        );
+        assert_eq!(
+            prompt_title("Run `cargo test -p sage-acp-core --lib`"),
+            Some("Chat: Run `cargo test -p sage-acp-core --lib`".into())
+        );
+        assert_eq!(
+            prompt_title("Why don't Pi's session retries keep workspace edits enabled today?"),
+            Some("Chat: Why don't Pi's session retries keep".into())
+        );
+        let leading_overlong = format!("{} fix Codex floor version policy", "x".repeat(60));
+        assert_eq!(
+            prompt_title(&leading_overlong),
+            Some("Chat: fix Codex floor version policy".into())
         );
     }
 }

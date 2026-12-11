@@ -1,0 +1,36 @@
+[package]
+name = "sage-harness-catalog"
+description = "Portable harness catalog, discovery state, model/usage lookup, draft commands, and published release update checks for Sage."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+sage-acp-core.workspace = true
+sage-acp-protocol.workspace = true
+sage-acp-service.workspace = true
+sage-acp-store.workspace = true
+sage-core.workspace = true
+sage-domain.workspace = true
+sage-workbench-store.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+sage-acp-core = { workspace = true, features = ["test-support"] }
+sage-acp-service = { workspace = true, features = ["test-support"] }
+sage-binding-acp = { workspace = true, features = ["test-support"] }
+sage-binding-claude = { workspace = true, features = ["test-support"] }
+sage-binding-codex = { workspace = true, features = ["test-support"] }
+sage-test-support.workspace = true
+
+[features]
+fixture = ["sage-acp-service/fixture"]
+test-support = []

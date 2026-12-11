@@ -93,7 +93,7 @@ impl StandardAcpTranslator {
             .insert(id.as_str().to_owned(), category);
         self.store_command_snapshot(id.as_str(), retained);
         let (output_summary, _) = self.command_snapshot(id.as_str());
-        let input_summary = command_input_patch(category, update, false)
+        let input_summary = command_input_patch(category, update, false, resources)
             .flatten()
             .or_else(|| browse_tool_summary("toolInput", update));
         if let Some(summary) = input_summary.as_ref() {
@@ -197,8 +197,12 @@ impl StandardAcpTranslator {
         let command = category == ToolCategory::Execute;
         let protocol_locations = path_locations(category, update, resources)?;
         let patch = output_payload(category, update, protocol_locations.clone())?;
-        let input_summary =
-            command_input_patch(category, update, self.tool_inputs.contains_key(id.as_str()));
+        let input_summary = command_input_patch(
+            category,
+            update,
+            self.tool_inputs.contains_key(id.as_str()),
+            resources,
+        );
         let input_changed = input_summary
             .as_ref()
             .is_some_and(|input| self.tool_inputs.get(id.as_str()) != input.as_ref());

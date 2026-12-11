@@ -12,7 +12,7 @@ use sage_acp_protocol::{
 };
 
 use super::super::{
-    CodexAdapter, IncomingEvent, IngressDisposition, IngressError,
+    CodexAdapter, IncomingEvent, IngressDisposition, IngressError, record_unprojected,
     support::{identity, sanitize, text},
 };
 
@@ -29,8 +29,20 @@ pub(super) fn warning(
     adapter: &mut CodexAdapter,
     params: &Map<String, Value>,
 ) -> Result<IngressDisposition, IngressError> {
-    let thread = optional_text(params, "threadId", ID_BYTES)?;
-    let message = human(params, "message")?;
+    let thread = match params.get("threadId") {
+        None | Some(Value::Null) => None,
+        Some(_) => match text(params, "threadId", ID_BYTES) {
+            Ok(thread) => Some(thread),
+            Err(_) => {
+                record_unprojected("warning");
+                return Ok(IngressDisposition::IgnoredLate);
+            }
+        },
+    };
+    let Some(message) = human(params, "message") else {
+        record_unprojected("warning");
+        return Ok(IngressDisposition::IgnoredLate);
+    };
     let mut notice = notice(
         SessionNoticeLevel::Warning,
         "codex",
@@ -78,14 +90,18 @@ pub(super) fn guardian_warning(
     adapter: &CodexAdapter,
     params: &Map<String, Value>,
 ) -> Result<IngressDisposition, IngressError> {
-    let thread = text(params, "threadId", ID_BYTES)?;
+    let Ok(thread) = text(params, "threadId", ID_BYTES) else {
+        record_unprojected("guardianWarning");
+        return Ok(IngressDisposition::IgnoredLate);
+    };
+    let Some(message) = human(params, "message") else {
+        record_unprojected("guardianWarning");
+        return Ok(IngressDisposition::IgnoredLate);
+    };
     let notice = notice(
         SessionNoticeLevel::Warning,
         "codex approval reviewer",
-        format!(
-            "Codex approval reviewer warning: {}",
-            human(params, "message")?
-        ),
+        format!("Codex approval reviewer warning: {message}"),
     )?;
     if adapter.bound_thread_id().is_none() {
         return Ok(IngressDisposition::IgnoredLate);
@@ -97,15 +113,18 @@ pub(super) fn config_warning(
     adapter: &mut CodexAdapter,
     params: &Map<String, Value>,
 ) -> Result<IngressDisposition, IngressError> {
-    let summary = human(params, "summary")?;
+    let Some(summary) = human(params, "summary") else {
+        record_unprojected("configWarning");
+        return Ok(IngressDisposition::IgnoredLate);
+    };
     let mut message = format!("Codex configuration problem: {summary}");
-    if let Some(name) = optional_text(params, "path", usize::MAX)?.and_then(file_name) {
+    if let Some(name) = text(params, "path", usize::MAX).ok().and_then(file_name) {
         let _ = write!(message, "\nIn {name}");
         if let Some(line) = start_line(params) {
             let _ = write!(message, ", line {line}");
         }
     }
-    let details = optional_human(params, "details")?;
+    let details = human(params, "details");
     if let Some(details) = &details {
         let _ = write!(message, "\n{details}");
     }
@@ -128,8 +147,12 @@ pub(super) fn deprecation_notice(
     adapter: &mut CodexAdapter,
     params: &Map<String, Value>,
 ) -> Result<IngressDisposition, IngressError> {
-    let mut message = format!("Codex deprecation notice: {}", human(params, "summary")?);
-    if let Some(details) = optional_human(params, "details")? {
+    let Some(summary) = human(params, "summary") else {
+        record_unprojected("deprecationNotice");
+        return Ok(IngressDisposition::IgnoredLate);
+    };
+    let mut message = format!("Codex deprecation notice: {summary}");
+    if let Some(details) = human(params, "details") {
         let _ = write!(message, "\n{details}");
     }
     thread_less(
@@ -146,16 +169,26 @@ pub(super) fn model_rerouted(
     adapter: &CodexAdapter,
     params: &Map<String, Value>,
 ) -> Result<IngressDisposition, IngressError> {
-    let from = text(params, "fromModel", MODEL_BYTES)?;
-    let to = text(params, "toModel", MODEL_BYTES)?;
-    let reason = match text(params, "reason", usize::MAX)? {
-        "highRiskCyberActivity" => "because it flagged possible high-risk cybersecurity activity",
-        _ => "for a safety reason",
-    };
-    let Some(session) = turn_session(adapter, params)? else {
+    let Some(session) = informational_session(adapter, params)? else {
         return Ok(IngressDisposition::IgnoredLate);
     };
-    let model_id = RequiredText::new("modelId", to).map_err(|_| IngressError::Malformed)?;
+    let (Ok(from), Ok(to)) = (
+        text(params, "fromModel", MODEL_BYTES),
+        text(params, "toModel", MODEL_BYTES),
+    ) else {
+        record_unprojected("model/rerouted");
+        return Ok(IngressDisposition::IgnoredLate);
+    };
+    let Ok(model_id) = RequiredText::new("modelId", to) else {
+        record_unprojected("model/rerouted");
+        return Ok(IngressDisposition::IgnoredLate);
+    };
+    let reason = match text(params, "reason", usize::MAX).ok() {
+        Some("highRiskCyberActivity") => {
+            "because it flagged possible high-risk cybersecurity activity"
+        }
+        _ => "for a safety reason",
+    };
     let notice = notice(
         SessionNoticeLevel::Warning,
         "codex model",
@@ -181,15 +214,16 @@ pub(super) fn model_verification(
     adapter: &CodexAdapter,
     params: &Map<String, Value>,
 ) -> Result<IngressDisposition, IngressError> {
-    let trusted_access = params
-        .get("verifications")
-        .and_then(Value::as_array)
-        .ok_or(IngressError::Malformed)?
-        .iter()
-        .any(|verification| verification.as_str() == Some("trustedAccessForCyber"));
-    let Some(session) = turn_session(adapter, params)? else {
+    let Some(session) = informational_session(adapter, params)? else {
         return Ok(IngressDisposition::IgnoredLate);
     };
+    let Some(verifications) = params.get("verifications").and_then(Value::as_array) else {
+        record_unprojected("model/verification");
+        return Ok(IngressDisposition::IgnoredLate);
+    };
+    let trusted_access = verifications
+        .iter()
+        .any(|verification| verification.as_str() == Some("trustedAccessForCyber"));
     if !trusted_access {
         return Ok(IngressDisposition::IgnoredLate);
     }
@@ -210,7 +244,9 @@ pub(super) fn model_safety_buffering(
     adapter: &CodexAdapter,
     params: &Map<String, Value>,
 ) -> Result<IngressDisposition, IngressError> {
-    turn_session(adapter, params)?;
+    if informational_session(adapter, params)?.is_none() {
+        record_unprojected("model/safetyBuffering/updated");
+    }
     Ok(IngressDisposition::IgnoredLate)
 }
 
@@ -235,8 +271,8 @@ pub(super) fn auth_recovery(
         clean(provider, MODEL_BYTES)
     );
     match human(params, "message") {
-        Ok(detail) => _ = write!(message, ": {detail}"),
-        Err(_) => message.push('.'),
+        Some(detail) => _ = write!(message, ": {detail}"),
+        None => message.push('.'),
     }
     single(
         session,
@@ -248,18 +284,14 @@ pub(super) fn world_writable_warning(
     adapter: &mut CodexAdapter,
     params: &Map<String, Value>,
 ) -> Result<IngressDisposition, IngressError> {
-    let samples = params
-        .get("samplePaths")
-        .and_then(Value::as_array)
-        .ok_or(IngressError::Malformed)?;
-    let extra = params
-        .get("extraCount")
-        .and_then(Value::as_u64)
-        .ok_or(IngressError::Malformed)?;
-    let failed_scan = params
-        .get("failedScan")
-        .and_then(Value::as_bool)
-        .ok_or(IngressError::Malformed)?;
+    let (Some(samples), Some(extra), Some(failed_scan)) = (
+        params.get("samplePaths").and_then(Value::as_array),
+        params.get("extraCount").and_then(Value::as_u64),
+        params.get("failedScan").and_then(Value::as_bool),
+    ) else {
+        record_unprojected("windows/worldWritableWarning");
+        return Ok(IngressDisposition::IgnoredLate);
+    };
     let mut message = String::from(
         "Codex's Windows sandbox cannot protect folders that other users can write to.",
     );
@@ -267,8 +299,11 @@ pub(super) fn world_writable_warning(
         let total = extra.saturating_add(samples.len() as u64);
         let _ = write!(message, " It found {total}");
         let mut separator = ", including ";
-        for path in samples.iter().take(SAMPLE_FOLDERS) {
-            let path = path.as_str().ok_or(IngressError::Malformed)?;
+        for path in samples
+            .iter()
+            .take(SAMPLE_FOLDERS)
+            .filter_map(Value::as_str)
+        {
             if let Some(name) = file_name(path) {
                 let _ = write!(message, "{separator}{name}");
                 separator = ", ";
@@ -298,16 +333,16 @@ fn thread_less(
     }
 }
 
-pub(super) fn turn_session(
+fn turn_session(
     adapter: &CodexAdapter,
     params: &Map<String, Value>,
 ) -> Result<Option<ScopedExternalId>, IngressError> {
     let thread = text(params, "threadId", ID_BYTES)?;
-    let turn = text(params, "turnId", ID_BYTES)?;
     if adapter.bound_thread_id().is_none() {
         return Ok(None);
     }
     let session = adapter.thread_session_id(thread).map_err(identity)?;
+    let turn = text(params, "turnId", ID_BYTES)?;
     if adapter.expect_turn(turn).is_ok() {
         Ok(Some(session))
     } else if adapter.has_active_turn() {
@@ -357,35 +392,11 @@ fn diagnostic(mut event: SessionScopedEvent) -> SessionScopedEvent {
     event
 }
 
-fn optional_text<'a>(
-    params: &'a Map<String, Value>,
-    key: &str,
-    max: usize,
-) -> Result<Option<&'a str>, IngressError> {
-    match params.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(_) => text(params, key, max).map(Some),
-    }
-}
-
-pub(super) fn human(params: &Map<String, Value>, key: &str) -> Result<String, IngressError> {
-    let value = params
-        .get(key)
-        .and_then(Value::as_str)
-        .ok_or(IngressError::Malformed)?;
+pub(super) fn human(params: &Map<String, Value>, key: &str) -> Option<String> {
+    let value = params.get(key)?.as_str()?;
     let value = sanitize(&neutralized(value, true));
     let value = clip(value.trim(), PART_BYTES);
-    if value.is_empty() {
-        return Err(IngressError::Malformed);
-    }
-    Ok(value)
-}
-
-fn optional_human(params: &Map<String, Value>, key: &str) -> Result<Option<String>, IngressError> {
-    match params.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(_) => human(params, key).map(Some),
-    }
+    (!value.is_empty()).then_some(value)
 }
 
 fn clean(value: &str, max: usize) -> String {

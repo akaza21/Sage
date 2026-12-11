@@ -192,8 +192,8 @@ fn mcp_progress_of_a_finished_turn_is_ignored_and_a_foreign_or_malformed_one_is_
         "threadId":"thread-1","turnId":"turn-1","itemId":"mcp-1"
     }}));
     assert_eq!(
-        refusal(adapter.ingest(&missing_message, &MAPPER)),
-        Some(IngressError::Malformed)
+        adapter.ingest(&missing_message, &MAPPER).unwrap(),
+        IngressDisposition::IgnoredLate
     );
 
     adapter
@@ -364,7 +364,7 @@ fn a_turnless_hook_is_a_session_activity_without_any_turn() {
 }
 
 #[test]
-fn a_hook_with_a_foreign_thread_or_an_invalid_run_is_refused() {
+fn a_hook_with_a_foreign_thread_is_refused_while_invalid_run_metadata_degrades_safely() {
     let mut adapter = running_adapter();
     let mut foreign: Value =
         serde_json::from_slice(&hook("hook/started", json!("turn-1"), "running", json!([])))
@@ -378,8 +378,6 @@ fn a_hook_with_a_foreign_thread_or_an_invalid_run_is_refused() {
     for (field, value) in [
         ("eventName", json!(7)),
         ("displayOrder", json!("first")),
-        ("statusMessage", json!(7)),
-        ("entries", json!(["not an entry"])),
         ("id", json!("")),
     ] {
         let mut invalid: Value =
@@ -387,26 +385,45 @@ fn a_hook_with_a_foreign_thread_or_an_invalid_run_is_refused() {
                 .unwrap();
         invalid["params"]["run"][field] = value;
         assert_eq!(
-            refusal(adapter.ingest(&frame(invalid), &MAPPER)),
-            Some(IngressError::Malformed),
-            "{field} must be validated"
+            adapter.ingest(&frame(invalid), &MAPPER).unwrap(),
+            IngressDisposition::IgnoredLate,
+            "{field} must degrade without tearing down the session"
         );
     }
+    for (method, status, field, value) in [
+        ("hook/started", "running", "statusMessage", json!(7)),
+        (
+            "hook/completed",
+            "completed",
+            "entries",
+            json!(["not an entry"]),
+        ),
+    ] {
+        let mut tolerant: Value =
+            serde_json::from_slice(&hook(method, json!("turn-1"), status, json!([]))).unwrap();
+        tolerant["params"]["run"][field] = value;
+        let row = hook_activity(adapter.ingest(&frame(tolerant), &MAPPER));
+        assert_eq!(row.progress, None, "{field} must fall back cleanly");
+    }
     assert_eq!(
-        refusal(adapter.ingest(
-            &hook("hook/started", json!("turn-1"), "completed", json!([])),
-            &MAPPER
-        )),
-        Some(IngressError::Malformed),
-        "a started hook must be running"
+        adapter
+            .ingest(
+                &hook("hook/started", json!("turn-1"), "completed", json!([])),
+                &MAPPER
+            )
+            .unwrap(),
+        IngressDisposition::IgnoredLate,
+        "a mismatched started hook status must degrade safely"
     );
     assert_eq!(
-        refusal(adapter.ingest(
-            &hook("hook/completed", json!("turn-1"), "running", json!([])),
-            &MAPPER
-        )),
-        Some(IngressError::Malformed),
-        "a completed hook must be terminal"
+        adapter
+            .ingest(
+                &hook("hook/completed", json!("turn-1"), "running", json!([])),
+                &MAPPER
+            )
+            .unwrap(),
+        IngressDisposition::IgnoredLate,
+        "a mismatched completed hook status must degrade safely"
     );
 }
 

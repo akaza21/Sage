@@ -78,7 +78,7 @@ fn observed_version(reported_version: &str) -> Option<&str> {
 
 fn observed_capability_evidence(build: ObservedBuild<'_>) -> OptionalCapabilities {
     if build.characterisation.runs_tested_features()
-        && sage_acp_protocol::codex_compatibility::observed_capabilities(build.reported_version)
+        && sage_acp_protocol::codex_compatibility::codex_build_policy(build.reported_version)
             .session_extensions
     {
         PROVEN_OPTIONAL_CAPABILITIES
@@ -374,6 +374,7 @@ mod tests {
             "codex-cli 0.167.0",
             "codex-cli 0.167.1",
             "codex-cli 0.170.0",
+            "codex-cli 0.175.0",
         ] {
             let (snapshot, models) = projected_capabilities(
                 &pinned(),

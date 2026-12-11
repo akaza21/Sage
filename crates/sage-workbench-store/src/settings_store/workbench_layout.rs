@@ -1,52 +1,14 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use sage_core::error::AppResult;
 use sage_db::error::SqliteResultExt;
-use serde::{Deserialize, Serialize};
+use sage_domain::chat::{WorkbenchLayout, WorkbenchWindowMode};
 
 use super::SettingsStore;
 
-const EDITOR_TOOL_RAIL: (u16, u16, u16) = (200, 272, 420);
-
-const AGENT_SIDEBAR: (u16, u16, u16) = (256, 256, 456);
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum WorkbenchWindowMode {
-    #[default]
-    Agent,
-    Editor,
-}
-
-impl WorkbenchWindowMode {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Agent => "agent",
-            Self::Editor => "editor",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct WorkbenchLayout {
-    pub editor_tool_rail_width: f64,
-    pub window_mode: WorkbenchWindowMode,
-
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent_sidebar_width: Option<f64>,
-
-    #[serde(default)]
-    pub agent_pane_open: bool,
-
-    #[serde(default)]
-    pub agent_pane_maximized: bool,
-}
-
-fn clamped(value: f64, (min, default, max): (u16, u16, u16)) -> u16 {
-    if value.is_finite() {
-        value.round().clamp(f64::from(min), f64::from(max)) as u16
-    } else {
-        default
+fn mode_as_str(mode: WorkbenchWindowMode) -> &'static str {
+    match mode {
+        WorkbenchWindowMode::Agent => "agent",
+        WorkbenchWindowMode::Editor => "editor",
     }
 }
 
@@ -109,12 +71,7 @@ impl SettingsStore {
     }
 
     pub fn set_workbench_layout(&self, layout: WorkbenchLayout) -> AppResult<WorkbenchLayout> {
-        let rail = clamped(layout.editor_tool_rail_width, EDITOR_TOOL_RAIL);
-        let sidebar = layout
-            .agent_sidebar_width
-            .map(|width| clamped(width, AGENT_SIDEBAR));
-
-        let maximized = layout.agent_pane_open && layout.agent_pane_maximized;
+        let (rail, sidebar, maximized) = layout.normalized_widths();
         let connection = self
             .0
             .lock()
@@ -133,7 +90,7 @@ impl SettingsStore {
                    agent_pane_maximized=excluded.agent_pane_maximized",
                 params![
                     rail,
-                    layout.window_mode.as_str(),
+                    mode_as_str(layout.window_mode),
                     sidebar,
                     layout.agent_pane_open,
                     maximized

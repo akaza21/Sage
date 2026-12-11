@@ -273,3 +273,52 @@ fn a_session_carries_its_predecessors_narrower_mode_only() {
         None
     );
 }
+
+#[test]
+fn draft_access_choice_seeds_non_permissive_mode_and_gates_permissive_modes() {
+    use crate::DraftSeedOutcome;
+    use sage_acp_protocol::access_mode::SessionAccessMode::WorkspaceWrite;
+
+    let store = store();
+    store
+        .set_chat_draft_access("chat-1", "pi-rpc", WorkspaceWrite, 100)
+        .unwrap();
+    let draft = store.chat_draft_access("chat-1").unwrap().unwrap();
+    assert_eq!(draft.binding_id, "pi-rpc");
+    assert_eq!(draft.mode, WorkspaceWrite);
+
+    // Mismatched binding does not seed.
+    assert_eq!(
+        store
+            .seed_session_from_draft_access("chat-1", "session-1", "codex-app-server", 101)
+            .unwrap(),
+        DraftSeedOutcome::None
+    );
+    assert_eq!(store.chat_access("session-1").unwrap(), None);
+
+    // Matching binding applies non-permissive draft and clears draft row.
+    assert_eq!(
+        store
+            .seed_session_from_draft_access("chat-1", "session-1", "pi-rpc", 102)
+            .unwrap(),
+        DraftSeedOutcome::Applied(WorkspaceWrite)
+    );
+    assert_eq!(
+        store.chat_access("session-1").unwrap(),
+        Some(WorkspaceWrite)
+    );
+    assert_eq!(store.chat_draft_access("chat-1").unwrap(), None);
+
+    // Permissive draft NEVER writes chat_access_choices directly — requires confirmation!
+    store
+        .set_chat_draft_access("chat-2", "codex-app-server", FullAccess, 200)
+        .unwrap();
+    assert_eq!(
+        store
+            .seed_session_from_draft_access("chat-2", "session-2", "codex-app-server", 201)
+            .unwrap(),
+        DraftSeedOutcome::RequiresConfirmation(FullAccess)
+    );
+    assert_eq!(store.chat_access("session-2").unwrap(), None);
+    assert!(store.chat_draft_access("chat-2").unwrap().is_some());
+}

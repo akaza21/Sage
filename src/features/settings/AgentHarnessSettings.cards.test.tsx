@@ -124,11 +124,12 @@ it("renders provider cards grouped by status, sorted alphabetically, with inline
   expect(within(pi).getByText("Update 1.1.0")).toBeVisible();
   expect(within(pi).getByText("/usr/local/bin/pi")).toBeVisible();
   expect(pi.querySelector('[data-harness-icon="pi"]')).not.toBeNull();
-  expect(within(pi).getByRole("button", { name: "Set active" })).toBeVisible();
-  expect(within(pi).getByRole("button", { name: "Configure" })).toHaveAttribute(
-    "aria-expanded",
-    "false",
-  );
+  expect(
+    within(pi).getByRole("button", { name: "Set active: Pi" }),
+  ).toBeVisible();
+  expect(
+    within(pi).getByRole("button", { name: "Configure Pi" }),
+  ).toHaveAttribute("aria-expanded", "false");
 
   const blocked = await card("Blocked");
   expect(within(blocked).getByText("Unavailable")).toBeVisible();
@@ -136,7 +137,7 @@ it("renders provider cards grouped by status, sorted alphabetically, with inline
     within(blocked).getByText("Blocked needs Node.js installed."),
   ).toBeVisible();
   expect(
-    within(blocked).getByRole("button", { name: "Configure" }),
+    within(blocked).getByRole("button", { name: "Configure Blocked" }),
   ).toBeVisible();
   expect(blocked.querySelector('[data-harness-icon="generic"]')).not.toBeNull();
 
@@ -199,7 +200,9 @@ it("marks a signed-out harness as needing sign-in with inline command and lazy d
   expect(within(signedOut).getByText("Sign-in needed")).toBeVisible();
   expect(within(signedOut).getByText("Not signed in.")).toBeVisible();
   expect(within(signedOut).getByText("cli auth login")).toBeVisible();
-  fireEvent.click(within(signedOut).getByRole("button", { name: "Configure" }));
+  fireEvent.click(
+    within(signedOut).getByRole("button", { name: "Configure CLI agent" }),
+  );
   expect(
     await within(signedOut).findByText(
       (_, node) =>
@@ -222,7 +225,7 @@ it("keeps a harness's configuration drawer collapsed until Configure is clicked"
   const pi = await card("Pi");
   expect(within(pi).getByText("pi")).toBeVisible();
   expect(within(pi).queryByLabelText("Binary path override")).toBeNull();
-  const configure = within(pi).getByRole("button", { name: "Configure" });
+  const configure = within(pi).getByRole("button", { name: "Configure Pi" });
   expect(configure).toHaveAttribute("aria-expanded", "false");
   fireEvent.click(configure);
   expect(configure).toHaveAttribute("aria-expanded", "true");

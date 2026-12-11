@@ -75,8 +75,7 @@ pub use delegation::store_queries::{
 pub use delegation::{
     DelegatedSubthreadRead, DelegatedSubthreadSummary, MAX_DELEGATION_DEPTH, WorkspaceMode,
 };
-pub use editor_persistence::PersistedEditorBuffer;
-pub use editor_persistence::replace_record::{ReplaceRecord, ReplaceRecordStore};
+pub use editor_persistence::replace_record::ReplaceRecordStore;
 pub use editor_persistence::store::EditorBufferStore;
 pub use file_operations::trash::{
     TrashIntentRecord, admit_trash_request, clear_trash_intent, load_trash_intent, load_trash_root,
@@ -108,7 +107,6 @@ pub use session_events::SessionEventStore;
 pub use session_events::store::legacy_welcome_fixture::seed_legacy_welcome;
 pub use settings_store::SettingsStore;
 pub use settings_store::access::SessionAccessModes;
-pub use settings_store::agent_chat_split::AgentChatSplit;
 pub use settings_store::agent_rail_view::{AgentRailOrdering, AgentRailOrganize, AgentRailView};
 pub use settings_store::artifact_preferences::ArtifactPreferences;
 pub use settings_store::browser_developer::{ALLOWED_CDP_METHODS, CdpAuditRecord};
@@ -116,6 +114,7 @@ pub use settings_store::browser_download_folder::DownloadFolderRecord;
 pub use settings_store::browser_preferences::BrowserPreferences;
 pub use settings_store::browser_site_permissions::{MAX_SITE_ORIGIN_BYTES, MAX_SITE_PERMISSIONS};
 pub use settings_store::chat_access::{ACCESS_CONFIRMATION_MILLIS, forget_removed_chat_access};
+pub use settings_store::chat_access_draft::{ChatDraftAccessChoice, DraftSeedOutcome};
 pub use settings_store::chat_goals::ChatGoalRecord;
 pub use settings_store::chat_pull_requests::{ChatPullRequest, PullRequestState};
 pub use settings_store::chat_read_marks::{ChatReadMark, ChatReadMarkWrite, ChatReadMarks};
@@ -131,7 +130,6 @@ pub use settings_store::ui_appearance::{
 };
 pub use settings_store::voice_preferences::VoicePreferences;
 pub use settings_store::window_placement::WindowPlacement;
-pub use settings_store::workbench_layout::{WorkbenchLayout, WorkbenchWindowMode};
 pub use side_chat_storage::SideChatStore;
 pub use workbench::persistence::bootstrap::BrowserTabNumberStore;
 pub use workbench::persistence::harness_catalog::HarnessCatalogRestore;

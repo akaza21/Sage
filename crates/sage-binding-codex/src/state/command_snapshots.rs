@@ -31,6 +31,7 @@ pub(crate) enum CommandStatus {
     Completed,
     Failed,
     Declined,
+    Cancelled,
 }
 
 impl CommandStatus {
@@ -38,12 +39,14 @@ impl CommandStatus {
         !matches!(self, Self::InProgress)
     }
 
-    pub(crate) fn as_str(self) -> &'static str {
+    pub(crate) fn to_tool_state(self) -> sage_acp_protocol::lifecycle::ToolState {
+        use sage_acp_protocol::lifecycle::ToolState;
         match self {
-            Self::InProgress => "inProgress",
-            Self::Completed => "completed",
-            Self::Failed => "failed",
-            Self::Declined => "declined",
+            Self::InProgress => ToolState::InProgress,
+            Self::Completed => ToolState::Completed,
+            Self::Failed => ToolState::Failed,
+            Self::Declined => ToolState::Declined,
+            Self::Cancelled => ToolState::Cancelled,
         }
     }
 }
@@ -116,7 +119,7 @@ impl CommandItemSnapshots {
         declarations: &DeclaredTestCommands,
         terminal: bool,
     ) -> Result<MaterializedCommandItem, IngressError> {
-        let status = parse_status(item)?;
+        let status = parse_status(item, terminal);
         let mut next = self.values.get(item_id).cloned().unwrap_or_default();
         if let Some(command) = raw_command(item) {
             next.activity = declarations.activity_for(command);
@@ -139,7 +142,7 @@ impl CommandItemSnapshots {
                     }
                 }
                 Value::Null => next.stream.clear(),
-                _ => return Err(IngressError::Malformed),
+                _ => crate::incoming::record_unprojected("commandExecution.aggregatedOutput"),
             }
         }
         if terminal || status.is_terminal() {
@@ -317,17 +320,24 @@ fn raw_command(item: &Map<String, Value>) -> Option<&str> {
         .filter(|value| !value.is_empty() && !value.contains('\0'))
 }
 
-fn parse_status(item: &Map<String, Value>) -> Result<CommandStatus, IngressError> {
-    match item
-        .get("status")
-        .and_then(Value::as_str)
-        .unwrap_or("inProgress")
-    {
-        "inProgress" => Ok(CommandStatus::InProgress),
-        "completed" => Ok(CommandStatus::Completed),
-        "failed" => Ok(CommandStatus::Failed),
-        "declined" => Ok(CommandStatus::Declined),
-        _ => Err(IngressError::Malformed),
+fn parse_status(item: &Map<String, Value>, terminal: bool) -> CommandStatus {
+    let Some(raw) = item.get("status").and_then(Value::as_str) else {
+        return CommandStatus::InProgress;
+    };
+    match raw {
+        "inProgress" => CommandStatus::InProgress,
+        "completed" => CommandStatus::Completed,
+        "failed" => CommandStatus::Failed,
+        "declined" => CommandStatus::Declined,
+        "cancelled" | "canceled" => CommandStatus::Cancelled,
+        _ => {
+            crate::incoming::record_unprojected("commandExecution.status");
+            if terminal {
+                CommandStatus::Failed
+            } else {
+                CommandStatus::InProgress
+            }
+        }
     }
 }
 

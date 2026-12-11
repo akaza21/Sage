@@ -1,5 +1,8 @@
 use crate::service::registry::BindingRegistry;
-use sage_acp_core::{Unavailable, admitted_modes, native_access_modes, session_mode, turn_among};
+use sage_acp_core::{
+    ResolvedTurnAccess, Unavailable, admitted_modes, native_access_modes, resolve_turn_among,
+    session_mode,
+};
 use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode};
 
 #[cfg(test)]
@@ -42,8 +45,7 @@ fn binding_access_modes(
     };
     let characterised = characterised
         && (binding != "codex-app-server"
-            || sage_acp_protocol::codex_compatibility::observed_capabilities(version)
-                .access_policy);
+            || sage_acp_protocol::codex_compatibility::codex_build_policy(version).access_policy);
     admitted_modes(binding, characterised, pi_bridge)
 }
 
@@ -65,11 +67,43 @@ pub(crate) fn turn_mode(
     chat: Option<SessionAccessMode>,
     default: Option<SessionAccessMode>,
 ) -> Option<SessionAccessMode> {
-    turn_among(
+    resolve_turn_among(
         &access_modes(binding, version, characterised),
         chat,
         default,
     )
+    .map(|resolved| resolved.applied)
+}
+
+pub fn admitted_access_modes_for_binding(
+    registry: &BindingRegistry,
+    binding: &str,
+) -> Vec<AccessModeCapability> {
+    let Ok(record) = registry.route(binding) else {
+        return Vec::new();
+    };
+    let Some(bound) = record.bound_build() else {
+        return Vec::new();
+    };
+    starting_access_modes(
+        record.access_policy_binding_id(),
+        &bound.reported_version,
+        bound.characterisation.runs_tested_features(),
+        bound.start_mode,
+    )
+}
+
+pub fn resolve_turn_mode_for_binding(
+    registry: &BindingRegistry,
+    binding: &str,
+    chat: Option<SessionAccessMode>,
+    default: Option<SessionAccessMode>,
+) -> Option<ResolvedTurnAccess> {
+    let admitted = admitted_access_modes_for_binding(registry, binding);
+    if admitted.is_empty() {
+        return None;
+    }
+    resolve_turn_among(&admitted, chat, default)
 }
 
 pub fn turn_mode_for_binding(
@@ -78,15 +112,7 @@ pub fn turn_mode_for_binding(
     chat: Option<SessionAccessMode>,
     default: Option<SessionAccessMode>,
 ) -> Option<SessionAccessMode> {
-    let record = registry.route(binding).ok()?;
-    let bound = record.bound_build()?;
-    let admitted = starting_access_modes(
-        record.access_policy_binding_id(),
-        &bound.reported_version,
-        bound.characterisation.runs_tested_features(),
-        bound.start_mode,
-    );
-    turn_among(&admitted, chat, default)
+    resolve_turn_mode_for_binding(registry, binding, chat, default).map(|resolved| resolved.applied)
 }
 
 pub fn offers_mode(registry: &BindingRegistry, binding: &str, mode: SessionAccessMode) -> bool {

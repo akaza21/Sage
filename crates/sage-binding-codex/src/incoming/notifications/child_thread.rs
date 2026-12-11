@@ -7,6 +7,7 @@ use sage_acp_protocol::lifecycle::TurnState;
 use super::super::support::text;
 use super::{
     CodexAdapter, IncomingEvent, IngressDisposition, IngressError, ResourceMapper, normalize_item,
+    record_unprojected,
 };
 use crate::child_transcript::ChildTranscriptError;
 
@@ -17,15 +18,20 @@ pub(super) fn native_id(
     if item.get("type").and_then(Value::as_str) != Some("subAgentActivity") {
         return Ok(None);
     }
-    item.get("agentThreadId")
-        .map(|_| {
-            let child = text(item, "agentThreadId", 512)?;
-            if child == text(params, "threadId", 512)? {
-                return Err(IngressError::Identity);
-            }
-            ExternalId::new("childThreadId", child.to_owned()).map_err(|_| IngressError::Identity)
-        })
-        .transpose()
+    let Some(child) = item
+        .get("agentThreadId")
+        .filter(|value| !value.is_null())
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty() && value.len() <= 512 && !value.contains('\0'))
+    else {
+        return Ok(None);
+    };
+    if child == text(params, "threadId", 512)? {
+        return Err(IngressError::Identity);
+    }
+    Ok(Some(
+        ExternalId::new("childThreadId", child.to_owned()).map_err(|_| IngressError::Identity)?,
+    ))
 }
 
 pub(in crate::incoming) fn item_event<M: ResourceMapper + ?Sized>(
@@ -34,16 +40,25 @@ pub(in crate::incoming) fn item_event<M: ResourceMapper + ?Sized>(
     method: &str,
     mapper: &M,
 ) -> Result<IngressDisposition, IngressError> {
-    let child = text(params, "threadId", 512)?;
+    let Ok(child) = text(params, "threadId", 512) else {
+        record_unprojected(method);
+        return Ok(IngressDisposition::IgnoredLate);
+    };
     if !adapter.is_bound_child_thread(child) {
         return Ok(IngressDisposition::IgnoredLate);
     }
-    let turn = text(params, "turnId", 512)?;
-    let item = params
-        .get("item")
-        .and_then(Value::as_object)
-        .ok_or(IngressError::Malformed)?;
-    let item_id = text(item, "id", 512)?;
+    let Ok(turn) = text(params, "turnId", 512) else {
+        record_unprojected(method);
+        return Ok(IngressDisposition::IgnoredLate);
+    };
+    let Some(item) = params.get("item").and_then(Value::as_object) else {
+        record_unprojected(method);
+        return Ok(IngressDisposition::IgnoredLate);
+    };
+    let Ok(item_id) = text(item, "id", 512) else {
+        record_unprojected(method);
+        return Ok(IngressDisposition::IgnoredLate);
+    };
     if !matches!(
         item.get("type").and_then(Value::as_str),
         Some(
@@ -70,12 +85,28 @@ pub(in crate::incoming) fn item_event<M: ResourceMapper + ?Sized>(
     let normalized = if kind == Some("userMessage") {
         let payload = match super::super::super::normalize_child_user_message(item) {
             Ok(payload) => payload,
-            Err(ChildTranscriptError::Capacity) => clipped_child_user_message(item)?,
-            Err(_) => return Err(IngressError::Malformed),
+            Err(ChildTranscriptError::Capacity) => match clipped_child_user_message(item) {
+                Some(payload) => payload,
+                None => {
+                    record_unprojected(method);
+                    return Ok(IngressDisposition::IgnoredLate);
+                }
+            },
+            Err(_) => {
+                record_unprojected(method);
+                return Ok(IngressDisposition::IgnoredLate);
+            }
         };
         Some((payload, None, None))
     } else {
-        normalize_item(item, requested, mapper)?
+        match normalize_item(item, requested, mapper) {
+            Ok(normalized) => normalized,
+            Err(IngressError::Malformed) => {
+                record_unprojected(method);
+                return Ok(IngressDisposition::IgnoredLate);
+            }
+            Err(error) => return Err(error),
+        }
     };
     let Some((payload, tool_state, terminal)) = normalized else {
         return Ok(IngressDisposition::IgnoredLate);
@@ -105,27 +136,34 @@ pub(in crate::incoming) fn turn_completed(
     adapter: &CodexAdapter,
     params: &Map<String, Value>,
 ) -> Result<IngressDisposition, IngressError> {
-    let child = text(params, "threadId", 512)?;
+    let Ok(child) = text(params, "threadId", 512) else {
+        record_unprojected("turn/completed");
+        return Ok(IngressDisposition::IgnoredLate);
+    };
     if !adapter.is_bound_child_thread(child) {
         return Ok(IngressDisposition::IgnoredLate);
     }
-    let turn = params
-        .get("turn")
-        .and_then(Value::as_object)
-        .ok_or(IngressError::Malformed)?;
-    let status = match text(turn, "status", 32)? {
-        "completed" => TurnState::Completed,
-        "interrupted" => TurnState::Interrupted,
-        "failed" => TurnState::Failed,
+    let Some(turn) = params.get("turn").and_then(Value::as_object) else {
+        record_unprojected("turn/completed");
+        return Ok(IngressDisposition::IgnoredLate);
+    };
+    let status = match text(turn, "status", 32).ok() {
+        Some("completed") => TurnState::Completed,
+        Some("interrupted") => TurnState::Interrupted,
+        Some("failed") => TurnState::Failed,
         _ => {
-            super::super::record_unprojected("turn/completed");
+            record_unprojected("turn/completed");
             return Ok(IngressDisposition::IgnoredLate);
         }
+    };
+    let Ok(turn_id) = text(turn, "id", 512) else {
+        record_unprojected("turn/completed");
+        return Ok(IngressDisposition::IgnoredLate);
     };
     Ok(IncomingEvent::ChildTurnStatus {
         child_thread_id: ExternalId::new("childThreadId", child.to_owned())
             .map_err(|_| IngressError::Identity)?,
-        child_turn_id: ExternalId::new("childTurnId", text(turn, "id", 512)?.to_owned())
+        child_turn_id: ExternalId::new("childTurnId", turn_id.to_owned())
             .map_err(|_| IngressError::Identity)?,
         status,
     }
@@ -134,26 +172,25 @@ pub(in crate::incoming) fn turn_completed(
 
 fn clipped_child_user_message(
     item: &Map<String, Value>,
-) -> Result<sage_acp_protocol::intent::NormalizedPayload, IngressError> {
+) -> Option<sage_acp_protocol::intent::NormalizedPayload> {
     use sage_acp_core::TRUNCATED_PAYLOAD_SUFFIX;
     use sage_acp_protocol::{contract::SafeText, intent::NormalizedPayload};
 
     const MAX_CLIPPED_USER_BYTES: usize = 16_000;
-    let content = item
-        .get("content")
-        .and_then(Value::as_array)
-        .ok_or(IngressError::Malformed)?;
+    let content = item.get("content").and_then(Value::as_array)?;
     let mut clipped = String::new();
     for part in content.iter().take(64) {
-        let object = part.as_object().ok_or(IngressError::Malformed)?;
+        let Some(object) = part.as_object() else {
+            continue;
+        };
         if object.get("type").and_then(Value::as_str) == Some("text") {
-            let chunk = object
+            let Some(chunk) = object
                 .get("text")
                 .and_then(Value::as_str)
-                .ok_or(IngressError::Malformed)?;
-            if chunk.contains('\0') {
-                return Err(IngressError::Content);
-            }
+                .filter(|chunk| !chunk.contains('\0'))
+            else {
+                continue;
+            };
             if !clipped.is_empty() && clipped.len() < MAX_CLIPPED_USER_BYTES {
                 clipped.push('\n');
             }
@@ -175,7 +212,7 @@ fn clipped_child_user_message(
         clipped.push_str(TRUNCATED_PAYLOAD_SUFFIX);
     }
     tracing::warn!("Clipped oversized Codex child userMessage content to keep session alive");
-    Ok(NormalizedPayload::Text {
-        text: SafeText::new("text", clipped).map_err(|_| IngressError::Content)?,
+    Some(NormalizedPayload::Text {
+        text: SafeText::new("text", clipped).ok()?,
     })
 }

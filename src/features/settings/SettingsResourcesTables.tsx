@@ -81,11 +81,21 @@ export function ResourceTimelineCard({
             I/O writes
           </span>
         </div>
-        {buckets.length > 0 ? (
+        {history && buckets.length > 0 ? (
           <div
             className="resources-chart"
             role="img"
             aria-label="CPU and I/O timeline"
+            // A bar is never wider than its share of the window, so the first
+            // samples don't stretch across the whole chart.
+            style={
+              {
+                "--chart-slots":
+                  history.bucketMs > 0
+                    ? Math.max(1, history.windowMs / history.bucketMs)
+                    : Math.max(1, buckets.length),
+              } as CSSProperties
+            }
           >
             {buckets.map((bucket) => {
               const cpuH = chartBarHeight(bucket.avgCpuPercent, maxCpu, 3);

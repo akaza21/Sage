@@ -2,6 +2,8 @@ const QUOTE_SCAN_LIMIT: usize = 1024;
 
 #[path = "diagnostic/json.rs"]
 mod json;
+#[path = "diagnostic/url.rs"]
+mod url;
 
 use super::text::{
     breaks_a_token,
@@ -13,6 +15,7 @@ use super::text::{
     paths::{PathContext, PathMode, absolute_path},
     pem::{redact_pem, scan_window},
 };
+use url::sanitize_http_url_token;
 
 enum QuoteScan {
     Value(usize),
@@ -115,6 +118,13 @@ fn sanitize_words(value: &str, json_depth: u8) -> String {
         let mut next = false;
         if matches!(bare, "redacted" | "path") && prefix.ends_with('[') && suffix.starts_with(']') {
             output.push_str(token);
+        } else if !redact_next
+            && let Some((sanitized_url, url_suffix)) =
+                sanitize_http_url_token(token, prefix, bare, suffix)
+        {
+            output.push_str(prefix);
+            output.push_str(&sanitized_url);
+            output.push_str(url_suffix);
         } else if redact_next || value_start.is_some() {
             let start = value_start.unwrap_or_default();
             let empty = assignment.is_some_and(|(_, empty)| empty);

@@ -8,7 +8,7 @@ use sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION;
 use serde_json::json;
 
 #[test]
-fn only_schema_proven_codex_releases_offer_workspace_edits() {
+fn codex_releases_at_or_above_floor_offer_workspace_edits_and_older_builds_degrade() {
     let [major, minor, patch] = PINNED_CODEX_VERSION
         .split('.')
         .map(|part| part.parse::<u32>().unwrap())
@@ -34,8 +34,11 @@ fn only_schema_proven_codex_releases_offer_workspace_edits() {
         [ReadOnly, WorkspaceWrite, FullAccess]
     );
     assert_eq!(ids(&format!("{major}.{}.0", minor - 1)), [ReadOnly]);
+    assert_eq!(ids("0.166.9"), [ReadOnly]);
+    assert_eq!(ids("0.167.0-rc.1"), [ReadOnly]);
     assert_eq!(ids("0.170.0"), [ReadOnly, WorkspaceWrite, FullAccess]);
-    assert_eq!(ids("0.170.1"), [ReadOnly]);
+    assert_eq!(ids("0.175.0"), [ReadOnly, WorkspaceWrite, FullAccess]);
+    assert_eq!(ids("1.0.0"), [ReadOnly]);
 }
 
 #[test]

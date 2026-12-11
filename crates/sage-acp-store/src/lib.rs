@@ -169,7 +169,9 @@ pub use store::service_queries::{
 pub use store::session_close::{
     FinalizeCloseCommand, close_session, finalize_close_after_zero_process,
 };
-pub use store::session_head::{EndedHead, ended_head, preceding_session, runs_next_send};
+pub use store::session_head::{
+    EndedHead, ended_head, preceding_session, runs_next_send, session_chat_and_binding,
+};
 pub use store::session_notice::{SessionNoticeCommand, record_session_notice};
 pub use store::session_restart::{RestartSessionCommand, restart_undone_session};
 pub use store::session_resume::{

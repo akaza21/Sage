@@ -293,6 +293,13 @@ export type AcpCommandFailure = AcpCommandFailureDetail & {
   accountReadStartedAt?: number;
 };
 
+interface AcpChatRailStatus {
+  status: "idle" | "working" | "waiting" | "recovering" | "complete" | "failed";
+  attention?: "approval" | "input" | "signIn";
+  label: string;
+  live: boolean;
+}
+
 export interface AcpChatStatus {
   projectId: SageProjectId;
   chatId: SageChatId;
@@ -307,4 +314,6 @@ export interface AcpChatStatus {
     /** The settled turn's session still runs background work. */
     background?: true;
   } | null;
+  /** Rust-projected rail status & attention (`sage_ui_model::ChatRailStatusViewModel`). */
+  rail: AcpChatRailStatus;
 }

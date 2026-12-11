@@ -3,19 +3,9 @@ import {
   readProjectTransitioning,
   readWorkbenchTabs,
 } from "../../app/workbenchReads";
-import type { AcpChatStatus, TurnState } from "../../domain/acp";
-import type { SessionStatus } from "../../domain/chat";
+import type { AcpChatStatus } from "../../domain/acp";
 import { setWorkbenchTabs } from "../state/railLazySelectors";
 import { setAgentRailAttention } from "./agentRailInteractions";
-
-export function railStatusForTurn(state?: TurnState): SessionStatus {
-  if (!state) return "idle";
-  if (state === "completed") return "complete";
-  if (state === "failed" || state === "deliveryUnknown") return "failed";
-  if (state === "interrupted" || state === "cancelled") return "idle";
-  if (state === "waitingApproval" || state === "waitingUser") return "waiting";
-  return "working";
-}
 
 export function mirrorAgentRailStatuses(pages: readonly AcpChatStatus[]) {
   if (pages.length === 0) return;
@@ -32,18 +22,9 @@ export function mirrorAgentRailStatuses(pages: readonly AcpChatStatus[]) {
     const page = byId.get(tab.id);
     if (!page) return tab;
     const turn = page.latestTurn;
-    // A settled turn whose background work still runs reads as working.
-    const status = turn?.background
-      ? "working"
-      : railStatusForTurn(turn?.state);
-    setAgentRailAttention(
-      page.chatId,
-      turn?.state === "waitingApproval"
-        ? "approval"
-        : turn?.state === "waitingUser"
-          ? "input"
-          : turn?.signIn && "signIn",
-    );
+    // Consume Rust-projected rail status and attention directly (`sage-ui-model`).
+    const { status, attention } = page.rail;
+    setAgentRailAttention(page.chatId, attention);
     const metadataChanged = tab.title !== page.title || tab.status !== status;
     const updatedAt = turn
       ? Math.max(

@@ -14,9 +14,9 @@ use super::super::errors::{dispatch_error, safe_message, store_error};
 use super::super::helpers::durable_binding_id;
 use super::native_confirm::{self, ConfirmDialog, ConfirmGate, Refusal, Timing};
 use super::{
-    AccessConfirmation, ChatAccessRequest, ChooseChatAccessRequest, GrantChatAccessRequest,
-    SessionAccessMode, SessionModeHost, access_unreadable, apply_session_mode, session_chat_access,
-    turn_access_mode,
+    AccessConfirmation, ChatAccessRequest, ChatDraftAccessRequest, ChooseChatAccessRequest,
+    GrantChatAccessRequest, SessionAccessMode, SessionModeHost, SetChatDraftAccessRequest,
+    access_unreadable, apply_session_mode, session_chat_access, turn_access_mode,
 };
 use sage_acp_protocol::contract::ClientIntentId;
 use sage_acp_service::lists_mode;
@@ -78,6 +78,93 @@ fn chat_binding(
         });
     }
     Ok(binding_id)
+}
+
+#[tauri::command]
+pub(crate) async fn get_chat_draft_access(
+    app: tauri::AppHandle,
+    request: ChatDraftAccessRequest,
+) -> Result<Option<sage_workbench_store::ChatDraftAccessChoice>, AcpIpcError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<AppState>()
+            .settings
+            .chat_draft_access(request.chat_id.as_str())
+            .map_err(|_| access_unreadable())
+    })
+    .await
+    .map_err(|_| access_unreadable())?
+}
+
+#[tauri::command]
+pub(crate) async fn set_chat_draft_access(
+    app: tauri::AppHandle,
+    request: SetChatDraftAccessRequest,
+) -> Result<(), AcpIpcError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        match request.mode {
+            Some(mode) => {
+                if !lists_mode(
+                    state.acp.binding_registry(),
+                    request.binding_id.as_str(),
+                    mode,
+                ) {
+                    return Err(AcpIpcError::InvalidRequest {
+                        message: safe_message(
+                            "This harness does not offer the chosen access mode.",
+                        ),
+                    });
+                }
+                state
+                    .settings
+                    .set_chat_draft_access(
+                        request.chat_id.as_str(),
+                        request.binding_id.as_str(),
+                        mode,
+                        sage_core::time::now_millis(),
+                    )
+                    .map_err(|_| access_unreadable())
+            }
+            None => state
+                .settings
+                .clear_chat_draft_access(request.chat_id.as_str())
+                .map(drop)
+                .map_err(|_| access_unreadable()),
+        }
+    })
+    .await
+    .map_err(|_| access_unreadable())?
+}
+
+#[tauri::command]
+pub(crate) async fn get_chat_access_view(
+    app: tauri::AppHandle,
+    request: ChatAccessRequest,
+) -> Result<sage_ui_model::AccessModeViewModel, AcpIpcError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let binding_id = durable_binding_id(&state, &request.session_id)
+            .map_err(|_| AcpIpcError::InvalidRequest {
+                message: safe_message("This session no longer exists."),
+            })?
+            .as_str()
+            .to_owned();
+        let chosen = session_chat_access(&state, &request.session_id)?;
+        let defaults = state
+            .settings
+            .session_access_modes()
+            .map_err(|_| access_unreadable())?;
+        let key = sage_acp_service::canonical_access_binding_key(&binding_id);
+        let default = defaults
+            .get(&binding_id)
+            .or_else(|| defaults.get(key))
+            .copied();
+        Ok(state
+            .acp
+            .resolve_composer_access(&binding_id, chosen, default))
+    })
+    .await
+    .map_err(|_| access_unreadable())?
 }
 
 #[tauri::command]

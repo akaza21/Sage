@@ -39,7 +39,7 @@ impl CodexAdapter {
             && match self.observed_build_characterisation {
                 Some(characterisation) => {
                     characterisation.runs_tested_features()
-                        && sage_acp_protocol::codex_compatibility::observed_capabilities(
+                        && sage_acp_protocol::codex_compatibility::codex_build_policy(
                             &self.runtime_version,
                         )
                         .goals

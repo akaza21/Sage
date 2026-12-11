@@ -27,27 +27,34 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
            mode TEXT NOT NULL,
            chosen_at INTEGER NOT NULL,
            sequence INTEGER NOT NULL
+         ) STRICT;
+         CREATE TABLE IF NOT EXISTS chat_draft_access_choices (
+           chat_id TEXT PRIMARY KEY CHECK (length(chat_id) BETWEEN 1 AND 256),
+           binding_id TEXT NOT NULL CHECK (length(binding_id) BETWEEN 1 AND 256),
+           mode TEXT NOT NULL CHECK (mode IN ({MODES})),
+           chosen_at INTEGER NOT NULL,
+           sequence INTEGER NOT NULL
          ) STRICT;"
         ))
         .db()?;
     Ok(())
 }
 
-fn validate_session(session_id: &str) -> AppResult<()> {
+pub(super) fn validate_session(session_id: &str) -> AppResult<()> {
     if session_id.is_empty() || session_id.len() > MAX_SESSION_ID_BYTES {
         return Err(AppError::InvalidRequest("Session ID is invalid.".into()));
     }
     Ok(())
 }
 
-fn mode_text(mode: SessionAccessMode) -> String {
+pub(super) fn mode_text(mode: SessionAccessMode) -> String {
     match serde_json::to_value(mode) {
         Ok(serde_json::Value::String(text)) => text,
         _ => unreachable!("access modes serialize as strings"),
     }
 }
 
-fn read_mode(session_id: &str, text: &str) -> Option<SessionAccessMode> {
+pub(super) fn read_mode(session_id: &str, text: &str) -> Option<SessionAccessMode> {
     let mode = serde_json::from_value(serde_json::Value::String(text.to_owned())).ok();
     if mode.is_none() {
         tracing::warn!(
@@ -58,7 +65,7 @@ fn read_mode(session_id: &str, text: &str) -> Option<SessionAccessMode> {
     mode
 }
 
-fn record(
+pub(super) fn record(
     transaction: &rusqlite::Transaction<'_>,
     session_id: &str,
     mode: SessionAccessMode,
@@ -302,7 +309,7 @@ impl SettingsStore {
         Ok(forgotten)
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Connection> {
+    pub(super) fn lock(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -325,6 +332,19 @@ pub fn forget_removed_chat_access(
     });
     if let Err(error) = result {
         tracing::warn!(?error, "Chat access cleanup will retry later");
+    }
+    let draft_result = settings.retain_chat_draft_access(|chat_id| {
+        database
+            .connection()
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM chats WHERE id=?1)",
+                [chat_id],
+                |row| row.get::<_, bool>(0),
+            )
+            .db()
+    });
+    if let Err(error) = draft_result {
+        tracing::warn!(?error, "Chat draft access cleanup will retry later");
     }
     let overview_result = settings.retain_overview_chats(|chat_id| {
         database

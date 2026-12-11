@@ -1,6 +1,9 @@
 use tauri::{AppHandle, Manager, State};
 
-use crate::{editor, editor_runtime::coordination::EditorOperationKind, state::AppState};
+use crate::{
+    editor_runtime::{coordination::EditorOperationKind, persistence::SqliteEditorStore},
+    state::AppState,
+};
 use sage_domain::{
     editor::{
         BufferSnapshotAck, BufferSnapshotRequest, EditorDocument, EditorSaveResult, TextFile,
@@ -8,7 +11,10 @@ use sage_domain::{
     project::{BootstrapSnapshot, DirectoryListing},
     resource::ResourceRef,
 };
-use sage_workbench_store::{ProjectRegistryStore, WorkbenchStore, validate_tab_projection};
+use sage_editor::{self as editor, EditorPersistence, SaveFormatOptions};
+use sage_workbench_store::{
+    EditorValue, ProjectRegistryStore, WorkbenchStore, validate_tab_projection,
+};
 use sage_workspace::Workspace;
 
 mod bootstrap_reply;
@@ -64,7 +70,8 @@ fn finalize_bootstrap_snapshot(
     startup_recovery_notice: Option<&str>,
 ) -> sage_core::error::AppResult<()> {
     if let Some(project) = &snapshot.project {
-        snapshot.recovered_buffers = editor::recovered_buffers(database, &project.id)?;
+        snapshot.recovered_buffers =
+            editor::recovered_buffers(&SqliteEditorStore(database), &project.id)?;
         merge_recovered_file_tabs(snapshot);
         append_startup_recovery_notice(snapshot, startup_recovery_notice);
         validate_tab_projection(&snapshot.tabs)?;
@@ -76,7 +83,7 @@ fn finalize_bootstrap_snapshot(
 
 fn build_initial_bootstrap_snapshot(
     database: &sage_db::database::Database,
-    harnesses: &crate::harnesses::HarnessCatalog,
+    harnesses: &sage_harness_catalog::HarnessCatalog,
     startup_recovery_notice: Option<&str>,
     transition_epoch: u64,
 ) -> sage_core::error::AppResult<BootstrapSnapshot> {
@@ -105,7 +112,7 @@ async fn build_bootstrap_snapshot_with_repository_status(
                     &root.absolute_path,
                 )
                 .and_then(|ws| {
-                    editor::recover_pending_saves(&state.database, &ws)?;
+                    editor::recover_pending_saves(&SqliteEditorStore(&state.database), &ws)?;
                     Ok(ws)
                 })
                 .map_err(|error| error.to_string());
@@ -200,7 +207,7 @@ pub(crate) async fn snapshot_editor_buffer(
         state,
         resource,
         EditorOperationKind::Snapshot,
-        move |database, workspace, _| editor::snapshot_buffer(database, workspace, request),
+        move |store, workspace, _| editor::snapshot_buffer(store, workspace, request),
     )
     .await
     .map_err(|error| error.to_string())
@@ -216,7 +223,7 @@ pub(crate) async fn rebase_editor_buffer(
         state,
         resource,
         EditorOperationKind::Terminal,
-        move |database, workspace, _| editor::rebase_buffer(database, workspace, request),
+        move |store, workspace, _| editor::rebase_buffer(store, workspace, request),
     )
     .await
     .map_err(|error| error.to_string())
@@ -231,13 +238,22 @@ pub(crate) async fn save_editor_document(
         .settings
         .editor_settings()
         .map_err(|error| error.to_string())?;
-    let format = crate::editor_runtime::content::SaveFormatOptions::from_settings(&settings);
+    let format = SaveFormatOptions {
+        trim_trailing_whitespace: matches!(
+            settings.get("files.trimTrailingWhitespace"),
+            Some(EditorValue::Bool(true))
+        ),
+        insert_final_newline: matches!(
+            settings.get("files.insertFinalNewline"),
+            Some(EditorValue::Bool(true))
+        ),
+    };
     run_editor_operation(
         state,
         resource,
         EditorOperationKind::Terminal,
-        move |database, workspace, resource| {
-            editor::save_document_with_options(database, workspace, resource, format)
+        move |store, workspace, resource| {
+            editor::save_document_with_options(store, workspace, resource, format)
         },
     )
     .await
@@ -254,11 +270,11 @@ pub(crate) async fn discard_editor_buffer(
         state,
         resource,
         EditorOperationKind::Terminal,
-        move |database, workspace, resource| {
+        move |store, workspace, resource| {
             if keep_if_absent == Some(true) {
-                editor::revert_document(database, workspace, resource)
+                editor::revert_document(store, workspace, resource)
             } else {
-                editor::discard_document(database, workspace, resource)
+                editor::discard_document(store, workspace, resource)
             }
         },
     )
@@ -271,7 +287,7 @@ async fn run_editor_operation<T: Send + 'static>(
     resource: ResourceRef,
     kind: EditorOperationKind,
     operation: impl FnOnce(
-        &sage_db::database::Database,
+        &dyn EditorPersistence,
         &Workspace,
         &ResourceRef,
     ) -> sage_core::error::AppResult<T>
@@ -284,7 +300,7 @@ async fn run_editor_operation<T: Send + 'static>(
     tauri::async_runtime::spawn_blocking(move || {
         operations.execute(ticket, kind, || {
             let workspace = database.resolve_active_resource(&resource)?;
-            operation(&database, &workspace, &resource)
+            operation(&SqliteEditorStore(&database), &workspace, &resource)
         })
     })
     .await

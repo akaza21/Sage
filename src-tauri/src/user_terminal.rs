@@ -1,157 +1,66 @@
-use crate::project_registry::ProjectRootAuthorityStore;
+use std::sync::Arc;
+
 use sage_acp_protocol::contract::{ProjectGeneration, SageChatId, SageProjectId};
-use std::{
-    collections::HashMap,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
-    },
+use sage_project::ProjectRootAuthority;
+use sage_terminal::{
+    CloseRequest, CreateRequest, HandleResponse, ProjectLeaseGuard, ReadRequest, ReadResponse,
+    ResizeRequest, TERMINAL_OUTPUT_EVENT, TerminalAuthority, TerminalAuthorityFuture,
+    TerminalError, TerminalEventSink, TerminalIpcError, TerminalOutputPushEvent, TerminalScope,
+    WriteRequest, check_platform_available, parse_decimal,
 };
+use tauri::{Emitter, State};
 
-pub(crate) mod ipc;
-mod output;
-mod stream;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-mod unix;
-#[cfg(windows)]
-mod windows;
+use crate::{project_registry::ProjectRootAuthorityStore, state::AppState};
 
-pub(crate) use output::TerminalOutputPage;
-use output::TerminalOutputSink;
-#[cfg(test)]
-pub(crate) use output::TerminalOutputSnapshot;
+struct TauriTerminalEventSink(tauri::AppHandle);
 
-pub(crate) const MAX_PER_CHAT: usize = 4;
-pub(crate) const MAX_PER_PROJECT: usize = 16;
-pub(crate) const MAX_GLOBAL: usize = 16;
-pub(crate) const OUTPUT_BYTES: usize = 1_048_576;
-pub(crate) const OUTPUT_LINES: usize = 4_096;
-pub(crate) const INPUT_BYTES: usize = 4_096;
-pub(crate) const OUTPUT_CHUNK_BYTES: usize = 8_192;
-pub(crate) const OUTPUT_PAGE_BYTES: usize = 48_000;
-pub(crate) const MAX_COLUMNS: u16 = 500;
-pub(crate) const MAX_ROWS: u16 = 300;
-
-fn validate_dimensions(columns: u16, rows: u16) -> Result<(), TerminalError> {
-    if (1..=MAX_COLUMNS).contains(&columns) && (1..=MAX_ROWS).contains(&rows) {
-        Ok(())
-    } else {
-        Err(TerminalError::InvalidDimensions)
+impl TerminalEventSink for TauriTerminalEventSink {
+    fn emit_output(&self, event: TerminalOutputPushEvent) {
+        let _ = self.0.emit_to("main", TERMINAL_OUTPUT_EVENT, &event);
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct TerminalSessionId(uuid::Uuid);
+struct AppTerminalAuthority<'a>(&'a AppState);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct TerminalRevision(u64);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct TerminalHandle {
-    pub id: TerminalSessionId,
-    pub revision: TerminalRevision,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum TerminalError {
-    Capacity,
-    InvalidScope,
-    InvalidDimensions,
-    InvalidInput,
-    UnknownSession,
-    Ended,
-    Busy,
-    Backend,
-}
-
-#[derive(Clone, PartialEq, Eq)]
-pub(crate) struct TerminalScope {
-    pub project: SageProjectId,
-    pub generation: ProjectGeneration,
-    pub chat: Option<SageChatId>,
-}
-
-pub(crate) struct TerminalAuthority<'a>(&'a crate::state::AppState);
-
-trait TerminalProcess: Send {
-    fn shell_path(&self) -> &str;
-    fn write(&mut self, bytes: &[u8]) -> Result<(), TerminalError>;
-    fn resize(&mut self, columns: u16, rows: u16) -> Result<(), TerminalError>;
-    fn terminate(&mut self) -> Result<(), TerminalError>;
-}
-
-enum TerminalSpawnFailure {
-    Clean(TerminalError),
-    Retained(Box<dyn TerminalProcess>),
-}
-
-impl From<TerminalError> for TerminalSpawnFailure {
-    fn from(error: TerminalError) -> Self {
-        Self::Clean(error)
+impl TerminalAuthority for AppTerminalAuthority<'_> {
+    fn lock_project<'a>(
+        &'a self,
+        project: &'a SageProjectId,
+        generation: ProjectGeneration,
+    ) -> TerminalAuthorityFuture<'a, ProjectLeaseGuard<'a>> {
+        Box::pin(async move {
+            let context = self
+                .0
+                .lock_active_project(project, generation)
+                .await
+                .map_err(|_| TerminalError::InvalidScope)?;
+            Ok(Box::new(context) as ProjectLeaseGuard<'a>)
+        })
     }
-}
 
-trait TerminalFactory: Send + Sync {
-    fn spawn(
-        &self,
-        root: &sage_project::ProjectRootAuthority,
-        columns: u16,
-        rows: u16,
-        output: TerminalOutputSink,
-    ) -> Result<Box<dyn TerminalProcess>, TerminalSpawnFailure>;
-}
-
-pub(crate) struct TerminalSessionPort {
-    factory: Box<dyn TerminalFactory>,
-    sessions: Mutex<HashMap<TerminalSessionId, Session>>,
-    /// Bumped by every `shutdown`, so a create whose shell was still
-    /// spawning (with `sessions` unlocked) learns it was missed.
-    shutdowns: AtomicU64,
-}
-
-impl std::fmt::Debug for TerminalSessionPort {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("TerminalSessionPort")
-            .finish_non_exhaustive()
+    fn resolve_launch_root<'a>(
+        &'a self,
+        scope: &'a TerminalScope,
+    ) -> TerminalAuthorityFuture<'a, (ProjectLeaseGuard<'a>, ProjectRootAuthority)> {
+        Box::pin(async move {
+            let context = self
+                .0
+                .lock_active_project(&scope.project, scope.generation)
+                .await
+                .map_err(|_| TerminalError::InvalidScope)?;
+            if let Some(chat) = &scope.chat
+                && !chat_tab_exists(&self.0.database, &scope.project, chat).await?
+            {
+                return Err(TerminalError::InvalidScope);
+            }
+            let root = self
+                .0
+                .database
+                .selected_project_root_authority(&context)
+                .map_err(|_| TerminalError::InvalidScope)?;
+            Ok((Box::new(context) as ProjectLeaseGuard<'a>, root))
+        })
     }
-}
-
-impl Drop for TerminalSessionPort {
-    fn drop(&mut self) {
-        let _ = self.shutdown();
-        let sessions = self
-            .sessions
-            .get_mut()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for (_, session) in sessions.drain() {
-            std::mem::forget(session);
-        }
-    }
-}
-
-#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-struct UnsupportedFactory;
-
-#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-impl TerminalFactory for UnsupportedFactory {
-    fn spawn(
-        &self,
-        _root: &sage_project::ProjectRootAuthority,
-        _columns: u16,
-        _rows: u16,
-        _output: TerminalOutputSink,
-    ) -> Result<Box<dyn TerminalProcess>, TerminalSpawnFailure> {
-        Err(TerminalError::Backend.into())
-    }
-}
-
-struct Session {
-    scope: TerminalScope,
-    revision: TerminalRevision,
-    output: TerminalOutputSink,
-    reader_busy: Arc<AtomicBool>,
-    process: Box<dyn TerminalProcess>,
 }
 
 async fn chat_tab_exists(
@@ -170,270 +79,96 @@ async fn chat_tab_exists(
     .map_err(|_| TerminalError::InvalidScope)
 }
 
-impl TerminalSessionPort {
-    fn shell_path(&self, handle: TerminalHandle) -> Result<String, TerminalError> {
-        let sessions = self.sessions.lock().map_err(|_| TerminalError::Backend)?;
-        let session = sessions
-            .get(&handle.id)
-            .ok_or(TerminalError::UnknownSession)?;
-        Ok(session.process.shell_path().to_owned())
-    }
-
-    fn output_sink(&self, handle: TerminalHandle) -> Result<TerminalOutputSink, TerminalError> {
-        let sessions = self.sessions.lock().map_err(|_| TerminalError::Backend)?;
-        let session = sessions
-            .get(&handle.id)
-            .ok_or(TerminalError::UnknownSession)?;
-        Ok(session.output.clone())
-    }
-
-    fn admits(&self, scope: &TerminalScope) -> Result<bool, TerminalError> {
-        let sessions = self.sessions.lock().map_err(|_| TerminalError::Backend)?;
-        let (project, chat) = sessions.values().fold((0, 0), |(project, chat), session| {
-            let same_project = session.scope.project == scope.project;
-            let same_chat = scope.chat.is_some() && session.scope == *scope;
-            (
-                project + usize::from(same_project),
-                chat + usize::from(same_chat),
-            )
-        });
-        Ok(sessions.len() < MAX_GLOBAL
-            && project < MAX_PER_PROJECT
-            && (scope.chat.is_none() || chat < MAX_PER_CHAT))
-    }
-
-    fn new(factory: Box<dyn TerminalFactory>) -> Self {
-        Self {
-            factory,
-            sessions: Mutex::new(HashMap::new()),
-            shutdowns: AtomicU64::new(0),
-        }
-    }
-
-    pub(crate) fn desktop() -> Self {
-        #[cfg(windows)]
-        {
-            Self::new(Box::new(windows::ConPtyFactory))
-        }
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
-        {
-            Self::new(Box::new(unix::UnixPtyFactory))
-        }
-        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-        {
-            Self::new(Box::new(UnsupportedFactory))
-        }
-    }
-
-    pub(crate) async fn create(
-        &self,
-        authority: &TerminalAuthority<'_>,
-        scope: &TerminalScope,
-        columns: u16,
-        rows: u16,
-    ) -> Result<TerminalHandle, TerminalError> {
-        let state = authority.0;
-        validate_dimensions(columns, rows)?;
-        let context = state
-            .lock_active_project(&scope.project, scope.generation)
-            .await
-            .map_err(|_| TerminalError::InvalidScope)?;
-        if let Some(chat) = &scope.chat
-            && !chat_tab_exists(&state.database, &scope.project, chat).await?
-        {
-            return Err(TerminalError::InvalidScope);
-        }
-        if !self.admits(scope)? {
-            return Err(TerminalError::Capacity);
-        }
-        // Spawning a shell can take a while (ConPTY on Windows), so the
-        // session table stays unlocked for reads, writes and resizes of the
-        // other terminals meanwhile. `context` holds the project transition
-        // lock, so no other create can take the slot admitted above. Shutdown
-        // does not take that lock, so a shutdown during the spawn is caught
-        // below by its counter.
-        let shutdowns = self.shutdowns.load(Ordering::SeqCst);
-        let root = state
-            .database
-            .selected_project_root_authority(&context)
-            .map_err(|_| TerminalError::InvalidScope)?;
-        root.revalidate().map_err(|_| TerminalError::InvalidScope)?;
-        let output = TerminalOutputSink::new();
-        let (mut process, mut cleanup_unknown) =
-            match self.factory.spawn(&root, columns, rows, output.clone()) {
-                Ok(process) => (process, false),
-                Err(TerminalSpawnFailure::Clean(error)) => return Err(error),
-                Err(TerminalSpawnFailure::Retained(process)) => (process, true),
-            };
-        let id = TerminalSessionId(uuid::Uuid::new_v4());
-        let revision = TerminalRevision(1);
-        let mut sessions = self.sessions.lock().map_err(|_| TerminalError::Backend)?;
-        if self.shutdowns.load(Ordering::SeqCst) != shutdowns {
-            if process.terminate().is_ok() {
-                return Err(TerminalError::Ended);
-            }
-            // Kept, like a session `terminate_matching` could not end, so the
-            // next shutdown retries it.
-            cleanup_unknown = true;
-        }
-        sessions.insert(
-            id,
-            Session {
-                scope: scope.clone(),
-                revision,
-                output,
-                reader_busy: Arc::new(AtomicBool::new(false)),
-                process,
-            },
-        );
-        if cleanup_unknown {
-            Err(TerminalError::Backend)
-        } else {
-            Ok(TerminalHandle { id, revision })
-        }
-    }
-
-    async fn with_session<T>(
-        &self,
-        authority: &TerminalAuthority<'_>,
-        scope: &TerminalScope,
-        handle: TerminalHandle,
-        op: impl FnOnce(&mut Session) -> Result<T, TerminalError>,
-    ) -> Result<T, TerminalError> {
-        let _context = authority
-            .0
-            .lock_active_project(&scope.project, scope.generation)
-            .await
-            .map_err(|_| TerminalError::InvalidScope)?;
-        let mut sessions = self.sessions.lock().map_err(|_| TerminalError::Backend)?;
-        let session = sessions
-            .get_mut(&handle.id)
-            .ok_or(TerminalError::UnknownSession)?;
-        if session.scope != *scope || session.revision != handle.revision {
-            return Err(TerminalError::InvalidScope);
-        }
-        op(session)
-    }
-
-    pub(crate) async fn write_input(
-        &self,
-        authority: &TerminalAuthority<'_>,
-        scope: &TerminalScope,
-        handle: TerminalHandle,
-        text: &str,
-    ) -> Result<(), TerminalError> {
-        if text.is_empty() || text.len() > INPUT_BYTES {
-            return Err(TerminalError::InvalidInput);
-        }
-        self.with_session(authority, scope, handle, |s| {
-            s.process.write(text.as_bytes())
-        })
-        .await
-    }
-
-    pub(crate) async fn resize(
-        &self,
-        authority: &TerminalAuthority<'_>,
-        scope: &TerminalScope,
-        handle: TerminalHandle,
-        columns: u16,
-        rows: u16,
-    ) -> Result<(), TerminalError> {
-        validate_dimensions(columns, rows)?;
-        self.with_session(authority, scope, handle, |s| {
-            s.process.resize(columns, rows)
-        })
-        .await
-    }
-
-    #[cfg(test)]
-    pub(crate) async fn output_snapshot(
-        &self,
-        authority: &TerminalAuthority<'_>,
-        scope: &TerminalScope,
-        handle: TerminalHandle,
-    ) -> Result<TerminalOutputSnapshot, TerminalError> {
-        self.with_session(authority, scope, handle, |s| s.output.snapshot())
-            .await
-    }
-
-    pub(crate) async fn close(
-        &self,
-        authority: &TerminalAuthority<'_>,
-        scope: &TerminalScope,
-        handle: TerminalHandle,
-    ) -> Result<(), TerminalError> {
-        let state = authority.0;
-        let _context = state
-            .lock_active_project(&scope.project, scope.generation)
-            .await
-            .map_err(|_| TerminalError::InvalidScope)?;
-        let mut sessions = self.sessions.lock().map_err(|_| TerminalError::Backend)?;
-        let session = sessions
-            .get_mut(&handle.id)
-            .ok_or(TerminalError::UnknownSession)?;
-        if session.scope != *scope || session.revision != handle.revision {
-            return Err(TerminalError::InvalidScope);
-        }
-        session.process.terminate()?;
-        session.output.stop();
-        sessions.remove(&handle.id);
-        Ok(())
-    }
-
-    pub(crate) fn close_chat(
-        &self,
-        project: &SageProjectId,
-        chat: &SageChatId,
-    ) -> Result<(), TerminalError> {
-        self.terminate_matching(|scope| {
-            &scope.project == project && scope.chat.as_ref() == Some(chat)
-        })
-    }
-
-    pub(crate) fn project_changed(
-        &self,
-        project: &SageProjectId,
-        generation: ProjectGeneration,
-    ) -> Result<(), TerminalError> {
-        self.terminate_matching(|scope| &scope.project != project || scope.generation != generation)
-    }
-
-    pub(crate) fn shutdown(&self) -> Result<(), TerminalError> {
-        // Before the table is locked: a create that inserts after this sees
-        // the new count and ends its own shell.
-        self.shutdowns.fetch_add(1, Ordering::SeqCst);
-        self.terminate_matching(|_| true)
-    }
-
-    fn terminate_matching(
-        &self,
-        predicate: impl Fn(&TerminalScope) -> bool,
-    ) -> Result<(), TerminalError> {
-        let mut sessions = self.sessions.lock().map_err(|_| TerminalError::Backend)?;
-        let ids = sessions
-            .iter()
-            .filter(|(_, session)| predicate(&session.scope))
-            .map(|(id, _)| *id)
-            .collect::<Vec<_>>();
-        let mut failed = false;
-        for id in ids {
-            if let Some(session) = sessions.get_mut(&id) {
-                if session.process.terminate().is_ok() {
-                    session.output.stop();
-                    sessions.remove(&id);
-                } else {
-                    failed = true;
-                }
-            }
-        }
-        if failed {
-            Err(TerminalError::Backend)
-        } else {
-            Ok(())
-        }
-    }
+#[tauri::command]
+pub(crate) async fn terminal_create(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    request: CreateRequest,
+) -> Result<HandleResponse, TerminalIpcError> {
+    check_platform_available()?;
+    let scope = request.scope.parse()?;
+    let created = state
+        .terminals
+        .create(
+            &AppTerminalAuthority(&state),
+            &scope,
+            request.columns,
+            request.rows,
+            Some(Arc::new(TauriTerminalEventSink(app))),
+        )
+        .await?;
+    Ok(HandleResponse::new(created.handle, created.shell_path))
 }
 
-#[cfg(test)]
-mod tests;
+#[tauri::command]
+pub(crate) async fn terminal_write(
+    state: State<'_, AppState>,
+    request: WriteRequest,
+) -> Result<(), TerminalIpcError> {
+    check_platform_available()?;
+    let scope = request.scope.parse()?;
+    let handle = request.handle.parse()?;
+    state
+        .terminals
+        .write_input(&AppTerminalAuthority(&state), &scope, handle, &request.text)
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub(crate) async fn terminal_resize(
+    state: State<'_, AppState>,
+    request: ResizeRequest,
+) -> Result<(), TerminalIpcError> {
+    check_platform_available()?;
+    let scope = request.scope.parse()?;
+    let handle = request.handle.parse()?;
+    state
+        .terminals
+        .resize(
+            &AppTerminalAuthority(&state),
+            &scope,
+            handle,
+            request.columns,
+            request.rows,
+        )
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub(crate) async fn terminal_read(
+    state: State<'_, AppState>,
+    request: ReadRequest,
+) -> Result<ReadResponse, TerminalIpcError> {
+    check_platform_available()?;
+    let scope = request.scope.parse()?;
+    let handle = request.handle.parse()?;
+    let cursor = parse_decimal(&request.cursor)?;
+    let page = state
+        .terminals
+        .read_output(
+            &AppTerminalAuthority(&state),
+            &scope,
+            handle,
+            cursor,
+            request.wait,
+        )
+        .await?;
+    Ok(ReadResponse::from_page(page))
+}
+
+#[tauri::command]
+pub(crate) async fn terminal_close(
+    state: State<'_, AppState>,
+    request: CloseRequest,
+) -> Result<(), TerminalIpcError> {
+    check_platform_available()?;
+    let scope = request.scope.parse()?;
+    let handle = request.handle.parse()?;
+    state
+        .terminals
+        .close(&AppTerminalAuthority(&state), &scope, handle)
+        .await
+        .map_err(Into::into)
+}

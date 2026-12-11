@@ -100,6 +100,22 @@ fn committed_cancellation_is_an_intentional_shutdown_before_terminal_acknowledge
             "a durably cancelled turn must not trigger failed-epoch recovery"
         );
         drop(exit);
+
+        let _closed_resp = mailbox.submit_worker(WorkerCommand::Shutdown).unwrap();
+        let Some(ControlMessage::Worker(closed_env)) = mailbox
+            .wait_next_until(None, context.clock.as_ref())
+            .unwrap()
+        else {
+            panic!("queued idle-park shutdown")
+        };
+        let closed_exit =
+            super::super::live_runner::requested_shutdown(TestWorkerState::Closed, closed_env);
+        assert_eq!(
+            closed_exit.reason,
+            TreeExit::Cancelled,
+            "an explicit shutdown of an already-closed idle worker must be Cancelled, not ParentShutdown"
+        );
+        drop(closed_exit);
         drop(context);
         live.finish();
     });

@@ -20,23 +20,27 @@ pub(super) fn parse_models(
         if models.len() >= max_entries {
             break;
         }
-        let model = value.as_object().ok_or(IngressError::Malformed)?;
-        let id = text(model, "id", 512)?;
+        let Some(model) = value.as_object() else {
+            continue;
+        };
+        let Ok(id) = text(model, "id", 512) else {
+            continue;
+        };
         if models
             .iter()
             .any(|existing: &ModelDescriptor| existing.id.as_str() == id)
         {
             continue;
         }
-        let name = text(model, "displayName", 512)?;
+        let Ok(name) = text(model, "displayName", 512) else {
+            continue;
+        };
         let default_effort = model
             .get("defaultReasoningEffort")
             .and_then(Value::as_str)
-            .map(|value| {
-                RequiredText::<512>::new("defaultReasoningEffort", value.to_owned())
-                    .map_err(content)
-            })
-            .transpose()?;
+            .and_then(|value| {
+                RequiredText::<512>::new("defaultReasoningEffort", value.to_owned()).ok()
+            });
         let supported_efforts = model
             .get("supportedReasoningEfforts")
             .map(parse_reasoning_efforts)
@@ -72,9 +76,8 @@ pub(super) fn parse_models(
     }
     let next_cursor = result
         .get("nextCursor")
-        .filter(|value| !value.is_null())
-        .map(|value| {
-            let cursor = value.as_str().ok_or(IngressError::Malformed)?;
+        .and_then(Value::as_str)
+        .map(|cursor| {
             if cursor.is_empty() || cursor.len() > LIMITS.wire.page_cursor_bytes as usize {
                 return Err(IngressError::CollectionLimit);
             }
@@ -89,28 +92,29 @@ pub(crate) fn parse_reasoning_efforts(value: &Value) -> Result<Vec<ReasoningEffo
     if values.len() > LIMITS.codex.reasoning_efforts_per_model as usize {
         return Err(IngressError::CollectionLimit);
     }
-    values
-        .iter()
-        .map(|value| {
-            let effort = value.as_object().ok_or(IngressError::Malformed)?;
-            Ok(ReasoningEffort {
-                id: RequiredText::new(
-                    "reasoningEffort",
-                    text(effort, "reasoningEffort", 512)?.to_owned(),
-                )
-                .map_err(content)?,
-                description: match effort.get("description") {
-                    None | Some(Value::Null) => String::new(),
-                    Some(Value::String(description))
-                        if description.len() <= 8_192 && !description.contains('\0') =>
-                    {
-                        description.clone()
-                    }
-                    Some(_) => return Err(IngressError::Malformed),
-                },
-            })
-        })
-        .collect()
+    let mut efforts = Vec::with_capacity(values.len());
+    for value in values {
+        let Some(effort) = value.as_object() else {
+            continue;
+        };
+        let description = match effort.get("description") {
+            None | Some(Value::Null) => String::new(),
+            Some(Value::String(description)) if description.contains('\0') => {
+                return Err(IngressError::Malformed);
+            }
+            Some(Value::String(description)) if description.len() <= 8_192 => description.clone(),
+            Some(_) => String::new(),
+        };
+        efforts.push(ReasoningEffort {
+            id: RequiredText::new(
+                "reasoningEffort",
+                text(effort, "reasoningEffort", 512)?.to_owned(),
+            )
+            .map_err(content)?,
+            description,
+        });
+    }
+    Ok(efforts)
 }
 
 #[cfg(test)]

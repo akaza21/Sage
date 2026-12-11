@@ -105,8 +105,10 @@ impl SdkBridge {
                     });
                     return Ok(());
                 };
-                let commands =
-                    super::commands::available_commands(reply).map_err(|_| BridgeError::Frame)?;
+                let commands = super::commands::available_commands(reply).unwrap_or_else(|_| {
+                    tracing::warn!("Claude SDK initialize returned unrecognized command catalog");
+                    Vec::new()
+                });
                 self.goal_support(&commands);
                 self.commands = commands.clone();
                 self.settings = Some(settings.clone());

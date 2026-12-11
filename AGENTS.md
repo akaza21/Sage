@@ -69,6 +69,7 @@
   embedded/iframe surfaces whenever a change touches those paths.
 - Run `npm run check` before handing off frontend or policy changes.
 - Run Rust formatting, Clippy, and tests when a Rust toolchain is available.
+- Remove unused, dead, or bloated code in every seam you touch; never leave parallel/orphaned implementations behind.
 - Do not add dependencies without documenting size and runtime impact.
 - Do not create generic shell or filesystem IPC commands.
 - Do not disable the Tauri CSP.
@@ -76,6 +77,31 @@
   metadata.
 - Never introduce unbounded queues, scans, terminal buffers, transcripts, or
   frontend lists.
+
+## Testing policy (contracts only)
+
+- **Default to black-box contract tests, not white-box unit tests.**
+  Put Rust tests in `crates/<crate>/tests/` driving the crate's public API.
+  Do NOT add inline `#[cfg(test)] mod tests` to production files unless testing
+  a pure, stateless parser/algorithm with no public seam.
+- **Keep tests lean (<30% of touched production lines):** Every seam we write
+  or rewrite must keep test code strictly minimal and contract-focused. When
+  rewriting or moving a file/function, prune redundant or low-signal tests and
+  keep only the crucial contract tests.
+- **Test only observable contracts:**
+  1. Public API / IPC command inputs → outputs & emitted events
+  2. SQLite schema, migration, transaction, and persistence invariants
+  3. Wire/protocol translation (add a case to existing fixture tables rather than new test files)
+  4. Security, bounds/caps, and regression bugs (1 focused reproducer per bug)
+- **Do NOT test:** private helpers, struct construction, serde derive round-trips,
+  trivial getters/delegators, or every `if` branch separately.
+- **Table-driven & harness-first:** Reuse the crate's existing test harness/sim.
+  Pack edge-case variants into a single table-driven loop instead of copy-pasting
+  separate `#[test]` functions.
+- **Refactor test:** Before finishing, delete any new test that would fail solely
+  because private internals were reorganized while preserving external behavior.
+- **State the contracts first:** In your plan/handoff, list the 1–3 contracts
+  each new test locks in (1 line each). If you can't name a contract, delete the test.
 
 ## Default engineering flow
 

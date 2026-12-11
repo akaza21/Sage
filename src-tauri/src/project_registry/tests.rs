@@ -4,9 +4,13 @@ use std::{
 };
 
 use super::*;
-use crate::{editor, state::AppState, workbench::persistence::store::WorkbenchStore};
+use crate::{
+    editor_runtime::persistence::SqliteEditorStore, state::AppState,
+    workbench::persistence::store::WorkbenchStore,
+};
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId, SageRootId};
 use sage_domain::{chat::ProjectLayoutRequest, project::ProjectSwitchRequest};
+use sage_editor as editor;
 use sage_workbench_store::EditorBufferStore;
 use sage_workbench_store::{ProjectCreateStore, ProjectRegistryStore};
 use sage_workspace::Workspace;
@@ -209,9 +213,10 @@ fn same_relative_path_in_two_roots_has_independent_durable_buffers() {
     for (index, record) in records.iter().enumerate() {
         let workspace = Workspace::open(&project.id, &record.id, &record.absolute_path).unwrap();
         let resource = workspace.resource("src.rs").unwrap();
-        let opened = editor::open_document(&database, &workspace, &resource).unwrap();
+        let opened =
+            editor::open_document(&SqliteEditorStore(&database), &workspace, &resource).unwrap();
         editor::snapshot_buffer(
-            &database,
+            &SqliteEditorStore(&database),
             &workspace,
             sage_domain::editor::BufferSnapshotRequest {
                 resource,
@@ -251,9 +256,10 @@ fn switching_projects_restores_layout_and_dirty_buffer_metadata() {
     let workspace_a =
         Workspace::open(&project_a.id, &record_a.id, &record_a.absolute_path).unwrap();
     let resource = workspace_a.resource("dirty.txt").unwrap();
-    let opened = editor::open_document(&database, &workspace_a, &resource).unwrap();
+    let opened =
+        editor::open_document(&SqliteEditorStore(&database), &workspace_a, &resource).unwrap();
     editor::snapshot_buffer(
-        &database,
+        &SqliteEditorStore(&database),
         &workspace_a,
         sage_domain::editor::BufferSnapshotRequest {
             resource,

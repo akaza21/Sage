@@ -1,0 +1,43 @@
+[package]
+name = "sage-terminal"
+description = "Portable PTY lifecycle, bounded output ring/stream, and session port for Sage."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+base64.workspace = true
+sage-acp-protocol.workspace = true
+sage-project.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+sage-test-support.workspace = true
+sage-workspace.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+sage-process.workspace = true
+windows-sys.workspace = true
+
+[features]
+test-support = []
+
+[[test]]
+name = "failure_lifecycle"
+path = "tests/failure_lifecycle.rs"
+required-features = ["test-support"]

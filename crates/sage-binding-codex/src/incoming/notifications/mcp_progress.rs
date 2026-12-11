@@ -10,6 +10,7 @@ use sage_core::limits::LIMITS;
 
 use super::super::{
     CodexAdapter, IncomingEvent, IngressDisposition, IngressError, ItemUpdateMode,
+    record_unprojected,
     support::{content, expect_thread_and_turn, identity, text},
 };
 use super::status_line::status_line;
@@ -20,11 +21,14 @@ pub(super) fn mcp_tool_progress(
 ) -> Result<IngressDisposition, IngressError> {
     let turn = expect_thread_and_turn(adapter, params)?;
     let external = text(params, "itemId", 512)?;
-    let message = params
+    let Some(message) = params
         .get("message")
         .and_then(Value::as_str)
         .filter(|value| value.len() <= LIMITS.wire.frame_bytes as usize && !value.contains('\0'))
-        .ok_or(IngressError::Malformed)?;
+    else {
+        record_unprojected("item/mcpToolCall/progress");
+        return Ok(IngressDisposition::IgnoredLate);
+    };
     if adapter.turn_is_terminal(turn) || adapter.item_is_terminal(turn, external) {
         return Ok(IngressDisposition::IgnoredLate);
     }

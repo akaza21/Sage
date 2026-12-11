@@ -94,6 +94,12 @@ pub trait ResourceMapper {
     ) -> Option<crate::resource_mapper::ContentProbe> {
         None
     }
+
+    /// Pre-validated native workspace root paths used purely for zero-I/O
+    /// lexical prefix stripping in command summaries.
+    fn lexical_roots(&self) -> Vec<&std::path::Path> {
+        Vec::new()
+    }
 }
 
 pub struct NoResources;

@@ -3,9 +3,9 @@ use tauri::State;
 use crate::state::AppState;
 use sage_acp_protocol::contract::{ProjectGeneration, SageChatId, SageProjectId};
 use sage_acp_service::AcpIpcError;
-use sage_acp_store::ChatStatus;
 #[cfg(test)]
 use sage_acp_store::load_chat_status as load;
+use sage_ui_model::{ChatStatusView, project_chat_status};
 
 use super::errors::{page_admission_error, safe_message, store_error};
 use super::helpers::lock_acp_context;
@@ -32,7 +32,7 @@ pub(crate) struct ChatStatusesRequest {
 pub(crate) async fn get_acp_chat_status(
     state: State<'_, AppState>,
     request: ChatStatusRequest,
-) -> Result<ChatStatus, AcpIpcError> {
+) -> Result<ChatStatusView, AcpIpcError> {
     get_acp_chat_status_inner(&state, request).await
 }
 
@@ -40,14 +40,14 @@ pub(crate) async fn get_acp_chat_status(
 pub(crate) async fn get_acp_chat_statuses(
     state: State<'_, AppState>,
     request: ChatStatusesRequest,
-) -> Result<Vec<ChatStatus>, AcpIpcError> {
+) -> Result<Vec<ChatStatusView>, AcpIpcError> {
     get_acp_chat_statuses_inner(&state, request).await
 }
 
 async fn get_acp_chat_status_inner(
     state: &AppState,
     request: ChatStatusRequest,
-) -> Result<ChatStatus, AcpIpcError> {
+) -> Result<ChatStatusView, AcpIpcError> {
     let _read = state
         .acp
         .reserve_page_read(&request.project_id, &request.chat_id)
@@ -62,6 +62,7 @@ async fn get_acp_chat_status_inner(
         )
         .and_then(|mut rows| {
             rows.pop()
+                .map(project_chat_status)
                 .ok_or(sage_acp_store::StoreError::Conflict { resource: "chat" })
         })
         .map_err(store_error)
@@ -71,7 +72,7 @@ async fn get_acp_chat_status_inner(
 pub(crate) async fn get_acp_chat_statuses_inner(
     state: &AppState,
     request: ChatStatusesRequest,
-) -> Result<Vec<ChatStatus>, AcpIpcError> {
+) -> Result<Vec<ChatStatusView>, AcpIpcError> {
     if request.chat_ids.len() > MAX_BATCH_CHAT_STATUS_IDS {
         return Err(AcpIpcError::InvalidRequest {
             message: safe_message("Chat status batch exceeds the 64-chat bound."),
@@ -84,6 +85,7 @@ pub(crate) async fn get_acp_chat_statuses_inner(
     }
     sage_core::blocking::in_place(|| {
         sage_acp_store::load_chat_statuses(&state.database, request.project_id, request.chat_ids)
+            .map(|rows| rows.into_iter().map(project_chat_status).collect())
             .map_err(store_error)
     })
 }
@@ -293,6 +295,7 @@ mod tests {
                 )
                 .await
                 .unwrap()
+                .status
                 .latest_turn
                 .is_none()
             );
@@ -311,7 +314,11 @@ mod tests {
             .await
             .unwrap();
             assert_eq!(batched.len(), 1);
-            assert_eq!(batched[0].chat_id, request.chat_id);
+            assert_eq!(batched[0].status.chat_id, request.chat_id);
+            assert_eq!(
+                batched[0].rail.status,
+                sage_ui_model::RailSessionStatus::Idle
+            );
 
             let too_many: Vec<SageChatId> = (0..65)
                 .map(|i| SageChatId::parse(format!("chat-{i}")).unwrap())

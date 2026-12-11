@@ -46,7 +46,7 @@ export function ChatHarnessControls({
   draftPickers,
   contextUsage,
   usageRequest,
-  accessTarget: { bindingId: accessBindingId, draftChatId, endedPage } = {},
+  accessTarget = {},
   addActions = {},
   optionsTriggerId,
   availableBinding,
@@ -96,8 +96,8 @@ export function ChatHarnessControls({
   const selectedHarness = harnesses.find(
     (item) => item.id === selectedHarnessId,
   );
-  const accessHarness = accessBindingId
-    ? harnesses.find((item) => item.bindingId === accessBindingId)
+  const accessHarness = accessTarget.bindingId
+    ? harnesses.find((item) => item.bindingId === accessTarget.bindingId)
     : selectedHarness;
   const sessionOwnsSelection =
     !!sessionConfig?.restored ||
@@ -107,9 +107,10 @@ export function ChatHarnessControls({
   const { planAccess, confirmation } = usePlanAccess({
     harness: accessHarness,
     available: availableBinding,
-    draftChatId,
+    draftChatId: accessTarget.draftChatId,
+    liveSessionId: accessTarget.liveSessionId,
     draftPickers,
-    endedPage,
+    endedPage: accessTarget.endedPage,
     sessionConfig: selectedSessionConfig,
     accessOpen: active === "access",
     openAccess: () => toggle("access"),
@@ -123,7 +124,7 @@ export function ChatHarnessControls({
   // Both unsaved drafts and existing chats without a head draft the choices
   // consumed by the next native start. Only unsaved drafts control them here;
   // existing chats retain the native-bound chat access and effort stores.
-  const drafting = !!(draftPickers || draftChatId);
+  const drafting = !!(draftPickers || accessTarget.draftChatId);
   // Remembered models name the choice while the live listing is asked.
   const modelsLoading =
     drafting && !models.length && (modelsPending || !knownModels);
@@ -195,7 +196,7 @@ export function ChatHarnessControls({
     currentModelId &&
     draftLevels?.length
       ? ({
-          chatId: draftChatId,
+          chatId: accessTarget.draftChatId,
           bindingId: selectedHarness.bindingId,
           modelId: currentModelId,
           levels: draftLevels,
@@ -384,8 +385,9 @@ export function ChatHarnessControls({
           <ComposerAccessControl
             bindingId={accessHarness.bindingId}
             harnessName={accessHarness.name}
-            chatId={draftChatId}
-            endedPage={endedPage}
+            chatId={accessTarget.draftChatId}
+            liveSessionId={accessTarget.liveSessionId}
+            endedPage={accessTarget.endedPage}
             value={draftPickers?.access}
             onChange={draftPickers?.onAccessChange}
             confirmation={confirmation}

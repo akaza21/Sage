@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  clearTauriInternals,
+  createTauriCallbackBridge,
+} from "../../test/__tests__/tauri";
+import {
   AGENT_CHAT_SPLIT_STORAGE_KEY,
   useAgentChatSplitStore,
 } from "./agentChatSplitStore";
@@ -11,6 +15,7 @@ describe("agentChatSplitStore", () => {
   });
 
   afterEach(() => {
+    clearTauriInternals();
     vi.useRealTimers();
   });
 
@@ -105,5 +110,93 @@ describe("agentChatSplitStore", () => {
       localStorage.getItem(AGENT_CHAT_SPLIT_STORAGE_KEY) ?? "{}",
     ) as Record<string, unknown>;
     expect(Object.keys(raw).length).toBeLessThanOrEqual(32);
+  });
+
+  it("flushes debounced percent before swap and protects live drags from stale in-flight native replies", async () => {
+    let stored = {
+      projectId: "proj-1",
+      primaryChatId: "chat:a",
+      secondaryChatId: "chat:b",
+      splitPercent: 50,
+    };
+    const calls: Array<Record<string, unknown>> = [];
+    let swapGate: Promise<void> | null = null;
+    let releaseSwap!: () => void;
+    createTauriCallbackBridge(async (cmd, args) => {
+      if (cmd === "get_agent_chat_split") return stored;
+      if (cmd === "apply_agent_chat_split_intent") {
+        const intent = args?.intent as Record<string, unknown>;
+        calls.push(intent);
+        if (intent.kind === "setPercent") {
+          stored = { ...stored, splitPercent: intent.splitPercent as number };
+          return { pair: { ...stored }, changed: true };
+        }
+        if (intent.kind === "swapPanes") {
+          if (swapGate) await swapGate;
+          stored = {
+            ...stored,
+            primaryChatId: stored.secondaryChatId,
+            secondaryChatId: stored.primaryChatId,
+            splitPercent: 100 - stored.splitPercent,
+          };
+          return { pair: { ...stored }, changed: true };
+        }
+        if (intent.kind === "closeSlot") {
+          const survivor =
+            intent.closingChatId === stored.primaryChatId
+              ? stored.secondaryChatId
+              : stored.primaryChatId;
+          return { pair: null, survivor, changed: true };
+        }
+      }
+      return null;
+    });
+
+    const flush = async () => {
+      await vi.dynamicImportSettled();
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    };
+    const store = useAgentChatSplitStore.getState();
+    await store.hydrateForProject("proj-1");
+    expect(useAgentChatSplitStore.getState().persistentPair).toEqual(stored);
+    vi.useFakeTimers();
+
+    // 1. Drag to 65 then swap within 150ms: must flush setPercent(65) before swapPanes -> 35.
+    store.setSplitPercent("proj-1", 65);
+    store.swapSplitPanes("proj-1");
+    await flush();
+    expect(calls.map((c) => c.kind)).toEqual(["setPercent", "swapPanes"]);
+    expect(useAgentChatSplitStore.getState().persistentPair).toEqual({
+      projectId: "proj-1",
+      primaryChatId: "chat:b",
+      secondaryChatId: "chat:a",
+      splitPercent: 35,
+    });
+
+    // 2. Local drag while an earlier swap is in flight must not be overwritten by stale reply.
+    swapGate = new Promise<void>((resolve) => {
+      releaseSwap = resolve;
+    });
+    store.swapSplitPanes("proj-1");
+    await flush();
+    store.setSplitPercent("proj-1", 68);
+    releaseSwap();
+    swapGate = null;
+    await flush();
+    expect(useAgentChatSplitStore.getState().persistentPair?.splitPercent).toBe(
+      68,
+    );
+    await vi.advanceTimersByTimeAsync(160);
+    await flush();
+    expect(calls.at(-1)).toEqual({ kind: "setPercent", splitPercent: 68 });
+
+    // 3. CloseSlot resolves survivor from backend transition.
+    let closedSurvivor: string | null = null;
+    store.closeSplitSlot("proj-1", "chat:a", (s) => {
+      closedSurvivor = s;
+    });
+    await flush();
+    expect(closedSurvivor).toBe("chat:b");
+    expect(useAgentChatSplitStore.getState().persistentPair).toBeNull();
   });
 });

@@ -420,7 +420,7 @@ fn recorded_real_schemas_prove_the_advertised_capabilities() {
                 goals: proven,
                 browser: proven
             },
-            observed_capabilities(&build.version),
+            codex_build_policy(&build.version),
             "{}: {failures:?}",
             build.version
         );
@@ -559,38 +559,47 @@ fn description_members_are_wire_fields_rather_than_schema_annotations() {
 }
 
 #[test]
-fn recorded_observed_releases_have_full_capabilities_and_unproven_versions_do_not() {
+fn floor_policy_grants_full_capabilities_at_or_above_min_and_degrades_below() {
     for version in [
         "0.167.0",
         "codex-cli 0.167.1",
+        "0.168.0-alpha.1",
         "0.170.0",
         "codex-cli 0.170.0",
+        "0.170.0+other",
+        "0.171.0",
+        "0.175.0",
+        "codex-cli 0.175.0",
     ] {
-        assert!(observed_capabilities(version).characterised(), "{version}");
+        assert!(codex_build_policy(version).characterised(), "{version}");
+        let token = version.split_ascii_whitespace().next_back().unwrap();
         assert!(
-            protocol_capabilities(&format!(
-                "codex-app-server-observed-{}",
-                version.split_ascii_whitespace().next_back().unwrap()
-            ))
-            .browser
+            protocol_capabilities(&format!("codex-app-server-observed-{token}")).browser,
+            "{version}"
         );
     }
     for version in [
         "",
         "codex-cli",
         "latest",
-        "0.171.0",
+        "0.146.0",
+        "0.166.9",
+        "0.167.0-rc.1",
+        "1.0.0",
         "99.0.0",
-        "0.170.0-rc.1",
-        "0.170.0+other",
         "0.170.0\u{7}",
     ] {
         assert_eq!(
-            observed_capabilities(version),
+            codex_build_policy(version),
             CodexCapabilities::default(),
             "{version}"
         );
     }
+    assert!(
+        builds()
+            .iter()
+            .any(|build| build.version == "0.170.0" && build.capabilities.characterised())
+    );
 }
 
 #[test]
@@ -602,7 +611,7 @@ fn release_0170_is_proven_with_new_optional_properties_sage_never_sends() {
         .find(|build| build.version == "0.170.0")
         .unwrap();
     assert_eq!(evidence.failures(build), Vec::<String>::new());
-    assert!(observed_capabilities(&build.version).characterised());
+    assert!(codex_build_policy(&build.version).characterised());
 }
 
 #[test]

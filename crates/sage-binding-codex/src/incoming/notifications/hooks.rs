@@ -14,7 +14,7 @@ use sage_acp_protocol::{
 use sage_core::limits::LIMITS;
 
 use super::super::{
-    CodexAdapter, IncomingEvent, IngressDisposition, IngressError,
+    CodexAdapter, IncomingEvent, IngressDisposition, IngressError, record_unprojected,
     support::{content, identity, text},
 };
 use super::status_line::status_line;
@@ -68,18 +68,31 @@ pub(super) fn hook_run(
     params: &Map<String, Value>,
     phase: HookPhase,
 ) -> Result<IngressDisposition, IngressError> {
-    let thread = text(params, "threadId", 512)?;
+    let method = match phase {
+        HookPhase::Started => "hook/started",
+        HookPhase::Completed => "hook/completed",
+    };
+    let Ok(thread) = text(params, "threadId", 512) else {
+        record_unprojected(method);
+        return Ok(IngressDisposition::IgnoredLate);
+    };
     adapter.expect_thread(thread).map_err(identity)?;
     let turn = match params.get("turnId") {
         None | Some(Value::Null) => None,
-        Some(_) => Some(text(params, "turnId", 512)?),
+        Some(_) => text(params, "turnId", 512).ok(),
     };
-    let run = params
-        .get("run")
-        .and_then(Value::as_object)
-        .ok_or(IngressError::Malformed)?;
-    let label = validate_run(run)?;
-    let status = run_status(text(run, "status", 32)?)?;
+    let Some(run) = params.get("run").and_then(Value::as_object) else {
+        record_unprojected(method);
+        return Ok(IngressDisposition::IgnoredLate);
+    };
+    let Some(label) = hook_label(run) else {
+        record_unprojected(method);
+        return Ok(IngressDisposition::IgnoredLate);
+    };
+    let Some(status) = text(run, "status", 32).ok().and_then(run_status) else {
+        record_unprojected(method);
+        return Ok(IngressDisposition::IgnoredLate);
+    };
     let state = match (phase, status) {
         (HookPhase::Started, RunStatus::Running) => SessionActivityState::Running,
         (HookPhase::Completed, RunStatus::Completed | RunStatus::Blocked) => {
@@ -87,14 +100,21 @@ pub(super) fn hook_run(
         }
         (HookPhase::Completed, RunStatus::Failed) => SessionActivityState::Failed,
         (HookPhase::Completed, RunStatus::Stopped) => SessionActivityState::Cancelled,
-        _ => return Err(IngressError::Malformed),
+        _ => {
+            record_unprojected(method);
+            return Ok(IngressDisposition::IgnoredLate);
+        }
     };
-    let progress = progress(run, status)?
+    let Ok(raw_id) = text(run, "id", HOOK_PATH_BYTES) else {
+        record_unprojected(method);
+        return Ok(IngressDisposition::IgnoredLate);
+    };
+    let progress = progress(run, status)
         .map(|line| RequiredText::new("hookProgress", line))
         .transpose()
         .map_err(content)?;
     let row = SessionActivity {
-        id: run_identity(text(run, "id", HOOK_PATH_BYTES)?)?,
+        id: run_identity(raw_id)?,
         kind: RequiredText::new("activityKind", "hook").map_err(content)?,
         label: RequiredText::new("hookLabel", label).map_err(content)?,
         state,
@@ -135,56 +155,42 @@ fn session_event(
     })
 }
 
-fn validate_run(run: &Map<String, Value>) -> Result<String, IngressError> {
-    let event = text(run, "eventName", 64)?;
+fn hook_label(run: &Map<String, Value>) -> Option<String> {
+    let event = text(run, "eventName", 64).ok()?;
     let event_label = EVENT_NAMES
         .iter()
         .find(|(wire, _)| *wire == event)
         .map_or("Codex", |(_, label)| label);
-    let source = match run.contains_key("source") {
-        true => text(run, "source", 64)?,
-        false => "unknown",
-    };
+    let source = text(run, "source", 64).unwrap_or("unknown");
     let source_label = SOURCES
         .iter()
         .find(|(wire, _)| *wire == source)
         .map_or("unknown", |(_, label)| label);
-    let order = run
-        .get("displayOrder")
-        .and_then(Value::as_i64)
-        .filter(|order| *order >= 0)
-        .ok_or(IngressError::Malformed)?;
-    integer(run.get("startedAt"))?;
-    optional(run.get("completedAt"), integer)?;
-    optional(run.get("durationMs"), integer)?;
-    optional(run.get("statusMessage"), wire_text)?;
-    for entry in entries(run)? {
-        text(entry, "kind", 32)?;
-        wire_text(entry.get("text"))?;
-    }
-    Ok(format!(
+    let order = match run.get("displayOrder") {
+        None | Some(Value::Null) => 0,
+        Some(value) => value.as_i64().filter(|order| *order >= 0)?,
+    };
+    Some(format!(
         "{event_label} hook #{} ({source_label})",
         order.saturating_add(1)
     ))
 }
 
-fn run_status(value: &str) -> Result<RunStatus, IngressError> {
-    Ok(match value {
+fn run_status(value: &str) -> Option<RunStatus> {
+    Some(match value {
         "running" => RunStatus::Running,
         "completed" => RunStatus::Completed,
         "failed" => RunStatus::Failed,
         "blocked" => RunStatus::Blocked,
         "stopped" => RunStatus::Stopped,
-        _ => return Err(IngressError::Malformed),
+        _ => return None,
     })
 }
 
-fn progress(run: &Map<String, Value>, status: RunStatus) -> Result<Option<String>, IngressError> {
+fn progress(run: &Map<String, Value>, status: RunStatus) -> Option<String> {
     if status == RunStatus::Running {
-        return Ok(run
-            .get("statusMessage")
-            .and_then(Value::as_str)
-            .and_then(|message| status_line(message, SESSION_ACTIVITY_PROGRESS_BYTES)));
+        return bounded_wire_text(run.get("statusMessage"))
+            .and_then(|message| status_line(message, SESSION_ACTIVITY_PROGRESS_BYTES));
     }
     let prefix = match status {
         RunStatus::Blocked => "Blocked",
@@ -195,15 +201,20 @@ fn progress(run: &Map<String, Value>, status: RunStatus) -> Result<Option<String
         "" => SESSION_ACTIVITY_PROGRESS_BYTES,
         prefix => SESSION_ACTIVITY_PROGRESS_BYTES - prefix.len() - ": ".len(),
     };
-    let output = entries(run)?
+    let output = run
+        .get("entries")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_object)
         .find(|entry| entry.get("kind").and_then(Value::as_str) != Some("context"))
-        .and_then(|entry| entry.get("text").and_then(Value::as_str))
+        .and_then(|entry| bounded_wire_text(entry.get("text")))
         .and_then(|text| status_line(text, budget));
-    Ok(match (prefix, output) {
+    match (prefix, output) {
         ("", output) => output,
         (prefix, Some(output)) => Some(format!("{prefix}: {output}")),
         (prefix, None) => Some(prefix.to_owned()),
-    })
+    }
 }
 
 fn run_identity(run_id: &str) -> Result<ExternalId, IngressError> {
@@ -215,40 +226,8 @@ fn run_identity(run_id: &str) -> Result<ExternalId, IngressError> {
     ExternalId::new("hookRunId", format!("hook-{hex}")).map_err(content)
 }
 
-fn entries(
-    run: &Map<String, Value>,
-) -> Result<impl Iterator<Item = &Map<String, Value>>, IngressError> {
-    let entries = run
-        .get("entries")
-        .and_then(Value::as_array)
-        .ok_or(IngressError::Malformed)?;
-    if entries.iter().any(|entry| !entry.is_object()) {
-        return Err(IngressError::Malformed);
-    }
-    Ok(entries.iter().filter_map(Value::as_object))
-}
-
-fn integer(value: Option<&Value>) -> Result<(), IngressError> {
-    value
-        .and_then(Value::as_i64)
-        .map(|_| ())
-        .ok_or(IngressError::Malformed)
-}
-
-fn wire_text(value: Option<&Value>) -> Result<(), IngressError> {
+fn bounded_wire_text(value: Option<&Value>) -> Option<&str> {
     value
         .and_then(Value::as_str)
         .filter(|text| text.len() <= LIMITS.wire.frame_bytes as usize && !text.contains('\0'))
-        .map(|_| ())
-        .ok_or(IngressError::Malformed)
-}
-
-fn optional(
-    value: Option<&Value>,
-    check: fn(Option<&Value>) -> Result<(), IngressError>,
-) -> Result<(), IngressError> {
-    match value {
-        None | Some(Value::Null) => Ok(()),
-        value => check(value),
-    }
 }

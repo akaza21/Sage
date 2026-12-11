@@ -165,3 +165,11 @@ it("scopes per-turn Review to thisChat focused on that turn's file when a later 
     },
   });
 });
+
+it("scrolls an expanded card into view so its actions aren't left under the composer", () => {
+  render(<TurnEditSummary page={snapshotPage()} />);
+  const reveal = vi.fn();
+  screen.getByRole("region").scrollIntoView = reveal;
+  fireEvent.click(screen.getByRole("button", { name: /1 file changed/ }));
+  expect(reveal).toHaveBeenCalledWith({ block: "nearest" });
+});

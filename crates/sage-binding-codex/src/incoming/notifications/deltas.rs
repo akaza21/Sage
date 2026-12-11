@@ -20,10 +20,11 @@ pub(super) fn summary_part_added(
     adapter: &mut CodexAdapter,
     params: &Map<String, Value>,
 ) -> Result<IngressDisposition, IngressError> {
-    let index = params
-        .get("summaryIndex")
-        .and_then(Value::as_u64)
-        .ok_or(IngressError::Malformed)?;
+    let Some(index) = params.get("summaryIndex").and_then(Value::as_u64) else {
+        expect_thread_and_turn(adapter, params)?;
+        super::super::record_unprojected("item/reasoning/summaryPartAdded");
+        return Ok(IngressDisposition::IgnoredLate);
+    };
     if index == 0 {
         expect_thread_and_turn(adapter, params)?;
         return Ok(IngressDisposition::IgnoredLate);

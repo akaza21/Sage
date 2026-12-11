@@ -178,12 +178,13 @@ fn world_writable_warning_names_a_few_folders_and_counts_the_rest() {
          Codex could not finish checking for them."
     );
     assert!(matches!(
-        rejected(
+        notify(
             &mut runtime,
             "windows/worldWritableWarning",
             json!({"samplePaths":[],"extraCount":-1,"failedScan":false}),
-        ),
-        AdapterRuntimeError::Frame
+        )
+        .as_slice(),
+        [AdapterEvent::IgnoredLate]
     ));
 }
 

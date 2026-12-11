@@ -33,7 +33,7 @@ impl<C: ProcessTreeControl> ProcessExitWatcher<C> {
             .log_wait_handle_observation("acp.process_exit_watcher.attached");
         match self.control.observe_root_exit() {
             Ok(exit) => {
-                tracing::warn!(
+                tracing::debug!(
                     root_exit = ?exit,
                     sage_requested_termination = !matches!(exit, sage_acp_core::TreeExit::Exited { .. }),
                     "ACP child root exit observed"
@@ -57,7 +57,7 @@ impl<R: BlockingStdout> BlockingStdoutReader<R> {
         loop {
             match self.stdout.read_chunk(&mut target) {
                 Ok(0) => {
-                    tracing::warn!("ACP stdout EOF observed");
+                    tracing::debug!("ACP stdout EOF observed");
                     let _ = mailbox.signal_reader_terminal(ReaderTerminal::Eof);
                     return;
                 }

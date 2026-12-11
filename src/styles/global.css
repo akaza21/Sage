@@ -675,6 +675,8 @@
   --glass-text: var(--color-text-secondary);
 
   --agent-card-edge: rgb(17 17 20 / 12%);
+  /* Raised is the card's own white here, so the bubble takes a grey fill. */
+  --agent-shell-user-bubble: var(--color-row-selected);
   --agent-row-highlight: rgb(17 17 20 / 6%);
   --agent-row-hover-solid: color-mix(in srgb, var(--color-window), #111114 5%);
   --title-bar-seg-active: var(--color-card);

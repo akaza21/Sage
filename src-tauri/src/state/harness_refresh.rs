@@ -75,7 +75,7 @@ impl AppState {
             let _discovering = harnesses.lock_rediscovery();
             Self::discover_harnesses(app)
         };
-        let sources = crate::harness_discovery::update_sources(&installed);
+        let sources = sage_harness_catalog::update_sources(&installed);
         let ids: Vec<_> = sources.iter().map(|source| source.harness_id).collect();
         if let Some(epoch) = Self::npm_check_enabled(app)
             .then(|| harnesses.begin_update_check(&ids))
@@ -85,7 +85,7 @@ impl AppState {
             tauri::async_runtime::spawn_blocking(move || {
                 use tauri::Emitter;
                 let harnesses = &app.state::<AppState>().harnesses;
-                let found = crate::harness_discovery::published_releases(
+                let found = sage_harness_catalog::published_releases(
                     &sources,
                     &harnesses.update_check_live(epoch, || Self::npm_check_enabled(&app)),
                 );

@@ -84,7 +84,7 @@ mod embedded_resource_journey;
 fn test_app_state(
     database: sage_db::database::Database,
     acp: sage_acp_service::AcpService,
-    harnesses: crate::harnesses::HarnessCatalog,
+    harnesses: sage_harness_catalog::HarnessCatalog,
 ) -> AppState {
     AppState {
         database,
@@ -96,7 +96,7 @@ fn test_app_state(
         ),
         project_transitions: crate::state::ProjectTransitionLock::new(0),
         startup_recovery_notice: None,
-        terminals: crate::user_terminal::TerminalSessionPort::desktop(),
+        terminals: sage_terminal::TerminalSessionPort::desktop(),
         archive_releases: Default::default(),
     }
 }
@@ -144,7 +144,9 @@ fn state_with_unavailable_codex_project() -> (AppState, String, String, std::pat
     let state = test_app_state(
         database,
         acp,
-        crate::harnesses::HarnessCatalog::with_codex_registration(codex),
+        sage_harness_catalog::HarnessCatalog::with_registry(Arc::new(
+            sage_acp_service::BindingRegistry::with_codex(codex),
+        )),
     );
     (state, project_id, chat_id, root)
 }
@@ -185,7 +187,7 @@ pub(crate) fn state_with_internal_opencode_registry()
     let state = test_app_state(
         database,
         acp,
-        crate::harnesses::HarnessCatalog::with_registry(registry),
+        sage_harness_catalog::HarnessCatalog::with_registry(registry),
     );
     (state, project_id, chat_id, root)
 }
@@ -236,7 +238,9 @@ fn state_with_admitted_codex_project_at(root: &Path) -> (AppState, String, Strin
     let state = test_app_state(
         database,
         acp,
-        crate::harnesses::HarnessCatalog::with_codex_registration(codex),
+        sage_harness_catalog::HarnessCatalog::with_registry(Arc::new(
+            sage_acp_service::BindingRegistry::with_codex(codex),
+        )),
     );
     (state, project_id, chat_id)
 }
@@ -268,7 +272,7 @@ fn state_with_registry_test_binding_project() -> (AppState, String, String, std:
     let state = test_app_state(
         database,
         acp,
-        crate::harnesses::HarnessCatalog::with_registry(registry),
+        sage_harness_catalog::HarnessCatalog::with_registry(registry),
     );
     (state, project_id, chat_id, root)
 }
@@ -2084,7 +2088,7 @@ fn admitted_claude_default_access_sends_without_requiring_a_preference_change() 
             Arc::clone(&registry),
         )
         .unwrap();
-        state.harnesses = crate::harnesses::HarnessCatalog::with_registry(registry);
+        state.harnesses = sage_harness_catalog::HarnessCatalog::with_registry(registry);
         let project_id = SageProjectId::parse(project).unwrap();
         let chat_id = SageChatId::parse(chat).unwrap();
         let context = state

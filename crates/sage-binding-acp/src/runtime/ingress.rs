@@ -28,8 +28,9 @@ mod created_file;
 mod path;
 pub(super) mod path_norm;
 pub(super) mod permission;
+mod permission_egress;
 mod safety;
-pub(super) use permission::permission_egress;
+pub(super) use permission_egress::permission_egress;
 
 impl StandardAcpRuntime {
     pub(super) fn ingest_response(
@@ -359,6 +360,10 @@ impl StandardResourceMapper for MapperBridge<'_> {
     fn map_missing_display(&self, absolute_path: &str) -> Option<SafeResourceRef> {
         self.0
             .map_missing_display(&path_norm::normalized_wire_path(absolute_path))
+    }
+
+    fn lexical_roots(&self) -> Vec<&std::path::Path> {
+        self.0.lexical_roots()
     }
 }
 

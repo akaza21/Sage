@@ -14,7 +14,8 @@ use super::{SdkTranslator, TrackedTool, TurnIds};
 use crate::SIGN_IN_REMEDIATION;
 use sage_acp_core::redact_reply;
 use sage_acp_core::{
-    AdapterEvent, AdapterRuntimeError, RefusalDetail, ResourceMapper, sanitize_command_summary,
+    AdapterEvent, AdapterRuntimeError, RefusalDetail, ResourceMapper,
+    sanitize_command_summary_with_roots,
 };
 use sage_acp_core::{
     normalized_label_text, sanitized_command_output, sanitized_content_output,
@@ -65,16 +66,17 @@ impl SdkTranslator {
                 spec.generic_label,
             ),
         };
+        let roots = resources.lexical_roots();
         let input_summary = spec
             .command
             .as_deref()
-            .and_then(|c| sanitize_command_summary(c).ok())
+            .and_then(|c| sanitize_command_summary_with_roots(c, &roots).ok())
             .and_then(|s| SafeText::new("toolInput", s.as_str().trim()).ok())
             .filter(|s| !s.as_str().is_empty())
             .or_else(|| {
                 spec.web_search_query
                     .as_deref()
-                    .and_then(|q| sanitize_command_summary(q).ok())
+                    .and_then(|q| sanitize_command_summary_with_roots(q, &roots).ok())
                     .and_then(|s| SafeText::new("toolInput", s.as_str().trim()).ok())
             });
         let output_summary = spec

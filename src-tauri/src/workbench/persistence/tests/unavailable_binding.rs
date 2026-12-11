@@ -82,7 +82,7 @@ fn unknown_persisted_binding_restores_as_unavailable_without_losing_the_chat() {
     let fresh = reopened.bootstrap_snapshot_with_catalog(&catalog).unwrap();
     assert_eq!(
         fresh.selected_harness_id,
-        if crate::harnesses::simulator_in_catalog() {
+        if sage_harness_catalog::simulator_in_catalog() {
             Some(sage_acp_store::SIMULATOR_ID.into())
         } else {
             HarnessCatalog::preferred_available_harness_id(&catalog.definitions())

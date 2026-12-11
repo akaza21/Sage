@@ -54,15 +54,16 @@ pub(super) fn notification<M: ResourceMapper + ?Sized>(
             Ok(IngressDisposition::IgnoredLate)
         }
         "remoteControl/status/changed" => {
-            let _installation = text(params, "installationId", 512)?;
-            let _server = text(params, "serverName", 512)?;
-            match text(params, "status", 32)? {
-                "disabled" | "enabled" => Ok(IngressDisposition::IgnoredLate),
-                _ => {
-                    record_unprojected("remoteControl/status/changed");
-                    Ok(IngressDisposition::IgnoredLate)
-                }
+            let valid = text(params, "installationId", 512).is_ok()
+                && text(params, "serverName", 512).is_ok()
+                && matches!(
+                    text(params, "status", 32).ok(),
+                    Some("disabled" | "enabled")
+                );
+            if !valid {
+                record_unprojected("remoteControl/status/changed");
             }
+            Ok(IngressDisposition::IgnoredLate)
         }
         "skills/changed" => {
             adapter.skills_changed();
@@ -83,30 +84,30 @@ pub(super) fn notification<M: ResourceMapper + ?Sized>(
             None => IngressDisposition::IgnoredLate,
         }),
         "thread/status/changed" => {
-            let thread = text(params, "threadId", 512)?;
-            let status = params
-                .get("status")
-                .and_then(Value::as_object)
-                .ok_or(IngressError::Malformed)?;
-            match text(status, "type", 32)? {
-                "idle" | "notLoaded" => Ok(IngressDisposition::IgnoredLate),
-                "active" => {
-                    let flags = status
+            let Some(status) = params.get("status").and_then(Value::as_object) else {
+                record_unprojected("thread/status/changed");
+                return Ok(IngressDisposition::IgnoredLate);
+            };
+            match text(status, "type", 32).ok() {
+                Some("idle" | "notLoaded") => Ok(IngressDisposition::IgnoredLate),
+                Some("active") => {
+                    let valid_flags = status
                         .get("activeFlags")
                         .and_then(Value::as_array)
-                        .ok_or(IngressError::Malformed)?;
-                    if flags.len() > 32
-                        || flags.iter().any(|flag| {
-                            !flag
-                                .as_str()
-                                .is_some_and(|value| !value.is_empty() && value.len() <= 64)
-                        })
-                    {
-                        return Err(IngressError::Malformed);
+                        .is_some_and(|flags| {
+                            flags.len() <= 32
+                                && flags.iter().all(|flag| {
+                                    flag.as_str()
+                                        .is_some_and(|value| !value.is_empty() && value.len() <= 64)
+                                })
+                        });
+                    if !valid_flags {
+                        record_unprojected("thread/status/changed");
                     }
                     Ok(IngressDisposition::IgnoredLate)
                 }
-                "systemError" => {
+                Some("systemError") => {
+                    let thread = text(params, "threadId", 512)?;
                     adapter.expect_thread(thread).map_err(identity)?;
                     if adapter.has_active_turn() {
                         return Ok(IngressDisposition::IgnoredLate);
@@ -142,28 +143,21 @@ pub(super) fn notification<M: ResourceMapper + ?Sized>(
         }
         "mcpServer/oauthLogin/completed" => notices::mcp_oauth_completed(adapter, params),
         "mcpServer/startupStatus/updated" => {
-            let name = text(params, "name", 512)?;
-            let thread = text(params, "threadId", 512)?;
-            match text(params, "status", 32)? {
-                "starting" | "ready" | "cancelled"
-                    if params.get("error").is_some_and(Value::is_null)
-                        && params.get("failureReason").is_some_and(Value::is_null) => {}
-                "failed"
+            let (Ok(name), Ok(thread)) = (text(params, "name", 512), text(params, "threadId", 512))
+            else {
+                record_unprojected("mcpServer/startupStatus/updated");
+                return Ok(IngressDisposition::IgnoredLate);
+            };
+            match text(params, "status", 32).ok() {
+                Some("starting" | "ready" | "cancelled") => {}
+                Some("failed")
                     if name != "sage-browser"
                         || params.get("failureReason").and_then(Value::as_str)
                             == Some(notices::REAUTHENTICATION_REQUIRED) =>
                 {
                     return notices::mcp_startup_failed(adapter, params, name, thread);
                 }
-                "failed" if name == "sage-browser" => {
-                    text(
-                        params,
-                        "error",
-                        sage_core::limits::LIMITS.wire.error_bytes as usize,
-                    )?;
-                    if !params.get("failureReason").is_some_and(Value::is_null) {
-                        return Err(IngressError::Malformed);
-                    }
+                Some("failed") if name == "sage-browser" => {
                     if !adapter.has_bound_thread() {
                         adapter.buffer_browser_mcp_failure(thread);
                         return Ok(IngressDisposition::IgnoredLate);
@@ -266,15 +260,18 @@ pub(super) fn notification<M: ResourceMapper + ?Sized>(
             let turn = text(params, "turnId", 512)?;
             if adapter.expect_turn(turn).is_err() {
                 if !adapter.has_active_turn() {
-                    let _ = parse_usage(params)?;
                     return Ok(IngressDisposition::IgnoredLate);
                 }
                 return Err(IngressError::Identity);
             }
+            let Ok(payload) = parse_usage(params) else {
+                record_unprojected("thread/tokenUsage/updated");
+                return Ok(IngressDisposition::IgnoredLate);
+            };
             let turn_id = adapter.scoped_turn(turn).map_err(identity)?;
             let mut events = vec![IncomingEvent::Usage {
                 turn_id: turn_id.clone(),
-                payload: parse_usage(params)?,
+                payload,
             }];
             if let Some(spend) = parse_turn_spend(adapter, turn, params) {
                 events.push(IncomingEvent::TurnSpend { turn_id, spend });
@@ -312,7 +309,7 @@ pub(super) fn notification<M: ResourceMapper + ?Sized>(
         "model/verification" => notices::model_verification(adapter, params),
         "model/safetyBuffering/updated" => notices::model_safety_buffering(adapter, params),
         "turn/moderationMetadata" => {
-            notices::turn_session(adapter, params).map(|_| IngressDisposition::IgnoredLate)
+            notices::informational_session(adapter, params).map(|_| IngressDisposition::IgnoredLate)
         }
         "modelProvider/authRecoveryStarted" => notices::auth_recovery(adapter, params, true),
         "modelProvider/authRecoveryCompleted" => notices::auth_recovery(adapter, params, false),

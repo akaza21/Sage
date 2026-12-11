@@ -30,6 +30,7 @@ import type { ImageAction } from "./useComposerImageInput";
 export interface ComposerAccessTarget {
   bindingId?: string | null;
   draftChatId?: string;
+  liveSessionId?: string;
   endedPage?: EndedPage;
 }
 
@@ -165,6 +166,8 @@ export interface ComposerAccessControlProps {
   confirmation?: SessionAccessMode | null;
   /** The chat whose access is drafted; given only while its next send starts a session. */
   chatId?: string;
+  /** The chat's current live session id, even before ACP `sessionConfig` arrives (e.g. Pi). */
+  liveSessionId?: string;
   /** The chat while it has no head: its last session hands its access on. */
   endedPage?: EndedPage;
   capabilities: readonly SessionAccessModeCapability[] | undefined;
@@ -181,6 +184,7 @@ export type PlanAccessTarget = Pick<
   ComposerAccessControlProps,
   | "bindingId"
   | "chatId"
+  | "liveSessionId"
   | "endedPage"
   | "sessionConfig"
   | "capabilities"

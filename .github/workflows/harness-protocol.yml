@@ -10,9 +10,13 @@ name: Harness protocol
 # keeps no Git credentials; an isolated follow-up job opens or closes a
 # tracking issue on scheduled runs.
 
+# Runs daily against published npm harness packages (Claude Code, Codex, Pi).
+# Standard ACP harnesses that require a pre-installed authenticated native
+# binary (such as `agy acp`) are tracked separately until CI install/auth is
+# provisioned.
 on:
   schedule:
-    - cron: "41 5 * * 1"
+    - cron: "41 5 * * *"
   workflow_dispatch:
 
 permissions:

@@ -3,23 +3,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{Connection, OptionalExtension, params};
 use sage_core::error::{AppError, AppResult};
 use sage_db::error::SqliteResultExt;
-use serde::{Deserialize, Serialize};
+use sage_domain::chat::{AgentChatSplit, MAX_SPLIT_PERCENT, MIN_SPLIT_PERCENT};
 
 use super::SettingsStore;
 
 pub(super) const MAX_AGENT_CHAT_SPLITS: usize = 32;
-const MIN_SPLIT_PERCENT: u8 = 30;
-const MAX_SPLIT_PERCENT: u8 = 70;
 const MAX_ID_BYTES: usize = 512;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct AgentChatSplit {
-    pub project_id: String,
-    pub primary_chat_id: String,
-    pub secondary_chat_id: String,
-    pub split_percent: u8,
-}
 
 fn validate_id(label: &str, value: &str) -> AppResult<()> {
     if value.is_empty() || value.len() > MAX_ID_BYTES {

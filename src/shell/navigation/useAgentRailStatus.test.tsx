@@ -33,7 +33,33 @@ afterEach(() => {
 
 function status(state: Parameters<typeof page>[0]): AcpChatStatus {
   const current = page(state);
-  return { ...current, latestTurn: current.turns[0] };
+  const turn = current.turns[0];
+  const railStatus =
+    state === "completed"
+      ? "complete"
+      : state === "failed" || state === "deliveryUnknown"
+        ? "failed"
+        : state === "interrupted" || state === "cancelled"
+          ? "idle"
+          : state === "waitingApproval" || state === "waitingUser"
+            ? "waiting"
+            : "working";
+  const attention =
+    state === "waitingApproval"
+      ? "approval"
+      : state === "waitingUser"
+        ? "input"
+        : undefined;
+  return {
+    ...current,
+    latestTurn: turn,
+    rail: {
+      status: railStatus,
+      ...(attention ? { attention } : {}),
+      label: "",
+      live: railStatus === "working" || railStatus === "waiting",
+    },
+  };
 }
 
 function seed() {

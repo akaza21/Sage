@@ -32,7 +32,7 @@ pub(crate) mod shell;
 #[path = "spans.rs"]
 pub(crate) mod spans;
 #[path = "tokens.rs"]
-mod tokens;
+pub(crate) mod tokens;
 #[path = "values.rs"]
 pub(crate) mod values;
 

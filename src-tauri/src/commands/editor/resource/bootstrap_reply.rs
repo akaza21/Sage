@@ -1,12 +1,12 @@
 use sage_domain::{
-    chat::WorkbenchTab,
+    chat::{WorkbenchLayout, WorkbenchTab},
     harness::{HarnessDefinition, HarnessTransport, ModelOption},
     project::BootstrapSnapshot,
 };
 
 use sage_acp_store::MAX_RESTORED_TABS;
 use sage_workbench_store::{
-    MAX_RESOURCE_TABS, MAX_RESTORED_TAB_BYTES, SettingsStore, WorkbenchLayout, tab_projection_bytes,
+    MAX_RESOURCE_TABS, MAX_RESTORED_TAB_BYTES, SettingsStore, tab_projection_bytes,
 };
 
 #[derive(serde::Serialize)]
@@ -154,7 +154,7 @@ pub(super) fn merge_recovered_file_tabs(snapshot: &mut BootstrapSnapshot) {
 #[cfg(test)]
 mod remembered_listing_tests {
     use super::kept_by_projection;
-    use crate::harnesses::HarnessCatalog;
+    use sage_harness_catalog::HarnessCatalog;
 
     #[test]
     fn a_listing_goes_only_with_a_harness_the_webview_keeps() {

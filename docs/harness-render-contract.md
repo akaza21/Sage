@@ -73,8 +73,11 @@ exists (`store/adapter_batch.rs:386`), and live cancel accepts either as the
 stopped Turn (`service/codex_live/live_cancel.rs:210`); the terminal sweep
 closes open items the same way for both. The distinction is display-only.
 
-Forbidden in any payload: absolute native paths (map them through the
-`ResourceMapper`), harness session, thread or tool ids, harness or model names
+Forbidden in any payload: raw absolute native paths (map workspace paths
+through the `ResourceMapper` or lexical workspace-root stripping; home-shortened
+`~/...` paths are permitted in prose and permission command summaries while
+raw OS usernames and non-workspace/non-home absolute paths remain forbidden),
+harness session, thread or tool ids, harness or model names
 as labels (`Claude tool`, `read`), raw JSON from the wire, vendor `_meta`
 fields, and any text Sage invents to stand in for missing harness data.
 

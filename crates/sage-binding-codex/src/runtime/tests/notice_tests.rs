@@ -353,8 +353,8 @@ fn safety_buffering_is_identity_checked_and_not_projected() {
     let mut missing_turn = params.clone();
     missing_turn.as_object_mut().unwrap().remove("turnId");
     assert!(matches!(
-        rejected(&mut runtime, "model/safetyBuffering/updated", missing_turn),
-        AdapterRuntimeError::Frame
+        notify(&mut runtime, "model/safetyBuffering/updated", missing_turn).as_slice(),
+        [AdapterEvent::IgnoredLate]
     ));
     let mut foreign = params;
     foreign["threadId"] = json!("thread-foreign");
@@ -443,18 +443,13 @@ fn upstream_additions_are_tolerated() {
 }
 
 #[test]
-fn missing_or_wrongly_typed_required_fields_are_rejected() {
+fn malformed_notices_degrade_without_tearing_down_the_session() {
     for (method, params) in [
         ("warning", json!({"threadId":"thread-1"})),
         ("warning", json!({"threadId":"thread-1","message":"   "})),
         ("warning", json!({"threadId":7,"message":"x"})),
         ("guardianWarning", json!({"message":"x"})),
-        ("configWarning", json!({"summary":"x","details":7})),
         ("deprecationNotice", json!({"details":"x"})),
-        (
-            "model/rerouted",
-            json!({"threadId":"thread-1","turnId":"turn-1","fromModel":"a","toModel":"b"}),
-        ),
         (
             "model/rerouted",
             json!({"threadId":"thread-1","turnId":"turn-1","fromModel":"a",
@@ -470,12 +465,37 @@ fn missing_or_wrongly_typed_required_fields_are_rejected() {
         running_turn(&mut runtime);
         assert!(
             matches!(
-                rejected(&mut runtime, method, params.clone()),
-                AdapterRuntimeError::Frame
+                notify(&mut runtime, method, params.clone()).as_slice(),
+                [AdapterEvent::IgnoredLate]
             ),
             "{method} {params}"
         );
     }
+
+    let mut runtime = fixture_runtime();
+    ready(&mut runtime);
+    running_turn(&mut runtime);
+    let config = one_notice(&notify(
+        &mut runtime,
+        "configWarning",
+        json!({"summary":"x","details":7}),
+    ));
+    assert_eq!(config.text.as_str(), "Codex configuration problem: x");
+
+    let rerouted = session_events(&notify(
+        &mut runtime,
+        "model/rerouted",
+        json!({"threadId":"thread-1","turnId":"turn-1","fromModel":"a","toModel":"b"}),
+    ));
+    assert_eq!(
+        rerouted[1],
+        notice(
+            SessionNoticeLevel::Warning,
+            "codex model",
+            "Codex answered with b instead of the requested a for a safety reason.",
+            false
+        )
+    );
 }
 
 const IGNORED_SETTING: &str = "Codex is ignoring 1 unrecognized configuration setting. \

@@ -1,10 +1,7 @@
 use serde_json::{Value, json};
 
 use sage_acp_core::{AdapterBatch, AdapterEvent as SharedEvent, AdapterRuntimeError};
-use sage_acp_protocol::{
-    access_mode::SessionAccessMode,
-    intent::{ExternalId, NormalizedPayload},
-};
+use sage_acp_protocol::{access_mode::SessionAccessMode, intent::NormalizedPayload};
 
 use super::super::super::translator::AdapterEvent as StandardEvent;
 use super::super::{
@@ -12,7 +9,10 @@ use super::super::{
     permission_identity,
 };
 use super::created_file::created_file_content;
-use super::path::{is_read_only_inspection_permission, workspace_edit_path, workspace_edit_target};
+use super::path::{
+    is_read_only_inspection_permission, workspace_edit_path, workspace_edit_target, workspace_roots,
+};
+use super::permission_egress::{offered_option_id, permission_egress};
 
 impl StandardAcpRuntime {
     pub(super) fn ingest_permission_request(
@@ -141,8 +141,10 @@ impl StandardAcpRuntime {
         if reply == PermissionReply::Deny {
             match active
                 .translator
-                .translate_permission_request_value(value.clone())
-            {
+                .translate_permission_request_value_with_roots(
+                    value.clone(),
+                    &workspace_roots(&self.workspace_root, &self.additional_roots),
+                ) {
                 Ok(_) => {}
                 Err(super::super::super::translator::TranslationError::PermissionLimit) => {
                     return auto_cancel_permission(&wire_id, Vec::new());
@@ -162,8 +164,10 @@ impl StandardAcpRuntime {
         if reply != PermissionReply::Deny {
             let translated = match active
                 .translator
-                .translate_permission_request_value(value.clone())
-            {
+                .translate_permission_request_value_with_roots(
+                    value.clone(),
+                    &workspace_roots(&self.workspace_root, &self.additional_roots),
+                ) {
                 Ok(events) => events,
                 Err(super::super::super::translator::TranslationError::PermissionLimit) => {
                     return auto_cancel_permission(&wire_id, published);
@@ -358,55 +362,4 @@ fn is_builtin_sage_mcp_permission(
         }
     }
     true
-}
-
-fn offered_option_id(value: &Value, wanted: &str) -> Option<String> {
-    value
-        .pointer("/params/options")?
-        .as_array()?
-        .iter()
-        .take(8)
-        .find_map(|option| {
-            let matching = option["kind"] == wanted
-                || (option["kind"].as_str().is_none_or(str::is_empty)
-                    && match wanted {
-                        "allow_once" => {
-                            matches!(option["name"].as_str(), Some("Allow" | "Allow once"))
-                        }
-                        "allow_always" => option["name"].as_str() == Some("Allow always"),
-                        _ => false,
-                    });
-            if !matching {
-                return None;
-            }
-            option
-                .get("optionId")
-                .and_then(Value::as_str)
-                .filter(|id| !id.is_empty() && id.len() <= 64)
-        })
-        .map(str::to_owned)
-}
-
-pub(in super::super) fn permission_egress(
-    request_id: &ExternalId,
-    wire_id: &Value,
-    reply: PermissionReply,
-    replay: bool,
-    selected_option_id: Option<&str>,
-) -> Result<sage_acp_core::AdapterEgress, AdapterRuntimeError> {
-    let (outcome, token) = match reply {
-        PermissionReply::Deny => (
-            json!({"outcome":"cancelled"}),
-            sage_acp_core::EgressToken::mandatory_deny(request_id.clone(), replay),
-        ),
-        PermissionReply::AllowOnce | PermissionReply::AllowAlways => (
-            json!({"outcome":"selected","optionId":selected_option_id.ok_or(AdapterRuntimeError::MandatoryDenyTeardown)?}),
-            sage_acp_core::EgressToken::permission_allow(request_id.clone()),
-        ),
-        PermissionReply::AwaitUser => return Err(AdapterRuntimeError::EgressIntent),
-    };
-    Ok(sage_acp_core::AdapterEgress::new(
-        outbound(json!({"jsonrpc":"2.0","id":wire_id,"result":{"outcome":outcome}}))?,
-        token,
-    ))
 }

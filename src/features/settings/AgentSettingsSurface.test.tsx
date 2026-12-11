@@ -94,7 +94,7 @@ it("states each harness's install state once and puts the sign-in command before
     await screen.findByText("Sign-in status is not exposed by this harness."),
   ).toBeVisible();
   expect(screen.getByText("v0.9.0")).toBeVisible();
-  fireEvent.click(screen.getAllByRole("button", { name: "Configure" })[0]);
+  fireEvent.click(screen.getByRole("button", { name: "Configure Pi" }));
   expect(
     await screen.findByText(
       (_, node) =>
@@ -706,7 +706,9 @@ it("allows Escape from a checkbox but keeps text-entry edits open", () => {
 it("collapses an expanded Harness Configure drawer on first Escape before closing Settings on second Escape", async () => {
   render(<AgentSettingsSurface />);
   fireEvent.click(screen.getByRole("button", { name: "Harnesses" }));
-  const configure = await screen.findByRole("button", { name: "Configure" });
+  const configure = await screen.findByRole("button", {
+    name: "Configure Test harness",
+  });
   expect(configure).toHaveAttribute("aria-expanded", "false");
 
   fireEvent.click(configure);

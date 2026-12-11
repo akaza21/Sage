@@ -19,13 +19,11 @@ export default function ComposerAttachmentsLightbox({
 }) {
   const titleId = useId();
   const closeRef = useRef<HTMLButtonElement>(null);
-  const [natural, setNatural] = useState<{
-    width: number;
-    height: number;
-  } | null>(null);
-  const width = image.width > 0 ? image.width : (natural?.width ?? 0);
-  const height = image.height > 0 ? image.height : (natural?.height ?? 0);
-  const dimensions = width > 0 && height > 0 ? `${width} × ${height}` : null;
+  const [natural, setNatural] = useState<string | null>(null);
+  const dimensions =
+    image.width > 0 && image.height > 0
+      ? `${image.width} × ${image.height}`
+      : natural;
 
   return (
     <ModalDialog
@@ -44,11 +42,11 @@ export default function ComposerAttachmentsLightbox({
             <h2 id={titleId} className="composer-lightbox__title">
               {image.label}
             </h2>
-            {dimensions ? (
+            {dimensions && (
               <span className="composer-lightbox__dimensions">
                 {dimensions}
               </span>
-            ) : null}
+            )}
           </div>
           <button
             ref={closeRef}
@@ -65,15 +63,9 @@ export default function ComposerAttachmentsLightbox({
             className="composer-lightbox__image"
             src={src}
             alt={image.label}
-            onLoad={(event) => {
-              const target = event.currentTarget;
-              if (target.naturalWidth > 0 && target.naturalHeight > 0) {
-                setNatural({
-                  width: target.naturalWidth,
-                  height: target.naturalHeight,
-                });
-              }
-            }}
+            onLoad={({
+              currentTarget: { naturalWidth: w, naturalHeight: h },
+            }) => w > 0 && h > 0 && setNatural(`${w} × ${h}`)}
           />
         </div>
         <footer className="composer-lightbox__footer">

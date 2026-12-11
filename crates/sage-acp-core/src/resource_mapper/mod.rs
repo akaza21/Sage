@@ -190,6 +190,13 @@ impl ResourceMapper for NativeResourceMapper {
     fn content_probe(&self, resource: &SafeResourceRef) -> Option<ContentProbe> {
         self.probe(resource)
     }
+
+    fn lexical_roots(&self) -> Vec<&Path> {
+        self.roots
+            .iter()
+            .map(|root| root.native_root.as_path())
+            .collect()
+    }
 }
 
 impl ResourceMapError {

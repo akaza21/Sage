@@ -4,7 +4,7 @@ use sage_acp_protocol::{contract::SafeText, intent::ToolCategory};
 
 use super::TranslationError;
 use super::decode::fits_permission_payload;
-use sage_acp_core::{CommandSummaryError, sanitize_command_summary};
+use sage_acp_core::{CommandSummaryError, sanitize_command_summary_with_roots};
 
 const SWITCH_TEXT_CHARS: usize = 16_384;
 const COMMAND_TOO_LONG: &str = "command too long to display";
@@ -66,6 +66,7 @@ fn pending_file_action(label: &str) -> Option<String> {
 
 pub(super) fn permission_command(
     tool: &Map<String, Value>,
+    workspace_roots: &[&std::path::Path],
 ) -> Result<Option<SafeText<65536>>, TranslationError> {
     let Some(command) = tool
         .get("rawInput")
@@ -81,19 +82,25 @@ pub(super) fn permission_command(
     else {
         return Ok(None);
     };
-    let shown = match displayable_command(command) {
+    let shown = match displayable_command(command, workspace_roots) {
         Ok(shown) => shown,
         Err(placeholder) => SafeText::new("permissionCommand", placeholder)?,
     };
     Ok(Some(shown))
 }
 
-fn displayable_command(command: &str) -> Result<SafeText<65536>, &'static str> {
-    let shown = sanitize_command_summary(command).map_err(|error| match error {
-        CommandSummaryError::TooLong => COMMAND_TOO_LONG,
-        CommandSummaryError::Undisplayable => COMMAND_UNDISPLAYABLE,
-        CommandSummaryError::Hidden => COMMAND_HIDDEN,
-    })?;
+fn displayable_command(
+    command: &str,
+    workspace_roots: &[&std::path::Path],
+) -> Result<SafeText<65536>, &'static str> {
+    let shown =
+        sanitize_command_summary_with_roots(command, workspace_roots).map_err(
+            |error| match error {
+                CommandSummaryError::TooLong => COMMAND_TOO_LONG,
+                CommandSummaryError::Undisplayable => COMMAND_UNDISPLAYABLE,
+                CommandSummaryError::Hidden => COMMAND_HIDDEN,
+            },
+        )?;
     if !fits_permission_payload(shown.as_str()) {
         return Err(COMMAND_TOO_LONG);
     }

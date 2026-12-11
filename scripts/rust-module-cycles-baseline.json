@@ -1,8 +1,8 @@
 {
-  "total": 141,
+  "total": 138,
   "crates": {
     "sage": {
-      "count": 22,
+      "count": 19,
       "pairs": [
         "sage_lib::browser::clear_data <-> sage_lib::browser::lifecycle",
         "sage_lib::browser::clear_data <-> sage_lib::browser::lifecycle::close_tab",
@@ -22,9 +22,6 @@
         "sage_lib::commands::project::app_preview::runtime::lifecycle <-> sage_lib::commands::project::app_preview::runtime::lifecycle_slot",
         "sage_lib::commands::project::app_preview::runtime::lifecycle <-> sage_lib::commands::project::app_preview::runtime::lifecycle_start",
         "sage_lib::commands::project::app_preview::runtime::lifecycle_process <-> sage_lib::commands::project::app_preview::runtime::lifecycle_start",
-        "sage_lib::editor::absent <-> sage_lib::editor::projection",
-        "sage_lib::state <-> sage_lib::user_terminal",
-        "sage_lib::user_terminal::ipc <-> sage_lib::user_terminal::stream",
         "sage_lib::voice_input::download <-> sage_lib::voice_input::download_http"
       ]
     },
@@ -206,11 +203,19 @@
       "count": 0,
       "pairs": []
     },
+    "sage-editor": {
+      "count": 0,
+      "pairs": []
+    },
     "sage-git": {
       "count": 1,
       "pairs": [
         "sage_git::status <-> sage_git::status_cache"
       ]
+    },
+    "sage-harness-catalog": {
+      "count": 0,
+      "pairs": []
     },
     "sage-images": {
       "count": 0,
@@ -228,11 +233,19 @@
       "count": 0,
       "pairs": []
     },
+    "sage-terminal": {
+      "count": 0,
+      "pairs": []
+    },
     "sage-test-fixtures": {
       "count": 0,
       "pairs": []
     },
     "sage-test-support": {
+      "count": 0,
+      "pairs": []
+    },
+    "sage-ui-model": {
       "count": 0,
       "pairs": []
     },
