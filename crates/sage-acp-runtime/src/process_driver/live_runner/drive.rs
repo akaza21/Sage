@@ -16,51 +16,6 @@ use super::{
 };
 
 mod active;
-#[cfg(all(test, feature = "fixture"))]
-pub(crate) async fn idle_command_for_test<A, R, T, Auth, C>(
-    state: WorkerState<A, R, T, C>,
-    context: &FirstTurnWorkerContext<Auth>,
-    envelope: super::WorkerEnvelope,
-) -> WorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    Auth: ProjectIntentAuthority,
-    C: crate::ProcessTreeControl,
-    C::ZeroProof: crate::process_driver::CoordinatorZeroToken,
-{
-    match handle_worker(state, context, envelope, &mut None).await {
-        (RunnerAction::Continue(state), None) => state,
-        _ => panic!("expected a nonterminal idle command"),
-    }
-}
-
-#[cfg(test)]
-pub(crate) async fn active_step_for_test<A, R, T, Auth, C>(
-    state: WorkerState<A, R, T, C>,
-    context: &FirstTurnWorkerContext<Auth>,
-    deadline_millis: i64,
-) -> Result<WorkerState<A, R, T, C>, TreeExit>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    Auth: ProjectIntentAuthority,
-    C: crate::ProcessTreeControl,
-    C::ZeroProof: crate::process_driver::CoordinatorZeroToken,
-{
-    let FirstTurnWorkerState::Active(active) = state else {
-        panic!("active runner step");
-    };
-    let mut pending = None;
-    let mut deadline = Some(deadline_millis);
-    match active::step(active, context, &mut pending, &mut deadline).await {
-        Ok((RunnerAction::Continue(next), None)) => Ok(next),
-        Ok(_) => panic!("expected a nonterminal runner step"),
-        Err(exit) => Err(exit.reason),
-    }
-}
 
 pub(super) async fn drive<A, R, T, Auth, C>(
     mut state: WorkerState<A, R, T, C>,

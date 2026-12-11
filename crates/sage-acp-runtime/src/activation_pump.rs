@@ -42,9 +42,6 @@ pub use parts::{IdleActivationParts, RecoveryActivationParts, TeardownActivation
 use sage_acp_core::ActivationMode;
 pub(crate) use startup_step::ActivationStartupStep;
 
-#[cfg(test)]
-mod tests;
-
 #[derive(Clone)]
 pub struct ActivationIntent {
     pub binding_digest: [u8; 32],
@@ -249,11 +246,6 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
 
     pub fn teardown_required(&self) -> bool {
         matches!(self.phase, Phase::Teardown(_))
-    }
-
-    #[cfg(test)]
-    pub(crate) fn projection_recovery_required(&self) -> bool {
-        self.phase == Phase::RecoveryRequired
     }
 
     pub fn completion_ready(&self) -> bool {

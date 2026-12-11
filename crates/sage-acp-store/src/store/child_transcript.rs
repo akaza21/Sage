@@ -16,8 +16,6 @@ pub(crate) use live::persist_turn_status_in;
 use live::validate_bounds;
 use merge::merge_snapshots;
 pub(crate) use settled::project_settled_children;
-#[cfg(test)]
-pub(crate) use settled::settle_lost_children;
 
 const MAX_SPAWN_SCAN: i64 = 256;
 

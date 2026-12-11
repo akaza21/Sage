@@ -1,0 +1,108 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use std::borrow::Cow;
+
+use gpui::{
+    App, AssetSource, Bounds, SharedString, WindowBounds, WindowDecorations, WindowOptions,
+    prelude::*, px, size,
+};
+use gpui_component::{Root, TitleBar};
+use sage_gpui::runtime::{BackendEvent, BackendRuntime};
+use sage_gpui::shell::{WorkbenchView, register_keybindings};
+use sage_gpui::state::WorkbenchState;
+use sage_gpui::theme::apply_sage_theme;
+use tokio::sync::broadcast::error::RecvError;
+
+gpui_kit_assets::icon_assets!(SageExtraIcons, [AudioLines, Gauge, GitBranch, ListTree]);
+
+struct SageAssets;
+
+impl AssetSource for SageAssets {
+    fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+        if let Some(bytes) = SageExtraIcons.load(path)? {
+            return Ok(Some(bytes));
+        }
+        gpui_kit_assets::Assets.load(path)
+    }
+
+    fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {
+        let mut paths = gpui_kit_assets::Assets.list(path)?;
+        paths.extend(SageExtraIcons.list(path)?);
+        paths.sort();
+        paths.dedup();
+        Ok(paths)
+    }
+}
+
+fn main() {
+    #[cfg(windows)]
+    sage_browser::run_stdio_helper_if_requested();
+    sage_acp_service::run_agents_mcp_bridge_if_requested();
+    sage_workspace::search::helper_protocol::run_stdio_helper_if_requested();
+    sage_voice::run_stdio_worker_if_requested();
+
+    let _ = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::INFO)
+        .try_init();
+
+    let runtime = BackendRuntime::open_default().expect("open Sage backend runtime");
+    if let Some(open_path) = std::env::var_os("SAGE_OPEN_PROJECT") {
+        let _ = runtime.create_project(std::path::Path::new(&open_path));
+    }
+    runtime.spawn_harness_discovery();
+
+    gpui_platform::application()
+        .with_assets(SageAssets)
+        .run(move |cx: &mut App| {
+            gpui_component::init(cx);
+            register_keybindings(cx);
+
+            let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
+            let initial_theme = state.read(cx).theme;
+            apply_sage_theme(initial_theme, None, cx);
+
+            // Bridge live Tokio broadcast events into GPUI's foreground executor,
+            // resyncing instead of terminating if a streaming burst causes Lagged.
+            let mut rx = runtime.subscribe();
+            let weak_state = state.downgrade();
+            cx.spawn(async move |cx| {
+                loop {
+                    let event = match rx.recv().await {
+                        Ok(ev) => ev,
+                        Err(RecvError::Lagged(_)) => BackendEvent::Resync,
+                        Err(RecvError::Closed) => break,
+                    };
+                    let keep_going = cx.update(|cx| {
+                        if let Some(entity) = weak_state.upgrade() {
+                            entity.update(cx, |state, cx| state.handle_backend_event(event, cx));
+                            true
+                        } else {
+                            false
+                        }
+                    });
+                    if !keep_going {
+                        break;
+                    }
+                }
+            })
+            .detach();
+
+            let bounds = Bounds::centered(None, size(px(1360.0), px(860.0)), cx);
+            let mut titlebar = TitleBar::title_bar_options();
+            titlebar.title = Some("Sage".into());
+            let mut options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(titlebar),
+                ..TitleBar::window_options()
+            };
+            if cfg!(target_os = "linux") {
+                options.window_decorations = Some(WindowDecorations::Client);
+            }
+            cx.open_window(options, |window, cx| {
+                apply_sage_theme(initial_theme, Some(window), cx);
+                let view = cx.new(|cx| WorkbenchView::new(state.clone(), window, cx));
+                cx.new(|cx| Root::new(view, window, cx))
+            })
+            .expect("open Sage GPUI window");
+        });
+}

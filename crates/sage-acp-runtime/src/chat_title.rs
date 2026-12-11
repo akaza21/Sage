@@ -288,6 +288,3 @@ impl TitleLane for TitleScheduler {
         egress
     }
 }
-
-#[cfg(all(test, feature = "fixture"))]
-pub mod tests;

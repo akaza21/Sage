@@ -1,0 +1,214 @@
+//! Stateful sidebar controller methods: status refresh, popovers, inline rename,
+//! Escape dismissal, and cross-platform folder picking via GPUI's native prompt.
+
+use gpui::{App, Context, PathPromptOptions, Window};
+use sage_acp_protocol::contract::{SageChatId, SageProjectId};
+use sage_acp_store::load_chat_statuses;
+use sage_domain::project::AgentRailChat;
+use sage_ui_model::project_chat_status;
+
+use super::actions::{create_chat_in_project, select_chat_in_project};
+use super::menus::SidebarPopover;
+use super::{AgentSidebar, MAX_RAIL_CHATS};
+
+impl AgentSidebar {
+    pub(super) fn refresh_chat_statuses(&mut self, cx: &App) {
+        let s = self.state.read(cx);
+        self.last_rail_revision = s.rail_revision;
+        self.rail_statuses.clear();
+        self.read_marks.clear();
+        if let Some(active) = &s.active_project {
+            self.expanded_projects.insert(active.id.clone());
+        }
+        if let Ok(marks) = s.runtime.settings().chat_read_marks() {
+            self.read_marks
+                .extend(marks.marks.into_iter().map(|m| (m.chat_id, m.read_through)));
+        }
+        let mut budget = MAX_RAIL_CHATS;
+        for project in &s.projects {
+            if budget == 0 {
+                break;
+            }
+            let Ok(pid) = SageProjectId::parse(&project.id) else {
+                continue;
+            };
+            let ids: Vec<SageChatId> = project
+                .rail_chats
+                .iter()
+                .take(budget)
+                .filter_map(|c| SageChatId::parse(&c.id).ok())
+                .collect();
+            budget = budget.saturating_sub(ids.len());
+            if let Ok(statuses) = load_chat_statuses(s.runtime.database(), pid, ids) {
+                for st in statuses {
+                    let view = project_chat_status(st);
+                    self.rail_statuses
+                        .insert(view.status.chat_id.as_str().to_owned(), view.rail);
+                }
+            }
+        }
+    }
+
+    pub(super) fn close_popover(&mut self, cx: &mut Context<Self>) {
+        if self.open_popover.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn set_popover(
+        &mut self,
+        next: Option<SidebarPopover>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let opening = next.is_some();
+        self.open_popover = next;
+        if opening {
+            window.focus(&self.focus_handle, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn set_confirm_delete_chat(
+        &mut self,
+        target: Option<(String, String)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let opening = target.is_some();
+        self.confirm_delete_chat = target;
+        if opening {
+            window.focus(&self.focus_handle, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn clear_transient(&mut self, cx: &mut Context<Self>) {
+        let changed = self.open_popover.take().is_some()
+            | self.confirm_delete_chat.take().is_some()
+            | self.renaming_chat.take().is_some();
+        if changed {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn dismiss_transient(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.open_popover.take().is_some() {
+            cx.notify();
+            return true;
+        }
+        if self.renaming_chat.take().is_some() {
+            cx.notify();
+            return true;
+        }
+        if self.confirm_delete_chat.take().is_some() {
+            cx.notify();
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn toggle_done_footer(&mut self, cx: &mut Context<Self>) {
+        self.done_expanded = !self.done_expanded;
+        cx.notify();
+    }
+
+    pub(super) fn start_rename(
+        &mut self,
+        pid: String,
+        cid: String,
+        title: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_popover = None;
+        self.renaming_chat = Some((pid, cid));
+        self.rename_input.update(cx, |inp, cx| {
+            inp.set_value(title, window, cx);
+            inp.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    pub(super) fn commit_rename(&mut self, cx: &mut Context<Self>) {
+        let Some((pid, cid)) = self.renaming_chat.take() else {
+            return;
+        };
+        let next = self.rename_input.read(cx).value().trim().to_owned();
+        if !next.is_empty() {
+            self.state.update(cx, |s, cx| {
+                match s.runtime.rename_chat(&pid, &cid, &next) {
+                    Ok(()) => s.reload_bootstrap(),
+                    Err(err) => s.push_toast(format!("Rename failed: {err}"), true),
+                }
+                cx.notify();
+            });
+        }
+        cx.notify();
+    }
+
+    pub(super) fn open_project_folder(&self, cx: &mut Context<Self>) {
+        let state = self.state.clone();
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Open project folder".into()),
+        });
+        cx.spawn(async move |_, cx| {
+            let Ok(result) = receiver.await else {
+                return;
+            };
+            match result {
+                Ok(Some(paths)) => {
+                    if let Some(folder) = paths.into_iter().next() {
+                        cx.update(|cx| {
+                            state.update(cx, |s, cx| {
+                                match s.runtime.create_project(&folder) {
+                                    Ok(_) => {
+                                        s.active_chat_id = None;
+                                        s.reload_bootstrap();
+                                        s.push_toast(format!("Opened {}", folder.display()), false);
+                                    }
+                                    Err(err) => {
+                                        s.push_toast(format!("Open folder failed: {err}"), true);
+                                    }
+                                }
+                                cx.notify();
+                            });
+                        });
+                    }
+                }
+                Ok(None) => {}
+                Err(err) => {
+                    cx.update(|cx| {
+                        state.update(cx, |s, cx| {
+                            s.push_toast(format!("Open folder failed: {err}"), true);
+                            cx.notify();
+                        });
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn new_chat_in_project(&self, project_id: Option<String>, cx: &mut Context<Self>) {
+        create_chat_in_project(&self.state, project_id, cx);
+    }
+
+    pub(super) fn open_chat(&mut self, pid: String, cid: String, cx: &mut Context<Self>) {
+        self.open_popover = None;
+        self.confirm_delete_chat = None;
+        select_chat_in_project(&self.state, &pid, cid, cx);
+        self.refresh_chat_statuses(cx);
+        cx.notify();
+    }
+
+    pub(super) fn is_unread(&self, chat: &AgentRailChat, active_cid: Option<&str>) -> bool {
+        active_cid != Some(chat.id.as_str())
+            && chat
+                .finished_at
+                .is_some_and(|fin| self.read_marks.get(&chat.id).copied().unwrap_or(0) < fin)
+    }
+}

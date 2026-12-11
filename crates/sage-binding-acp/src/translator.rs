@@ -41,8 +41,6 @@ mod tools;
 pub(crate) mod usage;
 
 pub(crate) use coalesce::StreamCoalescer;
-#[cfg(test)]
-pub(crate) use coalesce::{STREAM_COALESCE_MAX_DELTA_BYTES, STREAM_COALESCE_MS};
 use decode::{
     object, optional_external_key, plan_event, stated_context_window, string, unsupported_event,
     usage_object,

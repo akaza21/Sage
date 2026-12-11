@@ -224,6 +224,3 @@ pub(crate) fn move_chat_in(
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

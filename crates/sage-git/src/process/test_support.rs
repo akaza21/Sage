@@ -155,12 +155,6 @@ impl GitProcessPolicy {
         )
     }
 
-    #[cfg(test)]
-    pub(crate) fn with_trace2_event(mut self, target: std::path::PathBuf) -> Self {
-        self.trace2_event = Some(target);
-        self
-    }
-
     pub(crate) fn nonconvergent_reap(command_timeout: Duration) -> Self {
         Self {
             reap_timeout: None,
@@ -188,13 +182,6 @@ impl GitProcessPolicy {
             deadline_wait_gate: None,
             trace2_event: None,
         }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn pre_ref_post_reap_failure(command_timeout: Duration) -> Self {
-        let mut policy = Self::post_reap_failure(command_timeout);
-        policy.visible_effect = false;
-        policy
     }
 
     pub fn post_spawn_failure(command_timeout: Duration) -> Self {
@@ -241,23 +228,8 @@ impl GitProcessPolicy {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn with_before_spawn_hook(
-        mut self,
-        hook: impl Fn() + Send + Sync + 'static,
-    ) -> Self {
-        self.before_spawn_hook = Some(Arc::new(hook));
-        self
-    }
-
     pub fn with_after_process_hook(mut self, hook: impl Fn() + Send + Sync + 'static) -> Self {
         self.after_process_hook = Some(Arc::new(hook));
-        self
-    }
-
-    #[cfg(test)]
-    pub(crate) fn with_spawned_hook(mut self, hook: impl Fn(u32) + Send + Sync + 'static) -> Self {
-        self.spawned_hook = Some(Arc::new(hook));
         self
     }
 

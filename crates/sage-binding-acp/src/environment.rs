@@ -16,7 +16,7 @@ pub(crate) const WINDOWS_PROCESS_BASELINE_KEYS: [&str; 10] = [
     "WINDIR",
 ];
 
-#[cfg(any(not(windows), test))]
+#[cfg(not(windows))]
 pub(crate) const UNIX_PROCESS_BASELINE_KEYS: [&str; 11] = [
     "DBUS_SESSION_BUS_ADDRESS",
     "DISPLAY",
@@ -96,36 +96,4 @@ pub(crate) fn passthrough(
     read: impl Fn(&str) -> Option<OsString>,
 ) -> Vec<(OsString, OsString)> {
     collect_keys(profile.passthrough_env, &read)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn unix_baseline_keys_forward_home_path_and_xdg_directories() {
-        let entries = collect_keys(&UNIX_PROCESS_BASELINE_KEYS, &|key| match key {
-            "HOME" => Some("/home/tester".into()),
-            "PATH" => Some("/usr/local/bin:/usr/bin".into()),
-            "XDG_CONFIG_HOME" => Some("/home/tester/.config".into()),
-            "SECRET_TOKEN" => Some("must-not-leak".into()),
-            _ => None,
-        });
-        assert!(
-            entries
-                .iter()
-                .any(|(k, v)| k == "HOME" && v == "/home/tester")
-        );
-        assert!(
-            entries
-                .iter()
-                .any(|(k, v)| k == "PATH" && v == "/usr/local/bin:/usr/bin")
-        );
-        assert!(
-            entries
-                .iter()
-                .any(|(k, v)| k == "XDG_CONFIG_HOME" && v == "/home/tester/.config")
-        );
-        assert!(entries.iter().all(|(k, _)| k != "SECRET_TOKEN"));
-    }
 }

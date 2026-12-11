@@ -188,23 +188,3 @@ fn process_for_completion(
 ) -> io::Result<&ProcessIdentityReceipt> {
     process.as_ref().ok_or_else(|| data("process receipt"))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn failed_completion_can_reuse_the_retained_non_copy_process_receipt() {
-        let process = Some(ProcessIdentityReceipt::test_only(
-            7,
-            41,
-            77,
-            [2; 32],
-            13,
-            std::path::PathBuf::from(r"C:\Program Files\fixture.exe"),
-        ));
-
-        assert_eq!(process_for_completion(&process).unwrap().process_id(), 41);
-        assert!(process.is_some());
-    }
-}

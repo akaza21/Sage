@@ -371,10 +371,3 @@ pub(crate) fn list(database: &Database) -> AppResult<Vec<ProjectListItem>> {
     }
     Ok(groups)
 }
-
-#[cfg(test)]
-mod cleanup_ownership_tests;
-#[cfg(test)]
-mod cleanup_tests;
-#[cfg(test)]
-mod tests;

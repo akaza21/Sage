@@ -377,7 +377,3 @@ mod permit;
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-#[path = "permission/developer_tests.rs"]
-mod developer_tests;

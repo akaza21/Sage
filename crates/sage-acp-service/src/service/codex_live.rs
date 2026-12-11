@@ -13,13 +13,6 @@ mod shared;
 mod steer;
 mod types;
 
-#[cfg(all(test, windows))]
-mod journey_tests;
-#[cfg(test)]
-mod send_race_tests;
-
 pub(super) use helpers::deadlines;
-#[cfg(test)]
-pub(super) use helpers::observe_runner_failure_for_test;
 pub(in crate::service) use shared::CodexSharedHostPool;
 pub(super) use types::PendingCodexRecovery;

@@ -8,10 +8,6 @@ pub(crate) mod limits;
 pub(crate) mod picked_images;
 pub(crate) mod read;
 pub(crate) use read::file_is_excluded;
-#[cfg(test)]
-mod selection_tests;
-#[cfg(test)]
-mod tests;
 
 pub const PASTED_TEXT_NAME: &str = "pasted-text.txt";
 const OWNER_COUNT: usize = 16;

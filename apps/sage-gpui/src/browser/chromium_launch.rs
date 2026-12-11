@@ -1,0 +1,334 @@
+//! OS Chromium/Edge discovery and headless process launch helpers for CDP sessions.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStderr, Command, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
+
+#[cfg(windows)]
+use sage_process::job::JobBoundary;
+use serde_json::Value;
+use uuid::Uuid;
+
+use super::cdp_ws::parse_loopback_ws_url;
+
+const LAUNCH_TIMEOUT: Duration = Duration::from_secs(8);
+const HTTP_TIMEOUT: Duration = Duration::from_secs(4);
+const MAX_STDERR_BYTES: usize = 64 * 1024;
+const MAX_TARGETS_BYTES: usize = 512 * 1024;
+const MAX_STALE_SWEEP_ENTRIES: usize = 512;
+const STALE_PROFILE_AGE: Duration = Duration::from_secs(3600);
+const PROFILE_CLEANUP_ATTEMPTS: usize = 6;
+const PROFILE_CLEANUP_RETRY_DELAY: Duration = Duration::from_millis(40);
+
+pub(super) struct LaunchedTarget {
+    pub child: Child,
+    #[cfg(windows)]
+    pub job: Option<JobBoundary>,
+    pub profile_dir: PathBuf,
+    pub page_ws: String,
+}
+
+/// Detects an installed OS Chromium/Edge binary without spawning any process.
+pub(super) fn detect_chromium_binary() -> Option<PathBuf> {
+    if let Some(raw) = std::env::var_os("SAGE_CHROMIUM_PATH") {
+        let p = PathBuf::from(raw);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let bases = [
+            std::env::var_os("ProgramFiles(x86)").map(PathBuf::from),
+            std::env::var_os("ProgramFiles").map(PathBuf::from),
+            std::env::var_os("LOCALAPPDATA").map(PathBuf::from),
+        ];
+        let rels = [
+            r"Microsoft\Edge\Application\msedge.exe",
+            r"Google\Chrome\Application\chrome.exe",
+            r"Chromium\Application\chrome.exe",
+        ];
+        for base in bases.into_iter().flatten() {
+            for rel in rels {
+                let candidate = base.join(rel);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        for path in [
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+            "/Applications/Chromium.app/Contents/MacOS/Chromium",
+        ] {
+            let p = PathBuf::from(path);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let names = [
+            "chromium",
+            "chromium-browser",
+            "google-chrome",
+            "google-chrome-stable",
+            "microsoft-edge",
+            "microsoft-edge-stable",
+        ];
+        if let Some(paths) = std::env::var_os("PATH") {
+            for dir in std::env::split_paths(&paths) {
+                if !dir.is_absolute() {
+                    continue;
+                }
+                for name in names {
+                    let p = dir.join(name);
+                    if p.is_file() {
+                        return Some(p);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+struct LaunchGuard {
+    child: Option<Child>,
+    #[cfg(windows)]
+    job: Option<JobBoundary>,
+    profile_dir: PathBuf,
+}
+
+impl Drop for LaunchGuard {
+    fn drop(&mut self) {
+        #[cfg(windows)]
+        if let Some(job) = self.job.take() {
+            let _ = job.terminate();
+        }
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        remove_profile_dir_retry(&self.profile_dir);
+    }
+}
+
+pub(super) fn remove_profile_dir_retry(path: &Path) {
+    if path.as_os_str().is_empty() {
+        return;
+    }
+    for attempt in 0..PROFILE_CLEANUP_ATTEMPTS {
+        match std::fs::remove_dir_all(path) {
+            Ok(()) => return,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return,
+            Err(_) if attempt + 1 < PROFILE_CLEANUP_ATTEMPTS => {
+                thread::sleep(PROFILE_CLEANUP_RETRY_DELAY);
+            }
+            Err(_) => return,
+        }
+    }
+}
+
+fn sweep_stale_profiles() {
+    let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else {
+        return;
+    };
+    for entry in entries.take(MAX_STALE_SWEEP_ENTRIES).flatten() {
+        if !entry.file_name().to_string_lossy().starts_with("sage-cdp-") {
+            continue;
+        }
+        if !entry.file_type().is_ok_and(|ft| ft.is_dir()) {
+            continue;
+        }
+        let stale = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age > STALE_PROFILE_AGE);
+        if stale {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+fn create_profile_dir(path: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(path)
+            .map_err(|e| format!("Failed to create temporary browser profile: {e}"))
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::create_dir_all(path)
+            .map_err(|e| format!("Failed to create temporary browser profile: {e}"))
+    }
+}
+
+/// Spawns headless Chromium/Edge with an isolated temp profile and OS containment.
+/// Cleans up deterministically on any error.
+pub(super) fn spawn_headless_target(
+    binary: &Path,
+    width: u32,
+    height: u32,
+) -> Result<LaunchedTarget, String> {
+    sweep_stale_profiles();
+    let profile_dir = std::env::temp_dir().join(format!("sage-cdp-{}", Uuid::new_v4()));
+    create_profile_dir(&profile_dir)?;
+
+    let mut cmd = Command::new(binary);
+    cmd.args([
+        "--headless=new",
+        "--disable-gpu",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-extensions",
+        "--remote-debugging-port=0",
+    ])
+    .arg(format!("--user-data-dir={}", profile_dir.display()))
+    .arg(format!("--window-size={width},{height}"))
+    .arg("about:blank")
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::piped());
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        cmd.creation_flags(0x0800_0000);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::process::CommandExt as _;
+        let set_pdeathsig = || {
+            // SAFETY: `prctl(PR_SET_PDEATHSIG, SIGKILL)` is async-signal-safe and takes one signal.
+            if unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) } != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        };
+        // SAFETY: `set_pdeathsig` only invokes the async-signal-safe `prctl` syscall before exec.
+        unsafe {
+            cmd.pre_exec(set_pdeathsig);
+        }
+    }
+
+    let child = cmd.spawn().map_err(|e| {
+        remove_profile_dir_retry(&profile_dir);
+        format!("Failed to launch Chromium ({}): {e}", binary.display())
+    })?;
+    let mut guard = LaunchGuard {
+        child: Some(child),
+        #[cfg(windows)]
+        job: None,
+        profile_dir,
+    };
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle as _;
+        if let Some(child_ref) = guard.child.as_ref() {
+            let job = JobBoundary::create(32)
+                .map_err(|e| format!("Failed to create Chromium job boundary: {e:?}"))?;
+            // SAFETY: `child_ref` is a live owned process handle valid for this call.
+            unsafe { job.assign(child_ref.as_raw_handle()) }
+                .map_err(|e| format!("Failed to assign Chromium to job boundary: {e:?}"))?;
+            guard.job = Some(job);
+        }
+    }
+
+    let stderr = guard
+        .child
+        .as_mut()
+        .and_then(|c| c.stderr.take())
+        .ok_or_else(|| "Failed to capture Chromium stderr".to_owned())?;
+    let browser_ws = wait_for_devtools_ws(stderr)?;
+    let page_ws = resolve_page_target_ws(&browser_ws)?;
+    let child = guard.child.take().ok_or("Missing browser process")?;
+    #[cfg(windows)]
+    let job = guard.job.take();
+    let profile_dir = std::mem::take(&mut guard.profile_dir);
+    Ok(LaunchedTarget {
+        child,
+        #[cfg(windows)]
+        job,
+        profile_dir,
+        page_ws,
+    })
+}
+
+fn wait_for_devtools_ws(stderr: ChildStderr) -> Result<String, String> {
+    let (tx, rx) = mpsc::sync_channel(1);
+    thread::spawn(move || {
+        let mut reader = BufReader::new(stderr);
+        let mut total = 0usize;
+        let mut line = String::new();
+        while total < MAX_STDERR_BYTES {
+            let remaining = MAX_STDERR_BYTES.saturating_sub(total);
+            line.clear();
+            let Ok(n) = reader.by_ref().take(remaining as u64).read_line(&mut line) else {
+                break;
+            };
+            if n == 0 {
+                break;
+            }
+            total = total.saturating_add(n);
+            if let Some(idx) = line.find("DevTools listening on ") {
+                let url = line[idx + "DevTools listening on ".len()..]
+                    .trim()
+                    .to_owned();
+                let _ = tx.send(Ok(url));
+                return;
+            }
+        }
+        let _ = tx.send(Err(
+            "Chromium exited before opening DevTools port".to_owned()
+        ));
+    });
+    rx.recv_timeout(LAUNCH_TIMEOUT)
+        .map_err(|_| "Timed out waiting for headless Chromium DevTools port".to_owned())?
+}
+
+fn resolve_page_target_ws(browser_ws: &str) -> Result<String, String> {
+    let (addr, host_hdr, _) = parse_loopback_ws_url(browser_ws)?;
+    let req = format!("GET /json/list HTTP/1.1\r\nHost: {host_hdr}\r\nConnection: close\r\n\r\n");
+    for _ in 0..10 {
+        if let Ok(mut stream) = TcpStream::connect_timeout(&addr, HTTP_TIMEOUT) {
+            let _ = stream.set_read_timeout(Some(HTTP_TIMEOUT));
+            let _ = stream.set_write_timeout(Some(HTTP_TIMEOUT));
+            if stream.write_all(req.as_bytes()).is_ok() {
+                let mut buf = Vec::new();
+                let _ = stream.take(MAX_TARGETS_BYTES as u64).read_to_end(&mut buf);
+                if let Some(ws) = extract_page_ws(&String::from_utf8_lossy(&buf)) {
+                    return Ok(ws);
+                }
+            }
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    Err("No inspectable Chromium page target found on /json/list".to_owned())
+}
+
+fn extract_page_ws(http_response: &str) -> Option<String> {
+    let body = http_response.split_once("\r\n\r\n")?.1.trim();
+    let (start, end) = (body.find('[')?, body.rfind(']')?);
+    let targets = serde_json::from_str::<Vec<Value>>(&body[start..=end]).ok()?;
+    targets.iter().find_map(|t| {
+        (t.get("type").and_then(Value::as_str) == Some("page"))
+            .then(|| t.get("webSocketDebuggerUrl").and_then(Value::as_str))
+            .flatten()
+            .map(str::to_owned)
+    })
+}

@@ -378,6 +378,3 @@ fn distinct(
     }
     BoundedVec::new("userInputOptions", options).ok()
 }
-
-#[cfg(test)]
-mod tests;

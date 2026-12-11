@@ -2025,9 +2025,6 @@ fn runtime() -> tokio::runtime::Runtime {
         .expect("runtime")
 }
 
-#[path = "cancel_permission_tests.rs"]
-mod cancel_permission_tests;
-
 #[test]
 fn every_teardown_cause_maps_to_a_truthful_terminal_reason() {
     use sage_acp_protocol::lifecycle::TurnTerminalReason;

@@ -399,6 +399,3 @@ impl McpAdmission {
         self.servers.iter().map(McpServerDescriptor::wire).collect()
     }
 }
-
-#[cfg(test)]
-mod tests;

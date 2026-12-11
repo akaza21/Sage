@@ -207,15 +207,6 @@ pub(super) fn start_explorer_excludes(
     received
 }
 
-#[cfg(test)]
-fn explorer_excludes(root: &Path, cancelled: Arc<AtomicBool>) -> Option<PathBuf> {
-    let gate = root_gate(root)?;
-    sage_core::rt::block_on(async {
-        let mut safe = gate.lock().await;
-        read_explorer_excludes(root, cancelled, &mut safe).await
-    })
-}
-
 async fn read_explorer_excludes(
     root: &Path,
     cancelled: Arc<AtomicBool>,
@@ -404,9 +395,6 @@ async fn wait_cancelled(cancelled: &AtomicBool) {
         tokio::time::sleep(std::time::Duration::from_millis(25)).await;
     }
 }
-
-#[cfg(test)]
-mod tests;
 
 #[cfg(test)]
 mod delivery_tests;

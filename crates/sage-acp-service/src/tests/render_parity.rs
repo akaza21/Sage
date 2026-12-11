@@ -13,7 +13,7 @@ mod store;
 
 const FIXTURE: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../src/features/chat/acp/harnessRenderParity.fixture.json"
+    "/../../tests/fixtures/harnessRenderParity.fixture.json"
 ));
 
 pub(super) const ROOT: &str = r"C:\repo";
@@ -65,7 +65,7 @@ pub(super) enum Fact {
         key: String,
         lifecycle: ItemLifecycle,
         tool_state: Option<ToolState>,
-        payload: NormalizedPayload,
+        payload: Box<NormalizedPayload>,
     },
     Pair {
         key: String,
@@ -88,7 +88,7 @@ pub(super) fn adapter_fact(event: sage_acp_core::AdapterEvent) -> Option<Fact> {
             key: id.external_id.as_str().to_owned(),
             lifecycle,
             tool_state,
-            payload,
+            payload: Box::new(payload),
         },
         AdapterEvent::FilePair {
             id,
@@ -116,7 +116,7 @@ pub(super) fn steered_message() -> Fact {
         key: id.as_str().to_owned(),
         lifecycle: ItemLifecycle::Completed,
         tool_state: None,
-        payload,
+        payload: Box::new(payload),
     }
 }
 
@@ -298,9 +298,9 @@ fn the_store_refuses_sequences_no_binding_may_emit() {
         key: "message-1".into(),
         lifecycle,
         tool_state: None,
-        payload: NormalizedPayload::Text {
+        payload: Box::new(NormalizedPayload::Text {
             text: SafeText::new("text", "Done.").unwrap(),
-        },
+        }),
     };
     let running_tool = || {
         acp::generic(Scenario::CancelledWithRunningTool)
@@ -321,13 +321,14 @@ fn the_store_refuses_sequences_no_binding_may_emit() {
         }
     };
     let refused = |facts: Vec<Fact>| store::project(facts).unwrap_err();
-    assert!(matches!(
-        refused(vec![
-            text(ItemLifecycle::Completed),
-            text(ItemLifecycle::Streaming)
-        ]),
-        StoreError::TerminalConflict { resource: "item" }
-    ));
+    // Late streaming updates to an already-completed non-permission item are
+    // soft-ignored as duplicates without reverting its completed lifecycle.
+    let kept = store::project(vec![
+        text(ItemLifecycle::Completed),
+        text(ItemLifecycle::Streaming),
+    ])
+    .expect("completed text soft-ignores late streaming update");
+    assert_eq!(kept["items"][0]["lifecycle"], "completed");
     assert!(matches!(
         refused(vec![
             text(ItemLifecycle::Streaming),

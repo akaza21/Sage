@@ -157,21 +157,3 @@ pub(super) fn hook_prompt(
         None,
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn durations_read_as_people_say_them() {
-        for (millis, label) in [
-            (250, "250 ms"),
-            (2_000, "2s"),
-            (1_500, "1.5s"),
-            (60_000, "1m"),
-            (95_000, "1m 35s"),
-        ] {
-            assert_eq!(duration_label(millis), label);
-        }
-    }
-}

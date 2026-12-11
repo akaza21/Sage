@@ -294,16 +294,6 @@ pub(crate) fn service_with_pending_requests_and_deny_id(
     (service, owner)
 }
 
-#[cfg(feature = "fixture")]
-pub(crate) fn admit_permission_request(
-    service: &AcpService,
-    owner: &RuntimeOwner,
-    request_id: &str,
-    payload: &sage_acp_protocol::intent::NormalizedPayload,
-) {
-    insert_permission_request(&service.database, owner, request_id, request_id, payload);
-}
-
 fn insert_permission_request(
     database: &sage_db::database::Database,
     owner: &RuntimeOwner,

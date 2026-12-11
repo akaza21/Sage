@@ -303,12 +303,6 @@ pub(super) mod work {
     #[cfg(not(test))]
     #[inline(always)]
     pub(crate) fn record(_update: impl FnOnce(&mut ScanWork)) {}
-
-    /// Returns the work recorded on this thread since the last call.
-    #[cfg(test)]
-    pub(crate) fn take() -> ScanWork {
-        WORK.with(std::cell::Cell::take)
-    }
 }
 
 pub(crate) fn sensitive_header(body: &str, mode: Mode) -> bool {

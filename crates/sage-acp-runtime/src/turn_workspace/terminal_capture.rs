@@ -244,11 +244,3 @@ pub(crate) fn discard_rejected_staging(
         );
     }
 }
-
-#[cfg(test)]
-#[path = "terminal_capture_test_support.rs"]
-pub(crate) mod test_support;
-
-#[cfg(test)]
-#[path = "terminal_capture_tests.rs"]
-mod tests;

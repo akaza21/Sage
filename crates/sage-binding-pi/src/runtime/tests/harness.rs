@@ -1,12 +1,6 @@
 use super::*;
 use sage_acp_core::AdapterBatch;
-use sage_acp_protocol::{
-    contract::{SageChatId, SageProjectId},
-    lifecycle::ItemLifecycle,
-    permissions::PermissionDecision,
-    scheduler::RuntimeOwner,
-    session_config::{ConfigId, ConfigIntent, ConfigMutation, ConfigValue},
-};
+use sage_acp_protocol::{lifecycle::ItemLifecycle, permissions::PermissionDecision};
 
 pub(super) fn active(epoch: u64) -> PiRuntime {
     let mut runtime = fixture_runtime(epoch);
@@ -30,19 +24,6 @@ pub(super) fn respond(
         .expect(context)
 }
 
-pub(super) fn deliver_only(runtime: &mut PiRuntime, batch: &AdapterBatch) -> Value {
-    assert_eq!(batch.egress().len(), 1);
-    let value = request(&batch.egress()[0]);
-    let token = batch.egress()[0].token().clone();
-    runtime
-        .resolve_egress(token.clone(), EgressResolution::Queued)
-        .unwrap();
-    runtime
-        .resolve_egress(token, EgressResolution::Written)
-        .unwrap();
-    value
-}
-
 pub(super) fn sole_item(batch: &AdapterBatch) -> (&NormalizedPayload, &ItemLifecycle) {
     let [
         AdapterEvent::Item {
@@ -61,28 +42,6 @@ pub(super) fn count_events(batch: &AdapterBatch, wanted: impl Fn(&AdapterEvent) 
 
 pub(super) fn any_event(batch: &AdapterBatch, wanted: impl Fn(&AdapterEvent) -> bool) -> bool {
     count_events(batch, wanted) > 0
-}
-
-pub(super) fn config_wire(runtime: &PiRuntime) -> Value {
-    serde_json::to_value(runtime.session_config().expect("Pi config")).expect("config json")
-}
-
-pub(super) fn select_intent(epoch: u64, config_id: &str, value: &str) -> ConfigIntent {
-    ConfigIntent {
-        owner: RuntimeOwner {
-            project_id: SageProjectId::parse("project-pi").unwrap(),
-            chat_id: SageChatId::parse("chat-pi").unwrap(),
-            session_id: SageAgentSessionId::parse(format!("session-pi-{epoch}")).unwrap(),
-            runtime_epoch: RuntimeEpoch::new(epoch).unwrap(),
-        },
-        expected_config_revision: serde_json::from_value(json!("1")).unwrap(),
-        mutation: ConfigMutation::Option {
-            config_id: ConfigId::new("configId", config_id).unwrap(),
-            value: ConfigValue::Select {
-                value: ConfigId::new("value", value).unwrap(),
-            },
-        },
-    }
 }
 
 pub(super) fn resolve_permission(id: &str, decision: PermissionDecision) -> AdapterCommand {

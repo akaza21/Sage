@@ -27,10 +27,6 @@ struct Reader {
     bytes: usize,
     visited: usize,
 }
-#[cfg(test)]
-pub(super) fn read_paths(paths: &[String]) -> Result<Resources, &'static str> {
-    read_picked(paths, false).map(|picked| picked.files.unwrap_or_default())
-}
 pub struct Picked {
     pub files: Option<Resources>,
     pub images: Vec<PickedImage>,

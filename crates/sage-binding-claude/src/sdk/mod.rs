@@ -1,8 +1,6 @@
 mod admission;
 mod bridge;
 mod config;
-#[cfg(all(test, feature = "fixture"))]
-mod fixture_tests;
 mod fork;
 mod launch;
 mod probe;

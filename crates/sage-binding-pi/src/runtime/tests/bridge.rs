@@ -1,11 +1,6 @@
 use super::*;
 use crate::bridge::Refusal;
 use sage_acp_protocol::{access_mode::SessionAccessMode, permissions::PermissionDecision};
-use std::path::PathBuf;
-#[path = "bridge_native.rs"]
-mod native;
-#[path = "bridge_rows.rs"]
-mod rows;
 #[test]
 fn pi_bridge_journey_asked_allowed_and_single_use_write_emits_saved_pair() {
     let mut j = Journey::new(SessionAccessMode::WorkspaceWrite);

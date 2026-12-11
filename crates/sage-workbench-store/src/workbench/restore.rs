@@ -11,8 +11,6 @@ use sage_domain::{chat::WorkbenchTab, repository::RepositoryRef, resource::Resou
 use sage_project::RootRecord;
 use sage_workspace::{Workspace, validate_contract_path};
 
-#[cfg(test)]
-pub(crate) use tab_projection::tab_projection_bytes;
 pub(crate) use tab_projection::validate_tab_projection;
 pub(crate) use tab_repository::{
     validate_layout_tab_repository, validate_root_membership, validate_tab_repository,

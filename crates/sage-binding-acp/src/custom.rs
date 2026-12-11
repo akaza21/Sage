@@ -272,7 +272,3 @@ fn admit_agent(
     admit_extended(profile, &agent.id, candidate, extension)
         .map_err(|_| CustomAcpUnavailable::ExecutableInvalid)
 }
-
-#[cfg(test)]
-#[path = "custom_tests.rs"]
-mod tests;

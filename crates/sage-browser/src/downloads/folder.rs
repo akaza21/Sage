@@ -280,7 +280,3 @@ impl super::DownloadRegistry {
         )
     }
 }
-
-#[cfg(test)]
-#[path = "folder_tests.rs"]
-mod tests;

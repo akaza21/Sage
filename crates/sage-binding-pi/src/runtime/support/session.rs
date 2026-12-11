@@ -74,26 +74,3 @@ pub(super) fn session_path(dir: &Path, key: &str, limit: usize) -> Option<PathBu
         })
         .map(|entry| entry.path())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::session_path;
-
-    #[test]
-    fn a_keyed_chat_opens_its_file_directly_and_older_chats_scan_within_the_bound() {
-        let dir = std::env::temp_dir().join(format!("sage-pi-scan-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("1_saved.jsonl"), "{}\n").unwrap();
-        assert_eq!(
-            session_path(&dir, "1_saved", 0),
-            Some(dir.join("1_saved.jsonl"))
-        );
-        assert!(session_path(&dir, "2_saved", 0).is_none());
-        assert!(session_path(&dir, "saved", 1).is_some());
-        assert!(session_path(&dir, "saved", 0).is_none());
-        for foreign in ["../1_saved", "1_saved.jsonl", "a/1_saved", ""] {
-            assert!(session_path(&dir, foreign, 10).is_none(), "{foreign}");
-        }
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-}

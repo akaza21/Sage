@@ -299,15 +299,6 @@ fn outbound(value: Value) -> Result<OutboundFrame, AdapterRuntimeError> {
 #[cfg(test)]
 mod tests;
 
-#[cfg(test)]
-pub(super) fn launch_environment_for_test(
-    profile: &StandardAcpProfile,
-    extension: &super::admission::StandardAcpLaunchExtension,
-    read: impl Fn(&str) -> Option<std::ffi::OsString>,
-) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
-    launch::launch_environment(profile, extension, read).expect("launch environment")
-}
-
 pub(super) fn map_translation(error: TranslationError) -> AdapterRuntimeError {
     match error {
         TranslationError::EventLimit

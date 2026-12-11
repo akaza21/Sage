@@ -2,8 +2,6 @@ use sage_acp_store::legacy_welcome_turn_id;
 pub(crate) mod store;
 
 use sage_db::error::SqliteResultExt;
-#[cfg(test)]
-pub(crate) use store::seed_legacy_welcome;
 
 use rusqlite::params;
 use sage_core::{
@@ -302,6 +300,3 @@ fn verify_chat_item_ledgers(connection: &rusqlite::Connection, chat_id: &str) ->
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

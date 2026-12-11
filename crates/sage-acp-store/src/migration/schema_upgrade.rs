@@ -14,10 +14,12 @@ use super::{
 
 pub(crate) mod child_thread;
 pub(crate) mod item_kind;
+#[cfg(all(test, unix))]
+pub(super) use child_thread::apply_through_v16;
 #[cfg(test)]
-pub(super) use child_thread::{apply_through_v16, build_fresh_v16};
-#[cfg(test)]
-pub(super) use item_kind::{apply_through_v17, apply_v18};
+pub(super) use child_thread::build_fresh_v16;
+#[cfg(all(test, unix))]
+pub(super) use item_kind::apply_through_v17;
 pub(super) use item_kind::{
     apply_through_v18, apply_v17_steps, apply_v18_steps, build_fresh_v18,
     upgrade_current_through_v9,

@@ -352,7 +352,3 @@ pub(super) fn run(
     }
     Ok(())
 }
-
-#[cfg(test)]
-#[path = "macos_tests.rs"]
-mod tests;

@@ -69,7 +69,12 @@ export function classifyFile(relativePath) {
 
   const isTest =
     TEST_PATH_PATTERN.test(rel) || (ext === ".rs" && isRustTestPath(rel));
-  if (rel.startsWith("src-tauri/src/") && ext === ".rs") {
+  if (
+    (rel.startsWith("src-tauri/src/") ||
+      /^apps\/[^/]+\/src\//u.test(rel) ||
+      /^apps\/[^/]+\/tests\//u.test(rel)) &&
+    ext === ".rs"
+  ) {
     return { area: "rust-app", kind: isTest ? "test" : "production" };
   }
   if (/^crates\/[^/]+\/src\//u.test(rel) && ext === ".rs") {
@@ -125,21 +130,9 @@ async function walkDirectory(rootDir, relativeDir, results) {
   }
 }
 
-const TRACKED_ROOTS = ["src-tauri/src", "crates", "src", "tests/ui", "scripts"];
+const TRACKED_ROOTS = ["apps", "crates", "scripts"];
 
 async function discoverCandidateFiles(rootDir) {
-  if (existsSync(path.join(rootDir, ".git"))) {
-    const raw = execFileSync(
-      "git",
-      ["ls-files", "-z", "--", ...TRACKED_ROOTS],
-      {
-        cwd: rootDir,
-        encoding: "utf8",
-        maxBuffer: 32 * 1024 * 1024,
-      },
-    );
-    return raw.split("\0").filter(Boolean);
-  }
   const files = [];
   for (const top of TRACKED_ROOTS) {
     await walkDirectory(rootDir, top, files);

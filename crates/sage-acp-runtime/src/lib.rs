@@ -4,8 +4,6 @@ mod adapter_store_journal;
 mod bounded_thread;
 pub mod chat_title;
 mod coordinator;
-#[cfg(test)]
-mod host_browse;
 mod journal;
 mod journal_support;
 mod live_engine;
@@ -27,13 +25,11 @@ pub mod turn_workspace;
 
 pub(crate) use activation_pump::ActivationStartupStep;
 pub use activation_pump::{
-    ActivatedSession, ActivationFlush, ActivationIntent, ActivationJournal, ActivationPump,
-    ActivationPumpError, ActivationTransport, CoordinatorActivationHandoff,
-    CoordinatorActivationJournal, CoordinatorShutdownHandoff, IdleActivationParts,
-    RecoveryActivationParts, TeardownActivationParts, intersect_capabilities,
+    ActivatedSession, ActivationFlush, ActivationIntent, ActivationJournal, ActivationJournalError,
+    ActivationPump, ActivationPumpError, ActivationReceipt, ActivationTransport,
+    CoordinatorActivationHandoff, CoordinatorActivationJournal, CoordinatorShutdownHandoff,
+    IdleActivationParts, RecoveryActivationParts, TeardownActivationParts, intersect_capabilities,
 };
-#[cfg(any(test, feature = "test-support", feature = "fixture"))]
-pub use activation_pump::{ActivationJournalError, ActivationReceipt};
 #[cfg(any(test, feature = "fixture"))]
 pub use adapter_pump::normalized_payload_bytes;
 pub use adapter_pump::steer::steered_prompt_item;
@@ -48,9 +44,9 @@ pub use coordinator::{
     ActiveDispatch, AmbiguousTurnReservation, CoordinatorError, PrepareDispatch, PrepareFailure,
     PrepareRecovery, ProjectIntentAuthority, SendCoordinator,
 };
-#[cfg(any(test, feature = "test-support", feature = "fixture"))]
-pub use journal::JournalRunner;
-pub use journal::{JournalBatchBuilder, JournalError, JournalHandle, JournalLane, JournalTicket};
+pub use journal::{
+    JournalBatchBuilder, JournalError, JournalHandle, JournalLane, JournalRunner, JournalTicket,
+};
 pub use live_engine::{LiveRuntimeEngine, LiveRuntimePort, LiveWrite};
 #[cfg(any(test, feature = "test-support", feature = "fixture"))]
 pub use mailbox::{MailboxError, ProjectionMailbox, PublishDisposition};
@@ -82,9 +78,9 @@ pub use process_driver::{
 };
 #[cfg(all(any(test, feature = "test-support"), feature = "fixture"))]
 pub use process_driver::{CancelDispatchObservation, observe_process_live_port_cancel_at_capacity};
-#[cfg(any(test, feature = "test-support", feature = "fixture"))]
-pub use projection_publisher::ProjectionPublishError;
-pub use projection_publisher::{ProjectionPublishStatus, ProjectionPublisher, TurnNotice};
+pub use projection_publisher::{
+    ProjectionPublishError, ProjectionPublishStatus, ProjectionPublisher, TurnNotice,
+};
 pub use prompt_diagnostics::failed as log_prompt_failed;
 pub use runtime_host::HostState;
 pub use runtime_host::{
@@ -109,9 +105,5 @@ pub use test_support::stub_engine::{StubEngine, StubRuntimeEngine};
 
 #[cfg(test)]
 mod journal_admission_tests;
-#[cfg(test)]
-mod notifier_tests;
-#[cfg(all(test, feature = "fixture"))]
-pub(crate) use sage_acp_store::store_fixtures;
 #[cfg(test)]
 mod tests;

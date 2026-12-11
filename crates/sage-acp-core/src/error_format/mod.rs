@@ -1,6 +1,3 @@
-#[cfg(test)]
-mod tests;
-
 use sage_acp_protocol::lifecycle::TurnTerminalReason;
 use serde_json::Value;
 

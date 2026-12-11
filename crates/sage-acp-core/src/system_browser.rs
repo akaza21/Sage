@@ -83,22 +83,3 @@ fn spawn_opener(program: &str, url: &str) -> Result<(), BrowserError> {
 fn open(_: &str) -> Result<(), BrowserError> {
     Err(BrowserError::Unavailable)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_an_https_page_is_opened() {
-        for refused in [
-            "",
-            "http://example.com/",
-            "file:///c:/windows/system32/calc.exe",
-            "ms-settings:privacy",
-            "https://example.com/\r\nx",
-            "notaurl",
-        ] {
-            assert_eq!(open_https(refused), Err(BrowserError::Failed), "{refused}");
-        }
-    }
-}

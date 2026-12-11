@@ -1,19 +1,6 @@
 use super::version_probe::StreamOutput;
 use super::{HarnessExecutable, HarnessVersion};
 
-#[cfg(test)]
-pub(crate) fn parse_harness_version(
-    harness: HarnessExecutable,
-    output: &StreamOutput,
-) -> Option<HarnessVersion> {
-    let version = parse_harness_version_text(harness, output)?;
-    if harness == HarnessExecutable::CursorAgent {
-        parse_date_build(&version)
-    } else {
-        parse_version(&version)
-    }
-}
-
 pub(crate) fn parse_harness_display_version(
     harness: HarnessExecutable,
     output: &StreamOutput,

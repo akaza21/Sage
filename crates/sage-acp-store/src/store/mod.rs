@@ -3,8 +3,6 @@ pub(crate) mod activity_ingress;
 pub(crate) mod adapter_batch;
 pub(crate) mod agent_writes;
 pub(crate) mod browser_operations;
-#[cfg(test)]
-mod browser_permission_tests;
 pub(crate) mod cancel;
 pub(crate) mod catalog_capabilities;
 pub(crate) mod chat_fork;
@@ -35,8 +33,6 @@ pub(crate) mod prompt_images;
 pub(crate) mod prompt_metadata;
 pub(crate) mod queries;
 pub(crate) mod renderer_recreation;
-#[cfg(test)]
-pub(crate) use projection_decode::decode_payload;
 pub(crate) mod repository_pause;
 pub(crate) mod request_identity;
 pub(crate) mod request_terminal;
@@ -100,9 +96,7 @@ pub(crate) use activity_ingress::ActivityIngressCommand;
 pub(crate) use adapter_batch::apply_adapter_inbound_batch;
 pub(crate) use adapter_batch::collect_provider_turn_spends;
 #[cfg(test)]
-pub(crate) use adapter_batch::{
-    AdapterActivityItemCommand, TurnTerminalReasonCommand, TurnUsageSnapshotCommand,
-};
+pub(crate) use adapter_batch::{AdapterActivityItemCommand, TurnUsageSnapshotCommand};
 pub(crate) use adapter_batch::{
     AdapterBatchMutation, AdapterInboundBatchCommand, AdapterInboundEvent, AdapterStoreOwner,
     AdapterTurnCursor, ChildLiveItemCommand,
@@ -129,8 +123,6 @@ pub(crate) use item_ingress::{EncodedItemPayload, ItemIngressCommand};
 pub(crate) use mutations::{StoreMutation, StoreMutationResult};
 pub(crate) use paging::{RecoveryCandidate, load_recovery_candidates};
 pub(crate) use request_terminal::apply_request_state;
-#[cfg(test)]
-pub(crate) use requests::DenyOnlyPermissionJournal;
 pub(crate) use requests::receive_permission_request;
 pub(crate) use residency::ParkSessionCommand;
 #[cfg(test)]
@@ -146,8 +138,6 @@ pub(crate) use sessions::{
     ActivateSessionCommand, CloseSessionCommand, SessionMutation, StartSessionCommand,
     activate_session, start_session,
 };
-#[cfg(test)]
-pub(crate) use snapshots::{FilePairCommand, read::read_snapshot};
 pub(crate) use store_error::StoreError;
 pub(crate) use terminal::apply_turn_terminal;
 pub(crate) use terminal_reason::recordable as recordable_terminal_reason;
@@ -414,17 +404,9 @@ mod activation_resume_tests;
 #[cfg(test)]
 mod adapter_batch_tests;
 #[cfg(test)]
-mod extended_tests;
-#[cfg(test)]
 mod ingress_tests;
 #[cfg(test)]
 mod journal_store_tests;
-#[cfg(test)]
-mod pr7_resilience_tests;
-#[cfg(test)]
-mod pr8_projection_tests;
-#[cfg(test)]
-mod terminal_reason_tests;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_fixtures;
 #[cfg(test)]

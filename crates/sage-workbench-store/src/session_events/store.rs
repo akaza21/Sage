@@ -3,8 +3,7 @@ mod session_owner;
 
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) mod legacy_welcome_fixture;
-#[cfg(test)]
-pub(crate) use legacy_welcome_fixture::seed_legacy_welcome;
+
 use sage_db::error::SqliteResultExt;
 
 use rusqlite::{Transaction, params};

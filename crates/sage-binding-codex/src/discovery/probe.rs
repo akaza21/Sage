@@ -32,8 +32,6 @@ use sage_acp_core::{Frame, FrameError, FrameWriteOutcome, OutboundFrame, profile
 
 mod catalog;
 mod frames;
-#[cfg(test)]
-mod tests;
 
 pub use catalog::CodexModelCatalog;
 

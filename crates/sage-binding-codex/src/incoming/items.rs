@@ -388,6 +388,3 @@ fn rejected_image(
         Some(ItemLifecycle::Unsupported),
     )))
 }
-
-#[cfg(test)]
-mod tests;

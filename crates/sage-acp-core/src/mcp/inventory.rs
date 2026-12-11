@@ -313,7 +313,3 @@ impl McpAuthUrl {
         &self.0
     }
 }
-
-#[cfg(test)]
-#[path = "inventory_tests.rs"]
-mod tests;

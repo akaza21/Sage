@@ -177,6 +177,3 @@ pub(super) fn reserved_device_name(part: &str) -> bool {
         }),
     }
 }
-
-#[cfg(test)]
-mod tests;

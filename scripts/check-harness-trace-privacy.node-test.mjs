@@ -58,7 +58,6 @@ test("Gemini trace metadata keeps OAuth query values private", () => {
     readFileSync(
       join(
         process.cwd(),
-        "src-tauri",
         "tests",
         "fixtures",
         "harness-traces",

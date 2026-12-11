@@ -88,6 +88,3 @@ fn reconcile_identity(
         Err(identity)
     }
 }
-
-#[cfg(test)]
-mod tests;

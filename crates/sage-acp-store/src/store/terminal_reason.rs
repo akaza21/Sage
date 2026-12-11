@@ -87,26 +87,6 @@ fn parse_reason(value: &str) -> Result<TurnTerminalReason, StoreError> {
     }
 }
 
-#[cfg(test)]
-pub(super) fn record_in(
-    transaction: &Transaction<'_>,
-    owner: TerminalReasonOwner<'_>,
-    reason: TurnTerminalReason,
-    message: Option<&str>,
-    remediation: Option<&str>,
-    now_millis: i64,
-) -> Result<bool, StoreError> {
-    record_in_with_reset(
-        transaction,
-        owner,
-        reason,
-        message,
-        remediation,
-        None,
-        now_millis,
-    )
-}
-
 pub(super) fn record_in_with_reset(
     transaction: &Transaction<'_>,
     owner: TerminalReasonOwner<'_>,

@@ -313,16 +313,6 @@ fn spaces_only() -> bool {
     SPACES_ONLY.get()
 }
 
-/// Runs `redact` with tokens split at whitespace alone, as they were before
-/// punctuation and scripts could start one, to compare against.
-#[cfg(test)]
-pub(crate) fn with_spaces_only<T>(redact: impl FnOnce() -> T) -> T {
-    SPACES_ONLY.set(true);
-    let result = redact();
-    SPACES_ONLY.set(false);
-    result
-}
-
 /// Clips display text to `max` bytes at a character boundary, ending a clipped
 /// value with an ellipsis.
 pub fn clip_display(value: &str, max: usize) -> String {
@@ -383,10 +373,6 @@ fn is_stripped_format(character: char) -> bool {
 #[cfg(test)]
 #[path = "corpus.rs"]
 mod corpus;
-
-#[cfg(test)]
-#[path = "regression_tests.rs"]
-mod regression_tests;
 
 #[cfg(test)]
 #[path = "qa_prose_tests.rs"]

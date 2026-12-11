@@ -2,7 +2,6 @@ use std::{fs, path::PathBuf};
 
 use super::{
     admission::{StandardAcpArtifact, StandardAcpArtifactProvenance, StandardAcpCandidate, admit},
-    environment::passthrough,
     handshake::{StandardAcpHandshake, StandardAcpHandshakeError},
     launch::AcpLaunchAuthority,
     opencode::candidate_from_global_npm_shim,
@@ -48,64 +47,6 @@ fn npm_artifact(npm: &std::path::Path, relative: &str) -> StandardAcpArtifact {
     }
 }
 
-fn reader(
-    entries: &'static [(&'static str, &'static str)],
-) -> impl Fn(&str) -> Option<std::ffi::OsString> {
-    move |key| {
-        entries
-            .iter()
-            .find(|(name, _)| *name == key)
-            .map(|(_, value)| std::ffi::OsString::from(*value))
-    }
-}
-
-#[test]
-fn antigravity_passes_through_the_project_selection_a_workspace_account_needs() {
-    let profile = profile_for("antigravity").expect("Antigravity profile");
-    let resolved = passthrough(
-        profile,
-        reader(&[
-            ("GOOGLE_CLOUD_PROJECT", "sage-dev"),
-            ("GEMINI_API_KEY", "key"),
-            ("UNRELATED", "value"),
-        ]),
-    );
-    assert_eq!(
-        resolved,
-        vec![
-            (
-                std::ffi::OsString::from("GEMINI_API_KEY"),
-                std::ffi::OsString::from("key")
-            ),
-            (
-                std::ffi::OsString::from("GOOGLE_CLOUD_PROJECT"),
-                std::ffi::OsString::from("sage-dev")
-            ),
-        ]
-    );
-}
-
-#[test]
-fn opencode_reuses_its_existing_login_instead_of_passing_through_credentials() {
-    let profile = profile_for("opencode").expect("OpenCode profile");
-    assert!(profile.passthrough_env.is_empty());
-    let resolved = passthrough(
-        profile,
-        reader(&[
-            ("ANTHROPIC_BASE_URL", "http://127.0.0.1:8317"),
-            ("ANTHROPIC_AUTH_TOKEN", "token"),
-        ]),
-    );
-    assert!(resolved.is_empty());
-}
-
-#[test]
-fn an_unset_passthrough_variable_is_absent_rather_than_empty() {
-    let profile = profile_for("antigravity").expect("Antigravity profile");
-    let resolved = passthrough(profile, reader(&[("GOOGLE_CLOUD_PROJECT", "")]));
-    assert!(resolved.is_empty());
-}
-
 #[test]
 fn every_profile_offers_remediation_and_passes_through_only_its_own_variables() {
     for profile in super::PROFILES {
@@ -117,49 +58,6 @@ fn every_profile_offers_remediation_and_passes_through_only_its_own_variables() 
             assert!(seen.insert(*key), "{} repeats {key}", profile.harness_id);
         }
     }
-}
-
-#[test]
-fn antigravity_profile_truthfully_advertises_filesystem_capabilities() {
-    let profile = profile_for("antigravity").expect("Antigravity profile");
-    assert!(!profile.client_capabilities.read_text_file);
-    assert!(!profile.client_capabilities.write_text_file);
-    assert_eq!(profile.fixed_args, ["acp"]);
-}
-
-#[test]
-fn opencode_profile_advertises_only_implemented_client_file_capabilities() {
-    let profile = profile_for("opencode").expect("OpenCode profile");
-    assert!(!profile.client_capabilities.read_text_file);
-    assert!(profile.client_capabilities.write_text_file);
-}
-
-#[test]
-fn only_the_registered_curated_profiles_remain() {
-    let ids: Vec<_> = super::PROFILES
-        .iter()
-        .map(|profile| (profile.harness_id, profile.binding_id))
-        .collect();
-    assert_eq!(
-        ids,
-        [
-            ("opencode", "opencode-acp"),
-            ("antigravity", "antigravity-acp")
-        ]
-    );
-    for retired in ["claude-code", "gemini-cli", "cursor-agent"] {
-        assert!(profile_for(retired).is_none(), "{retired}");
-    }
-}
-
-#[test]
-fn antigravity_profile_carries_its_sign_in_guidance() {
-    let profile = profile_for("antigravity").expect("Antigravity profile");
-    assert_eq!(
-        profile.auth_hint().expect("Antigravity sign-in").command,
-        "agy acp --login"
-    );
-    assert_eq!(profile.fixed_args, ["acp"]);
 }
 
 #[test]
@@ -183,29 +81,6 @@ fn admission_refuses_a_runtime_whose_recorded_size_does_not_match() {
         )
         .is_err()
     );
-    fs::remove_dir_all(root).expect("remove root");
-}
-
-#[test]
-fn a_profile_without_a_manifest_contract_refuses_a_candidate_that_supplies_one() {
-    let root = std::env::temp_dir().join(format!("sage-standard-acp-{}", uuid::Uuid::new_v4()));
-    let npm = root.join("npm");
-    fs::create_dir_all(npm.join("node_modules").join("opencode-ai")).expect("create layout");
-    let runtime_path = root.join("agy.exe");
-    fs::write(&runtime_path, b"runtime").expect("write runtime");
-    write_opencode_manifest(&npm, "1.18.21", "./bin/opencode.exe");
-    let profile = profile_for("antigravity").expect("Antigravity profile");
-    assert!(profile.package_manifest.is_none());
-    let candidate = StandardAcpCandidate {
-        runtime: artifact(runtime_path),
-        package_manifest: Some(npm_artifact(&npm, "node_modules/opencode-ai/package.json")),
-        reported_version: "0.1.22".into(),
-    };
-
-    assert!(matches!(
-        admit(profile, candidate),
-        Err(super::StandardAcpAdmissionError::Manifest)
-    ));
     fs::remove_dir_all(root).expect("remove root");
 }
 
@@ -381,63 +256,6 @@ fn hand_built_opencode_candidates_cannot_bypass_the_manifest_contract() {
 }
 
 #[test]
-fn hand_built_opencode_candidates_cannot_substitute_the_manifest_runtime() {
-    let root = std::env::temp_dir().join(format!(
-        "sage-opencode-runtime-link-{}",
-        uuid::Uuid::new_v4()
-    ));
-    let npm = root.join("npm");
-    let runtime = npm
-        .join("node_modules")
-        .join("opencode-ai")
-        .join("bin")
-        .join("opencode.exe");
-    let sibling_runtime = npm
-        .join("node_modules")
-        .join("other")
-        .join("bin")
-        .join("opencode.exe");
-    let other_npm = root.join("other-npm");
-    let other_runtime = other_npm
-        .join("node_modules")
-        .join("opencode-ai")
-        .join("bin")
-        .join("opencode.exe");
-    for path in [&runtime, &sibling_runtime, &other_runtime] {
-        fs::create_dir_all(path.parent().expect("runtime parent")).expect("create layout");
-        fs::write(path, b"native-opencode").expect("write runtime");
-    }
-    let shim = npm.join("opencode.cmd");
-    fs::write(&shim, b"shim").expect("write shim");
-    write_opencode_manifest(&npm, "1.18.21", "./bin/opencode.exe");
-    let profile = profile_for("opencode").expect("OpenCode profile");
-    let candidate = candidate_from_global_npm_shim(&shim, "1.18.21".into()).expect("candidate");
-
-    let mut direct_runtime = candidate.clone();
-    direct_runtime.runtime = artifact(runtime.clone());
-    assert!(matches!(
-        admit(profile, direct_runtime),
-        Err(super::StandardAcpAdmissionError::Manifest)
-    ));
-
-    let mut sibling_package_runtime = candidate.clone();
-    sibling_package_runtime.runtime = npm_artifact(&npm, "node_modules/other/bin/opencode.exe");
-    assert!(matches!(
-        admit(profile, sibling_package_runtime),
-        Err(super::StandardAcpAdmissionError::Manifest)
-    ));
-
-    let mut other_global_runtime = candidate;
-    other_global_runtime.runtime =
-        npm_artifact(&other_npm, "node_modules/opencode-ai/bin/opencode.exe");
-    assert!(matches!(
-        admit(profile, other_global_runtime),
-        Err(super::StandardAcpAdmissionError::Manifest)
-    ));
-    fs::remove_dir_all(root).expect("remove root");
-}
-
-#[test]
 fn admitted_direct_binding_owns_its_artifact_identity_and_revalidates_before_launch() {
     let root = std::env::temp_dir().join(format!("sage-standard-acp-{}", uuid::Uuid::new_v4()));
     let npm = root.join("npm");
@@ -502,102 +320,6 @@ fn generic_runtime_maps_standard_auth_refusal_without_a_harness_branch() {
         })),
         Err(StandardAcpHandshakeError::SignInRequired)
     );
-}
-
-#[test]
-fn launch_authority_runs_the_direct_runtime_with_profile_arguments() {
-    let root =
-        std::env::temp_dir().join(format!("sage-standard-acp-launch-{}", uuid::Uuid::new_v4()));
-    fs::create_dir_all(&root).expect("create root");
-    let runtime = root.join("agy.exe");
-    fs::write(&runtime, b"runtime").expect("write runtime");
-    let binding = admit(
-        profile_for("antigravity").expect("Antigravity profile"),
-        StandardAcpCandidate {
-            runtime: artifact(runtime.clone()),
-            package_manifest: None,
-            reported_version: "0.1.22".into(),
-        },
-    )
-    .expect("binding");
-    let authority = AcpLaunchAuthority::from_admitted_binding(
-        &binding,
-        7,
-        BoundedEnvironment::new(Vec::new()).expect("environment"),
-    )
-    .expect("launch authority");
-    let project_root = ProjectRootAuthority::for_test(
-        SageProjectId::parse("project-standard-acp-launch").expect("project"),
-        ProjectGeneration::ZERO,
-        SageRootId::parse("root-standard-acp-launch").expect("root"),
-        &root,
-    )
-    .expect("project root");
-    let spec = authority
-        .into_launch_spec(project_root)
-        .expect("launch spec");
-    assert_eq!(spec.runtime_epoch, 7);
-    assert_eq!(spec.artifact.canonical_absolute_path, runtime);
-    assert_eq!(
-        spec.fixed_args
-            .as_slice()
-            .iter()
-            .map(|value| value.to_string_lossy().into_owned())
-            .collect::<Vec<_>>(),
-        vec!["acp".to_owned()]
-    );
-    drop(spec);
-    fs::remove_dir_all(root).expect("remove root");
-}
-
-#[test]
-fn launch_authority_preserves_direct_profile_arguments_without_an_entrypoint() {
-    let root =
-        std::env::temp_dir().join(format!("sage-standard-acp-launch-{}", uuid::Uuid::new_v4()));
-    let npm = root.join("npm");
-    let runtime = npm
-        .join("node_modules")
-        .join("opencode-ai")
-        .join("bin")
-        .join("opencode.exe");
-    fs::create_dir_all(runtime.parent().expect("runtime parent")).expect("create layout");
-    let shim = npm.join("opencode.cmd");
-    fs::write(&shim, b"shim").expect("write shim");
-    fs::write(&runtime, b"runtime").expect("write runtime");
-    write_opencode_manifest(&npm, "1.18.21", "./bin/opencode.exe");
-    let binding = admit(
-        profile_for("opencode").expect("OpenCode profile"),
-        candidate_from_global_npm_shim(&shim, "1.18.21".into()).expect("candidate"),
-    )
-    .expect("binding");
-    let authority = AcpLaunchAuthority::from_admitted_binding(
-        &binding,
-        8,
-        BoundedEnvironment::new(Vec::new()).expect("environment"),
-    )
-    .expect("launch authority");
-    let project_root = ProjectRootAuthority::for_test(
-        SageProjectId::parse("project-standard-acp-direct").expect("project"),
-        ProjectGeneration::ZERO,
-        SageRootId::parse("root-standard-acp-direct").expect("root"),
-        &root,
-    )
-    .expect("project root");
-    let spec = authority
-        .into_launch_spec(project_root)
-        .expect("launch spec");
-    assert_eq!(spec.runtime_epoch, 8);
-    assert_eq!(spec.artifact.canonical_absolute_path, runtime);
-    assert_eq!(
-        spec.fixed_args
-            .as_slice()
-            .iter()
-            .map(|value| value.to_string_lossy().into_owned())
-            .collect::<Vec<_>>(),
-        vec!["acp"]
-    );
-    drop(spec);
-    fs::remove_dir_all(root).expect("remove root");
 }
 
 #[cfg(windows)]

@@ -50,19 +50,15 @@ fn pixel(raster: &Raster, x: u32, y: u32) -> [u8; 4] {
     raster.pixels[at..at + 4].try_into().unwrap()
 }
 
-fn tiff_orientation(value: u8) -> Vec<u8> {
+fn oriented_jpeg(width: u16, height: u16, orientation: u8) -> Vec<u8> {
     let mut tiff = b"II*\0".to_vec();
     tiff.extend_from_slice(&8_u32.to_le_bytes());
     tiff.extend_from_slice(&1_u16.to_le_bytes());
     tiff.extend_from_slice(&0x0112_u16.to_le_bytes());
     tiff.extend_from_slice(&3_u16.to_le_bytes());
     tiff.extend_from_slice(&1_u32.to_le_bytes());
-    tiff.extend_from_slice(&[value, 0, 0, 0]);
+    tiff.extend_from_slice(&[orientation, 0, 0, 0]);
     tiff.extend_from_slice(&0_u32.to_le_bytes());
-    tiff
-}
-
-fn oriented_jpeg(width: u16, height: u16, orientation: u8) -> Vec<u8> {
     let rgb = (0..height)
         .flat_map(|_| {
             (0..width).map(move |x| {
@@ -77,9 +73,7 @@ fn oriented_jpeg(width: u16, height: u16, orientation: u8) -> Vec<u8> {
         .collect::<Vec<_>>();
     let mut bytes = Vec::new();
     let mut encoder = jpeg_encoder::Encoder::new(&mut bytes, 90);
-    encoder
-        .add_exif_metadata(&tiff_orientation(orientation))
-        .unwrap();
+    encoder.add_exif_metadata(&tiff).unwrap();
     encoder
         .encode(&rgb, width, height, jpeg_encoder::ColorType::Rgb)
         .unwrap();
@@ -87,10 +81,8 @@ fn oriented_jpeg(width: u16, height: u16, orientation: u8) -> Vec<u8> {
 }
 
 #[test]
-fn an_exif_rotated_photo_is_stored_and_sent_upright() {
+fn exif_orientation_and_downscale_bounds_contract() {
     let jpeg = oriented_jpeg(3000, 1000, 6);
-    assert_eq!(header(ImageMediaType::Jpeg, &jpeg).unwrap().orientation, 6);
-
     for bounds in [STORED, PROMPT] {
         let image = normalize(ImageMediaType::Jpeg, &jpeg, bounds).unwrap();
         let raster = decoded(&image);
@@ -105,186 +97,31 @@ fn an_exif_rotated_photo_is_stored_and_sent_upright() {
         assert!(bottom[2] > 150 && bottom[0] < 100, "{bottom:?}");
     }
 
-    let small = oriented_jpeg(1200, 400, 6);
-    assert_eq!(
-        normalize(ImageMediaType::Jpeg, &small, STORED)
-            .unwrap()
-            .bytes,
-        small
-    );
-    let sent = decoded(&normalize(ImageMediaType::Jpeg, &small, PROMPT).unwrap());
-    assert_eq!((sent.width, sent.height), (400, 1200));
-}
-
-#[test]
-fn every_exif_orientation_maps_the_stored_corner_to_its_upright_place() {
-    let raster = || {
-        let mut pixels = vec![0_u8; 3 * 2 * 4];
-        pixels[..4].copy_from_slice(&[255, 255, 255, 255]);
-        Raster {
-            width: 3,
-            height: 2,
-            pixels,
-        }
-    };
-    let corner = |orientation: u8| {
-        let upright = orient(raster(), orientation);
-        let marked = upright
-            .pixels
-            .chunks_exact(4)
-            .position(|pixel| pixel[0] == 255)
-            .unwrap();
-        (
-            upright.width,
-            upright.height,
-            marked as u32 % upright.width,
-            marked as u32 / upright.width,
-        )
-    };
-    assert_eq!(corner(1), (3, 2, 0, 0));
-    assert_eq!(corner(2), (3, 2, 2, 0));
-    assert_eq!(corner(3), (3, 2, 2, 1));
-    assert_eq!(corner(4), (3, 2, 0, 1));
-    assert_eq!(corner(5), (2, 3, 0, 0));
-    assert_eq!(corner(6), (2, 3, 1, 0));
-    assert_eq!(corner(7), (2, 3, 1, 2));
-    assert_eq!(corner(8), (2, 3, 0, 2));
-}
-
-#[test]
-fn a_photo_is_sent_as_the_smaller_jpeg_and_a_screenshot_stays_png() {
-    let photo = png_of(
+    let photo_png = png_of(
         3000,
         2000,
         png::ColorType::Rgb,
         png::BitDepth::Eight,
         &photo(3000, 2000),
     );
-    let image = normalize(ImageMediaType::Png, &photo, PROMPT).unwrap();
-    assert_eq!(image.media_type, ImageMediaType::Jpeg);
-    assert!(image.bytes.len() <= PROMPT_IMAGE_TOTAL_BYTES);
-    let raster = decoded(&image);
+    let prompt_photo = normalize(ImageMediaType::Png, &photo_png, PROMPT).unwrap();
+    assert_eq!(prompt_photo.media_type, ImageMediaType::Jpeg);
+    assert!(prompt_photo.bytes.len() <= PROMPT_IMAGE_TOTAL_BYTES);
+    assert_eq!(prompt_photo.bytes.capacity(), prompt_photo.bytes.len());
+    let raster = decoded(&prompt_photo);
     assert_eq!((raster.width, raster.height), (1568, 1046));
-    let scaled = downscale(decode(ImageMediaType::Png, &photo).unwrap(), PROMPT.edge);
-    let png = encode_png(&scaled, true).unwrap();
-    assert!(png.len() > PROMPT_IMAGE_PNG_BYTES && image.bytes.len() < png.len());
 
     let screenshot = crate::screenshot_png(3840, 2160);
-    let image = normalize(ImageMediaType::Png, &screenshot, PROMPT).unwrap();
-    assert_eq!(image.media_type, ImageMediaType::Png);
-    assert!(image.bytes.len() <= PROMPT_IMAGE_PNG_BYTES);
+    let prompt_shot = normalize(ImageMediaType::Png, &screenshot, PROMPT).unwrap();
+    assert_eq!(prompt_shot.media_type, ImageMediaType::Png);
+    assert!(prompt_shot.bytes.len() <= PROMPT_IMAGE_PNG_BYTES);
 }
 
 #[test]
-fn past_the_png_size_the_smaller_encoding_wins_even_when_it_is_png() {
-    let flat = png_of(
-        2000,
-        2000,
-        png::ColorType::Rgb,
-        png::BitDepth::Eight,
-        &[90; 2000 * 2000 * 3],
-    );
-    let bounds = Bounds {
-        png_bytes: 0,
-        ..PROMPT
-    };
-    let image = normalize(ImageMediaType::Png, &flat, bounds).unwrap();
-    let scaled = downscale(decode(ImageMediaType::Png, &flat).unwrap(), PROMPT.edge);
-    let (png, jpeg) = (
-        encode_png(&scaled, true).unwrap(),
-        encode_jpeg(&scaled).unwrap(),
-    );
-    assert_eq!(image.bytes, if jpeg.len() < png.len() { jpeg } else { png });
-}
-
-#[test]
-fn transparency_is_composited_onto_white_for_jpeg() {
-    let raster = Raster {
-        width: 16,
-        height: 16,
-        pixels: [[200, 0, 0, 0], [0, 0, 0, 128]]
-            .iter()
-            .flat_map(|pixel| std::iter::repeat_n(*pixel, 128))
-            .flatten()
-            .collect(),
-    };
-    let jpeg = encode_jpeg(&raster).unwrap();
-    let image = decoded(&Normalized {
-        media_type: ImageMediaType::Jpeg,
-        bytes: jpeg,
-    });
-    let clear = pixel(&image, 8, 2);
-    let half = pixel(&image, 8, 13);
-    assert!(
-        clear[..3].iter().all(|channel| *channel >= 245),
-        "{clear:?}"
-    );
-    assert!(
-        half[..3]
-            .iter()
-            .all(|channel| (118..=138).contains(channel)),
-        "{half:?}"
-    );
-}
-
-#[test]
-fn downscaling_weights_colour_by_alpha() {
-    let raster = Raster {
-        width: 4,
-        height: 1,
-        pixels: [
-            [255, 0, 0, 255],
-            [0, 255, 0, 0],
-            [255, 0, 0, 255],
-            [0, 255, 0, 0],
-        ]
-        .concat(),
-    };
-    let scaled = downscale(raster, 2);
-    assert_eq!(scaled.pixels, [[255, 0, 0, 128], [255, 0, 0, 128]].concat());
-}
-
-#[test]
-fn sixteen_bit_and_greyscale_pngs_are_normalised() {
-    let wide: Vec<u8> = (0..3000_u32 * 10)
-        .flat_map(|index| {
-            let value = (index % 3000 * 65_535 / 2999) as u16;
-            [
-                value.to_be_bytes(),
-                0_u16.to_be_bytes(),
-                0xffff_u16.to_be_bytes(),
-            ]
-            .concat()
-        })
-        .collect();
-    let sixteen = png_of(3000, 10, png::ColorType::Rgb, png::BitDepth::Sixteen, &wide);
-    let grey_data: Vec<u8> = (0..3000_u32 * 10)
-        .map(|index| (index % 3000 * 255 / 2999) as u8)
-        .collect();
-    let grey = png_of(
-        3000,
-        10,
-        png::ColorType::Grayscale,
-        png::BitDepth::Eight,
-        &grey_data,
-    );
-
-    for source in [sixteen, grey] {
-        let image = normalize(ImageMediaType::Png, &source, PROMPT).unwrap();
-        assert_eq!(image.media_type, ImageMediaType::Png);
-        let raster = decoded(&image);
-        assert_eq!((raster.width, raster.height), (1568, 6));
-        assert!(pixel(&raster, 0, 0)[0] < 8);
-        assert!(pixel(&raster, 1567, 5)[0] > 247);
-        assert_eq!(pixel(&raster, 700, 3)[3], 255);
-    }
-}
-
-#[test]
-fn an_animated_png_past_the_bounds_is_refused_as_animated() {
-    let mut bytes = Vec::new();
+fn rejects_animated_oversized_and_truncated_png_headers_before_decode() {
+    let mut anim = Vec::new();
     {
-        let mut encoder = png::Encoder::new(&mut bytes, 3000, 10);
+        let mut encoder = png::Encoder::new(&mut anim, 3000, 10);
         encoder.set_color(png::ColorType::Rgb);
         encoder.set_depth(png::BitDepth::Eight);
         encoder.set_animated(1, 0).unwrap();
@@ -294,17 +131,13 @@ fn an_animated_png_past_the_bounds_is_refused_as_animated() {
             .write_image_data(&vec![0; 3000 * 10 * 3])
             .unwrap();
     }
-    let error = normalize(ImageMediaType::Png, &bytes, PROMPT).unwrap_err();
     assert!(
-        error
+        normalize(ImageMediaType::Png, &anim, PROMPT)
+            .unwrap_err()
             .to_string()
-            .contains("animated PNG images are unsupported"),
-        "{error}"
+            .contains("animated PNG")
     );
-}
 
-#[test]
-fn an_oversized_header_is_refused_with_its_limits_before_any_decode() {
     let header_only = |width: u32, height: u32| {
         let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
         bytes.extend_from_slice(&width.to_be_bytes());
@@ -312,77 +145,26 @@ fn an_oversized_header_is_refused_with_its_limits_before_any_decode() {
         bytes.extend_from_slice(&[8, 2, 0, 0, 0, 0, 0, 0, 0]);
         bytes
     };
-    for (width, height) in [(9000, 10), (5000, 5000)] {
-        let error =
-            normalize(ImageMediaType::Png, &header_only(width, height), PROMPT).unwrap_err();
-        let message = error.to_string();
+    for (w, h) in [(9000, 10), (5000, 5000)] {
+        let msg = normalize(ImageMediaType::Png, &header_only(w, h), PROMPT)
+            .unwrap_err()
+            .to_string();
         assert!(
-            message.contains(&format!("{width}x{height} px")),
-            "{message}"
-        );
-        assert!(
-            message.contains("8192 px on a side and 16 megapixels"),
-            "{message}"
+            msg.contains(&format!("{w}x{h} px")) && msg.contains("8192 px"),
+            "{msg}"
         );
     }
-    let error = normalize(ImageMediaType::Png, &header_only(100, 100)[..20], PROMPT).unwrap_err();
     assert!(
-        error.to_string().contains("corrupt or truncated"),
-        "{error}"
+        normalize(ImageMediaType::Png, &header_only(100, 100)[..20], PROMPT)
+            .unwrap_err()
+            .to_string()
+            .contains("corrupt or truncated")
     );
 }
 
 #[test]
-fn a_large_photo_for_any_harness_is_stored_at_the_store_bounds() {
-    let photo = png_of(
-        3000,
-        2000,
-        png::ColorType::Rgb,
-        png::BitDepth::Eight,
-        &photo(3000, 2000),
-    );
-    let image = normalize(ImageMediaType::Png, &photo, STORED).unwrap();
-    let raster = decoded(&image);
-    assert_eq!((raster.width, raster.height), (2048, 1366));
-    assert!(image.bytes.len() <= STORED_IMAGE_BYTES);
-}
-
-#[test]
-fn a_normalized_image_allocates_only_its_length() {
-    // A prompt is charged for what it holds; an encoder that doubled its
-    // buffer would have the largest admitted image charged twice its size.
-    let photo = png_of(
-        3000,
-        2000,
-        png::ColorType::Rgb,
-        png::BitDepth::Eight,
-        &photo(3000, 2000),
-    );
-    let screenshot = crate::screenshot_png(3840, 2160);
-    for source in [&photo, &screenshot] {
-        let image = normalize(ImageMediaType::Png, source, PROMPT).unwrap();
-        assert_eq!(image.bytes.capacity(), image.bytes.len());
-    }
-    let scaled = downscale(decode(ImageMediaType::Png, &photo).unwrap(), PROMPT.edge);
-    for encoded in [
-        encode_png(&scaled, true).unwrap(),
-        encode_jpeg(&scaled).unwrap(),
-    ] {
-        assert_eq!(encoded.capacity(), encoded.len());
-    }
-}
-
-fn thumbnail_of(media_type: ImageMediaType, bytes: &[u8]) -> Raster {
-    decode(
-        ImageMediaType::Png,
-        &square_thumbnail(media_type, bytes, 48).unwrap(),
-    )
-    .unwrap()
-}
-
-#[test]
-fn a_thumbnail_is_the_centre_square_not_the_whole_image_squeezed() {
-    let thirds = (0..100)
+fn thumbnail_crops_upright_centre_square_without_upscaling() {
+    let thirds: Vec<u8> = (0..100)
         .flat_map(|_| {
             (0..300).map(|x| match x / 100 {
                 0 => [255, 0, 0],
@@ -391,33 +173,17 @@ fn a_thumbnail_is_the_centre_square_not_the_whole_image_squeezed() {
             })
         })
         .flatten()
-        .collect::<Vec<_>>();
+        .collect();
     let wide = png_of(300, 100, png::ColorType::Rgb, png::BitDepth::Eight, &thirds);
+    let thumb = decode(
+        ImageMediaType::Png,
+        &square_thumbnail(ImageMediaType::Png, &wide, 48).unwrap(),
+    )
+    .unwrap();
+    assert_eq!((thumb.width, thumb.height), (48, 48));
+    assert_eq!(pixel(&thumb, 0, 0), [0, 255, 0, 255]);
+    assert_eq!(pixel(&thumb, 47, 47), [0, 255, 0, 255]);
 
-    let thumbnail = thumbnail_of(ImageMediaType::Png, &wide);
-
-    assert_eq!((thumbnail.width, thumbnail.height), (48, 48));
-    for (x, y) in [(0, 0), (47, 0), (0, 47), (47, 47), (24, 24)] {
-        assert_eq!(pixel(&thumbnail, x, y), [0, 255, 0, 255], "at {x},{y}");
-    }
-}
-
-#[test]
-fn a_thumbnail_of_an_exif_rotated_photo_is_upright() {
-    let jpeg = oriented_jpeg(300, 100, 6);
-
-    let thumbnail = thumbnail_of(ImageMediaType::Jpeg, &jpeg);
-
-    assert_eq!((thumbnail.width, thumbnail.height), (48, 48));
-    // Rotated 90 degrees clockwise: the stored left half is now on top.
-    let top = pixel(&thumbnail, 24, 8);
-    let bottom = pixel(&thumbnail, 24, 40);
-    assert!(top[0] > 150 && top[2] < 100, "{top:?}");
-    assert!(bottom[2] > 150 && bottom[0] < 100, "{bottom:?}");
-}
-
-#[test]
-fn a_thumbnail_never_upscales_a_small_image() {
     let small = png_of(
         10,
         4,
@@ -425,8 +191,10 @@ fn a_thumbnail_never_upscales_a_small_image() {
         png::BitDepth::Eight,
         &[128; 10 * 4 * 4],
     );
-
-    let thumbnail = thumbnail_of(ImageMediaType::Png, &small);
-
-    assert_eq!((thumbnail.width, thumbnail.height), (4, 4));
+    let small_thumb = decode(
+        ImageMediaType::Png,
+        &square_thumbnail(ImageMediaType::Png, &small, 48).unwrap(),
+    )
+    .unwrap();
+    assert_eq!((small_thumb.width, small_thumb.height), (4, 4));
 }

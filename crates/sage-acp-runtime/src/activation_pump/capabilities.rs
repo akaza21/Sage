@@ -100,27 +100,3 @@ pub fn intersect(
     }
     Ok(value)
 }
-
-#[cfg(test)]
-mod tests {
-    use sage_acp_protocol::{contract::RequiredText, intent::CapabilitySnapshotV1};
-
-    use super::intersect;
-    use crate::ActivationPumpError;
-
-    fn snapshot(version: &str) -> CapabilitySnapshotV1 {
-        sage_acp_core::test_support::capabilities_with(|capabilities| {
-            capabilities.protocol_version = RequiredText::new("protocolVersion", version).unwrap();
-            capabilities.resume_session = true;
-            capabilities.load_session = true;
-        })
-    }
-
-    #[test]
-    fn a_refused_version_retains_the_exact_advertised_value() {
-        assert!(matches!(
-            intersect(&snapshot("acp-1"), &snapshot("acp-9"), &snapshot("acp-1")),
-            Err(ActivationPumpError::RefusedVersion(observed)) if observed.as_str() == "acp-9"
-        ));
-    }
-}

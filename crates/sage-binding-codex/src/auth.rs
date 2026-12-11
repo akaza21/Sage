@@ -325,6 +325,3 @@ fn response_result(frame: &Frame, expected: u64) -> Result<Map<String, Value>, C
 fn require_response_id(frame: &Frame, expected: u64) -> Result<(), CodexAuthError> {
     response_result(frame, expected).map(drop)
 }
-
-#[cfg(test)]
-mod tests;

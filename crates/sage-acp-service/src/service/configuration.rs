@@ -31,19 +31,6 @@ impl AcpService {
         Self::new_with_registry_for_test(database, Arc::new(BindingRegistry::default()))
     }
 
-    #[cfg(test)]
-    pub(crate) fn new_with_notification_sink(
-        database: Database,
-        sink: Arc<dyn NotificationSink>,
-    ) -> Result<Self, StoreError> {
-        Self::new_with_notification_sink_and_registry(
-            database,
-            sink,
-            Arc::new(BindingRegistry::default()),
-            ServiceHostConfig::default(),
-        )
-    }
-
     pub fn new_with_notification_sink_and_registry(
         database: Database,
         sink: Arc<dyn NotificationSink>,
@@ -88,19 +75,6 @@ impl AcpService {
         codex: CodexBindingRegistration,
     ) -> Result<Self, StoreError> {
         Self::new_with_registry_for_test(database, Arc::new(BindingRegistry::with_codex(codex)))
-    }
-
-    #[cfg(all(test, windows))]
-    pub(crate) fn new_with_codex_publisher_for_test(
-        database: Database,
-        codex: CodexBindingRegistration,
-        publisher: Arc<dyn sage_acp_runtime::ProjectionPublisher>,
-    ) -> Result<Self, StoreError> {
-        Self::new_with_registry_publisher_for_test(
-            database,
-            Arc::new(BindingRegistry::with_codex(codex)),
-            publisher,
-        )
     }
 
     #[cfg(test)]

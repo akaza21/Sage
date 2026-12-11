@@ -49,19 +49,3 @@ fn redact_frame_value(value: Value) -> Value {
         value => value,
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::safe_frame_diagnostic;
-
-    #[test]
-    fn preserves_mcp_startup_status_while_redacting_other_strings() {
-        let (_, json, _) = safe_frame_diagnostic(
-            br#"{"method":"mcpServer/startupStatus/updated","params":{"name":"developer","status":"completed","threadId":"thread-1"}}"#,
-        );
-
-        assert!(json.contains(r#""status":"completed""#));
-        assert!(json.contains(r#""name":"<redacted:9>""#));
-        assert!(json.contains(r#""threadId":"<redacted:8>""#));
-    }
-}

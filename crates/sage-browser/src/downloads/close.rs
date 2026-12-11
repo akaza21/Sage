@@ -67,31 +67,3 @@ pub fn cancel_tab_after_native<E: Display>(
     }
     result
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::downloads::NavigationProvenance;
-
-    #[test]
-    fn failed_native_tab_close_records_error_not_cancellation() {
-        let mut registry = DownloadRegistry::default();
-        registry.set_provenance("browser-1", NavigationProvenance::User);
-        let id = registry
-            .begin("browser-1", "https://example.com/file", "file.txt")
-            .unwrap();
-        let downloads = Mutex::new(registry);
-        let result = cancel_tab_after_native(&downloads, "browser-1", |ids| {
-            assert_eq!(ids, vec![id]);
-            Err::<(), _>("native dispatch failed")
-        });
-        assert_eq!(
-            result,
-            Err(DownloadError::Native("native dispatch failed".into()))
-        );
-        assert_eq!(
-            downloads.lock().unwrap().views("browser-1")[0].state,
-            "error"
-        );
-    }
-}

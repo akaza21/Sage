@@ -18,13 +18,9 @@ mod containment;
 mod execution;
 mod parallel_limits;
 mod policy;
-#[cfg(all(test, windows))]
-mod process_tree_tests;
 mod readers;
 mod repository_config;
 mod root_authority;
-#[cfg(test)]
-mod stdin_tests;
 mod submodule_isolation;
 #[cfg(any(test, feature = "test-support"))]
 mod test_support;
@@ -218,6 +214,3 @@ fn configured_command(
     );
     command
 }
-
-#[cfg(test)]
-mod descendant_tests;

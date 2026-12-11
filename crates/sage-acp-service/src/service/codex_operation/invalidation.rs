@@ -34,18 +34,6 @@ impl CodexOperationGate {
         let _ = self.invalidate_active().1;
     }
 
-    #[cfg(test)]
-    pub(in crate::service) fn invalidate_and_wait(
-        &self,
-        timeout: Duration,
-    ) -> Result<(), CodexDiscoveryRunError> {
-        let (settlements, cancellation) = self.invalidate_active();
-        let deadline = Instant::now()
-            .checked_add(timeout)
-            .ok_or(CodexDiscoveryRunError::Timeout)?;
-        cancellation.and(self.wait_until(deadline, settlements))
-    }
-
     pub(in crate::service) fn invalidate_ephemeral_and_wait_until(
         &self,
         deadline: Instant,

@@ -225,7 +225,3 @@ impl SdkBridge {
         true
     }
 }
-
-#[cfg(test)]
-#[path = "task_plan_tests.rs"]
-mod tests;

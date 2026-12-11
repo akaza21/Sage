@@ -76,13 +76,6 @@ where
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn take_zero_process_handoff(
-        self,
-    ) -> ActivationDriverHandoff<ActivationZeroProcessHandoff<A, J, R, C::ZeroProof>, Self> {
-        self.take_zero_process_handoff_after(ProcessTreeControl::wait_zero)
-    }
-
     fn take_zero_process_handoff_after(
         self,
         wait_zero: impl FnOnce(&C) -> Result<(TreeExit, C::ZeroProof), LaunchError>,
@@ -131,7 +124,7 @@ where
                 #[cfg(all(any(test, feature = "test-support"), windows, feature = "fixture"))]
                 owner,
                 #[cfg(test)]
-                first_delivery_unknown,
+                _first_delivery_unknown: first_delivery_unknown,
             }),
             Err(error) => {
                 let (pump, _) = *error;

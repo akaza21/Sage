@@ -1,0 +1,185 @@
+//! Reusable `sage-ui-refresh` popover card (`#262624`), palette rows, and toast stack.
+
+use gpui::{
+    App, ClickEvent, Div, ElementId, Entity, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
+};
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
+
+use crate::state::{ToastMessage, WorkbenchState};
+use crate::theme::SagePalette;
+
+pub(super) fn modal_header(
+    title: &'static str,
+    icon: IconName,
+    palette: SagePalette,
+    on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    h_flex()
+        .h(px(44.0))
+        .items_center()
+        .justify_between()
+        .px_3p5()
+        .border_b_1()
+        .border_color(palette.hairline)
+        .child(
+            h_flex()
+                .items_center()
+                .gap_2()
+                .child(Icon::new(icon).small().text_color(palette.text_muted))
+                .child(
+                    div()
+                        .text_sm()
+                        .font_semibold()
+                        .text_color(palette.text_primary)
+                        .child(title),
+                ),
+        )
+        .child(
+            Button::new("overlay-close-btn")
+                .ghost()
+                .xsmall()
+                .compact()
+                .icon(IconName::Close)
+                .on_click(on_close),
+        )
+}
+
+pub(super) fn modal_card(width: f32, palette: SagePalette) -> Div {
+    v_flex()
+        .w(px(width))
+        .rounded(px(14.0))
+        .bg(palette.popover)
+        .border_1()
+        .border_color(palette.hairline_strong)
+        .shadow_lg()
+        .overflow_hidden()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+}
+
+pub(super) fn palette_row(
+    id: impl Into<ElementId>,
+    icon: IconName,
+    title: String,
+    subtitle: String,
+    palette: SagePalette,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    h_flex()
+        .id(id)
+        .h(px(34.0))
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .px_2p5()
+        .rounded(px(8.0))
+        .cursor_pointer()
+        .hover(move |s| s.bg(palette.fill_soft))
+        .on_click(on_click)
+        .child(
+            h_flex()
+                .items_center()
+                .gap_2()
+                .min_w_0()
+                .child(Icon::new(icon).xsmall().text_color(palette.text_muted))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(palette.text_primary)
+                        .truncate()
+                        .child(title),
+                ),
+        )
+        .when(!subtitle.is_empty(), |this| {
+            this.child(
+                div()
+                    .px_1p5()
+                    .py(px(1.0))
+                    .rounded(px(5.0))
+                    .bg(palette.fill_soft)
+                    .text_xs()
+                    .text_color(palette.text_muted)
+                    .flex_shrink_0()
+                    .child(subtitle),
+            )
+        })
+}
+
+pub(super) fn empty_hint(text: &'static str, palette: SagePalette) -> impl IntoElement {
+    div()
+        .px_3()
+        .py_6()
+        .text_xs()
+        .text_color(palette.text_muted)
+        .child(text)
+}
+
+pub(super) fn render_toasts(
+    state: &Entity<WorkbenchState>,
+    toasts: &[ToastMessage],
+    palette: SagePalette,
+) -> impl IntoElement {
+    v_flex()
+        .absolute()
+        .bottom_4()
+        .right_4()
+        .w(px(340.0))
+        .gap_2()
+        .children(toasts.iter().map(|toast| {
+            let id = toast.id;
+            let dismiss_state = state.clone();
+            let (bg, border, icon, tint) = if toast.is_error {
+                (
+                    palette.danger_surface,
+                    palette.danger,
+                    IconName::CircleAlert,
+                    palette.danger,
+                )
+            } else {
+                (
+                    palette.row_selected,
+                    palette.hairline_strong,
+                    IconName::Info,
+                    palette.accent,
+                )
+            };
+            h_flex()
+                .id(("toast", id))
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .px_3()
+                .py_2()
+                .rounded(px(10.0))
+                .bg(bg)
+                .border_1()
+                .border_color(border)
+                .shadow_md()
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap_2()
+                        .flex_1()
+                        .min_w_0()
+                        .child(Icon::new(icon).small().text_color(tint))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(palette.text_primary)
+                                .child(toast.message.clone()),
+                        ),
+                )
+                .child(
+                    Button::new(("toast-dismiss", id))
+                        .ghost()
+                        .xsmall()
+                        .compact()
+                        .icon(IconName::Close)
+                        .on_click(move |_, _, cx| {
+                            dismiss_state.update(cx, |s, cx| s.dismiss_toast(id, cx));
+                        }),
+                )
+        }))
+}

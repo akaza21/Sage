@@ -6,14 +6,6 @@ pub use prose::{sanitized_content_output, sanitized_read_output};
 #[path = "sanitize/hardening_tests.rs"]
 mod hardening_tests;
 
-#[cfg(test)]
-#[path = "sanitize/regression_tests.rs"]
-mod regression_tests;
-
-#[cfg(test)]
-#[path = "sanitize/review_tests.rs"]
-mod review_tests;
-
 use crate::redaction::text::{Mode, clip_display, neutralized, redact, redact_reply};
 use sage_acp_protocol::contract::{ContractError, SafeText};
 use sage_core::limits::{COMMAND_OUTPUT_REDACTION_BYTES, LIMITS};

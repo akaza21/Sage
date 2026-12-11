@@ -10,8 +10,6 @@ mod writer;
 pub use crate::wire::StructuralError;
 pub use command_catalog::CommandWirePath;
 pub use diagnostic::{BoundedMethodTag, FrameFailure, FrameFailureKind, extract_wire_tag};
-#[cfg(test)]
-pub(crate) use egress::BoundedQueue;
 #[cfg(any(test, feature = "test-support"))]
 pub use egress::EgressQueue;
 pub use egress::{QueueError, ReservedQueue};
@@ -30,6 +28,3 @@ pub(crate) use ingress::{
 pub use request_digest::{request_payload_digest, request_value_digest};
 pub(crate) use writer::write_json_line_blocking;
 pub use writer::{FrameWriteError, FrameWriteOutcome, OutboundFrame, OutboundFrameClass};
-
-#[cfg(test)]
-mod tests;

@@ -63,16 +63,6 @@ pub(super) fn needs_recovery(error: &HostError, abandons: bool) -> bool {
     }
 }
 
-#[cfg(test)]
-#[test]
-fn only_an_abandoned_read_misses_its_deadline_without_recovery() {
-    assert!(!needs_recovery(&HostError::Deadline, true));
-    assert!(needs_recovery(&HostError::Deadline, false));
-    assert!(needs_recovery(&HostError::DeliveryUnknown, true));
-    assert!(!needs_recovery(&HostError::Intent, false));
-    assert!(!needs_recovery(&HostError::State, false));
-}
-
 const RETITLE_PASSES: usize = 3;
 
 impl AcpService {

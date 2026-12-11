@@ -1,0 +1,384 @@
+//! Transient shell overlays (Quick Open, Command Palette, Chat Search, Overview, Settings)
+//! plus the bottom-right Toast notification stack.
+
+use gpui::{
+    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, Render, Styled as _, Subscription, Window, div, hsla, px,
+};
+use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::scroll::ScrollableElement as _;
+use gpui_component::{IconName, Sizable as _, v_flex};
+use sage_domain::chat::WorkbenchWindowMode;
+use sage_domain::project::WorkspaceEntry;
+
+use crate::settings::SettingsView;
+use crate::state::{ActiveOverlay, WorkbenchState};
+use crate::theme::SagePalette;
+
+use super::commands::{CommandId, execute_command, filter_commands};
+use super::overlay_parts::{empty_hint, modal_card, modal_header, palette_row, render_toasts};
+use super::overview::render_overview_dialog;
+use super::quick_open::QuickOpenState;
+
+const MAX_CHAT_SEARCH_RESULTS: usize = 60;
+
+struct ChatMatch {
+    project_id: String,
+    project_name: String,
+    chat_id: String,
+    chat_title: String,
+}
+
+pub(crate) struct OverlayHost {
+    state: Entity<WorkbenchState>,
+    query_input: Entity<InputState>,
+    settings_view: Entity<SettingsView>,
+    last_overlay: Option<ActiveOverlay>,
+    quick_open: QuickOpenState,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl OverlayHost {
+    pub(crate) fn new(
+        state: Entity<WorkbenchState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let query_input = cx.new(|cx| InputState::new(window, cx).placeholder("Type to search..."));
+        let settings_view = cx.new(|cx| SettingsView::new(state.clone(), window, cx));
+        let state_sub = cx.observe_in(&state, window, |this, _, window, cx| {
+            this.sync_overlay(window, cx);
+        });
+        let input_sub = cx.subscribe_in(
+            &query_input,
+            window,
+            |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => cx.notify(),
+                InputEvent::PressEnter { .. } => this.activate_top_match(window, cx),
+                InputEvent::Focus | InputEvent::Blur => {}
+            },
+        );
+
+        Self {
+            state,
+            query_input,
+            settings_view,
+            last_overlay: None,
+            quick_open: QuickOpenState::new(),
+            _subscriptions: vec![state_sub, input_sub],
+        }
+    }
+
+    pub(super) fn finish_quick_open_index(
+        &mut self,
+        result: sage_core::error::AppResult<(Vec<WorkspaceEntry>, bool)>,
+        cx: &mut Context<Self>,
+    ) {
+        self.quick_open.apply_index(result);
+        cx.notify();
+    }
+
+    fn sync_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let current = self.state.read(cx).overlay;
+        if current != self.last_overlay {
+            self.last_overlay = current;
+            match current {
+                Some(
+                    ActiveOverlay::QuickOpen
+                    | ActiveOverlay::CommandPalette
+                    | ActiveOverlay::ChatSearch,
+                ) => {
+                    self.query_input.update(cx, |input, cx| {
+                        input.set_value("", window, cx);
+                        input.focus(window, cx);
+                    });
+                    if current == Some(ActiveOverlay::QuickOpen) {
+                        self.quick_open.spawn_index(&self.state, cx);
+                    } else {
+                        self.quick_open.clear();
+                    }
+                }
+                Some(ActiveOverlay::SettingsModal | ActiveOverlay::Overview) | None => {
+                    self.quick_open.clear();
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn close_overlay(&self, cx: &mut Context<Self>) {
+        self.state.update(cx, |s, cx| {
+            s.overlay = None;
+            cx.notify();
+        });
+    }
+
+    fn filtered_chats(&self, cx: &App) -> Vec<ChatMatch> {
+        let needle = self.query_input.read(cx).value().trim().to_lowercase();
+        let snap = self.state.read(cx);
+        let mut results = Vec::new();
+        for project in &snap.projects {
+            for chat in &project.rail_chats {
+                if results.len() >= MAX_CHAT_SEARCH_RESULTS {
+                    return results;
+                }
+                if needle.is_empty()
+                    || chat.title.to_lowercase().contains(&needle)
+                    || project.name.to_lowercase().contains(&needle)
+                {
+                    results.push(ChatMatch {
+                        project_id: project.id.clone(),
+                        project_name: project.name.clone(),
+                        chat_id: chat.id.clone(),
+                        chat_title: chat.title.clone(),
+                    });
+                }
+            }
+        }
+        results
+    }
+
+    fn activate_top_match(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let query = self.query_input.read(cx).value().to_string();
+        match self.state.read(cx).overlay {
+            Some(ActiveOverlay::QuickOpen) => {
+                if let Some(entry) = self.quick_open.filter(&query).first().copied().cloned() {
+                    self.state.update(cx, |s, cx| {
+                        s.overlay = None;
+                        s.open_file_tab(entry.resource, cx);
+                    });
+                }
+            }
+            Some(ActiveOverlay::CommandPalette) => {
+                if let Some(spec) = filter_commands(&query).first().copied() {
+                    self.run_command(spec.id, window, cx);
+                }
+            }
+            Some(ActiveOverlay::ChatSearch) => {
+                if let Some(hit) = self.filtered_chats(cx).into_iter().next() {
+                    self.select_chat_match(hit.project_id, hit.chat_id, cx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn run_command(&self, id: CommandId, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_overlay(cx);
+        execute_command(id, &self.state, window, cx);
+    }
+
+    fn select_chat_match(&self, project_id: String, chat_id: String, cx: &mut Context<Self>) {
+        self.state.update(cx, |s, cx| {
+            let needs_switch =
+                s.active_project.as_ref().map(|p| p.id.as_str()) != Some(project_id.as_str());
+            if needs_switch {
+                if let Err(err) = s.runtime.switch_project(&project_id) {
+                    s.push_toast(format!("Switch project failed: {err}"), true);
+                    s.overlay = None;
+                    cx.notify();
+                    return;
+                }
+                s.reload_bootstrap();
+            }
+            s.overlay = None;
+            s.set_window_mode(WorkbenchWindowMode::Agent, cx);
+            s.select_chat(chat_id, cx);
+        });
+    }
+
+    fn render_overlay_modal(
+        &self,
+        overlay: ActiveOverlay,
+        palette: SagePalette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let backdrop_state = self.state.clone();
+        let card = match overlay {
+            ActiveOverlay::QuickOpen => {
+                let query = self.query_input.read(cx).value().to_string();
+                let has_project = self.state.read(cx).active_project.is_some();
+                let body = self
+                    .quick_open
+                    .render_body(has_project, &query, &self.state, palette);
+                self.render_palette_shell(560.0, "Quick Open", IconName::Search, body, palette, cx)
+                    .into_any_element()
+            }
+            ActiveOverlay::CommandPalette => {
+                self.render_command_palette(palette, cx).into_any_element()
+            }
+            ActiveOverlay::ChatSearch => self.render_chat_search(palette, cx).into_any_element(),
+            ActiveOverlay::SettingsModal => {
+                self.render_settings_modal(palette, cx).into_any_element()
+            }
+            ActiveOverlay::Overview => render_overview_dialog(
+                &self.state,
+                palette,
+                cx.listener(|this, _, _, cx| this.close_overlay(cx)),
+                cx,
+            )
+            .into_any_element(),
+        };
+
+        div()
+            .id("overlay-backdrop")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .flex()
+            .items_start()
+            .justify_center()
+            .pt(px(72.0))
+            .bg(hsla(
+                0.0,
+                0.0,
+                0.0,
+                if palette.is_dark { 0.58 } else { 0.32 },
+            ))
+            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                backdrop_state.update(cx, |s, cx| {
+                    s.overlay = None;
+                    cx.notify();
+                });
+            })
+            .child(card)
+    }
+
+    fn render_palette_shell(
+        &self,
+        width: f32,
+        title: &'static str,
+        icon: IconName,
+        body: impl IntoElement,
+        palette: SagePalette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        modal_card(width, palette)
+            .max_h(px(460.0))
+            .child(modal_header(
+                title,
+                icon,
+                palette,
+                cx.listener(|this, _, _, cx| this.close_overlay(cx)),
+            ))
+            .child(
+                div()
+                    .px_3()
+                    .py_2()
+                    .border_b_1()
+                    .border_color(palette.hairline)
+                    .child(Input::new(&self.query_input).small().cleanable(true)),
+            )
+            .child(
+                v_flex()
+                    .id("overlay-results-scroll")
+                    .max_h(px(340.0))
+                    .p_1()
+                    .gap(px(2.0))
+                    .overflow_y_scrollbar()
+                    .child(body),
+            )
+    }
+
+    fn render_command_palette(
+        &self,
+        palette: SagePalette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let matches = filter_commands(&self.query_input.read(cx).value());
+        let body = if matches.is_empty() {
+            empty_hint("No matching commands.", palette).into_any_element()
+        } else {
+            v_flex()
+                .gap(px(2.0))
+                .children(matches.into_iter().enumerate().map(|(ix, spec)| {
+                    let id = spec.id;
+                    palette_row(
+                        ("cmd-row", ix),
+                        spec.icon.clone(),
+                        spec.label.to_owned(),
+                        spec.shortcut.to_owned(),
+                        palette,
+                        cx.listener(move |this, _, window, cx| this.run_command(id, window, cx)),
+                    )
+                }))
+                .into_any_element()
+        };
+        self.render_palette_shell(
+            560.0,
+            "Command Palette",
+            IconName::SquareTerminal,
+            body,
+            palette,
+            cx,
+        )
+    }
+
+    fn render_chat_search(&self, palette: SagePalette, cx: &mut Context<Self>) -> impl IntoElement {
+        let matches = self.filtered_chats(cx);
+        let body = if matches.is_empty() {
+            empty_hint("No matching chats.", palette).into_any_element()
+        } else {
+            v_flex()
+                .gap(px(2.0))
+                .children(matches.into_iter().enumerate().map(|(ix, hit)| {
+                    let (pid, cid) = (hit.project_id, hit.chat_id);
+                    palette_row(
+                        ("chat-search-row", ix),
+                        IconName::Bot,
+                        hit.chat_title,
+                        hit.project_name,
+                        palette,
+                        cx.listener(move |this, _, _, cx| {
+                            this.select_chat_match(pid.clone(), cid.clone(), cx)
+                        }),
+                    )
+                }))
+                .into_any_element()
+        };
+        self.render_palette_shell(600.0, "Search Chats", IconName::Inbox, body, palette, cx)
+    }
+
+    fn render_settings_modal(
+        &self,
+        palette: SagePalette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        modal_card(760.0, palette)
+            .h(px(560.0))
+            .child(modal_header(
+                "Settings",
+                IconName::Settings,
+                palette,
+                cx.listener(|this, _, _, cx| this.close_overlay(cx)),
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .overflow_hidden()
+                    .child(self.settings_view.clone()),
+            )
+    }
+}
+
+impl Render for OverlayHost {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let snap = self.state.read(cx);
+        let (overlay, toasts) = (snap.overlay, snap.toasts.clone());
+        let palette = SagePalette::for_ui_theme(snap.theme);
+
+        if overlay.is_none() && toasts.is_empty() {
+            return div().into_any_element();
+        }
+        let mut root = div().size_full().relative();
+        if let Some(active) = overlay {
+            root = root.child(self.render_overlay_modal(active, palette, cx));
+        }
+        if !toasts.is_empty() {
+            root = root.child(render_toasts(&self.state, &toasts, palette));
+        }
+        root.into_any_element()
+    }
+}

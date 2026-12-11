@@ -48,6 +48,3 @@ pub(super) fn active_project_in(
 ) -> AppResult<Option<String>> {
     store_active_project_in(transaction)
 }
-
-#[cfg(test)]
-mod tests;

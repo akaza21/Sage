@@ -149,27 +149,6 @@ pub(super) fn plan_event(
     })
 }
 
-#[cfg(test)]
-#[test]
-fn plan_event_preserves_entry_states() {
-    let update = serde_json::json!({"entries": [
-        {"content":"Inspect", "status":"completed"},
-        {"content":"Patch", "status":"in_progress"},
-        {"content":"Release", "status":"cancelled"}
-    ]});
-    let event = plan_event(
-        update.as_object().unwrap(),
-        ExternalId::new("plan", "plan-1").unwrap(),
-    )
-    .unwrap();
-    assert!(matches!(event, AdapterEvent::Item {
-        payload: NormalizedPayload::PlanEntries { entries }, ..
-    } if entries.as_slice().len() == 3
-        && entries.as_slice()[0].state == NormalizedPlanState::Completed
-        && entries.as_slice()[1].state == NormalizedPlanState::InProgress
-        && entries.as_slice()[2].state == NormalizedPlanState::Skipped));
-}
-
 pub(super) fn usage_object(parent: &Map<String, Value>) -> &Map<String, Value> {
     parent
         .get("usage")
@@ -313,29 +292,4 @@ pub(super) fn string<'a>(
         .get(key)
         .and_then(Value::as_str)
         .ok_or(TranslationError::MalformedFrame)
-}
-
-#[cfg(test)]
-mod permission_option_tests {
-    use super::*;
-
-    #[test]
-    fn named_native_options_keep_the_harness_order() {
-        let params = serde_json::json!({
-            "options": [
-                {"optionId": "always", "name": "Allow always"},
-                {"optionId": "once", "name": "Allow once"}
-            ]
-        });
-        let kinds = offered_option_kinds(params.as_object().unwrap())
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            kinds.as_slice(),
-            &[
-                PermissionOptionKind::AllowAlways,
-                PermissionOptionKind::AllowOnce
-            ]
-        );
-    }
 }

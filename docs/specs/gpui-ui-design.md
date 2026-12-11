@@ -1,0 +1,109 @@
+# Sage GPUI — `sage-ui-refresh` 1:1 Design & Zero-Gap Implementation Specification
+
+| Metadata | Value |
+|---|---|
+| **Status** | Locked to `sage-ui-refresh` (`canvas.json` + `4-building-blocks/{App,Sidebar,ChatPane,RightPane}.dc.html`) |
+| **Branch** | `feat/gpui-migration` (based on `origin/main` @ `33378052b`) |
+| **Target Shell** | `apps/sage-gpui` (pure-Rust GPUI + `gpui-component` + `alacritty_terminal` + `merman`/`resvg` + Lazy CEF OSR sidecar) |
+| **Font Stack** | `"Segoe UI Variable Text", "Segoe UI", Inter, sans-serif` · `"JetBrains Mono", Consolas, monospace` |
+| **Board Coverage** | 100% of `sage-ui-refresh` (`S01–S17` Left Sidebar, `C01–C18` Chat & Composer, `R01–R12` Right Pane) + Editor Mode + Direct-VT Terminal + Unified Settings + Lazy CEF Browser |
+
+---
+
+## 1. Exact Design Tokens (`apps/sage-gpui/src/theme.rs`)
+
+Extracted verbatim from `sage-ui-refresh/4-building-blocks/*.dc.html` (Dark) and `origin/main:src/styles/global.css` (Light):
+
+| Semantic Token | Dark (`sage-ui-refresh`) | Light (`origin/main`) | Usage |
+|---|---:|---:|---|
+| `window` (outer tray) | `#161615` | `#F4F4F6` | Window chrome, TitleBar (`40px`), Icon Rail (`48px`), Sidebar tray, `8px` gutters |
+| `card` (inset panel) | `#1B1B1A` | `#FFFFFF` | Floating `10px`-rounded ChatPane, RightPane, Editor, Terminal, Settings cards (`border: 1px solid hairline`) |
+| `subcard` | `#201F1E` | `#F7F7F9` | `Files edited in this turn`, `Shell` output, `Queued messages` drawer, `New tab` tool tiles |
+| `composer` / `input` | `#232321` | `#FFFFFF` | `24px`-rounded Composer pill, inline rename input, Approval card, URL pill, inline diff comment |
+| `popover` | `#262624` | `#FFFFFF` | Unified popover surface (`10–16px` radius, `0 18px 44px rgba(0,0,0,.6)` shadow): Overview, Search, Sidebar options, `+`, `/`, `@`, Model, Context, Access, Scope, View options, Browser menu, Find in chat, Context menus |
+| `submenu` | `#2D2D2B` | `#F4F4F6` | Nested menus (`Group By`, `Decorations`) |
+| `row_selected` | `#2B2B29` | `#E6E8EE` | Active chat row, active tab pill, user message bubble (`14px` radius), active `Agent/Editor` pill, Undo toast |
+| `hairline` | `rgba(255,255,255,0.06)` | `rgba(17,17,20,0.08)` | Inset card border, subtle section dividers |
+| `hairline_strong` | `rgba(255,255,255,0.10)` | `rgba(17,17,20,0.14)` | Popover & composer borders (`0.20` when composer focused) |
+| `row_hover` | `rgba(255,255,255,0.05)` | `rgba(17,17,20,0.045)` | Hover rows (`0.07` active popover option, `0.09` active icon button) |
+| `text_primary` | `#EEEDE6` | `#111114` | Warm alabaster headings, active labels, active round Send fill |
+| `text_body` | `#DCDBD4` | `#22242A` | Assistant prose, menu labels, code default |
+| `text_secondary` | `#B5B4AC` | `#3F424A` | Inactive rows, icons, metadata |
+| `text_muted` | `#8F8E87` | `#5C606A` | Section headers, timestamps, descriptions |
+| `text_placeholder` | `#86857E` | `#666A75` | Composer & search placeholders |
+| `text_dim` / `disabled` | `#6C6B65` / `#53524D` | `#8E939E` | Line numbers, disabled buttons |
+| `accent` | `#4C9DF3` | `#2563EB` | Active switches, checkmarks, spinners, unread dots, focus rings, search highlights, `Comment` CTA |
+| `accent_text` | `#A6CFF9` | `#1D4ED8` | Links, Approval badge text, Overview badge text, `@mention` token text |
+| `accent_surface` | `rgba(76,157,243,0.14)` | `#DBEAFE` | Approval badge, `@mention` token fill, active approval choice, newly-done highlight |
+| `success` | `#7AAE66` | `#256D34` | Diff `+`, Done check-circle, completed progress steps (`rgba(122,174,102,0.13)` diff bg) |
+| `danger` | `#EF6D67` | `#B82E2B` | Diff `−`, delete icon (`rgba(239,109,103,0.13)` diff bg, `#7C211F` remove confirm) |
+| `brand_claude` | `#EB8A60` | `#C25124` | Claude Code icon & quota ring |
+| `brand_codex` | `#75B4F7` | `#1D5FB8` | Codex icon & quota ring |
+| `brand_antigravity` | `#A78BFA` | `#6441C4` | Antigravity icon & quota ring |
+| `brand_pi` | `#B5B4AC` | `#256D34` | Pi harness icon |
+
+---
+
+## 2. Exact Layout & Board-by-Board Spec
+
+### A. Window Frame & TitleBar (`40px` — `App.dc.html`)
+- **Left (`padding-left: 10px`, `gap: 2px`):** `Toggle Sidebar` (`Ctrl+B`, `30×30`), `Back` (`Alt+Left`), `Forward` (`Alt+Right`), plus `Search chats` (`Ctrl+K`) when sidebar is collapsed, and `Sage · Split (2 chats)` label when split.
+- **Right:** `Notices` bell (`30×30`), `Toggle Files & preview` (`30×30`, with `6px` `#4C9DF3` dot when closed & resources exist — Agent mode only), **`[ Agent | Editor ]` segmented radio group** (`padding: 2px`, `8px` radius, `#2B2B29` active `24px` pill), and native window controls (`44×40`).
+- **Workspace Body:** `display: flex; gap: 8px; padding: 0 8px 8px 0;` on `#161615` tray. Every primary pane (`ChatPane`, `RightPane`, Editor canvas, Terminal dock) is a `10px`-rounded `#1B1B1A` inset card with `1px solid rgba(255,255,255,0.06)`.
+
+### B. Left Sidebar (`304px` expanded / `48px` collapsed — `S01–S17`, `Sidebar.dc.html`)
+- **48px Icon Rail (always visible):**
+  - Top: `Home`, `Recent chats`, `Projects`, `Archived chats` (`32×32`, `8px` radius) + `20px` divider.
+  - Bottom: **3 Harness Quota/Usage Rings** (`26×26` SVG progress arcs for Claude `#EB8A60`, Codex `#75B4F7`, Antigravity `#A78BFA`), **Local Machine** laptop indicator, and **Settings** gear (`34×34`).
+- **256px Navigation Panel:**
+  - Single-row `36px` header: panel title (`Home` / `Archived chats`) + **3 quiet `28×28` icons** (`Sidebar options` sliders, `Search chats`, `New chat`).
+  - **`Sidebar options` popover (`272px`, `S09–S10`):** Inline value pills (`Group By: Project | Status | None`, `Sort By: Last Updated`), `Archived Only` switch, expandable `Advanced` (`Filters`, `Subtitle`, `Decorations` → `Timestamps` + `Status Badges` switches, `Sort Projects`, `Auto Pin` switch, `Mark All as Read`).
+  - **List Views (`S01`, `S11`, `S14`):**
+    - By Project: `Pinned`, `Projects` (`+` create, expandable folders, hover `···` & compose, `Remove project` inline confirm `S07–S08`), `Chats` (`+` new), `See all (N)`.
+    - By Status (`S11`): `Running`, `Idle`, `Done` (with project subtitle per row).
+    - Archived View (`S14`): Project filter pill + search input + rows with hover `Restore` / `Delete permanently` + pagination + `Bulk cleanup in Settings…`.
+  - **Chat Row Interactions (`S02–S06`, `S16–S17`):**
+    - Trailing status when not hovered: `Approval` blue pill, blue spinner (`Working`), `#4C9DF3` unread dot, or muted age (`2h`).
+    - On hover (`S02`): 5 quick icons (`Open to the side`, `Pin`, `Mark as done`, `Archive`, `···`) + floating `240px` hover card tooltip.
+    - Context / `···` menu (`S03–S04`): `Open to the side`, `Pin chat`, `Mark as done`, `Move to project ›`, `Rename chat` (inline input + green check / ×, `S05`), `Mark unread`, separator, `Archive chat` (bottom Undo toast, `S06`).
+    - **Bottom `Done` Footer (`S16–S17`):** Border-top collapsible `Done <count>` bar with green check-circle; expanded rows reveal `Reopen` button on hover.
+  - **Search Chats Modal (`S13`, `Ctrl+K`):** Centered `600px` `#262624` dialog with `Quick actions` (`New chat`, `New project`), highlighted `Chats` matches, and bottom `All | Actions | Chats` + `All folders ▾` scope bar.
+
+### C. Chat & Composer (`C01–C18`, `ChatPane.dc.html` + `App.dc.html`)
+- **44px Card Header:** When sidebar collapsed, shows `New chat` compose button; folder icon + chat title; right side shows **`Overview` button with blue count badge** (`Ctrl+Alt+O`, `C13`), OR `Swap` + `Close` icons in 2-chat split (`C14`).
+- **`Overview` Dialog (`360px`, `C13`):** `Progress` checklist, `Workspace tools` (`Changes`, `Files`, `Terminal`, `Plugins / MCP`), `Session` metadata + tool count pills (`Read`, `Edit`, `Shell`), `Changed files`, `Subagents`, and `Background tasks` with live `Stop`.
+- **Find in Chat (`C12`, `Ctrl+F`):** Floating top-right `#262624` pill (`query | 2 of 5 | ↑ ↓ ×`) with `#4C9DF3` active match highlight.
+- **New Chat Draft (`C01`):** Centered time-aware greeting (`Good evening.`), centered composer pill, `Work in [This computer] [Project] [branch]` chips below, and 3 rounded starter prompt pills.
+- **Transcript (`max-width: 640px`):**
+  - User message bubble (`#2B2B29`, `14px` radius; hover shows `Copy` + `Undo to this point`, `C10`).
+  - `Worked 2m 14s ›` collapsible step rollup + unboxed `14px/23px` editorial prose (hover shows `Copy` + `···` → `Branch in new chat`, `C11`).
+  - `Files edited in this turn` (`#201F1E`, `10px` radius) clickable rows opening per-file diffs; `Shell` command output card; native **Mermaid** GPU diagram cards; keyboard-numbered **Approval Card** (`1 Allow once` / `2 Allow similar commands` / `3 Deny` + alternative instruction input, `C09`).
+- **Queued Messages Drawer (`C08`):** Docked seamlessly on top of composer (`14px 14px 0 0`, `#201F1E`) with `Send now`, `Edit`, `Delete`.
+- **Composer Pill (`#232321`, `24px` radius, `max-width: 704px`, `C02–C07`, `C15–C18`):**
+  - Attachment strip (`C16`: `64×64` image/file/uploading tiles with circular remove `×`, `150×64` `Pasted text · N lines` card) + inline context chip (`Comment · file:line ×`, `C02`).
+  - Auto-grow text input capped at `132px` (`C17`) with `#4C9DF3` `@mention` highlight tokens.
+  - Action row (`50px`): circular **`+`** (`C03` sectioned `Add / Modes / Tools / Plugins` popover + harness capability footer) · **Model pill** (`[Harness icon] Model Effort ▾`, `C06` popover with harness icon strip + top 2 learned models + `More models › Older models` + `Effort ›` + `Manage harnesses…`) · **Context donut** (`16×16` progress arc; hover/click opens `300px` color-bar breakdown `C18`) · spacer · circular **Mic** (`34×34`, `sage-voice`) · circular **Send (`↑`)** (`#EEEDE6` active) or **Stop (`■`)** when running (`C08`, `C15`).
+  - **`/` Slash Commands (`C04`) & `@` File Mentions (`C05`)** popovers above composer.
+  - **Under-Composer Row (`30px`):** Left = `Work in` chips (draft) or queue hint (busy); Right = **Access Mode pill (`🛡 Workspace edits ▾`, `C07`)** with 4-option approval menu.
+
+### D. Right Pane — `Files & preview` (`440px` or Expanded — `R01–R12`, `RightPane.dc.html`)
+- **44px Tab Strip:** Resource tabs (`Changes`, `<file>`, `<browser>`, `+ New tab`) + `Following latest` (`#4C9DF3`) + `Expand / Restore` (`R05`).
+- **`Changes` (`R01–R05`):** `40px` bar (`This chat 3 ▾` scope menu [`This turn`, `This chat`, `Unstaged`, `Staged`], prev/next file, `+48 −12`, `Open in Editor`, `View options` sliders [`Single file / Stacked`, `Unified / Split`, `Show file list`, `Refresh`]); changed-file list + unified/split diff with **inline line comment box (`R04`)** sending context chip straight into composer (`Goes to the agent with line 118`). When Expanded (`R05`), switches to side-by-side Split Diff + `260px` file rail + centered floating `520px` `"Ask anything"` pill at bottom!
+- **`File` Read-Only (`R06`):** `40px` header (path, `Read-only` lock badge, `Copy path`, `2 of 3` pager, `Open in Editor`) + syntax-highlighted preview.
+- **`New tab` Launcher (`R07`):** `Search or enter a URL` input, 3-col `Tools` grid (`Changes`, `Files`, `Terminal`, `Artifacts`, `Browser tab`), `Suggested` localhost servers, `Background tasks`, `Active background chats` (`Jump`).
+- **`Browser` (`R08–R11`, Lazy OS Chromium/Edge Headless CDP):** `42px` bar (`Back`, `Forward`, `Reload`, `Annotate`, pill URL bar, `⋮` Browser menu with Zoom `− 100% +`, `Find in page`, `Device toolbar`, `Copy URL`, `Open externally`, `Stop live engine`), optional `Find in page` bar (`R10`), optional `Device toolbar` (`390 × 844` + Rotate, `R11`), Pinned Apps, live GPU-rendered PNG viewport (`0 MB` idle when closed, zero bundled Chromium), and graceful bounded HTTP preview fallback.
+
+### E. Editor Mode, Direct-VT Terminal & Unified Settings (Same `#161615` Tray + `10px` `#1B1B1A` Cards)
+- **Pure Editor Mode:** `48px` Activity Rail (`Explorer`, `Search`, `Git` with dirty badge, `Outline`) + `256px` sidebar on `#161615` tray (strictly skipping `.git`, `node_modules`, `target`); center `10px`-rounded `#1B1B1A` Editor card with single `File | Diff | Settings` tab strip, persistent `EditorReviewBar` when reviewing from Agent, `sage-editor` atomic save/conflict rebase, Git gutter bars + hunk peek, floating Find & Replace, native Image tab, and Docked/Floating/Pill companion `ReviewPopover`.
+- **Direct-VT GPU Terminal Dock:** `10px`-rounded `#1B1B1A` bottom card (`Ctrl+\``) taking direct keystrokes straight into `ConPTY`/`alacritty_terminal` (no fake input bar).
+- **Unified Settings:** Searchable 6-section body (`Appearance`, `Harnesses`, `Resources`, `Browser & CEF`, `Voice`, `Shortcuts`) hosted in modal (Agent) or tab (Editor) using `#201F1E`/`#262624` warm cards and `#4C9DF3` active switches.
+
+---
+
+## 3. Zero-Gap 3-Wave Implementation Plan
+
+| Wave | Scope | Key Modules |
+|---|---|---|
+| **Wave 1 — `sage-ui-refresh` Core & Daily Driver** | Exact `#161615`/`#1B1B1A`/`#232321`/`#262624`/`#EEEDE6`/`#4C9DF3` theme + `10px`-rounded `8px`-gutter inset cards; `48px` Icon Rail + 3 Harness Quota Rings + `Sidebar options` + `Done`/`Reopen` + Hover Cards + Inline Rename + Undo Toast + `Ctrl+K` Search; `ChatPane` `24px` pill composer + `+`/`/`/`@`/`Model`/`Context donut`/`Access under-box` + `Overview` dialog + `Ctrl+F` Find + Queued drawer + Approval card + live `ProjectionDeltaV1` streaming + live multi-turn harness verification; `RightPane` `Changes`/`File`/`New tab` + Scope/View options + Inline Diff Comments + Expanded Split Diff & floating Ask pill; Editor Mode (`sage-editor` atomic save, Git Gutter, floating Find & Replace, Tree-sitter Outline, fs-watcher) + Direct-VT GPU Terminal | `apps/sage-gpui/src/{theme,state,runtime,shell,agent,editor,terminal}/*` |
+| **Wave 2 — Rich Surfaces & Lazy CEF Browser** | Native `merman` (`default-features = false`) + `resvg` Mermaid diagrams; native GPU Image tab; Lazy Opt-In CEF OSR Sidecar (`crates/sage-browser` `CdpTransport`) powering `R08–R11` Browser preview, Annotate/DOM Inspect, Device toolbar, Find in page, Pinned Apps & sandboxed HTML Artifacts (`0 MB` idle) | `apps/sage-gpui/src/browser/*`, `crates/sage-browser` |
+| **Wave 3 — Pure-Rust CI, Polish & Merge** | Update `.github/workflows/*.yml` & `scripts/gate.mjs` for pure-Rust GPUI, full `cargo fmt --all --check` & `cargo clippy --workspace`, contract test ratio check (`<= 35%`), live verification screenshots across all modes/themes/widths, final Opus 5.5 High review | `.github/workflows/*`, `scripts/*` |

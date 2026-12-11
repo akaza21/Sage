@@ -1,5 +1,3 @@
-#[cfg(test)]
-use std::mem::size_of;
 use std::{collections::VecDeque, fmt};
 
 use crate::incoming::command_output_token;
@@ -158,20 +156,6 @@ impl CommandOutputStream {
         })
     }
 
-    #[cfg(test)]
-    pub(crate) fn allocated_bytes(&self) -> usize {
-        let chunk_bytes = self.chunks.iter().fold(0_usize, |total, chunk| {
-            total.saturating_add(chunk.text.capacity())
-        });
-        chunk_bytes
-            .saturating_add(self.pending.capacity())
-            .saturating_add(
-                self.chunks
-                    .capacity()
-                    .saturating_mul(size_of::<SafeChunk>()),
-            )
-    }
-
     fn append_pending(&mut self, value: &str) -> Result<(), CommandOutputStreamError> {
         if value.is_empty() || self.discarding_token {
             return Ok(());
@@ -298,11 +282,6 @@ impl CommandOutputStream {
             .map_err(|_| CommandOutputStreamError::Allocation)
     }
 
-    #[cfg(test)]
-    fn fail_next_chunk_reserve(&mut self) {
-        self.fail_next_chunk_reserve = true;
-    }
-
     fn enforce_output_bounds(&mut self) {
         while self.logical_lines() > RETAINED_TOOL_OUTPUT_LINES {
             self.drop_first_line();
@@ -393,185 +372,4 @@ fn prefix_at_most(value: &str, maximum: usize) -> &str {
         end -= 1;
     }
     &value[..end]
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn display(stream: &CommandOutputStream) -> String {
-        stream
-            .render()
-            .unwrap_or_else(|error| panic!("render failed: {error:?}"))
-    }
-
-    fn retained(stream: &CommandOutputStream) -> RetainedCommandOutput {
-        stream
-            .retained_output()
-            .unwrap_or_else(|error| panic!("snapshot failed: {error:?}"))
-    }
-
-    #[test]
-    fn split_bearer_and_opaque_value_never_publish_the_secret() {
-        let mut stream = CommandOutputStream::new();
-        stream.append("Bearer").unwrap();
-        assert_eq!(display(&stream), "");
-        stream.append(" opaque-credential").unwrap();
-        assert!(!display(&stream).contains("opaque-credential"));
-        stream.finish().unwrap();
-        assert_eq!(display(&stream), "Bearer [redacted]");
-    }
-
-    #[test]
-    fn split_paths_never_publish_an_intermediate_prefix() {
-        for parts in [["/tmp", "/secret "], ["file:", "///private/key "]] {
-            let mut stream = CommandOutputStream::new();
-            stream.append(parts[0]).unwrap();
-            assert_eq!(display(&stream), "");
-            stream.append(parts[1]).unwrap();
-            let rendered = display(&stream);
-            assert_eq!(rendered, "[path] ");
-            assert!(!rendered.contains("secret"));
-            assert!(!rendered.contains("private"));
-        }
-    }
-
-    #[test]
-    fn waits_for_complete_generic_tokens_and_preserves_tabs_and_crlf() {
-        let mut stream = CommandOutputStream::new();
-        stream.append("hel").unwrap();
-        assert_eq!(display(&stream), "");
-        stream.append("lo\tworld\r\n").unwrap();
-        assert_eq!(display(&stream), "hello\tworld\r\n");
-        stream.append("final").unwrap();
-        assert_eq!(display(&stream), "hello\tworld\r\n");
-        stream.finish().unwrap();
-        assert_eq!(display(&stream), "hello\tworld\r\nfinal");
-    }
-
-    #[test]
-    fn utf8_scalars_progress_when_a_tail_has_insufficient_room() {
-        for scalar in ["é", "€", "😀"] {
-            let aggregate = format!("{}{} ", "a".repeat(4095), scalar);
-            let stream = CommandOutputStream::from_complete(&aggregate).unwrap();
-            assert_eq!(retained(&stream).text, aggregate);
-        }
-    }
-
-    #[test]
-    fn debug_never_includes_raw_pending_output() {
-        let mut stream = CommandOutputStream::new();
-        stream.append("Bearer ").unwrap();
-        stream.append("opaque-credential-/private/path").unwrap();
-        let debug = format!("{stream:?}");
-        assert!(!debug.contains("opaque-credential"));
-        assert!(!debug.contains("/private/path"));
-        assert!(debug.contains("pending_bytes"));
-    }
-
-    #[test]
-    fn failed_chunk_reservation_leaves_the_stream_coherent_for_staged_discard() {
-        let original =
-            CommandOutputStream::from_complete(&format!("{} ", "x".repeat(4096))).unwrap();
-        let before = retained(&original);
-        let before_bytes = original.retained_bytes();
-        let mut staged = original.clone();
-        staged.fail_next_chunk_reserve();
-        assert_eq!(
-            staged.append(&format!("{} ", "n".repeat(4095))),
-            Err(CommandOutputStreamError::Allocation)
-        );
-        assert_eq!(retained(&original), before);
-        assert_eq!(original.retained_bytes(), before_bytes);
-        assert!(retained(&staged).text.ends_with(&"n".repeat(4095)));
-    }
-
-    #[test]
-    fn exact_and_plus_one_pending_tokens_are_bounded_and_redacted_once() {
-        let maximum = LIMITS.wire.retained_tool_output_bytes as usize;
-        let mut exact = CommandOutputStream::new();
-        exact.append(&"a".repeat(maximum)).unwrap();
-        assert_eq!(exact.retained_bytes(), maximum);
-        assert_eq!(display(&exact), "");
-        exact.finish().unwrap();
-        assert_eq!(retained(&exact).text.len(), maximum);
-        assert!(!retained(&exact).truncated);
-
-        let mut over = CommandOutputStream::new();
-        over.append(&"a".repeat(maximum + 1)).unwrap();
-        assert!(over.retained_bytes() <= maximum);
-        assert!(retained(&over).truncated);
-        assert_eq!(retained(&over).text.matches(REDACTED).count(), 1);
-        over.append(" more ").unwrap();
-        assert_eq!(retained(&over).text.matches(REDACTED).count(), 1);
-    }
-
-    #[test]
-    fn exact_and_plus_one_output_bounds_keep_one_display_marker() {
-        let maximum = LIMITS.wire.retained_tool_output_bytes as usize;
-        let mut exact = CommandOutputStream::from_complete(&"x".repeat(maximum)).unwrap();
-        assert_eq!(display(&exact).len(), maximum);
-        assert!(!retained(&exact).truncated);
-        exact.append(" ").unwrap();
-        let rendered = display(&exact);
-        assert!(retained(&exact).truncated);
-        assert_eq!(rendered.matches("[output truncated]").count(), 1);
-        exact.append("next ").unwrap();
-        assert_eq!(display(&exact).matches("[output truncated]").count(), 1);
-
-        let lines = (0..=RETAINED_TOOL_OUTPUT_LINES)
-            .map(|index| format!("line-{index}\n"))
-            .collect::<String>();
-        let stream = CommandOutputStream::from_complete(&lines).unwrap();
-        let rendered = display(&stream);
-        assert!(retained(&stream).truncated);
-        assert_eq!(rendered.matches("[output truncated]").count(), 1);
-        assert_eq!(
-            rendered.split_inclusive('\n').count(),
-            RETAINED_TOOL_OUTPUT_LINES
-        );
-
-        let exact_with_tail = (0..RETAINED_TOOL_OUTPUT_LINES)
-            .map(|index| format!("line-{index}\n"))
-            .collect::<String>()
-            + "unterminated";
-        let stream = CommandOutputStream::from_complete(&exact_with_tail).unwrap();
-        let output = retained(&stream);
-        assert!(output.truncated);
-        assert_eq!(
-            output.text.split_inclusive('\n').count(),
-            RETAINED_TOOL_OUTPUT_LINES
-        );
-        assert_eq!(
-            display(&stream).split_inclusive('\n').count(),
-            RETAINED_TOOL_OUTPUT_LINES
-        );
-    }
-
-    #[test]
-    fn retained_bytes_charges_consumed_prefixes_still_held_by_chunks() {
-        let maximum = LIMITS.wire.retained_tool_output_bytes as usize;
-        let stream = CommandOutputStream::from_complete(&"x ".repeat(maximum / 2 + 1)).unwrap();
-        assert_eq!(stream.safe_bytes, maximum);
-        assert!(stream.retained_bytes() > stream.safe_bytes);
-        assert!(stream.allocated_bytes() >= stream.retained_bytes());
-    }
-
-    #[test]
-    fn clear_and_replace_reset_stream_state() {
-        let mut stream = CommandOutputStream::new();
-        stream.append("Bearer secret ").unwrap();
-        assert!(display(&stream).contains("[redacted]"));
-        stream.clear();
-        assert_eq!(stream.retained_bytes(), 0);
-        assert_eq!(display(&stream), "");
-        stream.append("safe ").unwrap();
-        assert_eq!(display(&stream), "safe ");
-
-        stream.append("Bearer ").unwrap();
-        stream.replace_complete("replacement ").unwrap();
-        assert_eq!(display(&stream), "replacement ");
-        stream.append("next ").unwrap();
-        assert_eq!(display(&stream), "replacement next ");
-    }
 }

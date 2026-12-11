@@ -342,6 +342,3 @@ impl CommandChannel {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

@@ -14,6 +14,3 @@ pub fn mark_read(
     let retained = rail_chat_ids(&database.connection())?;
     settings.mark_chat_read(mark, &retained)
 }
-
-#[cfg(test)]
-mod tests;

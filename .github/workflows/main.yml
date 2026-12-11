@@ -1,18 +1,17 @@
 name: After merge
 
 # The heavy and cross-platform checks that pull requests skip. Every push to
-# main runs the Rust lanes on Windows and macOS, the Windows budget lane and
-# the real-browser native (WebView2) and CDP (Chromium) lanes;
-# the nightly and requested runs also build the desktop packages and run the
-# full sharded Playwright visual suite. Each push
-# and nightly run then sets one issue per job from the latest results on
-# main: open while the job fails, closed once it passes
+# main runs the Rust lanes on Windows and macOS; the nightly and requested
+# runs also build the native desktop packages for macOS, Windows, and Linux.
+# Each push and nightly run then sets one issue per job from the latest
+# results on main: open while the job fails, closed once it passes
 # (scripts/ci-failure-issues.mjs). Run the checks on a branch before merging
 # when a change needs them:
 #
 #   gh workflow run main.yml --ref <branch>
 #
-# Pull requests run the Linux lanes in ci.yml, which also runs on main.
+# Pull requests run the Linux lanes and Windows check in ci.yml, which also
+# runs on main.
 
 on:
   push:
@@ -43,120 +42,7 @@ jobs:
       # ones ci.yml saves for pull requests from the 10 GB quota.
       save_cache: false
 
-  # The browser-backed Node budget tests (`npm run test:budgets:windows`),
-  # including the Chat performance envelope in a real Chromium, plus real
-  # desktop binary runtime metrics collected against the compiled `sage.exe`.
-  windows-budget:
-    name: Windows budget lane
-    runs-on: windows-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: "22.13.0"
-          cache: npm
-      - uses: ./.github/actions/rust-setup
-        with:
-          save-cache: "false"
-      - run: npm ci
-      - name: Provision the bundled Chromium the app smoke CLI tests drive
-        run: npx playwright install chromium
-      - name: Run the Windows budget lane
-        run: npm run test:budgets:windows
-      - name: Build desktop frontend assets
-        run: npm run build
-      - name: Build compiled Sage desktop binary
-        run: cargo build -p sage --release --features custom-protocol --locked
-      - name: Collect real desktop runtime metrics
-        run: node scripts/collect-app-metrics.mjs --binary target/release/sage.exe --out work/perf/app-metrics.json
-      - name: Enforce desktop runtime budgets against docs/performance/budgets.json
-        run: node scripts/app-smoke.mjs --metrics work/perf/app-metrics.json --metrics-only
-      - name: Upload desktop runtime budget measurements
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: windows-app-metrics
-          path: work/perf/app-metrics.json
-          if-no-files-found: ignore
-
-  # The real-browser security lanes. Each drives a browser that the Rust test
-  # phases cannot: WebView2 (a remote page probing Tauri IPC, popups, TLS,
-  # downloads and DevTools) and headless Chromium (isolated worlds against a
-  # hostile page).
-  native-lane:
-    name: Native lane (WebView2)
-    runs-on: windows-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/rust-setup
-        with:
-          save-cache: "false"
-      - name: Run the WebView2 native lane
-        run: npm run test:native-lane
-
-  cdp-lane:
-    name: CDP lane (Chromium)
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/rust-setup
-        with:
-          save-cache: "false"
-      # Ubuntu 24.04 blocks the unprivileged user namespaces that Chrome's
-      # sandbox needs; the lane keeps the sandbox on.
-      - name: Allow Chrome's sandbox
-        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - name: Run the Chromium CDP lane
-        env:
-          SAGE_TEST_CHROMIUM: /usr/bin/google-chrome
-        run: npm run test:cdp-lane
-
-  # The full Playwright suite (every *.visual.ts geometry suite plus the
-  # smoke specs), nightly and on request. Pull requests run only the smoke
-  # specs (ci.yml). The suite runs one worker per shard, so four shards split
-  # the files across four runners.
-  playwright-visual:
-    name: Playwright visual (${{ matrix.shard }}/4)
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4]
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: "22.13.0"
-          cache: npm
-      - run: npm ci
-      - name: Install Playwright Chromium
-        run: npx playwright install --with-deps chromium
-      - name: Run the Playwright visual suite shard
-        run: npx playwright test --shard=${{ matrix.shard }}/4
-      - name: Upload Playwright performance budget measurements
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: playwright-visual-perf-shard-${{ matrix.shard }}
-          path: |
-            work/perf/chat-performance-budgets.json
-            work/perf/editor-scroll-budget.json
-          if-no-files-found: ignore
-
-  # Packages build nightly and on request, rather than on every push.
+  # Native desktop packages build nightly and on request, rather than on every push.
   packages:
     name: Desktop packages
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
@@ -166,10 +52,6 @@ jobs:
     name: Report failures
     needs:
       - rust
-      - windows-budget
-      - native-lane
-      - cdp-lane
-      - playwright-visual
       - packages
     # A requested branch run reports in its own checks, not in issues, and
     # forks never auto-create maintenance issues.

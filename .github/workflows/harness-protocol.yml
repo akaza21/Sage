@@ -1,7 +1,7 @@
 name: Harness protocol
 
 # Compares each harness's newest published release with its newest checked
-# protocol contract (src-tauri/tests/fixtures/harness-contracts) and prints
+# protocol contract (tests/fixtures/harness-contracts) and prints
 # every protocol change into the job summary. A red run means a harness
 # changed its protocol: admit it with `node scripts/harness-wire/contract.mjs
 # generate <harness> <version>`, recapture the corpus at that version and

@@ -2,8 +2,6 @@ pub(crate) mod mcp_tools;
 pub(crate) mod partial_json;
 pub(crate) mod schema;
 pub(crate) mod stream;
-#[cfg(test)]
-mod tests;
 pub(crate) use crate::artifact_types as types;
 
 pub use mcp_tools::{

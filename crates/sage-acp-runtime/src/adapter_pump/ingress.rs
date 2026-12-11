@@ -43,31 +43,6 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             .await
     }
 
-    #[cfg(test)]
-    pub(crate) async fn drain_stdout(&mut self, now_millis: i64) -> Result<bool, AdapterPumpError> {
-        let frame = match self.decode_pending() {
-            Ok(frame) => frame,
-            Err(AdapterPumpError::Frame(failure)) => return self.latch_frame(failure),
-            Err(error) => return Err(error),
-        };
-        self.accept_optional(frame, now_millis, IngestMode::Immediate)
-            .await
-    }
-
-    #[cfg(test)]
-    pub(crate) async fn finish_stdout(
-        &mut self,
-        now_millis: i64,
-    ) -> Result<bool, AdapterPumpError> {
-        let frame = match self.decode_finish() {
-            Ok(frame) => frame,
-            Err(AdapterPumpError::Frame(failure)) => return self.latch_frame(failure),
-            Err(error) => return Err(error),
-        };
-        self.accept_optional(frame, now_millis, IngestMode::Immediate)
-            .await
-    }
-
     pub(crate) async fn push_stdout_chunk_deferred(
         &mut self,
         chunk: &[u8],

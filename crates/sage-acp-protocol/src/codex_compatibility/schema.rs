@@ -39,7 +39,8 @@ pub(super) struct Evidence {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct SchemaBuild {
     pub version: String,
-    pub schema_sha256: String,
+    #[serde(rename = "schemaSha256")]
+    _schema_sha256: String,
     pub wire: BTreeMap<String, usize>,
     pub definitions: BTreeMap<String, usize>,
 }
@@ -47,7 +48,7 @@ pub(super) struct SchemaBuild {
 impl Evidence {
     pub(super) fn recorded() -> Self {
         serde_json::from_str(include_str!(
-            "../../../../src-tauri/testdata/acp/codex/observed-wire-subset.json"
+            "../../../../tests/testdata/acp/codex/observed-wire-subset.json"
         ))
         .unwrap()
     }

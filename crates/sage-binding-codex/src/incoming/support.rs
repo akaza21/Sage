@@ -311,7 +311,3 @@ pub(super) fn permission(_: AdapterError) -> IngressError {
 pub(super) fn content(_: sage_acp_protocol::contract::ContractError) -> IngressError {
     IngressError::Content
 }
-
-#[cfg(test)]
-#[path = "support/tests.rs"]
-mod tests;

@@ -2780,12 +2780,3 @@ fn assert_probe_clean(paths: &MigrationPaths) {
     assert!(!paths.probe_shm.exists());
     assert!(!paths.probe_manifest.exists());
 }
-
-#[path = "populated_v8_tests.rs"]
-mod populated_v8_tests;
-
-#[path = "image_kind_tests.rs"]
-mod image_kind_tests;
-
-#[path = "v18_backup_tests.rs"]
-mod v18_backup_tests;

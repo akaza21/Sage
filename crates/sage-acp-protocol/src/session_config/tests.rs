@@ -215,9 +215,8 @@ fn an_unsupported_option_is_never_settable() {
 
 #[test]
 fn opencode_session_configuration_decodes_from_its_captured_response() {
-    let frames = include_str!(
-        "../../../../src-tauri/tests/fixtures/harness-traces/opencode/tool-kinds/frames.jsonl"
-    );
+    let frames =
+        include_str!("../../../../tests/fixtures/harness-traces/opencode/tool-kinds/frames.jsonl");
     let response = frames
         .lines()
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())

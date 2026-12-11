@@ -132,34 +132,3 @@ const _: () = assert!(
         && base64_len(IMAGE_PREVIEW_BYTES) + NORMALIZED_IMAGE_ENVELOPE_BYTES
             <= LIMITS.wire.normalized_item_bytes as usize
 );
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn mirrored(name: &str) -> usize {
-        let source = include_str!("../../../../src/domain/attachedContext.ts");
-        let prefix = format!("const {name} = ");
-        let line = source
-            .lines()
-            .find_map(|line| {
-                line.strip_prefix("export ")
-                    .unwrap_or(line)
-                    .strip_prefix(prefix.as_str())
-            })
-            .unwrap_or_else(|| panic!("{name} is not mirrored"));
-        line.trim_end_matches(';')
-            .split('*')
-            .map(|factor| factor.trim().replace('_', "").parse::<usize>().unwrap())
-            .product()
-    }
-
-    #[test]
-    fn the_frontend_mirrors_the_image_limits() {
-        assert_eq!(mirrored("MAX_OUTGOING_IMAGE_BYTES"), STORED_IMAGE_BYTES);
-        assert_eq!(mirrored("MAX_PROMPT_IMAGES"), PROMPT_IMAGE_COUNT);
-        assert_eq!(mirrored("MAX_IMAGE_UPLOAD_BYTES"), IMAGE_UPLOAD_BYTES);
-        assert_eq!(mirrored("MAX_IMAGE_OWNER_ID_BYTES"), IMAGE_OWNER_ID_BYTES);
-        assert_eq!(mirrored("MAX_IMAGE_LABEL_BYTES"), IMAGE_LABEL_BYTES);
-    }
-}

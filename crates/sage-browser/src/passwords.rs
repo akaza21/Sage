@@ -1,8 +1,6 @@
 pub(crate) mod cipher;
 pub(crate) mod clipboard;
 pub(crate) mod csv_import;
-#[cfg(test)]
-mod csv_tests;
 pub(crate) mod file_identity;
 pub(crate) mod imported_file;
 pub(crate) mod key_store;

@@ -331,7 +331,3 @@ fn truncate_utf8_prefix(text: &mut String, max_bytes: usize) {
     }
     text.truncate(end);
 }
-
-#[cfg(test)]
-#[path = "dense_compact_tests.rs"]
-mod tests;

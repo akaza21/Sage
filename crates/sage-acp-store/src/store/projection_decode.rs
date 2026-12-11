@@ -388,6 +388,3 @@ fn parse<T, E>(
 fn contract(_: ContractError) -> StoreError {
     StoreError::Corrupt("projection contract")
 }
-
-#[cfg(test)]
-mod tests;

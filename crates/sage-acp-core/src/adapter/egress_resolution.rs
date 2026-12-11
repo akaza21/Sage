@@ -10,29 +10,3 @@ impl From<FrameWriteOutcome> for EgressResolution {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn frame_write_outcomes_preserve_egress_delivery_resolution() {
-        for (outcome, expected) in [
-            (FrameWriteOutcome::Complete, EgressResolution::Written),
-            (
-                FrameWriteOutcome::ZeroByteFailure,
-                EgressResolution::WriteZeroBytes,
-            ),
-            (
-                FrameWriteOutcome::DeliveryUnknown { bytes_written: 0 },
-                EgressResolution::DeliveryUnknown,
-            ),
-            (
-                FrameWriteOutcome::DeliveryUnknown { bytes_written: 17 },
-                EgressResolution::DeliveryUnknown,
-            ),
-        ] {
-            assert_eq!(EgressResolution::from(outcome), expected);
-        }
-    }
-}

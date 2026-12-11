@@ -40,6 +40,3 @@ pub async fn wait_for_cleanup() -> sage_core::error::AppResult<()> {
     )
     .await
 }
-
-#[cfg(test)]
-mod tests;

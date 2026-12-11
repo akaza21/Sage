@@ -1,4 +1,7 @@
-use super::{extended_tests::*, *};
+use super::{
+    test_fixtures::{capabilities, setup, start},
+    *,
+};
 use sage_acp_core::ActivityRole;
 use sage_acp_protocol::{
     contract::{ClientIntentId, RequiredText, SchemaVersionV1},

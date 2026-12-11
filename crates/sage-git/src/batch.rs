@@ -87,7 +87,3 @@ pub async fn mutate_paths(
     // Always refresh authoritative status after a nonzero mutation exit.
     crate::ensure_success(&output).map_err(|error| AppError::GitEffectUnknown(error.to_string()))
 }
-
-#[cfg(test)]
-#[path = "batch_tests.rs"]
-mod tests;

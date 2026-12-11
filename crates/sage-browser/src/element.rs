@@ -422,7 +422,3 @@ fn outline(rect: Rect) -> Result<ElementBox, ElementError> {
         height: round(height, 1, EXTENT_MAX),
     })
 }
-
-#[cfg(test)]
-#[path = "element_tests.rs"]
-mod tests;

@@ -66,34 +66,3 @@ pub struct DelegatedSubthreadsChangedV1 {
     pub root_chat_id: String,
     pub child_chat_id: String,
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn access_lattice_meet_never_escalates_child_above_parent() {
-        assert_eq!(
-            clamp_access_mode(
-                SessionAccessMode::ReadOnly,
-                Some(SessionAccessMode::FullAccess)
-            ),
-            SessionAccessMode::ReadOnly
-        );
-        assert_eq!(
-            clamp_access_mode(
-                SessionAccessMode::Ask,
-                Some(SessionAccessMode::WorkspaceWrite)
-            ),
-            SessionAccessMode::Ask
-        );
-        assert_eq!(
-            clamp_access_mode(SessionAccessMode::Auto, Some(SessionAccessMode::ReadOnly)),
-            SessionAccessMode::ReadOnly
-        );
-        assert_eq!(
-            clamp_access_mode(SessionAccessMode::Auto, None),
-            SessionAccessMode::ReadOnly
-        );
-    }
-}

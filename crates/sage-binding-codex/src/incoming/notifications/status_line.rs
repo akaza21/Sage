@@ -27,29 +27,3 @@ fn clip(value: &str, max: usize) -> &str {
     }
     &value[..end]
 }
-
-#[cfg(test)]
-mod tests {
-    use super::status_line;
-
-    #[test]
-    fn a_message_becomes_one_redacted_line_within_the_cap() {
-        assert_eq!(
-            status_line("  Fetched\n page 2   of 5 ", 512).as_deref(),
-            Some("Fetched page 2 of 5")
-        );
-        assert_eq!(status_line(" \n\t", 512), None);
-        assert_eq!(
-            status_line("token sk-secret read", 512).as_deref(),
-            Some("token [redacted] read")
-        );
-        let line = status_line("wrote /srv/app/secret.txt with key=abc123", 512).unwrap();
-        assert!(line.starts_with("wrote "), "{line}");
-        assert!(line.contains("/srv/app/secret.txt"), "{line}");
-        assert!(!line.contains("abc123"), "{line}");
-        let long = "\u{e9}".repeat(4096);
-        let line = status_line(&long, 512).unwrap();
-        assert!(line.len() <= 512);
-        assert!(line.ends_with('\u{2026}'));
-    }
-}

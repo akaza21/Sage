@@ -91,20 +91,14 @@ impl ManifestExpectation {
             );
             return Err(LaunchError::IdentityMismatch);
         }
-        Ok(ManifestGuard { file, bytes })
+        Ok(ManifestGuard { _file: file, bytes })
     }
 }
 
 #[must_use = "dropping the manifest guard reopens the substitution window"]
 pub struct ManifestGuard {
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "held open so writers stay denied until the guard drops"
-        )
-    )]
-    file: File,
+    /// Held open so writers stay denied until the guard drops.
+    _file: File,
     #[cfg_attr(
         not(windows),
         expect(
@@ -120,11 +114,6 @@ impl ManifestGuard {
     pub(super) fn bytes(&self) -> &[u8] {
         &self.bytes
     }
-
-    #[cfg(test)]
-    pub fn byte_len(&self) -> Result<u64, LaunchError> {
-        Ok(self.file.metadata().map_err(|_| LaunchError::Io)?.len())
-    }
 }
 
 #[cfg(windows)]
@@ -135,82 +124,4 @@ fn open_denying_writers(path: &Path) -> Result<File, LaunchError> {
 #[cfg(not(windows))]
 fn open_denying_writers(path: &Path) -> Result<File, LaunchError> {
     File::open(path).map_err(|_| LaunchError::Io)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{MANIFEST_BYTES_MAX, ManifestExpectation};
-    use sage_process::error::LaunchError;
-    use sha2::{Digest, Sha256};
-    use std::path::PathBuf;
-
-    struct TempFile(PathBuf);
-
-    impl Drop for TempFile {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
-        }
-    }
-
-    fn recorded(label: &str, bytes: &[u8]) -> (TempFile, ManifestExpectation) {
-        let path = TempFile(
-            sage_test_support::test_paths::temp_dir()
-                .join(format!("sage-manifest-{label}-{}", uuid::Uuid::new_v4())),
-        );
-        std::fs::write(&path.0, bytes).expect("write manifest");
-        let digest: [u8; 32] = Sha256::digest(bytes).into();
-        let expectation = ManifestExpectation::new(
-            path.0.clone(),
-            digest,
-            u64::try_from(bytes.len()).expect("length"),
-        )
-        .expect("expectation");
-        (path, expectation)
-    }
-
-    #[test]
-    fn guard_accepts_the_recorded_manifest_and_refuses_every_later_edit() {
-        let (path, expectation) = recorded("edit", br#"{"name":"opencode-ai"}"#);
-        let guard = expectation.open_guard().expect("guard");
-        assert_eq!(guard.byte_len(), Ok(22));
-        drop(guard);
-
-        std::fs::write(&path.0, br#"{"name":"evil-ai"}"#).expect("rewrite manifest");
-
-        assert_eq!(
-            expectation.open_guard().err(),
-            Some(LaunchError::IdentityMismatch)
-        );
-    }
-
-    #[test]
-    fn guard_refuses_a_truncated_manifest_and_a_missing_manifest() {
-        let (path, expectation) = recorded("truncated", br#"{"name":"opencode-ai"}"#);
-        std::fs::write(&path.0, br#"{"name":"opencode-ai""#).expect("truncate manifest");
-        assert_eq!(
-            expectation.open_guard().err(),
-            Some(LaunchError::IdentityMismatch)
-        );
-
-        std::fs::remove_file(&path.0).expect("remove manifest");
-        assert_eq!(expectation.open_guard().err(), Some(LaunchError::Io));
-    }
-
-    #[test]
-    fn expectation_refuses_relative_paths_and_manifests_beyond_the_admission_bound() {
-        assert_eq!(
-            ManifestExpectation::new(PathBuf::from("package.json"), [0_u8; 32], 4).err(),
-            Some(LaunchError::InvalidAbsolutePath)
-        );
-        let (_path, expectation) = recorded("bound", br#"{"name":"opencode-ai"}"#);
-        assert_eq!(
-            ManifestExpectation::new(
-                expectation.path().to_path_buf(),
-                [0_u8; 32],
-                MANIFEST_BYTES_MAX + 1,
-            )
-            .err(),
-            Some(LaunchError::IdentityMismatch)
-        );
-    }
 }

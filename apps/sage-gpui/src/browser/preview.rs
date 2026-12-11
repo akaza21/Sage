@@ -1,0 +1,320 @@
+//! Live GPU PNG preview surface (click, scroll, DOM Annotate), idle, and loading renderers.
+
+use gpui::{
+    AnyElement, Bounds, Context, ImageSource, InteractiveElement, IntoElement, MouseButton,
+    MouseDownEvent, ObjectFit, ParentElement, Pixels, Point, ScrollDelta, ScrollEvent,
+    SharedString, Styled, StyledImage as _, canvas, div, img, prelude::FluentBuilder as _, px,
+};
+use gpui_component::{
+    ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _,
+    button::{Button, ButtonVariants as _},
+    h_flex,
+    scroll::ScrollableElement as _,
+    v_flex,
+};
+
+use crate::theme::SagePalette;
+
+use super::preview_fallback::render_fallback;
+use super::{BrowserPane, EngineSurface, LiveFrame};
+
+const LOCAL_PRESETS: &[(&str, &str)] = &[
+    ("Local :3000", "http://127.0.0.1:3000"),
+    ("Vite :5173", "http://127.0.0.1:5173"),
+    ("Server :8080", "http://127.0.0.1:8080"),
+];
+
+pub(super) fn render_preview_surface(
+    pane: &BrowserPane,
+    p: SagePalette,
+    cx: &mut Context<BrowserPane>,
+) -> AnyElement {
+    let mono = cx.theme().mono_font_family.clone();
+    let content = match &pane.surface {
+        EngineSurface::Idle => render_idle(p, cx),
+        EngineSurface::Loading { url, message } => render_loading(url, message, p, &mono),
+        EngineSurface::Live(frame) => render_live_frame(pane, frame, p, cx),
+        EngineSurface::Fallback { state, engine_note } => {
+            render_fallback(state, engine_note.as_deref(), p, &mono, cx)
+        }
+    };
+
+    let (w, h) = pane.viewport.dimensions(pane.rotated);
+    let badge = if pane.is_live() {
+        format!(
+            "Live · {} ({w}×{h} · {}%)",
+            pane.viewport.label(),
+            pane.zoom_pct
+        )
+    } else {
+        format!("{} ({w}×{h})", pane.viewport.label())
+    };
+    let header_title = match &pane.surface {
+        EngineSurface::Live(f) => (!f.title.is_empty())
+            .then(|| f.title.clone())
+            .or_else(|| (!f.url.is_empty()).then(|| f.url.clone())),
+        _ => pane.current_url.clone(),
+    };
+
+    let frame = v_flex()
+        .w_full()
+        .when(matches!(pane.surface, EngineSurface::Live(_)), |el| {
+            el.flex_1().min_h(px(320.0))
+        })
+        .when_some(pane.viewport.max_width_px(pane.rotated), |el, max_w| {
+            el.max_w(px(max_w)).mx_auto()
+        })
+        .rounded(px(10.0))
+        .bg(p.subcard)
+        .border_1()
+        .border_color(if pane.annotate_active {
+            p.accent
+        } else {
+            p.hairline
+        })
+        .overflow_hidden()
+        .child(
+            h_flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .px_3()
+                .py(px(6.0))
+                .bg(p.card)
+                .border_b_1()
+                .border_color(p.hairline)
+                .child(
+                    div()
+                        .text_xs()
+                        .font_medium()
+                        .text_color(p.text_secondary)
+                        .child(badge),
+                )
+                .when_some(header_title, |el, title| {
+                    el.child(
+                        div()
+                            .text_xs()
+                            .text_color(p.text_muted)
+                            .truncate()
+                            .child(title),
+                    )
+                }),
+        )
+        .child(content);
+
+    v_flex()
+        .id("browser-preview-scroll")
+        .flex_1()
+        .min_h_0()
+        .p_3()
+        .overflow_y_scrollbar()
+        .child(frame)
+        .into_any_element()
+}
+
+fn render_live_frame(
+    pane: &BrowserPane,
+    frame: &LiveFrame,
+    p: SagePalette,
+    cx: &mut Context<BrowserPane>,
+) -> AnyElement {
+    let bounds_cell = pane.frame_bounds.clone();
+    let (vw, vh) = (frame.viewport_width, frame.viewport_height);
+    let annotate = pane.annotate_active;
+    let status_note = pane.last_inspected.clone().or_else(|| {
+        annotate
+            .then(|| "Annotate active — click any element to send DOM context to chat".to_owned())
+    });
+
+    v_flex()
+        .flex_1()
+        .min_h(px(280.0))
+        .w_full()
+        .child(
+            div()
+                .id("browser-live-frame")
+                .relative()
+                .flex_1()
+                .min_h(px(260.0))
+                .w_full()
+                .bg(p.window)
+                .overflow_hidden()
+                .cursor_pointer()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                        this.menu_open = false;
+                        if let Some(bounds) = this.frame_bounds.get()
+                            && let Some((x, y)) = map_point_to_viewport(ev.position, bounds, vw, vh)
+                        {
+                            if this.annotate_active {
+                                this.dispatch_inspect(x, y, cx);
+                            } else {
+                                this.dispatch_click(x, y, cx);
+                            }
+                        }
+                    }),
+                )
+                .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| {
+                    let dy = match ev.delta {
+                        ScrollDelta::Lines(pt) => f64::from(-pt.y * 60.0),
+                        ScrollDelta::Pixels(pt) => f64::from(-f32::from(pt.y)),
+                    };
+                    if dy.abs() >= 1.0 {
+                        this.dispatch_scroll(dy, cx);
+                    }
+                }))
+                .child(
+                    canvas(
+                        move |bounds, _, _| bounds_cell.set(Some(bounds)),
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
+                .child(
+                    img(ImageSource::Render(frame.image.clone()))
+                        .size_full()
+                        .object_fit(ObjectFit::Contain),
+                ),
+        )
+        .when_some(status_note, |el, note| {
+            el.child(
+                h_flex()
+                    .px_3()
+                    .py(px(5.0))
+                    .gap(px(6.0))
+                    .items_center()
+                    .bg(if annotate { p.accent_surface } else { p.card })
+                    .border_t_1()
+                    .border_color(p.hairline)
+                    .child(
+                        Icon::new(IconName::Inspector)
+                            .size(px(12.0))
+                            .text_color(p.accent),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(if annotate {
+                                p.accent_text
+                            } else {
+                                p.text_secondary
+                            })
+                            .truncate()
+                            .child(note),
+                    ),
+            )
+        })
+        .into_any_element()
+}
+
+fn map_point_to_viewport(
+    pos: Point<Pixels>,
+    bounds: Bounds<Pixels>,
+    vw: u32,
+    vh: u32,
+) -> Option<(f64, f64)> {
+    let bw = f32::from(bounds.size.width);
+    let bh = f32::from(bounds.size.height);
+    if bw <= 1.0 || bh <= 1.0 || vw == 0 || vh == 0 {
+        return None;
+    }
+    let img_aspect = vw as f32 / vh as f32;
+    let (draw_w, draw_h, off_x, off_y) = if (bw / bh) > img_aspect {
+        let dw = bh * img_aspect;
+        (dw, bh, (bw - dw) * 0.5, 0.0)
+    } else {
+        let dh = bw / img_aspect;
+        (bw, dh, 0.0, (bh - dh) * 0.5)
+    };
+    let lx = f32::from(pos.x - bounds.origin.x) - off_x;
+    let ly = f32::from(pos.y - bounds.origin.y) - off_y;
+    if lx < 0.0 || lx > draw_w || ly < 0.0 || ly > draw_h {
+        return None;
+    }
+    Some((
+        f64::from(lx / draw_w) * f64::from(vw),
+        f64::from(ly / draw_h) * f64::from(vh),
+    ))
+}
+
+pub(super) fn render_idle(p: SagePalette, cx: &mut Context<BrowserPane>) -> AnyElement {
+    v_flex()
+        .p_4()
+        .gap_3()
+        .items_start()
+        .child(
+            h_flex()
+                .items_center()
+                .gap_2()
+                .child(Icon::new(IconName::Globe).text_color(p.accent))
+                .child(
+                    div()
+                        .text_sm()
+                        .font_semibold()
+                        .text_color(p.text_primary)
+                        .child("Live Browser Preview"),
+                ),
+        )
+        .child(div().text_xs().text_color(p.text_secondary).child(
+            "Zero idle RAM: Chromium launches lazily only when you navigate or click below.",
+        ))
+        .child(
+            h_flex()
+                .gap_2()
+                .flex_wrap()
+                .child(
+                    Button::new("browser-launch-live")
+                        .label("Launch Live Engine")
+                        .icon(IconName::Play)
+                        .small()
+                        .primary()
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.launch_live_engine(window, cx);
+                        })),
+                )
+                .children(LOCAL_PRESETS.iter().enumerate().map(|(idx, (label, url))| {
+                    let target = (*url).to_owned();
+                    Button::new(SharedString::from(format!("preset-{idx}")))
+                        .label(*label)
+                        .small()
+                        .secondary()
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.load_url(target.clone(), window, cx);
+                        }))
+                })),
+        )
+        .into_any_element()
+}
+
+pub(super) fn render_loading(
+    url: &str,
+    msg: &str,
+    p: SagePalette,
+    mono: &SharedString,
+) -> AnyElement {
+    v_flex()
+        .p_4()
+        .gap_2()
+        .child(
+            h_flex()
+                .items_center()
+                .gap_2()
+                .child(Icon::new(IconName::Loader).small().text_color(p.accent))
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(p.text_primary)
+                        .child(msg.to_owned()),
+                ),
+        )
+        .child(
+            div()
+                .text_xs()
+                .font_family(mono.clone())
+                .text_color(p.text_muted)
+                .child(url.to_owned()),
+        )
+        .into_any_element()
+}

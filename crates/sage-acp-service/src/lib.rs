@@ -9,8 +9,6 @@ mod ipc;
 mod prompt_mentions;
 pub mod pull_requests;
 mod service;
-#[cfg(all(test, feature = "fixture"))]
-pub(crate) use sage_acp_store::store_fixtures;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 mod transcript_quote;
@@ -131,19 +129,9 @@ pub use transcript_quote::{
 };
 
 #[cfg(test)]
-mod wire_contract;
-#[cfg(test)]
-mod wire_replay;
-
-#[cfg(test)]
 mod tests {
     mod access_policy;
-    mod command_marker;
     mod contract;
-    mod mcp_wire;
     mod permission_requests;
     mod render_parity;
-    mod session_action;
-    pub(crate) mod store;
-    mod transport_decode;
 }

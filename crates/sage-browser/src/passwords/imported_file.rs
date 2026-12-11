@@ -35,6 +35,3 @@ impl ImportedFile {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

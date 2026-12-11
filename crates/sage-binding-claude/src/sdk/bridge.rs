@@ -337,9 +337,3 @@ pub(super) mod fixture;
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod subagent_tests;
-
-#[cfg(test)]
-mod harness_turn_tests;

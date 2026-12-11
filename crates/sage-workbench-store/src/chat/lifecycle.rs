@@ -135,5 +135,3 @@ fn require_one(changed: usize, message: &str) -> AppResult<()> {
 
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-mod title_source_tests;

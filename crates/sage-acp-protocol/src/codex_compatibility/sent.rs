@@ -20,7 +20,7 @@ pub(super) struct SentRequests {
 impl SentRequests {
     pub(super) fn recorded() -> Self {
         serde_json::from_str(include_str!(
-            "../../../../src-tauri/testdata/acp/codex/sent-requests.json"
+            "../../../../tests/testdata/acp/codex/sent-requests.json"
         ))
         .unwrap()
     }

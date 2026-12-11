@@ -320,6 +320,3 @@ impl<P: LiveRuntimePort> RuntimeEngine for LiveRuntimeEngine<P> {
         self.port.shutdown(deadline)
     }
 }
-
-#[cfg(test)]
-mod tests;

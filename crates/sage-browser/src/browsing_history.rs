@@ -311,7 +311,3 @@ fn answer(path: &std::path::Path, connection: &mut Option<HistoryDb>, read: Read
         }
     }
 }
-
-#[cfg(test)]
-#[path = "browsing_history_tests.rs"]
-mod tests;

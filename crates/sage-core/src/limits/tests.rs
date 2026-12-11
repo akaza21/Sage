@@ -12,7 +12,7 @@ fn contract(name: &str) -> String {
         .ancestors()
         .nth(2)
         .expect("crates/sage-core has a checkout two levels up")
-        .join("src-tauri/testdata/acp/contracts")
+        .join("tests/testdata/acp/contracts")
         .join(name);
     fs::read_to_string(&path)
         .unwrap_or_else(|error| panic!("contract artifact {}: {error}", path.display()))

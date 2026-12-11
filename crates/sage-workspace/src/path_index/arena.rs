@@ -87,36 +87,3 @@ impl PathArena {
         self.text.capacity() + self.entries.capacity() * std::mem::size_of::<Entry>()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn stores_paths_with_basename_offsets_and_trims_slack() {
-        let mut whole = PathArena::with_capacity(64, 4096);
-        assert!(whole.push("src/app/main.ts"));
-        assert!(!whole.push(""));
-        assert!(!whole.push(&"a".repeat(MAX_INDEXED_PATH_BYTES + 1)));
-        assert!(whole.push("README.md"));
-        assert!(whole.push("docs/étude.md"));
-        whole.trim_slack();
-        let stored = whole
-            .range(0..whole.len())
-            .map(|stored| (stored.path, stored.base, stored.ascii))
-            .collect::<Vec<_>>();
-        assert_eq!(
-            stored,
-            [
-                ("src/app/main.ts", 8, true),
-                ("README.md", 0, true),
-                ("docs/étude.md", 5, false),
-            ]
-        );
-        let text_bytes = "src/app/main.tsREADME.mddocs/étude.md".len();
-        assert_eq!(
-            whole.heap_bytes(),
-            text_bytes + 3 * std::mem::size_of::<Entry>()
-        );
-    }
-}

@@ -30,6 +30,3 @@ pub enum LaterPermissionError {
     #[error("there is no exact pending request for this later permission decision")]
     PendingRequestMiss,
 }
-
-#[cfg(test)]
-mod tests;

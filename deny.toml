@@ -2,18 +2,21 @@
 all-features = true
 
 # Vulnerability advisories are errors; informational advisories cover all crates.
-# Review dates are tracked against upstream Tauri/GTK dependency upgrades.
+# Transitive unmaintained advisories introduced by the pinned GPUI / gpui-component
+# dependency graph are tracked with dates and upstream provenance until GPUI upgrades.
 [advisories]
 unmaintained = "all"
 unsound = "all"
 ignore = [
-    { id = "RUSTSEC-2024-0429", reason = "Review by 2027-06-01 (upstream Tauri GTK upgrade): glib VariantStrIter unsoundness is in the transitive Tauri GTK stack on Linux; retained pending an upstream compatible GTK upgrade." },
-    { id = "RUSTSEC-2024-0370", reason = "Review by 2027-06-01 (upstream Tauri GTK upgrade): proc-macro-error is a transitive GTK macro dependency through Tauri on Linux; no maintained compatible replacement upstream." },
-    { id = "RUSTSEC-2025-0075", reason = "Review by 2027-06-01 (upstream Tauri urlpattern upgrade): unic-char-range is transitively required by Tauri urlpattern; upstream has no compatible maintained replacement." },
-    { id = "RUSTSEC-2025-0080", reason = "Review by 2027-06-01 (upstream Tauri urlpattern upgrade): unic-common is transitively required by Tauri urlpattern; upstream has no compatible maintained replacement." },
-    { id = "RUSTSEC-2025-0081", reason = "Review by 2027-06-01 (upstream Tauri urlpattern upgrade): unic-char-property is transitively required by Tauri urlpattern; upstream has no compatible maintained replacement." },
-    { id = "RUSTSEC-2025-0098", reason = "Review by 2027-06-01 (upstream Tauri urlpattern upgrade): unic-ucd-version is transitively required by Tauri urlpattern; upstream has no compatible maintained replacement." },
-    { id = "RUSTSEC-2025-0100", reason = "Review by 2027-06-01 (upstream Tauri urlpattern upgrade): unic-ucd-ident is transitively required by Tauri urlpattern; upstream has no compatible maintained replacement." },
+    { id = "RUSTSEC-2024-0384", reason = "2026-12-11: transitive `instant` via gpui-base / gpui-component 0.11.0; no upstream release drops it yet" },
+    { id = "RUSTSEC-2024-0436", reason = "2026-12-11: transitive `paste` proc-macro via gpui-pre 0.3.14 / wgpu stack; compile-time macro only" },
+    { id = "RUSTSEC-2025-0134", reason = "2026-12-11: transitive `rustls-pemfile` via gpui-pre-reqwest 0.12.15; wait for gpui-pre upgrade" },
+    { id = "RUSTSEC-2026-0192", reason = "2026-12-11: transitive `ttf-parser` via resvg/usvg/gpui-pre 0.3.14; wait for upstream font stack migration" },
+    { id = "RUSTSEC-2026-0206", reason = "2026-12-11: transitive `rustybuzz` via resvg/usvg/gpui-pre 0.3.14; wait for upstream harfrust migration" },
+    { id = "RUSTSEC-2026-0370", reason = "2026-12-11: transitive `zvariant` via zbus / gpui-pre-linux 0.3.14; wait for upstream Linux desktop portal update" },
+    { id = "RUSTSEC-2026-0371", reason = "2026-12-11: transitive `zbus_names` via zbus / gpui-pre-linux 0.3.14; wait for upstream Linux desktop portal update" },
+    { id = "RUSTSEC-2026-0372", reason = "2026-12-11: transitive `zvariant_derive` via zbus / gpui-pre-linux 0.3.14; wait for upstream Linux desktop portal update" },
+    { id = "RUSTSEC-2026-0543", reason = "2026-12-11: transitive `chrono` via gpui-pre 0.3.14 / gpui-pre-scheduler; no direct workspace usage" },
 ]
 
 [licenses]
@@ -25,13 +28,11 @@ allow = [
     "BSD-2-Clause",
     "BSD-3-Clause",
     "CC0-1.0",
-    "CDLA-Permissive-2.0",
     "IJG",
     "ISC",
     "MIT",
     "MIT-0",
     "MPL-2.0",
-    "OpenSSL",
     "Unicode-3.0",
     "Unlicense",
     "Zlib",
@@ -43,13 +44,12 @@ ignore = true
 [bans]
 multiple-versions = "warn"
 deny = [
-    { crate = "tauri", wrappers = ["sage", "tauri-plugin-dialog", "tauri-plugin-fs"], reason = "Only the app shell may depend on Tauri" },
-    { crate = "tauri-plugin-dialog", wrappers = ["sage"], reason = "Only the app shell may depend on Tauri plugins" },
-    { crate = "tauri-plugin-fs", wrappers = ["tauri-plugin-dialog"], reason = "Only the app shell or Tauri plugins may depend on tauri-plugin-fs" },
-    { crate = "tauri-runtime", wrappers = ["tauri", "tauri-runtime-wry"], reason = "Only Tauri itself may depend on tauri-runtime" },
-    { crate = "tauri-runtime-wry", wrappers = ["tauri"], reason = "Only Tauri itself may depend on tauri-runtime-wry" },
-    { crate = "wry", wrappers = ["tauri-runtime-wry"], reason = "Only tauri-runtime-wry may depend on wry" },
-    { crate = "tao", wrappers = ["tauri-runtime-wry"], reason = "Only tauri-runtime-wry may depend on tao" },
+    { crate = "tauri", reason = "Sage migrated to GPU-native GPUI; Tauri is retired" },
+    { crate = "tauri-plugin-dialog", reason = "Sage migrated to GPU-native GPUI; Tauri is retired" },
+    { crate = "tauri-runtime", reason = "Sage migrated to GPU-native GPUI; Tauri is retired" },
+    { crate = "tauri-runtime-wry", reason = "Sage migrated to GPU-native GPUI; Tauri is retired" },
+    { crate = "wry", reason = "Sage migrated to GPU-native GPUI; wry is retired" },
+    { crate = "tao", reason = "Sage migrated to GPU-native GPUI; tao is retired" },
 ]
 
 [sources]

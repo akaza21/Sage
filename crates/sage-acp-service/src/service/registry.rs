@@ -413,8 +413,3 @@ impl BindingRegistry {
         }
     }
 }
-
-#[cfg(test)]
-mod pi_native_tests;
-#[cfg(test)]
-mod tests;

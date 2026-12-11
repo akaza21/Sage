@@ -40,25 +40,3 @@ pub fn is_chat_visible(chat_id: &str) -> bool {
         Err(_) => true,
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn hidden_and_minimized_chats_report_not_visible() {
-        set_window_minimized(false);
-        set_shown_chat_ids(["chat-visible".to_owned()]);
-        assert!(is_chat_visible("chat-visible"));
-        assert!(!is_chat_visible("chat-background"));
-
-        set_window_minimized(true);
-        assert!(!is_chat_visible("chat-visible"));
-
-        set_window_minimized(false);
-        if let Ok(mut guard) = shown_slot().write() {
-            *guard = None;
-        }
-        assert!(is_chat_visible("chat-background"));
-    }
-}

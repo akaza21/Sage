@@ -48,11 +48,6 @@ impl CodexAdapter {
         self.running_mcp_tools.calls.clear();
     }
 
-    #[cfg(test)]
-    pub(crate) fn running_mcp_tool_count(&self) -> usize {
-        self.running_mcp_tools.calls.len()
-    }
-
     pub(crate) fn report_mcp_tool_progress(
         &mut self,
         turn: &str,

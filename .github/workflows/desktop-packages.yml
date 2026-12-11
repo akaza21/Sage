@@ -1,8 +1,8 @@
 name: Desktop packages
 
-# Builds the Windows installer and the universal macOS image. After merge
-# calls this every night and on request; run After merge on a branch to
-# package that branch.
+# Builds the pure-Rust GPUI desktop binaries for macOS, Windows, and Linux.
+# After merge calls this every night and on request; run After merge on a
+# branch to package that branch.
 #
 # No Cargo cache: a release cache per platform would push the Linux caches
 # that pull requests restore out of the repository's cache quota.
@@ -15,89 +15,43 @@ permissions:
 
 jobs:
   macos:
-    name: Universal macOS DMG
+    name: macOS release binary
     runs-on: macos-latest
     timeout-minutes: 60
     env:
       CARGO_INCREMENTAL: "0"
-      APPLE_SIGNING_IDENTITY: "-"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: "22.13.0"
-          cache: npm
-      - name: Install pinned Rust toolchain and macOS targets
+      - name: Install pinned Rust toolchain
         shell: bash
         run: |
           rustup toolchain install
-          rustup target add aarch64-apple-darwin x86_64-apple-darwin
           rustup show active-toolchain
-      - run: npm ci
-      - name: Build the universal installer
-        run: npm run tauri build -- --target universal-apple-darwin --bundles dmg --ci -- --locked
-      - name: Verify the image, signature and architectures
+      - name: Build pure-Rust GPUI binary
+        shell: bash
+        run: cargo build --release -p sage-gpui --bin sage-gpui --locked
+      - name: Package native binary and checksums
         shell: bash
         run: |
           set -euo pipefail
-          bundle=target/universal-apple-darwin/release/bundle
-          set -- "$bundle"/dmg/*.dmg
-          test "$#" -eq 1
-          dmg="$1"
-          test -f "$dmg"
-          hdiutil verify "$dmg"
-
-          # Inspect the shipped image because Tauri cleans its staging app.
-          mount="$(mktemp -d)"
-          hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$mount"
-          trap 'hdiutil detach "$mount"' EXIT
-          app="$mount/Sage.app"
-          codesign --verify --deep --strict --verbose=2 "$app"
-          lipo "$app/Contents/MacOS/sage" -verify_arch arm64 x86_64
-          ditto "$app" "$RUNNER_TEMP/Sage.app"
-
+          bin="target/release/sage-gpui"
+          test -x "$bin"
           mkdir -p work/macos-package
-          cp "$dmg" work/macos-package/
+          tar -czf work/macos-package/sage-gpui-macos.tar.gz -C target/release sage-gpui
           cd work/macos-package
           printf '%s\n' "$GITHUB_SHA" > source.txt
-          shasum -a 256 ./*.dmg > SHA256SUMS.txt
-      - name: Check the app bundle starts
-        shell: bash
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          import os
-          import subprocess
-          import time
-
-          binary = Path(os.environ["RUNNER_TEMP"]) / "Sage.app/Contents/MacOS/sage"
-          log_path = Path("work/macos-package/startup.log")
-          with log_path.open("wb") as log:
-              app = subprocess.Popen([str(binary.resolve())], stdout=log, stderr=subprocess.STDOUT)
-              try:
-                  time.sleep(8)
-                  if app.poll() is not None:
-                      raise RuntimeError(f"Sage exited during startup: {app.returncode}")
-              finally:
-                  if app.poll() is None:
-                      app.terminate()
-                      try:
-                          app.wait(timeout=5)
-                      except subprocess.TimeoutExpired:
-                          app.kill()
-                          app.wait(timeout=5)
-          PY
+          shasum -a 256 sage-gpui-macos.tar.gz > SHA256SUMS.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: Sage-macOS-universal-${{ github.sha }}
+          name: Sage-macOS-${{ github.sha }}
           path: work/macos-package/
           if-no-files-found: error
           retention-days: 30
 
   windows:
-    name: Windows installer
+    name: Windows release binary
     runs-on: windows-latest
     timeout-minutes: 60
     env:
@@ -106,36 +60,88 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: "22.13.0"
-          cache: npm
       - name: Install pinned Rust toolchain
         shell: pwsh
         run: |
           rustup toolchain install
           rustup show active-toolchain
-      - run: npm ci
-      - name: Build the Windows installer
-        run: npm run tauri build -- --bundles nsis --ci -- --locked
-      - name: Record the package checksum and source
+      - name: Build pure-Rust GPUI binary
+        shell: pwsh
+        run: cargo build --release -p sage-gpui --bin sage-gpui --locked
+      - name: Package native binary and checksums
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          New-Item -ItemType Directory -Force -Path work/windows-package | Out-Null
-          $installers = Get-ChildItem target/release/bundle/nsis -Filter *.exe
-          if ($installers.Count -ne 1) {
-            throw "Expected exactly one NSIS installer, found $($installers.Count)"
+          $bin = "target/release/sage-gpui.exe"
+          if (-not (Test-Path -LiteralPath $bin)) {
+            throw "Expected release binary at $bin"
           }
-          Copy-Item $installers[0].FullName work/windows-package/
+          New-Item -ItemType Directory -Force -Path work/windows-package | Out-Null
+          $archive = "work/windows-package/sage-gpui-windows-x86_64.zip"
+          Compress-Archive -LiteralPath $bin -DestinationPath $archive -Force
           Set-Content -Encoding utf8NoBOM work/windows-package/source.txt $env:GITHUB_SHA
-          Get-ChildItem work/windows-package -Filter *.exe | ForEach-Object {
-            $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-            "$hash  $($_.Name)"
-          } | Set-Content -Encoding utf8NoBOM work/windows-package/SHA256SUMS.txt
+          $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -Encoding utf8NoBOM work/windows-package/SHA256SUMS.txt "$hash  sage-gpui-windows-x86_64.zip"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Sage-Windows-${{ github.sha }}
           path: work/windows-package/
+          if-no-files-found: error
+          retention-days: 30
+
+  linux:
+    name: Linux release binary
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install Linux GPUI system libraries
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            cmake \
+            curl \
+            pkg-config \
+            libasound2-dev \
+            libfontconfig1-dev \
+            libfreetype-dev \
+            libssl-dev \
+            libvulkan-dev \
+            libwayland-dev \
+            libx11-dev \
+            libx11-xcb-dev \
+            libxcb1-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libzstd-dev
+      - name: Install pinned Rust toolchain
+        shell: bash
+        run: |
+          rustup toolchain install
+          rustup show active-toolchain
+      - name: Build pure-Rust GPUI binary
+        shell: bash
+        run: cargo build --release -p sage-gpui --bin sage-gpui --locked
+      - name: Package native binary and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin="target/release/sage-gpui"
+          test -x "$bin"
+          mkdir -p work/linux-package
+          tar -czf work/linux-package/sage-gpui-linux-x86_64.tar.gz -C target/release sage-gpui
+          cd work/linux-package
+          printf '%s\n' "$GITHUB_SHA" > source.txt
+          sha256sum sage-gpui-linux-x86_64.tar.gz > SHA256SUMS.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: Sage-Linux-${{ github.sha }}
+          path: work/linux-package/
           if-no-files-found: error
           retention-days: 30

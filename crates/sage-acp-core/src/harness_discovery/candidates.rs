@@ -4,8 +4,6 @@ use std::{
     path::PathBuf,
 };
 
-#[cfg(test)]
-use super::HarnessExecutable;
 use super::{
     DiscoverySource, InstallLayout, KNOWN_INSTALL_ROOT_CAP, KnownHarnessSpec,
     validation::{expected_basenames, is_local_probe_root, validate_override_file},
@@ -220,20 +218,6 @@ pub(crate) fn known_install_roots_from_windows_env(
     dedup_local_roots(raw)
 }
 
-#[cfg(all(test, windows))]
-pub(crate) fn known_install_roots_from_windows(
-    install_layout: InstallLayout,
-    app_data: Option<&OsStr>,
-    local_app_data: Option<&OsStr>,
-) -> Vec<PathBuf> {
-    known_install_roots_from_windows_env(install_layout, None, app_data, local_app_data)
-}
-
-#[cfg(all(test, windows))]
-pub(crate) fn known_install_roots_from_app_data(app_data: Option<&OsStr>) -> Vec<PathBuf> {
-    known_install_roots_from_windows(InstallLayout::NpmGlobal, app_data, None)
-}
-
 #[cfg(not(windows))]
 pub(crate) fn known_install_roots_from_home(
     install_layout: InstallLayout,
@@ -277,23 +261,6 @@ fn dedup_local_roots(raw: Vec<PathBuf>) -> Vec<PathBuf> {
         .collect()
 }
 
-#[cfg(test)]
-pub(crate) fn candidates_from_roots(
-    basenames: &[&str],
-    roots: impl IntoIterator<Item = (DiscoverySource, PathBuf)>,
-) -> Vec<Candidate> {
-    let mut seen = HashSet::new();
-    roots
-        .into_iter()
-        .filter(|(_, root)| seen.insert(root.clone()))
-        .flat_map(|(source, root)| {
-            basenames
-                .iter()
-                .map(move |basename| candidate(root.join(basename), source))
-        })
-        .collect()
-}
-
 pub(crate) fn scan_candidates_from_roots(
     wanted_names: &[&str],
     roots: impl IntoIterator<Item = (DiscoverySource, PathBuf)>,
@@ -316,12 +283,4 @@ pub(crate) fn scan_candidates_from_roots(
             })
         })
         .collect()
-}
-
-#[cfg(test)]
-pub(crate) fn candidates_for_test(
-    harness: HarnessExecutable,
-    roots: impl IntoIterator<Item = (DiscoverySource, PathBuf)>,
-) -> Vec<Candidate> {
-    candidates_from_roots(expected_basenames(harness), roots)
 }

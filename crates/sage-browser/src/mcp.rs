@@ -9,8 +9,6 @@ use sage_core::limits::BROWSER_LIMITS;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-#[cfg(test)]
-use std::io::{BufRead, Write};
 use std::sync::Arc;
 
 mod artifacts;
@@ -372,34 +370,6 @@ impl<P: BrowserCapability> BrowserMcpServer<P> {
         let text = serde_json::to_string(&response).map_err(|_| BrowserMcpError::Unavailable)?;
         Ok(json!({"content":[{"type":"text","text":text}],"isError":false}))
     }
-
-    #[cfg(test)]
-    pub(crate) fn serve_ndjson<R: BufRead, W: Write>(
-        &mut self,
-        reader: &mut R,
-        writer: &mut W,
-    ) -> Result<(), BrowserMcpError> {
-        if !self.connected {
-            return Err(BrowserMcpError::Unauthorized);
-        }
-        let limit = self.max_request_bytes();
-        let mut frame = Vec::new();
-        while read_bounded_line(reader, &mut frame, limit)? {
-            let mut response = self.handle(&frame)?;
-            if response.is_empty() {
-                frame.clear();
-                continue;
-            }
-            response.push(b'\n');
-            writer
-                .write_all(&response)
-                .map_err(|_| BrowserMcpError::Unavailable)?;
-            frame.clear();
-        }
-        Ok(())
-    }
 }
 
-#[cfg(test)]
-mod tests;
 pub(crate) mod transport;

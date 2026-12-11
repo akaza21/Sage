@@ -99,9 +99,4 @@ impl<T> BoundedQueue<T> {
     pub(crate) fn retained_bytes(&self) -> usize {
         self.retained_bytes
     }
-
-    #[cfg(test)]
-    pub(crate) fn allocated_capacity(&self) -> usize {
-        self.entries.capacity()
-    }
 }

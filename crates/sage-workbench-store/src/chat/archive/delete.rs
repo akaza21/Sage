@@ -123,7 +123,3 @@ pub(super) fn archived_layout(
     }
     Ok(next)
 }
-
-#[cfg(test)]
-#[path = "delete_tests.rs"]
-mod tests;

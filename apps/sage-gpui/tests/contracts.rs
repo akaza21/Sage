@@ -1,0 +1,699 @@
+//! Black-box contract tests for `sage-gpui` runtime and workbench invariants.
+//!
+//! Contracts locked in:
+//! 1. `BackendRuntime` opens durable SQLite stores, enforces project-root ownership & bounded
+//!    walks, detects external-write save conflicts without overwriting disk, and persists chats.
+//! 2. `WorkbenchState` enforces `AGENTS.md` invariants: bounded max-2 chat split & `chat_pages`
+//!    cache eviction, File/Diff/Settings-only Editor tab strip with dirty-tab eviction protection,
+//!    Settings host split (modal in Agent vs tab in Editor), and bounded Editor review entry.
+
+use std::fs;
+use std::path::PathBuf;
+
+use gpui::{AppContext as _, TestAppContext};
+use sage_domain::chat::WorkbenchWindowMode;
+use sage_domain::resource::ResourceRef;
+use sage_gpui::runtime::{
+    BackendRuntime, MAX_EXPLORER_ENTRIES, MAX_GIT_CHANGES, MAX_SEARCH_MATCHES,
+};
+use sage_gpui::state::{ActiveOverlay, EditorTabKind, MAX_EDITOR_TABS, WorkbenchState};
+use sage_ui_model::{EditorChatPopoverMode, EditorReviewIntent};
+use uuid::Uuid;
+
+fn temp_dir(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("sage-gpui-{tag}-{}", Uuid::new_v4()));
+    fs::create_dir_all(&dir).expect("create temp dir");
+    dir
+}
+
+#[test]
+fn backend_runtime_project_chat_workspace_and_pinned_apps_contract() {
+    let profile = temp_dir("profile");
+    let repo = temp_dir("repo");
+    fs::create_dir_all(repo.join("src")).unwrap();
+    fs::write(
+        repo.join("src/main.rs"),
+        "fn main() {\n    let marker = 42;\n}\n",
+    )
+    .unwrap();
+
+    let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let snap = runtime.create_project(&repo).expect("create project");
+    let project = snap.project.expect("active project created");
+    assert_eq!(project.roots.len(), 1);
+    let root_id = project.roots[0].id.clone();
+
+    let chat_id = runtime.create_chat(&project.id).expect("create chat");
+    runtime
+        .rename_chat(&project.id, &chat_id, "GPUI Migration")
+        .expect("rename chat");
+    runtime
+        .toggle_pin_chat(&project.id, &chat_id)
+        .expect("pin chat");
+
+    let listing = runtime
+        .list_directory(&project.id, &root_id, "")
+        .expect("list root");
+    assert!(listing.entries.len() <= MAX_EXPLORER_ENTRIES);
+    assert!(listing.entries.iter().any(|e| e.name == "src"));
+
+    let resource = ResourceRef {
+        root_id: root_id.clone(),
+        relative_path: "src/main.rs".into(),
+    };
+    let text = runtime
+        .read_text_file(&project.id, &resource)
+        .expect("read file");
+    assert!(text.content.contains("marker"));
+
+    let hits = runtime
+        .search_workspace(&project.id, "marker")
+        .expect("search workspace");
+    assert!(!hits.is_empty());
+    assert!(hits.len() <= MAX_SEARCH_MATCHES);
+
+    let (quick, truncated) = runtime
+        .list_workspace_files_bounded(&project.id)
+        .expect("quick open");
+    assert!(!truncated);
+    assert!(quick.iter().any(|e| e.name == "main.rs"));
+
+    // Atomic save conflict contract: external write after open must return "conflict"
+    // without overwriting disk, and discard_editor_document cleanly reloads disk content.
+    let doc = runtime
+        .open_editor_document(&project.id, &resource)
+        .expect("open editor document");
+    fs::write(
+        repo.join("src/main.rs"),
+        "fn main() { /* external edit */ }\n",
+    )
+    .unwrap();
+    let save_res = runtime
+        .save_editor_document(
+            &project.id,
+            &resource,
+            doc.base,
+            doc.line_ending,
+            doc.buffer.revision + 1,
+            "fn main() { /* stale local edit */ }\n".into(),
+        )
+        .expect("save returns conflict result");
+    assert_eq!(save_res.outcome, "conflict");
+    assert!(
+        fs::read_to_string(repo.join("src/main.rs"))
+            .unwrap()
+            .contains("external edit")
+    );
+    let reloaded = runtime
+        .discard_editor_document(&project.id, &resource)
+        .expect("discard recovers clean disk state");
+    assert!(reloaded.buffer.content.contains("external edit"));
+
+    // Cross-project root isolation: a root belonging to another project is rejected.
+    let other_repo = temp_dir("other-repo");
+    let other_snap = runtime
+        .create_project(&other_repo)
+        .expect("create second project");
+    let other_project = other_snap.project.expect("second project active");
+    assert!(
+        runtime
+            .list_directory(&other_project.id, &root_id, "")
+            .is_err()
+    );
+    assert!(
+        runtime
+            .open_editor_document(&other_project.id, &resource)
+            .is_err()
+    );
+    assert!(
+        runtime
+            .save_editor_document(
+                &other_project.id,
+                &resource,
+                reloaded.base.clone(),
+                reloaded.line_ending.clone(),
+                reloaded.buffer.revision + 1,
+                "blocked".into(),
+            )
+            .is_err()
+    );
+    let _ = runtime.switch_project(&project.id);
+    let _ = fs::remove_dir_all(&other_repo);
+
+    let git = runtime.git_status(&project.id).expect("git status");
+    assert!(git.roots.iter().all(|r| r.changes.len() <= MAX_GIT_CHANGES));
+
+    // P1-3 security regression: SVG preview must reject external href / <image> file/SMB reads.
+    fs::write(
+        repo.join("evil_smb.svg"),
+        r#"<svg xmlns="http://www.w3.org/2000/svg"><image href="\\attacker\share\x.png"/></svg>"#,
+    )
+    .expect("write evil_smb.svg");
+    fs::write(
+        repo.join("evil_unc_use.svg"),
+        r#"<svg xmlns="http://www.w3.org/2000/svg"><use href="\\attacker\share\x.png#a"/></svg>"#,
+    )
+    .expect("write evil_unc_use.svg");
+    fs::write(
+        repo.join("evil_dev.svg"),
+        r#"<svg xmlns="http://www.w3.org/2000/svg"><use xlink:href="file:///dev/zero#a"/></svg>"#,
+    )
+    .expect("write evil_dev.svg");
+    fs::write(
+        repo.join("safe.svg"),
+        r##"<svg xmlns="http://www.w3.org/2000/svg"><defs><rect id="r" width="8" height="8"/></defs><use href="#r"/></svg>"##,
+    )
+    .expect("write safe.svg");
+    for bad in ["evil_smb.svg", "evil_unc_use.svg", "evil_dev.svg"] {
+        assert!(
+            runtime
+                .read_image_file(
+                    &project.id,
+                    &ResourceRef {
+                        root_id: root_id.clone(),
+                        relative_path: bad.into(),
+                    },
+                )
+                .is_err(),
+            "{bad} must be rejected"
+        );
+    }
+    assert!(
+        runtime
+            .read_image_file(
+                &project.id,
+                &ResourceRef {
+                    root_id: root_id.clone(),
+                    relative_path: "safe.svg".into(),
+                },
+            )
+            .is_ok(),
+        "clean local vector SVG with internal #fragment must be allowed"
+    );
+
+    let pinned = runtime
+        .add_pinned_app("Local Dev", "http://127.0.0.1:3000", Some(&project.id))
+        .expect("add pinned app");
+    assert_eq!(pinned.len(), 1);
+    assert_eq!(pinned[0].title, "Local Dev");
+
+    let resources = runtime.sample_resources();
+    assert!(resources.sampled_at_ms > 0);
+
+    // Archiving the sole attached chat is refused; adding a second chat permits archiving + deletion.
+    assert!(runtime.archive_chat(&project.id, &chat_id).is_err());
+    let _second_chat = runtime
+        .create_chat(&project.id)
+        .expect("create second chat");
+    runtime
+        .archive_chat(&project.id, &chat_id)
+        .expect("archive chat");
+    runtime
+        .delete_archived_chat(&project.id, &chat_id)
+        .expect("delete archived chat");
+
+    let _ = fs::remove_dir_all(&profile);
+    let _ = fs::remove_dir_all(&repo);
+}
+
+#[gpui::test]
+fn workbench_state_enforces_agent_editor_split_tab_and_review_invariants(cx: &mut TestAppContext) {
+    // Regression: keybinding registration must parse cleanly without panicking on any OS.
+    cx.update(sage_gpui::shell::register_keybindings);
+
+    let profile = temp_dir("state-profile");
+    let repo = temp_dir("state-repo");
+    fs::write(repo.join("lib.rs"), "pub fn hello() {}\n").unwrap();
+
+    let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let snap = runtime.create_project(&repo).expect("create project");
+    let project = snap.project.expect("active project");
+    let root_id = project.roots[0].id.clone();
+    let chat_a = runtime.create_chat(&project.id).expect("chat a");
+    let chat_b = runtime.create_chat(&project.id).expect("chat b");
+    let chat_c = runtime.create_chat(&project.id).expect("chat c");
+
+    let entity = cx.new(|_| WorkbenchState::new(runtime.clone()));
+
+    // 1. Bounded max-2 Agent chat split.
+    entity.update(cx, |s, cx| {
+        s.select_chat(chat_a.clone(), cx);
+        s.open_chat_to_side(chat_b.clone(), cx);
+    });
+    entity.read_with(cx, |s, _| {
+        let pair = s.split_chats.as_ref().expect("split pair active");
+        assert_eq!(pair.primary_chat_id, chat_a);
+        assert_eq!(pair.secondary_chat_id, chat_b);
+    });
+
+    // Opening a third chat replaces a slot and chat_pages stays bounded to <= 2 visible panes.
+    entity.update(cx, |s, cx| s.open_chat_to_side(chat_c.clone(), cx));
+    entity.read_with(cx, |s, _| {
+        let pair = s.split_chats.as_ref().expect("still max 2 panes");
+        assert!(pair.primary_chat_id == chat_c || pair.secondary_chat_id == chat_c);
+        assert!(s.chat_pages.len() <= 2);
+    });
+    entity.update(cx, |s, cx| {
+        s.close_split_slot(&chat_c, cx);
+        s.select_chat(chat_a.clone(), cx);
+        s.select_chat(chat_b.clone(), cx);
+        s.select_chat(chat_c.clone(), cx);
+    });
+    entity.read_with(cx, |s, _| {
+        assert!(s.chat_pages.len() <= 1);
+    });
+
+    // 2. Settings opens modal in Agent mode, tab in Editor mode.
+    entity.update(cx, |s, cx| {
+        s.set_window_mode(WorkbenchWindowMode::Agent, cx);
+        s.open_settings(cx);
+    });
+    entity.read_with(cx, |s, _| {
+        assert_eq!(s.overlay, Some(ActiveOverlay::SettingsModal));
+        assert!(s.editor_tabs.is_empty());
+    });
+
+    entity.update(cx, |s, cx| {
+        s.overlay = None;
+        s.set_window_mode(WorkbenchWindowMode::Editor, cx);
+        s.open_settings(cx);
+    });
+    entity.read_with(cx, |s, _| {
+        assert_eq!(s.overlay, None);
+        assert!(
+            s.editor_tabs
+                .iter()
+                .any(|t| matches!(t.kind, EditorTabKind::Settings))
+        );
+    });
+
+    // 3. Editor review enters Editor mode with per-file Diff tab + bounded review popover.
+    let res = ResourceRef {
+        root_id: root_id.clone(),
+        relative_path: "lib.rs".into(),
+    };
+    entity.update(cx, |s, cx| s.enter_editor_review_for_file(res.clone(), cx));
+    entity.read_with(cx, |s, _| {
+        assert_eq!(s.window_mode, WorkbenchWindowMode::Editor);
+        let review = s.editor_review.session.as_ref().expect("review session");
+        assert_eq!(review.popover_mode, EditorChatPopoverMode::Floating);
+        assert!(
+            s.editor_tabs
+                .iter()
+                .any(|t| matches!(t.kind, EditorTabKind::Diff { .. }))
+        );
+    });
+
+    entity.update(cx, |s, cx| {
+        s.dispatch_review_intent(EditorReviewIntent::TogglePopover, cx);
+    });
+    entity.read_with(cx, |s, _| {
+        assert_eq!(
+            s.editor_review.session.as_ref().unwrap().popover_mode,
+            EditorChatPopoverMode::Pill
+        );
+    });
+
+    // 4. Editor tab strip stays bounded at MAX_EDITOR_TABS and never evicts dirty tabs.
+    let dirty_res = ResourceRef {
+        root_id: root_id.clone(),
+        relative_path: "dirty_keep.rs".into(),
+    };
+    entity.update(cx, |s, cx| {
+        s.open_file_tab(dirty_res.clone(), cx);
+        if let Some(tab) = s
+            .editor_tabs
+            .iter_mut()
+            .find(|t| t.title == "dirty_keep.rs")
+            && let EditorTabKind::File { dirty, .. } = &mut tab.kind
+        {
+            *dirty = true;
+        }
+        for i in 0..(MAX_EDITOR_TABS + 5) {
+            s.open_file_tab(
+                ResourceRef {
+                    root_id: root_id.clone(),
+                    relative_path: format!("file_{i}.rs"),
+                },
+                cx,
+            );
+        }
+    });
+    entity.read_with(cx, |s, _| {
+        assert!(s.editor_tabs.len() <= MAX_EDITOR_TABS);
+        assert!(
+            s.editor_tabs.iter().any(|t| t.title == "dirty_keep.rs"),
+            "dirty tab must survive eviction"
+        );
+    });
+
+    // When every open tab is dirty (or Settings), opening another refuses with an error toast.
+    entity.update(cx, |s, cx| {
+        for tab in &mut s.editor_tabs {
+            if let EditorTabKind::File { dirty, .. } = &mut tab.kind {
+                *dirty = true;
+            }
+        }
+        s.toasts.clear();
+        s.open_file_tab(
+            ResourceRef {
+                root_id: root_id.clone(),
+                relative_path: "overflow_blocked.rs".into(),
+            },
+            cx,
+        );
+    });
+    entity.read_with(cx, |s, _| {
+        assert!(
+            !s.editor_tabs
+                .iter()
+                .any(|t| t.title == "overflow_blocked.rs")
+        );
+        assert!(s.toasts.iter().any(|t| t.is_error));
+    });
+
+    // Per-chat composer draft isolation (P1-4), stable-ID queue safety (P1-5), and
+    // cross-project switch fail-closed (P1-10).
+    let prev_active = entity.read_with(cx, |s, _| s.active_chat_id.clone());
+    entity.update(cx, |s, cx| {
+        assert!(s.push_context_chip(&chat_a, "A chip".into(), "a:1".into(), cx));
+        assert!(s.push_context_chip(&chat_b, "B chip".into(), "b:2".into(), cx));
+        assert!(s.queue_prompt(&chat_a, "queued first".into(), cx));
+        assert!(s.queue_prompt(&chat_a, "queued second".into(), cx));
+        // Clear chat A extras only; chat B must remain untouched.
+        s.clear_composer_extras(&chat_a, cx);
+        // Dispatch with unavailable harness must fail and leave queue intact.
+        s.harnesses.clear();
+        let first_id = s.queued_prompts_for(&chat_a)[0].id;
+        assert!(!s.send_queued_now(&chat_a, first_id, cx));
+        // Removing second item by stable ID leaves first intact.
+        let second_id = s.queued_prompts_for(&chat_a)[1].id;
+        s.remove_queued_prompt(&chat_a, second_id, cx);
+        // Switching to a nonexistent project must fail closed without changing active chat.
+        assert!(!s.select_chat_in_project("nonexistent-project-id", chat_c.clone(), cx));
+    });
+    entity.read_with(cx, |s, _| {
+        assert!(s.context_chips_for(&chat_a).is_empty());
+        assert_eq!(s.context_chips_for(&chat_b).len(), 1);
+        assert_eq!(s.queued_prompts_for(&chat_a).len(), 1);
+        assert_eq!(s.queued_prompts_for(&chat_a)[0].text, "queued first");
+        assert_eq!(s.active_chat_id, prev_active);
+    });
+
+    // S1 regression: repeated auto-pin on send must stay pinned (never toggle back off).
+    let proj_id = entity.read_with(cx, |s, _| {
+        s.active_project
+            .as_ref()
+            .expect("active project")
+            .id
+            .clone()
+    });
+    entity.update(cx, |s, _| {
+        s.sidebar_auto_pin = true;
+        s.apply_auto_pin_if_enabled(&proj_id, &chat_a);
+        s.apply_auto_pin_if_enabled(&proj_id, &chat_a);
+    });
+    entity.read_with(cx, |s, _| {
+        let local_pinned = s
+            .projects
+            .iter()
+            .find(|p| p.id == proj_id)
+            .and_then(|p| p.rail_chats.iter().find(|c| c.id == chat_a))
+            .is_some_and(|c| c.pinned);
+        assert!(local_pinned, "local rail state must reflect auto-pin");
+        let db_pinned = s
+            .runtime
+            .bootstrap()
+            .expect("bootstrap")
+            .projects
+            .iter()
+            .find(|p| p.id == proj_id)
+            .and_then(|p| p.rail_chats.iter().find(|c| c.id == chat_a))
+            .is_some_and(|c| c.pinned);
+        assert!(db_pinned, "repeated auto-pin must stay pinned in SQLite");
+    });
+
+    let _ = fs::remove_dir_all(&profile);
+    let _ = fs::remove_dir_all(&repo);
+}
+
+#[gpui::test]
+fn drop_render_image_evicts_atlas_entry_even_when_called_during_window_update(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::{
+        Context, Image, ImageFormat, ImageSource, IntoElement, ParentElement, Render, RenderImage,
+        Styled, Window, div, img, px,
+    };
+    use std::sync::Arc;
+
+    struct ImageHost {
+        image: Option<Arc<RenderImage>>,
+    }
+    impl Render for ImageHost {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            let mut root = div().size(px(32.0));
+            if let Some(image) = &self.image {
+                root = root.child(img(ImageSource::Render(image.clone())).size(px(16.0)));
+            }
+            root
+        }
+    }
+
+    let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="#4C9DF3"/></svg>"##;
+    let render_img = cx.update(|cx| {
+        Image::from_bytes(ImageFormat::Svg, svg.to_vec())
+            .to_image_data(cx.svg_renderer())
+            .expect("decode svg")
+    });
+
+    let img_for_view = render_img.clone();
+    let window = cx.add_window(|_, _| ImageHost {
+        image: Some(img_for_view),
+    });
+    cx.run_until_parked();
+    window
+        .update(cx, |_, window, _| {
+            assert!(
+                window.has_image_atlas_entry(&render_img),
+                "painted RenderImage must be present in the window sprite atlas"
+            );
+        })
+        .expect("check painted atlas");
+
+    // Simulate a click/render/subscribe_in handler calling drop_render_image while
+    // `update_window_erased` has removed this window from `cx.windows`.
+    window
+        .update(cx, |host, _, cx| {
+            if let Some(old) = host.image.take() {
+                sage_gpui::editor::image_tab::drop_render_image(old, cx);
+            }
+        })
+        .expect("evict inside window update");
+    cx.run_until_parked();
+
+    window
+        .update(cx, |_, window, _| {
+            assert!(
+                !window.has_image_atlas_entry(&render_img),
+                "deferred drop_render_image must evict the active window's atlas entry"
+            );
+        })
+        .expect("verify atlas eviction");
+}
+
+#[gpui::test]
+fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppContext) {
+    use gpui::VisualTestContext;
+    use sage_gpui::shell::{WorkbenchView, register_keybindings};
+    use sage_gpui::state::ActiveOverlay;
+
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        register_keybindings(cx);
+    });
+    let profile = temp_dir("focus");
+    let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let state = cx.new(|_| WorkbenchState::new(runtime));
+    let window = cx.add_window(|window, cx| WorkbenchView::new(state.clone(), window, cx));
+    let mut vcx = VisualTestContext::from_window(window.into(), cx);
+    vcx.run_until_parked();
+
+    let (root_focus, term_focus, external_focus) = window
+        .update(&mut vcx, |view, _, cx| {
+            (
+                view.focus_handle(),
+                view.terminal_focus_handle(cx),
+                cx.focus_handle(),
+            )
+        })
+        .expect("handles");
+
+    // 1. Escape from QuickOpen restores prior focus (never overwrites with root).
+    window
+        .update(&mut vcx, |_, window, cx| window.focus(&external_focus, cx))
+        .expect("focus external");
+    state.update(&mut vcx, |s, cx| {
+        s.overlay = Some(ActiveOverlay::QuickOpen);
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert_eq!(state.read_with(&vcx, |s, _| s.overlay), None);
+    window
+        .update(&mut vcx, |_, window, cx| {
+            assert_eq!(window.focused(cx), Some(external_focus.clone()));
+        })
+        .expect("check escape restore");
+
+    // 2. 7a: Terminal focused -> direct SettingsModal open -> real Escape closes Settings & restores terminal.
+    state.update(&mut vcx, |s, cx| {
+        s.terminal_open = true;
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    window
+        .update(&mut vcx, |_, window, cx| window.focus(&term_focus, cx))
+        .expect("focus terminal");
+    state.update(&mut vcx, |s, cx| {
+        s.overlay = Some(ActiveOverlay::SettingsModal);
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    window
+        .update(&mut vcx, |_, window, cx| {
+            assert_eq!(window.focused(cx), Some(root_focus.clone()));
+        })
+        .expect("check settings moved focus off terminal");
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert_eq!(state.read_with(&vcx, |s, _| s.overlay), None);
+    window
+        .update(&mut vcx, |_, window, cx| {
+            assert_eq!(window.focused(cx), Some(term_focus.clone()));
+        })
+        .expect("check settings escape restored terminal");
+
+    // 3. 7b-terminal: Terminal focused -> palette -> terminal closes under overlay -> Escape lands on root.
+    state.update(&mut vcx, |s, cx| {
+        s.overlay = Some(ActiveOverlay::CommandPalette);
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    state.update(&mut vcx, |s, cx| {
+        s.terminal_open = false;
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert_eq!(state.read_with(&vcx, |s, _| s.overlay), None);
+    window
+        .update(&mut vcx, |_, window, cx| {
+            assert_eq!(window.focused(cx), Some(root_focus.clone()));
+        })
+        .expect("check closed-under-overlay terminal does not regain focus");
+
+    // 4. 7b-find: Find open & focused -> QuickOpen -> find closes under overlay -> Escape lands on root.
+    state.update(&mut vcx, |s, cx| {
+        s.chat_find_open = true;
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    window
+        .update(&mut vcx, |_, window, cx| window.focus(&external_focus, cx))
+        .expect("focus find surrogate");
+    state.update(&mut vcx, |s, cx| {
+        s.overlay = Some(ActiveOverlay::QuickOpen);
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    state.update(&mut vcx, |s, cx| {
+        s.chat_find_open = false;
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert_eq!(state.read_with(&vcx, |s, _| s.overlay), None);
+    window
+        .update(&mut vcx, |_, window, cx| {
+            assert_eq!(window.focused(cx), Some(root_focus.clone()));
+        })
+        .expect("check closed-under-overlay find falls back to root");
+
+    // 5. Mode switch while closing overlay or while SettingsModal stays open lands on root.
+    window
+        .update(&mut vcx, |_, window, cx| window.focus(&external_focus, cx))
+        .expect("focus external");
+    state.update(&mut vcx, |s, cx| {
+        s.overlay = Some(ActiveOverlay::CommandPalette);
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    state.update(&mut vcx, |s, cx| {
+        s.overlay = None;
+        s.set_window_mode(WorkbenchWindowMode::Editor, cx);
+    });
+    vcx.run_until_parked();
+    window
+        .update(&mut vcx, |_, window, cx| {
+            assert_eq!(window.focused(cx), Some(root_focus.clone()));
+        })
+        .expect("check mode switch focus");
+
+    // 6. Swapping QuickOpen -> SettingsModal focuses root so Escape closes Settings.
+    state.update(&mut vcx, |s, cx| {
+        s.set_window_mode(WorkbenchWindowMode::Agent, cx);
+        s.overlay = Some(ActiveOverlay::QuickOpen);
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    state.update(&mut vcx, |s, cx| {
+        s.overlay = Some(ActiveOverlay::SettingsModal);
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert_eq!(state.read_with(&vcx, |s, _| s.overlay), None);
+
+    // 7. Closing unfocused terminal preserves external focus; closing chat find restores root.
+    state.update(&mut vcx, |s, cx| {
+        s.terminal_open = true;
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    window
+        .update(&mut vcx, |_, window, cx| window.focus(&external_focus, cx))
+        .expect("focus external while terminal open");
+    state.update(&mut vcx, |s, cx| {
+        s.terminal_open = false;
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    window
+        .update(&mut vcx, |_, window, cx| {
+            assert_eq!(window.focused(cx), Some(external_focus.clone()));
+        })
+        .expect("check unfocused terminal preserve");
+
+    state.update(&mut vcx, |s, cx| {
+        s.chat_find_open = true;
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    state.update(&mut vcx, |s, cx| {
+        s.chat_find_open = false;
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    window
+        .update(&mut vcx, |_, window, cx| {
+            assert_eq!(window.focused(cx), Some(root_focus.clone()));
+        })
+        .expect("check find close focus");
+
+    let _ = fs::remove_dir_all(&profile);
+}

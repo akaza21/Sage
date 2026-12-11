@@ -18,13 +18,7 @@ mod command;
 mod session_event;
 mod terminal_reason;
 
-#[cfg(test)]
-use crate::adapter_pump::TurnScope;
 use command::build_command;
-#[cfg(test)]
-use command::{digest, scope_heap_bytes, verify_count};
-#[cfg(test)]
-use sage_core::limits::LIMITS;
 
 pub struct SqliteAdapterBatchJournal {
     handle: JournalHandle,
@@ -56,19 +50,6 @@ impl SqliteAdapterBatchJournal {
     ) -> Self {
         self.characterization_observation = Some(observation);
         self
-    }
-
-    #[cfg(test)]
-    fn with_clock(handle: JournalHandle, intent: PumpIntent, clock: Arc<dyn DriverClock>) -> Self {
-        Self {
-            handle,
-            intent,
-            clock,
-            #[cfg(feature = "fixture")]
-            characterization_observation: None,
-            #[cfg(feature = "fixture")]
-            first_normalized_item_observed: false,
-        }
     }
 
     fn next_deadline(&self) -> u64 {
@@ -403,6 +384,3 @@ fn map_journal(error: JournalError) -> PumpJournalError {
         ) => PumpJournalError::Rejected(JournalRejectReason::Other),
     }
 }
-
-#[cfg(test)]
-mod tests;

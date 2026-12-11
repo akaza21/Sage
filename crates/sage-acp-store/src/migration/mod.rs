@@ -23,8 +23,6 @@ pub(crate) mod operation_terminal_index;
 pub(crate) mod paths;
 pub(crate) mod platform;
 pub(crate) mod platform_anchor;
-#[cfg(test)]
-mod portable_coverage_tests;
 pub(crate) mod post_v18;
 pub(crate) mod private_projects;
 pub(crate) mod probe;
@@ -44,8 +42,6 @@ pub(crate) mod test_schema;
 pub(crate) mod title_provenance;
 pub(crate) mod title_source;
 pub(crate) mod tool_result_fold;
-#[cfg(test)]
-mod tool_result_fold_tests;
 pub(crate) mod turn_undo_intent_indexes;
 pub(crate) mod turn_usage_limit_reset;
 pub(crate) mod v18_backup;
@@ -85,9 +81,6 @@ use self::{
 use crate::project_migration;
 #[cfg(test)]
 use rusqlite::OptionalExtension;
-
-#[cfg(test)]
-use self::schema_upgrade::{apply_v7, apply_v8};
 
 #[cfg(all(test, windows))]
 use self::manifest::{ReplacementManifest, write_stage};

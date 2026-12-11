@@ -95,6 +95,9 @@ impl TerminalOutputBuffer {
     }
 
     pub fn page(&self, cursor: u64) -> Result<TerminalOutputPage, TerminalError> {
+        // Read `exited` (Acquire) before locking `ring` so any final chunk
+        // appended before `mark_exited()` (Release) is already visible in `ring`.
+        let process_exited = self.is_exited();
         let ring = self.ring.lock().map_err(|_| TerminalError::Backend)?;
         let end = ring
             .truncations
@@ -113,11 +116,13 @@ impl TerminalOutputBuffer {
             .take(OUTPUT_PAGE_BYTES)
             .copied()
             .collect::<Vec<_>>();
+        let next_cursor = start + bytes.len() as u64;
         Ok(TerminalOutputPage {
-            next_cursor: start + bytes.len() as u64,
+            next_cursor,
             bytes,
             truncations: ring.truncations,
             truncated,
+            exited: process_exited && next_cursor >= end,
         })
     }
 }

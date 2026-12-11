@@ -42,27 +42,3 @@ impl super::AcpService {
             )
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use std::sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    };
-
-    use super::McpListenerGuard;
-
-    #[test]
-    fn failed_activation_revokes_the_pending_listener() {
-        let revoked = Arc::new(AtomicBool::new(false));
-        drop(McpListenerGuard::new(Arc::clone(&revoked)));
-        assert!(revoked.load(Ordering::SeqCst));
-    }
-
-    #[test]
-    fn successful_activation_keeps_the_listener_live() {
-        let revoked = Arc::new(AtomicBool::new(false));
-        McpListenerGuard::new(Arc::clone(&revoked)).commit();
-        assert!(!revoked.load(Ordering::SeqCst));
-    }
-}

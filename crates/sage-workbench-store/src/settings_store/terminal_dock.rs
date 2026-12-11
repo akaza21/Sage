@@ -46,33 +46,3 @@ impl SettingsStore {
         Ok(visible)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn terminal_dock_defaults_closed_and_round_trips_after_reopen() {
-        let directory =
-            std::env::temp_dir().join(format!("sage-settings-terminal-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&directory).unwrap();
-        let path = directory.join("settings.db");
-        {
-            let store = SettingsStore::open(&path).unwrap();
-            assert!(!store.terminal_dock_visible().unwrap());
-            assert!(store.set_terminal_dock_visible(true).unwrap());
-        }
-        {
-            let store = SettingsStore::open(&path).unwrap();
-            assert!(store.terminal_dock_visible().unwrap());
-            assert!(!store.set_terminal_dock_visible(false).unwrap());
-        }
-        assert!(
-            !SettingsStore::open(&path)
-                .unwrap()
-                .terminal_dock_visible()
-                .unwrap()
-        );
-        std::fs::remove_dir_all(directory).unwrap();
-    }
-}

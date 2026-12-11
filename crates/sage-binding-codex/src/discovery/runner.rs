@@ -421,6 +421,3 @@ fn log_request(frame: &OutboundFrame) {
         "Codex discovery request sent"
     );
 }
-
-#[cfg(test)]
-mod tests;

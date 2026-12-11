@@ -5,10 +5,6 @@ use sage_db::database::Database;
 
 use super::{TurnWorkspaceChanges, WorkspaceMark};
 
-#[cfg(test)]
-#[path = "ledger_tests.rs"]
-mod tests;
-
 pub(crate) fn baseline_json(mark: Option<WorkspaceMark>) -> Option<String> {
     mark.and_then(|mark| serde_json::to_string(&mark).ok())
 }

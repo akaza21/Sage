@@ -2,10 +2,6 @@ use std::time::Instant;
 
 use crate::error::AcpHostError;
 
-#[cfg(test)]
-#[path = "browser_shutdown_tests.rs"]
-mod tests;
-
 pub(super) fn close_agent_tabs_once_for_shutdown<I, Claim, Close, Guard>(
     labels: I,
     deadline: Instant,

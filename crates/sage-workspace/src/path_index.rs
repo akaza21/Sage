@@ -2,8 +2,6 @@ pub mod arena;
 mod build;
 pub mod query;
 mod score;
-#[cfg(test)]
-mod tests;
 mod walker;
 
 use std::{

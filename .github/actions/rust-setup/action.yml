@@ -1,8 +1,7 @@
 name: Rust setup
 description: >-
-  Prepares a runner for the Sage Rust jobs: the Linux Tauri system packages,
-  the pinned toolchain from rust-toolchain.toml, the Cargo cache, and the empty
-  frontend directory that tauri::generate_context! needs.
+  Prepares a runner for the Sage Rust jobs: Linux GPUI system libraries,
+  the pinned toolchain from rust-toolchain.toml, and the Cargo cache.
 
 inputs:
   save-cache:
@@ -15,22 +14,28 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Install Linux Tauri dependencies
+    - name: Install Linux GPUI system libraries
       if: runner.os == 'Linux'
       shell: bash
       run: |
         sudo apt-get update
         sudo apt-get install -y \
-          libwebkit2gtk-4.1-dev \
           build-essential \
+          cmake \
           curl \
-          wget \
-          file \
-          libxdo-dev \
+          pkg-config \
+          libasound2-dev \
+          libfontconfig1-dev \
+          libfreetype-dev \
           libssl-dev \
-          libayatana-appindicator3-dev \
-          librsvg2-dev \
-          libasound2-dev
+          libvulkan-dev \
+          libwayland-dev \
+          libx11-dev \
+          libx11-xcb-dev \
+          libxcb1-dev \
+          libxkbcommon-dev \
+          libxkbcommon-x11-dev \
+          libzstd-dev
     - name: Install pinned Rust toolchain
       shell: bash
       run: |
@@ -42,20 +47,8 @@ runs:
         # Branches restore main's cache instead of each writing their own,
         # which would evict it under the repository's 10 GB cache quota. On
         # main, only the jobs pull requests restore save: ci.yml's Linux
-        # rust-lint, rust and rust-bridge jobs and its Windows check. The
-        # after-merge lanes (Windows and macOS Rust, native, CDP) never save;
-        # no pull request reads their caches, and they would push the others
-        # out of the quota.
+        # Rust jobs and its Windows check. After-merge lanes (Windows and
+        # macOS Rust) never save so they cannot evict PR caches.
         save-if: ${{ inputs.save-cache == 'true' && github.ref == 'refs/heads/main' }}
         cache-on-failure: true
-        # Keep Sage's own build outputs too. tauri::generate_context! writes
-        # the window icon into the crate's OUT_DIR while rustc runs, and
-        # Cargo marks a crate stale when an input is newer than the start of
-        # its compile. When the restored cache has no OUT_DIR, the first
-        # test phase creates that file and the next phase recompiles the
-        # whole crate (about two and a half minutes on ubuntu-latest).
         cache-workspace-crates: true
-    - name: Create Tauri frontend placeholder
-      shell: bash
-      run: >-
-        node -e "require('node:fs').mkdirSync('dist', { recursive: true })"

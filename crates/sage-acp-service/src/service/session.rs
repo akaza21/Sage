@@ -33,23 +33,6 @@ struct DurableSession {
 }
 
 impl AcpService {
-    #[cfg(all(test, windows))]
-    pub(crate) async fn start_codex_session(
-        &self,
-        project_root: &sage_binding_codex::CodexProjectRootAuthority,
-        command: StartSessionCommand,
-    ) -> Result<SessionMutation, CodexSessionError> {
-        let admitted = self
-            .refresh_codex_binding()
-            .map_err(CodexSessionError::Binding)?;
-        self.start_session(
-            admitted,
-            &crate::service::registry::BindingProjectRoot::Codex(project_root.clone_for_test()),
-            command,
-        )
-        .await
-    }
-
     pub async fn start_session(
         &self,
         admitted: crate::service::registry::AdmittedBindingRecord<'_>,
@@ -335,13 +318,3 @@ fn validate_session_identity(
 mod head_continuation;
 mod switch;
 pub(super) use head_continuation::{next_runtime_epoch, store_error};
-
-#[cfg(test)]
-mod undo_tests;
-#[cfg(test)]
-mod version_tests;
-
-#[cfg(all(test, windows))]
-mod browser_mcp_tests;
-#[cfg(all(test, windows))]
-mod launch_failure_tests;

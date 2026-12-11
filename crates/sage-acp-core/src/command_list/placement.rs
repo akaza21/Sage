@@ -231,6 +231,3 @@ pub fn place_commands(
     recompute_placement(&mut commands, table, running, supports);
     commands
 }
-
-#[cfg(test)]
-mod tests;

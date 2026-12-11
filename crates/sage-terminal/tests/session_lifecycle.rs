@@ -157,11 +157,36 @@ async fn real_pty_lifecycle_env_allowlist_and_descendant_containment() {
         &auth,
         &scope,
         c2.handle,
-        if cfg!(windows) { "exit\r\n" } else { "exit\n" },
+        if cfg!(windows) {
+            "echo EXIT_%NoDefaultCurrentDirectoryInExePath%_MARKER & exit\r\n"
+        } else {
+            "printf 'EXIT_%s_MARKER\\n' 1 && exit\n"
+        },
     )
     .await
     .unwrap();
     let end_deadline = Instant::now() + Duration::from_secs(10);
+    let mut exit_cursor = 0u64;
+    let mut drained = Vec::new();
+    let mut saw_exited = false;
+    while !saw_exited {
+        assert!(
+            Instant::now() < end_deadline,
+            "shell output stream did not report exited"
+        );
+        let page = port
+            .read_output(&auth, &scope, c2.handle, exit_cursor, true)
+            .await
+            .unwrap();
+        exit_cursor = page.next_cursor;
+        drained.extend_from_slice(&page.bytes);
+        saw_exited = page.exited;
+    }
+    assert!(
+        String::from_utf8_lossy(&drained).contains("EXIT_1_MARKER"),
+        "final expanded output before exit was truncated: {:?}",
+        String::from_utf8_lossy(&drained)
+    );
     while port.write_input(&auth, &scope, c2.handle, "x").await != Err(TerminalError::Ended) {
         assert!(Instant::now() < end_deadline, "shell did not report Ended");
         tokio::time::sleep(Duration::from_millis(25)).await;

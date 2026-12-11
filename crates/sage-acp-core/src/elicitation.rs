@@ -62,6 +62,3 @@ pub fn accepted(form: &UserInputRequest, answers: &UserInputAnswers) -> Value {
 pub fn refused(declined: bool) -> Value {
     json!({"action": if declined { "decline" } else { "cancel" }})
 }
-
-#[cfg(test)]
-mod tests;

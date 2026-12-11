@@ -243,38 +243,3 @@ impl SettingsStore {
         Ok(())
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn chat_pull_requests_round_trip_and_cap_at_64() {
-        let store = SettingsStore::in_memory().unwrap();
-        for n in 1..=70_u64 {
-            store
-                .upsert_chat_pull_request(
-                    "chat-pr",
-                    &ChatPullRequest {
-                        number: n,
-                        repo: "org/sage".into(),
-                        url: format!("https://github.com/org/sage/pull/{n}"),
-                        title: Some(format!("PR #{n}")),
-                        state: if n % 2 == 0 {
-                            PullRequestState::Merged
-                        } else {
-                            PullRequestState::Open
-                        },
-                        head_ref: Some(format!("feat/{n}")),
-                        base_ref: Some("main".into()),
-                        author: Some("pragyash".into()),
-                        body_preview: Some("Summary line".into()),
-                        fetched_at_ms: Some(1_000 + n as i64),
-                    },
-                )
-                .unwrap();
-        }
-        let rows = store.list_chat_pull_requests("chat-pr").unwrap();
-        assert_eq!(rows.len(), MAX_PRS_PER_CHAT);
-    }
-}

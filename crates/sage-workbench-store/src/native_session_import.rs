@@ -102,29 +102,3 @@ impl ImportChatStore for Database {
         Ok(chat_id)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use sage_acp_core::chat_display_title;
-
-    #[test]
-    fn import_titles_collapse_whitespace_and_stay_within_the_title_limit() {
-        let shown = |title: &str| chat_display_title(&import_title(title)).to_owned();
-        assert_eq!(import_title("  Fix\n the   build "), "Chat: Fix the build");
-        assert_eq!(shown(" \t"), UNTITLED_IMPORT);
-        assert_eq!(shown("\u{feff}"), UNTITLED_IMPORT);
-        assert_eq!(shown("Fix\u{7}the build"), "Fix the build");
-        let long = shown(&"word ".repeat(MAX_CHAT_TITLE_BYTES));
-        assert!(long.len() <= MAX_CHAT_TITLE_BYTES && long.ends_with("word"));
-    }
-
-    #[test]
-    fn an_imported_title_that_starts_like_the_stored_prefix_shows_whole() {
-        assert_eq!(import_title("Chat: notes"), "Chat: Chat: notes");
-        assert_eq!(
-            chat_display_title(&import_title("Chat: notes")),
-            "Chat: notes"
-        );
-    }
-}

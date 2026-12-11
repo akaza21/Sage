@@ -406,7 +406,3 @@ fn canonical_origin(origin: &str) -> Result<String, SitePermissionError> {
         _ => Err(SitePermissionError::InvalidOrigin),
     }
 }
-
-#[cfg(test)]
-#[path = "site_permissions/tests.rs"]
-mod tests;

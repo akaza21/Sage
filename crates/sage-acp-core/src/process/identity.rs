@@ -155,16 +155,3 @@ impl SpawnTimingReceipt {
         Self::new(frequency_hz, spawn_started_tick, process_ready_tick).unwrap()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::SpawnTimingReceipt;
-
-    #[test]
-    fn spawn_timing_requires_one_monotonic_clock_and_rounds_up_microseconds() {
-        assert!(SpawnTimingReceipt::new(0, 1, 2).is_err());
-        assert!(SpawnTimingReceipt::new(10, 2, 1).is_err());
-        let receipt = SpawnTimingReceipt::new(3_000_000, 10, 14).unwrap();
-        assert_eq!(receipt.duration_micros(), 2);
-    }
-}

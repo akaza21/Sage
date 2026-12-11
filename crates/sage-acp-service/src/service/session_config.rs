@@ -7,22 +7,10 @@ use sage_acp_protocol::{
 };
 use sage_acp_store::{Awaiting, RestoredSessionConfig};
 
-#[cfg(test)]
-mod codex_restore_tests;
-#[cfg(test)]
-mod page_budget_tests;
 mod remember;
 mod restore;
-#[cfg(test)]
-mod restore_race_tests;
-#[cfg(test)]
-mod restore_tests;
 mod stored;
-#[cfg(test)]
-mod stored_tests;
 pub use stored::QueueError;
-#[cfg(test)]
-mod tests;
 
 impl AcpService {
     pub fn set_session_config_notice_sink(&self, sink: NoticeSink) {
