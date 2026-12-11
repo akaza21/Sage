@@ -64,6 +64,7 @@ export function WorkbenchEditorBody({
         className="workbench__body"
         style={bodyStyle}
         data-editor-tools={editorToolMode}
+        data-sidebar-open={sidebarOpen ? "true" : undefined}
       >
         <ExplorerReleasesOpenFiles.Provider value={true}>
           <RightSidebar compact={compact} />

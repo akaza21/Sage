@@ -59,7 +59,7 @@
 
 .scm-scope-bar__clear,
 .editor-chat-popover__icon-btn {
-  display: inline-grid;
+  display: grid;
   width: 24px;
   height: 24px;
   flex: 0 0 auto;
@@ -68,7 +68,7 @@
   border: 0;
   border-radius: var(--radius-sm);
   color: var(--color-text-secondary);
-  background: transparent;
+  background: none;
   cursor: pointer;
 }
 
@@ -125,7 +125,8 @@
   min-height: 0;
 }
 
-.editor-diff-review-shell {
+.editor-diff-review-shell,
+.editor-chat-popover {
   display: flex;
   flex-direction: column;
 }
@@ -149,11 +150,11 @@
   flex: 1 1 0;
   min-width: 0;
   min-height: 0;
-  contain: layout style paint;
+  contain: content;
 }
 
 .editor-diff-review-bar {
-  container: editor-diff-review-bar / inline-size;
+  container-type: inline-size;
   display: flex;
   flex: 0 0 auto;
   flex-wrap: wrap;
@@ -171,9 +172,6 @@
 .editor-diff-review-bar__label {
   color: var(--color-text-primary);
   font-weight: var(--font-weight-medium);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .editor-diff-review-bar__sep {
@@ -200,7 +198,7 @@
   background: var(--color-surface);
 }
 
-.editor-diff-review-bar__btn:hover:not(:disabled) {
+.editor-diff-review-bar__btn:hover:enabled {
   background: var(--color-fill-soft);
 }
 
@@ -230,7 +228,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-@container editor-diff-review-bar (max-width: 540px) {
+@container (max-width: 540px) {
   .editor-diff-review-bar__label,
   .editor-diff-review-bar__sep {
     display: none;
@@ -255,8 +253,6 @@
 }
 
 .editor-chat-popover {
-  display: flex;
-  flex-direction: column;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
@@ -269,13 +265,13 @@
   position: fixed;
   z-index: var(--z-popover);
   right: var(--space-3);
-  bottom: calc(var(--status-bar-height, 24px) + var(--space-3));
+  bottom: calc(var(--status-bar-height) + var(--space-3));
   box-shadow: var(--elevation-popover);
 }
 
 .editor-chat-popover--floating {
-  width: min(var(--editor-chat-w, 380px), calc(100vw - var(--space-6)));
-  height: min(var(--editor-chat-h, 480px), calc(100vh - 96px));
+  width: min(var(--editor-chat-w, 380px), 100vw - var(--space-6));
+  height: min(var(--editor-chat-h, 480px), 100vh - 96px);
   border-radius: var(--radius-lg);
   transform: translate3d(
     var(--editor-chat-x, 0px),
@@ -284,7 +280,7 @@
   );
 }
 
-:root[data-editor-review="docked"]
+[data-editor-review="docked"]
   .workbench--editor:not(.workbench--compact)
   .workbench__body[data-editor-tools] {
   grid-auto-flow: column;
@@ -297,9 +293,15 @@
   touch-action: none;
 }
 
-.editor-chat-popover__resize[tabindex="0"]:focus-visible {
+.editor-chat-popover__resize:focus-visible {
   outline: var(--focus-ring);
   outline-offset: -2px;
+}
+
+.editor-chat-popover__dock-resize {
+  inset: 0 auto 0 -3px;
+  width: 7px;
+  cursor: ew-resize;
 }
 
 .editor-chat-popover__dock-resize:is(:hover, :focus-visible) {
@@ -311,9 +313,7 @@
   position: relative;
   grid-row: 1;
   grid-column: 4;
-  height: 100%;
   border-width: 0 0 0 1px;
-  border-radius: var(--radius-none);
 }
 
 .editor-chat-popover__header {
@@ -322,7 +322,7 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  height: var(--tab-height, 35px);
+  height: var(--tab-height);
   padding: 0 var(--space-2) 0 var(--space-3);
   border-bottom: 1px solid var(--color-border-subtle);
   background: var(--color-panel);
@@ -338,6 +338,7 @@
   cursor: grabbing;
 }
 
+.editor-diff-review-bar__label,
 .editor-chat-popover__title,
 .editor-chat-pill__title {
   overflow: hidden;
@@ -372,7 +373,7 @@
   width: 7px;
   height: 7px;
   flex: 0 0 auto;
-  border-radius: var(--radius-circle);
+  border-radius: var(--radius-pill);
   background: var(--color-text-muted);
 }
 
@@ -380,10 +381,6 @@
   background: var(--color-accent);
   animation: sage-working-pulse var(--motion-duration-pulse) ease-in-out
     infinite;
-}
-
-.editor-chat-popover__body {
-  overflow: hidden;
 }
 
 .editor-chat-pill {
@@ -411,14 +408,21 @@
 }
 
 @media (max-width: 960px) {
+  .workbench__body[data-sidebar-open="true"] .editor-chat-popover--docked {
+    position: fixed;
+    z-index: var(--z-popover-card);
+    inset: var(--chrome-row-height) 0 var(--status-bar-height) auto;
+    width: min(360px, 100vw - var(--space-4));
+    box-shadow: var(--elevation-popover);
+  }
+}
+
+@media (max-width: 760px) {
   .editor-chat-popover--docked {
     position: fixed;
     z-index: var(--z-popover-card);
-    top: var(--chrome-row-height);
-    right: 0;
-    bottom: var(--status-bar-height, 24px);
-    width: min(360px, calc(100vw - var(--space-4)));
-    height: auto;
+    inset: var(--chrome-row-height) 0 var(--status-bar-height) auto;
+    width: min(360px, 100vw - var(--space-4));
     box-shadow: var(--elevation-popover);
   }
 }

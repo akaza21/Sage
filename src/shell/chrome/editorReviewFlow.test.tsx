@@ -1145,4 +1145,61 @@ describe("Option C Editor review flow", () => {
       chatBody,
     );
   });
+
+  it("auto-collapses sidebarOpen when docking at <= 960px and leaves it open above 960px", () => {
+    const prevWidth = window.innerWidth;
+    const setWidth = (width: number) => {
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        writable: true,
+        value: width,
+      });
+    };
+    try {
+      seedWorkbench({ sidebarOpen: true });
+      setWidth(820);
+      enterEditorReviewSession({
+        projectId: "proj-1",
+        chatId: "chat-1",
+        scope: "thisTurn",
+        files: [{ resource: FILE_A }],
+        popoverMode: "floating",
+      });
+      const { unmount } = render(<EditorChatPopover />);
+      fireEvent.click(
+        screen.getByRole("button", { name: "Dock chat to right" }),
+      );
+      expect(useWorkbenchStore.getState().sidebarOpen).toBe(false);
+
+      // Re-open sidebar, minimize to pill, and dock from pill at 960px.
+      act(() => {
+        useWorkbenchStore.setState({ sidebarOpen: true });
+        useEditorReviewScopeStore.getState().setPopoverMode("pill");
+      });
+      setWidth(960);
+      fireEvent.click(
+        screen.getByRole("button", { name: "Dock chat to right" }),
+      );
+      expect(useWorkbenchStore.getState().sidebarOpen).toBe(false);
+      unmount();
+
+      // Above 960px, docking leaves sidebarOpen untouched.
+      seedWorkbench({ sidebarOpen: true });
+      setWidth(1280);
+      enterEditorReviewSession({
+        projectId: "proj-1",
+        chatId: "chat-1",
+        scope: "thisTurn",
+        files: [{ resource: FILE_A }],
+        popoverMode: "floating",
+      });
+      render(<EditorChatPopover />);
+      fireEvent.click(
+        screen.getByRole("button", { name: "Dock chat to right" }),
+      );
+      expect(useWorkbenchStore.getState().sidebarOpen).toBe(true);
+    } finally {
+      setWidth(prevWidth);
+    }
+  });
 });

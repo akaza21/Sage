@@ -1,4 +1,4 @@
-export const RENDERER_CACHE_BUDGET_BYTES = 40 * 1024 * 1024;
+const RENDERER_CACHE_BUDGET_BYTES = 40 * 1024 * 1024;
 const MAX_EVICTION_STEPS = 512;
 
 export interface RendererCacheHandle {
@@ -10,7 +10,6 @@ export interface RendererCacheHandle {
 }
 
 const caches = new Map<string, RendererCacheHandle>();
-let budgetBytes = RENDERER_CACHE_BUDGET_BYTES;
 let touchClock = 0;
 
 /** Returns a strictly increasing logical timestamp for cross-cache LRU order. */
@@ -26,20 +25,12 @@ export function registerRendererCache(handle: RendererCacheHandle): () => void {
   };
 }
 
-export function totalRendererCacheBytes(): number {
+function totalRendererCacheBytes(): number {
   let total = 0;
   for (const handle of caches.values()) {
     total += Math.max(0, handle.bytes());
   }
   return total;
-}
-
-export function rendererCacheBreakdown(): Record<string, number> {
-  const out: Record<string, number> = {};
-  for (const [id, handle] of caches) {
-    out[id] = Math.max(0, handle.bytes());
-  }
-  return out;
 }
 
 /**
@@ -50,7 +41,7 @@ export function rendererCacheBreakdown(): Record<string, number> {
 export function enforceRendererCacheBudget(): void {
   for (let step = 0; step < MAX_EVICTION_STEPS; step += 1) {
     const before = totalRendererCacheBytes();
-    if (before <= budgetBytes) return;
+    if (before <= RENDERER_CACHE_BUDGET_BYTES) return;
     let victim: RendererCacheHandle | null = null;
     let oldest = Number.POSITIVE_INFINITY;
     for (const handle of caches.values()) {
@@ -64,20 +55,6 @@ export function enforceRendererCacheBudget(): void {
     if (!victim || !victim.evictOldest()) return;
     if (totalRendererCacheBytes() >= before) return;
   }
-}
-
-export function clearAllRendererCaches(): void {
-  for (const handle of caches.values()) {
-    handle.clear();
-  }
-}
-
-export function setRendererCacheBudgetForTest(bytes: number): void {
-  budgetBytes = Math.max(0, bytes);
-}
-
-export function resetRendererCacheBudgetForTest(): void {
-  budgetBytes = RENDERER_CACHE_BUDGET_BYTES;
 }
 
 export interface ManagedLruMap<V> {

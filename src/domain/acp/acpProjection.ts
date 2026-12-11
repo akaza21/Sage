@@ -54,7 +54,7 @@ export type SafeResourceLocation =
 /** Byte cap of a running tool's status line; native `TOOL_PROGRESS_BYTES`. */
 export const TOOL_PROGRESS_BYTES = 512;
 
-export interface ToolOutputSpillRef {
+interface ToolOutputSpillRef {
   digest: string;
   totalBytes: number;
   lines: number;

@@ -1,4 +1,5 @@
 import {
+  setWorkbenchSidebarOpen,
   useOpenProjectId,
   useProjectTransitioning,
 } from "../../app/workbenchReads";
@@ -50,7 +51,7 @@ const loadChatSurface = () =>
   }));
 
 const noop = () => undefined;
-const plural = (n: number, w: string) => `${n} ${n === 1 ? w : `${w}s`}`;
+const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 const TERMINAL_RE =
   /^(completed|interrupted|cancelled|failed|deliveryUnknown)$/;
 
@@ -94,21 +95,21 @@ export function EditorChatPopover() {
     [chatId],
   );
   const working =
-    useStore(projectionStore, ({ page }) =>
-      Boolean(
+    useStore(
+      projectionStore,
+      ({ page }) =>
         page?.chatId === chatId &&
         page.turns.some(
           (t) =>
             t.sessionId === page.currentSessionId && !TERMINAL_RE.test(t.state),
         ),
-      ),
-    ) || Boolean(chatUi?.sending);
+    ) || !!chatUi?.sending;
 
   const mode = session?.popoverMode;
   const isFloating = mode === "floating";
   const isDocked = mode === "docked";
   const activeSession = activeReviewSession(session, projectId);
-  const open = Boolean(activeSession) && (isFloating || isDocked);
+  const open = !!activeSession && (isFloating || isDocked);
   useNotificationVisibility(
     chatId ? [chatId] : [],
     open && !projectTransitioning,
@@ -127,11 +128,7 @@ export function EditorChatPopover() {
   useEffect(
     () => () => {
       queueMicrotask(() => {
-        if (
-          globalThis.document?.querySelector(
-            ".workbench:not(.workbench--editor)",
-          )
-        )
+        if (document.querySelector(".workbench:not(.workbench--editor)"))
           clearEditorReviewSession();
       });
     },
@@ -145,8 +142,14 @@ export function EditorChatPopover() {
     return null;
   }
 
-  const setMode = (next: "docked" | "pill" | "closed") => () =>
-    setPopoverMode(next);
+  const setMode =
+    (next: "docked" | "pill" | "closed", fromFloat?: boolean) => () => {
+      if (next === "docked") {
+        if (globalThis.innerWidth <= 960) setWorkbenchSidebarOpen(false);
+        if (fromFloat) rz.toDocked();
+      }
+      setPopoverMode(next);
+    };
 
   const title = reviewChatTitle(rawTitle);
   const fileCount = reviewSessionFiles(activeSession).length;
@@ -188,9 +191,9 @@ export function EditorChatPopover() {
           <span className="editor-chat-pill__title" title={title}>
             {title}
           </span>
-          {fileCount > 0 || commentCount > 0 ? (
+          {fileCount + commentCount > 0 ? (
             <span className="editor-chat-pill__meta">
-              {fileCount > 0 ? ` · ${plural(fileCount, "file")}` : ""}
+              {fileCount ? ` · ${plural(fileCount, "file")}` : ""}
               {commentCount ? ` · ${plural(commentCount, "comment")}` : ""}
             </span>
           ) : null}
@@ -220,7 +223,7 @@ export function EditorChatPopover() {
       aria-label={`Agent chat: ${title}`}
       data-popover-mode={mode}
       onKeyDown={(e) => {
-        if (e.key === "Escape" && !e.defaultPrevented && open) {
+        if (e.key === "Escape" && !e.defaultPrevented) {
           e.preventDefault();
           setPopoverMode("pill");
           requestAnimationFrame(() => {
@@ -252,10 +255,7 @@ export function EditorChatPopover() {
             <IconBtn
               label="Dock chat to right"
               title="Dock to right edge"
-              onClick={() => {
-                rz.toDocked();
-                setPopoverMode("docked");
-              }}
+              onClick={setMode("docked", true)}
               icon={PanelRightClose}
             />
           ) : (
@@ -284,16 +284,11 @@ export function EditorChatPopover() {
       </header>
       <AgentChatOwnerScopeContext value>
         <AgentSessionChromeContext value={noop}>
-          <div
-            className="editor-chat-popover__body"
-            data-chat-id={activeSession.chatId}
-          >
+          <div className="editor-chat-popover__body" data-chat-id={chatId!}>
             <LazyModuleBoundary<{ chatId: string }>
               label="Agent chat"
               load={loadChatSurface}
-              render={(ChatSurface) => (
-                <ChatSurface chatId={activeSession.chatId} />
-              )}
+              render={(ChatSurface) => <ChatSurface chatId={chatId!} />}
             />
           </div>
         </AgentSessionChromeContext>
@@ -301,7 +296,6 @@ export function EditorChatPopover() {
       {isDocked ? (
         <div
           className="editor-chat-popover__resize editor-chat-popover__dock-resize"
-          style={{ top: 0, bottom: 0, left: -3, width: 7, cursor: "ew-resize" }}
           role="separator"
           aria-orientation="vertical"
           aria-label="Resize docked chat panel"

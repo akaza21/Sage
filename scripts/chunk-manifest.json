@@ -11,7 +11,7 @@
       "priority": 1,
       "comment": "Shared page-layer state and the shared Notice belong to the shell, not Agent UI, so Editor notices never load the Agent chunk.",
       "modules": [
-        "src/app/rendererCacheBudget.ts",
+        "src/shared/state/rendererCacheBudget.ts",
         "src/domain/acp/acpSessionConfig.ts",
         "src/features/chat/acp/state/acpProjectionBytes.ts",
         "src/features/chat/acp/state/acpProjectionCache.ts",
@@ -799,7 +799,6 @@
       "src/services/acpFileSnapshot.ts",
       "src/shell/Workbench.tsx",
       "src/shell/agent/AgentWorkbenchBody.tsx",
-      "src/shell/agent/agentChatSplitStore.ts",
       "src/ui/SearchablePickerPopover.tsx"
     ],
     "foldedIntoDeferredJs": [

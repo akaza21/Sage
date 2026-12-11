@@ -1,6 +1,6 @@
 export const REFRESH_DEBOUNCE_MS = 50;
 
-export interface ScheduleRefreshOptions {
+interface ScheduleRefreshOptions {
   delayMs?: number;
   trailing?: boolean;
   maxWaitMs?: number;

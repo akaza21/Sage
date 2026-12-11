@@ -49,15 +49,19 @@ import {
   tab as makeTab,
 } from "../../../test/__tests__/factories";
 
-const nativeAccess = vi.hoisted(() => ({ refuse: false }));
+const nativeAccess = vi.hoisted(() => ({
+  refuse: false,
+  modes: new Map<string, string>(),
+}));
 
 // The browser runtime has no native chat access; this stands in for it.
 vi.mock("../../../ports/chatAccessChanges", () => ({
   chatAccessChanges: () => ({
-    get: async () => null,
-    set: async () => {
+    get: async (sessionId: string) => nativeAccess.modes.get(sessionId) ?? null,
+    set: async (sessionId: string, mode: string) => {
       if (nativeAccess.refuse) throw new Error("Chat access refused.");
-      return null;
+      nativeAccess.modes.set(sessionId, mode);
+      return mode;
     },
     prepare: () => Promise.reject(new Error("Not confirmed in tests.")),
     grant: () => Promise.reject(new Error("Not confirmed in tests.")),
@@ -173,6 +177,7 @@ async function existingSessionlessChat() {
 
 beforeEach(async () => {
   nativeAccess.refuse = false;
+  nativeAccess.modes.clear();
   useSideChatState.setState({ sides: [], pairedId: null, pendingClose: null });
   resetBrowserDesktopForTests();
   useWorkbenchStore.setState(initialState, true);

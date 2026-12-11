@@ -502,9 +502,11 @@ it("keeps projection listeners warm across Editor switch with zero refetches on 
       }),
     );
   });
-  expect(
-    acpProjectionStoreFor("chat-a").getState().page?.projectionRevision,
-  ).toBe("2");
+  await waitFor(() => {
+    expect(
+      acpProjectionStoreFor("chat-a").getState().page?.projectionRevision,
+    ).toBe("2");
+  });
   expect(
     acpProjectionStoreFor("chat-a").getState().page?.turns[0]?.items[0],
   ).toMatchObject({

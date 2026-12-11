@@ -38,18 +38,18 @@ const KEYS = ["x", "y", "w", "h"] as const;
 const cl = (v: number, lo: number, hi: number) =>
   Math.min(hi, Math.max(lo, Math.round(v)));
 const lim = () => {
-  const vw = globalThis.innerWidth || 1380;
+  const vw = innerWidth || 1380;
   return [
     Math.max(280, Math.min(820, vw - 360)),
     Math.max(300, vw - 24),
-    Math.max(260, (globalThis.innerHeight || 888) - 88),
+    Math.max(260, (innerHeight || 888) - 88),
   ] as const;
 };
 
 const queryEditorDock = () =>
-  globalThis.document?.querySelector<HTMLElement>(
+  document.querySelector<HTMLElement>(
     ".workbench--editor .workbench__body[data-editor-tools]",
-  ) ?? null;
+  );
 
 const setDock = (w: number | null) => {
   const s = queryEditorDock()?.style;

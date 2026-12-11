@@ -1,6 +1,5 @@
 import { isolateHistory } from "@codemirror/commands";
 import {
-  Compartment,
   Prec,
   RangeSetBuilder,
   StateEffect,
@@ -20,6 +19,7 @@ import {
   type ViewUpdate,
 } from "@codemirror/view";
 
+import { gitGutterCompartment } from "../editor/editorStateCache";
 import {
   GitGutterPeek,
   MAX_PEEK_LINES,
@@ -362,7 +362,6 @@ export function attachGitGutter(
   knownText: KnownText = () => null,
 ): GitGutter {
   attached.get(view)?.destroy();
-  const compartment = new Compartment();
   const sink: ResultSink = { current: () => undefined };
   const connection = pool.connect((result) => sink.current(result));
   const extension: Extension = [
@@ -373,7 +372,10 @@ export function attachGitGutter(
     driver(connection, sink, knownText),
   ];
   view.dispatch({
-    effects: StateEffect.appendConfig.of(compartment.of(extension)),
+    effects:
+      gitGutterCompartment.get(view.state) === undefined
+        ? StateEffect.appendConfig.of(gitGutterCompartment.of(extension))
+        : gitGutterCompartment.reconfigure(extension),
   });
   let destroyed = false;
   const gutterHandle: GitGutter = {
@@ -388,7 +390,7 @@ export function attachGitGutter(
       attached.delete(view);
       connection.close();
       try {
-        view.dispatch({ effects: compartment.reconfigure([]) });
+        view.dispatch({ effects: gitGutterCompartment.reconfigure([]) });
       } catch {
         // The editor was destroyed first, taking the gutter with it.
       }

@@ -193,20 +193,16 @@ export function ScopedSourceControlHost({
           >
             {(
               [
-                [
-                  "thisTurn",
-                  "This turn",
-                  reviewFilesForScope(activeSession, "thisTurn").length,
-                ],
-                [
-                  "thisChat",
-                  "This chat",
-                  reviewFilesForScope(activeSession, "thisChat").length,
-                ],
-                ["allGit", "All Git", allGitCount],
+                ["thisTurn", "This turn"],
+                ["thisChat", "This chat"],
+                ["allGit", "All Git"],
               ] as const
-            ).map(([id, label, count]) => {
+            ).map(([id, label]) => {
               const active = activeSession.scope === id;
+              const count =
+                id === "allGit"
+                  ? allGitCount
+                  : reviewFilesForScope(activeSession, id).length;
               return (
                 <button
                   key={id}
