@@ -3749,6 +3749,7 @@ dependencies = [
  "sage-acp-store",
  "sage-domain",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

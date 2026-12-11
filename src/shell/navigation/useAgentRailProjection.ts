@@ -22,9 +22,9 @@ export function mirrorAgentRailStatuses(pages: readonly AcpChatStatus[]) {
     const page = byId.get(tab.id);
     if (!page) return tab;
     const turn = page.latestTurn;
-    // Consume Rust-projected rail status and attention directly (`sage-ui-model`).
-    const { status, attention } = page.rail;
-    setAgentRailAttention(page.chatId, attention);
+    // Consume Rust-projected rail status, attention, label, and live directly (`sage-ui-model`).
+    const { status, attention, label, live } = page.rail;
+    setAgentRailAttention(page.chatId, attention, { label, live });
     const metadataChanged = tab.title !== page.title || tab.status !== status;
     const updatedAt = turn
       ? Math.max(

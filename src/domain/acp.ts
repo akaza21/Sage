@@ -294,7 +294,7 @@ export type AcpCommandFailure = AcpCommandFailureDetail & {
 };
 
 interface AcpChatRailStatus {
-  status: "idle" | "working" | "waiting" | "recovering" | "complete" | "failed";
+  status: "idle" | "working" | "waiting" | "complete" | "failed";
   attention?: "approval" | "input" | "signIn";
   label: string;
   live: boolean;

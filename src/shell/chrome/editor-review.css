@@ -410,7 +410,7 @@
   cursor: pointer;
 }
 
-@media (max-width: 760px) {
+@media (max-width: 960px) {
   .editor-chat-popover--docked {
     position: fixed;
     z-index: var(--z-popover-card);

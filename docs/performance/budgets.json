@@ -5,7 +5,7 @@
     "webInitialStaticClosureGzipBytes": 97800,
     "webPathJsGzipBytes": {
       "initial": 97800,
-      "agentOneChat": 212600,
+      "agentOneChat": 213000,
       "editorShell": 148000,
       "editorDiff": 152500,
       "editorSearch": 154500,
@@ -530,8 +530,8 @@
       },
       {
         "group": "file-surface",
-        "maxGzipBytes": 8100,
-        "reason": "File resource surface, clickable breadcrumbs, editor host, calm binary notice and lazy ImageFileSurface dispatch; loads only when a File opens."
+        "maxGzipBytes": 8120,
+        "reason": "File resource surface, clickable breadcrumbs, editor host, calm binary notice and lazy ImageFileSurface dispatch; loads only when a File opens. Measured 8104 B on origin/main (c4dfc864a)."
       },
       {
         "group": "image-file-surface",

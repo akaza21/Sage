@@ -11,7 +11,7 @@ import {
 } from "./agentRailInteractions";
 import { sessionRailPill } from "../../features/chat/acp/controls/sessionRail";
 import {
-  agentRailTrailingState,
+  chatRowTrailingState,
   compareAgentRailViewChats,
 } from "./agentRailStatusView";
 import { mirrorAgentRailStatus } from "./useAgentRailProjection";
@@ -146,10 +146,22 @@ function fakeNativeRail(
         : turn?.signIn
           ? "signIn"
           : undefined;
+  const label =
+    status === "failed" && attention === "signIn"
+      ? "Sign in"
+      : status === "working"
+        ? "Working…"
+        : status === "waiting"
+          ? "Waiting"
+          : status === "failed"
+            ? "Failed"
+            : status === "complete"
+              ? "Done"
+              : "";
   return {
     status,
     ...(attention ? { attention } : {}),
-    label: "",
+    label,
     live: status === "working" || status === "waiting",
   };
 }
@@ -198,9 +210,10 @@ it("labels a sign-in failure Sign in, not Failed", () => {
   seed();
   const { result } = renderHook(() => useAgentRailInteractions());
   const tab = mirrorLatest({ ...settled, state: "failed", signIn: true });
-  const attention = result.current.attention.get("chat-1");
+  const rail = result.current.railMeta.get("chat-1");
+  expect(rail).toEqual({ label: "Sign in", live: false });
   expect(
-    agentRailTrailingState({ status: tab.status, unread: false, attention }),
+    chatRowTrailingState(tab, tab.status, false, result.current, new Map()),
   ).toEqual({ kind: "failed", label: "Sign in" });
   mirrorLatest({ ...settled, state: "failed" });
   expect(result.current.attention.get("chat-1")).toBeUndefined();

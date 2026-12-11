@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 
+import type { SessionStatus } from "../../domain/chat";
 import type { AgentRailChat } from "../../domain/project";
 import {
-  agentRailTrailingState,
+  chatRowTrailingState,
   compareAgentRailViewChats,
 } from "./agentRailStatusView";
 
@@ -10,27 +11,42 @@ function chat(id: string, position: number, updatedAt?: number): AgentRailChat {
   return { id, title: id, pinned: false, position, updatedAt };
 }
 
+const trailing = (status: SessionStatus | undefined, unread: boolean) =>
+  chatRowTrailingState(
+    { id: "c1", status, finishedAt: undefined },
+    status,
+    false,
+    {
+      unread: unread ? new Set(["c1"]) : new Set(),
+      attention: new Map(),
+      railMeta: new Map(),
+    },
+    new Map(),
+  );
+
 describe("agent rail status view", () => {
   it("chooses one trailing state: attention, then activity, then unread", () => {
-    expect(agentRailTrailingState({ status: "failed", unread: true })).toEqual({
+    expect(trailing("failed", true)).toEqual({
       kind: "failed",
       label: "Failed",
     });
-    expect(agentRailTrailingState({ status: "waiting", unread: true })).toEqual(
-      { kind: "waiting", label: "Waiting" },
-    );
-    expect(agentRailTrailingState({ status: "working", unread: true })).toEqual(
-      { kind: "working", label: "Working…" },
-    );
-    expect(
-      agentRailTrailingState({ status: "recovering", unread: true }),
-    ).toEqual({ kind: "recovering", label: "Recovering" });
-    expect(
-      agentRailTrailingState({ status: "complete", unread: true }),
-    ).toEqual({ kind: "unread", label: "Unread" });
-    expect(
-      agentRailTrailingState({ status: "idle", unread: false }),
-    ).toBeNull();
+    expect(trailing("waiting", true)).toEqual({
+      kind: "waiting",
+      label: "Waiting",
+    });
+    expect(trailing("working", true)).toEqual({
+      kind: "working",
+      label: "Working…",
+    });
+    expect(trailing("recovering", true)).toEqual({
+      kind: "recovering",
+      label: "Recovering",
+    });
+    expect(trailing("complete", true)).toEqual({
+      kind: "unread",
+      label: "Unread",
+    });
+    expect(trailing("idle", false)).toBeNull();
   });
 
   it("orders by last update, or by the person's own order", () => {

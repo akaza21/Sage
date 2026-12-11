@@ -302,7 +302,9 @@ impl ChatViewModelCache {
 
 ### 5.4 Incremental Adoption Without Dual-Ownership Limbo
 
-- **Rule:** When a `sage-ui-model` slice lands in WS-4 (Transcript + Composer) or WS-5 (Workbench Shell), the corresponding TS reducer (`acpTurnState.ts`, `toolActivityRollup.ts`, `chatAccessDrafts.ts`, `agentChatSplit.ts`) is **deleted or reduced to a thin render adapter in the same PR** — never maintaining parallel TS and Rust projection logic.
+- **Rule:** Never maintain parallel TS and Rust projection logic on the same runtime path.
+  - **Single-owned across both Tauri and GPUI today (wired in `src-tauri`, TS reduced to a thin render adapter):** `access_mode` (`project_access_mode`), `workbench_split` (`reduce_agent_chat_split`), and `rail_status` (`project_chat_rail_status`, owning `status`, `attention`, `label`, and `live`, with a narrow TS fallback only when a side-chat overlay status differs or before the first status mirror arrives).
+  - **Staged pure-Rust slices in `crates/sage-ui-model` for the in-process GPUI shell (`apps/sage-gpui`) — intentionally NOT dual-wired over async Tauri IPC:** `chat_turn` (`ChatViewModel` + `ChatViewModelCache::apply_page`/`apply_delta`), `composer` (`ComposerViewModel` / `project_composer_view`), and `editor_review` (`EditorReviewState` / `reduce_editor_review`). In Tauri/WebView, per-keystroke composer validation, client-side streaming delta/history merges (`acpProjectionDelta.ts` / `acpProjectionMerge.ts`), and synchronous transient review popovers cannot delete their TS reducers across async IPC without introducing dual-ownership drift or startup bundle bloat. Keeping them pure and black-box contract-tested in Layer-4 `sage-ui-model` gives `apps/sage-gpui` immediate zero-IPC single-owner view models while keeping Tauri's WebView single-owned with zero dead IPC payloads.
 - **Portable `src-tauri/src/` extraction (WS-5):** Extract the remaining ~6,030 prod LOC of Tauri-free Rust (`editor/`, `harnesses/`, `harness_discovery/`, `workbench/`, root `project_registry.rs` and `settings_store.rs`, plus PTY/editor-watch cores split out of `user_terminal/` and `editor_runtime/`) into `crates/`.
 
 ---

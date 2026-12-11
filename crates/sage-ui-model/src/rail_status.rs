@@ -9,7 +9,6 @@ pub enum RailSessionStatus {
     Idle,
     Working,
     Waiting,
-    Recovering,
     Complete,
     Failed,
 }
@@ -81,7 +80,6 @@ fn rail_label(status: RailSessionStatus, attention: Option<RailAttention>) -> &'
     match status {
         RailSessionStatus::Working => "Working…",
         RailSessionStatus::Waiting => "Waiting",
-        RailSessionStatus::Recovering => "Recovering",
         RailSessionStatus::Failed => "Failed",
         RailSessionStatus::Complete => "Done",
         RailSessionStatus::Idle => "",
@@ -93,7 +91,7 @@ pub fn project_chat_rail_status(turn: Option<&TurnStatus>) -> ChatRailStatusView
     let attention = rail_attention_for_turn(turn);
     let live = matches!(
         status,
-        RailSessionStatus::Working | RailSessionStatus::Waiting | RailSessionStatus::Recovering
+        RailSessionStatus::Working | RailSessionStatus::Waiting
     );
     ChatRailStatusViewModel {
         status,

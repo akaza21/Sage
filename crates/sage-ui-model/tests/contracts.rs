@@ -4,29 +4,198 @@
 //! 1. `project_access_mode` truncates candidates to `MAX_ACCESS_MODES` and surfaces loud downgrades.
 //! 2. `reduce_agent_chat_split` enforces max-2 persistent pairs, clamps `30..=70`, mirrors swap, rejects stale close, and returns survivor.
 //! 3. `project_chat_rail_status` derives rail status, attention, live flag, and label.
+//! 4. `project_chat_page` + `ChatViewModelCache` enforce G10 `editing_fallback`, adjacent tool rollups (cap 64), and atomic `apply_delta` validation.
+//! 5. `project_composer_view` enforces disabled-reason priority, transient-wait flags, 100 KB byte cap, send/queue/steer gating, and harness status.
+//! 6. `reduce_editor_review` deduplicates and caps files at 300, picks fallback `active_path`, and restores `last_expanded_popover_mode` on toggle.
 
-use sage_acp_core::{AccessDowngradeReason, Unavailable, admitted_modes};
+use sage_acp_core::{AccessDowngradeReason, GoalState, Unavailable, admitted_modes};
 use sage_acp_protocol::{
     access_mode::SessionAccessMode::{ReadOnly, WorkspaceWrite},
-    lifecycle::TurnState as T,
+    contract::{
+        BoundedVec, EntityRevision, ProjectionRevision, RequiredText, RuntimeEpoch, SafeText,
+        SageAgentSessionId, SageChatId, SageItemId, SageProjectId, SageTurnId, SchemaVersionV1,
+    },
+    intent::{CapabilitySnapshotV1, RewindCapability},
+    lifecycle::{ItemLifecycle as L, Residency, SessionState, ToolState as TS, TurnState as T},
 };
-use sage_acp_store::TurnStatus;
+use sage_acp_store::{
+    AcpChatPage, ItemContent as IC, ItemOrigin, ItemProjection, ProjectionDeltaV1,
+    ProjectionItemAppendV1, SessionProjection, TextRole, ToolPresentation as TP, TurnProjection,
+    TurnStatus,
+};
+use sage_domain::resource::ResourceRef;
 use sage_ui_model::{
-    AgentChatSplitIntent as I, MAX_ACCESS_MODES, RailAttention as A, RailSessionStatus as S,
-    project_access_mode, project_chat_rail_status, reduce_agent_chat_split,
+    AgentChatSplitIntent as I, ChatViewModelCache, ComposerAvailabilityInput as CI,
+    ComposerHarnessDiscoveryPhase as Phase, DeltaMismatch as DM, EditorChatPopoverMode as Pop,
+    EditorReviewFile, EditorReviewIntent as RevI, EditorReviewScope as Scope, EditorReviewState,
+    EnterEditorReviewPayload, ExpandedPopoverMode, MAX_ACCESS_MODES, MAX_EDITOR_REVIEW_FILES,
+    MAX_EFFECTIVE_PROMPT_BYTES, MAX_TOOL_ROLLUP_ITEMS, RailAttention as A, RailSessionStatus as S,
+    SESSION_PROMPT_REFUSAL, ToolRollupFamily, project_access_mode, project_chat_page,
+    project_chat_rail_status, project_composer_view, reduce_agent_chat_split, reduce_editor_review,
 };
 
-fn chk(t: Option<(T, bool, bool)>, exp: (S, Option<A>, &str, bool)) {
-    let ts = t.map(|(state, sign_in, background)| TurnStatus {
-        state,
-        updated_at: 1,
+fn rev(n: u64) -> EntityRevision {
+    EntityRevision::new(n).unwrap()
+}
+fn lbl(s: &str) -> SafeText<512> {
+    SafeText::new("l", s).unwrap()
+}
+fn ep1() -> RuntimeEpoch {
+    RuntimeEpoch::new(1).unwrap()
+}
+
+fn item(id: &str, ord: u64, lc: L, ts: Option<TS>, content: IC) -> ItemProjection {
+    ItemProjection {
+        id: SageItemId::parse(id).unwrap(),
+        project_id: SageProjectId::parse("p1").unwrap(),
+        chat_id: SageChatId::parse("c1").unwrap(),
+        session_id: SageAgentSessionId::parse("s1").unwrap(),
+        turn_id: SageTurnId::parse("t1").unwrap(),
+        runtime_epoch: ep1(),
+        ordinal: ord,
+        origin: ItemOrigin::Primary,
+        activity_id: None,
+        lifecycle: lc,
+        revision: rev(1),
         created_at: 1,
+        updated_at: 1,
         terminal_at: None,
-        sign_in,
-        background,
-    });
-    let r = project_chat_rail_status(ts.as_ref());
-    assert_eq!((r.status, r.attention, r.label, r.live), exp);
+        tool_state: ts,
+        content,
+    }
+}
+
+fn tool(id: &str, ord: u64, lc: L, st: TS, presentation: TP) -> ItemProjection {
+    let c = IC::ToolCall {
+        presentation,
+        input_summary: None,
+        output_summary: None,
+    };
+    item(id, ord, lc, Some(st), c)
+}
+
+fn asst(id: &str, ord: u64, lc: L, s: &str) -> ItemProjection {
+    let text = SafeText::new("t", s).unwrap();
+    item(
+        id,
+        ord,
+        lc,
+        None,
+        IC::Text {
+            role: TextRole::Assistant,
+            text,
+        },
+    )
+}
+
+fn page(state: T, items: Vec<ItemProjection>) -> AcpChatPage {
+    let caps = CapabilitySnapshotV1 {
+        schema_version: SchemaVersionV1,
+        protocol_version: RequiredText::new("v", "1").unwrap(),
+        new_session: true,
+        resume_session: false,
+        load_session: false,
+        close_session: true,
+        prompt: true,
+        prompt_resources: false,
+        prompt_images: false,
+        cancel: true,
+        rewind: RewindCapability::default(),
+        native_session_compact: true,
+        native_session_import: false,
+        native_review: true,
+        native_background_terminals: false,
+        background_task_output_read: false,
+        goal: Default::default(),
+        active_turn_steer: true,
+        child_conversation_projection: false,
+        child_transcript_read: false,
+        permission_reject_reason: false,
+        model_change_during_turn: false,
+        collaboration_event_projection: false,
+        multi_root_extension_schema_id: None,
+        model_count: 0,
+        config_count: 0,
+    };
+    let sid = SageAgentSessionId::parse("s1").unwrap();
+    let sess = SessionProjection {
+        id: sid.clone(),
+        ordinal: 0,
+        binding_id: RequiredText::new("b", "codex").unwrap(),
+        model_id: None,
+        state: SessionState::Active,
+        residency: Residency::Hot,
+        runtime_epoch: Some(ep1()),
+        next_runtime_epoch: None,
+        capabilities: caps,
+        permission_requests: true,
+        revision: rev(1),
+        projection_revision: ProjectionRevision::new(1).unwrap(),
+        legacy: false,
+    };
+    let turn = TurnProjection {
+        conversation_target: false,
+        attached_context: vec![],
+        session_action: None,
+        command: None,
+        id: SageTurnId::parse("t1").unwrap(),
+        session_id: sid.clone(),
+        runtime_epoch: ep1(),
+        ordinal: 0,
+        state,
+        revision: rev(1),
+        created_at: 1,
+        updated_at: 1,
+        terminal_at: None,
+        usage: None,
+        terminal_reason: None,
+        items: BoundedVec::new("items", items).unwrap(),
+        activities: BoundedVec::default(),
+        browser_operations: BoundedVec::default(),
+        browser_operations_collapsed: 0,
+        session_activities: vec![],
+    };
+    AcpChatPage {
+        session_config: None,
+        restored_session_config: None,
+        session_config_notice: None,
+        goal: GoalState::Unavailable,
+        usage: false,
+        session_surface: None,
+        project_id: SageProjectId::parse("p1").unwrap(),
+        chat_id: SageChatId::parse("c1").unwrap(),
+        title: SafeText::new("t", "Chat").unwrap(),
+        projection_revision: ProjectionRevision::new(1).unwrap(),
+        current_session_id: Some(sid),
+        sessions: BoundedVec::new("sessions", vec![sess]).unwrap(),
+        turns: BoundedVec::new("turns", vec![turn]).unwrap(),
+        next_cursor: None,
+        forked_from: None,
+        forked_from_turn_id: None,
+        imported_history: false,
+        child_projection_epoch: 0,
+        session_notices: vec![],
+    }
+}
+
+fn delta(offset: usize, txt: &str, r: u64) -> ProjectionDeltaV1 {
+    ProjectionDeltaV1 {
+        project_id: SageProjectId::parse("p1").unwrap(),
+        chat_id: SageChatId::parse("c1").unwrap(),
+        session_id: SageAgentSessionId::parse("s1").unwrap(),
+        projection_revision: ProjectionRevision::new(2).unwrap(),
+        turn_id: SageTurnId::parse("t1").unwrap(),
+        turn_revision: Some(rev(2)),
+        items: vec![],
+        item_appends: vec![ProjectionItemAppendV1 {
+            item_id: SageItemId::parse("txt").unwrap(),
+            revision: rev(r),
+            field: "text",
+            offset,
+            append_text: txt.into(),
+            updated_at: 2,
+        }],
+    }
 }
 
 #[test]
@@ -46,14 +215,10 @@ fn access_split_and_rail_status_contracts() {
         focused_chat_id: a.into(),
         target_chat_id: b.into(),
     };
-    for (a, b) in [
-        ("chat:a", "chat:a"),
-        ("chat:a", "side-1"),
-        ("sub-1", "chat:b"),
-    ] {
+    for (a, b) in [("a", "a"), ("a", "side-1"), ("sub-1", "b")] {
         assert!(!run(None, side(a, b)).changed);
     }
-    let open = run(None, side("chat:a", "chat:b")).pair.unwrap();
+    let open = run(None, side("a", "b")).pair.unwrap();
     let res = run(Some(&open), I::SetPercent { split_percent: 95 })
         .pair
         .unwrap();
@@ -64,48 +229,216 @@ fn access_split_and_rail_status_contracts() {
             &*sw.secondary_chat_id,
             sw.split_percent
         ),
-        ("chat:b", "chat:a", 30)
+        ("b", "a", 30)
     );
-    assert!(
-        !run(
-            Some(&sw),
-            I::CloseSlot {
-                closing_chat_id: "stale".into()
-            }
-        )
-        .changed
-    );
+    let stale = I::CloseSlot {
+        closing_chat_id: "x".into(),
+    };
+    assert!(!run(Some(&sw), stale).changed);
     let cl = run(
         Some(&sw),
         I::CloseSlot {
-            closing_chat_id: "chat:b".into(),
+            closing_chat_id: "b".into(),
         },
     );
-    assert_eq!((cl.pair, cl.survivor.as_deref()), (None, Some("chat:a")));
+    assert_eq!((cl.pair, cl.survivor.as_deref()), (None, Some("a")));
 
-    chk(None, (S::Idle, None, "", false));
-    chk(
-        Some((T::Completed, false, true)),
-        (S::Working, None, "Working…", true),
+    for (t, exp) in [
+        (None, (S::Idle, None, "", false)),
+        (
+            Some((T::Completed, false, true)),
+            (S::Working, None, "Working…", true),
+        ),
+        (
+            Some((T::WaitingApproval, false, false)),
+            (S::Waiting, Some(A::Approval), "Waiting", true),
+        ),
+        (
+            Some((T::WaitingUser, false, false)),
+            (S::Waiting, Some(A::Input), "Waiting", true),
+        ),
+        (
+            Some((T::Failed, true, false)),
+            (S::Failed, Some(A::SignIn), "Sign in", false),
+        ),
+        (
+            Some((T::DeliveryUnknown, false, false)),
+            (S::Failed, None, "Failed", false),
+        ),
+        (
+            Some((T::Cancelled, false, false)),
+            (S::Idle, None, "", false),
+        ),
+    ] {
+        let ts = t.map(|(state, sign_in, background)| TurnStatus {
+            state,
+            updated_at: 1,
+            created_at: 1,
+            terminal_at: None,
+            sign_in,
+            background,
+        });
+        let r = project_chat_rail_status(ts.as_ref());
+        assert_eq!((r.status, r.attention, r.label, r.live), exp);
+    }
+}
+
+#[test]
+fn chat_turn_composer_and_editor_review_contracts() {
+    let diff = item(
+        "d",
+        1,
+        L::Streaming,
+        None,
+        IC::FileChangeDiff {
+            changes: BoundedVec::default(),
+            truncated: false,
+        },
     );
-    chk(
-        Some((T::WaitingApproval, false, false)),
-        (S::Waiting, Some(A::Approval), "Waiting", true),
+    assert!(project_chat_page(&page(T::Running, vec![diff.clone()])).turns[0].editing_fallback);
+    for st in [TS::Pending, TS::InProgress, TS::WaitingForApproval] {
+        let ep = TP::Edit {
+            label: lbl("Edit"),
+            resources: BoundedVec::default(),
+        };
+        let vm = project_chat_page(&page(
+            T::Running,
+            vec![diff.clone(), tool("e", 2, L::Started, st, ep)],
+        ));
+        assert!(!vm.turns[0].editing_fallback && !vm.compact_available && !vm.review_available);
+        assert_eq!(
+            vm.cancellable_turn_id.as_ref().map(|x| x.as_str()),
+            Some("t1")
+        );
+    }
+
+    let rp = || TP::Read {
+        label: lbl("Read"),
+        resources: BoundedVec::default(),
+    };
+    let mut reads: Vec<_> = (0..(MAX_TOOL_ROLLUP_ITEMS + 2))
+        .map(|i| {
+            tool(
+                &format!("r{i}"),
+                i as u64 + 1,
+                L::Completed,
+                TS::Completed,
+                rp(),
+            )
+        })
+        .collect();
+    reads.push(asst("ans", 200, L::Completed, "ok"));
+    let settled = project_chat_page(&page(T::Completed, reads));
+    let t0 = &settled.turns[0];
+    assert!(
+        settled.compact_available
+            && settled.review_available
+            && settled.cancellable_turn_id.is_none()
     );
-    chk(
-        Some((T::WaitingUser, false, false)),
-        (S::Waiting, Some(A::Input), "Waiting", true),
+    assert_eq!(t0.final_answer_id.as_ref().map(|x| x.as_str()), Some("ans"));
+    assert_eq!(
+        (t0.item_count as usize, t0.first_item_ordinal),
+        (MAX_TOOL_ROLLUP_ITEMS + 3, Some(1))
     );
-    chk(
-        Some((T::Failed, true, false)),
-        (S::Failed, Some(A::SignIn), "Sign in", false),
+    let r0 = &t0.tool_rollups[0];
+    assert_eq!(
+        (
+            t0.tool_rollups.len(),
+            r0.family,
+            r0.label.as_str(),
+            r0.item_ids.len()
+        ),
+        (
+            2,
+            ToolRollupFamily::Explore,
+            "Explored files",
+            MAX_TOOL_ROLLUP_ITEMS
+        )
     );
-    chk(
-        Some((T::DeliveryUnknown, false, false)),
-        (S::Failed, None, "Failed", false),
+
+    let mut p = page(T::Running, vec![asst("txt", 1, L::Streaming, "hi ")]);
+    let mut cache = ChatViewModelCache::new();
+    cache.apply_page(&p);
+    let ok = cache.apply_delta(&mut p, &delta(3, "there", 2)).unwrap();
+    assert_eq!(ok.turns[0].revision, rev(2));
+    let mut bad = delta(8, "x", 3);
+    bad.chat_id = SageChatId::parse("other").unwrap();
+    for (d, err) in [
+        (delta(0, "x", 3), DM::OffsetMismatch),
+        (delta(8, "x", 1), DM::RevisionRegression),
+        (delta(8, &"a".repeat(262_140), 3), DM::AppendTooLarge),
+        (bad, DM::OwnerMismatch),
+    ] {
+        assert_eq!(cache.apply_delta(&mut p, &d).unwrap_err(), err);
+    }
+
+    let base = CI {
+        available_binding: true,
+        harness_available: true,
+        harness_discovery_phase: Phase::Ready,
+        selected_harness_name: Some("Codex".into()),
+        use_native_acp: true,
+        session_state: Some(SessionState::Active),
+        session_can_steer: true,
+        effective_prompt_bytes: 12,
+        ..Default::default()
+    };
+    let ready = project_composer_view(&base);
+    assert!(ready.disabled_reason.is_none() && ready.can_send && ready.harness_status == "Live");
+    let act = project_composer_view(&CI {
+        active_turn: true,
+        ..base.clone()
+    });
+    assert!(act.is_transient_wait && !act.can_send && act.can_queue && act.can_steer);
+    let big = CI {
+        effective_prompt_bytes: MAX_EFFECTIVE_PROMPT_BYTES + 1,
+        ..base.clone()
+    };
+    assert!(
+        project_composer_view(&big)
+            .disabled_reason
+            .unwrap()
+            .contains("101 of 100 KB")
     );
-    chk(
-        Some((T::Cancelled, false, false)),
-        (S::Idle, None, "", false),
+    let no_p = CI {
+        session_can_prompt: false,
+        ..base
+    };
+    assert_eq!(
+        project_composer_view(&no_p).disabled_reason.as_deref(),
+        Some(SESSION_PROMPT_REFUSAL)
     );
+
+    let mk_f = |p: &str| {
+        EditorReviewFile::from(ResourceRef {
+            root_id: "r1".into(),
+            relative_path: p.into(),
+        })
+    };
+    let mut files: Vec<_> = (0..(MAX_EDITOR_REVIEW_FILES + 5))
+        .map(|i| mk_f(&format!("f{i}.rs")))
+        .collect();
+    files.insert(1, mk_f("f0.rs"));
+    let enter = EnterEditorReviewPayload {
+        project_id: "p1".into(),
+        chat_id: "c1".into(),
+        scope: Some(Scope::ThisChat),
+        files,
+        popover_mode: Some(Pop::Docked),
+        ..Default::default()
+    };
+    let s1 = reduce_editor_review(&EditorReviewState::default(), RevI::Enter(Box::new(enter)));
+    let sess = s1.session.as_ref().unwrap();
+    let wire = serde_json::to_string(&s1).unwrap();
+    assert!(wire.contains("\"additions\":null") && wire.contains("\"deletions\":null"));
+    assert_eq!(
+        (sess.files.len(), sess.active_path.as_deref()),
+        (MAX_EDITOR_REVIEW_FILES, Some("f0.rs"))
+    );
+    assert_eq!(s1.last_expanded_popover_mode, ExpandedPopoverMode::Docked);
+    let s2 = reduce_editor_review(&s1, RevI::TogglePopover);
+    let s3 = reduce_editor_review(&s2, RevI::TogglePopover);
+    assert_eq!(s2.session.as_ref().unwrap().popover_mode, Pop::Pill);
+    assert_eq!(s3.session.as_ref().unwrap().popover_mode, Pop::Docked);
+    assert!(reduce_editor_review(&s3, RevI::Clear).session.is_none());
 }
