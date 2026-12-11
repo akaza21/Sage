@@ -5,7 +5,10 @@
 //! & bounded walks), and `git.rs` (Git CLI facade).
 
 mod acp;
+mod external_vault;
 mod git;
+mod model_discovery;
+mod passwords;
 mod workspace;
 
 use std::collections::HashMap;
@@ -33,7 +36,13 @@ use sage_workspace::Workspace;
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
-pub use workspace::{MAX_EXPLORER_ENTRIES, MAX_GIT_CHANGES, MAX_SEARCH_MATCHES, SearchHit};
+pub use passwords::{
+    CredentialSource, ExternalCliStatus, ExternalVaultProvider, OriginCredential,
+    exact_autofill_origin, probe_external_vault_clis,
+};
+pub use workspace::{
+    MAX_EXPLORER_ENTRIES, MAX_GIT_CHANGES, MAX_SEARCH_MATCHES, SearchHit, validate_safe_svg_bytes,
+};
 
 /// Live events pushed from Rust backend services to the GPUI UI layer.
 #[derive(Debug, Clone)]
@@ -75,6 +84,8 @@ pub(super) struct RuntimeInner {
     pub acp: AcpService,
     pub harnesses: HarnessCatalog,
     pub terminals: TerminalSessionPort,
+    pub passwords: sage_browser::PasswordsState,
+    pub vault_provider: Mutex<ExternalVaultProvider>,
     pub resource_monitor: Mutex<ResourceMonitor>,
     pub events: broadcast::Sender<BackendEvent>,
 }
@@ -127,6 +138,8 @@ impl BackendRuntime {
         acp.acknowledge_projection_bootstrap();
 
         let harnesses = HarnessCatalog::with_registry(registry);
+        let passwords = sage_browser::PasswordsState::new(&profile_dir.join("passwords"));
+        let vault_provider = Mutex::new(passwords::load_vault_provider(&profile_dir));
 
         Ok(Self {
             inner: Arc::new(RuntimeInner {
@@ -137,6 +150,8 @@ impl BackendRuntime {
                 acp,
                 harnesses,
                 terminals: TerminalSessionPort::desktop(),
+                passwords,
+                vault_provider,
                 resource_monitor: Mutex::new(ResourceMonitor::new()),
                 events,
             }),
@@ -173,6 +188,10 @@ impl BackendRuntime {
 
     pub fn terminals(&self) -> &TerminalSessionPort {
         &self.inner.terminals
+    }
+
+    pub fn passwords(&self) -> &sage_browser::PasswordsState {
+        &self.inner.passwords
     }
 
     pub fn tokio_handle(&self) -> tokio::runtime::Handle {

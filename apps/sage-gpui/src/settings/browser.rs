@@ -1,4 +1,4 @@
-//! Browser & CEF section for `SettingsView`: pinned web apps and lazy preview status.
+//! Browser & Preview section for `SettingsView`: pinned web apps and lazy preview status.
 
 use gpui::{
     AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
@@ -10,6 +10,7 @@ use gpui_component::{
 use sage_workbench_store::{PinnedAppAccess, PinnedAppRecord, PinnedAppScope};
 
 use super::SettingsView;
+use super::nav::SettingsSection;
 use super::ui::{action_button, divider, meta_kv, section_header, status_badge, subcard};
 use crate::theme::SagePalette;
 
@@ -38,7 +39,7 @@ pub(super) fn render_browser(
                 .justify_between()
                 .gap_3()
                 .child(section_header(
-                    "Browser & CEF",
+                    "Browser & Preview",
                     "Pinned web apps for the active project and lazy Preview runtime status.",
                     palette,
                 ))
@@ -123,7 +124,7 @@ pub(super) fn render_browser(
                     )
                 })),
         )
-        .child(render_preview_runtime_card(palette, &mono))
+        .child(render_preview_runtime_card(palette, &mono, cx))
         .into_any_element()
 }
 
@@ -309,7 +310,11 @@ fn render_delete_controls(
         .into_any_element()
 }
 
-fn render_preview_runtime_card(palette: SagePalette, mono: &SharedString) -> AnyElement {
+fn render_preview_runtime_card(
+    palette: SagePalette,
+    mono: &SharedString,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
     subcard(palette)
         .gap_2()
         .child(
@@ -322,7 +327,7 @@ fn render_preview_runtime_card(palette: SagePalette, mono: &SharedString) -> Any
                         .text_sm()
                         .font_semibold()
                         .text_color(palette.text_primary)
-                        .child("Preview Runtime & CEF OSR"),
+                        .child("Preview Runtime"),
                 )
                 .child(status_badge(
                     "Lazy · on demand",
@@ -339,19 +344,43 @@ fn render_preview_runtime_card(palette: SagePalette, mono: &SharedString) -> Any
         ))
         .child(meta_kv(
             "Preview Engine",
-            "Native HTTP/HTML preview + external OS browser handoff",
+            "Lazy OS Headless Chromium CDP + HTTP fallback",
             palette,
             mono,
         ))
         .child(meta_kv(
-            "CEF OSR Sidecar",
-            "Opt-in Chromium OSR readiness (not spawned while idle)",
+            "Autofill",
+            "Zero-exposure exact-origin CDP autofill (Local Vault / op / bw / rbw)",
             palette,
             mono,
         ))
-        .child(div().pt_1().text_xs().text_color(palette.text_muted).child(
-            "Sage keeps zero embedded browser processes running at startup or while \
-                     Preview is closed.",
-        ))
+        .child(
+            h_flex()
+                .pt_1()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_xs()
+                        .text_color(palette.text_muted)
+                        .child(
+                            "Sage keeps zero embedded browser processes running at startup or \
+                             while Preview is closed.",
+                        ),
+                )
+                .child(action_button(
+                    "browser-manage-passwords",
+                    "Manage Passwords ->",
+                    IconName::EyeOff,
+                    false,
+                    palette,
+                    cx.listener(|this, _, _, cx| {
+                        this.select_section(SettingsSection::Passwords, cx);
+                    }),
+                )),
+        )
         .into_any_element()
 }

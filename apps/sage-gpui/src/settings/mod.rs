@@ -5,6 +5,8 @@ mod browser;
 mod harness_card;
 mod harnesses;
 mod nav;
+mod passwords;
+mod passwords_rows;
 mod probes;
 mod resources;
 mod sections;
@@ -22,12 +24,14 @@ use gpui_component::{
     scroll::ScrollableElement as _,
     v_flex,
 };
+use sage_browser::PasswordsOverview;
 use sage_domain::harness::ModelOption;
 use sage_resource_monitor::ResourceSnapshot;
 use sage_workbench_store::{PinnedAppRecord, VoicePreferences};
 
 use self::nav::SettingsSection;
 use self::sections::VoiceRuntimeStatus;
+use crate::runtime::{ExternalCliStatus, ExternalVaultProvider};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
@@ -56,19 +60,37 @@ pub struct SettingsView {
     pub(super) voice_prefs: VoicePreferences,
     voice_probe: Option<VoiceRuntimeStatus>,
     pub(super) voice_loading: bool,
+    pub(super) password_search_input: Entity<InputState>,
+    pub(super) vault_provider: ExternalVaultProvider,
+    pub(super) cli_statuses: Vec<ExternalCliStatus>,
+    pub(super) passwords_overview: Option<PasswordsOverview>,
+    pub(super) passwords_loading: bool,
+    pub(super) passwords_importing: bool,
+    pub(super) passwords_op_busy: bool,
+    pub(super) passwords_error: Option<String>,
+    pub(super) passwords_can_delete_csv: bool,
+    pub(super) confirm_delete_credential: Option<String>,
+    pub(super) confirm_delete_all_passwords: bool,
+    pub(super) passwords_seq: u64,
     pub(super) models_task: Option<Task<()>>,
     pub(super) resource_task: Option<Task<()>>,
     pub(super) pinned_apps_task: Option<Task<()>>,
     pub(super) voice_task: Option<Task<()>>,
+    pub(super) passwords_load_task: Option<Task<()>>,
+    pub(super) passwords_import_task: Option<Task<()>>,
+    pub(super) passwords_op_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl SettingsView {
     pub fn new(state: Entity<WorkbenchState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let profile_dir = state.read(cx).runtime.profile_dir().display().to_string();
+        let vault_provider = state.read(cx).runtime.vault_provider();
 
         let search_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Filter settings..."));
+        let password_search_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Filter by site or username..."));
         let search_sub = cx.subscribe_in(
             &search_input,
             window,
@@ -87,8 +109,27 @@ impl SettingsView {
                 }
             },
         );
+        let password_search_sub = cx.subscribe_in(
+            &password_search_input,
+            window,
+            |this, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change)
+                    && this.active_section == SettingsSection::Passwords
+                {
+                    this.refresh_passwords_overview(cx);
+                }
+            },
+        );
         let state_sub = cx.observe(&state, |this, _, cx| {
             this.sync_for_state_change(cx);
+        });
+        let quit_sub = cx.on_app_quit(|this, cx| {
+            this.state
+                .read(cx)
+                .runtime
+                .passwords()
+                .clear_clipboard_on_exit();
+            async {}
         });
 
         Self {
@@ -113,11 +154,26 @@ impl SettingsView {
             voice_prefs: VoicePreferences::default(),
             voice_probe: None,
             voice_loading: false,
+            password_search_input,
+            vault_provider,
+            cli_statuses: Vec::new(),
+            passwords_overview: None,
+            passwords_loading: false,
+            passwords_importing: false,
+            passwords_op_busy: false,
+            passwords_error: None,
+            passwords_can_delete_csv: false,
+            confirm_delete_credential: None,
+            confirm_delete_all_passwords: false,
+            passwords_seq: 0,
             models_task: None,
             resource_task: None,
             pinned_apps_task: None,
             voice_task: None,
-            _subscriptions: vec![search_sub, state_sub],
+            passwords_load_task: None,
+            passwords_import_task: None,
+            passwords_op_task: None,
+            _subscriptions: vec![search_sub, password_search_sub, state_sub, quit_sub],
         }
     }
 }
@@ -232,6 +288,9 @@ impl Render for SettingsView {
                         }
                         Some(SettingsSection::Browser) => {
                             browser::render_browser(self, palette, cx)
+                        }
+                        Some(SettingsSection::Passwords) => {
+                            passwords::render_passwords(self, palette, cx)
                         }
                         Some(SettingsSection::Voice) => sections::render_voice(self, palette, cx),
                         Some(SettingsSection::Shortcuts) => {

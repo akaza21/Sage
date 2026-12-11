@@ -12,6 +12,7 @@ use tokio::sync::Notify;
 
 use super::LiveFrame;
 use super::chromium::{CdpError, ChromiumSession, FrameSnapshot, InspectedElement};
+use super::dom_scripts::AutofillOutcome;
 use super::fetch::{self, PreviewState};
 
 const MAX_SCROLL_DY: f64 = 20_000.0;
@@ -27,6 +28,12 @@ pub(super) enum WorkerCommand {
     Click(f64, f64),
     Find(String),
     Inspect(f64, f64),
+    Autofill {
+        expected_origin: String,
+        username: String,
+        password: sage_browser::PasswordSecret,
+        reply: tokio::sync::oneshot::Sender<Result<AutofillOutcome, String>>,
+    },
 }
 
 #[derive(Default)]
@@ -244,6 +251,28 @@ impl WorkerCtx {
                 Ok(el) => self.ok(|b| b.inspect = Some((seq, Ok(el)))),
                 Err(e) if e.is_transport() => self.err(seq, e),
                 Err(e) => self.ok(|b| b.inspect = Some((seq, Err(e.into_message())))),
+            },
+            C::Autofill {
+                expected_origin,
+                username,
+                password,
+                reply,
+            } => match s.autofill_credentials(&expected_origin, &username, &password) {
+                Ok((outcome, snap)) => {
+                    let _ = reply.send(Ok(outcome));
+                    match snap {
+                        Some(frame) => self.frame(seq, Ok(frame)),
+                        None => true,
+                    }
+                }
+                Err(e) if e.is_transport() => {
+                    let _ = reply.send(Err(e.clone().into_message()));
+                    self.err(seq, e)
+                }
+                Err(e) => {
+                    let _ = reply.send(Err(e.into_message()));
+                    true
+                }
             },
         }
     }

@@ -1,78 +1,66 @@
 # Sage
 
-Sage is a fast, persistent desktop workbench for agentic software development and focused code editing, built with Rust and Tauri 2.
-
-![Sage Agent Mode](docs/screenshots/agent-mode.png)
-
-<details>
-<summary><strong>Editor Mode screenshot</strong></summary>
-
-<br />
-
-![Sage Editor Mode](docs/screenshots/editor-mode.png)
-
-</details>
+Sage is a fast, persistent, GPU-native desktop workbench for agentic software development and focused code editing, built in pure Rust with GPUI.
 
 ## Overview
 
 Sage splits the desktop window cleanly around two dedicated modes in the title bar:
 
-- **Agent Mode** — Projects and persistent chats on the left, one or two concurrent side-by-side chat panes in the center, and per-chat files, diffs, artifacts (Markdown, Mermaid diagrams, sandboxed HTML), subagent transcripts, and an in-app browser Preview on the right.
-- **Editor Mode** — A distraction-free code editor with Explorer, Search & Replace, Source Control, and Syntax Outline on the left tool rail; a single File / Diff / Settings tab strip with Quick Open (`Ctrl/Cmd+P`) in the center; and an integrated PTY terminal dock below.
+- **Agent Mode** — Projects and persistent chats on the left, one or two concurrent side-by-side chat panes in the center, and per-chat files, diffs, editable artifacts (plans, Markdown docs, native GPU Mermaid & SVG diagrams), subagent transcripts, and a lazy opt-in headless Chromium CDP Preview on the right.
+- **Editor Mode** — A distraction-free code editor with Explorer, Workspace Search, Source Control, and Syntax Outline on the left tool rail; a single File / Diff / Settings tab strip with Quick Open (`Ctrl/Cmd+P`) in the center; and an integrated Direct-VT PTY/ConPTY terminal dock below.
 - **Shared resources** — Files, per-file diffs, and previews opened from a chat are the same project resources used in Editor Mode. Agent edits summarize inline inside their originating chat and open directly as per-file diffs.
 
 ## Harnesses & Architecture
 
-See [docs/architecture.md](docs/architecture.md) for the full architecture overview and invariants.
+See [docs/architecture.md](docs/architecture.md) and [docs/specs/gpui-ui-design.md](docs/specs/gpui-ui-design.md) for the architecture overview and design tokens.
 
 - **Harness-first execution** — Select an out-of-process agent harness first, then choose from the models that harness exposes. Supported harnesses include **Claude Code**, **Codex**, **Antigravity** (`agy acp`), **OpenCode** (ACP), **Pi**, and user-configured **Custom ACP** agents.
 - **Durable native host** — Rust and SQLite (WAL) own project state, multi-root resource identity, session history, dirty-buffer recovery, filesystem watching, PTYs, and process containment (Windows Job Objects and Unix process groups).
-- **Disposable WebView** — React 19, Zustand, and CodeMirror 6 render bounded projections under a strict Tauri CSP (`script-src 'self'`), with heavy inactive surfaces sleeping or unmounting automatically.
+- **Pure-Rust GPU UI** — `apps/sage-gpui` renders directly on the GPU via GPUI and `gpui-component` with zero WebView2/Electron overhead (`~110 MB` idle WorkingSet, `0 MB` idle browser).
 - **System Git CLI** — Staging, commits, branches, remotes, history, conflict handling, and inline editor Git gutters run against the installed `git` binary with bounded repository walks.
-- **Deliberate non-goals** — The base application never bundles Node.js, Chromium, Monaco, `libgit2`, a third-party IDE extension host, or built-in agent runtimes.
+- **Deliberate non-goals** — The base application never bundles Node.js, Chromium, WebView2, Monaco, `libgit2`, a third-party IDE extension host, or built-in agent runtimes.
 
 ## Platform Status
 
 | Capability | Windows | macOS | Linux |
 | --- | --- | --- | --- |
-| Agent & Editor workbench, ACP harnesses, Git CLI, PTY terminal, Artifacts | Full (Primary) | Supported | Supported |
+| Agent & Editor GPUI workbench, ACP harnesses, Git CLI, Direct-VT terminal, Editable Artifacts, GPU Diagrams | Full (Primary) | Supported | Supported |
 | Process containment | Enforced Job Objects | Cooperative process groups | Cooperative process groups |
-| Browser dev mode (`npm run dev` / `browser-bridge`) | Full | Not yet supported (use `npm run tauri dev`) | Full |
-| In-app Browser Preview (native child WebView) | Full (WebView2) | Planned | Planned |
-| Prebuilt installers (CI) | NSIS `.exe` + `SHA256SUMS.txt` | Universal `.dmg` + `SHA256SUMS.txt` | Build from source |
+| In-app Browser Preview (lazy OS Chromium CDP + HTTP fallback) | Full | Supported | Supported |
+| Browser Password Autofill | Local DPAPI/AES-256-GCM Vault + `op`/`bw`/`rbw` CLI | `op`/`bw`/`rbw` CLI | `op`/`bw`/`rbw` CLI |
 
 ## Prerequisites
 
-- **Node.js** `22.13` or newer (`engines.node >=22.13.0`)
 - **Rust** `1.89` or newer (pinned via [`rust-toolchain.toml`](rust-toolchain.toml))
 - **Git** on `PATH`
-- Platform Tauri 2 prerequisites:
-  - **Windows**: Microsoft C++ Build Tools, Windows SDK, and WebView2
+- **Node.js** `22.13` or newer (used only for repo policy & harness-wire contract scripts)
+- Platform native build prerequisites:
+  - **Windows**: Microsoft C++ Build Tools & Windows SDK
   - **macOS**: Xcode Command Line Tools (`macOS 11+`)
-  - **Linux**: WebKitGTK (`libwebkit2gtk-4.1-dev`), ALSA (`libasound2-dev` for voice capture), GTK 3, and standard Tauri system libraries
+  - **Linux**: X11/Wayland development headers, Vulkan/OpenGL drivers, and ALSA (`libasound2-dev` for voice capture)
 
 Install and sign in to at least one supported local agent CLI (for example `claude`, `codex`, `agy`, `opencode`, or `pi`) to run live agent turns.
 
 ## Development
 
 ```bash
-npm install
-npm run dev          # Live UI in a browser tab paired with a disposable debug backend (Windows/Linux)
-npm run tauri dev    # Full native desktop window (required on macOS and for native child webviews)
+cargo run -p sage-gpui --bin sage-gpui            # Launch debug GPUI desktop app
+cargo build -p sage-gpui --bin sage-gpui --release # Build optimized release binary
 ```
 
-`npm run dev` launches Vite on a loopback port (`--port <port>` or `SAGE_UI_PORT`) alongside `tauri dev --features browser-bridge` using an isolated throwaway profile under `~/.cache/sage-dev/` (never your real Sage profile). TypeScript edits hot-reload in place; Rust edits rebuild the backend and reconnect automatically. Native child webviews (such as the in-app Preview browser) and native OS dialogs require `npm run tauri dev`.
+Point the app at a specific project at launch with `SAGE_OPEN_PROJECT=/path/to/repo` and isolate state during experiments with `SAGE_PROFILE_DIR=/tmp/sage-dev`.
 
 ### Verification & Tests
 
 ```bash
-npm run check         # Formatting, ESLint, Vitest, bundle budgets, web build, and policy checks
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-npm run gate:fast     # Local PR gate without full Rust test suites
-npm run gate:changed  # Full pull-request CI gate
+cargo deny check
+cargo machete
+npm run check:policy
+node scripts/rust-module-cycles.mjs
 ```
-
-Note on Cargo features: `--all-features` is intentionally unsupported because platform test lanes (`native-lane` on Windows, `cdp-lane` on Unix) and transport modes (`browser-bridge` vs `custom-protocol`) are mutually exclusive. Use `scripts/cargo-features.mjs` or `npm run gate:changed` to check the valid feature matrix for your OS.
 
 ## Contributing & Community
 

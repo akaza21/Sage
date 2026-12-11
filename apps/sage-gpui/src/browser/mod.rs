@@ -1,6 +1,7 @@
 //! Lazy opt-in headless Chromium/Edge CDP Live Browser & Pinned Web Apps panel (`R08–R11`).
 
 mod actions;
+mod autofill;
 mod cdp_ws;
 mod chromium;
 mod chromium_launch;
@@ -30,6 +31,7 @@ use gpui_component::{
 };
 use sage_workbench_store::PinnedAppRecord;
 
+use crate::runtime::{OriginCredential, exact_autofill_origin};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 use fetch::PreviewState;
@@ -163,6 +165,12 @@ pub struct BrowserPane {
     pub(super) worker_task: Option<Task<()>>,
     pub(super) find_task: Option<Task<()>>,
     pub(super) pin_task: Option<Task<()>>,
+    pub(super) autofill_open: bool,
+    pub(super) autofill_loading: bool,
+    pub(super) autofill_items: Vec<OriginCredential>,
+    pub(super) autofill_error: Option<String>,
+    pub(super) autofill_url: Option<String>,
+    pub(super) autofill_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -217,6 +225,12 @@ impl BrowserPane {
             }
         });
         let quit_sub = cx.on_app_quit(|this, cx| {
+            this.state
+                .read(cx)
+                .runtime
+                .passwords()
+                .clear_clipboard_on_exit();
+            this.clear_autofill_state();
             this.replace_surface(EngineSurface::Idle, cx);
             this.worker_task = None;
             let worker = this.worker.take();
@@ -266,6 +280,12 @@ impl BrowserPane {
             worker_task: None,
             find_task: None,
             pin_task: None,
+            autofill_open: false,
+            autofill_loading: false,
+            autofill_items: Vec::new(),
+            autofill_error: None,
+            autofill_url: None,
+            autofill_task: None,
             _subscriptions: vec![
                 url_sub,
                 find_sub,
@@ -283,8 +303,18 @@ impl BrowserPane {
         self.worker.is_some()
     }
 
+    pub(super) fn can_autofill(&self) -> bool {
+        self.is_live()
+            && self
+                .current_url
+                .as_deref()
+                .and_then(exact_autofill_origin)
+                .is_some()
+    }
+
     pub(crate) fn load_url(&mut self, raw: String, window: &mut Window, cx: &mut Context<Self>) {
         self.menu_open = false;
+        self.clear_autofill_state();
         let normalized = match fetch::validate_and_normalize_url(&raw) {
             Ok(url) => url.to_string(),
             Err(message) => {
@@ -312,6 +342,14 @@ impl BrowserPane {
 
 impl Render for BrowserPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.is_live()
+            || self
+                .autofill_url
+                .as_deref()
+                .is_some_and(|url| self.current_url.as_deref() != Some(url))
+        {
+            self.clear_autofill_state();
+        }
         if let Some(url) = self.pending_url_sync.take() {
             self.url_input
                 .update(cx, |input, cx| input.set_value(url, window, cx));
@@ -341,6 +379,9 @@ impl Render for BrowserPane {
             .child(preview::render_preview_surface(self, palette, cx))
             .when(self.menu_open, |el| {
                 el.child(menu::render_browser_menu(self, palette, cx))
+            })
+            .when(self.autofill_open, |el| {
+                el.child(autofill::render_autofill_popover(self, palette, cx))
             })
     }
 }

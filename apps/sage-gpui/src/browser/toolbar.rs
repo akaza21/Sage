@@ -16,6 +16,7 @@ pub(super) fn render_toolbar(
     cx: &mut Context<BrowserPane>,
 ) -> AnyElement {
     let live = pane.is_live();
+    let autofill_on = pane.can_autofill();
     let back_on = pane.can_go_back;
     let fwd_on = pane.can_go_forward;
     let annotate = pane.annotate_active;
@@ -62,6 +63,7 @@ pub(super) fn render_toolbar(
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.annotate_active = !this.annotate_active;
                     this.menu_open = false;
+                    this.autofill_open = false;
                     cx.notify();
                 }))
                 .child(
@@ -98,6 +100,41 @@ pub(super) fn render_toolbar(
         )
         .child(
             div()
+                .id("browser-autofill-trigger")
+                .size(px(28.0))
+                .flex_shrink_0()
+                .rounded(px(7.0))
+                .border_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(pane.autofill_open && autofill_on, |d| {
+                    d.bg(p.accent_surface).border_color(p.accent)
+                })
+                .when(!(pane.autofill_open && autofill_on), |d| {
+                    d.border_color(gpui::transparent_black())
+                })
+                .when(autofill_on, |d| {
+                    d.cursor_pointer()
+                        .hover(|h| h.bg(p.row_hover))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.toggle_autofill_popover(cx);
+                        }))
+                })
+                .child(
+                    Icon::new(IconName::EyeOff)
+                        .size(px(14.0))
+                        .text_color(if !autofill_on {
+                            p.text_disabled
+                        } else if pane.autofill_open {
+                            p.accent
+                        } else {
+                            p.text_secondary
+                        }),
+                ),
+        )
+        .child(
+            div()
                 .id("browser-menu-trigger")
                 .size(px(28.0))
                 .flex_shrink_0()
@@ -110,6 +147,7 @@ pub(super) fn render_toolbar(
                 .hover(|h| h.bg(p.row_hover))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.menu_open = !this.menu_open;
+                    this.autofill_open = false;
                     cx.notify();
                 }))
                 .child(

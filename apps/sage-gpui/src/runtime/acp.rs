@@ -285,9 +285,23 @@ impl BackendRuntime {
         let (session_id, runtime_epoch) = if let Some(pair) = existing_session {
             pair
         } else {
-            let parsed_model = model_id
+            let requested_model = model_id
                 .filter(|m| !m.trim().is_empty())
                 .and_then(|m| ModelId::new("modelId", m).ok());
+            let (parsed_model, discovered) =
+                super::model_discovery::resolve_launch_model_for_session(
+                    &self.inner,
+                    &roots,
+                    &admitted,
+                    generation,
+                    &binding,
+                    &project_root,
+                    requested_model,
+                )
+                .await?;
+            if discovered {
+                self.emit(BackendEvent::HarnessesUpdated);
+            }
             let start = StartSessionCommand {
                 project_id: proj_id.clone(),
                 chat_id: chat_typed.clone(),

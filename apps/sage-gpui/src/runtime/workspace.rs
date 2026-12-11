@@ -369,7 +369,7 @@ fn walk_files_bounded(
 }
 
 /// Rejects SVGs that could trigger external file/SMB reads or XXE in `usvg`'s default resolver.
-fn validate_safe_svg_bytes(bytes: &[u8]) -> AppResult<()> {
+pub fn validate_safe_svg_bytes(bytes: &[u8]) -> AppResult<()> {
     let text = std::str::from_utf8(bytes)
         .map_err(|_| AppError::InvalidRequest("SVG file is not valid UTF-8.".into()))?;
     let lower = text.to_ascii_lowercase();

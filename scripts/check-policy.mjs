@@ -44,6 +44,10 @@ const REVIEWED_SPAWN_MODULES = new Map([
     "apps/sage-gpui/src/browser/chromium_launch.rs",
     "Opt-in headless OS Chromium sidecar with Windows JobBoundary / Linux PR_SET_PDEATHSIG",
   ],
+  [
+    "apps/sage-gpui/src/runtime/external_vault.rs",
+    "Opt-in external password manager CLI lookup (`op`, `bw`, `rbw`) with 5s timeout, 2 MiB stdout cap, flag rejection, and drop-zeroing",
+  ],
   ["crates/sage-git/src/process.rs", "Git CLI execution boundary"],
   [
     "crates/sage-acp-core/src/process/unix/spawn.rs",

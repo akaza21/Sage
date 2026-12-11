@@ -1,5 +1,9 @@
 //! Agent Mode right pane (`Files & preview`): `R01–R07`, `R12`.
 
+mod artifact_diff;
+mod artifact_editor;
+mod artifact_render;
+mod artifact_toolbar;
 mod artifacts;
 mod changes;
 mod diff_actions;
@@ -79,6 +83,7 @@ pub(super) struct AgentRightPane {
     pub(super) ask_input: Entity<InputState>,
     pub(super) new_tab_url_input: Entity<InputState>,
     pub(super) selected_artifact_id: Option<String>,
+    artifact_editor: artifact_editor::ArtifactEditorState,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -93,6 +98,7 @@ impl AgentRightPane {
         let ask_input = cx.new(|cx| InputState::new(window, cx).placeholder("Ask anything"));
         let new_tab_url_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Enter a URL to preview"));
+        let artifact_editor = artifact_diff::new_artifact_editor(window, cx);
 
         let subscriptions = vec![
             cx.observe(&state, |_, _, cx| cx.notify()),
@@ -123,6 +129,44 @@ impl AgentRightPane {
                     }
                 },
             ),
+            cx.subscribe_in(
+                &artifact_editor.editor_input,
+                window,
+                |this, input, event: &InputEvent, _, cx| {
+                    if matches!(event, InputEvent::Change)
+                        && !this.artifact_editor.suppress_editor_sync
+                    {
+                        this.pin_active_artifact(cx);
+                        let next = input.read(cx).value().to_string();
+                        this.artifact_editor.update_active_edited(next);
+                        cx.notify();
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &artifact_editor.comment_input,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if matches!(event, InputEvent::PressEnter { .. }) {
+                        this.submit_artifact_comment(window, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &artifact_editor.save_path_input,
+                window,
+                |this, _, event: &InputEvent, _, cx| match event {
+                    InputEvent::Change => {
+                        if this.artifact_editor.pending_overwrite_path.take().is_some() {
+                            cx.notify();
+                        }
+                    }
+                    InputEvent::PressEnter { .. } => {
+                        this.save_artifact_to_workspace_with_overwrite(false, cx);
+                    }
+                    _ => {}
+                },
+            ),
         ];
 
         cx.on_release(|this, cx| drop_cached_file_image(this.file_cache.take(), cx))
@@ -151,6 +195,7 @@ impl AgentRightPane {
             ask_input,
             new_tab_url_input,
             selected_artifact_id: None,
+            artifact_editor,
             _subscriptions: subscriptions,
         }
     }
@@ -184,6 +229,19 @@ impl AgentRightPane {
         cx: &mut Context<Self>,
     ) {
         drop_cached_file_image(std::mem::replace(&mut self.file_cache, next), cx);
+    }
+
+    pub(super) fn artifact_toast(
+        &self,
+        msg: impl Into<String>,
+        is_error: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let msg = msg.into();
+        self.state.update(cx, |s, cx| {
+            s.push_toast(msg, is_error);
+            cx.notify();
+        });
     }
 
     pub(super) fn ensure_browser(
@@ -224,6 +282,13 @@ impl Render for AgentRightPane {
         if lens == RightPaneLens::File {
             self.sync_active_file(cx);
         }
+        if lens == RightPaneLens::Artifacts {
+            let active = self.resolve_active_artifact(cx).map(|(cid, art)| {
+                let suggested = artifacts::suggest_artifact_path(&art);
+                (cid, art.id, art.markdown, suggested)
+            });
+            self.sync_artifact_editor(active, window, cx);
+        }
 
         let s = self.state.read(cx);
         let tab_strip = tab_strip::render_tab_strip(self, s, &palette, cx);
@@ -253,7 +318,7 @@ impl Render for AgentRightPane {
                         .into_any_element()
                 })
                 .unwrap_or_else(|| div().into_any_element()),
-            RightPaneLens::Artifacts => artifacts::render_artifacts(
+            RightPaneLens::Artifacts => artifact_render::render_artifacts(
                 self,
                 s.active_chat_id
                     .as_deref()

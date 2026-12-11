@@ -8,16 +8,18 @@ pub(super) enum SettingsSection {
     Harnesses,
     Resources,
     Browser,
+    Passwords,
     Voice,
     Shortcuts,
 }
 
 impl SettingsSection {
-    pub(super) const ALL: [Self; 6] = [
+    pub(super) const ALL: [Self; 7] = [
         Self::Appearance,
         Self::Harnesses,
         Self::Resources,
         Self::Browser,
+        Self::Passwords,
         Self::Voice,
         Self::Shortcuts,
     ];
@@ -28,6 +30,7 @@ impl SettingsSection {
             Self::Harnesses => "settings-nav-harnesses",
             Self::Resources => "settings-nav-resources",
             Self::Browser => "settings-nav-browser",
+            Self::Passwords => "settings-nav-passwords",
             Self::Voice => "settings-nav-voice",
             Self::Shortcuts => "settings-nav-shortcuts",
         }
@@ -38,7 +41,8 @@ impl SettingsSection {
             Self::Appearance => "Appearance",
             Self::Harnesses => "Harnesses",
             Self::Resources => "Resources",
-            Self::Browser => "Browser & CEF",
+            Self::Browser => "Browser",
+            Self::Passwords => "Passwords",
             Self::Voice => "Voice",
             Self::Shortcuts => "Shortcuts",
         }
@@ -50,6 +54,7 @@ impl SettingsSection {
             Self::Harnesses => IconName::Bot,
             Self::Resources => IconName::Cpu,
             Self::Browser => IconName::Globe,
+            Self::Passwords => IconName::EyeOff,
             Self::Voice => IconName::Mic,
             Self::Shortcuts => IconName::SquareTerminal,
         }
@@ -67,7 +72,11 @@ impl SettingsSection {
             Self::Resources => {
                 "resources cpu rss memory process telemetry monitor ram tabs chats terminals"
             }
-            Self::Browser => "browser cef preview pinned web apps url osr chromium idle",
+            Self::Browser => "browser cef preview pinned web apps url osr chromium cdp idle",
+            Self::Passwords => {
+                "passwords vault autofill credentials csv import 1password op bitwarden bw rbw \
+                 dpapi clipboard"
+            }
             Self::Voice => "voice parakeet dictation microphone speech offline onnx idle unload",
             Self::Shortcuts => {
                 "shortcuts keybindings hotkeys ctrl cmd alt escape terminal copy paste profile \

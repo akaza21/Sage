@@ -63,6 +63,11 @@ gpui-component = { version = "=0.11.0", features = [
 ] }
 gpui-kit-assets = "=0.11.0"
 alacritty_terminal = "=0.26.0"
+# Pure-Rust Mermaid diagram parser, layout, and SVG renderer (23 diagram types,
+# MIT, ~552 KB .crate, default-features = false so no clap/resvg duplicate;
+# only adds MIT `json5`, all other deps already in Cargo.lock). Runs on demand
+# inside cached GPU diagram cards with zero idle memory.
+mermaid-rs-renderer = { version = "=0.3.1", default-features = false }
 similar = "=2.7.0"
 
 base64 = "=0.22.1"
@@ -175,6 +180,9 @@ windows-core = { version = "=0.61.2", default-features = false, features = ["std
 # Awaits the Windows Hello prompt's IAsyncOperation; already in the build
 # through `windows`.
 windows-future = { version = "=0.2.1", default-features = false }
+# Extracts the live GPUI Window HWND on Windows for concealed clipboard and
+# Windows Hello verification; already in Cargo.lock through gpui-pre.
+raw-window-handle = "=0.6.2"
 # Native lane only (`native-lane`): the loopback HTTPS fixture's self-signed
 # certificate and TLS server. Never in default or release builds.
 rcgen = { version = "=0.14.10", default-features = false, features = ["crypto", "ring"] }

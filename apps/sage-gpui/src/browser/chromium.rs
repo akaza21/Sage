@@ -1,5 +1,6 @@
 //! Lazy opt-in OS Chromium/Edge headless CDP session with deterministic cleanup.
 
+use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::process::Child;
 use std::thread;
@@ -11,11 +12,14 @@ use base64::engine::general_purpose::STANDARD;
 use sage_process::job::JobBoundary;
 use serde_json::{Value, json};
 
-use super::cdp_ws::CdpWs;
+use super::cdp_ws::{CdpWs, wipe_string};
 use super::chromium_launch::{
     LaunchedTarget, detect_chromium_binary, remove_profile_dir_retry, spawn_headless_target,
 };
-use super::dom_scripts::{build_find_script, build_inspect_script, parse_inspected_element};
+use super::dom_scripts::{
+    AutofillOutcome, build_autofill_script, build_find_script, build_inspect_script,
+    encode_json_string_prealloc, parse_autofill_outcome, parse_inspected_element,
+};
 use super::fetch::validate_and_normalize_url;
 
 const MAX_CDP_EVENTS_PER_CALL: usize = 256;
@@ -183,7 +187,7 @@ impl ChromiumSession {
     pub(super) fn capture_frame(&mut self) -> Result<FrameSnapshot, CdpError> {
         let (title, url, can_go_back, can_go_forward) = self.read_nav_state()?;
         let shot = self.send_cdp("Page.captureScreenshot", json!({ "format": "png" }))?;
-        let b64 = shot.get("data").and_then(Value::as_str).ok_or_else(|| {
+        let b64 = shot["data"].as_str().ok_or_else(|| {
             CdpError::Command("CDP screenshot response missing image data".into())
         })?;
         let png_bytes = STANDARD
@@ -191,7 +195,7 @@ impl ChromiumSession {
             .map_err(|e| CdpError::Command(format!("Failed to decode screenshot PNG: {e}")))?;
         if png_bytes.len() > MAX_SCREENSHOT_BYTES {
             return Err(CdpError::Command(
-                "Captured screenshot exceeds 16 MiB cap".to_owned(),
+                "Captured screenshot exceeds 16 MiB cap".into(),
             ));
         }
         Ok(FrameSnapshot {
@@ -246,24 +250,55 @@ impl ChromiumSession {
         parse_inspected_element(&val).map_err(CdpError::Command)
     }
 
+    pub(super) fn autofill_credentials(
+        &mut self,
+        expected_origin: &str,
+        username: &str,
+        password: &sage_browser::PasswordSecret,
+    ) -> Result<(AutofillOutcome, Option<FrameSnapshot>), CdpError> {
+        let tree = self.send_cdp("Page.getFrameTree", json!({}))?;
+        let frame_id = tree
+            .pointer("/frameTree/frame/id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| CdpError::Command("Failed to resolve top browser frame.".into()))?
+            .to_owned();
+        let world = self.send_cdp(
+            "Page.createIsolatedWorld",
+            json!({ "frameId": frame_id, "worldName": "sage_autofill" }),
+        )?;
+        let context_id = world["executionContextId"]
+            .as_i64()
+            .ok_or_else(|| CdpError::Command("Failed to create isolated autofill world.".into()))?;
+        let mut expr = build_autofill_script(expected_origin, username, password.expose())
+            .map_err(CdpError::Command)?;
+        let outcome = parse_autofill_outcome(&self.eval_in_context_wiped(context_id, &mut expr)?);
+        if outcome.origin_mismatch {
+            return Err(CdpError::Command(
+                "Page origin changed before autofill; aborted for safety.".into(),
+            ));
+        }
+        let snap = match self.capture_frame() {
+            Ok(s) => Some(s),
+            Err(_) if outcome.filled_password || outcome.filled_username => None,
+            Err(err) => return Err(err),
+        };
+        Ok((outcome, snap))
+    }
+
     fn step_history(&mut self, delta: isize) -> Result<FrameSnapshot, CdpError> {
         let hist = self.send_cdp("Page.getNavigationHistory", json!({}))?;
-        let idx = hist
-            .get("currentIndex")
-            .and_then(Value::as_i64)
-            .unwrap_or(0) as isize;
-        let entries = hist
-            .get("entries")
-            .and_then(Value::as_array)
-            .ok_or_else(|| CdpError::Command("Missing history".to_owned()))?;
+        let idx = hist["currentIndex"].as_i64().unwrap_or(0) as isize;
+        let entries = hist["entries"]
+            .as_array()
+            .ok_or_else(|| CdpError::Command("Missing history".into()))?;
         let target = idx + delta;
         if target < 0 || target as usize >= entries.len() {
             return self.capture_frame();
         }
-        let id = entries[target as usize]
-            .get("id")
-            .and_then(Value::as_i64)
-            .ok_or_else(|| CdpError::Command("Missing id".to_owned()))?;
+        let id = entries[target as usize]["id"]
+            .as_i64()
+            .ok_or_else(|| CdpError::Command("Missing id".into()))?;
         self.send_cdp("Page.navigateToHistoryEntry", json!({ "entryId": id }))?;
         self.wait_for_ready();
         self.capture_frame()
@@ -271,28 +306,20 @@ impl ChromiumSession {
 
     fn read_nav_state(&mut self) -> Result<(String, String, bool, bool), CdpError> {
         let hist = match self.send_cdp("Page.getNavigationHistory", json!({})) {
-            Ok(hist) => hist,
-            Err(err) if err.is_transport() => return Err(err),
+            Ok(h) => h,
+            Err(e) if e.is_transport() => return Err(e),
             Err(_) => return Ok((String::new(), String::new(), false, false)),
         };
-        let idx = hist
-            .get("currentIndex")
-            .and_then(Value::as_u64)
-            .unwrap_or(0) as usize;
-        let entries = hist.get("entries").and_then(Value::as_array);
-        let len = entries.map_or(0, Vec::len);
+        let idx = hist["currentIndex"].as_u64().unwrap_or(0) as usize;
+        let entries = hist["entries"].as_array();
         let cur = entries.and_then(|e| e.get(idx));
-        let title = cur
-            .and_then(|v| v.get("title"))
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned();
-        let url = cur
-            .and_then(|v| v.get("url"))
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned();
-        Ok((title, url, idx > 0, idx + 1 < len))
+        let field = |k| cur.and_then(|v| v[k].as_str()).unwrap_or("").to_owned();
+        Ok((
+            field("title"),
+            field("url"),
+            idx > 0,
+            idx + 1 < entries.map_or(0, Vec::len),
+        ))
     }
 
     fn apply_device_metrics(&mut self) -> Result<(), CdpError> {
@@ -327,11 +354,43 @@ impl ChromiumSession {
             "Runtime.evaluate",
             json!({ "expression": expression, "returnByValue": true }),
         )?;
-        Ok(res
-            .get("result")
-            .and_then(|r| r.get("value"))
-            .cloned()
-            .unwrap_or(Value::Null))
+        Ok(res["result"]["value"].clone())
+    }
+
+    fn eval_in_context_wiped(
+        &mut self,
+        context_id: i64,
+        expression: &mut String,
+    ) -> Result<Value, CdpError> {
+        let id = self.next_id;
+        self.next_id = self.next_id.wrapping_add(1);
+        let encoded = encode_json_string_prealloc(expression.as_str());
+        wipe_string(expression);
+        let mut expr_js =
+            encoded.map_err(|()| CdpError::Command("Failed to encode autofill script.".into()))?;
+        let mut payload = String::with_capacity(expr_js.len() + 128);
+        let _ = write!(
+            payload,
+            r#"{{"id":{id},"method":"Runtime.evaluate","params":{{"contextId":{context_id},"expression":{expr_js},"returnByValue":true}}}}"#
+        );
+        wipe_string(&mut expr_js);
+        let res = self.send_cdp_sensitive(id, "Runtime.evaluate", &mut payload)?;
+        if res.get("exceptionDetails").is_some() {
+            return Err(CdpError::Command("Autofill script failed in page.".into()));
+        }
+        Ok(res["result"]["value"].clone())
+    }
+
+    fn send_cdp_sensitive(
+        &mut self,
+        id: u64,
+        method: &str,
+        payload: &mut String,
+    ) -> Result<Value, CdpError> {
+        self.ws
+            .send_text_wiped(payload)
+            .map_err(CdpError::Transport)?;
+        self.recv_cdp_response(id, method)
     }
 
     fn send_cdp(&mut self, method: &str, params: Value) -> Result<Value, CdpError> {
@@ -339,19 +398,20 @@ impl ChromiumSession {
         self.next_id = self.next_id.wrapping_add(1);
         let payload = json!({ "id": id, "method": method, "params": params }).to_string();
         self.ws.send_text(&payload).map_err(CdpError::Transport)?;
+        self.recv_cdp_response(id, method)
+    }
+
+    fn recv_cdp_response(&mut self, id: u64, method: &str) -> Result<Value, CdpError> {
         for _ in 0..MAX_CDP_EVENTS_PER_CALL {
             let raw = self.ws.recv_text().map_err(CdpError::Transport)?;
             let msg: Value = serde_json::from_str(&raw)
                 .map_err(|e| CdpError::Transport(format!("Bad CDP JSON: {e}")))?;
-            if msg.get("id").and_then(Value::as_u64) == Some(id) {
+            if msg["id"].as_u64() == Some(id) {
                 if let Some(err) = msg.get("error") {
-                    let text = err
-                        .get("message")
-                        .and_then(Value::as_str)
-                        .unwrap_or("CDP error");
+                    let text = err["message"].as_str().unwrap_or("CDP error");
                     return Err(CdpError::Command(format!("CDP {method}: {text}")));
                 }
-                return Ok(msg.get("result").cloned().unwrap_or(Value::Null));
+                return Ok(msg["result"].clone());
             }
         }
         Err(CdpError::Transport(format!(

@@ -152,6 +152,21 @@ impl CopiedText {
     }
 }
 
+#[cfg(windows)]
+pub fn copy_concealed_for_hwnd(
+    raw_hwnd: isize,
+    password: super::secret::Secret,
+    pending: &PendingClear,
+) -> VaultResult<u64> {
+    if raw_hwnd == 0 {
+        return Err(VaultError::Io(std::io::Error::other(
+            "Invalid clipboard owner window.",
+        )));
+    }
+    let owner = ::windows::Win32::Foundation::HWND(raw_hwnd as *mut core::ffi::c_void);
+    windows::copy_concealed(owner, password, pending)
+}
+
 #[cfg(not(windows))]
 pub fn clear_due(_pending: &PendingClear, _generation: Option<u64>) -> VaultResult<()> {
     Ok(())

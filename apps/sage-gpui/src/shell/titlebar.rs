@@ -16,6 +16,12 @@ use sage_workbench_store::UiTheme;
 use crate::state::{ActiveOverlay, WorkbenchState};
 use crate::theme::SagePalette;
 
+const MOD_KEY: &str = if cfg!(target_os = "macos") {
+    "Cmd"
+} else {
+    "Ctrl"
+};
+
 /// Toggles Dark / Light appearance, updates `gpui_component::Theme`, and persists via `SettingsStore`.
 pub(crate) fn toggle_theme(state: &Entity<WorkbenchState>, window: &mut Window, cx: &mut App) {
     let next = state.update(cx, |s, cx| {
@@ -116,7 +122,7 @@ fn render_left_section(
                         } else {
                             IconName::PanelLeftClose
                         })
-                        .tooltip("Toggle sidebar (Ctrl+B)")
+                        .tooltip(format!("Toggle sidebar ({MOD_KEY}+B)"))
                         .on_click(move |_, _, cx| {
                             side_state.update(cx, |s, cx| {
                                 s.sidebar_collapsed = !s.sidebar_collapsed;
@@ -155,7 +161,7 @@ fn render_left_section(
                             .xsmall()
                             .compact()
                             .icon(IconName::Search)
-                            .tooltip("Search chats (Ctrl+K)")
+                            .tooltip(format!("Search chats ({MOD_KEY}+K)"))
                             .on_click(move |_, _, cx| {
                                 search_state.update(cx, |s, cx| {
                                     s.overlay = Some(ActiveOverlay::ChatSearch);
@@ -213,7 +219,7 @@ fn render_right_section(
                 .xsmall()
                 .compact()
                 .icon(IconName::Search)
-                .tooltip("Quick Open (Ctrl+P)")
+                .tooltip(format!("Quick Open ({MOD_KEY}+P)"))
                 .on_click(move |_, _, cx| {
                     quick_state.update(cx, |s, cx| {
                         s.overlay = Some(ActiveOverlay::QuickOpen);
@@ -228,7 +234,7 @@ fn render_right_section(
                 .compact()
                 .icon(IconName::SquareTerminal)
                 .selected(terminal_open)
-                .tooltip("Toggle Terminal (Ctrl+`)")
+                .tooltip(format!("Toggle Terminal ({MOD_KEY}+`)"))
                 .on_click(move |_, _, cx| {
                     term_state.update(cx, |s, cx| {
                         s.terminal_open = !s.terminal_open;
@@ -246,7 +252,7 @@ fn render_right_section(
                 } else {
                     IconName::Moon
                 })
-                .tooltip("Toggle Dark / Light (Ctrl+Shift+L)")
+                .tooltip(format!("Toggle Dark / Light ({MOD_KEY}+Shift+L)"))
                 .on_click(move |_, window, cx| {
                     toggle_theme(&theme_state, window, cx);
                 }),
@@ -257,7 +263,7 @@ fn render_right_section(
                 .xsmall()
                 .compact()
                 .icon(IconName::Bell)
-                .tooltip("Overview & activity (Ctrl+Alt+O)")
+                .tooltip(format!("Overview & activity ({MOD_KEY}+Alt+O)"))
                 .on_click(move |_, _, cx| {
                     notice_state.update(cx, |s, cx| {
                         s.overlay = if s.overlay == Some(ActiveOverlay::Overview) {

@@ -274,8 +274,10 @@ impl Render for TerminalDock {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.pending_focus {
             self.pending_focus = false;
-            let handle = self.focus_handle.clone();
-            window.defer(cx, move |window, cx| window.focus(&handle, cx));
+            if self.state.read(cx).overlay.is_none() {
+                let handle = self.focus_handle.clone();
+                window.defer(cx, move |window, cx| window.focus(&handle, cx));
+            }
         }
         render::render_dock(self, window, cx)
     }

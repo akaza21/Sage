@@ -1,5 +1,5 @@
-//! GPU-native GPUI Mermaid diagram card with LRU RenderImage cache, deterministic GPU eviction,
-//! and cached error fallback.
+//! GPU-native GPUI diagram cards (Mermaid + raw SVG) with async background rasterization,
+//! byte- and frame-bounded LRU RenderImage cache, deterministic GPU atlas eviction, and fallback.
 
 use std::collections::VecDeque;
 use std::collections::hash_map::DefaultHasher;
@@ -7,39 +7,64 @@ use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use gpui::{
-    AnyElement, App, ClipboardItem, Entity, FontWeight, Image, ImageFormat, ImageSource, ObjectFit,
-    RenderImage, SharedString, ViewElement, Window, div, img, prelude::*, px,
+    AnyElement, App, ClipboardItem, Entity, FontWeight, ImageSource, ObjectFit, RenderImage,
+    SharedString, ViewElement, Window, div, img, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::text::TextView;
 use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 
-use super::{MarkdownSegment, render_mermaid_svg};
+use super::svg_safe::{MAX_DISPLAY_H, MAX_DISPLAY_W, rasterize_svg_bytes};
+use super::{MarkdownSegment, render_mermaid_svg, render_svg_diagram};
 use crate::state::WorkbenchState;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 
 const CACHE_CAP: usize = 24;
 const MAX_FRAME_CACHE_CAP: usize = 64;
+const MAX_CACHE_BYTES: usize = 32 * 1024 * 1024;
+const BUDGET_ERR: &str = "Diagram memory budget reached for this view.";
+
+type CacheKey = (u64, usize, bool, bool);
+type Dropped = Vec<Arc<RenderImage>>;
 
 #[derive(Clone)]
 struct CachedDiagram {
     render_image: Arc<RenderImage>,
     width: f32,
     height: f32,
+    byte_size: usize,
     kind: &'static str,
 }
 
 #[derive(Clone)]
-struct CachedEntry {
-    hash: u64,
-    len: usize,
-    dark: bool,
-    last_used_gen: u64,
-    outcome: Result<CachedDiagram, String>,
+enum EntryState {
+    Pending,
+    Ready(Result<CachedDiagram, String>),
 }
+
+impl EntryState {
+    fn byte_size(&self) -> usize {
+        if let Self::Ready(Ok(d)) = self {
+            d.byte_size
+        } else {
+            0
+        }
+    }
+
+    fn take_image(self) -> Option<Arc<RenderImage>> {
+        if let Self::Ready(Ok(d)) = self {
+            Some(d.render_image)
+        } else {
+            None
+        }
+    }
+}
+
+struct CachedEntry(CacheKey, u64, EntryState);
 
 struct DiagramCache {
     entries: VecDeque<CachedEntry>,
+    total_bytes: usize,
     frame_gen: u64,
     advance_scheduled: bool,
 }
@@ -50,341 +75,325 @@ fn cache_lock() -> &'static Mutex<DiagramCache> {
     DIAGRAM_CACHE.get_or_init(|| {
         Mutex::new(DiagramCache {
             entries: VecDeque::with_capacity(CACHE_CAP),
+            total_bytes: 0,
             frame_gen: 1,
             advance_scheduled: false,
         })
     })
 }
 
-fn advance_frame_gen(cx: &mut App) {
-    let mut dropped = Vec::new();
-    {
-        let mut state = cache_lock().lock().unwrap_or_else(|e| e.into_inner());
-        let finished_gen = state.frame_gen;
-        state.frame_gen = state.frame_gen.wrapping_add(1);
-        state.advance_scheduled = false;
-        while state.entries.len() > CACHE_CAP {
-            let Some(pos) = state
-                .entries
-                .iter()
-                .position(|e| e.last_used_gen < finished_gen)
-            else {
-                break;
-            };
-            if let Some(old) = state.entries.remove(pos)
-                && let Ok(diag) = old.outcome
-            {
-                dropped.push(diag.render_image);
+fn drop_all(images: Dropped, cx: &mut App) {
+    for image in images {
+        crate::editor::image_tab::drop_render_image(image, cx);
+    }
+}
+
+impl DiagramCache {
+    fn evict_prior(&mut self, cutoff: u64, max_len: usize, max_bytes: usize) -> Dropped {
+        let mut dropped = Vec::new();
+        while self.entries.len() > max_len || self.total_bytes > max_bytes {
+            let need_bytes = self.entries.len() <= max_len;
+            let pos = self.entries.iter().position(|e| {
+                e.1 < cutoff
+                    && !matches!(e.2, EntryState::Pending)
+                    && (!need_bytes || e.2.byte_size() > 0)
+            });
+            let Some(pos) = pos else { break };
+            if let Some(old) = self.entries.remove(pos) {
+                self.total_bytes = self.total_bytes.saturating_sub(old.2.byte_size());
+                if let Some(img) = old.2.take_image() {
+                    dropped.push(img);
+                }
             }
         }
+        dropped
     }
-    for img in dropped {
-        crate::editor::image_tab::drop_render_image(img, cx);
-    }
-}
 
-fn hash_source(source: &str) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    source.hash(&mut hasher);
-    hasher.finish()
-}
-
-fn cached_diagram(source: &str, dark: bool, cx: &mut App) -> Result<CachedDiagram, String> {
-    let hash = hash_source(source);
-    let len = source.len();
-    let (current_gen, schedule_advance, hit) = {
-        let mut state = cache_lock().lock().unwrap_or_else(|e| e.into_inner());
-        let frame_gen = state.frame_gen;
-        let sched = !state.advance_scheduled;
-        if sched {
-            state.advance_scheduled = true;
+    fn finish(&mut self, key: CacheKey, out: Result<CachedDiagram, String>) -> Dropped {
+        let Some(pos) = self.entries.iter().position(|e| e.0 == key) else {
+            return out.ok().map(|d| d.render_image).into_iter().collect();
+        };
+        let Some(old) = self.entries.remove(pos) else {
+            return Vec::new();
+        };
+        self.total_bytes = self.total_bytes.saturating_sub(old.2.byte_size());
+        let mut dropped: Dropped = old.2.take_image().into_iter().collect();
+        let new_bytes = out.as_ref().map_or(0, |d| d.byte_size);
+        if new_bytes <= MAX_CACHE_BYTES {
+            let cap = CACHE_CAP.saturating_sub(1);
+            dropped.extend(self.evict_prior(old.1, cap, MAX_CACHE_BYTES - new_bytes));
         }
-        let hit = state
-            .entries
-            .iter()
-            .position(|e| e.hash == hash && e.len == len && e.dark == dark)
-            .and_then(|idx| state.entries.remove(idx))
-            .map(|mut entry| {
-                entry.last_used_gen = frame_gen;
-                let res = entry.outcome.clone();
-                state.entries.push_back(entry);
-                res
-            });
-        (frame_gen, sched, hit)
+        let final_out = match out {
+            Ok(d) if self.total_bytes.saturating_add(d.byte_size) > MAX_CACHE_BYTES => {
+                dropped.push(d.render_image);
+                Err(BUDGET_ERR.into())
+            }
+            other => other,
+        };
+        let state = EntryState::Ready(final_out);
+        self.total_bytes = self.total_bytes.saturating_add(state.byte_size());
+        self.entries.push_back(CachedEntry(key, old.1, state));
+        dropped
+    }
+
+    fn lookup_or_pend(&mut self, key: CacheKey) -> (bool, EntryState, bool, Dropped) {
+        let gen_id = self.frame_gen;
+        let sched = !std::mem::replace(&mut self.advance_scheduled, true);
+        if let Some(idx) = self.entries.iter().position(|e| e.0 == key)
+            && let Some(mut entry) = self.entries.remove(idx)
+        {
+            entry.1 = gen_id;
+            let res = entry.2.clone();
+            self.entries.push_back(entry);
+            return (sched, res, false, Vec::new());
+        }
+        let dropped = self.evict_prior(gen_id, CACHE_CAP.saturating_sub(1), MAX_CACHE_BYTES);
+        if self.entries.len() < MAX_FRAME_CACHE_CAP {
+            self.entries
+                .push_back(CachedEntry(key, gen_id, EntryState::Pending));
+            (sched, EntryState::Pending, true, dropped)
+        } else {
+            let err = EntryState::Ready(Err(BUDGET_ERR.into()));
+            (sched, err, false, dropped)
+        }
+    }
+}
+
+fn advance_frame_gen(cx: &mut App) {
+    let dropped = {
+        let mut st = cache_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let finished = st.frame_gen;
+        st.frame_gen = st.frame_gen.wrapping_add(1);
+        st.advance_scheduled = false;
+        st.evict_prior(finished, CACHE_CAP, MAX_CACHE_BYTES)
     };
-    if schedule_advance {
+    drop_all(dropped, cx);
+}
+
+fn cached_diagram(
+    src: &str,
+    dark: bool,
+    raw: bool,
+    wb: &Entity<WorkbenchState>,
+    cx: &mut App,
+) -> EntryState {
+    let mut h = DefaultHasher::new();
+    src.hash(&mut h);
+    let key = (h.finish(), src.len(), !raw && dark, raw);
+    let (sched, result, spawn, dropped) = {
+        let mut st = cache_lock().lock().unwrap_or_else(|e| e.into_inner());
+        st.lookup_or_pend(key)
+    };
+    drop_all(dropped, cx);
+    if sched {
         cx.defer(advance_frame_gen);
     }
-    if let Some(res) = hit {
-        return res;
-    }
-
-    let outcome = match render_mermaid_svg(source, dark) {
-        Ok(diag) => Image::from_bytes(ImageFormat::Svg, diag.svg)
-            .to_image_data(cx.svg_renderer())
-            .map(|render_image| CachedDiagram {
-                render_image,
-                width: diag.width,
-                height: diag.height,
-                kind: diag.kind,
-            })
-            .map_err(|err| format!("Failed to rasterize Mermaid SVG: {err}")),
-        Err(err) => Err(err),
-    };
-
-    let mut evicted: Option<Arc<RenderImage>> = None;
-    let final_outcome = {
-        let mut state = cache_lock().lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(idx) = state
-            .entries
-            .iter()
-            .position(|e| e.hash == hash && e.len == len && e.dark == dark)
-            && let Some(mut existing) = state.entries.remove(idx)
-        {
-            existing.last_used_gen = current_gen;
-            let res = existing.outcome.clone();
-            state.entries.push_back(existing);
-            if let Ok(dup) = outcome {
-                evicted = Some(dup.render_image);
-            }
-            res
-        } else {
-            // Evict only entries from earlier frames so a frame with >24 diagrams never thrashes.
-            if state.entries.len() >= CACHE_CAP
-                && let Some(pos) = state
-                    .entries
-                    .iter()
-                    .position(|e| e.last_used_gen < current_gen)
-                && let Some(old) = state.entries.remove(pos)
-                && let Ok(old_diag) = old.outcome
-            {
-                evicted = Some(old_diag.render_image);
-            }
-            if state.entries.len() < MAX_FRAME_CACHE_CAP {
-                state.entries.push_back(CachedEntry {
-                    hash,
-                    len,
-                    dark,
-                    last_used_gen: current_gen,
-                    outcome: outcome.clone(),
-                });
-                outcome
-            } else {
-                if let Ok(extra) = outcome {
-                    evicted = Some(extra.render_image);
+    if spawn {
+        let (svg, owned, weak) = (cx.svg_renderer(), src.to_owned(), wb.downgrade());
+        cx.spawn(async move |cx| {
+            let out = cx
+                .background_executor()
+                .spawn(async move {
+                    let d = if raw {
+                        render_svg_diagram(&owned)?
+                    } else {
+                        render_mermaid_svg(&owned, dark)?
+                    };
+                    let (render_image, byte_size) =
+                        rasterize_svg_bytes(&d.svg, d.width, d.height, &svg)?;
+                    Ok::<_, String>(CachedDiagram {
+                        render_image,
+                        width: d.width,
+                        height: d.height,
+                        byte_size,
+                        kind: d.kind,
+                    })
+                })
+                .await;
+            cx.update(|cx| {
+                let mut st = cache_lock().lock().unwrap_or_else(|e| e.into_inner());
+                let dropped = st.finish(key, out);
+                drop(st);
+                drop_all(dropped, cx);
+                if let Some(entity) = weak.upgrade() {
+                    entity.update(cx, |_, cx| cx.notify());
                 }
-                Err("Diagram display limit reached for this view (max 64).".into())
-            }
-        }
-    };
-
-    if let Some(old_image) = evicted {
-        crate::editor::image_tab::drop_render_image(old_image, cx);
+            });
+        })
+        .detach();
     }
-    final_outcome
+    result
 }
 
-/// Returns `true` when split Markdown contains at least one fenced Mermaid diagram block.
+/// Returns `true` when split Markdown contains at least one fenced Mermaid or SVG diagram block.
 pub fn has_mermaid_blocks(segments: &[MarkdownSegment]) -> bool {
     segments
         .iter()
-        .any(|s| matches!(s, MarkdownSegment::Mermaid(_)))
+        .any(|s| matches!(s, MarkdownSegment::Mermaid(_) | MarkdownSegment::Svg(_)))
 }
 
-struct MermaidCard {
+fn copy_toast(text: String, toast: &'static str, st: Entity<WorkbenchState>, cx: &mut App) {
+    cx.write_to_clipboard(ClipboardItem::new_string(text));
+    st.update(cx, |s, cx| {
+        s.push_toast(toast, false);
+        cx.notify();
+    });
+}
+
+struct DiagramCard {
     id: String,
     source: String,
+    is_raw_svg: bool,
     state: Entity<WorkbenchState>,
     palette: SagePalette,
 }
 
-impl RenderOnce for MermaidCard {
+impl RenderOnce for DiagramCard {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let palette = self.palette;
-        let rendered = cached_diagram(&self.source, palette.is_dark, cx);
+        let (p, raw) = (self.palette, self.is_raw_svg);
+        let rendered = cached_diagram(&self.source, p.is_dark, raw, &self.state, cx);
+        let badge = if raw { "SVG" } else { "Mermaid" };
         let kind_label = match &rendered {
-            Ok(entry) => entry.kind,
-            Err(_) => "Source",
+            EntryState::Pending => "Rendering",
+            EntryState::Ready(Ok(_)) if raw => "Vector",
+            EntryState::Ready(Ok(e)) if e.kind == "Mermaid" => "Diagram",
+            EntryState::Ready(Ok(e)) => e.kind,
+            EntryState::Ready(Err(_)) => "Source",
         };
-        let copy_text = self.source.clone();
-        let st_copy = self.state;
-        let copy_btn = Button::new(SharedString::from(format!("{}-copy", self.id)))
-            .xsmall()
-            .ghost()
-            .icon(IconName::Copy)
-            .label("Copy source")
-            .on_click(move |_, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
-                st_copy.update(cx, |s, cx| {
-                    s.push_toast("Copied Mermaid source", false);
-                    cx.notify();
-                });
-            });
-
-        let header = h_flex()
-            .w_full()
-            .items_center()
-            .justify_between()
-            .px(px(10.0))
-            .py(px(6.0))
-            .border_b_1()
-            .border_color(palette.hairline)
-            .child(
-                h_flex()
-                    .gap(px(6.0))
-                    .items_center()
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(palette.accent_text)
-                            .child("Mermaid"),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(palette.text_muted)
-                            .child(kind_label),
-                    ),
-            )
-            .child(copy_btn);
-
+        let (copy_text, st_copy) = (self.source.clone(), self.state);
+        let toast = if raw {
+            "Copied SVG source"
+        } else {
+            "Copied Mermaid source"
+        };
+        let cid = SharedString::from(format!("{}-copy", self.id));
+        let btn = Button::new(cid).xsmall().ghost();
+        let btn = btn.icon(IconName::Copy).label("Copy source");
+        let copy_btn = btn.on_click(move |_, _, cx| {
+            copy_toast(copy_text.clone(), toast, st_copy.clone(), cx);
+        });
+        let b_el = div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD);
+        let b_el = b_el.text_color(p.accent_text).child(badge);
+        let k_el = div().text_size(px(11.0)).text_color(p.text_muted);
+        let title = h_flex().gap(px(6.0)).items_center();
+        let title = title.child(b_el).child(k_el.child(kind_label));
+        let hdr = h_flex().w_full().items_center().justify_between();
+        let hdr = hdr.px(px(10.0)).py(px(6.0)).border_b_1();
+        let header = hdr.border_color(p.hairline).child(title).child(copy_btn);
         let body = match rendered {
-            Ok(entry) => {
-                let disp_w = entry.width.clamp(160.0, 960.0);
-                let disp_h = entry.height.clamp(96.0, 560.0);
-                div()
-                    .w_full()
-                    .p(px(12.0))
-                    .flex()
-                    .justify_center()
-                    .items_center()
-                    .overflow_hidden()
-                    .child(
-                        img(ImageSource::Render(entry.render_image))
-                            .w(px(disp_w))
-                            .h(px(disp_h))
-                            .max_w_full()
-                            .object_fit(ObjectFit::Contain),
-                    )
-                    .into_any_element()
+            EntryState::Pending => {
+                let d = div().w_full().h(px(96.0)).flex();
+                let d = d.justify_center().items_center().text_xs();
+                let d = d.text_color(p.text_muted).child("Rendering diagram...");
+                d.into_any_element()
             }
-            Err(reason) => v_flex()
-                .w_full()
-                .gap(px(8.0))
-                .p(px(10.0))
-                .child(div().text_xs().text_color(palette.text_muted).child(reason))
-                .child(
-                    div()
-                        .w_full()
-                        .p(px(10.0))
-                        .rounded(px(6.0))
-                        .bg(palette.card)
-                        .border_1()
-                        .border_color(palette.hairline)
-                        .font_family(MONO_FONT_FAMILY)
-                        .text_xs()
-                        .text_color(palette.text_secondary)
-                        .child(self.source),
-                )
-                .into_any_element(),
+            EntryState::Ready(Ok(entry)) => {
+                let dw = entry.width.clamp(160.0, MAX_DISPLAY_W);
+                let dh = entry.height.clamp(96.0, MAX_DISPLAY_H);
+                let pic = img(ImageSource::Render(entry.render_image));
+                let pic = pic.w(px(dw)).h(px(dh)).max_w_full();
+                let pic = pic.object_fit(ObjectFit::Contain);
+                let b = div().w_full().p(px(12.0)).flex();
+                let b = b.justify_center().items_center().overflow_hidden();
+                b.child(pic).into_any_element()
+            }
+            EntryState::Ready(Err(reason)) => {
+                let c = div().w_full().p(px(10.0)).rounded(px(6.0));
+                let c = c.bg(p.card).border_1().border_color(p.hairline);
+                let c = c.font_family(MONO_FONT_FAMILY).text_xs();
+                let c = c.text_color(p.text_secondary).child(self.source);
+                let err = div().text_xs().text_color(p.text_muted).child(reason);
+                let v = v_flex().w_full().gap(px(8.0)).p(px(10.0));
+                v.child(err).child(c).into_any_element()
+            }
         };
-
-        v_flex()
-            .w_full()
-            .rounded(px(10.0))
-            .bg(palette.subcard)
-            .border_1()
-            .border_color(palette.hairline)
-            .overflow_hidden()
-            .child(header)
-            .child(body)
+        let card = v_flex().w_full().rounded(px(10.0)).bg(p.subcard);
+        let card = card.border_1().border_color(p.hairline).overflow_hidden();
+        card.child(header).child(body)
     }
+}
+
+fn render_diagram_card(
+    id: impl Into<String>,
+    src: &str,
+    raw: bool,
+    state: Entity<WorkbenchState>,
+    p: &SagePalette,
+) -> AnyElement {
+    let card = DiagramCard {
+        id: id.into(),
+        source: src.to_owned(),
+        is_raw_svg: raw,
+        state,
+        palette: *p,
+    };
+    ViewElement::new(card).into_any_element()
 }
 
 /// Renders a Mermaid diagram as a GPU-rasterized SVG card with header, copy action, and fallback.
 pub fn render_mermaid_card(
-    id_prefix: impl Into<String>,
-    source: &str,
+    id: impl Into<String>,
+    src: &str,
     state: Entity<WorkbenchState>,
-    palette: &SagePalette,
+    p: &SagePalette,
 ) -> AnyElement {
-    ViewElement::new(MermaidCard {
-        id: id_prefix.into(),
-        source: source.to_owned(),
-        state,
-        palette: *palette,
-    })
-    .into_any_element()
+    render_diagram_card(id, src, false, state, p)
 }
 
-/// Renders segmented Markdown prose + inline Mermaid diagram cards with optional copy footer.
+/// Renders a raw fenced SVG diagram as a GPU-rasterized card with header, copy action, and fallback.
+pub fn render_svg_card(
+    id: impl Into<String>,
+    src: &str,
+    state: Entity<WorkbenchState>,
+    p: &SagePalette,
+) -> AnyElement {
+    render_diagram_card(id, src, true, state, p)
+}
+
+/// Renders segmented Markdown prose + inline Mermaid/SVG diagram cards with optional copy footer.
 pub fn render_markdown_with_mermaid(
     id_prefix: &str,
     segments: Vec<MarkdownSegment>,
     copy_source: Option<String>,
     hl: (bool, bool),
     state: Entity<WorkbenchState>,
-    palette: &SagePalette,
+    p: &SagePalette,
 ) -> AnyElement {
     let (is_match, is_active) = hl;
-    let mut body = v_flex()
-        .w_full()
-        .gap(px(10.0))
-        .when(is_match, |d| {
-            d.px(px(10.0))
-                .py(px(8.0))
-                .rounded(px(10.0))
-                .border_color(palette.accent)
-        })
-        .when(is_active, |d| d.border_2())
-        .when(is_match && !is_active, |d| d.border_1());
+    let body = v_flex().w_full().gap(px(10.0)).when(is_match, |d| {
+        let d = d.px(px(10.0)).py(px(8.0)).rounded(px(10.0));
+        d.border_color(p.accent)
+    });
+    let body = body.when(is_active, |d| d.border_2());
+    let mut body = body.when(is_match && !is_active, |d| d.border_1());
 
     for (idx, seg) in segments.into_iter().enumerate() {
-        match seg {
+        let child = match seg {
             MarkdownSegment::Prose(md) => {
-                body = body.child(
-                    div()
-                        .w_full()
-                        .text_size(px(14.0))
-                        .line_height(px(23.0))
-                        .text_color(palette.text_body)
-                        .child(
-                            TextView::markdown(
-                                SharedString::from(format!("{id_prefix}-p{idx}")),
-                                md,
-                            )
-                            .selectable(true),
-                        ),
-                );
+                let id = SharedString::from(format!("{id_prefix}-p{idx}"));
+                let tv = TextView::markdown(id, md).selectable(true);
+                let d = div().w_full().text_size(px(14.0)).line_height(px(23.0));
+                d.text_color(p.text_body).child(tv).into_any_element()
             }
             MarkdownSegment::Mermaid(src) => {
-                body = body.child(render_mermaid_card(
-                    format!("{id_prefix}-m{idx}"),
-                    &src,
-                    state.clone(),
-                    palette,
-                ));
+                render_diagram_card(format!("{id_prefix}-m{idx}"), &src, false, state.clone(), p)
             }
-        }
+            MarkdownSegment::Svg(src) => {
+                render_diagram_card(format!("{id_prefix}-s{idx}"), &src, true, state.clone(), p)
+            }
+        };
+        body = body.child(child);
     }
 
     let mut wrap = v_flex().w_full().gap(px(6.0)).child(body);
     if let Some(full_text) = copy_source {
         let st_copy = state;
-        let copy = Button::new(SharedString::from(format!("{id_prefix}-copy-all")))
-            .icon(IconName::Copy)
-            .ghost()
-            .xsmall()
-            .compact()
-            .tooltip("Copy response")
-            .on_click(move |_, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(full_text.clone()));
-                st_copy.update(cx, |s, cx| {
-                    s.push_toast("Copied response", false);
-                    cx.notify();
-                });
-            });
+        let cid = SharedString::from(format!("{id_prefix}-copy-all"));
+        let btn = Button::new(cid).icon(IconName::Copy).ghost();
+        let btn = btn.xsmall().compact().tooltip("Copy response");
+        let copy = btn.on_click(move |_, _, cx| {
+            copy_toast(full_text.clone(), "Copied response", st_copy.clone(), cx);
+        });
         wrap = wrap.child(h_flex().gap(px(6.0)).items_center().child(copy));
     }
     wrap.into_any_element()

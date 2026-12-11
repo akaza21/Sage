@@ -2,6 +2,7 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
+use std::sync::atomic::{Ordering, compiler_fence};
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -41,7 +42,13 @@ impl CdpWs {
     }
 
     pub(super) fn send_text(&mut self, text: &str) -> Result<(), String> {
-        self.send_frame(0x1, text.as_bytes())
+        self.send_frame(0x1, text.as_bytes(), false)
+    }
+
+    pub(super) fn send_text_wiped(&mut self, text: &mut String) -> Result<(), String> {
+        let res = self.send_frame(0x1, text.as_bytes(), true);
+        wipe_string(text);
+        res
     }
 
     pub(super) fn recv_text(&mut self) -> Result<String, String> {
@@ -55,11 +62,11 @@ impl CdpWs {
                 }
                 0x0 if in_text => append_bounded(&mut msg, &payload)?,
                 0x8 => {
-                    let _ = self.send_frame(0x8, &[]);
+                    let _ = self.send_frame(0x8, &[], false);
                     return Err("CDP WebSocket closed by browser".to_owned());
                 }
                 0x9 => {
-                    self.send_frame(0xA, &payload[..payload.len().min(125)])?;
+                    self.send_frame(0xA, &payload[..payload.len().min(125)], false)?;
                     continue;
                 }
                 0xA => continue,
@@ -71,7 +78,7 @@ impl CdpWs {
         }
     }
 
-    fn send_frame(&mut self, opcode: u8, payload: &[u8]) -> Result<(), String> {
+    fn send_frame(&mut self, opcode: u8, payload: &[u8], wipe: bool) -> Result<(), String> {
         if payload.len() > MAX_FRAME_BYTES {
             return Err("Outgoing CDP frame exceeds 16 MiB cap".to_owned());
         }
@@ -88,19 +95,26 @@ impl CdpWs {
                 head.extend_from_slice(&(n as u64).to_be_bytes());
             }
         }
-        let mask_src = Uuid::new_v4().into_bytes();
+        let mut mask_src = Uuid::new_v4().into_bytes();
         let mask = &mask_src[..4];
         head.extend_from_slice(mask);
-        let masked: Vec<u8> = payload
+        let mut masked: Vec<u8> = payload
             .iter()
             .enumerate()
             .map(|(i, b)| b ^ mask[i & 3])
             .collect();
         let s = self.reader.get_mut();
-        s.write_all(&head)
+        let res = s
+            .write_all(&head)
             .and_then(|()| s.write_all(&masked))
             .and_then(|()| s.flush())
-            .map_err(|e| format!("CDP WebSocket write failed: {e}"))
+            .map_err(|e| format!("CDP WebSocket write failed: {e}"));
+        if wipe {
+            wipe_bytes(&mut masked);
+            wipe_bytes(&mut head);
+            wipe_bytes(&mut mask_src);
+        }
+        res
     }
 
     fn read_frame(&mut self) -> Result<(bool, u8, Vec<u8>), String> {
@@ -143,6 +157,20 @@ impl CdpWs {
             .read_exact(buf)
             .map_err(|e| format!("CDP read failed: {e}"))
     }
+}
+
+pub(super) fn wipe_bytes(bytes: &mut [u8]) {
+    for b in bytes {
+        // SAFETY: Each reference points to valid initialized memory inside `bytes`.
+        unsafe { std::ptr::write_volatile(b, 0) };
+    }
+    compiler_fence(Ordering::SeqCst);
+}
+
+pub(super) fn wipe_string(s: &mut String) {
+    // SAFETY: Writing zero bytes preserves UTF-8 validity (ASCII NUL) before clearing.
+    unsafe { wipe_bytes(s.as_bytes_mut()) };
+    s.clear();
 }
 
 fn append_bounded(dst: &mut Vec<u8>, chunk: &[u8]) -> Result<(), String> {

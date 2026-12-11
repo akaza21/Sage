@@ -1,187 +1,29 @@
-//! Chat Artifacts view (plans, Mermaid diagrams, markdown documents, and extension notes).
+//! Chat Artifacts collection (plans, Mermaid/SVG diagrams, markdown docs, extension notes)
+//! plus harness-agnostic feedback dispatch, copy, reset, and safe workspace persistence.
 
-use gpui::{
-    AnyElement, Context, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, div, prelude::*, px,
-};
-use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::text::TextView;
-use gpui_component::{IconName, h_flex, v_flex};
+use gpui::{ClipboardItem, Context};
 use sage_acp_store::{ItemContent, PlanEntryState, TextRole};
 
 use crate::mermaid::{
-    MarkdownSegment, has_mermaid_blocks, render_markdown_with_mermaid, render_mermaid_card,
-    split_mermaid_blocks,
+    MarkdownSegment, detect_mermaid_kind, is_supported_mermaid_header, split_mermaid_blocks,
 };
-use crate::state::{LoadedChat, WorkbenchState};
-use crate::theme::{MONO_FONT_FAMILY, SagePalette};
+use crate::state::LoadedChat;
 
-use super::{AgentRightPane, empty_state};
+use super::AgentRightPane;
+use super::artifact_editor::{
+    ArtifactViewMode, SaveOutcome, compose_revision_prompt, validate_relative_artifact_path,
+    write_artifact_file,
+};
 
 const MAX_ARTIFACTS: usize = 40;
 
+#[derive(Debug, Clone)]
 pub(super) struct ChatArtifact {
     pub(super) id: String,
     pub(super) title: String,
     pub(super) kind: &'static str,
     pub(super) lang: &'static str,
     pub(super) markdown: String,
-}
-
-pub(super) fn render_artifacts(
-    pane: &AgentRightPane,
-    loaded: Option<&LoadedChat>,
-    p: &SagePalette,
-    cx: &Context<AgentRightPane>,
-) -> AnyElement {
-    let artifacts = loaded.map(collect_artifacts).unwrap_or_default();
-    let Some(sel) = pane
-        .selected_artifact_id
-        .as_deref()
-        .and_then(|id| artifacts.iter().find(|a| a.id == id))
-        .or_else(|| artifacts.last())
-    else {
-        return empty_state(
-            IconName::LayoutDashboard,
-            "Plans, diagrams, and markdown artifacts will appear here.",
-            p,
-        )
-        .into_any_element();
-    };
-
-    let mut list = v_flex()
-        .id("rp-art-list")
-        .max_h(px(150.0))
-        .flex_shrink_0()
-        .border_b_1()
-        .border_color(p.hairline)
-        .p(px(6.0))
-        .gap(px(2.0))
-        .overflow_y_scrollbar();
-
-    for art in &artifacts {
-        let is_sel = art.id == sel.id;
-        let ent = cx.entity();
-        let aid = art.id.clone();
-        list = list.child(
-            h_flex()
-                .id(SharedString::from(format!("rp-art-{}", art.id)))
-                .gap(px(6.0))
-                .px(px(8.0))
-                .py(px(5.0))
-                .rounded(px(5.0))
-                .cursor_pointer()
-                .when(is_sel, |d| d.bg(p.row_selected))
-                .hover(|h| h.bg(p.row_hover))
-                .on_click(move |_, _, cx| {
-                    ent.update(cx, |t, cx| {
-                        t.selected_artifact_id = Some(aid.clone());
-                        cx.notify();
-                    });
-                })
-                .child(
-                    div()
-                        .text_size(px(10.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.accent_text)
-                        .child(art.kind),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_xs()
-                        .text_color(p.text_primary)
-                        .child(art.title.clone()),
-                ),
-        );
-    }
-
-    v_flex()
-        .flex_1()
-        .min_h_0()
-        .child(list)
-        .child(
-            div()
-                .id("rp-artifact-preview")
-                .flex_1()
-                .min_h_0()
-                .p(px(12.0))
-                .text_xs()
-                .text_color(p.text_primary)
-                .overflow_y_scrollbar()
-                .child(render_artifact_body(sel, pane.state.clone(), p)),
-        )
-        .into_any_element()
-}
-
-fn render_artifact_body(
-    sel: &ChatArtifact,
-    state: Entity<WorkbenchState>,
-    p: &SagePalette,
-) -> AnyElement {
-    if sel.lang == "mermaid" {
-        let src_box = v_flex()
-            .w_full()
-            .rounded(px(10.0))
-            .bg(p.subcard)
-            .border_1()
-            .border_color(p.hairline)
-            .overflow_hidden()
-            .child(
-                div()
-                    .px(px(10.0))
-                    .py(px(6.0))
-                    .border_b_1()
-                    .border_color(p.hairline)
-                    .text_size(px(11.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.text_muted)
-                    .child("Mermaid source"),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .p(px(10.0))
-                    .bg(p.card)
-                    .font_family(MONO_FONT_FAMILY)
-                    .text_xs()
-                    .text_color(p.text_secondary)
-                    .child(sel.markdown.trim().to_owned()),
-            );
-        return v_flex()
-            .w_full()
-            .gap(px(12.0))
-            .child(render_mermaid_card(
-                format!("rp-art-mmd-{}", sel.id),
-                &sel.markdown,
-                state,
-                p,
-            ))
-            .child(src_box)
-            .into_any_element();
-    }
-
-    if sel.markdown.contains("```") {
-        let segs = split_mermaid_blocks(&sel.markdown);
-        if has_mermaid_blocks(&segs) {
-            return render_markdown_with_mermaid(
-                &format!("rp-art-md-{}", sel.id),
-                segs,
-                None,
-                (false, false),
-                state,
-                p,
-            );
-        }
-    }
-    TextView::markdown(
-        SharedString::from(format!("rp-art-md-{}", sel.id)),
-        sel.markdown.clone(),
-    )
-    .selectable(true)
-    .into_any_element()
 }
 
 pub(super) fn collect_artifacts(loaded: &LoadedChat) -> Vec<ChatArtifact> {
@@ -203,10 +45,13 @@ pub(super) fn collect_artifacts(loaded: &LoadedChat) -> Vec<ChatArtifact> {
                         };
                         md.push_str(&format!("- [{mark}] {}\n", entry.label.as_str()));
                     }
-                    let count = entries.as_slice().len();
                     out.push(ChatArtifact {
                         id: item.id.as_str().to_owned(),
-                        title: format!("Turn {} Plan ({count} steps)", t_idx + 1),
+                        title: format!(
+                            "Turn {} Plan ({} steps)",
+                            t_idx + 1,
+                            entries.as_slice().len()
+                        ),
                         kind: "Plan",
                         lang: "markdown",
                         markdown: md,
@@ -217,12 +62,13 @@ pub(super) fn collect_artifacts(loaded: &LoadedChat) -> Vec<ChatArtifact> {
                     text,
                 } => {
                     let raw = text.as_str();
-                    let mut diagrams = Vec::new();
+                    let mut diagrams: Vec<(&'static str, String)> = Vec::new();
                     let mut has_prose = false;
-                    if raw.contains("```") {
+                    if raw.contains("```") || raw.contains("<svg") {
                         for seg in split_mermaid_blocks(raw) {
                             match seg {
-                                MarkdownSegment::Mermaid(src) => diagrams.push(src),
+                                MarkdownSegment::Mermaid(src) => diagrams.push(("mermaid", src)),
+                                MarkdownSegment::Svg(src) => diagrams.push(("svg", src)),
                                 MarkdownSegment::Prose(p_txt) if !p_txt.trim().is_empty() => {
                                     has_prose = true;
                                 }
@@ -254,30 +100,43 @@ pub(super) fn collect_artifacts(loaded: &LoadedChat) -> Vec<ChatArtifact> {
                             markdown: raw.to_owned(),
                         });
                     }
-                    for (mmd_idx, src) in diagrams.into_iter().enumerate().rev() {
+                    for (idx, (lang, src)) in diagrams.into_iter().enumerate().rev() {
                         if out.len() >= MAX_ARTIFACTS {
                             break 'turns;
                         }
+                        let (id, title) = if lang == "svg" {
+                            (
+                                format!("{}-svg-{idx}", item.id.as_str()),
+                                format!("Turn {} SVG", t_idx + 1),
+                            )
+                        } else {
+                            (
+                                format!("{}-mmd-{idx}", item.id.as_str()),
+                                mermaid_artifact_title(&src, t_idx + 1),
+                            )
+                        };
                         out.push(ChatArtifact {
-                            id: format!("{}-mmd-{mmd_idx}", item.id.as_str()),
-                            title: mermaid_artifact_title(&src, t_idx + 1),
+                            id,
+                            title,
                             kind: "Diagram",
-                            lang: "mermaid",
+                            lang,
                             markdown: src,
                         });
                     }
                 }
                 ItemContent::ExtensionMessage { label, text, .. } => {
                     let raw = text.as_str();
-                    let lang = if looks_like_mermaid(raw) {
-                        "mermaid"
+                    let (kind, lang) = if looks_like_svg(raw) {
+                        ("Diagram", "svg")
+                    } else if looks_like_mermaid(raw) {
+                        ("Diagram", "mermaid")
                     } else {
-                        "markdown"
+                        ("Note", "markdown")
                     };
                     out.push(ChatArtifact {
                         id: item.id.as_str().to_owned(),
                         title: label.as_str().to_owned(),
-                        kind: if lang == "mermaid" { "Diagram" } else { "Note" },
+                        kind,
                         lang,
                         markdown: raw.to_owned(),
                     });
@@ -290,31 +149,256 @@ pub(super) fn collect_artifacts(loaded: &LoadedChat) -> Vec<ChatArtifact> {
     out
 }
 
+pub(super) fn suggest_artifact_path(art: &ChatArtifact) -> String {
+    let ext = match art.lang {
+        "mermaid" => "mmd",
+        "svg" => "svg",
+        _ => "md",
+    };
+    let mut slug = String::new();
+    let mut prev_dash = false;
+    for ch in art.title.chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if !prev_dash && !slug.is_empty() {
+            slug.push('-');
+            prev_dash = true;
+        }
+        if slug.len() >= 36 {
+            break;
+        }
+    }
+    let clean = slug.trim_matches('-');
+    let stem = if clean.is_empty() { "artifact" } else { clean };
+    format!("docs/{stem}.{ext}")
+}
+
 fn mermaid_artifact_title(src: &str, turn_num: usize) -> String {
-    let first = src
-        .lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty() && !l.starts_with("%%"))
-        .and_then(|l| l.split_whitespace().next())
-        .unwrap_or("mermaid");
-    let label = match first {
-        "flowchart" | "graph" => "Flowchart",
-        "sequenceDiagram" => "Sequence",
-        "stateDiagram" | "stateDiagram-v2" => "State",
-        _ => "Mermaid",
+    let label = if is_supported_mermaid_header(src) {
+        detect_mermaid_kind(src).unwrap_or("Mermaid")
+    } else {
+        "Mermaid"
     };
     format!("Turn {turn_num} {label}")
 }
 
 fn looks_like_mermaid(raw: &str) -> bool {
-    let first = raw
-        .lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty() && !l.starts_with("%%"))
-        .and_then(|l| l.split_whitespace().next())
-        .unwrap_or("");
-    matches!(
-        first,
-        "flowchart" | "graph" | "sequenceDiagram" | "stateDiagram" | "stateDiagram-v2"
-    )
+    is_supported_mermaid_header(raw)
+}
+
+fn looks_like_svg(raw: &str) -> bool {
+    let trimmed = raw.trim_start();
+    trimmed.starts_with("<svg") && trimmed.contains("</svg>")
+}
+
+impl AgentRightPane {
+    pub(super) fn pin_active_artifact(&mut self, cx: &Context<Self>) {
+        if self.selected_artifact_id.is_some() {
+            return;
+        }
+        let active_id = self
+            .artifact_editor
+            .active_key
+            .as_ref()
+            .and_then(|(cid, aid)| {
+                (self.state.read(cx).active_chat_id.as_deref() == Some(cid.as_str()))
+                    .then(|| aid.clone())
+            });
+        if let Some(aid) = active_id {
+            self.selected_artifact_id = Some(aid);
+        } else if let Some((_, art)) = self.resolve_active_artifact(cx) {
+            self.selected_artifact_id = Some(art.id);
+        }
+    }
+
+    pub(super) fn set_artifact_mode(&mut self, mode: ArtifactViewMode, cx: &mut Context<Self>) {
+        if mode != ArtifactViewMode::Preview {
+            self.pin_active_artifact(cx);
+        }
+        self.artifact_editor.mode = mode;
+        if mode == ArtifactViewMode::Edit {
+            self.artifact_editor.focus_editor_pending = true;
+        }
+        cx.notify();
+    }
+
+    pub(super) fn resolve_active_artifact(
+        &self,
+        cx: &Context<Self>,
+    ) -> Option<(String, ChatArtifact)> {
+        let s = self.state.read(cx);
+        let chat_id = s.active_chat_id.as_deref()?;
+        let artifacts = collect_artifacts(s.chat_pages.get(chat_id)?);
+        let art = self
+            .selected_artifact_id
+            .as_deref()
+            .and_then(|id| artifacts.iter().find(|a| a.id == id))
+            .or_else(|| artifacts.last())?
+            .clone();
+        Some((chat_id.to_owned(), art))
+    }
+
+    pub(super) fn send_artifact_feedback_to_chat(&mut self, cx: &mut Context<Self>) {
+        let Some((chat_id, art)) = self.resolve_active_artifact(cx) else {
+            return;
+        };
+        let key = (chat_id.clone(), art.id.clone());
+        let Some(prompt) = self.artifact_editor.drafts.get(&key).and_then(|d| {
+            compose_revision_prompt(&art.title, art.kind, &d.original, &d.edited, &d.comments)
+        }) else {
+            self.artifact_toast("Make an edit or add a note before sending.", false, cx);
+            return;
+        };
+        let sent = self.state.update(cx, |s, cx| {
+            let running = s
+                .chat_pages
+                .get(&chat_id)
+                .is_some_and(|l| l.view.cancellable_turn_id.is_some());
+            if running {
+                let queued = s.queue_prompt(&chat_id, prompt, cx);
+                if queued {
+                    s.push_toast("Queued artifact feedback for active chat.", false);
+                    cx.notify();
+                }
+                queued
+            } else if s
+                .dispatch_prompt_to_chat(Some(chat_id.clone()), prompt, false, cx)
+                .is_ok()
+            {
+                s.push_toast("Sent artifact feedback to chat.", false);
+                cx.notify();
+                true
+            } else {
+                false
+            }
+        });
+        if sent {
+            if let Some(draft) = self.artifact_editor.drafts.get_mut(&key) {
+                draft.comments.clear();
+                draft.original = draft.edited.clone();
+            }
+            self.artifact_editor.commenting_target = None;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn save_artifact_to_workspace_with_overwrite(
+        &mut self,
+        overwrite: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let confirmed_path = self.artifact_editor.pending_overwrite_path.take();
+        let raw_path = if overwrite {
+            let Some(path) = confirmed_path else {
+                return;
+            };
+            path
+        } else {
+            self.artifact_editor
+                .save_path_input
+                .read(cx)
+                .value()
+                .to_string()
+        };
+        let rel_path = match validate_relative_artifact_path(&raw_path) {
+            Ok(p) => p,
+            Err(msg) => {
+                self.artifact_toast(msg, true, cx);
+                return;
+            }
+        };
+        let Some((chat_id, art)) = self.resolve_active_artifact(cx) else {
+            return;
+        };
+        let content = self
+            .artifact_editor
+            .draft_for(&chat_id, &art.id)
+            .map(|d| d.edited.clone())
+            .unwrap_or(art.markdown);
+        let (project_id, runtime) = {
+            let s = self.state.read(cx);
+            (
+                s.active_project.as_ref().map(|p| p.id.clone()),
+                s.runtime.clone(),
+            )
+        };
+        let Some(project_id) = project_id else {
+            self.artifact_toast("Open a project folder before saving.", true, cx);
+            return;
+        };
+        let (expected_pid, rel_display) = (project_id.clone(), rel_path.clone());
+        self.artifact_editor.save_task = Some(cx.spawn(async move |this, cx| {
+            let outcome = cx
+                .background_executor()
+                .spawn(async move {
+                    let ws = runtime
+                        .primary_workspace(&project_id)
+                        .map_err(|e| e.to_string())?;
+                    match write_artifact_file(ws.root(), &rel_path, &content, overwrite)? {
+                        SaveOutcome::AlreadyExists => Ok::<_, String>(None),
+                        SaveOutcome::Written => Ok(Some(runtime.git_status(&project_id).ok())),
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |pane, cx| {
+                pane.artifact_editor.save_task = None;
+                match outcome {
+                    Ok(None) => {
+                        if pane.artifact_editor.save_form_open {
+                            pane.artifact_editor.pending_overwrite_path = Some(rel_display);
+                        }
+                    }
+                    Ok(Some(status)) => {
+                        pane.artifact_editor.save_form_open = false;
+                        pane.artifact_editor.pending_overwrite_path = None;
+                        pane.state.update(cx, |st, cx| {
+                            if let Some(repo) = status
+                                && st
+                                    .active_project
+                                    .as_ref()
+                                    .is_some_and(|p| p.id == expected_pid)
+                            {
+                                st.repositories = repo;
+                            }
+                            st.push_toast(format!("Saved artifact to {rel_display}"), false);
+                            cx.notify();
+                        });
+                    }
+                    Err(err) => pane.artifact_toast(format!("Save failed: {err}"), true, cx),
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    pub(super) fn reset_artifact_draft(&mut self, cx: &mut Context<Self>) {
+        let Some(key) = self.artifact_editor.active_key.clone() else {
+            return;
+        };
+        let Some(draft) = self.artifact_editor.drafts.get_mut(&key) else {
+            return;
+        };
+        draft.original = draft.source_markdown.clone();
+        draft.edited = draft.source_markdown.clone();
+        draft.comments.clear();
+        let original = draft.original.clone();
+        self.artifact_editor.pending_sync_editor = Some(original);
+        self.artifact_editor.commenting_target = None;
+        self.artifact_toast("Reset artifact to agent output.", false, cx);
+        cx.notify();
+    }
+
+    pub(super) fn copy_artifact_content(&mut self, cx: &mut Context<Self>) {
+        let Some((chat_id, art)) = self.resolve_active_artifact(cx) else {
+            return;
+        };
+        let content = self
+            .artifact_editor
+            .draft_for(&chat_id, &art.id)
+            .map(|d| d.edited.clone())
+            .unwrap_or(art.markdown);
+        cx.write_to_clipboard(ClipboardItem::new_string(content));
+        self.artifact_toast("Copied artifact to clipboard.", false, cx);
+    }
 }

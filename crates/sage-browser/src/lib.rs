@@ -147,6 +147,8 @@ pub use navigation::outcome::{
 #[cfg(not(windows))]
 pub use passwords::clipboard::clear_due as clipboard_clear_due;
 #[cfg(windows)]
+pub use passwords::clipboard::copy_concealed_for_hwnd;
+#[cfg(windows)]
 pub use passwords::clipboard::windows::clear_due as clipboard_clear_due;
 #[cfg(windows)]
 pub use passwords::clipboard::windows::copy_concealed;
@@ -154,10 +156,14 @@ pub use passwords::clipboard::{
     CLEAR_AFTER as CLIPBOARD_CLEAR_AFTER, CopiedText, PendingClear as PendingClipboardClear,
     expire as expire_clipboard, report_failure as report_clipboard_failure,
 };
+pub use passwords::confirm::confirm_user_for_hwnd;
 pub use passwords::secret::Secret as PasswordSecret;
 pub use passwords::state::{ImportRun, PasswordsOverview, PasswordsState};
 pub use passwords::store::{CredentialPage, CredentialSummary, MergeCounts};
-pub use passwords::{VaultError, VaultResult};
+pub use passwords::{
+    BwListItem, BwLogin, BwUri, OpFieldValue, OpListItem, OpUrl, RbwRawData, RbwRawItem,
+    RbwUriEntry, VaultError, VaultResult,
+};
 pub use pause::{HAND_BACK_WAIT, POLL as PAUSE_POLL, PauseSignals, paused, run_with_pause};
 pub use permission::{
     BrowserAuthority, BrowserCapabilityDispatch, BrowserDispatchPermit, BrowserPermissionChoice,
