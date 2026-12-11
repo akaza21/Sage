@@ -75,13 +75,13 @@ jobs:
       - uses: ./.github/actions/rust-setup
         with:
           save-cache: ${{ inputs.save_cache }}
-      - uses: taiki-e/install-action@1919c4a95903d2c33e4a221102edca87309fc14b # v2
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2
         with:
           tool: cargo-machete@0.9.1
       # The module-cycle ratchet analyzes both the Linux and Windows MSVC
       # targets from rustc target metadata, so one runner enforces it for
       # every platform.
-      - uses: taiki-e/install-action@1919c4a95903d2c33e4a221102edca87309fc14b # v2
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2
         if: runner.os == 'Linux'
         with:
           tool: cargo-modules@0.27.0
