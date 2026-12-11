@@ -40,6 +40,7 @@ type SplitTransition = {
 
 let intentChain: Promise<void> = Promise.resolve();
 let intentSeq = 0;
+let structuralSeq = 0;
 let hydrateSeq = 0;
 let ratioTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingRatio: { projectId: string; splitPercent: number } | null = null;
@@ -61,42 +62,58 @@ function enqueueNativeIntent(
   },
 ) {
   const mySeq = ++intentSeq;
+  const isStructural = intent.kind !== "setPercent";
+  const myStructuralSeq = isStructural ? ++structuralSeq : structuralSeq;
   intentChain = intentChain
     .then(async () => {
       const outcome = await applyAgentChatSplitIntentNative<SplitTransition>(
         projectId,
         intent,
       );
-      if (
-        mySeq === intentSeq &&
-        (options?.hydrate ||
-          useAgentChatSplitStore.getState().hydratedProjectId === projectId)
-      ) {
-        useAgentChatSplitStore.setState(
-          options?.hydrate
-            ? { persistentPair: outcome.pair, hydratedProjectId: projectId }
-            : { persistentPair: outcome.pair },
-        );
+      const isCurrentProject =
+        options?.hydrate ||
+        useAgentChatSplitStore.getState().hydratedProjectId === projectId;
+      if (isCurrentProject) {
+        if (mySeq === intentSeq) {
+          useAgentChatSplitStore.setState(
+            options?.hydrate
+              ? { persistentPair: outcome.pair, hydratedProjectId: projectId }
+              : { persistentPair: outcome.pair },
+          );
+        } else if (
+          isStructural &&
+          myStructuralSeq === structuralSeq &&
+          pendingRatio?.projectId === projectId &&
+          outcome.pair
+        ) {
+          useAgentChatSplitStore.setState({
+            persistentPair: {
+              ...outcome.pair,
+              splitPercent: pendingRatio.splitPercent,
+            },
+          });
+        }
       }
       options?.onOutcome?.(outcome);
     })
     .catch(() => undefined);
 }
 
-/** Flush any debounced local percent drag before queueing a dependent intent. */
-function flushPendingRatio(projectId: string) {
+/** Flush any debounced local percent drag (including from a previous project). */
+function flushPendingRatio(discardForProjectId?: string) {
   const pending = pendingRatio;
   if (!pending) return;
   cancelRatio();
-  if (pending.projectId !== projectId) return;
+  if (discardForProjectId && pending.projectId === discardForProjectId) return;
   if (isTauriRuntime()) {
-    enqueueNativeIntent(projectId, {
+    enqueueNativeIntent(pending.projectId, {
       kind: "setPercent",
       splitPercent: pending.splitPercent,
     });
   } else {
     const cur = useAgentChatSplitStore.getState().persistentPair;
-    if (cur?.projectId === projectId) writeLocal(projectId, cur);
+    if (cur?.projectId === pending.projectId)
+      writeLocal(pending.projectId, cur);
   }
 }
 
@@ -139,6 +156,9 @@ export const useAgentChatSplitStore = create<AgentChatSplitState>(
       hydratedProjectId: null,
       pendingSplitOriginChatId: null,
       async hydrateForProject(projectId) {
+        if (pendingRatio && pendingRatio.projectId !== projectId) {
+          flushPendingRatio();
+        }
         const seq = ++hydrateSeq;
         if (!projectId)
           return set({ persistentPair: null, hydratedProjectId: null });
@@ -168,7 +188,7 @@ export const useAgentChatSplitStore = create<AgentChatSplitState>(
           focusedChatId === targetChatId
         )
           return null;
-        flushPendingRatio(projectId);
+        flushPendingRatio();
         if (isTauriRuntime()) {
           enqueueNativeIntent(
             projectId,
@@ -198,7 +218,7 @@ export const useAgentChatSplitStore = create<AgentChatSplitState>(
         const cur = currentFor(projectId);
         if (!cur || !isPersistentChatId(nextChatId)) return false;
         if (isChatInSplitPair(cur, projectId, nextChatId)) return true;
-        flushPendingRatio(projectId);
+        flushPendingRatio();
         if (isTauriRuntime()) {
           enqueueNativeIntent(projectId, {
             kind: "replaceFocused",
@@ -218,7 +238,7 @@ export const useAgentChatSplitStore = create<AgentChatSplitState>(
       swapSplitPanes(projectId) {
         const cur = currentFor(projectId);
         if (!cur) return;
-        flushPendingRatio(projectId);
+        flushPendingRatio();
         if (isTauriRuntime()) {
           enqueueNativeIntent(projectId, { kind: "swapPanes" });
           return;
@@ -236,18 +256,21 @@ export const useAgentChatSplitStore = create<AgentChatSplitState>(
         const cur = currentFor(projectId);
         const clamped = clampPct(splitPercent);
         if (!cur || clamped === cur.splitPercent) return;
+        if (pendingRatio && pendingRatio.projectId !== projectId) {
+          flushPendingRatio();
+        }
         // Bump intentSeq immediately so any in-flight backend response cannot
         // overwrite a newer local drag before the debounced percent flushes.
         intentSeq += 1;
         set({ persistentPair: { ...cur, splitPercent: clamped } });
         if (ratioTimer !== null) clearTimeout(ratioTimer);
         pendingRatio = { projectId, splitPercent: clamped };
-        ratioTimer = setTimeout(() => flushPendingRatio(projectId), 150);
+        ratioTimer = setTimeout(() => flushPendingRatio(), 150);
       },
       closeSplitSlot(projectId, closingChatId, onSurvivor) {
         const cur = currentFor(projectId);
         if (!cur) return null;
-        cancelRatio();
+        flushPendingRatio(projectId);
         if (isTauriRuntime()) {
           enqueueNativeIntent(
             projectId,
@@ -275,7 +298,7 @@ export const useAgentChatSplitStore = create<AgentChatSplitState>(
         return survivor;
       },
       clearChatSplit(projectId) {
-        cancelRatio();
+        flushPendingRatio(projectId);
         if (isTauriRuntime()) {
           enqueueNativeIntent(projectId, { kind: "clear" });
           return;
@@ -307,6 +330,7 @@ export const useAgentChatSplitStore = create<AgentChatSplitState>(
         intentChain = Promise.resolve();
         hydrateSeq += 1;
         intentSeq += 1;
+        structuralSeq += 1;
         set({
           persistentPair: null,
           hydratedProjectId: null,

@@ -16,5 +16,8 @@ sage-acp-store.workspace = true
 sage-domain.workspace = true
 serde.workspace = true
 
+[dev-dependencies]
+serde_json.workspace = true
+
 [lints]
 workspace = true

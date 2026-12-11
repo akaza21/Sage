@@ -22,7 +22,6 @@ import { usePinnedAgentChatOwner } from "../../shared/state/agentChatOwner";
 import { chatDisplayTitle } from "../../domain/chatTitle";
 import {
   sessionRailPill,
-  sessionRailUnreadVisible,
   useChatReadMarks,
   useChatsAwaitingApproval,
   useChatsAwaitingInput,
@@ -31,7 +30,7 @@ import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
 import type { AgentRailChatItem } from "./agentChatRail";
 import { useAgentRailInteractions } from "./agentRailInteractions";
 import { useRailHoverCard } from "./railChatActions";
-import { agentRailTrailingState } from "./agentRailStatusView";
+import { chatRowTrailingState } from "./agentRailStatusView";
 import { ProjectChatHoverCard } from "./ProjectChatHoverCard";
 import { agentRailHoverAge } from "./ProjectChatTrailingState";
 import { openChatWhenSettled, useHeldRailChatScope } from "./heldRailChatOpen";
@@ -264,20 +263,14 @@ export const ProjectChatNavigation = memo(function ProjectChatNavigation({
           id !== viewedChatId &&
           !inSplitPair;
         const status = parentChatStatus(id, tab.status);
-        const unread =
-          interactions.unread.has(id) ||
-          sessionRailUnreadVisible({
-            focused: viewed,
-            status: tab.status,
-            finishedAt: tab.finishedAt,
-            readThrough: readMarks.get(id),
-          });
         const attention = interactions.attention.get(id);
-        const trailingState = agentRailTrailingState({
+        const trailingState = chatRowTrailingState(
+          tab,
           status,
-          unread,
-          attention,
-        });
+          viewed,
+          interactions,
+          readMarks,
+        );
         const archiveDisabled =
           projectTransitioning ||
           (!row.allowArchiveLast && (row.projectChatCount ?? rows.length) <= 1);

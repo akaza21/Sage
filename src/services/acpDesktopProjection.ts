@@ -112,7 +112,6 @@ const RAIL_STATUSES = [
   "idle",
   "working",
   "waiting",
-  "recovering",
   "complete",
   "failed",
 ] as const;

@@ -173,7 +173,8 @@ describe("agentChatSplitStore", () => {
       splitPercent: 35,
     });
 
-    // 2. Local drag while an earlier swap is in flight must not be overwritten by stale reply.
+    // 2. Local drag while an earlier swap is in flight adopts swapped orientation
+    //    without losing the dragged splitPercent.
     swapGate = new Promise<void>((resolve) => {
       releaseSwap = resolve;
     });
@@ -183,9 +184,12 @@ describe("agentChatSplitStore", () => {
     releaseSwap();
     swapGate = null;
     await flush();
-    expect(useAgentChatSplitStore.getState().persistentPair?.splitPercent).toBe(
-      68,
-    );
+    expect(useAgentChatSplitStore.getState().persistentPair).toEqual({
+      projectId: "proj-1",
+      primaryChatId: "chat:a",
+      secondaryChatId: "chat:b",
+      splitPercent: 68,
+    });
     await vi.advanceTimersByTimeAsync(160);
     await flush();
     expect(calls.at(-1)).toEqual({ kind: "setPercent", splitPercent: 68 });
@@ -198,5 +202,66 @@ describe("agentChatSplitStore", () => {
     await flush();
     expect(closedSurvivor).toBe("chat:b");
     expect(useAgentChatSplitStore.getState().persistentPair).toBeNull();
+  });
+
+  it("flushes a pending ratio drag for the previous project when switching or acting on another project", async () => {
+    const flushed: Array<{
+      projectId: string;
+      intent: Record<string, unknown>;
+    }> = [];
+    createTauriCallbackBridge(async (cmd, args) => {
+      if (cmd === "get_agent_chat_split") {
+        const pid = args?.projectId as string;
+        return {
+          projectId: pid,
+          primaryChatId: "chat:a",
+          secondaryChatId: "chat:b",
+          splitPercent: 50,
+        };
+      }
+      if (cmd === "apply_agent_chat_split_intent") {
+        const projectId = args?.projectId as string;
+        const intent = args?.intent as Record<string, unknown>;
+        flushed.push({ projectId, intent });
+        return {
+          pair: {
+            projectId,
+            primaryChatId: "chat:a",
+            secondaryChatId: "chat:b",
+            splitPercent:
+              typeof intent.splitPercent === "number"
+                ? intent.splitPercent
+                : 50,
+          },
+          changed: true,
+        };
+      }
+      return null;
+    });
+
+    const flush = async () => {
+      await vi.dynamicImportSettled();
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    };
+    const store = useAgentChatSplitStore.getState();
+    await store.hydrateForProject("proj-1");
+    vi.useFakeTimers();
+
+    // Drag proj-1 ratio, then immediately act on proj-2 before the 150ms debounce fires.
+    store.setSplitPercent("proj-1", 64);
+    store.openChatToSide("proj-2", "chat:x", "chat:y");
+    await flush();
+
+    expect(flushed).toEqual([
+      { projectId: "proj-1", intent: { kind: "setPercent", splitPercent: 64 } },
+      {
+        projectId: "proj-2",
+        intent: {
+          kind: "openToSide",
+          focusedChatId: "chat:x",
+          targetChatId: "chat:y",
+        },
+      },
+    ]);
   });
 });

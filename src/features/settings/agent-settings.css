@@ -32,6 +32,10 @@
   right: 16px;
 }
 
+.agent-settings .unified-settings__search {
+  padding-inline-end: 44px;
+}
+
 @media (max-width: 760px) {
   .dirty-dialog.agent-settings {
     width: calc(100vw - 16px);

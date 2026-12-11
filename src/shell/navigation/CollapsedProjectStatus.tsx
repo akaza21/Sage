@@ -2,13 +2,12 @@ import { useActiveTabId } from "../../app/workbenchReads";
 import { usePinnedAgentChatOwner } from "../../shared/state/agentChatOwner";
 import type { AgentRailChat } from "../../domain/project";
 import { useChatReadMarks } from "../../features/chat";
-import { sessionRailUnreadVisible } from "../../features/chat";
 import { useAgentRailInteractions } from "./agentRailInteractions";
 import { ProjectChatRailGlyph } from "./ProjectChatRailGlyph";
 import { useParentChatStatus } from "../../shared/state/sideChatState";
 import { useRailChatId } from "./agentRailViewPrefs";
 import {
-  agentRailTrailingState,
+  chatRowTrailingState,
   type AgentRailTrailingState,
 } from "./agentRailStatusView";
 
@@ -36,18 +35,14 @@ function useCollapsedProjectState(
   // Same per-chat state as the expanded rows; the most urgent one wins.
   let shown: AgentRailTrailingState | null = null;
   for (const chat of chats) {
-    const state = agentRailTrailingState({
-      status: parentChatStatus(chat.id, chat.status),
-      attention: interactions.attention.get(chat.id),
-      unread:
-        interactions.unread.has(chat.id) ||
-        sessionRailUnreadVisible({
-          focused: selected && chat.id === viewedChatId,
-          status: chat.status,
-          finishedAt: chat.finishedAt,
-          readThrough: readMarks.get(chat.id),
-        }),
-    });
+    const status = parentChatStatus(chat.id, chat.status);
+    const state = chatRowTrailingState(
+      chat,
+      status,
+      selected && chat.id === viewedChatId,
+      interactions,
+      readMarks,
+    );
     if (state && (!shown || URGENCY[state.kind] < URGENCY[shown.kind]))
       shown = state;
   }

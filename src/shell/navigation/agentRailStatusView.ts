@@ -3,6 +3,7 @@ import type { AgentRailChat } from "../../domain/project";
 import {
   sessionRailLive,
   sessionRailStatusLabel,
+  sessionRailUnreadVisible,
   type RailAttention,
 } from "../../features/chat";
 
@@ -24,18 +25,36 @@ export interface AgentRailTrailingState {
   label: string;
 }
 
-export function agentRailTrailingState(input: {
-  status?: SessionStatus;
-  unread: boolean;
-  attention?: RailAttention;
-}): AgentRailTrailingState | null {
-  if (input.status === "failed" || sessionRailLive(input.status)) {
+export function chatRowTrailingState(
+  chat: Pick<AgentRailChat, "id" | "status" | "finishedAt">,
+  status: SessionStatus | undefined,
+  focused: boolean,
+  interactions: {
+    unread: ReadonlySet<string>;
+    attention: ReadonlyMap<string, RailAttention>;
+    railMeta: ReadonlyMap<string, { label: string; live: boolean }>;
+  },
+  readMarks: ReadonlyMap<string, number>,
+): AgentRailTrailingState | null {
+  const rail =
+    status === chat.status ? interactions.railMeta.get(chat.id) : undefined;
+  if (status === "failed" || (rail?.live ?? sessionRailLive(status))) {
     return {
-      kind: input.status as AgentRailTrailingStateKind,
-      label: sessionRailStatusLabel(input.status, input.attention),
+      kind: status as AgentRailTrailingStateKind,
+      label:
+        rail?.label ||
+        sessionRailStatusLabel(status, interactions.attention.get(chat.id)),
     };
   }
-  return input.unread ? { kind: "unread", label: "Unread" } : null;
+  const unread =
+    interactions.unread.has(chat.id) ||
+    sessionRailUnreadVisible({
+      focused,
+      status: chat.status,
+      finishedAt: chat.finishedAt,
+      readThrough: readMarks.get(chat.id),
+    });
+  return unread ? { kind: "unread", label: "Unread" } : null;
 }
 
 export function compareAgentRailViewChats(

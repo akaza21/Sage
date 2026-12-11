@@ -79,10 +79,12 @@
   color: var(--composer-access-full);
 }
 
-.composer-access-menu__description {
+.composer-access-menu .composer-access-menu__description {
   grid-column: 2 / -1;
+  overflow: visible;
   color: var(--text-muted);
   font-size: var(--font-size-xs);
+  text-overflow: clip;
   white-space: normal;
 }
 
