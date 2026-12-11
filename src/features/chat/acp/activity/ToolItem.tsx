@@ -115,6 +115,15 @@ export const ToolItem = memo(function ToolItem({
           <summary className="acp-tool-command__disclosure">
             Tool output
           </summary>
+          {omittedNote ? (
+            <div
+              className="acp-tool-command__omitted"
+              role="note"
+              data-output-truncated=""
+            >
+              <span>{omittedNote}</span>
+            </div>
+          ) : null}
           <pre
             id={descriptionId}
             className="acp-tool-command acp-tool-command--output"

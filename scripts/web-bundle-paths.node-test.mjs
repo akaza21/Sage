@@ -343,7 +343,7 @@ test("committed path caps keep their headroom over hash-masked measurements", as
   );
   assert.deepEqual(budgets.bundle.webPathJsGzipBytes, {
     initial: 97800,
-    agentOneChat: 212600,
+    agentOneChat: 213000,
     editorShell: 148000,
     editorDiff: 152500,
     editorSearch: 154500,

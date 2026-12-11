@@ -3,7 +3,7 @@ import {
   enforceRendererCacheBudget,
   nextRendererCacheTouch,
   registerRendererCache,
-} from "../../../../app/rendererCacheBudget";
+} from "../../../../shared/state/rendererCacheBudget";
 import { onHiddenReclaim } from "../../../../ui/useRetainedElement";
 import { compareDecimalRevision } from "./acpProjectionMerge";
 

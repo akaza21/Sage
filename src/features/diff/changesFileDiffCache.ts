@@ -3,7 +3,7 @@ import {
   enforceRendererCacheBudget,
   nextRendererCacheTouch,
   registerRendererCache,
-} from "../../app/rendererCacheBudget";
+} from "../../shared/state/rendererCacheBudget";
 import { acpProjectionStoreFor } from "../chat";
 import type { AcpChatPage } from "../../domain/acp/acpProjection";
 import type { FileDiff } from "../../domain/editor";

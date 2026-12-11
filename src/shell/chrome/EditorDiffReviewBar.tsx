@@ -77,7 +77,7 @@ export function EditorDiffReviewCanvas({
   const popoverOpen = popoverMode === "floating" || popoverMode === "docked";
 
   return (
-    <AgentChatOwnerScopeContext.Provider value>
+    <AgentChatOwnerScopeContext value>
       <div className="editor-diff-review-shell">
         <div
           className="editor-diff-review-bar"
@@ -168,6 +168,6 @@ export function EditorDiffReviewCanvas({
         </div>
         <div className="editor-diff-review-shell__body">{children}</div>
       </div>
-    </AgentChatOwnerScopeContext.Provider>
+    </AgentChatOwnerScopeContext>
   );
 }

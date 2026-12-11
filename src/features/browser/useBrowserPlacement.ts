@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { createManagedLruMap } from "../../app/rendererCacheBudget";
+import { createManagedLruMap } from "../../shared/state/rendererCacheBudget";
 import {
   isNativePageDragCovered,
   nativePageOverlapped,

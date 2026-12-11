@@ -9,7 +9,7 @@ import {
   enforceRendererCacheBudget,
   nextRendererCacheTouch,
   registerRendererCache,
-} from "../../../app/rendererCacheBudget";
+} from "../../../shared/state/rendererCacheBudget";
 import { bindEditorCachePurge } from "../../../shared/state/settingWriteQueue";
 import type { EditorContent } from "./editorContent";
 
@@ -22,12 +22,17 @@ export const editorCompartments = [
   new Compartment(), // language
 ] as const;
 
+export const gitGutterCompartment = new Compartment();
+
 export function reconfigureRestoredView(
   view: EditorView,
   ...exts: [Extension, Extension, Extension, Extension, Extension]
 ): void {
   view.dispatch({
-    effects: exts.map((ext, i) => editorCompartments[i]!.reconfigure(ext)),
+    effects: [
+      ...exts.map((ext, i) => editorCompartments[i]!.reconfigure(ext)),
+      gitGutterCompartment.reconfigure([]),
+    ],
   });
 }
 

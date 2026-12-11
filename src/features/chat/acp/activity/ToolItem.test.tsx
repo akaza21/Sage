@@ -145,7 +145,7 @@ describe("ToolItem", async () => {
 
   it("discloses retained read output as bounded escaped text without claiming resources are the result", async () => {
     const onOpen = vi.fn();
-    const { rerender } = render(
+    const { container, rerender } = render(
       <ToolItem
         item={readItemWithOutput("1\tread-only harness probe")}
         onOpenResource={onOpen}
@@ -173,9 +173,13 @@ describe("ToolItem", async () => {
     expect(escaped.textContent).toBe(markup);
     expect(escaped.querySelector("img")).toBeNull();
 
-    const oversize = `[output truncated] ${"probe line\n".repeat(200)}`;
+    const oversizeBody = "probe line\n".repeat(200);
+    const oversize = `[output truncated] ${oversizeBody}`;
     rerender(<ToolItem item={readItemWithOutput(oversize)} />);
-    expect(screen.getByLabelText("Tool output").textContent).toBe(oversize);
+    expect(screen.getByLabelText("Tool output").textContent).toBe(oversizeBody);
+    expect(
+      container.querySelector("[data-output-truncated]")?.textContent,
+    ).toBe("⋯ Output truncated ⋯");
 
     rerender(<ToolItem item={readItemWithOutput(null)} />);
     expect(screen.queryByLabelText("Tool output")).toBeNull();
@@ -200,12 +204,15 @@ describe("ToolItem", async () => {
   });
 
   it("keeps harness truncation text verbatim inside keyboard-focusable Shell detail", async () => {
-    const output =
-      "[output truncated] retained tail\n\tindented line\n\nfinal line\n";
-    render(<ToolItem item={commandItem(output)} />);
+    const body = "retained tail\n\tindented line\n\nfinal line\n";
+    const output = `[output truncated] ${body}`;
+    const { container } = render(<ToolItem item={commandItem(output)} />);
 
     expect(screen.getByText("Shell")).toBeVisible();
-    expect(screen.getByLabelText("Command output").textContent).toBe(output);
+    expect(screen.getByLabelText("Command output").textContent).toBe(body);
+    expect(
+      container.querySelector("[data-output-truncated]")?.textContent,
+    ).toBe("⋯ Output truncated ⋯");
     expect(screen.getByLabelText("Command output")).toHaveAttribute(
       "tabindex",
       "0",
