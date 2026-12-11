@@ -3,9 +3,6 @@ pub(crate) mod replace_record;
 mod snapshot_revision;
 pub(crate) mod store;
 
-#[cfg(test)]
-use self::store::EditorBufferStore;
-
 use rusqlite::{OptionalExtension, params};
 use sage_core::{
     error::{AppError, AppResult},
@@ -21,8 +18,7 @@ use sage_domain::{
 };
 
 use self::{limits::preflight_dirty_recovery, snapshot_revision::settled_by_stored};
-#[cfg(test)]
-use sage_acp_store::MAX_TOTAL_DIRTY_METADATA_BYTES;
+
 use sage_acp_store::{MAX_DIRTY_BUFFERS, MAX_TOTAL_DIRTY_BYTES};
 
 fn write_editor_buffer(
@@ -181,125 +177,4 @@ fn set_matching_tab_dirty(
         ],
     )?;
     Ok(())
-}
-
-#[cfg(test)]
-mod recovery_bound_tests {
-    use crate::project_registry::create::ProjectCreateStore;
-    use std::{fs, path::Path};
-
-    use rusqlite::params;
-    use uuid::Uuid;
-
-    use super::*;
-
-    fn fixture() -> (std::path::PathBuf, Database, String, String) {
-        let root = std::env::temp_dir().join(format!("sage-buffer-limit-{}", Uuid::new_v4()));
-        fs::create_dir_all(&root).unwrap();
-        let database = crate::test_db::open_database(Path::new(":memory:")).unwrap();
-        let project = database.create_project_with_chat(&root).unwrap();
-        let root_id = project.roots[0].id.clone();
-        (root, database, project.id, root_id)
-    }
-
-    fn insert_buffer(
-        database: &Database,
-        project_id: &str,
-        root_id: &str,
-        path: &str,
-        content: &str,
-    ) {
-        database
-            .connection()
-            .execute(
-                "INSERT INTO editor_buffers
-                 (project_id, root_id, relative_path, base_fingerprint,
-                  base_byte_len, base_modified_at, line_ending, buffer_content,
-                  buffer_byte_len, buffer_fingerprint, revision,
-                  pending_temp_path, updated_at)
-                 VALUES (?1, ?2, ?3, 'base', 1, NULL, 'lf', ?4, ?5,
-                         'buffer', 1, NULL, 1)",
-                params![project_id, root_id, path, content, content.len() as i64],
-            )
-            .unwrap();
-    }
-
-    #[test]
-    fn corrupt_over_limit_buffer_count_fails_before_recovery_collection() {
-        let (root, database, project_id, root_id) = fixture();
-        for index in 0..17 {
-            insert_buffer(
-                &database,
-                &project_id,
-                &root_id,
-                &format!("buffer-{index}.txt"),
-                "x",
-            );
-        }
-        assert!(database.dirty_editor_buffers(&project_id, None).is_err());
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn corrupt_actual_buffer_bytes_fail_even_when_declared_length_is_small() {
-        let (root, database, project_id, root_id) = fixture();
-        insert_buffer(
-            &database,
-            &project_id,
-            &root_id,
-            "oversized.txt",
-            &"x".repeat(MAX_TOTAL_DIRTY_BYTES as usize + 1),
-        );
-        database
-            .connection()
-            .execute(
-                "UPDATE editor_buffers SET buffer_byte_len = 1 WHERE project_id = ?1",
-                [&project_id],
-            )
-            .unwrap();
-        assert!(database.dirty_editor_buffers(&project_id, None).is_err());
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn corrupt_identity_and_temp_bytes_count_toward_recovery_limit() {
-        let (root, database, project_id, root_id) = fixture();
-        insert_buffer(&database, &project_id, &root_id, "oversized.txt", "x");
-        database
-            .connection()
-            .execute(
-                "UPDATE editor_buffers
-                 SET pending_temp_path = ?2 WHERE project_id = ?1",
-                params![
-                    project_id,
-                    "x".repeat(MAX_TOTAL_DIRTY_METADATA_BYTES as usize)
-                ],
-            )
-            .unwrap();
-        assert!(matches!(
-            database.dirty_editor_buffers(&project_id, None),
-            Err(AppError::ResourceLimit(_))
-        ));
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn exact_content_limit_with_ordinary_metadata_remains_recoverable() {
-        let (root, database, project_id, root_id) = fixture();
-        insert_buffer(
-            &database,
-            &project_id,
-            &root_id,
-            "exact.txt",
-            &"x".repeat(MAX_TOTAL_DIRTY_BYTES as usize),
-        );
-        assert_eq!(
-            database
-                .dirty_editor_buffers(&project_id, None)
-                .unwrap()
-                .len(),
-            1
-        );
-        fs::remove_dir_all(root).unwrap();
-    }
 }

@@ -22,11 +22,11 @@ import { OPAQUE, frameKind, readTranscript } from "./shape.mjs";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const CORPUS = path.resolve(
   HERE,
-  "../../src-tauri/tests/fixtures/harness-wire",
+  "../../tests/fixtures/harness-wire",
 );
 export const CONTRACTS = path.resolve(
   HERE,
-  "../../src-tauri/tests/fixtures/harness-contracts",
+  "../../tests/fixtures/harness-contracts",
 );
 // Contracts kept per harness, and the largest one admitted.
 export const KEPT = 3;

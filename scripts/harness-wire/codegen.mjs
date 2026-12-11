@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Generates exhaustive, zero-dependency Rust wire enums for Codex, Claude Code,
 // and Pi directly from the newest checked harness contracts under
-// `src-tauri/tests/fixtures/harness-contracts/<harness>/<version>.json`.
+// `tests/fixtures/harness-contracts/<harness>/<version>.json`.
 //
 // When an upstream SDK/CLI adds a new notification, ThreadItem, system subtype,
 // content block, or Pi RPC event and `contract.mjs generate` updates the

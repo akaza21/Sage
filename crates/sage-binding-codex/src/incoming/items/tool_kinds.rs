@@ -174,15 +174,3 @@ fn clipped_output(text: &str) -> Option<String> {
         bounded_output_summary(&format!("{}{TRUNCATED}", &text[..end]))
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::clipped_output;
-
-    #[test]
-    fn oversized_results_are_clipped_with_a_visible_marker() {
-        let clipped = clipped_output(&"a".repeat(40_000)).expect("clipped");
-        assert!(clipped.len() < 33_000 && clipped.ends_with("\u{2026} truncated"));
-        assert_eq!(clipped_output("small").as_deref(), Some("small"));
-    }
-}

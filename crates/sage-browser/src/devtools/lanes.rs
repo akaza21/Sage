@@ -50,6 +50,3 @@ impl<Port> AttachmentLanes<Port> {
         Ok(&mut self.entries[index].3)
     }
 }
-
-#[cfg(test)]
-mod tests;

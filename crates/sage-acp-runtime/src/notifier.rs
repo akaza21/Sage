@@ -259,28 +259,6 @@ impl ProjectionNotifier {
             .load(std::sync::atomic::Ordering::SeqCst)
     }
 
-    #[cfg(test)]
-    pub(crate) async fn wait_for_recovery(&self) -> Option<NotificationRecovery> {
-        let mut observed_recovery = false;
-        loop {
-            let notified = self.inner.recovery_wake.notified();
-            let (lifecycle, in_flight) = {
-                let state = lock(&self.inner.state);
-                (state.lifecycle, state.in_flight)
-            };
-            match lifecycle {
-                Lifecycle::RecoveryRequired(reason) if !in_flight => return Some(reason),
-                Lifecycle::Shutdown => return None,
-                Lifecycle::Running if observed_recovery => return None,
-                Lifecycle::Running => notified.await,
-                Lifecycle::RecoveryRequired(_) => {
-                    observed_recovery = true;
-                    notified.await;
-                }
-            }
-        }
-    }
-
     pub fn acknowledge_authoritative_bootstrap(&self) -> bool {
         let mut state = lock(&self.inner.state);
         if !matches!(state.lifecycle, Lifecycle::RecoveryRequired(_)) {

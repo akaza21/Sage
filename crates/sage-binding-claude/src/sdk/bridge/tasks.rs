@@ -163,7 +163,3 @@ impl Drop for SdkBridge {
         sage_acp_core::forget_session(&self.session_id);
     }
 }
-
-#[cfg(test)]
-#[path = "tasks_tests.rs"]
-mod tests;

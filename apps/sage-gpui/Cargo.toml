@@ -1,0 +1,64 @@
+[package]
+name = "sage-gpui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "sage_gpui"
+path = "src/lib.rs"
+doctest = false
+
+[[bin]]
+name = "sage-gpui"
+path = "src/main.rs"
+
+[dependencies]
+alacritty_terminal.workspace = true
+base64.workspace = true
+gpui.workspace = true
+gpui-platform.workspace = true
+gpui-component.workspace = true
+gpui-kit-assets.workspace = true
+mermaid-rs-renderer.workspace = true
+sage-acp-core.workspace = true
+sage-acp-protocol.workspace = true
+sage-acp-runtime.workspace = true
+sage-acp-service.workspace = true
+sage-acp-store.workspace = true
+sage-browser.workspace = true
+sage-core.workspace = true
+sage-db.workspace = true
+sage-domain.workspace = true
+sage-editor.workspace = true
+sage-git.workspace = true
+sage-harness-catalog.workspace = true
+sage-process.workspace = true
+sage-project.workspace = true
+sage-resource-monitor.workspace = true
+sage-terminal.workspace = true
+sage-ui-model.workspace = true
+sage-voice.workspace = true
+sage-workbench-store.workspace = true
+sage-workspace.workspace = true
+serde_json.workspace = true
+similar.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+url.workspace = true
+uuid.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle.workspace = true
+
+[dev-dependencies]
+gpui = { package = "gpui-pre", version = "=0.3.14", features = ["test-support"] }
+
+[lints]
+workspace = true

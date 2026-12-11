@@ -39,16 +39,6 @@ impl ItemSnapshots {
         self.bytes = 0;
     }
 
-    #[cfg(test)]
-    pub(super) fn len(&self) -> usize {
-        self.values.len()
-    }
-
-    #[cfg(test)]
-    pub(super) fn bytes(&self) -> usize {
-        self.bytes
-    }
-
     pub(super) fn apply(
         &mut self,
         id: &ScopedExternalId,

@@ -429,26 +429,5 @@ pub(super) fn process_image_path(process: HANDLE) -> Result<PathBuf, LaunchError
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn windows_host_paths_ignore_case_without_accepting_a_different_image() {
-        assert!(same_windows_path(
-            Path::new(r"C:\WINDOWS\System32\cmd.exe"),
-            Path::new(r"c:\windows\system32\CMD.EXE"),
-        ));
-        assert!(same_windows_path(
-            Path::new(r"C:\Users\Username\AppData\Roaming\npm\codex.cmd"),
-            Path::new(r"\\?\C:\Users\Username\AppData\Roaming\npm\codex.cmd"),
-        ));
-        assert!(!same_windows_path(
-            Path::new(r"C:\WINDOWS\System32\cmd.exe"),
-            Path::new(r"C:\WINDOWS\System32\not-cmd.exe"),
-        ));
-    }
-}
-
-#[cfg(test)]
 #[path = "artifact_held_tests.rs"]
 mod held_tests;

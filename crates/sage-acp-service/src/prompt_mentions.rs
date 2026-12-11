@@ -145,7 +145,3 @@ fn read_text(file: File, cap: usize) -> Option<String> {
     let bytes = sage_core::bounded_read::read_capped(file, cap as u64).ok()??;
     decode_text_bytes(bytes).ok()
 }
-
-#[cfg(test)]
-#[path = "prompt_mentions_tests.rs"]
-mod tests;

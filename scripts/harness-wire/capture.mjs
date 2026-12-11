@@ -13,7 +13,7 @@
 //        [--scenario shell,edit] [--model <claude model>] [--work <scratch dir>]
 //
 // Then compare with the committed corpus:
-//   node scripts/harness-wire/shape.mjs --diff src-tauri/tests/fixtures/harness-wire <dir>
+//   node scripts/harness-wire/shape.mjs --diff tests/fixtures/harness-wire <dir>
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";

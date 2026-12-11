@@ -1,0 +1,380 @@
+//! Central GPUI `WorkbenchState` entity enforcing all `AGENTS.md` product invariants
+//! and owning bounded `sage-ui-refresh` workbench state.
+
+mod changes;
+pub mod composer;
+mod dispatch;
+mod editor_tabs;
+mod navigation;
+mod types;
+
+use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
+
+use gpui::{Context, Task};
+use sage_domain::chat::{AgentChatSplit, WorkbenchLayout, WorkbenchWindowMode};
+use sage_domain::harness::HarnessDefinition;
+use sage_domain::project::{ProjectListItem, ProjectSummary};
+use sage_domain::repository::{FileChange, ProjectRepositoryStatus};
+use sage_domain::resource::ResourceRef;
+use sage_ui_model::{ChatViewModelCache, EditorReviewState};
+use sage_workbench_store::UiTheme;
+
+use crate::runtime::{BackendEvent, BackendRuntime};
+
+pub use changes::chat_edited_files;
+pub use composer::{DRAFT_CHAT_KEY, MAX_ATTACHMENTS, access_mode_from_key, access_mode_label};
+pub use types::*;
+
+const RAIL_REFRESH_MIN_INTERVAL: Duration = Duration::from_millis(250);
+
+/// Root reactive workbench state shared across all GPUI seams.
+pub struct WorkbenchState {
+    pub runtime: BackendRuntime,
+    pub window_mode: WorkbenchWindowMode,
+    pub theme: UiTheme,
+    pub projects: Vec<ProjectListItem>,
+    pub active_project: Option<ProjectSummary>,
+    pub active_chat_id: Option<String>,
+    pub split_chats: Option<AgentChatSplit>,
+    pub chat_pages: HashMap<String, LoadedChat>,
+    pub harnesses: Vec<HarnessDefinition>,
+    pub selected_harness_id: Option<String>,
+    pub selected_model_id: Option<String>,
+    pub selected_access_mode: String,
+    pub repositories: ProjectRepositoryStatus,
+    pub turn_changes: Vec<FileChange>,
+    pub editor_tabs: Vec<EditorTab>,
+    pub active_editor_tab_id: Option<String>,
+    pub editor_rail_tab: EditorRailTab,
+    pub editor_review: EditorReviewState,
+    pub sidebar_collapsed: bool,
+    pub sidebar_rail_tab: SidebarRailTab,
+    pub sidebar_group_by: SidebarGroupBy,
+    pub sidebar_show_timestamps: bool,
+    pub sidebar_show_badges: bool,
+    pub sidebar_auto_pin: bool,
+    pub done_chat_ids: HashSet<String>,
+    pub undo_archive: Option<ArchivedUndo>,
+    pub right_pane_open: bool,
+    pub right_pane_expanded: bool,
+    pub right_pane_follow_latest: bool,
+    pub right_pane_lens: RightPaneLens,
+    pub right_pane_file: Option<ResourceRef>,
+    pub chat_find_open: bool,
+    pub queued_prompts: HashMap<String, Vec<QueuedPrompt>>,
+    pub composer_context_chips: HashMap<String, Vec<ComposerContextChip>>,
+    pub composer_attachments: HashMap<String, Vec<ComposerAttachment>>,
+    pub projection_revision: u64,
+    pub rail_revision: u64,
+    pub show_editor_status_bar: bool,
+    pub active_file_line_col: (usize, usize),
+    pub nav_history: Vec<String>,
+    pub nav_cursor: usize,
+    pub terminal_open: bool,
+    pub overlay: Option<ActiveOverlay>,
+    pub toasts: Vec<ToastMessage>,
+    pub(super) last_rail_refresh: Option<Instant>,
+    pub(super) rail_refresh_task: Option<Task<()>>,
+    pub(super) nav_project_id: Option<String>,
+    pub(super) next_chip_id: u64,
+    pub(super) next_queue_id: u64,
+    next_toast_id: u64,
+}
+
+impl WorkbenchState {
+    pub fn new(runtime: BackendRuntime) -> Self {
+        let theme = runtime
+            .settings()
+            .ui_appearance()
+            .map(|a| a.theme)
+            .unwrap_or(UiTheme::Dark);
+        let window_mode = runtime
+            .settings()
+            .workbench_layout()
+            .ok()
+            .flatten()
+            .map(|l| l.window_mode)
+            .unwrap_or(WorkbenchWindowMode::Agent);
+
+        let mut this = Self {
+            runtime,
+            window_mode,
+            theme,
+            projects: Vec::new(),
+            active_project: None,
+            active_chat_id: None,
+            split_chats: None,
+            chat_pages: HashMap::new(),
+            harnesses: Vec::new(),
+            selected_harness_id: None,
+            selected_model_id: None,
+            selected_access_mode: "workspace".into(),
+            repositories: ProjectRepositoryStatus {
+                roots: Vec::new(),
+                truncated: false,
+                elapsed_ms: 0,
+            },
+            turn_changes: Vec::new(),
+            editor_tabs: Vec::new(),
+            active_editor_tab_id: None,
+            editor_rail_tab: EditorRailTab::Explorer,
+            editor_review: EditorReviewState::default(),
+            sidebar_collapsed: false,
+            sidebar_rail_tab: SidebarRailTab::Home,
+            sidebar_group_by: SidebarGroupBy::Project,
+            sidebar_show_timestamps: true,
+            sidebar_show_badges: true,
+            sidebar_auto_pin: false,
+            done_chat_ids: HashSet::new(),
+            undo_archive: None,
+            right_pane_open: false,
+            right_pane_expanded: false,
+            right_pane_follow_latest: true,
+            right_pane_lens: RightPaneLens::Changes,
+            right_pane_file: None,
+            chat_find_open: false,
+            queued_prompts: HashMap::new(),
+            composer_context_chips: HashMap::new(),
+            composer_attachments: HashMap::new(),
+            projection_revision: 0,
+            rail_revision: 0,
+            show_editor_status_bar: true,
+            active_file_line_col: (1, 1),
+            nav_history: Vec::new(),
+            nav_cursor: 0,
+            terminal_open: false,
+            overlay: None,
+            toasts: Vec::new(),
+            last_rail_refresh: None,
+            rail_refresh_task: None,
+            nav_project_id: None,
+            next_chip_id: 1,
+            next_queue_id: 1,
+            next_toast_id: 1,
+        };
+        this.reload_bootstrap();
+        this
+    }
+
+    pub fn reload_bootstrap(&mut self) {
+        if let Ok(snap) = self.runtime.bootstrap() {
+            let prev_project = self.active_project.as_ref().map(|p| p.id.clone());
+            self.projects = snap.projects;
+            self.active_project = snap.project;
+            self.harnesses = self.runtime.harness_definitions();
+            if self.selected_harness_id.is_none() {
+                self.selected_harness_id = snap
+                    .selected_harness_id
+                    .or_else(|| self.harnesses.first().map(|h| h.id.clone()));
+            }
+            if self.selected_model_id.is_none() {
+                self.selected_model_id = snap.selected_model_id;
+            }
+            let same_project = prev_project
+                .as_deref()
+                .zip(self.active_project.as_ref().map(|p| p.id.as_str()))
+                .is_some_and(|(a, b)| a == b);
+            if !same_project || !snap.repositories.roots.is_empty() {
+                self.repositories = snap.repositories;
+            }
+            if !same_project || !snap.turn_changes.is_empty() {
+                self.turn_changes = snap.turn_changes;
+            }
+            self.last_rail_refresh = Some(Instant::now());
+            self.rail_revision = self.rail_revision.wrapping_add(1);
+            self.projection_revision = self.projection_revision.wrapping_add(1);
+
+            if let Some(project) = &self.active_project {
+                if prev_project.as_deref() != Some(project.id.as_str()) {
+                    self.nav_history.clear();
+                    self.nav_cursor = 0;
+                    self.nav_project_id = Some(project.id.clone());
+                    self.active_chat_id = None;
+                }
+                self.split_chats = self
+                    .runtime
+                    .settings()
+                    .agent_chat_split(&project.id)
+                    .ok()
+                    .flatten();
+                if self.active_chat_id.is_none() {
+                    self.active_chat_id = self
+                        .projects
+                        .iter()
+                        .find(|p| p.id == project.id)
+                        .and_then(|p| p.rail_chats.first())
+                        .map(|c| c.id.clone());
+                }
+                if self.nav_history.is_empty()
+                    && let Some(cid) = self.active_chat_id.clone()
+                {
+                    self.nav_history.push(cid);
+                    self.nav_cursor = 0;
+                }
+            }
+            self.reload_visible_chats();
+        }
+    }
+
+    pub(crate) fn visible_chat_ids(&self) -> Vec<String> {
+        let mut ids = Vec::with_capacity(2);
+        if let Some(split) = &self.split_chats {
+            ids.push(split.primary_chat_id.clone());
+            ids.push(split.secondary_chat_id.clone());
+        } else if let Some(active) = &self.active_chat_id {
+            ids.push(active.clone());
+        }
+        ids
+    }
+
+    pub fn reload_visible_chats(&mut self) {
+        let Some(project_id) = self.active_project.as_ref().map(|p| p.id.clone()) else {
+            self.chat_pages.clear();
+            return;
+        };
+        let visible = self.visible_chat_ids();
+        self.chat_pages.retain(|id, _| visible.contains(id));
+        for chat_id in visible {
+            self.reload_chat_page(&project_id, &chat_id);
+        }
+    }
+
+    pub fn reload_chat_page(&mut self, project_id: &str, chat_id: &str) {
+        let Ok(page) = self.runtime.load_chat_page(project_id, chat_id) else {
+            return;
+        };
+        if let Some(entry) = self.chat_pages.get_mut(chat_id) {
+            entry.view = entry.cache.apply_page(&page).clone();
+            entry.page = page;
+        } else {
+            let mut cache = ChatViewModelCache::new();
+            let view = cache.apply_page(&page).clone();
+            self.chat_pages
+                .insert(chat_id.to_owned(), LoadedChat { page, cache, view });
+        }
+    }
+
+    pub fn handle_backend_event(&mut self, event: BackendEvent, cx: &mut Context<Self>) {
+        match event {
+            BackendEvent::ProjectionChanged {
+                project_id,
+                chat_id,
+            } => {
+                self.projection_revision = self.projection_revision.wrapping_add(1);
+                let active_matches = self
+                    .active_project
+                    .as_ref()
+                    .is_some_and(|p| p.id == project_id);
+                if active_matches && self.visible_chat_ids().iter().any(|id| id == &chat_id) {
+                    let was_running = self
+                        .chat_pages
+                        .get(&chat_id)
+                        .is_some_and(|l| l.view.cancellable_turn_id.is_some());
+                    self.reload_chat_page(&project_id, &chat_id);
+                    if was_running {
+                        self.drain_queued_prompt_if_idle(&chat_id, cx);
+                    }
+                }
+                self.schedule_rail_refresh(cx);
+            }
+            BackendEvent::HarnessesUpdated => {
+                self.harnesses = self.runtime.harness_definitions();
+                if self.selected_harness_id.is_none() {
+                    self.selected_harness_id = self
+                        .harnesses
+                        .iter()
+                        .find(|h| h.install_state == "available")
+                        .or_else(|| self.harnesses.first())
+                        .map(|h| h.id.clone());
+                }
+            }
+            BackendEvent::Toast { message, is_error } => {
+                self.push_toast(message, is_error);
+            }
+            BackendEvent::Resync => {
+                self.reload_bootstrap();
+            }
+        }
+        cx.notify();
+    }
+
+    fn schedule_rail_refresh(&mut self, cx: &mut Context<Self>) {
+        let elapsed = self
+            .last_rail_refresh
+            .map(|t| t.elapsed())
+            .unwrap_or(RAIL_REFRESH_MIN_INTERVAL);
+        if elapsed >= RAIL_REFRESH_MIN_INTERVAL {
+            self.rail_refresh_task = None;
+            self.refresh_rail_snapshot();
+        } else if self.rail_refresh_task.is_none() {
+            let wait = RAIL_REFRESH_MIN_INTERVAL.saturating_sub(elapsed);
+            self.rail_refresh_task = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                let _ = this.update(cx, |state, cx| {
+                    state.rail_refresh_task = None;
+                    state.refresh_rail_snapshot();
+                    cx.notify();
+                });
+            }));
+        }
+    }
+
+    fn refresh_rail_snapshot(&mut self) {
+        if let Ok(snap) = self.runtime.bootstrap() {
+            self.projects = snap.projects;
+            if !snap.turn_changes.is_empty() {
+                self.turn_changes = snap.turn_changes;
+            }
+            self.last_rail_refresh = Some(Instant::now());
+            self.rail_revision = self.rail_revision.wrapping_add(1);
+        }
+    }
+
+    pub fn set_window_mode(&mut self, mode: WorkbenchWindowMode, cx: &mut Context<Self>) {
+        if self.window_mode == mode {
+            return;
+        }
+        self.window_mode = mode;
+        let mut layout = self
+            .runtime
+            .settings()
+            .workbench_layout()
+            .ok()
+            .flatten()
+            .unwrap_or(WorkbenchLayout {
+                editor_tool_rail_width: 260.0,
+                window_mode: mode,
+                agent_sidebar_width: Some(304.0),
+                agent_pane_open: self.right_pane_open,
+                agent_pane_maximized: self.right_pane_expanded,
+            });
+        layout.window_mode = mode;
+        let _ = self.runtime.settings().set_workbench_layout(layout);
+        if mode == WorkbenchWindowMode::Editor
+            && let Some(project_id) = self.active_project.as_ref().map(|p| p.id.clone())
+            && let Ok(status) = self.runtime.git_status(&project_id)
+        {
+            self.repositories = status;
+        }
+        cx.notify();
+    }
+
+    pub fn push_toast(&mut self, message: impl Into<String>, is_error: bool) {
+        let id = self.next_toast_id;
+        self.next_toast_id += 1;
+        if self.toasts.len() >= MAX_TOASTS {
+            self.toasts.remove(0);
+        }
+        self.toasts.push(ToastMessage {
+            id,
+            message: message.into(),
+            is_error,
+        });
+    }
+
+    pub fn dismiss_toast(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.toasts.retain(|t| t.id != id);
+        cx.notify();
+    }
+}

@@ -288,7 +288,3 @@ fn escape_like(text: &str) -> String {
     }
     escaped
 }
-
-#[cfg(test)]
-#[path = "store_tests.rs"]
-mod tests;

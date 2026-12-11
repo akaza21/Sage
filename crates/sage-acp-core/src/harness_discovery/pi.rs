@@ -131,7 +131,3 @@ fn read_package(npm_root: &Path) -> Option<PiPackage> {
         entry,
     })
 }
-
-#[cfg(test)]
-#[path = "pi_tests.rs"]
-mod tests;

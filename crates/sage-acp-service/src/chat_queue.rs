@@ -189,7 +189,3 @@ impl ChatQueueStore for Database {
         )
     }
 }
-
-#[cfg(test)]
-#[path = "chat_queue_tests.rs"]
-mod tests;

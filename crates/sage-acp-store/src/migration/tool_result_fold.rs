@@ -156,40 +156,6 @@ fn load_page(transaction: &Transaction<'_>, cursor: &str) -> AppResult<Vec<Legac
     Ok(page)
 }
 
-#[cfg(test)]
-pub(super) const PAGE_BYTES_BOUND: i64 = PAGE_BYTES;
-
-#[cfg(test)]
-pub(super) fn page_for_test(
-    transaction: &Transaction<'_>,
-    cursor: &str,
-) -> AppResult<(Vec<String>, i64)> {
-    let page = load_page(transaction, cursor)?;
-    let bytes = page
-        .iter()
-        .map(|update| {
-            update.payload_json.len() as i64
-                + update.call.as_ref().map_or(0, |call| call.payload_bytes)
-        })
-        .sum();
-    Ok((page.into_iter().map(|update| update.id).collect(), bytes))
-}
-
-#[cfg(test)]
-pub(super) fn page_plan_for_test(transaction: &Transaction<'_>) -> AppResult<String> {
-    let explain = format!("EXPLAIN QUERY PLAN {PAGE_SQL}");
-    let mut statement = transaction.prepare(&explain).db()?;
-    let rows = statement
-        .query_map(params!["", PAGE_ROWS], |row| row.get::<_, String>(3))
-        .db()?;
-    let mut plan = String::new();
-    for row in rows {
-        plan.push_str(&row.db()?);
-        plan.push('\n');
-    }
-    Ok(plan)
-}
-
 fn legacy_update(row: &Row<'_>) -> rusqlite::Result<LegacyUpdate> {
     Ok(LegacyUpdate {
         id: row.get(0)?,

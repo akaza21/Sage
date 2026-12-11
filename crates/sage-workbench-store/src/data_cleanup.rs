@@ -282,7 +282,3 @@ fn forget_project(database: &Database, project: &str) -> AppResult<()> {
         .db()?;
     transaction.commit().db()
 }
-
-#[cfg(test)]
-#[path = "data_cleanup_tests.rs"]
-mod tests;

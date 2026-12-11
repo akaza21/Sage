@@ -302,7 +302,7 @@ pub struct ActivationZeroProcessHandoff<A, J, R, P> {
     #[cfg(all(any(test, feature = "test-support"), windows, feature = "fixture"))]
     pub owner: RuntimeOwner,
     #[cfg(test)]
-    pub(crate) first_delivery_unknown: Option<FirstDeliveryUnknown>,
+    pub(crate) _first_delivery_unknown: Option<FirstDeliveryUnknown>,
 }
 
 pub struct ActivationProjectionRecoveryHandoff<A, J, R, P> {

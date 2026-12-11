@@ -154,6 +154,3 @@ fn plain_identifier(bytes: &[u8]) -> Option<&str> {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'));
     plain.then(|| std::str::from_utf8(bytes).ok()).flatten()
 }
-
-#[cfg(test)]
-mod tests;

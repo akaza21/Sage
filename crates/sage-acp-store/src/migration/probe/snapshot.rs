@@ -169,6 +169,3 @@ fn cleanup_directory(directory: &std::path::Path) -> AppResult<()> {
     fs::remove_dir(directory)?;
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

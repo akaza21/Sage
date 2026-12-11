@@ -10,8 +10,6 @@ use std::sync::{Arc, Mutex};
 use thiserror::Error;
 
 mod restore_gate;
-#[cfg(test)]
-mod tests;
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ConfigChannelError {

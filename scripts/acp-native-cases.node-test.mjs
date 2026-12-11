@@ -438,7 +438,7 @@ test("Codex context meter carries the full pinned token usage shape", () => {
   const evidence = JSON.parse(
     readFileSync(
       new URL(
-        "../src-tauri/testdata/acp/codex/native-capture-wire.json",
+        "../tests/testdata/acp/codex/native-capture-wire.json",
         import.meta.url,
       ),
       "utf8",

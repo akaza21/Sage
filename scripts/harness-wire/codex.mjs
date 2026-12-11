@@ -23,7 +23,7 @@ const ASK = { approval: "on-request", sandbox: "readOnly" };
 const SAGE_VERSION =
   /^version = "([^"]+)"/m.exec(
     fs.readFileSync(
-      new URL("../../src-tauri/Cargo.toml", import.meta.url),
+      new URL("../../Cargo.toml", import.meta.url),
       "utf8",
     ),
   )?.[1] ?? "0.0.0";

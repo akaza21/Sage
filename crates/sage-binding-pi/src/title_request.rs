@@ -54,6 +54,3 @@ fn rpc_reply(stdout: TitleStdout) -> TitleReply {
 pub(super) fn start(command: Command, input: &str) -> Result<TitleRequest, AdapterRuntimeError> {
     TitleProcess::spawn(command, input, Instant::now() + TITLE_DEADLINE, &EXCHANGE)
 }
-
-#[cfg(test)]
-mod tests;

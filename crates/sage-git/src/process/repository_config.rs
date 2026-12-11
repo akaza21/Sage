@@ -43,8 +43,6 @@ mod layout;
 mod paths;
 mod policy;
 
-#[cfg(test)]
-use cache::{MAX_CACHED_ROOTS, slot_in};
 pub(super) use layout::AdmittedRepository;
 
 use discovery::{Location, discovery_path};

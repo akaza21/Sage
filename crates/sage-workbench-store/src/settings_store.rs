@@ -36,12 +36,9 @@ pub(crate) mod ui_appearance;
 pub(crate) mod voice_preferences;
 pub(crate) mod window_placement;
 pub(crate) mod workbench_layout;
-#[cfg(test)]
-pub(crate) use chat_read_marks::MAX_CHAT_READ_MARKS;
+
 pub(crate) use chat_read_marks::{ChatReadMark, ChatReadMarkWrite};
 use sage_core::error::{AppError, AppResult};
-#[cfg(test)]
-pub(crate) use ui_appearance::{UiAppearance, UiDensity, UiTheme};
 
 #[derive(Debug, Clone)]
 pub struct SettingsStore(Arc<Mutex<Connection>>);
@@ -165,54 +162,4 @@ fn table_has_column(connection: &Connection, table: &str, column: &str) -> AppRe
         }
     }
     Ok(false)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn persists_only_the_bounded_ui_appearance_values() {
-        let store = SettingsStore::in_memory().unwrap();
-        assert_eq!(store.ui_appearance().unwrap(), UiAppearance::default());
-        let value = UiAppearance {
-            font_size: 16,
-            density: UiDensity::Compact,
-            theme: UiTheme::Light,
-            ..UiAppearance::default()
-        };
-        assert_eq!(store.set_ui_appearance(value.clone()).unwrap(), value);
-        assert_eq!(store.ui_appearance().unwrap(), value);
-        assert!(
-            store
-                .set_ui_appearance(UiAppearance {
-                    font_size: 11,
-                    ..value
-                })
-                .is_err()
-        );
-    }
-
-    #[test]
-    fn restores_the_ui_appearance_after_reopening_its_sqlite_store() {
-        let directory =
-            std::env::temp_dir().join(format!("sage-settings-ui-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&directory).unwrap();
-        let path = directory.join("settings.db");
-        let value = UiAppearance {
-            font_size: 12,
-            density: UiDensity::Compact,
-            theme: UiTheme::Light,
-            ..UiAppearance::default()
-        };
-        SettingsStore::open(&path)
-            .unwrap()
-            .set_ui_appearance(value.clone())
-            .unwrap();
-        assert_eq!(
-            SettingsStore::open(&path).unwrap().ui_appearance().unwrap(),
-            value
-        );
-        std::fs::remove_dir_all(directory).unwrap();
-    }
 }

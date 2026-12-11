@@ -115,7 +115,3 @@ impl SettingsStore {
         Ok(value)
     }
 }
-
-#[cfg(test)]
-#[path = "new_chat_defaults_tests.rs"]
-mod tests;

@@ -31,8 +31,6 @@ pub const FAILED_BASELINE_JSON: &str = r#"{"captureFailed":true}"#;
 pub const PENDING_BASELINE_JSON: &str = r#"{"capturePending":true}"#;
 #[cfg(any(test, feature = "test-support"))]
 pub use capture::capture;
-#[cfg(test)]
-pub(crate) use capture::capture_baseline;
 pub use capture::{
     BaselineCapture, capture_after, capture_uncached_baseline, try_capture_cached_baseline,
 };
@@ -41,11 +39,7 @@ pub use ledger::{
     forget_unprepared, load, publish_baseline_failure, remember, remember_pending,
     turn_workspace_changes,
 };
-#[cfg(test)]
-pub(crate) use sage_acp_store::settle_terminal;
 pub use terminal_capture::prepare_terminal;
-#[cfg(test)]
-pub(crate) use terminal_capture::test_support::freeze_session_for_test;
 pub(crate) use terminal_capture::{discard_rejected_staging, needs_terminal_capture};
 
 #[cfg(any(test, feature = "test-support"))]
@@ -202,7 +196,3 @@ pub fn filter_touched_paths(
     });
     result
 }
-
-#[cfg(test)]
-#[path = "turn_workspace_tests.rs"]
-mod tests;

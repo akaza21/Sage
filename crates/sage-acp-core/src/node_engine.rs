@@ -78,7 +78,3 @@ fn number(part: &str) -> Option<u64> {
         .ok()
         .filter(|number| *number <= MAX_SAFE_INTEGER)
 }
-
-#[cfg(test)]
-#[path = "node_engine_tests.rs"]
-mod tests;

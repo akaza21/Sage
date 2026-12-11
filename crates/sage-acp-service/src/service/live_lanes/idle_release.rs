@@ -46,11 +46,6 @@ struct View {
 }
 
 impl View {
-    #[cfg(test)]
-    fn due(&mut self, chat: &SageChatId, idle_since: Instant, now: Instant) -> bool {
-        self.due_with(chat, idle_since, now, DEFAULT_IDLE_LIMITS)
-    }
-
     fn due_with(
         &mut self,
         chat: &SageChatId,
@@ -155,14 +150,6 @@ impl AcpService {
         Some(parked)
     }
 
-    #[cfg(test)]
-    pub(in crate::service) fn idle_runtimes_due(
-        &self,
-        now: Instant,
-    ) -> Vec<(usize, RuntimeOwner, Instant)> {
-        self.idle_runtimes_due_with(now, DEFAULT_IDLE_LIMITS)
-    }
-
     fn idle_runtimes_due_with(
         &self,
         now: Instant,
@@ -194,18 +181,6 @@ impl AcpService {
                     .then_some((index, active.tree, idle_since))
             })
             .collect()
-    }
-
-    #[cfg(test)]
-    pub(in crate::service) fn park_idle_lane(
-        &self,
-        index: usize,
-        owner: &RuntimeOwner,
-        idle_since: Instant,
-        now: Instant,
-        deadline: Instant,
-    ) -> bool {
-        self.park_idle_lane_with(index, owner, idle_since, now, deadline, DEFAULT_IDLE_LIMITS)
     }
 
     fn park_idle_lane_with(
@@ -283,7 +258,3 @@ impl AcpService {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "idle_release_tests.rs"]
-mod tests;

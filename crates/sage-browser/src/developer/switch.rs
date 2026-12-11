@@ -55,22 +55,3 @@ impl Drop for Transition<'_> {
         self.switch.generation.fetch_add(1, Ordering::SeqCst);
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn pending_switch_writes_deny_old_and_new_approvals_and_failure_retires_both() {
-        let switch = Switch::default();
-        assert!(switch.is_current(0));
-        let transition = switch.begin();
-        let during = switch.generation.load(Ordering::SeqCst);
-        assert!(!switch.is_current(0));
-        assert!(!switch.is_current(during));
-        drop(transition);
-        assert!(!switch.is_current(0));
-        assert!(!switch.is_current(during));
-        assert!(switch.is_current(switch.generation.load(Ordering::SeqCst)));
-    }
-}

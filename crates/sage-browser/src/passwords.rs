@@ -1,8 +1,7 @@
 pub(crate) mod cipher;
 pub(crate) mod clipboard;
+pub(crate) mod confirm;
 pub(crate) mod csv_import;
-#[cfg(test)]
-mod csv_tests;
 pub(crate) mod file_identity;
 pub(crate) mod imported_file;
 pub(crate) mod key_store;
@@ -72,5 +71,152 @@ pub(crate) trait Cancellation {
 impl Cancellation for std::sync::atomic::AtomicBool {
     fn cancelled(&self) -> bool {
         self.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+/// Minimal typed Bitwarden `bw list items` record (skips passwords, TOTP, and notes).
+#[derive(serde::Deserialize)]
+pub struct BwListItem {
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub login: Option<BwLogin>,
+}
+
+#[derive(serde::Deserialize)]
+pub struct BwLogin {
+    #[serde(default)]
+    pub username: Option<String>,
+    #[serde(default)]
+    pub uris: Option<Vec<BwUri>>,
+}
+
+#[derive(serde::Deserialize)]
+pub struct BwUri {
+    #[serde(default)]
+    pub uri: Option<String>,
+}
+
+/// Minimal typed 1Password `op item list` record.
+#[derive(serde::Deserialize)]
+pub struct OpListItem {
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub additional_information: Option<String>,
+    #[serde(default)]
+    pub urls: Option<Vec<OpUrl>>,
+}
+
+#[derive(serde::Deserialize)]
+pub struct OpUrl {
+    #[serde(default)]
+    pub href: Option<String>,
+}
+
+/// Minimal typed 1Password `op item get --fields label=password --reveal --format json` field.
+#[derive(serde::Deserialize)]
+pub struct OpFieldValue {
+    #[serde(default)]
+    pub value: Option<secret::Secret>,
+}
+
+/// Minimal typed `rbw get --raw` record (skips TOTP, notes, and custom fields).
+#[derive(serde::Deserialize)]
+pub struct RbwRawItem {
+    #[serde(default)]
+    pub password: Option<secret::Secret>,
+    #[serde(default)]
+    pub uris: Option<Vec<RbwUriEntry>>,
+    #[serde(default)]
+    pub data: Option<RbwRawData>,
+}
+
+#[derive(serde::Deserialize)]
+pub struct RbwRawData {
+    #[serde(default)]
+    pub username: Option<String>,
+    #[serde(default)]
+    pub password: Option<secret::Secret>,
+    #[serde(default)]
+    pub uris: Option<Vec<RbwUriEntry>>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+pub enum RbwUriEntry {
+    Obj { uri: Option<String> },
+    Str(String),
+}
+
+impl RbwUriEntry {
+    pub fn as_str(&self) -> Option<&str> {
+        match self {
+            Self::Obj { uri } => uri.as_deref(),
+            Self::Str(s) => Some(s.as_str()),
+        }
+    }
+}
+
+impl OpListItem {
+    pub fn matching_account(&self, matches: impl Fn(&str) -> bool) -> Option<(&str, &str)> {
+        let id = self.id.as_deref()?;
+        let ok = self
+            .urls
+            .as_deref()?
+            .iter()
+            .filter_map(|u| u.href.as_deref())
+            .any(matches);
+        let user = self
+            .additional_information
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .or(self.title.as_deref())
+            .unwrap_or("");
+        ok.then_some((id, user))
+    }
+}
+
+impl BwListItem {
+    pub fn matching_account(&self, matches: impl Fn(&str) -> bool) -> Option<(&str, &str)> {
+        let (id, login) = (self.id.as_deref()?, self.login.as_ref()?);
+        let ok = login
+            .uris
+            .as_deref()?
+            .iter()
+            .filter_map(|u| u.uri.as_deref())
+            .any(matches);
+        ok.then_some((id, login.username.as_deref().unwrap_or("")))
+    }
+}
+
+impl RbwRawItem {
+    pub fn has_matching_uri(&self, matches: impl Fn(&str) -> bool) -> bool {
+        self.data
+            .as_ref()
+            .and_then(|d| d.uris.as_deref())
+            .into_iter()
+            .flatten()
+            .chain(self.uris.as_deref().into_iter().flatten())
+            .filter_map(RbwUriEntry::as_str)
+            .any(matches)
+    }
+
+    pub fn into_credentials(self, fallback_user: &str) -> Option<(String, secret::Secret)> {
+        let user = self
+            .data
+            .as_ref()
+            .and_then(|d| d.username.as_deref())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(fallback_user)
+            .to_owned();
+        let pw = self
+            .data
+            .and_then(|d| d.password)
+            .or(self.password)
+            .filter(|s| !s.expose().is_empty())?;
+        Some((user, pw))
     }
 }

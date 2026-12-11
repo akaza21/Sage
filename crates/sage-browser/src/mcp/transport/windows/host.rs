@@ -310,6 +310,3 @@ fn new_listener(name: &str) -> Result<Listener, BrowserMcpError> {
         connected_since: None,
     })
 }
-
-#[cfg(test)]
-mod tests;

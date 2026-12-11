@@ -288,7 +288,7 @@ impl ProcessLivePort {
         self.finish_park_failure = true;
     }
 
-    #[cfg(any(test, all(feature = "test-support", feature = "fixture")))]
+    #[cfg(all(any(test, feature = "test-support"), feature = "fixture"))]
     pub(super) fn new_with_timeout(
         owner: RuntimeOwner,
         mailbox: Arc<DriverMailbox>,
@@ -358,7 +358,3 @@ impl ProcessLivePort {
         })
     }
 }
-
-#[cfg(test)]
-#[path = "worker_command_tests.rs"]
-mod tests;

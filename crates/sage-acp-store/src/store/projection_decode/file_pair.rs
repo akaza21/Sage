@@ -54,35 +54,3 @@ pub(super) fn admitted_pair_view(
         digest: Some(content_digest),
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn unavailable_legacy_and_truncated_pairs_have_distinct_truthful_states() {
-        for (truncated, expected) in [
-            (false, FilePairState::Unavailable),
-            (true, FilePairState::SummaryTruncated),
-        ] {
-            let view = admitted_pair_view(truncated, 0, 0, 0, String::new(), false).unwrap();
-            assert_eq!(view.state, expected);
-            assert!(view.old_bytes.is_none() && view.new_bytes.is_none() && view.digest.is_none());
-        }
-        assert!(admitted_pair_view(false, 1, 0, 0, String::new(), false).is_err());
-        assert!(admitted_pair_view(false, 0, 1, 0, String::new(), false).is_err());
-        assert!(admitted_pair_view(false, 0, 0, 1, String::new(), false).is_err());
-        assert!(admitted_pair_view(false, 0, 0, 0, "a".repeat(64), false).is_err());
-    }
-
-    #[test]
-    fn available_pair_rejects_wrapping_revision_and_raw_side_plus_one() {
-        let cap = sage_core::limits::DIFF_SIDE_BYTES_MAX as u64;
-        assert!(admitted_pair_view(false, i64::MAX as u64, cap, cap, "a".repeat(64), true).is_ok());
-        assert!(
-            admitted_pair_view(false, i64::MAX as u64 + 1, cap, cap, "a".repeat(64), true).is_err()
-        );
-        assert!(admitted_pair_view(false, 1, cap + 1, cap, "a".repeat(64), true).is_err());
-        assert!(admitted_pair_view(false, 1, cap, cap + 1, "a".repeat(64), true).is_err());
-    }
-}

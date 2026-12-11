@@ -90,6 +90,3 @@ fn fingerprint(path: &PathBuf) -> Option<Option<String>> {
         _ => None,
     }
 }
-
-#[cfg(test)]
-mod tests;

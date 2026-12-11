@@ -124,7 +124,7 @@ test("Pi compaction waits through agent_end and replays continuation before sett
   const evidence = JSON.parse(
     readFileSync(
       new URL(
-        "../src-tauri/testdata/acp/pi/native-capture-wire-150.json",
+        "../tests/testdata/acp/pi/native-capture-wire-150.json",
         import.meta.url,
       ),
       "utf8",

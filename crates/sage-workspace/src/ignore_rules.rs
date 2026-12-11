@@ -26,8 +26,6 @@ use ignore::{
 };
 
 mod repository;
-#[cfg(test)]
-use repository::git_target;
 use repository::repository_exclude;
 
 /// A larger rule file is skipped and logged, which bounds the time and
@@ -362,6 +360,3 @@ fn decided<T>(matched: Match<T>) -> Option<bool> {
         Match::Whitelist(_) => Some(false),
     }
 }
-
-#[cfg(test)]
-mod tests;

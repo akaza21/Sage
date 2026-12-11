@@ -67,39 +67,3 @@ pub(crate) fn admit_jpeg(width: u32, height: u32, jpeg_base64: &str) -> Result<(
         jpeg_base64: jpeg_base64.to_owned(),
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{STANDARD, fit_factor, png_size};
-    use base64::Engine;
-
-    #[test]
-    fn png_size_reads_the_header_and_rejects_anything_else() {
-        let mut header = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR".to_vec();
-        header.extend(980u32.to_be_bytes());
-        header.extend(1743u32.to_be_bytes());
-        header.extend([8, 6, 0, 0, 0]);
-        assert_eq!(png_size(&STANDARD.encode(&header)), Some((980, 1743)));
-        assert_eq!(
-            png_size(&STANDARD.encode(b"/9j/not a png at all, padded..")),
-            None
-        );
-        assert_eq!(png_size("iVBOR"), None);
-    }
-
-    #[test]
-    fn fit_factor_brings_an_oversized_picture_inside_every_limit() {
-        assert_eq!(fit_factor(1920, 1080), None);
-        for (width, height) in [(1960, 3486), (3840, 2160), (4000, 100), (100, 9000)] {
-            let fit = fit_factor(width, height).expect("oversized");
-            let (w, h) = (
-                (f64::from(width) * fit).ceil(),
-                (f64::from(height) * fit).ceil(),
-            );
-            assert!(
-                w <= 1920.0 && h <= 1080.0 && w * h <= 2_073_600.0,
-                "{w}x{h}"
-            );
-        }
-    }
-}

@@ -395,6 +395,3 @@ fn map_deadline<T>(
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

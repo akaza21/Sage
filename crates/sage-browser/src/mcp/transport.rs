@@ -1,8 +1,6 @@
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 use super::BrowserMcpServer;
 use super::{BrowserMcpError, BrowserMcpToken, read_bounded_line};
-#[cfg(test)]
-use crate::BrowserCapability;
 use sage_core::limits::BROWSER_LIMITS;
 use std::io::{BufRead, Write};
 
@@ -15,7 +13,7 @@ pub enum BrowserMcpSessionState {
     Ended,
 }
 
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 fn now_ms() -> Result<u64, BrowserMcpError> {
     u64::try_from(sage_core::time::now_millis()).map_err(|_| BrowserMcpError::Unavailable)
 }
@@ -23,54 +21,6 @@ fn now_ms() -> Result<u64, BrowserMcpError> {
 pub trait MessagePipe {
     fn read(&mut self, maximum: usize) -> Result<Option<Vec<u8>>, BrowserMcpError>;
     fn write(&mut self, bytes: &[u8]) -> Result<(), BrowserMcpError>;
-}
-
-#[cfg(test)]
-pub(crate) fn serve_authenticated<P: BrowserCapability>(
-    server: &mut BrowserMcpServer<P>,
-    pipe: &mut impl MessagePipe,
-    session_id: &str,
-    session_live: impl Fn() -> bool,
-) -> Result<(), BrowserMcpError> {
-    if !session_live() {
-        return Err(BrowserMcpError::Unavailable);
-    }
-    let handshake = loop {
-        if !session_live() {
-            return Err(BrowserMcpError::Unavailable);
-        }
-        if let Some(frame) = pipe.read(64 + BROWSER_LIMITS.session_id_bytes + 128)? {
-            break frame;
-        }
-    };
-    let hello: Handshake =
-        serde_json::from_slice(&handshake).map_err(|_| BrowserMcpError::Unauthorized)?;
-    if hello.session_id != session_id || !session_live() {
-        return Err(BrowserMcpError::Unauthorized);
-    }
-    let token = BrowserMcpToken::from_env_value(hello.token)?;
-    server.connect(&token, &hello.session_id, now_ms()?)?;
-    pipe.write(b"OK")?;
-    loop {
-        if !session_live() {
-            return Err(BrowserMcpError::Unavailable);
-        }
-        let frame = match pipe.read(server.max_request_bytes()) {
-            Ok(Some(frame)) => frame,
-            Ok(None) => continue,
-            Err(BrowserMcpError::Unavailable) if session_live() => return Ok(()),
-            Err(error) => return Err(error),
-        };
-        if !session_live() {
-            return Err(BrowserMcpError::Unavailable);
-        }
-        let response = server.handle(&frame)?;
-        pipe.write(if response.is_empty() {
-            NO_REPLY
-        } else {
-            &response
-        })?;
-    }
 }
 
 #[derive(serde::Deserialize, serde::Serialize)]
@@ -122,8 +72,3 @@ fn read_required(pipe: &mut impl MessagePipe, maximum: usize) -> Result<Vec<u8>,
 
 #[cfg(windows)]
 pub(crate) mod windows;
-#[cfg(all(windows, test))]
-pub(crate) use windows::BrowserMcpPipeHost;
-
-#[cfg(test)]
-mod tests;

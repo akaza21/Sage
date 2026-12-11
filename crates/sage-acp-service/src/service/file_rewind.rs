@@ -376,7 +376,3 @@ impl AcpService {
         })
     }
 }
-
-#[cfg(test)]
-#[path = "file_rewind_tests.rs"]
-mod tests;

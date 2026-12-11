@@ -115,6 +115,3 @@ fn parse_int(value: &[u8]) -> Option<i64> {
     };
     digits.parse::<i64>().ok()?.checked_mul(multiplier)
 }
-
-#[cfg(test)]
-mod tests;

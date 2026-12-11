@@ -1,0 +1,234 @@
+//! Chat navigation, Back/Forward history, cross-project selection, 2-chat split reducer,
+//! and Done/Undo archive transitions.
+
+use gpui::Context;
+use sage_domain::resource::ResourceRef;
+use sage_ui_model::{AgentChatSplitIntent, reduce_agent_chat_split};
+
+use super::{MAX_DONE_CHATS, RightPaneLens, WorkbenchState};
+
+impl WorkbenchState {
+    pub fn select_chat(&mut self, chat_id: String, cx: &mut Context<Self>) {
+        if self.active_chat_id.as_deref() != Some(chat_id.as_str()) {
+            if self.nav_cursor + 1 < self.nav_history.len() {
+                self.nav_history.truncate(self.nav_cursor + 1);
+            }
+            self.nav_history.push(chat_id.clone());
+            if self.nav_history.len() > 64 {
+                self.nav_history.remove(0);
+            }
+            self.nav_cursor = self.nav_history.len().saturating_sub(1);
+        }
+        self.apply_chat_focus(chat_id.clone());
+        self.drain_queued_prompt_if_idle(&chat_id, cx);
+        cx.notify();
+    }
+
+    /// Switches to `project_id` first if needed; bails out without opening if switching fails.
+    pub fn select_chat_in_project(
+        &mut self,
+        project_id: &str,
+        chat_id: String,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let same = self
+            .active_project
+            .as_ref()
+            .is_some_and(|p| p.id == project_id);
+        if !same {
+            match self.runtime.switch_project(project_id) {
+                Ok(_) => self.reload_bootstrap(),
+                Err(err) => {
+                    self.push_toast(format!("Switch project failed: {err}"), true);
+                    cx.notify();
+                    return false;
+                }
+            }
+        }
+        self.select_chat(chat_id, cx);
+        true
+    }
+
+    /// Switches to `project_id` first if needed; bails out if switching fails.
+    pub fn open_chat_to_side_in_project(
+        &mut self,
+        project_id: &str,
+        chat_id: String,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let same = self
+            .active_project
+            .as_ref()
+            .is_some_and(|p| p.id == project_id);
+        if !same {
+            match self.runtime.switch_project(project_id) {
+                Ok(_) => self.reload_bootstrap(),
+                Err(err) => {
+                    self.push_toast(format!("Switch project failed: {err}"), true);
+                    cx.notify();
+                    return false;
+                }
+            }
+        }
+        self.open_chat_to_side(chat_id, cx);
+        true
+    }
+
+    fn apply_chat_focus(&mut self, chat_id: String) {
+        if let (Some(project), Some(split)) = (&self.active_project, &self.split_chats) {
+            let next = reduce_agent_chat_split(
+                &project.id,
+                Some(split),
+                AgentChatSplitIntent::ReplaceFocused {
+                    focused_chat_id: self.active_chat_id.clone(),
+                    next_chat_id: chat_id.clone(),
+                },
+            );
+            if next.changed {
+                self.split_chats = next.pair;
+            }
+        }
+        self.active_chat_id = Some(chat_id);
+        self.reload_visible_chats();
+    }
+
+    pub fn can_navigate_back(&self) -> bool {
+        self.nav_cursor > 0 && !self.nav_history.is_empty()
+    }
+
+    pub fn can_navigate_forward(&self) -> bool {
+        self.nav_cursor + 1 < self.nav_history.len()
+    }
+
+    pub fn navigate_back(&mut self, cx: &mut Context<Self>) {
+        if self.can_navigate_back() {
+            self.nav_cursor -= 1;
+            if let Some(target) = self.nav_history.get(self.nav_cursor).cloned() {
+                self.apply_chat_focus(target);
+            }
+            cx.notify();
+        }
+    }
+
+    pub fn navigate_forward(&mut self, cx: &mut Context<Self>) {
+        if self.can_navigate_forward() {
+            self.nav_cursor += 1;
+            if let Some(target) = self.nav_history.get(self.nav_cursor).cloned() {
+                self.apply_chat_focus(target);
+            }
+            cx.notify();
+        }
+    }
+
+    pub fn open_chat_to_side(&mut self, target_chat_id: String, cx: &mut Context<Self>) {
+        let Some(project) = &self.active_project else {
+            return;
+        };
+        let Some(focused) = self.active_chat_id.clone() else {
+            self.select_chat(target_chat_id, cx);
+            return;
+        };
+        let transition = reduce_agent_chat_split(
+            &project.id,
+            self.split_chats.as_ref(),
+            AgentChatSplitIntent::OpenToSide {
+                focused_chat_id: focused,
+                target_chat_id,
+            },
+        );
+        if transition.changed {
+            self.split_chats = transition.pair.clone();
+            if let Some(pair) = transition.pair
+                && let Err(err) = self.runtime.settings().set_agent_chat_split(pair)
+            {
+                self.push_toast(format!("Failed to persist split: {err}"), true);
+            }
+            self.right_pane_expanded = false;
+            self.reload_visible_chats();
+            cx.notify();
+        }
+    }
+
+    pub fn swap_split_chats(&mut self, cx: &mut Context<Self>) {
+        let Some(project) = &self.active_project else {
+            return;
+        };
+        let transition = reduce_agent_chat_split(
+            &project.id,
+            self.split_chats.as_ref(),
+            AgentChatSplitIntent::SwapPanes,
+        );
+        if transition.changed {
+            self.split_chats = transition.pair.clone();
+            if let Some(pair) = transition.pair
+                && let Err(err) = self.runtime.settings().set_agent_chat_split(pair)
+            {
+                self.push_toast(format!("Failed to persist split: {err}"), true);
+            }
+            cx.notify();
+        }
+    }
+
+    pub fn close_split_slot(&mut self, closing_chat_id: &str, cx: &mut Context<Self>) {
+        let Some(project) = &self.active_project else {
+            return;
+        };
+        let transition = reduce_agent_chat_split(
+            &project.id,
+            self.split_chats.as_ref(),
+            AgentChatSplitIntent::CloseSlot {
+                closing_chat_id: closing_chat_id.to_owned(),
+            },
+        );
+        if transition.changed {
+            self.split_chats = transition.pair;
+            if let Err(err) = self.runtime.settings().clear_agent_chat_split(&project.id) {
+                self.push_toast(format!("Failed to clear split: {err}"), true);
+            }
+            if let Some(survivor) = transition.survivor {
+                self.active_chat_id = Some(survivor);
+            }
+            self.reload_visible_chats();
+            cx.notify();
+        }
+    }
+
+    pub fn toggle_done_chat(&mut self, chat_id: &str, cx: &mut Context<Self>) {
+        if !self.done_chat_ids.remove(chat_id) {
+            if self.done_chat_ids.len() >= MAX_DONE_CHATS {
+                self.push_toast("Done list limit reached; archive old chats first.", true);
+                cx.notify();
+                return;
+            }
+            self.done_chat_ids.insert(chat_id.to_owned());
+        }
+        cx.notify();
+    }
+
+    pub fn purge_chat_ephemeral_state(&mut self, chat_id: &str) {
+        self.queued_prompts.remove(chat_id);
+        self.composer_attachments.remove(chat_id);
+        self.composer_context_chips.remove(chat_id);
+        self.done_chat_ids.remove(chat_id);
+    }
+
+    pub fn restore_last_archived(&mut self, cx: &mut Context<Self>) {
+        if let Some(undo) = self.undo_archive.take() {
+            match self.runtime.restore_chat(&undo.project_id, &undo.chat_id) {
+                Ok(()) => {
+                    self.reload_bootstrap();
+                    self.push_toast(format!("Restored {}", undo.title), false);
+                }
+                Err(err) => self.push_toast(format!("Restore failed: {err}"), true),
+            }
+            cx.notify();
+        }
+    }
+
+    pub fn peek_file_in_right_pane(&mut self, resource: ResourceRef, cx: &mut Context<Self>) {
+        self.right_pane_file = Some(resource);
+        self.right_pane_lens = RightPaneLens::File;
+        self.right_pane_open = true;
+        cx.notify();
+    }
+}

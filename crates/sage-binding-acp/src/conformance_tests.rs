@@ -49,7 +49,7 @@ impl Scenario {
 
 fn traces_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../src-tauri")
+        .join("../..")
         .join("tests")
         .join("fixtures")
         .join("harness-traces")

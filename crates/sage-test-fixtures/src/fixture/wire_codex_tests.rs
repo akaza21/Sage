@@ -52,7 +52,7 @@ fn codex_menu_negotiates_confirmed_model_and_effort_with_complete_catalog() {
     assert_eq!(reply["result"]["nextCursor"], Value::Null);
     assert_eq!(model["defaultReasoningEffort"], "medium");
     let evidence: Value = serde_json::from_str(include_str!(
-        "../../../../src-tauri/testdata/acp/codex/native-capture-wire.json"
+        "../../../../tests/testdata/acp/codex/native-capture-wire.json"
     ))
     .unwrap();
     for field in evidence["modelRequired"].as_array().unwrap() {

@@ -162,6 +162,3 @@ pub(super) fn discard(envelope: &Envelope) {
         );
     }
 }
-
-#[cfg(test)]
-mod tests;

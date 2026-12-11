@@ -5,8 +5,6 @@ mod background_terminals;
 pub(crate) mod capabilities;
 mod fork;
 pub(crate) use fork::fork_reply;
-#[cfg(test)]
-pub(crate) use fork::{MAX_FORK_RELEASE_ATTEMPTS, MAX_UNRELEASED_FORKS};
 pub(crate) mod command_explore;
 pub(crate) mod command_output_stream;
 mod command_snapshots;
@@ -19,8 +17,6 @@ mod mcp;
 pub(crate) use mcp::{McpListAnswer, McpTracking, unbounded_mcp_list};
 mod mcp_tools;
 mod native_read;
-#[cfg(test)]
-pub(crate) use mcp_tools::RUNNING_MCP_TOOLS_MAX;
 mod permission_resolution;
 mod permissions;
 use permissions::PermissionRequestEntry;

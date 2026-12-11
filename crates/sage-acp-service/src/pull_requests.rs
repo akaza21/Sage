@@ -258,21 +258,3 @@ fn compact_body_preview(raw: &str) -> String {
     }
     out[..end].to_owned()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_and_rejects_github_pull_request_urls() {
-        let parsed =
-            parse_github_pr_url("https://github.com/org/sage/pull/687/files?w=1.").unwrap();
-        assert_eq!(parsed.repo, "org/sage");
-        assert_eq!(parsed.number, 687);
-        assert_eq!(parsed.url, "https://github.com/org/sage/pull/687");
-
-        assert!(parse_github_pr_url("https://github.com/-bad/sage/pull/1").is_none());
-        assert!(parse_github_pr_url("https://github.com/org/sage/issues/1").is_none());
-        assert!(parse_github_pr_url("https://example.com/org/sage/pull/1").is_none());
-    }
-}

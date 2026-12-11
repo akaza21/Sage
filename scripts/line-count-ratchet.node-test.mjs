@@ -104,31 +104,31 @@ test("evaluateRatchet rejects growth over budget and requires tightening stale b
 test("measureAreas counts files in a workspace tree and formats delta report", async () => {
   const dir = mkdtempSync(path.join(tmpdir(), "sage-loc-ratchet-"));
   try {
-    mkdirSync(path.join(dir, "src/features"), { recursive: true });
-    mkdirSync(path.join(dir, "src-tauri/src"), { recursive: true });
-    mkdirSync(path.join(dir, "tests/ui/fixtures"), { recursive: true });
+    mkdirSync(path.join(dir, "scripts"), { recursive: true });
+    mkdirSync(path.join(dir, "apps/sage-gpui/src"), { recursive: true });
+    mkdirSync(path.join(dir, "crates/sage-demo/fixtures"), { recursive: true });
     writeFileSync(
-      path.join(dir, "src/features/a.ts"),
+      path.join(dir, "scripts/helper.mjs"),
       "export const a = 1;\nexport const b = 2;\n",
     );
     writeFileSync(
-      path.join(dir, "src/features/a.test.ts"),
+      path.join(dir, "scripts/helper.node-test.mjs"),
       "test('a', () => {});\n",
     );
     writeFileSync(
-      path.join(dir, "src-tauri/src/lib.rs"),
+      path.join(dir, "apps/sage-gpui/src/lib.rs"),
       "pub fn x() {}\n#[cfg(test)]\nmod tests {\n  fn t() {}\n}\n",
     );
     writeFileSync(
-      path.join(dir, "tests/ui/fixtures/ignored.ts"),
-      "export const ignored = 1;\n",
+      path.join(dir, "crates/sage-demo/fixtures/ignored.rs"),
+      "pub fn ignored() {}\n",
     );
     const measured = await measureAreas(dir);
-    assert.equal(measured.areas["frontend-src"].production, 2);
-    assert.equal(measured.areas["frontend-src"].test, 1);
+    assert.equal(measured.areas.scripts.production, 2);
+    assert.equal(measured.areas.scripts.test, 1);
     assert.equal(measured.areas["rust-app"].production, 1);
     assert.equal(measured.areas["rust-app"].test, 4);
-    assert.equal(measured.areas.playwright.test, 0);
+    assert.equal(measured.areas["rust-crates"].production, 0);
     const report = formatDeltaReport(measured, measured);
     assert.match(report, /TOTAL/);
   } finally {
@@ -492,7 +492,7 @@ test("NEW-DD-6: compareBase measures both base ref and HEAD with the HEAD classi
         "}",
       ].join("\n") + "\n",
     );
-    write("src/app.ts", "export const x = 1;\n");
+    write("scripts/app.mjs", "export const x = 1;\n");
     git("add", ".");
     git("commit", "--quiet", "-m", "base");
     const base = git("rev-parse", "HEAD").trim();
@@ -502,7 +502,7 @@ test("NEW-DD-6: compareBase measures both base ref and HEAD with the HEAD classi
     const baseMeasured = measureAreasAtRef(dir, base);
     assert.equal(baseMeasured.areas["rust-crates"].production, 1);
     assert.equal(baseMeasured.areas["rust-crates"].test, 4);
-    assert.equal(baseMeasured.areas["frontend-src"].production, 1);
+    assert.equal(baseMeasured.areas.scripts.production, 1);
 
     const same = await compareBase(dir, base);
     assert.equal(same.prodDelta, 0);
@@ -512,12 +512,12 @@ test("NEW-DD-6: compareBase measures both base ref and HEAD with the HEAD classi
     assert.deepEqual(
       evaluateBaseDelta(
         {
-          areas: { "frontend-src": { production: 100, test: 0 } },
+          areas: { scripts: { production: 100, test: 0 } },
           totalProduction: 100,
           totalTest: 0,
         },
         {
-          areas: { "frontend-src": { production: 600, test: 0 } },
+          areas: { scripts: { production: 600, test: 0 } },
           totalProduction: 600,
           totalTest: 0,
         },
@@ -527,7 +527,7 @@ test("NEW-DD-6: compareBase measures both base ref and HEAD with the HEAD classi
 
     // Growing true production code by +205 lines fails without opt-in and passes with allowIncrease.
     write(
-      "src/app.ts",
+      "scripts/app.mjs",
       Array.from({ length: 206 }, (_, i) => `export const v${i} = ${i};`).join(
         "\n",
       ) + "\n",
@@ -537,7 +537,7 @@ test("NEW-DD-6: compareBase measures both base ref and HEAD with the HEAD classi
     assert.equal(grown.errors.length, 1);
     assert.match(
       grown.errors[0],
-      /frontend-src true production lines grew by \+205/u,
+      /scripts true production lines grew by \+205/u,
     );
 
     const allowed = await compareBase(dir, base, { allowIncrease: true });

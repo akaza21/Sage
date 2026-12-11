@@ -9,18 +9,11 @@ pub(crate) mod claude;
 pub(crate) mod display_versions;
 #[cfg(unix)]
 pub(crate) mod native_claude;
-#[cfg(all(test, unix))]
-mod native_claude_tests;
 pub(crate) mod npm_package;
 pub(crate) mod parsing;
 pub(crate) mod pi;
 pub(crate) mod validation;
 pub(crate) mod version_probe;
-
-#[cfg(all(test, windows))]
-mod hash_tests;
-#[cfg(test)]
-mod tests;
 
 pub use claude::cached_sha256_file;
 #[cfg(any(test, feature = "test-support"))]
@@ -34,8 +27,6 @@ pub use npm_package::npm_package_bin;
 #[cfg(any(windows, test, feature = "test-support"))]
 pub use npm_package::npm_package_bin_from_manifest;
 use parsing::parse_harness_display_version;
-#[cfg(test)]
-use parsing::parse_harness_version;
 #[cfg(any(test, feature = "test-support"))]
 pub use pi::discover_pi_launch;
 pub use pi::{DiscoveredPiLaunch, PiLaunchDiscovery, discover_pi_launch_near};
@@ -243,25 +234,6 @@ impl From<DiscoverySource> for sage_domain::harness::HarnessBinarySource {
     }
 }
 
-#[cfg(test)]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct DiscoveredHarness {
-    pub executable: PathBuf,
-    pub version: HarnessVersion,
-    pub source: DiscoverySource,
-}
-
-#[cfg(test)]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum HarnessDiscovery {
-    Absent,
-    PresentVersionUnreadable {
-        executable: PathBuf,
-        source: DiscoverySource,
-    },
-    Present(DiscoveredHarness),
-}
-
 #[derive(Clone, Copy)]
 pub struct ProbeLimits {
     pub command_deadline: Duration,
@@ -308,55 +280,6 @@ pub fn path_candidates_for_basename(expected_basename: &str) -> Vec<PathBuf> {
     candidates::path_candidates_for_basename(expected_basename)
 }
 
-#[cfg(test)]
-fn discover_from_candidates(
-    harness: HarnessExecutable,
-    candidates: Vec<candidates::Candidate>,
-    limits: ProbeLimits,
-) -> HarnessDiscovery {
-    let Some(candidate) = candidates.into_iter().find(|candidate| {
-        validation::expected_basenames(harness)
-            .iter()
-            .any(|basename| validate_harness_file(&candidate.executable, basename))
-    }) else {
-        return HarnessDiscovery::Absent;
-    };
-
-    let output = probe_target(harness, &candidate.executable)
-        .and_then(|target| run_version_command(&target, limits));
-    let Some(output) = output else {
-        return HarnessDiscovery::PresentVersionUnreadable {
-            executable: candidate.executable,
-            source: candidate.source,
-        };
-    };
-    let version = parse_harness_version(harness, &output.stdout)
-        .or_else(|| parse_harness_version(harness, &output.stderr));
-    match version {
-        Some(version) => HarnessDiscovery::Present(DiscoveredHarness {
-            executable: candidate.executable,
-            version,
-            source: candidate.source,
-        }),
-        None => HarnessDiscovery::PresentVersionUnreadable {
-            executable: candidate.executable,
-            source: candidate.source,
-        },
-    }
-}
-
-#[cfg(test)]
-fn present_candidate(
-    harness: HarnessExecutable,
-    candidates: Vec<candidates::Candidate>,
-) -> Option<candidates::Candidate> {
-    candidates.into_iter().find(|candidate| {
-        validation::expected_basenames(harness)
-            .iter()
-            .any(|basename| validate_harness_file(&candidate.executable, basename))
-    })
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstalledHarness {
     pub id: &'static str,
@@ -381,11 +304,6 @@ pub(crate) fn probe_target_for_source(
             .any(|basename| executable.file_name() == Some(std::ffi::OsStr::new(basename)));
     (expected && validation::authentic_regular_file(executable))
         .then_some(Cow::Borrowed(executable))
-}
-
-#[cfg(test)]
-fn probe_target(harness: HarnessExecutable, executable: &Path) -> Option<Cow<'_, Path>> {
-    probe_target_for_source(harness, executable, false)
 }
 
 pub fn revalidate_harness_version(id: &str, executable: &Path) -> Option<String> {

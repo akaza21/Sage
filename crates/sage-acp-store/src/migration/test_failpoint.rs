@@ -5,90 +5,13 @@ use sage_core::error::{AppError, AppResult};
 thread_local! {
     static ARMED: Cell<Option<&'static str>> = const { Cell::new(None) };
     static AVAILABLE_BYTES: Cell<Option<u64>> = const { Cell::new(None) };
-    static RETAINED_PAIR_LOADS: Cell<Option<u64>> = const { Cell::new(None) };
-    static SNAPSHOT_IO: Cell<Option<(u64, u64, u64)>> = const { Cell::new(None) };
 }
 
-#[cfg(test)]
-pub(crate) struct SnapshotIoGuard {
-    previous: Option<(u64, u64, u64)>,
-}
+pub(crate) fn record_snapshot_copy(_bytes: u64) {}
 
-#[cfg(test)]
-pub(crate) fn observe_snapshot_io() -> SnapshotIoGuard {
-    let previous = SNAPSHOT_IO.with(|value| value.replace(Some((0, 0, 0))));
-    SnapshotIoGuard { previous }
-}
+pub(crate) fn record_main_hash() {}
 
-pub(crate) fn record_snapshot_copy(bytes: u64) {
-    SNAPSHOT_IO.with(|value| {
-        if let Some((copies, copied_bytes, hashes)) = value.get() {
-            value.set(Some((copies + 1, copied_bytes + bytes, hashes)));
-        }
-    });
-}
-
-pub(crate) fn record_main_hash() {
-    SNAPSHOT_IO.with(|value| {
-        if let Some((copies, bytes, hashes)) = value.get() {
-            value.set(Some((copies, bytes, hashes + 1)));
-        }
-    });
-}
-
-#[cfg(test)]
-impl SnapshotIoGuard {
-    pub(crate) fn copies(&self) -> (u64, u64) {
-        SNAPSHOT_IO.with(|value| {
-            let (copies, bytes, _) = value.get().unwrap();
-            (copies, bytes)
-        })
-    }
-
-    pub(crate) fn main_hashes(&self) -> u64 {
-        SNAPSHOT_IO.with(|value| value.get().unwrap().2)
-    }
-}
-
-#[cfg(test)]
-impl Drop for SnapshotIoGuard {
-    fn drop(&mut self) {
-        SNAPSHOT_IO.with(|value| value.set(self.previous));
-    }
-}
-
-#[cfg(test)]
-pub(crate) struct RetainedPairLoadsGuard {
-    previous: Option<u64>,
-}
-
-#[cfg(test)]
-pub(crate) fn observe_retained_pair_loads() -> RetainedPairLoadsGuard {
-    let previous = RETAINED_PAIR_LOADS.with(|value| value.replace(Some(0)));
-    RetainedPairLoadsGuard { previous }
-}
-
-pub(crate) fn record_retained_pair_load() {
-    RETAINED_PAIR_LOADS.with(|value| {
-        if let Some(count) = value.get() {
-            value.set(Some(count + 1));
-        }
-    });
-}
-
-#[cfg(test)]
-impl RetainedPairLoadsGuard {
-    pub(crate) fn count(&self) -> u64 {
-        RETAINED_PAIR_LOADS.with(|value| value.get().unwrap_or(0))
-    }
-}
-
-#[cfg(test)]
-impl Drop for RetainedPairLoadsGuard {
-    fn drop(&mut self) {
-        RETAINED_PAIR_LOADS.with(|value| value.set(self.previous));
-    }
-}
+pub(crate) fn record_retained_pair_load() {}
 
 pub(crate) struct AvailableBytesGuard {
     previous: Option<u64>,

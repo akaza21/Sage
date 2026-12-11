@@ -64,19 +64,6 @@ impl<R: Subscription> Default for SubscriptionTable<R> {
 }
 
 impl<R: Subscription> SubscriptionTable<R> {
-    #[cfg(test)]
-    fn attach_once(
-        &mut self,
-        label: &str,
-        cancelled: &AtomicBool,
-        register: impl FnMut(
-            &'static str,
-            Arc<Mutex<DiagnosticRings>>,
-        ) -> Result<R, crate::BrowserFailure>,
-    ) -> Result<SubscriptionLease, crate::BrowserFailure> {
-        self.attach_scoped_once(label, None, cancelled, DiagnosticRings::default(), register)
-    }
-
     pub fn attach_scoped_once(
         &mut self,
         label: &str,
@@ -147,17 +134,6 @@ impl<R: Subscription> SubscriptionTable<R> {
         })
     }
 
-    #[cfg(test)]
-    fn detach_if(&mut self, label: &str, state: &Arc<AtomicU8>) {
-        if self
-            .tabs
-            .get(label)
-            .is_some_and(|tab| Arc::ptr_eq(&tab.state, state))
-        {
-            self.detach(label);
-        }
-    }
-
     pub fn detach_rings(&mut self, label: &str, rings: &Arc<Mutex<DiagnosticRings>>) -> bool {
         let held = self
             .tabs
@@ -179,11 +155,6 @@ impl<R: Subscription> SubscriptionTable<R> {
                 registration.unregister();
             }
         }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn len(&self) -> usize {
-        self.tabs.len()
     }
 }
 
@@ -250,7 +221,3 @@ pub fn ingest(rings: &Arc<Mutex<DiagnosticRings>>, event: &str, payload: &str) {
         _ => {}
     }
 }
-
-#[cfg(test)]
-#[path = "events/subscription_tests.rs"]
-mod subscription_tests;

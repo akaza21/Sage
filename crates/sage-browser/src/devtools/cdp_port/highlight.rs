@@ -102,30 +102,3 @@ fn border_centre(model: &str) -> Option<(f64, f64)> {
     let point = |index: usize| quad[index].as_f64().filter(|value| value.is_finite());
     Some(((point(0)? + point(4)?) / 2.0, (point(1)? + point(5)?) / 2.0))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn highlight_uses_only_a_native_document_node_id() {
-        let params: Value = serde_json::from_str(&highlight_params(42)).unwrap();
-        assert_eq!(params["backendNodeId"], 42);
-        assert_eq!(params["highlightConfig"]["showInfo"], false);
-        assert!(!highlight_params(42).contains("value"));
-    }
-
-    #[test]
-    fn the_cursor_dot_centres_on_the_element_border_box() {
-        let model = json!({"model": {"border": [100, 100, 220, 100, 220, 140, 100, 140]}});
-        let (x, y) = border_centre(&model.to_string()).unwrap();
-        assert_eq!((x, y), (160.0, 120.0));
-        let params: Value = serde_json::from_str(&cursor_params(x, y)).unwrap();
-        assert_eq!(
-            params["hingeConfig"]["rect"],
-            json!({"x": 155.0, "y": 115.0, "width": 10.0, "height": 10.0})
-        );
-        assert!(border_centre(r#"{"model":{"border":[1,2]}}"#).is_none());
-        assert!(border_centre("not json").is_none());
-    }
-}

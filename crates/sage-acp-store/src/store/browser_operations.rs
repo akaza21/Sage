@@ -7,9 +7,6 @@ use super::{StoreError, history::TurnRow};
 pub(crate) mod validation;
 pub(crate) mod write;
 
-#[cfg(test)]
-mod tests;
-
 /// A Turn's uncollapsed operations, newest first. Every fact here is keyed by
 /// its Turn, so `idx_session_facts_turn` seeks the Turn's starts and markers
 /// instead of scanning the session.

@@ -153,7 +153,7 @@ pub fn configured_runtime(
 }
 
 pub fn inbound_smoke_frames() -> Vec<Value> {
-    include_str!("../../../../src-tauri/tests/fixtures/harness-traces/opencode/smoke/frames.jsonl")
+    include_str!("../../../../tests/fixtures/harness-traces/opencode/smoke/frames.jsonl")
         .lines()
         .map(|line| serde_json::from_str::<Value>(line).expect("fixture record"))
         .filter(|record| record["direction"] == "in")

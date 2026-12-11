@@ -294,7 +294,3 @@ impl BrowserAttachments {
         labels
     }
 }
-
-#[cfg(test)]
-#[path = "developer_tests.rs"]
-mod tests;

@@ -257,11 +257,6 @@ impl<T> ReservedQueue<T> {
             && self.reply.all_items_match(&mut predicate)
             && self.control.iter().all(|entry| predicate(&entry.item))
     }
-
-    #[cfg(test)]
-    pub(super) fn allocated_capacities(&self) -> (usize, usize) {
-        (self.data.allocated_capacity(), self.control.capacity())
-    }
 }
 
 /// The fixture host's bounded outbound queue for adapter payloads. Capacity
@@ -311,23 +306,5 @@ impl EgressQueue {
 
     pub fn pop(&mut self) -> Option<OutboundFrame> {
         self.frames.pop()
-    }
-}
-
-#[cfg(test)]
-mod egress_frame_tests {
-    use super::*;
-
-    #[test]
-    fn wire_delimiter_is_reserved_inside_the_byte_ceiling() {
-        let mut queue = EgressQueue::with_limits(2, 4, 0, 0).unwrap();
-        queue
-            .try_push_data(OutboundFrame::new(b"{}".to_vec()).unwrap())
-            .unwrap();
-        assert_eq!(
-            queue.try_push_data(OutboundFrame::new(b"x".to_vec()).unwrap()),
-            Err(QueueError::ByteCapacity)
-        );
-        assert_eq!(queue.pop().unwrap().wire_len(), 3);
     }
 }

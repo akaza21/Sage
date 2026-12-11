@@ -12,11 +12,6 @@ std::thread_local! {
 }
 
 #[cfg(test)]
-pub(crate) fn verify_count() -> usize {
-    VERIFY_COUNT.with(std::cell::Cell::get)
-}
-
-#[cfg(test)]
 pub(super) fn record_verify() {
     VERIFY_COUNT.with(|count| count.set(count.get().saturating_add(1)));
 }

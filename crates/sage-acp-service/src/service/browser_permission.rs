@@ -374,6 +374,3 @@ impl super::AcpService {
 mod intent;
 pub use intent::is_browser_request_kind;
 use intent::{choice_fits, local_intent};
-
-#[cfg(test)]
-mod tests;

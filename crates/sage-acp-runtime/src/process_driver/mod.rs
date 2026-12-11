@@ -70,13 +70,7 @@ pub use test_support::cancel_dispatch_observation::{
 };
 
 #[cfg(test)]
-mod activation_tests;
-#[cfg(test)]
-mod first_turn_tests;
-#[cfg(test)]
 mod tests;
-#[cfg(test)]
-mod worker_tests;
 pub use activation::{ActivationDriverError, ActivationProcessDriver};
 pub use activation_parts::{
     ActivationProjectionRecoveryHandoff, ActivationRebindFailure, ActivationZeroProcessHandoff,

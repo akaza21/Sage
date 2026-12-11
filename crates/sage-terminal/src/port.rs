@@ -269,7 +269,7 @@ impl TerminalSessionPort {
         let _permit = ReaderPermit::acquire(busy)?;
         let mut changed = output.subscribe();
         let first = output.page(cursor)?;
-        if !wait || !first.bytes.is_empty() || first.truncated {
+        if !wait || !first.bytes.is_empty() || first.truncated || first.exited {
             return Ok(first);
         }
         let _ = tokio::time::timeout(LONG_POLL, changed.changed()).await;

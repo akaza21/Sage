@@ -200,6 +200,7 @@ fn wire_requests_reject_unknown_fields_noncanonical_ids_and_fit_reply_limit() {
         next_cursor: u64::MAX,
         truncations: u64::MAX,
         truncated: true,
+        exited: false,
     });
     assert!(serde_json::to_vec(&reply).unwrap().len() <= 65_536);
 }

@@ -97,6 +97,3 @@ fn header_user_version(path: &Path) -> AppResult<Option<i32>> {
         Err(error) => Err(error.into()),
     }
 }
-
-#[cfg(test)]
-mod tests;

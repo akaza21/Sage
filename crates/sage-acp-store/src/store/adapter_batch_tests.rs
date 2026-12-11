@@ -1,36 +1,18 @@
 use super::{
-    extended_tests::*,
-    test_fixtures::{Fixture, batch, chat, fixture, item, migrated_fixture, project},
+    test_fixtures::{batch, fixture, item, migrated_fixture},
     *,
 };
 use sage_acp_core::ActivityRole;
 
 use crate::projection::ItemContent;
-use sage_acp_core::Prompt;
 use sage_acp_protocol::{
-    contract::{
-        ClientIntentId, EntityRevision, ProjectGeneration, RequiredText, SafeText, SchemaVersionV1,
-    },
-    intent::{
-        ActivityProvenanceV1, ActivitySourceKind, ExternalId, NormalizedPayload, ToolCategory,
-    },
+    contract::{ClientIntentId, EntityRevision, RequiredText, SafeText, SchemaVersionV1},
+    intent::{ActivityProvenanceV1, ActivitySourceKind, ExternalId, NormalizedPayload},
     lifecycle::{ActivityLifecycle, ItemLifecycle, TurnState},
-    permissions::PermissionIntent,
 };
 use sage_core::limits::LIMITS;
 
-mod child_settle_tests;
-mod child_thread_tests;
-mod command_turn_tests;
-mod harness_title_tests;
 mod lifecycle_tests;
-mod mcp_progress_tests;
-mod notice_failure_tests;
-mod session_surface_tests;
-mod settlement_tests;
-mod snapshot_tests;
-mod title_attempt_tests;
-mod turn_activity_tests;
 
 #[test]
 fn event_n_failure_rolls_back_the_complete_adapter_batch() {
@@ -393,33 +375,6 @@ fn terminal_item(
         tool_state: None,
         now_millis: 7,
     })
-}
-
-fn permission(owner: &AdapterStoreOwner) -> PermissionIntent {
-    let payload = NormalizedPayload::PermissionRequest {
-        user_input: None,
-        category: ToolCategory::Execute,
-        summary: SafeText::new("summary", "Run command?").unwrap(),
-        always_allow_scopes: Default::default(),
-        accepts_deny_reason: false,
-        offered_option_kinds: None,
-        reason: None,
-    };
-    let json = serde_json::to_string(&payload).unwrap();
-    PermissionIntent {
-        request_id: SageServerRequestId::parse("request-adapter").unwrap(),
-        project_id: owner.project_id.clone(),
-        chat_id: owner.chat_id.clone(),
-        session_id: owner.session_id.clone(),
-        turn_id: owner.turn_id.clone(),
-        runtime_epoch: owner.runtime_epoch,
-        binding_digest: owner.binding_digest.clone(),
-        external_request_id: ExternalId::new("external", "permission-adapter").unwrap(),
-        kind: RequiredText::new("kind", "permission").unwrap(),
-        payload_digest: "f".repeat(64),
-        normalized_payload_digest: facts::hex_digest(json.as_bytes()),
-        normalized_payload_json: json,
-    }
 }
 
 fn projection(connection: &rusqlite::Connection) -> ProjectionRevision {

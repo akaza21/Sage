@@ -404,21 +404,4 @@ impl StandardAcpTranslator {
         self.resolved_permissions
             .insert(request_id.to_owned(), tool_id.to_owned());
     }
-
-    #[cfg(test)]
-    pub(crate) fn permission_cancel_committed(
-        &mut self,
-        request_id: &str,
-    ) -> Result<AdapterEvent, TranslationError> {
-        let tool_id = self
-            .permissions
-            .remove(request_id)
-            .ok_or(TranslationError::ForeignId)?;
-        self.settle_permission_committed(
-            request_id,
-            tool_id,
-            ToolState::Cancelled,
-            "Permission cancelled",
-        )
-    }
 }

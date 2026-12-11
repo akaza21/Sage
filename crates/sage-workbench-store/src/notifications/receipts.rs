@@ -119,6 +119,3 @@ fn target_in(connection: &Connection, id: i64) -> AppResult<Option<OpenChat>> {
         .optional()
         .db()
 }
-
-#[cfg(test)]
-mod tests;

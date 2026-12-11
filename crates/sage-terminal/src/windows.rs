@@ -5,6 +5,7 @@ use std::{
     os::windows::{ffi::OsStrExt, io::FromRawHandle},
     path::Path,
     ptr::{null, null_mut},
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -18,7 +19,7 @@ use windows_sys::Win32::{
         Pipes::CreatePipe,
         Threading::{
             CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW,
-            DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT,
+            DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, INFINITE,
             InitializeProcThreadAttributeList, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
             PROCESS_INFORMATION, ResumeThread, STARTF_USESTDHANDLES, STARTUPINFOEXW,
             TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
@@ -106,17 +107,19 @@ impl TerminalFactory for ConPtyFactory {
         if launched == 0 {
             return Err(TerminalError::Backend.into());
         }
-        let process = Handle(created.hProcess);
+        let process = Arc::new(Handle(created.hProcess));
         let thread = Handle(created.hThread);
+        let pseudo = Arc::new(Mutex::new(Some(pseudo)));
         let mut running = ConPtyProcess {
             shell_path: shell.to_string_lossy().into_owned(),
             job,
             process,
             thread,
             assigned: false,
-            pseudo: Some(pseudo),
+            pseudo: Arc::clone(&pseudo),
             input: Some(input_write.into_file()),
             output_thread: None,
+            exit_thread: None,
         };
         if contain_and_resume(&mut running, |job, process| {
             // SAFETY: `process` is the live handle of the suspended child.
@@ -129,6 +132,20 @@ impl TerminalFactory for ConPtyFactory {
                 Err(_) => Err(TerminalSpawnFailure::Retained(Box::new(running))),
             };
         }
+        // ConPTY keeps the output pipe write end open until `ClosePseudoConsole`.
+        // Closing `PseudoConsole` once the child exits flushes remaining buffered
+        // output and signals EOF to `output_thread`, preserving strict append-before-exit order.
+        let exit_process = Arc::clone(&running.process);
+        let exit_pseudo = Arc::clone(&pseudo);
+        running.exit_thread = Some(std::thread::spawn(move || {
+            // SAFETY: `exit_process` owns a live process handle until all `Arc` clones drop.
+            let _ = unsafe { WaitForSingleObject(exit_process.0, INFINITE) };
+            let closed = exit_pseudo
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .take();
+            drop(closed);
+        }));
         let mut output_file = output_read.into_file();
         running.output_thread = Some(std::thread::spawn(move || {
             let mut chunk = [0_u8; OUTPUT_CHUNK_BYTES];
@@ -151,12 +168,13 @@ impl TerminalFactory for ConPtyFactory {
 struct ConPtyProcess {
     shell_path: String,
     job: JobBoundary,
-    process: Handle,
+    process: Arc<Handle>,
     thread: Handle,
     assigned: bool,
-    pseudo: Option<PseudoConsole>,
+    pseudo: Arc<Mutex<Option<PseudoConsole>>>,
     input: Option<File>,
     output_thread: Option<std::thread::JoinHandle<()>>,
+    exit_thread: Option<std::thread::JoinHandle<()>>,
 }
 
 fn contain_and_resume(
@@ -205,7 +223,12 @@ impl ConPtyProcess {
             .wait_for_zero(DESCENDANT_LIMIT, Instant::now() + SETTLE_DEADLINE)
             .map_err(|_| TerminalError::Backend)?;
         self.input.take();
-        self.pseudo.take();
+        let closed = self
+            .pseudo
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .take();
+        drop(closed);
         Ok(())
     }
 }
@@ -235,12 +258,13 @@ impl TerminalProcess for ConPtyProcess {
     }
 
     fn resize(&mut self, columns: u16, rows: u16) -> Result<(), TerminalError> {
-        let pseudo = self.pseudo.as_ref().ok_or(TerminalError::UnknownSession)?;
+        let guard = self.pseudo.lock().map_err(|_| TerminalError::Backend)?;
+        let pseudo = guard.as_ref().ok_or(TerminalError::Ended)?;
         let size = COORD {
             X: columns as i16,
             Y: rows as i16,
         };
-        // SAFETY: `pseudo` is a live pseudoconsole owned by this process record.
+        // SAFETY: `pseudo` is a live pseudoconsole guarded by `self.pseudo`.
         if unsafe { ResizePseudoConsole(pseudo.0, size) } < 0 {
             Err(TerminalError::Backend)
         } else {
@@ -258,7 +282,15 @@ impl TerminalProcess for ConPtyProcess {
             .wait_for_zero(DESCENDANT_LIMIT, Instant::now() + SETTLE_DEADLINE)
             .map_err(|_| TerminalError::Backend)?;
         self.input.take();
-        self.pseudo.take();
+        let closed = self
+            .pseudo
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .take();
+        drop(closed);
+        if let Some(thread) = self.exit_thread.take() {
+            thread.join().map_err(|_| TerminalError::Backend)?;
+        }
         if let Some(thread) = self.output_thread.take() {
             thread.join().map_err(|_| TerminalError::Backend)?;
         }
@@ -276,6 +308,8 @@ struct Handle(HANDLE);
 
 // SAFETY: kernel handles may be used and closed from any thread; this wrapper owns one.
 unsafe impl Send for Handle {}
+// SAFETY: Windows `HANDLE` values are safe to share across threads for WaitForSingleObject.
+unsafe impl Sync for Handle {}
 
 impl Handle {
     fn into_file(mut self) -> File {

@@ -193,7 +193,3 @@ pub fn read_text(text: &str, cursor: u64) -> OutputChunk {
         end == size,
     )
 }
-
-#[cfg(test)]
-#[path = "background_output_tests.rs"]
-mod tests;

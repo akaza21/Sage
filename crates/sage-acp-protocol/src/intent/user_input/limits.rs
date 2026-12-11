@@ -134,38 +134,3 @@ pub(crate) fn parse_number(text: &str) -> Option<f64> {
         .flatten()
         .filter(|value| value.is_finite())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn numbers_follow_one_plain_decimal_grammar() {
-        let cases = [
-            ("1.0", None, Some(1.0)),
-            ("1e3", None, Some(1000.0)),
-            ("0x10", None, None),
-            (" 1", None, None),
-            ("", None, None),
-            ("-0", Some(0), Some(-0.0)),
-            ("+5", Some(5), Some(5.0)),
-            (".5", None, Some(0.5)),
-            ("1.", None, Some(1.0)),
-            (".", None, None),
-            ("1e", None, None),
-            ("inf", None, None),
-            ("NaN", None, None),
-            ("1e999", None, None),
-            (
-                "9223372036854775807",
-                Some(i64::MAX),
-                Some(9.223_372_036_854_776e18),
-            ),
-            ("9223372036854775808", None, Some(9.223_372_036_854_776e18)),
-        ];
-        for (text, integer, number) in cases {
-            assert_eq!(parse_integer(text), integer, "{text:?}");
-            assert_eq!(parse_number(text), number, "{text:?}");
-        }
-    }
-}

@@ -92,18 +92,6 @@ impl Lane<'_> {
         )
     }
 
-    #[cfg(all(test, windows))]
-    pub(crate) fn has_retained_live_host_recovery_for(&self, owner: &RuntimeOwner) -> bool {
-        let retained = self
-            .codex_recovery
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        matches!(
-            retained.as_ref(),
-            Some(PendingCodexRecovery::LiveHost(recovery)) if &recovery.owner == owner
-        )
-    }
-
     pub(super) fn retain_live_host_error(
         &self,
         owner: RuntimeOwner,

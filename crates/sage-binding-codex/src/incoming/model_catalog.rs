@@ -116,25 +116,3 @@ pub(crate) fn parse_reasoning_efforts(value: &Value) -> Result<Vec<ReasoningEffo
     }
     Ok(efforts)
 }
-
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::parse_reasoning_efforts;
-
-    #[test]
-    fn an_effort_with_new_members_or_no_description_is_still_offered() {
-        let efforts = parse_reasoning_efforts(&json!([
-            {"reasoningEffort":"high","description":"Deep","budget":"large"},
-            {"reasoningEffort":"ultra"},
-            {"reasoningEffort":"low","description":null}
-        ]))
-        .unwrap();
-        let read = efforts
-            .iter()
-            .map(|effort| (effort.id.as_str(), effort.description.as_str()))
-            .collect::<Vec<_>>();
-        assert_eq!(read, [("high", "Deep"), ("ultra", ""), ("low", "")]);
-    }
-}

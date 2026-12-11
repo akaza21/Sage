@@ -1,17 +1,9 @@
 #!/usr/bin/env node
 // Sage local validation gate. Runs natively on Windows, macOS, and Linux.
 //
-//   node scripts/gate.mjs fast     pull-request CI, less the Rust tests
-//   node scripts/gate.mjs changed  everything pull-request CI runs
-//   node scripts/gate.mjs full     changed, plus this host's after-merge
-//                                  lanes and the visual suite
-//
-// The tiers follow CI's split; see "How changes ship" in README.md.
-//
-// Rust tests must run in three phases: tests that spawn real child processes
-// and assert bounded deadlines fail under CPU contention, so the parallel phase
-// skips them and they run serially afterwards. Coverage is identical to a
-// fully serial run.
+//   node scripts/gate.mjs fast     policy, layering, rustfmt, and Clippy
+//   node scripts/gate.mjs changed  fast, plus `cargo test --workspace`
+//   node scripts/gate.mjs full     changed, plus `cargo check --release -p sage-gpui`
 //
 // Every step writes its output to work/gate-logs/<step>.log (gitignored) and
 // prints one PASS/FAIL line with timing. The process exits non-zero if any
@@ -28,10 +20,6 @@ import { plans, stepConfiguration } from "./gate-plan.mjs";
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const logDir = resolve(repo, "work", "gate-logs");
 mkdirSync(logDir, { recursive: true });
-// tauri::generate_context! panics if frontendDist (../dist) is absent, which
-// is the case in a fresh worktree before the first `npm run build`. Rust steps
-// only need the directory to exist; the build step fills it.
-mkdirSync(resolve(repo, "dist"), { recursive: true });
 
 const args = process.argv.slice(2);
 const stopOnFail = args.includes("--stop-on-fail");
@@ -58,9 +46,7 @@ console.log(
 
 for (const { name, command, env } of plan) {
   const [cmd, ...cmdArgs] = command;
-  // npx and npm are .cmd shims on Windows, which only a shell starts. Avoid
-  // routing cargo through cmd.exe so nextest filter expressions with `|` are
-  // passed verbatim.
+  // npm and npx are .cmd shims on Windows, which only a shell starts.
   const t0 = Date.now();
   const result = spawnSync(cmd, cmdArgs, {
     cwd: repo,

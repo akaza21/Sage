@@ -229,6 +229,3 @@ fn is_named(relative: &str, name: &str) -> bool {
         .next()
         .is_some_and(|last| last.eq_ignore_ascii_case(name))
 }
-
-#[cfg(test)]
-mod tests;

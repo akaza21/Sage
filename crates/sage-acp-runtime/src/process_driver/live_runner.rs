@@ -24,11 +24,8 @@ mod process_exit;
 mod shutdown;
 mod terminal;
 
-#[cfg(test)]
-pub(crate) use drive::active_step_for_test;
 use drive::drive;
-#[cfg(all(test, feature = "fixture"))]
-pub(crate) use drive::idle_command_for_test;
+
 use handle::RunInput;
 pub use handle::{ActivationStartFailure, LiveRunnerExit, LiveRunnerHandle, RunnerStartSubstep};
 use shutdown::{cleanup_budget, finish};
@@ -371,21 +368,4 @@ where
         shutdown: Some(envelope),
         reason,
     }
-}
-
-#[cfg(test)]
-pub(super) async fn drive_for_test<A, R, T, Auth, C>(
-    state: WorkerState<A, R, T, C>,
-    context: &FirstTurnWorkerContext<Auth>,
-) -> (WorkerState<A, R, T, C>, TreeExit)
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    Auth: ProjectIntentAuthority,
-    C: crate::ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
-    let exit = drive(state, context, std::sync::Weak::new()).await;
-    (exit.state, exit.reason)
 }

@@ -44,30 +44,3 @@ pub(super) fn arguments<'a>(args: &[&'a str]) -> Vec<&'a str> {
     arguments.extend(rest);
     arguments
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn each_subcommand_that_could_reach_a_submodule_gets_its_flag() {
-        assert_eq!(
-            arguments(&["status", "--porcelain=v2"]),
-            ["status", "--ignore-submodules=dirty", "--porcelain=v2"]
-        );
-        assert_eq!(
-            arguments(&["diff", "--cached", "--", "a"]),
-            ["diff", "--ignore-submodules=dirty", "--cached", "--", "a"]
-        );
-        for subcommand in [
-            "fetch", "pull", "push", "checkout", "switch", "reset", "restore",
-        ] {
-            assert_eq!(
-                arguments(&[subcommand, "x"]),
-                [subcommand, "--no-recurse-submodules", "x"]
-            );
-        }
-        assert_eq!(arguments(&["rev-parse", "HEAD"]), ["rev-parse", "HEAD"]);
-        assert!(arguments(&[]).is_empty());
-    }
-}

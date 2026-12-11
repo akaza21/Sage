@@ -130,6 +130,7 @@ pub struct TerminalOutputPage {
     pub next_cursor: u64,
     pub truncations: u64,
     pub truncated: bool,
+    pub exited: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

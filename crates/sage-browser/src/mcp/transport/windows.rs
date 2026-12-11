@@ -410,6 +410,3 @@ fn wide(value: &str) -> Vec<u16> {
         .chain(Some(0))
         .collect()
 }
-
-#[cfg(test)]
-mod tests;

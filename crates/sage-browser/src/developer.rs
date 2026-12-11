@@ -140,7 +140,3 @@ pub trait DeveloperModePolicy: Send + Sync {
     fn grant(&self, session: &str, origin: &str) -> bool;
     fn audit(&self, entry: CdpAuditEntry) -> bool;
 }
-
-#[cfg(test)]
-#[path = "developer/tests.rs"]
-mod tests;

@@ -368,7 +368,7 @@ fn fact(event: AdapterEvent) -> Option<Fact> {
             key: external_key.as_str().to_owned(),
             lifecycle,
             tool_state,
-            payload,
+            payload: Box::new(payload),
         },
         AdapterEvent::FilePair {
             external_key,

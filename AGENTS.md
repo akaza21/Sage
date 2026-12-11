@@ -33,12 +33,12 @@
 - Select harness first; derive models from that harness.
 - Harnesses run out of process.
 - Rust and SQLite own durable truth.
-- The WebView owns disposable rendering state only.
+- `apps/sage-gpui` (pure-Rust GPUI) owns disposable rendering state only.
 - Git CLI will be the sole production Git backend.
-- Workspace and Git file walks admit at most 200k files. WebView lists stay
+- Workspace and Git file walks admit at most 200k files. UI lists stay
   capped (Explorer 500, Search 500 matches, Git changes 300). Skip `.git`
   and `node_modules`. Native walks stream and fail closed; they do not ship
-  200k paths to the WebView.
+  200k paths to the UI.
 - Worktrees are optional and never the project model.
 - Heavy inactive views must unmount or sleep.
 
@@ -47,32 +47,32 @@
 - Use one active production-code writer per checkout.
 - Do not overwrite changes from another task.
 - Keep production modules focused and ordinarily below 400 non-comment lines.
-- Check every user-visible change live against the real backend:
-  `npm run dev -- --port <port>`, then open `http://127.0.0.1:<port>/` (not on
-  macOS yet; the in-app Preview, native dialogs and `needs-real-app-test`
-  tickets need the desktop app). The TypeScript simulator
-  (`tests/ui/simulator`, loaded only under Vite `--mode ui-fixture` by
-  Playwright and by Vitest) is a test fixture and never counts as a live check.
+- Check every user-visible change live in the compiled GPUI desktop app
+  (`cargo run -p sage-gpui --bin sage-gpui` or the built `sage-gpui` binary)
+  against real workspace/backend data.
 - Use-test every rendered UI element, popover, menu, modal, or interaction you
   add or modify interactively in the rendered app before handing off — unit
-  tests and JSDOM checks alone are never sufficient. Click, hover, and open
-  every popover, menu, and visual state at both desktop and narrow widths;
-  verify there is no CSS ancestor clipping or viewport overflow, check
-  icon/text alignment, typography parity, and Dark/Light theme contrast, and
-  visually inspect screenshots of the rendered result.
+  tests alone are never sufficient. Click, hover, and open every popover, menu,
+  and visual state at both desktop and narrow widths; verify there is no
+  ancestor clipping or viewport overflow, check icon/text alignment, typography
+  parity, and Dark/Light theme contrast, and visually inspect screenshots of the
+  rendered result.
 - Add tests for changed behavior. In new or rewritten tests, do not mock
-  Sage's own modules; fake only the native IPC edge.
+  Sage's own modules; drive real crates and boundaries.
 - Include multi-state and lifecycle regression checks beyond single-turn,
   first-call happy paths: verify multi-turn follow-up and active streaming
   states for transcript UI, repeat/second-call and cross-chat isolation for
   stateful backend leases or handles, cold-to-warm wake transitions, and
-  embedded/iframe surfaces whenever a change touches those paths.
-- Run `npm run check` before handing off frontend or policy changes.
-- Run Rust formatting, Clippy, and tests when a Rust toolchain is available.
+  lazy browser/diagram surfaces whenever a change touches those paths.
+- Run `npm run check:policy` and `node scripts/rust-module-cycles.mjs` before
+  handing off UI, runtime, or policy changes.
+- Run Rust formatting, Clippy, `cargo deny check`, `cargo machete`, and tests
+  when a Rust toolchain is available.
 - Remove unused, dead, or bloated code in every seam you touch; never leave parallel/orphaned implementations behind.
 - Do not add dependencies without documenting size and runtime impact.
-- Do not create generic shell or filesystem IPC commands.
-- Do not disable the Tauri CSP.
+- Do not reintroduce Tauri, WebView2, wry, or tao dependencies.
+- Never allow untrusted SVGs or browser scripts to read arbitrary local files,
+  UNC paths, or expose saved passwords to agent prompts/logs.
 - Do not branch protocol behavior on harness names outside curated installation
   metadata.
 - Never introduce unbounded queues, scans, terminal buffers, transcripts, or

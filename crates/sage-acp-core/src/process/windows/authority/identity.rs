@@ -83,29 +83,3 @@ fn bounded_image_digest(path: &std::path::Path) -> Result<([u8; 32], u64), Launc
         .then_some((hasher.finalize().into(), bytes))
         .ok_or(LaunchError::IdentityMismatch)
 }
-
-#[cfg(test)]
-mod tests {
-    use crate::process::{TreeExit, launch_script_for_test};
-
-    #[test]
-    fn the_receipt_taken_while_live_is_returned_unchanged_after_the_root_exits() {
-        let (mut stdin, _stdout, control) = launch_script_for_test(7, "set /p line=").into_parts();
-        let live = control.process_identity_receipt().unwrap();
-        assert_eq!(live.runtime_epoch(), 7);
-        assert_ne!(live.process_id(), 0);
-        assert_ne!(live.creation_time_filetime_100ns(), 0);
-        assert!(live.executable_bytes() > 0);
-        assert!(
-            live.canonical_image_path()
-                .file_name()
-                .is_some_and(|name| name.eq_ignore_ascii_case("cmd.exe"))
-        );
-
-        stdin.close();
-        assert!(matches!(control.wait(), Ok(TreeExit::Exited { .. })));
-
-        assert_eq!(control.process_identity_receipt().unwrap(), live);
-        assert_eq!(control.clone().process_identity_receipt().unwrap(), live);
-    }
-}

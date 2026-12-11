@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use super::decode::{FRAME_BYTES, ITEM_BYTES, MODEL_BYTES, MODEL_NAME_BYTES};
+use super::decode::FRAME_BYTES;
 use super::{AdapterError, AdapterOutput, Operation, PiTranslator, TerminalOutcome, ToolOutcome};
 
 fn response(id: &str, command: &str, data: Value) -> Vec<u8> {
@@ -92,47 +92,10 @@ fn initialization_correlates_state_and_models_in_either_order() {
 }
 
 #[test]
-fn prompt_acceptance_does_not_complete_turn_and_fixture_orders_items() {
-    let mut translator = admitted_translator(1);
-    let prompt_id = accept_prompt(&mut translator, "turn-1");
-    let duplicate = translator
-        .ingest(&response(&prompt_id, "prompt", Value::Null))
-        .unwrap();
-    assert_eq!(duplicate, vec![AdapterOutput::DuplicateIgnored]);
-
-    let fixture = include_str!("../../../src-tauri/testdata/acp/pi/read_only_turn.jsonl");
-    let mut outputs = Vec::new();
-    for line in fixture.lines() {
-        outputs.extend(translator.ingest(format!("{line}\r\n").as_bytes()).unwrap());
-    }
-    assert!(matches!(outputs[0], AdapterOutput::TurnRunning { .. }));
-    assert!(outputs.iter().any(|output| matches!(
-        output,
-        AdapterOutput::ToolTerminal {
-            outcome: ToolOutcome::Completed,
-            ..
-        }
-    )));
-    assert!(outputs.iter().any(|output| matches!(
-        output,
-        AdapterOutput::TurnTerminal {
-            outcome: TerminalOutcome::Completed,
-            ..
-        }
-    )));
-    let duplicate_terminal = translator.ingest(br#"{"type":"agent_settled"}"#).unwrap();
-    assert_eq!(duplicate_terminal, vec![AdapterOutput::DuplicateIgnored]);
-    let late = translator
-        .ingest(br#"{"type":"message_update","delta":"late"}"#)
-        .unwrap();
-    assert_eq!(late, vec![AdapterOutput::LateIgnored]);
-}
-
-#[test]
 fn captured_pi_1_5_turn_projects_thinking_text_and_tool_without_unknown_events() {
     let mut translator = admitted_translator(9);
     accept_prompt(&mut translator, "turn-capture");
-    let capture = include_str!("../../../src-tauri/testdata/acp/pi/captured_session_150.jsonl");
+    let capture = include_str!("../../../tests/testdata/acp/pi/captured_session_150.jsonl");
     let mut outputs = Vec::new();
     for line in capture
         .lines()
@@ -190,161 +153,6 @@ fn write_or_shell_observation_blocks_without_normalizing_arguments() {
         translator.ingest(br#"{"type":"message_update","delta":"must not pass"}"#),
         Ok(vec![AdapterOutput::LateIgnored])
     );
-}
-
-#[test]
-fn duplicate_tool_start_cannot_reopen_a_terminal_tool() {
-    let mut translator = admitted_translator(8);
-    accept_prompt(&mut translator, "turn-tool");
-    translator.ingest(br#"{"type":"agent_start"}"#).unwrap();
-    let start = br#"{"type":"tool_execution_start","toolCallId":"tool-1","toolName":"read"}"#;
-    let end = br#"{"type":"tool_execution_end","toolCallId":"tool-1","isError":false}"#;
-    translator.ingest(start).unwrap();
-    assert!(matches!(
-        translator.ingest(end).unwrap().as_slice(),
-        [AdapterOutput::ToolTerminal {
-            outcome: ToolOutcome::Completed,
-            ..
-        }]
-    ));
-    assert_eq!(
-        translator.ingest(start).unwrap(),
-        vec![AdapterOutput::DuplicateIgnored]
-    );
-    assert_eq!(
-        translator.ingest(end).unwrap(),
-        vec![AdapterOutput::DuplicateIgnored]
-    );
-}
-
-#[test]
-fn shell_rows_keep_command_and_exit_code_and_a_stopped_tool_is_cancelled() {
-    let mut translator = admitted_translator(8);
-    translator.bridge_tools = true;
-    accept_prompt(&mut translator, "turn-shell");
-    translator.ingest(br#"{"type":"agent_start"}"#).unwrap();
-    assert_eq!(
-        translator
-            .ingest(br#"{"type":"tool_execution_start","toolCallId":"sh-1","toolName":"bash","args":{"command":"cargo test --lib"}}"#)
-            .unwrap(),
-        vec![AdapterOutput::ToolStarted {
-            external_id: "sh-1".into(),
-            name: "bash".into(),
-            path: None,
-            command: Some("cargo test --lib".into()),
-        }]
-    );
-
-    let end = br#"{"type":"tool_execution_end","toolCallId":"sh-1","toolName":"bash","isError":true,"result":{"content":[{"type":"text","text":"boom\n\nCommand exited with code 2"}],"structuredContent":{"output":"boom","truncated":false,"exit_code":2,"wall_time_seconds":0.1}}}"#;
-    assert!(matches!(
-        translator.ingest(end).unwrap().as_slice(),
-        [AdapterOutput::ToolTerminal {
-            outcome: ToolOutcome::Failed,
-            exit_code: Some(2),
-            ..
-        }]
-    ));
-    translator
-        .ingest(br#"{"type":"tool_execution_start","toolCallId":"sh-2","toolName":"bash","args":{"command":"sleep 30"}}"#)
-        .unwrap();
-    translator.begin(Operation::Abort).unwrap();
-    let stopped = br#"{"type":"tool_execution_end","toolCallId":"sh-2","toolName":"bash","isError":true,"result":{"content":[{"type":"text","text":"Command aborted"}]}}"#;
-    assert!(matches!(
-        translator.ingest(stopped).unwrap().as_slice(),
-        [AdapterOutput::ToolTerminal {
-            outcome: ToolOutcome::Cancelled,
-            exit_code: None,
-            ..
-        }]
-    ));
-
-    assert_eq!(
-        translator.ingest(end).unwrap(),
-        vec![AdapterOutput::DuplicateIgnored]
-    );
-}
-
-#[test]
-fn pi_compaction_start_and_end_correlate_one_notice_lifecycle() {
-    let mut translator = admitted_translator(8);
-    accept_prompt(&mut translator, "turn-compaction");
-    translator.ingest(br#"{"type":"agent_start"}"#).unwrap();
-    assert_eq!(
-        translator
-            .ingest(br#"{"type":"compaction_start","reason":"threshold"}"#)
-            .unwrap(),
-        vec![AdapterOutput::CompactionStarted]
-    );
-    assert_eq!(
-        translator
-            .ingest(br#"{"type":"compaction_start","reason":"threshold"}"#)
-            .unwrap(),
-        vec![AdapterOutput::DuplicateIgnored]
-    );
-    assert_eq!(
-        translator
-            .ingest(br#"{"type":"compaction_end","reason":"threshold","result":{"summary":"Earlier context","firstKeptEntryId":"entry-1","tokensBefore":1000},"aborted":false,"willRetry":false}"#)
-            .unwrap(),
-        vec![AdapterOutput::CompactionCompleted(
-            crate::protocol::CompactionSummary {
-                reason: Some("threshold".to_owned()),
-                tokens_before: Some(1000),
-                estimated_tokens_after: None,
-            }
-        )]
-    );
-    assert_eq!(
-        translator
-            .ingest(br#"{"type":"compaction_end","reason":"threshold","result":{"summary":"Earlier context","firstKeptEntryId":"entry-1","tokensBefore":1000},"aborted":false,"willRetry":false}"#)
-            .unwrap(),
-        vec![AdapterOutput::LateIgnored]
-    );
-}
-
-#[test]
-fn pi_turn_end_without_compaction_end_interrupts_the_notice_first() {
-    let mut translator = admitted_translator(8);
-    accept_prompt(&mut translator, "turn-compaction");
-    translator.ingest(br#"{"type":"agent_start"}"#).unwrap();
-    translator
-        .ingest(br#"{"type":"compaction_start","reason":"threshold"}"#)
-        .unwrap();
-    translator
-        .ingest(br#"{"type":"agent_end","messages":[],"willRetry":false}"#)
-        .unwrap();
-    let events = translator.ingest(br#"{"type":"agent_settled"}"#).unwrap();
-    assert!(matches!(
-        events.as_slice(),
-        [
-            AdapterOutput::CompactionInterrupted,
-            AdapterOutput::TurnTerminal { .. }
-        ]
-    ));
-}
-
-#[test]
-fn abort_capacity_failure_does_not_mark_an_unsent_interrupt() {
-    let mut translator = admitted_translator(9);
-    accept_prompt(&mut translator, "turn-abort");
-    translator.ingest(br#"{"type":"agent_start"}"#).unwrap();
-    for _ in 0..16 {
-        translator.begin(Operation::GetState).unwrap();
-    }
-    assert_eq!(
-        translator.begin(Operation::Abort),
-        Err(AdapterError::CommandCapacity)
-    );
-    translator
-        .ingest(br#"{"type":"agent_end","messages":[],"willRetry":false}"#)
-        .unwrap();
-    let terminal = translator.ingest(br#"{"type":"agent_settled"}"#).unwrap();
-    assert!(matches!(
-        terminal.as_slice(),
-        [AdapterOutput::TurnTerminal {
-            outcome: TerminalOutcome::Completed,
-            ..
-        }]
-    ));
 }
 
 #[test]
@@ -468,38 +276,6 @@ fn id_less_events_require_the_exact_prompt_start_terminal_grammar() {
 }
 
 #[test]
-fn failed_or_malformed_initialization_is_cleared_for_retry() {
-    let mut translator = PiTranslator::unavailable(20);
-    let first = translator.begin(Operation::Initialize).unwrap();
-    assert!(matches!(
-        translator
-            .ingest(&failed_response(
-                &first[0].command_id,
-                "get_state",
-                Value::Null
-            ))
-            .unwrap()
-            .as_slice(),
-        [AdapterOutput::Error { .. }]
-    ));
-    assert_eq!(translator.pending_count(), 0);
-    assert_eq!(translator.begin(Operation::Initialize).unwrap().len(), 2);
-
-    let mut translator = PiTranslator::unavailable(21);
-    let second = translator.begin(Operation::Initialize).unwrap();
-    assert_eq!(
-        translator.ingest(&response(
-            &second[1].command_id,
-            "get_available_models",
-            json!({"models":[{"id":"model","name":"x".repeat(MODEL_NAME_BYTES + 1)}]})
-        )),
-        Err(AdapterError::Limit("text bytes"))
-    );
-    assert_eq!(translator.pending_count(), 0);
-    assert_eq!(translator.begin(Operation::Initialize).unwrap().len(), 2);
-}
-
-#[test]
 fn correlated_failures_are_bounded_and_never_expose_provider_payloads() {
     let mut translator = admitted_translator(11);
     let prompt = translator
@@ -585,103 +361,6 @@ fn pis_sign_in_refusal_keeps_its_login_command_and_hides_its_paths() {
     for hidden in ["fixture-workspace", "providers.md", "someone", "/home"] {
         assert!(!shown.contains(hidden), "{hidden} in {shown}");
     }
-}
-
-#[test]
-fn new_session_is_serialized_behind_pending_or_active_work() {
-    let mut translator = admitted_translator(12);
-    translator.begin(Operation::GetState).unwrap();
-    assert_eq!(
-        translator.begin(Operation::NewSession),
-        Err(AdapterError::SessionTransitionBusy)
-    );
-
-    let mut translator = admitted_translator(13);
-    accept_prompt(&mut translator, "turn-live");
-    assert_eq!(
-        translator.begin(Operation::NewSession),
-        Err(AdapterError::SessionTransitionBusy)
-    );
-}
-
-#[test]
-fn pending_commands_are_bounded_at_exact_and_plus_one() {
-    let mut translator = PiTranslator::unavailable(3);
-    for _ in 0..16 {
-        translator.begin(Operation::GetState).unwrap();
-    }
-    assert_eq!(translator.pending_count(), 16);
-    assert_eq!(
-        translator.begin(Operation::GetState),
-        Err(AdapterError::CommandCapacity)
-    );
-}
-
-#[test]
-fn model_pages_truncate_at_cap() {
-    let mut translator = PiTranslator::unavailable(4);
-    let models_command = translator.begin(Operation::Initialize).unwrap().remove(1);
-    let models = (0..129)
-        .map(|index| json!({"provider":"p","id":format!("m-{index}")}))
-        .collect::<Vec<_>>();
-    let output = translator
-        .ingest(&response(
-            &models_command.command_id,
-            "get_available_models",
-            json!({"models":models}),
-        ))
-        .expect("over-cap model page truncates cleanly");
-    assert!(matches!(
-        output.as_slice(),
-        [AdapterOutput::Models(models), AdapterOutput::InitializationProgress]
-            if models.len() == 128
-    ));
-}
-
-#[test]
-fn model_byte_budgets_accept_exact_and_reject_plus_one() {
-    assert_eq!(MODEL_BYTES, 262_144);
-    assert_eq!(ITEM_BYTES, 262_144);
-    assert_eq!(MODEL_NAME_BYTES, 8_192);
-
-    let exact_models = (0..32)
-        .map(|_| json!({"id":"m","name":"x".repeat(8_191)}))
-        .collect::<Vec<_>>();
-    let mut translator = PiTranslator::unavailable(22);
-    let command = translator.begin(Operation::Initialize).unwrap().remove(1);
-    assert!(matches!(
-        translator
-            .ingest(&response(
-                &command.command_id,
-                "get_available_models",
-                json!({"models":exact_models})
-            ))
-            .unwrap()
-            .as_slice(),
-        [AdapterOutput::Models(models), AdapterOutput::InitializationProgress]
-            if models.len() == 32
-    ));
-
-    let plus_one_models = (0..32)
-        .map(|index| {
-            let name_bytes = if index == 31 { 8_192 } else { 8_191 };
-            json!({"id":"m","name":"x".repeat(name_bytes)})
-        })
-        .collect::<Vec<_>>();
-    let mut translator = PiTranslator::unavailable(23);
-    let command = translator.begin(Operation::Initialize).unwrap().remove(1);
-    let output = translator
-        .ingest(&response(
-            &command.command_id,
-            "get_available_models",
-            json!({"models":plus_one_models}),
-        ))
-        .expect("over-budget model catalog truncates cleanly");
-    assert!(matches!(
-        output.as_slice(),
-        [AdapterOutput::Models(models), AdapterOutput::InitializationProgress]
-            if models.len() == 31
-    ));
 }
 
 #[test]

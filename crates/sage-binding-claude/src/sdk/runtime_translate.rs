@@ -410,7 +410,3 @@ impl SdkTranslator {
         })
     }
 }
-
-#[cfg(test)]
-#[path = "runtime_translate_tests.rs"]
-mod parity_tests;

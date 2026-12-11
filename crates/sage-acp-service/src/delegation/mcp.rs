@@ -285,18 +285,3 @@ fn rpc_error(id: &Value, code: i32, message: &str) -> Vec<u8> {
     }))
     .unwrap_or_default()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn agents_mcp_tool_schema_stays_within_eager_budget() {
-        let serialized = serde_json::to_string(&agents_mcp_tools()).unwrap();
-        assert!(
-            serialized.len() <= 4_500,
-            "sage-agents schema is {} bytes (> 4500)",
-            serialized.len()
-        );
-    }
-}

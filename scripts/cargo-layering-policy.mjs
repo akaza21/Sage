@@ -1,9 +1,19 @@
 // Workspace crate layering and member manifest hygiene rules (RS-13, CI-11,
-// CI-12). Layering rules read `cargo metadata` (both direct `packages` entries
-// and, when present, the resolved dependency graph `resolve.nodes` for
-// transitive checks).
+// CI-12). Layering rules read `cargo metadata` (or, when run directly as a
+// CLI, member `Cargo.toml` manifests + `Cargo.lock`) for both direct and
+// transitive checks.
 
-const SHELL_CRATE = "sage";
+import path from "node:path";
+import process from "node:process";
+import { fileURLToPath } from "node:url";
+
+import {
+  loadWorkspaceGraph,
+  stripTomlComment,
+  tomlSectionBody,
+} from "./lib/cargo-workspace-graph.mjs";
+
+const SHELL_CRATE = "sage-gpui";
 const TEST_FIXTURES_CRATE = "sage-test-fixtures";
 const TEST_SUPPORT_CRATE = "sage-test-support";
 const NO_DIRECT_SQL_CRATES = new Set([
@@ -49,9 +59,8 @@ export const CRATE_LAYERS = Object.freeze({
   "sage-ui-model": 4,
   "sage-acp-service": 5,
   "sage-browser": 5,
-  "sage-dev-bridge": 5,
   "sage-harness-catalog": 5,
-  sage: 6,
+  "sage-gpui": 6,
 });
 
 // Dev / feature-gated crates sit outside the layer stack. Each entry is the
@@ -169,7 +178,12 @@ export const ALLOWED_TEMPORARY_LAYER_EDGES = new Set();
 function isForbiddenTauriStackCrate(name) {
   return (
     name === "tauri" ||
-    name.startsWith("tauri-") ||
+    name === "tauri-build" ||
+    name === "tauri-macros" ||
+    name === "tauri-utils" ||
+    name === "tauri-runtime" ||
+    name.startsWith("tauri-runtime-") ||
+    name.startsWith("tauri-plugin-") ||
     name === "wry" ||
     name === "tao"
   );
@@ -275,15 +289,15 @@ export function workspaceLayeringErrors(
         );
       }
 
-      if (pkg.name !== SHELL_CRATE && isForbiddenTauriStackCrate(dep.name)) {
+      if (isForbiddenTauriStackCrate(dep.name)) {
         directTauriHits.add(dep.name);
         errors.push(
-          `${pkg.name} may not depend on Tauri/webview crate ${dep.name} (only ${SHELL_CRATE} may).`,
+          `${pkg.name} may not depend on retired Tauri/webview crate ${dep.name}.`,
         );
       }
     }
 
-    if (pkg.name !== SHELL_CRATE && resolveById.size > 0) {
+    if (resolveById.size > 0) {
       const transitiveHits = findTransitiveTauriPaths(
         pkg.id,
         resolveById,
@@ -294,34 +308,13 @@ export function workspaceLayeringErrors(
       )) {
         if (directTauriHits.has(targetName)) continue;
         errors.push(
-          `${pkg.name} transitively depends on Tauri/webview crate ${targetName} via ${chain.join(" -> ")} (only ${SHELL_CRATE} may).`,
+          `${pkg.name} transitively depends on retired Tauri/webview crate ${targetName} via ${chain.join(" -> ")}.`,
         );
       }
     }
   }
 
   return errors;
-}
-
-function tomlSectionBody(manifest, sectionName) {
-  const pattern = new RegExp(
-    `^\\[${sectionName}\\]\\r?\\n([\\s\\S]*?)(?=^\\[|(?![\\s\\S]))`,
-    "mu",
-  );
-  return manifest.match(pattern)?.[1] ?? null;
-}
-
-function stripTomlComment(line) {
-  let inSingle = false;
-  let inDouble = false;
-  for (let i = 0; i < line.length; i += 1) {
-    const ch = line[i];
-    if (ch === "'" && !inDouble) inSingle = !inSingle;
-    else if (ch === '"' && !inSingle && line[i - 1] !== "\\")
-      inDouble = !inDouble;
-    else if (ch === "#" && !inSingle && !inDouble) return line.slice(0, i);
-  }
-  return line;
 }
 
 function sectionHasKeyValue(body, keyPattern, valuePattern) {
@@ -360,4 +353,30 @@ export function crateManifestHygieneErrors(file, manifest) {
   }
 
   return errors;
+}
+
+export function runWorkspaceLayeringCheck(rootDir = process.cwd()) {
+  const { manifests, errors, metadata } = loadWorkspaceGraph(rootDir);
+  for (const [rel, manifest] of manifests) {
+    errors.push(...crateManifestHygieneErrors(rel, manifest));
+  }
+  errors.push(...workspaceLayeringErrors(metadata));
+  return { errors, checkedCrates: metadata.workspace_members.length };
+}
+
+const isMain =
+  process.argv[1] &&
+  path.resolve(process.argv[1]) ===
+    path.resolve(fileURLToPath(import.meta.url));
+
+if (isMain) {
+  const { errors, checkedCrates } = runWorkspaceLayeringCheck(process.cwd());
+  if (errors.length > 0) {
+    for (const error of errors) console.error(`cargo-layering: ${error}`);
+    process.exitCode = 1;
+  } else {
+    console.log(
+      `cargo-layering: passed (${checkedCrates} workspace crates checked; zero Tauri/wry/tao)`,
+    );
+  }
 }

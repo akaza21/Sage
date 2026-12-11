@@ -52,7 +52,3 @@ impl<T: CdpTransport> CdpPort<T> {
         serde_json::to_string(&params).map_err(|_| BrowserFailure::InvalidRequest)
     }
 }
-
-#[cfg(test)]
-#[path = "screenshot_tests.rs"]
-mod tests;

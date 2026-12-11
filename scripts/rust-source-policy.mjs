@@ -14,10 +14,10 @@ function relativePath(file) {
   return file.split(path.sep).join("/").replace(/^\.\//u, "");
 }
 
-const RUST_SOURCE = /^(?:src-tauri\/src|crates\/[^/]+\/src)\/.+\.rs$/u;
+const RUST_SOURCE = /^(?:apps\/sage-gpui\/src|crates\/[^/]+\/src)\/.+\.rs$/u;
 const RUST_TEST_FILE = /(?:^|\/)tests(?:\/|\.rs$)|_tests\.rs$/u;
 
-const ANY_RUST_SOURCE = /^(?:src-tauri|crates\/[^/]+)\/.+\.rs$/u;
+const ANY_RUST_SOURCE = /^(?:apps\/sage-gpui|crates\/[^/]+)\/.+\.rs$/u;
 
 // `fixtureTrees` keeps the fixture and test-support trees (and cfg(test)-
 // declared modules) in scope; cfg(test) items are always stripped.
@@ -250,7 +250,7 @@ function stripRustComments(text) {
 }
 
 function rustCrateManifestDir(rel) {
-  if (rel.startsWith("src-tauri/")) return "src-tauri";
+  if (rel.startsWith("apps/sage-gpui/")) return "apps/sage-gpui";
   return /^crates\/[^/]+/u.exec(rel)?.[0] ?? null;
 }
 

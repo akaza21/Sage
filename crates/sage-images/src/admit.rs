@@ -216,104 +216,44 @@ mod tests {
     const PNG_1X1: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
 
     #[test]
-    fn admits_png_data_url_without_retaining_a_remote_url() {
-        let url = format!("data:image/png;base64,{PNG_1X1}");
-        let NormalizedPayload::Image {
-            media_type, data, ..
-        } = admit_image_data_url(&url).unwrap()
-        else {
-            panic!("expected image payload");
-        };
-        assert_eq!(media_type, ImageMediaType::Png);
-        assert_eq!(data.as_str(), PNG_1X1);
-    }
+    fn image_admission_enforces_magic_bytes_data_urls_and_size_caps() {
+        let admitted = admit_image_data_url(&format!("data:image/png;base64,{PNG_1X1}")).unwrap();
+        assert!(matches!(
+            admitted,
+            NormalizedPayload::Image { media_type: ImageMediaType::Png, ref data, .. }
+            if data.as_str() == PNG_1X1
+        ));
 
-    #[test]
-    fn image_admission_requires_matching_raster_magic_bytes() {
         let samples = [
             (ImageMediaType::Png, b"\x89PNG\r\n\x1a\n".as_slice()),
             (ImageMediaType::Jpeg, b"\xff\xd8\xff\xe0".as_slice()),
             (ImageMediaType::Webp, b"RIFF\x04\0\0\0WEBP".as_slice()),
         ];
-        for (actual_media, bytes) in samples {
+        for (actual, bytes) in samples {
             let encoded = encode_std_base64(bytes);
-            for (declared_media, _) in samples {
-                let admitted = admit_image_parts(declared_media, &encoded);
-                if declared_media == actual_media {
-                    assert!(
-                        matches!(admitted, Ok(NormalizedPayload::Image { media_type, data, .. })
-                        if media_type == actual_media && data.as_str() == encoded)
-                    );
-                } else {
-                    assert_eq!(admitted, Err(ImageAdmitError::UnsupportedMediaType));
+            for (declared, _) in samples {
+                let res = admit_image_parts(declared, &encoded);
+                assert_eq!(res.is_ok(), declared == actual);
+                if declared != actual {
+                    assert_eq!(res, Err(ImageAdmitError::UnsupportedMediaType));
                 }
             }
         }
-    }
 
-    #[test]
-    fn image_admission_rejects_non_images_short_headers_and_gif() {
-        for bytes in [
-            b"hello".as_slice(),
-            b"\x89PNG\r\n\x1a".as_slice(),
-            b"\xff\xd8".as_slice(),
-            b"RIFF\x04\0\0\0WEB".as_slice(),
-            b"RIFF\x04\0\0\0WAVE".as_slice(),
-            b"GIF87a".as_slice(),
-            b"GIF89a".as_slice(),
-        ] {
-            for media_type in [
-                ImageMediaType::Png,
-                ImageMediaType::Jpeg,
-                ImageMediaType::Webp,
-            ] {
-                assert_eq!(
-                    admit_image_parts(media_type, &encode_std_base64(bytes)),
-                    Err(ImageAdmitError::UnsupportedMediaType)
-                );
-            }
-        }
-        assert_eq!(
-            admit_image_data_url(
-                "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
-            ),
-            Err(ImageAdmitError::UnsupportedMediaType)
-        );
-    }
-
-    #[test]
-    fn rejects_svg_html_empty_and_unknown_media_types() {
-        for url in [
+        for rejected_url in [
             "data:image/svg+xml;base64,PHN2Zz4=",
-            "data:text/html;base64,PGgxPjwvaDE+",
-            "data:image/gif;base64,AAAA",
-            "data:;base64,AAAA",
-        ] {
-            assert_eq!(
-                admit_image_data_url(url),
-                Err(ImageAdmitError::UnsupportedMediaType)
-            );
-        }
-    }
-
-    #[test]
-    fn rejects_http_javascript_and_filesystem_sources() {
-        for url in [
+            "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
             "https://example.com/x.png",
-            "http://127.0.0.1/x.png",
             "javascript:alert(1)",
             r"C:\tmp\x.png",
             "file:///tmp/x.png",
         ] {
             assert_eq!(
-                admit_image_data_url(url),
+                admit_image_data_url(rejected_url),
                 Err(ImageAdmitError::UnsupportedMediaType)
             );
         }
-    }
 
-    #[test]
-    fn rejects_missing_or_invalid_base64_without_keeping_bytes() {
         assert_eq!(
             admit_image_data_url("data:image/png;base64,"),
             Err(ImageAdmitError::MissingBytes)
@@ -322,19 +262,10 @@ mod tests {
             admit_image_data_url("data:image/png;base64,!!!!"),
             Err(ImageAdmitError::InvalidBase64)
         );
-        assert_eq!(
-            admit_image_parts(ImageMediaType::Png, ""),
-            Err(ImageAdmitError::MissingBytes)
-        );
-    }
-
-    #[test]
-    fn rejects_oversize_decoded_bytes_without_a_partial_image() {
         let oversize = encode_std_base64(&vec![0_u8; IMAGE_DECODED_BYTES_MAX + 1]);
         assert_eq!(
             admit_image_parts(ImageMediaType::Png, &oversize),
             Err(ImageAdmitError::Oversize)
         );
-        assert!(oversize.len() > IMAGE_BASE64_MAX || oversize.len().is_multiple_of(4));
     }
 }

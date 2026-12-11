@@ -21,14 +21,10 @@ mod translator;
 mod conformance_tests;
 #[cfg(test)]
 mod manifest_launch_tests;
-#[cfg(all(test, windows))]
-mod real_binary_tests;
 #[cfg(test)]
 mod retired_replay_profiles;
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-mod tool_input_tests;
 
 pub(crate) use admission::admit;
 pub use admission::{

@@ -245,6 +245,3 @@ pub fn held_after(
         Err((message, Left::Unknown)) => Err(DeviceFailure::new(message, DeviceHeld::Unconfirmed)),
     }
 }
-
-#[cfg(test)]
-mod tests;

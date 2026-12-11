@@ -170,6 +170,3 @@ fn bound(detail: String) -> Option<String> {
     bounded.push('…');
     Some(bounded)
 }
-
-#[cfg(test)]
-mod tests;

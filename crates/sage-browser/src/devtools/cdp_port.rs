@@ -16,8 +16,6 @@ use super::{
 
 pub(crate) mod act;
 pub(crate) mod embedded_frames;
-#[cfg(test)]
-mod embedded_frames_tests;
 pub(crate) mod evaluate;
 pub(crate) mod highlight;
 pub(crate) mod inspect;

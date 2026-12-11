@@ -1,0 +1,282 @@
+//! Tokio PTY bridge between `sage_terminal::TerminalSessionPort` and GPUI `TerminalDock`.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId, SageRootId};
+use sage_project::ProjectRootAuthority;
+use sage_terminal::{
+    INPUT_BYTES, MAX_COLUMNS, MAX_ROWS, ProjectLeaseGuard, TerminalAuthority,
+    TerminalAuthorityFuture, TerminalError, TerminalHandle, TerminalScope,
+};
+use tokio::sync::mpsc;
+
+use crate::runtime::{BackendEvent, BackendRuntime};
+
+const OUTPUT_CHANNEL_CAP: usize = 64;
+const COMMAND_CHANNEL_CAP: usize = 64;
+
+pub(super) enum PtyChunk {
+    Bytes(Vec<u8>),
+    Ended,
+}
+
+pub(super) struct SpawnedSession {
+    pub(super) scope: TerminalScope,
+    pub(super) handle: TerminalHandle,
+    pub(super) shell_name: String,
+    pub(super) cols: u16,
+    pub(super) rows: u16,
+}
+
+enum PtyCommand {
+    Write(Vec<u8>),
+    Resize { cols: u16, rows: u16 },
+}
+
+/// Ordered, bounded async handle for writing VT bytes, resizing, and closing a PTY session.
+pub(super) struct PtyClient {
+    tx: mpsc::Sender<PtyCommand>,
+    runtime: BackendRuntime,
+    scope: TerminalScope,
+    handle: TerminalHandle,
+    closed: Arc<AtomicBool>,
+}
+
+impl PtyClient {
+    pub(super) fn spawn(
+        runtime: BackendRuntime,
+        scope: TerminalScope,
+        handle: TerminalHandle,
+    ) -> Self {
+        let (tx, mut rx) = mpsc::channel(COMMAND_CHANNEL_CAP);
+        let worker_runtime = runtime.clone();
+        let worker_scope = scope.clone();
+        runtime.tokio_handle().spawn(async move {
+            let authority = GpuiTerminalAuthority {
+                runtime: worker_runtime.clone(),
+            };
+            while let Some(cmd) = rx.recv().await {
+                match cmd {
+                    PtyCommand::Write(bytes) => {
+                        write_bytes_chunked(
+                            &worker_runtime,
+                            &authority,
+                            &worker_scope,
+                            handle,
+                            bytes,
+                        )
+                        .await;
+                    }
+                    PtyCommand::Resize { cols, rows } => {
+                        let cols = cols.clamp(1, MAX_COLUMNS);
+                        let rows = rows.clamp(1, MAX_ROWS);
+                        let _ = worker_runtime
+                            .terminals()
+                            .resize(&authority, &worker_scope, handle, cols, rows)
+                            .await;
+                    }
+                }
+            }
+        });
+        Self {
+            tx,
+            runtime,
+            scope,
+            handle,
+            closed: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    pub(super) fn write_bytes(&self, bytes: Vec<u8>) -> bool {
+        if bytes.is_empty() || self.closed.load(Ordering::Acquire) {
+            return true;
+        }
+        !matches!(
+            self.tx.try_send(PtyCommand::Write(bytes)),
+            Err(mpsc::error::TrySendError::Full(_))
+        )
+    }
+
+    pub(super) fn resize(&self, rows: u16, cols: u16) {
+        if self.closed.load(Ordering::Acquire) {
+            return;
+        }
+        let _ = self.tx.try_send(PtyCommand::Resize { cols, rows });
+    }
+
+    pub(super) fn close(&self) {
+        if self.closed.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let runtime = self.runtime.clone();
+        let scope = self.scope.clone();
+        let handle = self.handle;
+        self.runtime.tokio_handle().spawn(async move {
+            let authority = GpuiTerminalAuthority {
+                runtime: runtime.clone(),
+            };
+            let _ = runtime.terminals().close(&authority, &scope, handle).await;
+        });
+    }
+}
+
+impl Drop for PtyClient {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+struct GpuiTerminalAuthority {
+    runtime: BackendRuntime,
+}
+
+impl TerminalAuthority for GpuiTerminalAuthority {
+    fn lock_project<'a>(
+        &'a self,
+        _project: &'a SageProjectId,
+        _generation: ProjectGeneration,
+    ) -> TerminalAuthorityFuture<'a, ProjectLeaseGuard<'a>> {
+        Box::pin(async move { Ok(Box::new(()) as ProjectLeaseGuard<'a>) })
+    }
+
+    fn resolve_launch_root<'a>(
+        &'a self,
+        scope: &'a TerminalScope,
+    ) -> TerminalAuthorityFuture<'a, (ProjectLeaseGuard<'a>, ProjectRootAuthority)> {
+        let runtime = self.runtime.clone();
+        let project_id = scope.project.clone();
+        let generation = scope.generation;
+        Box::pin(async move {
+            let workspace = runtime
+                .primary_workspace(project_id.as_str())
+                .map_err(|_| TerminalError::InvalidScope)?;
+            let root_id =
+                SageRootId::parse(workspace.root_id()).map_err(|_| TerminalError::InvalidScope)?;
+            let authority =
+                ProjectRootAuthority::acquire(workspace, project_id, generation, root_id)
+                    .map_err(|_| TerminalError::InvalidScope)?;
+            Ok((Box::new(()) as ProjectLeaseGuard<'a>, authority))
+        })
+    }
+}
+
+pub(super) fn spawn_pty(
+    runtime: BackendRuntime,
+    scope: TerminalScope,
+    cols: u16,
+    rows: u16,
+) -> mpsc::Receiver<Result<SpawnedSession, String>> {
+    let cols = cols.clamp(1, MAX_COLUMNS);
+    let rows = rows.clamp(1, MAX_ROWS);
+    let (tx, rx) = mpsc::channel(1);
+    runtime.tokio_handle().spawn(async move {
+        let authority = GpuiTerminalAuthority {
+            runtime: runtime.clone(),
+        };
+        let res = runtime
+            .terminals()
+            .create(&authority, &scope, cols, rows, None)
+            .await
+            .map(|created| SpawnedSession {
+                scope,
+                handle: created.handle,
+                shell_name: short_shell_name(&created.shell_path),
+                cols,
+                rows,
+            })
+            .map_err(|err| err.to_string());
+        let _ = tx.send(res).await;
+    });
+    rx
+}
+
+pub(super) fn spawn_output_reader(
+    runtime: BackendRuntime,
+    scope: TerminalScope,
+    handle: TerminalHandle,
+) -> mpsc::Receiver<PtyChunk> {
+    let (tx, rx) = mpsc::channel(OUTPUT_CHANNEL_CAP);
+    runtime.tokio_handle().spawn(async move {
+        let authority = GpuiTerminalAuthority {
+            runtime: runtime.clone(),
+        };
+        let mut cursor = 0_u64;
+        loop {
+            match runtime
+                .terminals()
+                .read_output(&authority, &scope, handle, cursor, true)
+                .await
+            {
+                Ok(page) => {
+                    cursor = page.next_cursor;
+                    if !page.bytes.is_empty() && tx.send(PtyChunk::Bytes(page.bytes)).await.is_err()
+                    {
+                        break;
+                    }
+                    if page.exited {
+                        let _ = tx.send(PtyChunk::Ended).await;
+                        break;
+                    }
+                }
+                Err(_) => {
+                    let _ = tx.send(PtyChunk::Ended).await;
+                    break;
+                }
+            }
+        }
+    });
+    rx
+}
+
+fn short_shell_name(shell_path: &str) -> String {
+    let base = shell_path
+        .rsplit(['/', '\\'])
+        .next()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("shell");
+    base.strip_suffix(".exe")
+        .or_else(|| base.strip_suffix(".EXE"))
+        .unwrap_or(base)
+        .to_owned()
+}
+
+async fn write_bytes_chunked(
+    runtime: &BackendRuntime,
+    authority: &GpuiTerminalAuthority,
+    scope: &TerminalScope,
+    handle: TerminalHandle,
+    bytes: Vec<u8>,
+) {
+    let text = match String::from_utf8(bytes) {
+        Ok(valid) => valid,
+        Err(err) => String::from_utf8_lossy(err.as_bytes()).into_owned(),
+    };
+    let mut rest = text.as_str();
+    while !rest.is_empty() {
+        let split_at = if rest.len() <= INPUT_BYTES {
+            rest.len()
+        } else {
+            let mut end = INPUT_BYTES;
+            while end > 0 && !rest.is_char_boundary(end) {
+                end -= 1;
+            }
+            end.max(1)
+        };
+        let (chunk, tail) = rest.split_at(split_at);
+        rest = tail;
+        if let Err(err) = runtime
+            .terminals()
+            .write_input(authority, scope, handle, chunk)
+            .await
+        {
+            if err != TerminalError::Ended {
+                runtime.emit(BackendEvent::Toast {
+                    message: format!("Terminal write failed: {err}"),
+                    is_error: true,
+                });
+            }
+            break;
+        }
+    }
+}

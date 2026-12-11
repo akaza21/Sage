@@ -72,7 +72,7 @@ impl Store {
         else {
             unreachable!()
         };
-        let json = serde_json::to_string(&payload).expect("payload json");
+        let json = serde_json::to_string(&*payload).expect("payload json");
         let owner = &self.owner;
         AdapterInboundEvent::Item(ItemIngressCommand {
             encoded_payload: None,
@@ -83,7 +83,7 @@ impl Store {
             runtime_epoch: owner.runtime_epoch,
             external_item_id: ExternalId::new("external", key).expect("item key"),
             activity_id: None,
-            payload,
+            payload: *payload,
             payload_digest: hex_digest(json.as_bytes()),
             lifecycle,
             tool_state,

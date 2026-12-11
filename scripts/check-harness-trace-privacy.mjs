@@ -4,13 +4,7 @@ import process from "node:process";
 import { pathToFileURL } from "node:url";
 
 const root = process.cwd();
-const tracesRoot = join(
-  root,
-  "src-tauri",
-  "tests",
-  "fixtures",
-  "harness-traces",
-);
+const tracesRoot = join(root, "tests", "fixtures", "harness-traces");
 const permittedWindowsRoot = /^C:\\fixture-workspace(?:\\|$)/iu;
 const windowsAbsolutePath =
   /(?:[A-Za-z]:\\|[A-Za-z]:\/(?!\/)|\\\\[^\\/]+[\\/][^\\/]+[\\/])/gu;
@@ -124,7 +118,7 @@ export function privacyFailuresForFixtures(directory, workspaceRoot = root) {
 }
 
 // Real wire transcripts recorded by scripts/harness-wire/capture.mjs.
-const wireRoot = join(root, "src-tauri", "tests", "fixtures", "harness-wire");
+const wireRoot = join(root, "tests", "fixtures", "harness-wire");
 
 function main() {
   const failures = [tracesRoot, wireRoot].flatMap((directory) =>

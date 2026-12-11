@@ -1,4 +1,7 @@
-use super::{StoreError, StoreMutation, StoreMutationResult, commit_batch, extended_tests::*};
+use super::{
+    StoreError, StoreMutation, StoreMutationResult, commit_batch,
+    test_fixtures::{setup, start},
+};
 
 #[test]
 fn standalone_mutation_dispatches_once_and_rejects_mixed_batch_before_write() {

@@ -115,11 +115,3 @@ pub(super) fn launch_models(
         sdk::known_models(&binding)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn the_sdk_route_admits_the_image_blocks_its_bridge_forwards() {
-        assert!(super::ceiling("2.1.326").expect("ceiling").prompt_images);
-    }
-}

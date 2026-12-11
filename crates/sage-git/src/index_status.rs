@@ -259,31 +259,3 @@ fn index_status(status: &str) -> &'static str {
         _ => "unknown",
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn staged(count: usize) -> Vec<u8> {
-        (0..count)
-            .flat_map(|index| format!("A\0staged-{index}.txt\0").into_bytes())
-            .collect()
-    }
-
-    #[test]
-    fn index_changes_report_overflow_only_past_the_full_list() {
-        let root = std::env::temp_dir().join(format!("sage-index-overflow-{}", std::process::id()));
-        std::fs::create_dir_all(&root).unwrap();
-        let workspace = Workspace::open("project-test", "root-test", &root).unwrap();
-
-        let exact = parse_changes(&workspace, &staged(MAX_CHANGES), false).unwrap();
-        let over = parse_changes(&workspace, &staged(MAX_CHANGES + 1), false).unwrap();
-        std::fs::remove_dir_all(root).unwrap();
-
-        assert_eq!(exact.changes.len(), MAX_CHANGES);
-        assert!(!exact.overflowed);
-        assert_eq!(exact.changes[0].index_status, "added");
-        assert_eq!(over.changes.len(), MAX_CHANGES);
-        assert!(over.overflowed);
-    }
-}

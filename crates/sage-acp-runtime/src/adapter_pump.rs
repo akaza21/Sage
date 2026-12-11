@@ -229,31 +229,6 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         }
     }
 
-    #[cfg(test)]
-    fn with_queue(
-        adapter: A,
-        journal: J,
-        resources: R,
-        publisher: Arc<dyn ProjectionPublisher>,
-        intent: PumpIntent,
-        egress: ReservedQueue<AdapterEgress>,
-    ) -> Result<Self, AdapterPumpError> {
-        if intent.runtime_epoch == RuntimeEpoch::ZERO || intent.binding_digest == [0; 32] {
-            return Err(AdapterPumpError::Intent);
-        }
-        Ok(Self::from_admission(
-            adapter,
-            journal,
-            resources,
-            publisher,
-            intent,
-            AdapterPumpAdmission {
-                egress,
-                pending_permissions: pending_permission_slots()?,
-            },
-        ))
-    }
-
     #[cfg(any(test, feature = "test-support"))]
     pub fn teardown_required(&self) -> bool {
         self.teardown
@@ -351,7 +326,3 @@ fn pending_permission_slots() -> Result<Vec<PendingPermission>, AdapterPumpError
         .map_err(|_| AdapterPumpError::BatchCapacity)?;
     Ok(values)
 }
-
-#[cfg(test)]
-#[path = "adapter_pump/tests.rs"]
-mod tests;

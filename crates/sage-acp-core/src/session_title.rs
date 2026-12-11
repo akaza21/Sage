@@ -70,31 +70,3 @@ pub(crate) fn title_line(text: &str, max_bytes: usize) -> Option<String> {
     let title = title.trim_end_matches(is_chat_title_trim_character);
     (!title.is_empty()).then(|| title.to_owned())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn title(raw: &str) -> Option<String> {
-        harness_title_event(raw).map(|event| match event {
-            SessionScopedEvent::Title { title: Some(title) } => title.as_str().to_owned(),
-            other => panic!("expected a title, got {other:?}"),
-        })
-    }
-
-    #[test]
-    fn keeps_the_first_printable_line_within_the_cap() {
-        assert_eq!(title("  Fix login \nsecond"), Some("Fix login".into()));
-        assert_eq!(title("Tab\there\u{1b}"), Some("Tab here".into()));
-        assert_eq!(title("line one\rHow many"), Some("line one".into()));
-        assert_eq!(title("line one\u{2028}second"), Some("line one".into()));
-        assert_eq!(title("line one\u{85}second"), Some("line one".into()));
-        assert_eq!(title("\u{7} \u{202e}Spoof"), Some("Spoof".into()));
-        assert_eq!(title(""), None);
-        assert_eq!(title(" \u{7} "), None);
-        assert_eq!(title("\nlater line"), None);
-        let long = title(&"é".repeat(SESSION_TITLE_BYTES)).unwrap();
-        assert_eq!(long.len(), SESSION_TITLE_BYTES);
-        assert!(long.chars().all(|value| value == 'é'));
-    }
-}

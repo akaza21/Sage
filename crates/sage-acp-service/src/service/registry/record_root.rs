@@ -26,16 +26,6 @@ pub struct StandardAcpProjectRoots {
     pub additional: Vec<sage_project::ProjectRootAuthority>,
 }
 
-impl StandardAcpProjectRoots {
-    #[cfg(test)]
-    pub fn single(primary: sage_project::ProjectRootAuthority) -> Self {
-        Self {
-            primary,
-            additional: Vec::new(),
-        }
-    }
-}
-
 pub enum BindingProjectRoot {
     Codex(CodexProjectRootAuthority),
     Claude(sage_project::ProjectRootAuthority),

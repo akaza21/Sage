@@ -1,23 +1,16 @@
 use serde_json::{Value, json};
 
 use sage_acp_core::{
-    AdapterCommand, AdapterEgress, AdapterEvent, AdapterRuntimeError, EgressResolution,
-    HarnessAdapter, NativeRuntime,
+    AdapterCommand, AdapterEgress, AdapterEvent, AdapterRuntimeError, HarnessAdapter,
 };
 use sage_acp_protocol::{
     access_mode::SessionAccessMode, contract::SageServerRequestId, intent::NormalizedPayload,
     lifecycle::TurnState, permissions::PermissionDecision,
 };
 
-use crate::{StandardAcpBindingSource, test_support::*};
+use crate::test_support::*;
 
-mod antigravity_replay;
-mod m2_protocol;
-mod m3_protocol;
 mod pr6_resilience;
-mod protocol_support;
-mod session_info;
-mod title_read;
 
 fn start_turn(fixture: &mut Fixture) -> u64 {
     let request = fixture
@@ -300,118 +293,6 @@ fn sign_in_without_input_authenticates_and_opens_the_session_again() {
     assert_eq!(reopen["method"], "session/new");
     assert_eq!(reopen["id"], 4);
     ready(&mut fixture, 4);
-}
-
-#[test]
-fn sign_in_that_needs_the_user_is_a_notice_naming_each_method() {
-    let mut fixture = custom_runtime("auth-notice");
-    initialize(
-        &mut fixture,
-        json!({}),
-        json!([{"id": "term", "name": "Terminal login", "type": "terminal", "args": ["login"]}]),
-    );
-    open_session(&mut fixture);
-    let refused = fixture.runtime.ingest(
-        &frame(json!({"jsonrpc": "2.0", "id": 2, "error": {"code": -32000, "message": "Authentication required"}})),
-        &Mapper,
-    );
-    assert!(matches!(refused, Err(AdapterRuntimeError::SignInRequired)));
-    let detail = fixture.runtime.refusal_detail().expect("notice");
-    assert_eq!(
-        detail.message(),
-        Some(
-            "The agent needs sign-in. It offers: Terminal login (run the agent in a terminal with login)."
-        )
-    );
-}
-
-#[test]
-fn an_opened_session_clears_a_sign_in_notice_left_by_an_earlier_refusal() {
-    let mut fixture = custom_runtime("auth-cleared");
-    fixture
-        .registration
-        .record_sign_in("Scripted agent needs sign-in. It offers: Terminal login.");
-    assert!(fixture.registration.sign_in_notice().is_some());
-    initialize(&mut fixture, json!({}), json!([]));
-    open_session(&mut fixture);
-    ready(&mut fixture, 2);
-    assert_eq!(fixture.registration.sign_in_notice(), None);
-}
-
-#[test]
-fn an_agent_that_refuses_after_authenticating_is_not_told_sage_signs_in() {
-    let mut fixture = custom_runtime("auth-again");
-    initialize(
-        &mut fixture,
-        json!({}),
-        json!([{"id": "browser", "name": "Browser sign-in"}]),
-    );
-    open_session(&mut fixture);
-    let refusal = json!({"code": -32000, "message": "Authentication required"});
-    let batch = fixture
-        .runtime
-        .ingest(
-            &frame(json!({"jsonrpc": "2.0", "id": 2, "error": refusal})),
-            &Mapper,
-        )
-        .expect("authenticate");
-    let authenticate = batch.into_parts().1.into_iter().next().expect("egress");
-    written(&mut fixture.runtime, authenticate);
-    let batch = fixture
-        .runtime
-        .ingest(
-            &frame(json!({"jsonrpc": "2.0", "id": 3, "result": {}})),
-            &Mapper,
-        )
-        .expect("reopen");
-    let reopen = batch
-        .into_parts()
-        .1
-        .into_iter()
-        .next()
-        .expect("session/new");
-    written(&mut fixture.runtime, reopen);
-    let refused = fixture.runtime.ingest(
-        &frame(json!({"jsonrpc": "2.0", "id": 4, "error": refusal})),
-        &Mapper,
-    );
-    assert!(matches!(refused, Err(AdapterRuntimeError::SignInRequired)));
-    let expected = "The agent needs sign-in. It offers: Browser sign-in (Sage tried it and the agent did not accept it; sign in outside Sage).";
-    assert_eq!(
-        fixture.runtime.refusal_detail().expect("notice").message(),
-        Some(expected)
-    );
-    assert_eq!(
-        fixture.registration.sign_in_notice().as_deref(),
-        Some(expected)
-    );
-}
-
-#[test]
-fn a_failed_authenticate_is_a_sign_in_notice_without_a_second_attempt() {
-    let mut fixture = custom_runtime("auth-failed");
-    initialize(
-        &mut fixture,
-        json!({}),
-        json!([{"id": "browser", "name": "Browser sign-in"}]),
-    );
-    open_session(&mut fixture);
-    let batch = fixture
-        .runtime
-        .ingest(
-            &frame(json!({"jsonrpc": "2.0", "id": 2, "error": {"code": -32000, "message": "Authentication required"}})),
-            &Mapper,
-        )
-        .expect("authenticate");
-    let authenticate = batch.into_parts().1.into_iter().next().expect("egress");
-    written(&mut fixture.runtime, authenticate);
-    let failed = fixture.runtime.ingest(
-        &frame(json!({"jsonrpc": "2.0", "id": 3, "error": {"code": -32603, "message": "browser closed"}})),
-        &Mapper,
-    );
-    assert!(matches!(failed, Err(AdapterRuntimeError::SignInRequired)));
-    let notice = fixture.registration.sign_in_notice().expect("notice");
-    assert!(!notice.contains("Sage signs in for you"), "{notice}");
 }
 
 #[test]

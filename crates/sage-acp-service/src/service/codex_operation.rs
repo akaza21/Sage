@@ -267,7 +267,3 @@ impl CodexOperationGate {
         self.invalidation_epoch.load(Ordering::Acquire)
     }
 }
-
-#[cfg(test)]
-#[path = "codex_operation_tests.rs"]
-mod tests;

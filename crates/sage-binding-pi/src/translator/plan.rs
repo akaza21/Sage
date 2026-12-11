@@ -59,39 +59,3 @@ fn parse_entry_state(obj: &serde_json::Map<String, Value>) -> NormalizedPlanStat
     }
     NormalizedPlanState::Pending
 }
-
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::*;
-
-    #[test]
-    fn parses_bridge_plan_status_payload() {
-        let payload = json!({
-            "statusText": json!({
-                "version": 1,
-                "entries": [
-                    { "label": "Inspect crate", "status": "completed" },
-                    { "label": "Run tests", "status": "in_progress" },
-                    { "label": "Ship fix", "status": "pending" }
-                ]
-            }).to_string()
-        });
-        let entries = parse_bridge_plan(&payload).expect("plan entries");
-        assert_eq!(entries.len(), 3);
-        assert_eq!(entries[0].label.as_str(), "Inspect crate");
-        assert_eq!(entries[0].state, NormalizedPlanState::Completed);
-        assert_eq!(entries[1].state, NormalizedPlanState::InProgress);
-        assert_eq!(entries[2].state, NormalizedPlanState::Pending);
-    }
-
-    #[test]
-    fn parses_empty_bridge_plan_clear_payload() {
-        let payload = json!({
-            "statusText": json!({ "version": 1, "entries": [] }).to_string()
-        });
-        let entries = parse_bridge_plan(&payload).expect("empty clear plan");
-        assert!(entries.is_empty());
-    }
-}

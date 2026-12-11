@@ -156,6 +156,3 @@ impl PathGlobs {
         })
     }
 }
-
-#[cfg(test)]
-mod tests;

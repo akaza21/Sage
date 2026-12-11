@@ -21,8 +21,7 @@ mod permission;
 
 use bytes::owner_bytes;
 pub(super) use bytes::scope_heap_bytes;
-#[cfg(test)]
-pub(super) use hashing::verify_count;
+
 pub(super) use hashing::{digest, hex, verify_payload};
 
 pub(super) fn build_command(

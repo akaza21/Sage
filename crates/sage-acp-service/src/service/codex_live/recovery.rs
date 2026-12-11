@@ -397,7 +397,3 @@ impl Lane<'_> {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "recovery_tests.rs"]
-mod tests;

@@ -62,16 +62,6 @@ impl CodexAuthDeadline {
             .then_some(remaining.min(Duration::from_millis(AUTH_POLL_MS)))
             .ok_or(CodexDiscoveryRunError::Timeout)
     }
-
-    #[cfg(test)]
-    fn test() -> Self {
-        Self::from_budgets(
-            Instant::now(),
-            Duration::from_secs(1),
-            Duration::from_secs(1),
-        )
-        .unwrap()
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -390,6 +380,3 @@ impl From<CodexAuthError> for CodexDiscoveryRunError {
         Self::Protocol
     }
 }
-
-#[cfg(test)]
-mod tests;

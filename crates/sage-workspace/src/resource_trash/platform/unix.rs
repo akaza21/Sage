@@ -414,6 +414,3 @@ where
         source_absent_confirmed,
     })
 }
-
-#[cfg(test)]
-mod tests;

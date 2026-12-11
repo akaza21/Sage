@@ -3,7 +3,7 @@
 
 use rusqlite::Connection;
 
-use super::extended_tests::start;
+use super::test_fixtures::start;
 use super::*;
 use sage_acp_protocol::{
     contract::{ClientIntentId, RequiredText},

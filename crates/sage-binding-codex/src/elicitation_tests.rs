@@ -16,9 +16,9 @@ use super::incoming::IngressDisposition;
 use super::state::CodexAdapter;
 
 const FORM_FIXTURE: &[u8] =
-    include_bytes!("../../../src-tauri/testdata/acp/codex/mcp-elicitation-form.json");
+    include_bytes!("../../../tests/testdata/acp/codex/mcp-elicitation-form.json");
 const URL_FIXTURE: &[u8] =
-    include_bytes!("../../../src-tauri/testdata/acp/codex/mcp-elicitation-url.json");
+    include_bytes!("../../../tests/testdata/acp/codex/mcp-elicitation-url.json");
 
 fn live() -> CodexAdapter {
     let mut adapter = adapter();

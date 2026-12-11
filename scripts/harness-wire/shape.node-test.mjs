@@ -10,7 +10,7 @@ import {
   shapeOfRecords,
 } from "./shape.mjs";
 
-const corpus = path.join("src-tauri", "tests", "fixtures", "harness-wire");
+const corpus = path.join("tests", "fixtures", "harness-wire");
 const MAX_HARNESS_BYTES = 640 * 1024;
 const harnesses = fs
   .readdirSync(corpus, { withFileTypes: true })

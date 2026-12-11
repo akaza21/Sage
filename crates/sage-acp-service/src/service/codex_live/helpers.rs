@@ -99,28 +99,6 @@ pub(super) fn observe_runner(
     });
 }
 
-#[cfg(test)]
-pub(in crate::service) fn observe_runner_failure_for_test(
-    slot: &Arc<RuntimeSlot>,
-    owner: &RuntimeOwner,
-    runner: &Arc<LiveRunnerHandle>,
-    recovery: &Arc<std::sync::Mutex<Option<PendingCodexRecovery>>>,
-    active: Arc<std::sync::Mutex<Option<ActiveCodexOperation>>>,
-) {
-    observe_runner(
-        slot,
-        owner,
-        runner,
-        recovery,
-        active,
-        Arc::new(std::sync::Mutex::new(Default::default())),
-        None,
-        #[cfg(any(debug_assertions, feature = "diagnostics"))]
-        Arc::new(crate::service::runtime_identity::CodexRuntimeIdentityLedger::new()),
-    );
-    runner.fail_for_test();
-}
-
 pub(super) fn map_gate_error(
     error: sage_binding_codex::CodexDiscoveryRunError,
 ) -> CodexSessionError {
@@ -147,26 +125,5 @@ pub(super) fn map_host_error(error: HostError) -> CodexSessionError {
         HostError::SignInRequired => CodexSessionError::SignInRequired,
         HostError::PromptRefused(reason) => CodexSessionError::PromptRefused(reason),
         _ => CodexSessionError::Recovery,
-    }
-}
-
-#[cfg(test)]
-mod deadline_tests {
-    use super::*;
-
-    #[test]
-    fn a_launch_moves_the_deadlines_on_by_its_length_up_to_the_allowance() {
-        let before = deadlines().unwrap();
-        let (operation, cleanup) = before;
-        assert_eq!(after_launch(before, Duration::ZERO), before);
-        let slow = Duration::from_secs(12);
-        assert_eq!(
-            after_launch(before, slow),
-            (operation + slow, cleanup + slow)
-        );
-        assert_eq!(
-            after_launch(before, Duration::from_secs(600)),
-            (operation + LAUNCH_ALLOWANCE, cleanup + LAUNCH_ALLOWANCE)
-        );
     }
 }

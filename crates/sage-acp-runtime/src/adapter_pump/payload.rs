@@ -15,16 +15,6 @@ std::thread_local! {
     static PAYLOAD_HASH_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-#[cfg(test)]
-pub(super) fn reset_payload_hash_count() {
-    PAYLOAD_HASH_COUNT.with(|c| c.set(0));
-}
-
-#[cfg(test)]
-pub(super) fn payload_hash_count() -> usize {
-    PAYLOAD_HASH_COUNT.with(std::cell::Cell::get)
-}
-
 fn finish(writer: PayloadWriter) -> Result<(Option<String>, PayloadMeasurement), AdapterPumpError> {
     writer.finish().ok_or(AdapterPumpError::BatchCapacity)
 }

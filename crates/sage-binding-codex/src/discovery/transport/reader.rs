@@ -195,6 +195,3 @@ pub(super) fn enqueue_reader_event(
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

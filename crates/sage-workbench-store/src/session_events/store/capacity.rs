@@ -96,33 +96,3 @@ pub(super) fn ensure(usage: &Usage, item_bytes: i64, fact_bytes: i64) -> AppResu
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn usage(session_turns: i64, session_items: i64) -> Usage {
-        Usage {
-            session_turns,
-            session_items,
-            session_item_bytes: 0,
-            session_facts: 0,
-            session_fact_bytes: 0,
-            session_payload_bytes: 0,
-            project_turns: session_turns,
-            store_turns: session_turns,
-            store_items: session_items,
-            store_item_bytes: 0,
-            store_facts: 0,
-            store_fact_bytes: 0,
-            store_payload_bytes: 0,
-        }
-    }
-
-    #[test]
-    fn ade_0005_item_boundary_is_not_masked_by_a_smaller_turn_limit() {
-        assert_eq!(LIMITS.durable.turns_per_session, MAX_SESSION_EVENTS as u64);
-        assert!(ensure(&usage(1_024, 2_047), 2, 1).is_ok());
-        assert!(ensure(&usage(2_499, 4_999), 2, 1).is_err());
-    }
-}

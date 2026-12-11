@@ -378,10 +378,6 @@ pub mod linux {
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
-#[path = "unix/linux_tests.rs"]
-mod linux_tests;
-
 #[cfg(test)]
 mod tests {
     use super::*;

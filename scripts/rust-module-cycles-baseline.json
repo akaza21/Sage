@@ -1,43 +1,21 @@
 {
-  "total": 138,
+  "total": 142,
   "crates": {
-    "sage": {
-      "count": 19,
-      "pairs": [
-        "sage_lib::browser::clear_data <-> sage_lib::browser::lifecycle",
-        "sage_lib::browser::clear_data <-> sage_lib::browser::lifecycle::close_tab",
-        "sage_lib::browser::devtools::developer_session::completion <-> sage_lib::browser::devtools::developer_session::native",
-        "sage_lib::browser::devtools::developer_session::completion <-> sage_lib::browser::devtools::developer_session::slot",
-        "sage_lib::browser::devtools::developer_session::native <-> sage_lib::browser::devtools::developer_session::slot",
-        "sage_lib::browser::lifecycle <-> sage_lib::browser::residency",
-        "sage_lib::browser::lifecycle <-> sage_lib::browser::session_anchor",
-        "sage_lib::browser::lifecycle <-> sage_lib::browser::virtual_pool",
-        "sage_lib::browser::lifecycle::builder <-> sage_lib::browser::lifecycle::close_tab",
-        "sage_lib::browser::navigation::emit <-> sage_lib::browser::navigation::status",
-        "sage_lib::browser::popups::native <-> sage_lib::browser::popups::opener",
-        "sage_lib::browser::site_permissions::commands <-> sage_lib::browser::site_permissions::native",
-        "sage_lib::commands::chat::archive <-> sage_lib::state",
-        "sage_lib::commands::project::app_preview::runtime::lifecycle <-> sage_lib::commands::project::app_preview::runtime::lifecycle_active",
-        "sage_lib::commands::project::app_preview::runtime::lifecycle <-> sage_lib::commands::project::app_preview::runtime::lifecycle_cleanup",
-        "sage_lib::commands::project::app_preview::runtime::lifecycle <-> sage_lib::commands::project::app_preview::runtime::lifecycle_slot",
-        "sage_lib::commands::project::app_preview::runtime::lifecycle <-> sage_lib::commands::project::app_preview::runtime::lifecycle_start",
-        "sage_lib::commands::project::app_preview::runtime::lifecycle_process <-> sage_lib::commands::project::app_preview::runtime::lifecycle_start",
-        "sage_lib::voice_input::download <-> sage_lib::voice_input::download_http"
-      ]
-    },
     "sage-acp-core": {
-      "count": 10,
+      "count": 12,
       "pairs": [
         "sage_acp_core::adapter::batch_builder <-> sage_acp_core::adapter::held",
         "sage_acp_core::adapter::batch_builder <-> sage_acp_core::adapter::model",
         "sage_acp_core::adapter::held <-> sage_acp_core::adapter::model",
+        "sage_acp_core::adapter::model <-> sage_acp_core::adapter::safe_reply",
         "sage_acp_core::command_list::entry <-> sage_acp_core::command_list::placement",
         "sage_acp_core::process::platform <-> sage_acp_core::process::unix::reap",
         "sage_acp_core::process::platform <-> sage_acp_core::process::windows",
         "sage_acp_core::process::platform <-> sage_acp_core::process::windows::recovery",
         "sage_acp_core::process::unix::containment <-> sage_acp_core::process::unix::spawn",
         "sage_acp_core::redaction::text::prose <-> sage_acp_core::redaction::text::secrets",
-        "sage_acp_core::resource_mapper::content_digest <-> sage_acp_core::resource_mapper::diff_context"
+        "sage_acp_core::resource_mapper::content_digest <-> sage_acp_core::resource_mapper::diff_context",
+        "sage_acp_core::transport::diagnostic <-> sage_acp_core::transport::envelope::types"
       ]
     },
     "sage-acp-protocol": {
@@ -45,9 +23,12 @@
       "pairs": []
     },
     "sage-acp-runtime": {
-      "count": 14,
+      "count": 17,
       "pairs": [
+        "sage_acp_runtime::activation_pump::egress <-> sage_acp_runtime::activation_pump::ingress",
+        "sage_acp_runtime::activation_pump::egress <-> sage_acp_runtime::activation_pump::models",
         "sage_acp_runtime::activation_pump::ingress <-> sage_acp_runtime::activation_pump::models",
+        "sage_acp_runtime::adapter_pump::payload <-> sage_acp_runtime::adapter_pump::payload_degrade",
         "sage_acp_runtime::coordinator::harness <-> sage_acp_runtime::coordinator::prepare",
         "sage_acp_runtime::coordinator::harness <-> sage_acp_runtime::coordinator::turn_control",
         "sage_acp_runtime::coordinator::prepare <-> sage_acp_runtime::coordinator::turn_control",
@@ -195,10 +176,6 @@
       "count": 0,
       "pairs": []
     },
-    "sage-dev-bridge": {
-      "count": 0,
-      "pairs": []
-    },
     "sage-domain": {
       "count": 0,
       "pairs": []
@@ -211,6 +188,28 @@
       "count": 1,
       "pairs": [
         "sage_git::status <-> sage_git::status_cache"
+      ]
+    },
+    "sage-gpui": {
+      "count": 17,
+      "pairs": [
+        "sage_gpui::agent::right_pane::changes <-> sage_gpui::agent::right_pane::popovers",
+        "sage_gpui::agent::sidebar::chat_menu <-> sage_gpui::agent::sidebar::menus",
+        "sage_gpui::agent::sidebar::menus <-> sage_gpui::agent::sidebar::options_menu",
+        "sage_gpui::agent::sidebar::menus <-> sage_gpui::agent::sidebar::project_menu",
+        "sage_gpui::browser::chromium <-> sage_gpui::browser::dom_scripts",
+        "sage_gpui::browser::preview <-> sage_gpui::browser::preview_fallback",
+        "sage_gpui::editor::code_tab <-> sage_gpui::editor::code_tab_bar",
+        "sage_gpui::editor::code_tab <-> sage_gpui::editor::code_tab_find",
+        "sage_gpui::editor::diff_inline <-> sage_gpui::editor::diff_tab",
+        "sage_gpui::editor::diff_render <-> sage_gpui::editor::diff_tab",
+        "sage_gpui::editor::rail <-> sage_gpui::editor::rail_explorer",
+        "sage_gpui::editor::rail <-> sage_gpui::editor::rail_git",
+        "sage_gpui::editor::rail <-> sage_gpui::editor::rail_outline",
+        "sage_gpui::editor::rail <-> sage_gpui::editor::rail_search",
+        "sage_gpui::editor::rail_git <-> sage_gpui::editor::rail_rows",
+        "sage_gpui::shell::commands <-> sage_gpui::shell::overlays",
+        "sage_gpui::shell::overlays <-> sage_gpui::shell::quick_open"
       ]
     },
     "sage-harness-catalog": {
@@ -246,8 +245,10 @@
       "pairs": []
     },
     "sage-ui-model": {
-      "count": 0,
-      "pairs": []
+      "count": 1,
+      "pairs": [
+        "sage_ui_model::chat_turn <-> sage_ui_model::chat_turn_projection"
+      ]
     },
     "sage-voice": {
       "count": 0,

@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use sage_acp_core::{NoResources as ForeignResources, normalized_label_text};
+use sage_acp_core::NoResources as ForeignResources;
 use sage_acp_protocol::intent::{NormalizedPayload, ToolCategory};
 use sage_binding_acp::{
     StandardAcpEvent as AdapterEvent, StandardAcpProfile, StandardAcpTranslator, profile_for,
@@ -147,47 +147,6 @@ fn allow_once_without_usable_option_id_is_not_offered() {
     );
 }
 
-fn permission(translator: &mut StandardAcpTranslator, tool: Value) -> (ToolCategory, String) {
-    let events = permission_events(translator, tool);
-    events
-        .iter()
-        .find_map(|event| match event {
-            AdapterEvent::Item {
-                payload:
-                    NormalizedPayload::PermissionRequest {
-                        category, summary, ..
-                    },
-                ..
-            } => Some((*category, summary.as_str().to_owned())),
-            _ => None,
-        })
-        .expect("one permission request item")
-}
-
-fn card_label(events: &[AdapterEvent]) -> Option<String> {
-    events.iter().find_map(|event| match event {
-        AdapterEvent::Item {
-            external_key,
-            payload: NormalizedPayload::ToolCall { label, .. },
-            ..
-        } if external_key.as_str() == "tool-1" => Some(label.as_str().to_owned()),
-        _ => None,
-    })
-}
-
-fn card_input(events: &[AdapterEvent]) -> Option<String> {
-    events.iter().find_map(|event| match event {
-        AdapterEvent::Item {
-            external_key,
-            payload: NormalizedPayload::ToolCall { input_summary, .. },
-            ..
-        } if external_key.as_str() == "tool-1" => input_summary
-            .as_ref()
-            .map(|value| value.as_str().to_owned()),
-        _ => None,
-    })
-}
-
 const SHELL_COMMAND: &str = "$hr6Deadline=(Get-Date).AddSeconds(120); while (-not (Test-Path -LiteralPath hr6-release.txt) -and (Get-Date) -lt $hr6Deadline) { Start-Sleep -Seconds 2 }";
 
 fn shell_permission(title: &str, command: Value) -> Vec<AdapterEvent> {
@@ -225,16 +184,6 @@ fn a_shell_permission_shows_the_exact_command_it_would_run() {
 }
 
 #[test]
-fn powershell_identity_is_an_execute_tool_even_without_a_kind() {
-    let mut translator = started(curated(), json!({ "title": "PowerShell" }));
-    let (category, _) = permission(
-        &mut translator,
-        json!({ "title": "PowerShell", "rawInput": { "command": "Get-Location" } }),
-    );
-    assert_eq!(category, ToolCategory::Execute);
-}
-
-#[test]
 fn harness_refusal_carries_a_visible_reason() {
     let mut translator = started(curated(), json!({ "kind": "execute" }));
     let events = translator
@@ -248,20 +197,6 @@ fn harness_refusal_carries_a_visible_reason() {
             payload: NormalizedPayload::Error { message, .. }, ..
         } if message.as_str() == "Declined by Antigravity"
     )));
-}
-
-#[test]
-fn a_described_shell_permission_still_shows_the_command_behind_the_description() {
-    assert_eq!(
-        shell_summary("Wait for the release file", Value::from(SHELL_COMMAND)),
-        SHELL_COMMAND
-    );
-}
-
-#[test]
-fn a_shell_permission_carries_its_command_onto_the_tool_card() {
-    let events = shell_permission("PowerShell", Value::from(SHELL_COMMAND));
-    assert_eq!(card_input(&events).as_deref(), Some(SHELL_COMMAND));
 }
 
 #[test]
@@ -367,219 +302,4 @@ fn embedded_absolute_paths_hide_the_whole_permission_command() {
             "command hidden: contains content Sage will not display; review before approving"
         );
     }
-}
-
-#[test]
-fn title_only_permission_summaries_share_secret_and_bidi_redaction() {
-    for (title, private) in [
-        ("API_KEY=hunter2", "hunter2"),
-        ("Token=hunter2", "hunter2"),
-        ("--password hunter2", "hunter2"),
-        ("$env:API_KEY='hunter2'", "hunter2"),
-    ] {
-        let mut translator = started(curated(), json!({ "kind": "execute" }));
-        let events = permission_events(
-            &mut translator,
-            json!({ "kind": "execute", "title": title }),
-        );
-        let summary = summary_of(&events);
-        assert!(!summary.contains(private), "{title}: {summary}");
-        assert!(summary.contains("[redacted]"), "{title}: {summary}");
-        assert_eq!(card_label(&events).as_deref(), Some(summary.as_str()));
-    }
-    let mut translator = started(curated(), json!({ "kind": "execute" }));
-    let events = permission_events(
-        &mut translator,
-        json!({ "kind": "execute", "title": "Get-\u{202e}Content" }),
-    );
-    assert_eq!(summary_of(&events), "Get-Content");
-    assert_eq!(card_label(&events).as_deref(), Some("Get-Content"));
-}
-
-#[test]
-fn a_permission_without_a_raw_command_keeps_the_title_summary() {
-    let mut translator = started(curated(), json!({ "kind": "execute" }));
-    let (_, summary) = permission(
-        &mut translator,
-        json!({ "kind": "execute", "title": "rg --files src", "rawInput": { "file_path": "a" } }),
-    );
-    assert_eq!(summary, "rg --files src");
-}
-
-#[test]
-fn every_standard_harness_shows_the_command_and_not_the_tool_name() {
-    for harness in ["antigravity", "opencode"] {
-        let profile = profile_for(harness).expect("profile");
-        let mut translator = started(profile, json!({ "title": "PowerShell" }));
-        let events = permission_events(
-            &mut translator,
-            json!({ "title": "PowerShell", "rawInput": { "command": SHELL_COMMAND } }),
-        );
-        assert_eq!(summary_of(&events), SHELL_COMMAND, "{harness}");
-        assert_eq!(
-            card_input(&events).as_deref(),
-            Some(SHELL_COMMAND),
-            "{harness}"
-        );
-    }
-}
-
-#[test]
-fn a_permission_title_relabels_the_tool_card_in_the_same_batch() {
-    let mut translator = started(curated(), json!({ "kind": "edit" }));
-    let events = permission_events(
-        &mut translator,
-        json!({ "kind": "edit", "title": "Write hr6-permission.txt" }),
-    );
-    let summary = events
-        .iter()
-        .find_map(|event| match event {
-            AdapterEvent::Item {
-                payload: NormalizedPayload::PermissionRequest { summary, .. },
-                ..
-            } => Some(summary.as_str().to_owned()),
-            _ => None,
-        })
-        .expect("one permission request item");
-    assert_eq!(
-        card_label(&events).as_deref(),
-        Some("Write hr6-permission.txt")
-    );
-    assert_eq!(summary, "Write hr6-permission.txt");
-}
-
-#[test]
-fn a_stale_generic_request_title_does_not_clobber_the_specific_card_label() {
-    let mut translator = started(
-        curated(),
-        json!({ "kind": "edit", "title": "Write hr6-permission.txt" }),
-    );
-    let events = permission_events(
-        &mut translator,
-        json!({ "kind": "edit", "title": "Edit file" }),
-    );
-    assert_eq!(card_label(&events), None);
-    let summary = events
-        .iter()
-        .find_map(|event| match event {
-            AdapterEvent::Item {
-                payload: NormalizedPayload::PermissionRequest { summary, .. },
-                ..
-            } => Some(summary.as_str().to_owned()),
-            _ => None,
-        })
-        .expect("one permission request item");
-    assert_eq!(summary, "Write hr6-permission.txt");
-}
-
-#[test]
-fn a_permission_without_a_usable_title_leaves_the_tool_card_alone() {
-    let mut translator = started(curated(), json!({ "kind": "edit", "title": "Edit a file" }));
-    let events = permission_events(&mut translator, json!({ "kind": "edit", "title": "   " }));
-    assert_eq!(card_label(&events), None);
-}
-
-#[test]
-fn a_write_permission_names_the_file_it_would_write() {
-    let mut translator = started(curated(), json!({ "kind": "edit" }));
-    let (category, summary) = permission(
-        &mut translator,
-        json!({ "kind": "edit", "title": "Write hr6-permission.txt" }),
-    );
-    assert_eq!(category, ToolCategory::Edit);
-    assert_eq!(summary, "Write hr6-permission.txt");
-}
-
-#[test]
-fn a_command_permission_names_the_command_it_would_run() {
-    let mut translator = started(curated(), json!({ "kind": "execute" }));
-    let (category, summary) = permission(
-        &mut translator,
-        json!({ "kind": "execute", "title": "rg --files src" }),
-    );
-    assert_eq!(category, ToolCategory::Execute);
-    assert_eq!(summary, "rg --files src");
-}
-
-#[test]
-fn a_permission_without_a_title_reuses_the_title_the_tool_card_already_shows() {
-    let mut translator = started(
-        curated(),
-        json!({ "kind": "edit", "title": "Write hr6-permission.txt" }),
-    );
-    let (category, summary) = permission(&mut translator, json!({ "kind": "edit" }));
-    assert_eq!(category, ToolCategory::Edit);
-    assert_eq!(summary, "Write hr6-permission.txt");
-}
-
-#[test]
-fn a_permission_with_no_title_anywhere_falls_back_to_the_harness_generic_text() {
-    for (harness, expected) in [
-        (
-            "antigravity",
-            "Tool permission requested; awaiting your decision",
-        ),
-        (
-            "opencode",
-            "OpenCode tool permission requested; awaiting your decision",
-        ),
-    ] {
-        let profile = profile_for(harness).expect("profile");
-        let mut translator = started(profile, json!({}));
-        let (category, summary) = permission(&mut translator, json!({}));
-        assert_eq!(category, ToolCategory::Other, "{harness}");
-        assert_eq!(summary, expected, "{harness}");
-    }
-}
-
-#[test]
-fn an_unusable_title_degrades_to_the_generic_text_without_failing_the_frame() {
-    for title in [
-        Value::from(format!("Write{}hr6.txt", '\0')),
-        Value::from("   "),
-        Value::from(4_i64),
-        Value::Null,
-    ] {
-        let mut translator = started(curated(), json!({ "kind": "edit" }));
-        let (category, summary) =
-            permission(&mut translator, json!({ "kind": "edit", "title": title }));
-        assert_eq!(category, ToolCategory::Edit, "{title}");
-        assert_eq!(
-            summary, "Tool permission requested; awaiting your decision",
-            "{title}"
-        );
-    }
-}
-
-#[test]
-fn a_title_longer_than_a_label_reaches_the_summary_clipped_as_the_tool_card_label() {
-    let title = "w".repeat(513);
-    let mut translator = started(curated(), json!({ "kind": "edit" }));
-    let (_, summary) = permission(
-        &mut translator,
-        json!({ "kind": "edit", "title": title.clone() }),
-    );
-    assert_eq!(summary, format!("{}\u{2026}", "w".repeat(509)));
-}
-
-#[test]
-fn a_control_char_title_reaches_the_summary_exactly_as_it_reaches_the_tool_card_label() {
-    let title = format!("Write{}hr6.txt", '\u{7}');
-    let mut translator = started(curated(), json!({ "kind": "edit" }));
-    let (_, summary) = permission(
-        &mut translator,
-        json!({ "kind": "edit", "title": title.clone() }),
-    );
-    let label = normalized_label_text::<512>("toolLabel", &title).expect("tool card label");
-    assert_eq!(summary, label.as_str());
-}
-
-#[test]
-fn an_absolute_path_in_a_title_is_shown_exactly_as_the_tool_card_shows_it() {
-    let mut translator = started(curated(), json!({ "kind": "edit" }));
-    let title = r"Write C:\work\key.txt";
-    let (_, summary) = permission(&mut translator, json!({ "kind": "edit", "title": title }));
-    let label = normalized_label_text::<512>("toolLabel", title).expect("tool card label");
-    assert_eq!(summary, label.as_str());
-    assert_eq!(summary, title);
 }

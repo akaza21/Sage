@@ -56,13 +56,9 @@ mod page_bytes;
 pub(crate) use live_lanes::ChatRuntimeRelease;
 pub use live_lanes::{LIVE_RUNTIME_LANES, explicit_close_deadline};
 mod permission;
-mod view_model;
-#[cfg(all(test, feature = "fixture"))]
-pub(crate) use permission::tests::support::{
-    admit_permission_request, service_with_pending_requests,
-};
 mod session;
 mod session_close;
+mod view_model;
 pub use chat_fork::ChatForkError;
 pub use native_read::NativeReadError;
 pub use permission::{PermissionDecisionIntent, PermissionDecisionResponse};
@@ -186,22 +182,6 @@ pub struct AcpService {
 }
 
 impl AcpService {
-    #[cfg(all(test, windows))]
-    pub(crate) fn last_shutdown_stage(&self) -> &'static str {
-        *self
-            .last_shutdown_stage
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    #[cfg(all(test, windows))]
-    pub(crate) fn last_cancel_stage(&self) -> &'static str {
-        *self
-            .last_cancel_stage
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
     #[cfg(all(test, windows))]
     fn record_shutdown_stage(&self, stage: &'static str) {
         *self
@@ -411,6 +391,3 @@ impl AcpService {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

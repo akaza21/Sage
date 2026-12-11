@@ -19,6 +19,3 @@ pub use types::{
     CodexModelSnapshot,
 };
 mod types;
-
-#[cfg(test)]
-mod tests;

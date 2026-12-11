@@ -1,0 +1,359 @@
+//! In-process backend runtime seam wrapping Sage's pure-Rust crates.
+//!
+//! Split cleanly into `mod.rs` (lifecycle, bootstrap, harnesses, resources, pinned apps),
+//! `acp.rs` (projects, chats & ACP turn dispatch), `workspace.rs` (atomic `sage-editor`
+//! & bounded walks), and `git.rs` (Git CLI facade).
+
+mod acp;
+mod external_vault;
+mod git;
+mod model_discovery;
+mod passwords;
+mod workspace;
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use sage_acp_core::ProjectionChangedV1;
+use sage_acp_runtime::{NotificationError, NotificationSink, NotificationSinkFuture};
+use sage_acp_service::{AcpService, BindingRegistry, ServiceHostConfig};
+use sage_acp_store::open_migrated_database;
+use sage_core::error::{AppError, AppResult};
+use sage_db::database::{Database, DatabaseOptions};
+use sage_db::physical_storage::StorageLimits;
+use sage_domain::harness::HarnessDefinition;
+use sage_domain::project::BootstrapSnapshot;
+use sage_harness_catalog::HarnessCatalog;
+use sage_resource_monitor::{ResourceMonitor, ResourceSnapshot};
+use sage_terminal::TerminalSessionPort;
+use sage_workbench_store::{
+    PinnedAppIconKind, PinnedAppRecord, PinnedAppScope, PinnedAppStore, ProjectRegistryStore,
+    SettingsStore, SideChatStore, WorkbenchStore, canonical_app_origin, default_access_for_url,
+    sanitize_pinned_app_title,
+};
+use sage_workspace::Workspace;
+use tokio::sync::broadcast;
+use uuid::Uuid;
+
+pub use passwords::{
+    CredentialSource, ExternalCliStatus, ExternalVaultProvider, OriginCredential,
+    exact_autofill_origin, probe_external_vault_clis,
+};
+pub use workspace::{
+    MAX_EXPLORER_ENTRIES, MAX_GIT_CHANGES, MAX_SEARCH_MATCHES, SearchHit, validate_safe_svg_bytes,
+};
+
+/// Live events pushed from Rust backend services to the GPUI UI layer.
+#[derive(Debug, Clone)]
+pub enum BackendEvent {
+    ProjectionChanged { project_id: String, chat_id: String },
+    HarnessesUpdated,
+    Toast { message: String, is_error: bool },
+    Resync,
+}
+
+struct GpuiProjectionSink {
+    tx: broadcast::Sender<BackendEvent>,
+}
+
+impl NotificationSink for GpuiProjectionSink {
+    fn publish<'a>(&'a self, event: ProjectionChangedV1) -> NotificationSinkFuture<'a> {
+        let tx = self.tx.clone();
+        Box::pin(async move {
+            let _ = tx.send(BackendEvent::ProjectionChanged {
+                project_id: event.project_id.as_str().to_owned(),
+                chat_id: event.chat_id.as_str().to_owned(),
+            });
+            Ok::<(), NotificationError>(())
+        })
+    }
+}
+
+/// Shared, thread-safe handle to all Sage backend engines.
+#[derive(Clone)]
+pub struct BackendRuntime {
+    pub(super) inner: Arc<RuntimeInner>,
+}
+
+pub(super) struct RuntimeInner {
+    pub profile_dir: PathBuf,
+    pub tokio: tokio::runtime::Runtime,
+    pub database: Database,
+    pub settings: SettingsStore,
+    pub acp: AcpService,
+    pub harnesses: HarnessCatalog,
+    pub terminals: TerminalSessionPort,
+    pub passwords: sage_browser::PasswordsState,
+    pub vault_provider: Mutex<ExternalVaultProvider>,
+    pub resource_monitor: Mutex<ResourceMonitor>,
+    pub events: broadcast::Sender<BackendEvent>,
+}
+
+impl BackendRuntime {
+    pub fn open_default() -> AppResult<Self> {
+        let profile_dir = resolve_profile_dir();
+        std::fs::create_dir_all(&profile_dir)?;
+        Self::open_in(profile_dir)
+    }
+
+    pub fn open_in(profile_dir: PathBuf) -> AppResult<Self> {
+        std::fs::create_dir_all(&profile_dir)?;
+        let tokio = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .thread_name("sage-backend")
+            .build()
+            .map_err(|err| AppError::InvalidRequest(format!("tokio runtime init failed: {err}")))?;
+
+        let db_path = profile_dir.join("sage.db");
+        let database = open_migrated_database(
+            &db_path,
+            DatabaseOptions {
+                reader_busy_timeout: sage_workbench_store::READER_BUSY_TIMEOUT,
+                storage_limits: StorageLimits::production(),
+            },
+        )?;
+        let _ = database.purge_side_chats();
+        sage_workbench_store::cleanup_empty_private_chats(&database);
+
+        let settings = SettingsStore::open(&profile_dir.join("settings.db"))?;
+        let (events, _) = broadcast::channel(256);
+        let registry = Arc::new(BindingRegistry::default());
+        let title_settings = settings.clone();
+        let acp = AcpService::new_with_notification_sink_and_registry(
+            database.clone(),
+            Arc::new(GpuiProjectionSink { tx: events.clone() }),
+            registry.clone(),
+            ServiceHostConfig {
+                host: None,
+                title_settings: Some(Arc::new(move || title_settings.title_preferences().ok())),
+            },
+        )
+        .map_err(|_| {
+            AppError::InvalidRequest(
+                "bounded ACP restart recovery failed; history preserved".into(),
+            )
+        })?;
+        acp.enable_agents_mcp();
+        acp.acknowledge_projection_bootstrap();
+
+        let harnesses = HarnessCatalog::with_registry(registry);
+        let passwords = sage_browser::PasswordsState::new(&profile_dir.join("passwords"));
+        let vault_provider = Mutex::new(passwords::load_vault_provider(&profile_dir));
+
+        Ok(Self {
+            inner: Arc::new(RuntimeInner {
+                profile_dir,
+                tokio,
+                database,
+                settings,
+                acp,
+                harnesses,
+                terminals: TerminalSessionPort::desktop(),
+                passwords,
+                vault_provider,
+                resource_monitor: Mutex::new(ResourceMonitor::new()),
+                events,
+            }),
+        })
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<BackendEvent> {
+        self.inner.events.subscribe()
+    }
+
+    pub fn emit(&self, event: BackendEvent) {
+        let _ = self.inner.events.send(event);
+    }
+
+    pub fn profile_dir(&self) -> &Path {
+        &self.inner.profile_dir
+    }
+
+    pub fn database(&self) -> &Database {
+        &self.inner.database
+    }
+
+    pub fn settings(&self) -> &SettingsStore {
+        &self.inner.settings
+    }
+
+    pub fn acp(&self) -> &AcpService {
+        &self.inner.acp
+    }
+
+    pub fn harnesses(&self) -> &HarnessCatalog {
+        &self.inner.harnesses
+    }
+
+    pub fn terminals(&self) -> &TerminalSessionPort {
+        &self.inner.terminals
+    }
+
+    pub fn passwords(&self) -> &sage_browser::PasswordsState {
+        &self.inner.passwords
+    }
+
+    pub fn tokio_handle(&self) -> tokio::runtime::Handle {
+        self.inner.tokio.handle().clone()
+    }
+
+    pub fn bootstrap(&self) -> AppResult<BootstrapSnapshot> {
+        self.inner
+            .database
+            .bootstrap_snapshot_with_catalog(&self.inner.harnesses)
+    }
+
+    /// Runs non-blocking CLI harness presence + version discovery on a background thread.
+    pub fn spawn_harness_discovery(&self) {
+        let rt = self.clone();
+        std::thread::Builder::new()
+            .name("sage-harness-discovery".into())
+            .spawn(move || {
+                let _lock = rt.inner.harnesses.lock_rediscovery();
+                let overrides: HashMap<String, PathBuf> = rt
+                    .inner
+                    .settings
+                    .harness_overrides()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|ov| {
+                        ov.binary_path
+                            .map(|path| (ov.harness_id, PathBuf::from(path)))
+                    })
+                    .collect();
+                let discovered =
+                    sage_acp_core::discover_installed_harness_presence_with_overrides(&overrides);
+                rt.inner.harnesses.apply_discovery_with_sources(discovered);
+                rt.emit(BackendEvent::HarnessesUpdated);
+            })
+            .ok();
+    }
+
+    pub fn harness_definitions(&self) -> Vec<HarnessDefinition> {
+        self.inner.harnesses.definitions()
+    }
+
+    pub fn sample_resources(&self) -> ResourceSnapshot {
+        let monitor = self
+            .inner
+            .resource_monitor
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        monitor.sample()
+    }
+
+    pub fn pinned_apps(&self, project_id: Option<&str>) -> Vec<PinnedAppRecord> {
+        let path = self
+            .inner
+            .profile_dir
+            .join(sage_workbench_store::PINNED_APPS_FILE_NAME);
+        PinnedAppStore::open(&path)
+            .list_for_project(project_id)
+            .unwrap_or_default()
+    }
+
+    pub fn add_pinned_app(
+        &self,
+        title: &str,
+        raw_url: &str,
+        project_id: Option<&str>,
+    ) -> AppResult<Vec<PinnedAppRecord>> {
+        let (parsed, allowed_origin) =
+            canonical_app_origin(raw_url).map_err(|e| AppError::InvalidRequest(e.to_string()))?;
+        let fallback_host = parsed.host_str().unwrap_or("app");
+        let now = sage_core::time::now_millis();
+        let path = self
+            .inner
+            .profile_dir
+            .join(sage_workbench_store::PINNED_APPS_FILE_NAME);
+        let store = PinnedAppStore::open(&path);
+        let record = PinnedAppRecord {
+            id: format!("app-{}", Uuid::new_v4()),
+            title: sanitize_pinned_app_title(title, fallback_host),
+            url: parsed.to_string(),
+            allowed_origin,
+            icon_kind: PinnedAppIconKind::Monogram,
+            icon_value: title.chars().next().map(|c| c.to_uppercase().to_string()),
+            scope: PinnedAppScope::Global,
+            project_id: None,
+            agent_access: default_access_for_url(&parsed),
+            keep_alive: false,
+            sort_order: 0,
+            last_active_at: now,
+            created_at: now,
+        };
+        store
+            .insert(record)
+            .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
+        store
+            .list_for_project(project_id)
+            .map_err(|e| AppError::InvalidRequest(e.to_string()))
+    }
+
+    pub fn delete_pinned_app(
+        &self,
+        id: &str,
+        project_id: Option<&str>,
+    ) -> AppResult<Vec<PinnedAppRecord>> {
+        let path = self
+            .inner
+            .profile_dir
+            .join(sage_workbench_store::PINNED_APPS_FILE_NAME);
+        let store = PinnedAppStore::open(&path);
+        store
+            .delete(id)
+            .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
+        store
+            .list_for_project(project_id)
+            .map_err(|e| AppError::InvalidRequest(e.to_string()))
+    }
+
+    /// Opens a workspace root after verifying that `root_id` belongs to `project_id`.
+    pub fn workspace_for_root(&self, project_id: &str, root_id: &str) -> AppResult<Workspace> {
+        let roots = self.inner.database.root_records(project_id)?;
+        let record = roots
+            .into_iter()
+            .find(|r| r.id == root_id)
+            .ok_or_else(|| AppError::InvalidRequest("root does not belong to project".into()))?;
+        Workspace::open(project_id, &record.id, Path::new(&record.absolute_path))
+    }
+
+    pub fn primary_workspace(&self, project_id: &str) -> AppResult<Workspace> {
+        let roots = self.inner.database.root_records(project_id)?;
+        let first = roots
+            .first()
+            .ok_or_else(|| AppError::InvalidRequest("project has no roots".into()))?;
+        Workspace::open(project_id, &first.id, Path::new(&first.absolute_path))
+    }
+}
+
+fn resolve_profile_dir() -> PathBuf {
+    if let Some(explicit) = std::env::var_os("SAGE_PROFILE_DIR") {
+        return PathBuf::from(explicit);
+    }
+    #[cfg(windows)]
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        return PathBuf::from(appdata).join("Sage").join("profile");
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(home) = std::env::var_os("HOME") {
+        return PathBuf::from(home)
+            .join("Library")
+            .join("Application Support")
+            .join("Sage")
+            .join("profile");
+    }
+    if let Some(xdg) = std::env::var_os("XDG_DATA_HOME") {
+        return PathBuf::from(xdg).join("sage").join("profile");
+    }
+    std::env::var_os("HOME")
+        .map(|h| {
+            PathBuf::from(h)
+                .join(".local")
+                .join("share")
+                .join("sage")
+                .join("profile")
+        })
+        .unwrap_or_else(|| std::env::temp_dir().join("sage-profile"))
+}

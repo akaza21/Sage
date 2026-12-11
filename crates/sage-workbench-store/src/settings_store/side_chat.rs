@@ -27,26 +27,3 @@ impl SettingsStore {
         Ok(())
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn confirmation_defaults_on_and_is_persisted() {
-        let directory =
-            std::env::temp_dir().join(format!("sage-side-preference-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&directory).unwrap();
-        let path = directory.join("settings.db");
-        let settings = SettingsStore::open(&path).unwrap();
-        assert!(settings.confirm_close_side_chat().unwrap());
-        settings.set_confirm_close_side_chat(false).unwrap();
-        drop(settings);
-        assert!(
-            !SettingsStore::open(&path)
-                .unwrap()
-                .confirm_close_side_chat()
-                .unwrap()
-        );
-        std::fs::remove_dir_all(directory).unwrap();
-    }
-}

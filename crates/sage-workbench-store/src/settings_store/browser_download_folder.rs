@@ -139,7 +139,3 @@ fn admitted_text(path: &Path) -> AppResult<&str> {
         .filter(|text| path.is_absolute() && (1..=MAX_PATH_BYTES).contains(&text.len()))
         .ok_or_else(|| AppError::InvalidRequest("download path must be absolute".into()))
 }
-
-#[cfg(test)]
-#[path = "browser_download_folder_tests.rs"]
-mod tests;

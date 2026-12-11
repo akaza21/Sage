@@ -1,3 +1,11 @@
+// Pure-Rust repository policy enforcement:
+// - Reviewed process-spawn boundary (no raw Command::new outside reviewed modules)
+// - Bounded queues, channels, and async line readers (AGENTS.md)
+// - Direct SQLite isolation (store crates only), typed crate errors, no prod test doubles
+// - Workspace layering, manifest hygiene, test-support isolation, target-dep hygiene
+// - Workspace dependency pins (no git2, agent-client-protocol, tauri/wry/tao; exact tracing/windows-sys)
+// - 400-line non-comment production cap + line-count ratchet
+
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readFile, readdir } from "node:fs/promises";
@@ -5,11 +13,6 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
-import ts from "typescript";
-
-import { acpTransportParityErrors } from "./acp-transport-parity.mjs";
-import { browserTestPolicyErrors } from "./browser-test-policy.mjs";
-import { cargoFeaturePolicyErrors } from "./cargo-feature-policy.mjs";
 import {
   crateManifestHygieneErrors,
   workspaceLayeringErrors,
@@ -19,50 +22,32 @@ import {
   targetDependencyErrors,
 } from "./cargo-target-deps-policy.mjs";
 import { testSupportGraphErrors } from "./cargo-test-support-policy.mjs";
-import { cssHygienePolicyErrors } from "./css-hygiene-policy.mjs";
-import { cssInlineControlPolicyErrors } from "./css-inline-control-policy.mjs";
-import { cssScalePolicyErrors } from "./css-scale-policy.mjs";
-import { cssTokenPolicyErrors } from "./css-token-policy.mjs";
-import {
-  cssHighlightPolicyErrors,
-  discoverSourceFilesWithCssBound,
-} from "./css-highlight-policy.mjs";
-import { workbenchTransportParityErrors } from "./workbench-transport-parity.mjs";
-import { packageResourcePolicyErrors } from "./package-resource-policy.mjs";
-import { eslintDisableRatchetErrors } from "./eslint-disable-ratchet.mjs";
 import { lineCountRatchetErrors } from "./line-count-ratchet.mjs";
-import {
-  SMALL_TS_FILE_LINE_THRESHOLD,
-  isSmallTsRatchetFile,
-  productionLineCount,
-  smallTsFileRatchetErrors,
-} from "./small-ts-files-ratchet.mjs";
-export {
-  SMALL_TS_FILE_LINE_THRESHOLD,
-  isSmallTsRatchetFile,
-  smallTsFileRatchetErrors,
-};
 import {
   PENDING_DIRECT_SQLITE_FILES,
   PENDING_STRING_ERROR_NEWTYPE_FILES,
   directSqliteErrors,
   pendingRuleErrors,
-  rustSrcIncludeTargetErrors,
   stringErrorNewtypeErrors,
   unboundedStdChannelErrors,
 } from "./rust-source-policy.mjs";
 import {
   isRustTestPath,
+  maskRustLiteralsAndComments,
   rustProductionCode,
   rustTestOnlyFiles,
   splitRustCfgTestItems,
 } from "./lib/rust-source.mjs";
 
-export function rustProductionCapLineCount(source) {
-  return productionLineCount(splitRustCfgTestItems(source).production);
-}
-
-const reviewedSpawnModules = new Map([
+const REVIEWED_SPAWN_MODULES = new Map([
+  [
+    "apps/sage-gpui/src/browser/chromium_launch.rs",
+    "Opt-in headless OS Chromium sidecar with Windows JobBoundary / Linux PR_SET_PDEATHSIG",
+  ],
+  [
+    "apps/sage-gpui/src/runtime/external_vault.rs",
+    "Opt-in external password manager CLI lookup (`op`, `bw`, `rbw`) with 5s timeout, 2 MiB stdout cap, flag rejection, and drop-zeroing",
+  ],
   ["crates/sage-git/src/process.rs", "Git CLI execution boundary"],
   [
     "crates/sage-acp-core/src/process/unix/spawn.rs",
@@ -70,25 +55,12 @@ const reviewedSpawnModules = new Map([
   ],
   ["crates/sage-terminal/src/unix.rs", "User terminal shell launch on Unix"],
   [
-    "src-tauri/src/commands/project/app_preview/runtime/lifecycle.rs",
-    "User-requested app preview server",
-  ],
-  [
     "crates/sage-acp-core/src/harness_discovery/version_probe.rs",
     "Bounded harness version discovery",
   ],
   [
     "crates/sage-workspace/src/search/helper_process.rs",
     "Bounded workspace search helper",
-  ],
-  [
-    "src-tauri/src/voice_input/supervisor.rs",
-    "Out-of-process offline Parakeet voice worker",
-  ],
-  ["src-tauri/src/commands/acp/claude_auth.rs", "Claude Code sign-in"],
-  [
-    "src-tauri/src/commands/acp/standard_auth.rs",
-    "Generic Standard ACP terminal sign-in launcher",
   ],
   [
     "crates/sage-acp-core/src/system_browser.rs",
@@ -136,10 +108,6 @@ const reviewedSpawnModules = new Map([
     "Feature-gated adversarial process fixture",
   ],
   [
-    "src-tauri/src/browser/devtools/cdp_lane/chromium.rs",
-    "Feature-gated Chromium measurement lane",
-  ],
-  [
     "crates/sage-test-support/src/test_executable.rs",
     "Test-only executable fixture writer",
   ],
@@ -153,119 +121,74 @@ const reviewedSpawnModules = new Map([
   ],
 ]);
 
-const frontendSecurityPatterns = [
-  [/\bdangerouslySetInnerHTML\b/u, "dangerouslySetInnerHTML"],
-  [/\.\s*innerHTML\s*=(?!=)/u, "innerHTML assignment"],
-  [/\beval\s*\(/u, "eval"],
-  [/\bnew\s+Function\s*\(/u, "Function constructor"],
-];
-const rustProcessPattern =
+const RUST_PROCESS_PATTERN =
   /\bCommand\s*::\s*new\s*\(|\bstd\s*::\s*process\s*::\s*Command\b/u;
-// Rust sources of the app crate and of every workspace crate.
-const rustSourcePath = /^(?:src-tauri|crates\/[^/]+)\/src\/.+\.rs$/u;
-const testSourcePath =
-  /(?:^|\/)tests(?:\/|\.rs$)|_tests\.rs$|\.test\.[cm]?[jt]sx?$/u;
+const RUST_SOURCE_PATH = /^(?:apps\/sage-gpui|crates\/[^/]+)\/src\/.+\.rs$/u;
+const CRATE_RUST_SOURCE_PATH = /^crates\/[^/]+\/src\/.+\.rs$/u;
+const TEST_SOURCE_PATH = /(?:^|\/)tests(?:\/|\.rs$)|_tests\.rs$/u;
+const TEST_DOUBLE_STRUCT = /\bstruct\s+((?:Fake|Mock|Stub)\w*)/gu;
+const RUST_FN_DECL =
+  /\b(?:pub(?:\s*\([^)]*\))?\s+)?(?:default\s+)?(?:const\s+)?(?:async\s+)?(?:unsafe\s+)?(?:extern(?:\s+[^\s{;]+)?\s+)?fn\s+(?:r#)?(\w+)/gu;
+const UNTYPED_ERRS = new Set([
+  "String",
+  "std::string::String",
+  "alloc::string::String",
+  "()",
+]);
 
-const rustFlatToken =
-  /r(#+)?"[\s\S]*?"\1|"(?:\\[\s\S]|[^"\\])*"|'(?:\\.|[^'\\])'|\/\/[^\n]*/uy;
-const rustBlockCommentOpen = "/*";
-const rustBlockCommentClose = "*/";
+const FORBIDDEN_RUNTIME_PATTERNS = [
+  ["agent_client_protocol::Builder", "ACP runtime Builder"],
+  ["agent_client_protocol::Stdio", "ACP runtime Stdio"],
+  ["agent_client_protocol::ConnectionTo", "ACP runtime ConnectionTo"],
+  ["AsyncBufReadExt::lines", "unbounded async line reader"],
+  ["mpsc::unbounded_channel", "unbounded MPSC channel"],
+  ["EnvFilter", "ambient tracing filter"],
+  ["RUST_LOG", "ambient tracing configuration"],
+];
 
-function blankRustToken(token) {
-  return token.replace(/[^\n]/gu, " ");
+const WINDOWS_FEATURES = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Console",
+  "Win32_System_JobObjects",
+  "Win32_System_Pipes",
+  "Win32_System_Performance",
+  "Win32_System_SystemInformation",
+  "Win32_System_Threading",
+];
+
+function canonicalRelative(value) {
+  return value.split(path.sep).join("/").replace(/^\.\//u, "");
 }
 
-// Returns the end offset of the block comment opening at `start`. Rust block
-// comments nest, so each `/*` needs its own `*/`. An unterminated comment
-// runs to the end of the source.
-function rustBlockCommentEnd(source, start) {
-  let depth = 0;
-  let index = start;
-  while (index < source.length) {
-    if (source.startsWith(rustBlockCommentOpen, index)) {
-      depth += 1;
-      index += rustBlockCommentOpen.length;
-    } else if (source.startsWith(rustBlockCommentClose, index)) {
-      depth -= 1;
-      index += rustBlockCommentClose.length;
-      if (depth === 0) return index;
-    } else {
-      index += 1;
-    }
-  }
-  return source.length;
-}
-
-function maskRustLiteralsAndComments(source) {
-  let masked = "";
-  let index = 0;
-  while (index < source.length) {
-    if (source.startsWith(rustBlockCommentOpen, index)) {
-      const end = rustBlockCommentEnd(source, index);
-      masked += blankRustToken(source.slice(index, end));
-      index = end;
-      continue;
-    }
-    rustFlatToken.lastIndex = index;
-    const token = rustFlatToken.exec(source)?.[0];
-    if (token) {
-      masked += blankRustToken(token);
-      index += token.length;
-    } else {
-      masked += source[index];
-      index += 1;
-    }
-  }
-  return masked;
-}
-
-function rustProductionSource(source) {
-  // Mask literals and comments before balancing test-module braces. Preserve
-  // offsets so a test module cannot hide production code that follows it.
+export function productionLineCount(source) {
   const masked = maskRustLiteralsAndComments(source);
-  const testModule =
-    /#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{/gu;
-  let result = "";
-  let previousEnd = 0;
-  for (const match of masked.matchAll(testModule)) {
-    if (match.index < previousEnd) continue;
-    let end = match.index + match[0].length;
-    let depth = 1;
-    while (end < masked.length && depth > 0) {
-      if (masked[end] === "{") depth += 1;
-      if (masked[end] === "}") depth -= 1;
-      end += 1;
-    }
-    result += masked.slice(previousEnd, match.index);
-    previousEnd = end;
-  }
-  return result + masked.slice(previousEnd);
+  return masked.split(/\r?\n/u).filter((line) => line.trim().length > 0).length;
 }
 
-export function sourceSecurityErrors(file, source) {
+export function rustProductionCapLineCount(source) {
+  return productionLineCount(splitRustCfgTestItems(source).production);
+}
+
+export function sourceSecurityErrors(file, source, testOnly = new Set()) {
   const relative = canonicalRelative(file);
-  if (testSourcePath.test(relative)) return [];
-  if (relative.startsWith("src/")) {
-    return frontendSecurityPatterns
-      .filter(([pattern]) => pattern.test(source))
-      .map(
-        ([, description]) => `${relative} contains forbidden ${description}.`,
-      );
+  if (
+    TEST_SOURCE_PATH.test(relative) ||
+    isRustTestPath(relative) ||
+    testOnly.has(relative)
+  ) {
+    return [];
   }
   if (
-    rustSourcePath.test(relative) &&
-    !reviewedSpawnModules.has(relative) &&
-    rustProcessPattern.test(rustProductionSource(source))
+    RUST_SOURCE_PATH.test(relative) &&
+    !REVIEWED_SPAWN_MODULES.has(relative) &&
+    RUST_PROCESS_PATTERN.test(rustProductionCode(source))
   ) {
     return [`${relative} creates processes outside a reviewed spawn module.`];
   }
   return [];
 }
-
-// Test doubles (`struct FakeX`, `MockX`, `StubX`) belong in tests: cfg(test)
-// items, test files, cfg(test)-declared modules, and the fixture and
-// test-support trees. `testOnlyFiles` holds the cfg(test)-declared modules.
-const testDoubleStruct = /\bstruct\s+((?:Fake|Mock|Stub)\w*)/gu;
 
 export function testDoubleStructErrors(
   file,
@@ -274,28 +197,18 @@ export function testDoubleStructErrors(
 ) {
   const relative = canonicalRelative(file);
   if (
-    !rustSourcePath.test(relative) ||
-    testSourcePath.test(relative) ||
+    !RUST_SOURCE_PATH.test(relative) ||
+    TEST_SOURCE_PATH.test(relative) ||
     isRustTestPath(relative) ||
     testOnlyFiles.has(relative)
   ) {
     return [];
   }
-  return [...rustProductionCode(source).matchAll(testDoubleStruct)].map(
+  return [...rustProductionCode(source).matchAll(TEST_DOUBLE_STRUCT)].map(
     (match) =>
       `${relative} declares test double struct ${match[1]} in production code; gate it behind cfg(test) or move it to test_support or a fixture module.`,
   );
 }
-
-const crateRustSourcePath = /^crates\/[^/]+\/src\/.+\.rs$/u;
-const rustFnDecl =
-  /\b(?:pub(?:\s*\([^)]*\))?\s+)?(?:default\s+)?(?:const\s+)?(?:async\s+)?(?:unsafe\s+)?(?:extern(?:\s+[^\s{;]+)?\s+)?fn\s+(?:r#)?(\w+)/gu;
-const untypedErrs = new Set([
-  "String",
-  "std::string::String",
-  "alloc::string::String",
-  "()",
-]);
 
 function findUntypedResultError(ret) {
   for (const m of ret.matchAll(/\bResult\s*</gu)) {
@@ -317,7 +230,7 @@ function findUntypedResultError(ret) {
             .replace(/,$/u, "")
             .replace(/^::/u, "")
         : "";
-    if (untypedErrs.has(err)) return err;
+    if (UNTYPED_ERRS.has(err)) return err;
   }
   return null;
 }
@@ -337,11 +250,12 @@ function isInsidePubTrait(prod, pos) {
 
 export function crateUntypedResultErrors(file, source, testOnly = new Set()) {
   const rel = canonicalRelative(file);
-  if (!crateRustSourcePath.test(rel) || testSourcePath.test(rel)) return [];
+  if (!CRATE_RUST_SOURCE_PATH.test(rel) || TEST_SOURCE_PATH.test(rel))
+    return [];
   if (isRustTestPath(rel) || testOnly.has(rel)) return [];
   const prod = rustProductionCode(source);
   const errors = [];
-  for (const m of prod.matchAll(rustFnDecl)) {
+  for (const m of prod.matchAll(RUST_FN_DECL)) {
     let i = m.index + m[0].length;
     let angle = 0;
     let paren = 0;
@@ -380,636 +294,6 @@ export function crateUntypedResultErrors(file, source, testOnly = new Set()) {
   return errors;
 }
 
-// A pure data/table TypeScript module holds only imports, re-exports, type
-// aliases, interfaces, and `const` data: no function, arrow function, method,
-// accessor, class, or JSX anywhere. Such tables are exempt from the
-// production line cap because their length is data, not logic.
-const pureDataStatementKinds = new Set([
-  ts.SyntaxKind.ImportDeclaration,
-  ts.SyntaxKind.ExportDeclaration,
-  ts.SyntaxKind.TypeAliasDeclaration,
-  ts.SyntaxKind.InterfaceDeclaration,
-  ts.SyntaxKind.VariableStatement,
-]);
-const logicNodeKinds = new Set([
-  ts.SyntaxKind.FunctionDeclaration,
-  ts.SyntaxKind.FunctionExpression,
-  ts.SyntaxKind.ArrowFunction,
-  ts.SyntaxKind.MethodDeclaration,
-  ts.SyntaxKind.GetAccessor,
-  ts.SyntaxKind.SetAccessor,
-  ts.SyntaxKind.Constructor,
-  ts.SyntaxKind.ClassDeclaration,
-  ts.SyntaxKind.ClassExpression,
-  ts.SyntaxKind.JsxElement,
-  ts.SyntaxKind.JsxSelfClosingElement,
-  ts.SyntaxKind.JsxFragment,
-  ts.SyntaxKind.ConditionalExpression,
-  ts.SyntaxKind.TaggedTemplateExpression,
-  ts.SyntaxKind.AwaitExpression,
-  ts.SyntaxKind.YieldExpression,
-  ts.SyntaxKind.DeleteExpression,
-  ts.SyntaxKind.VoidExpression,
-  ts.SyntaxKind.MetaProperty,
-]);
-const assignmentOperators = new Set([
-  ts.SyntaxKind.EqualsToken,
-  ts.SyntaxKind.PlusEqualsToken,
-  ts.SyntaxKind.MinusEqualsToken,
-  ts.SyntaxKind.AsteriskEqualsToken,
-  ts.SyntaxKind.AsteriskAsteriskEqualsToken,
-  ts.SyntaxKind.SlashEqualsToken,
-  ts.SyntaxKind.PercentEqualsToken,
-  ts.SyntaxKind.LessThanLessThanEqualsToken,
-  ts.SyntaxKind.GreaterThanGreaterThanEqualsToken,
-  ts.SyntaxKind.GreaterThanGreaterThanGreaterThanEqualsToken,
-  ts.SyntaxKind.AmpersandEqualsToken,
-  ts.SyntaxKind.BarEqualsToken,
-  ts.SyntaxKind.CaretEqualsToken,
-  ts.SyntaxKind.BarBarEqualsToken,
-  ts.SyntaxKind.AmpersandAmpersandEqualsToken,
-  ts.SyntaxKind.QuestionQuestionEqualsToken,
-]);
-
-export function isPureDataModule(file, source) {
-  const relative = canonicalRelative(file);
-  if (!relative.endsWith(".ts") || relative.endsWith(".d.ts")) return false;
-  const sourceFile = ts.createSourceFile(
-    relative,
-    source,
-    ts.ScriptTarget.Latest,
-    false,
-    ts.ScriptKind.TS,
-  );
-  if (sourceFile.parseDiagnostics?.length > 0) return false;
-  for (const statement of sourceFile.statements) {
-    if (!pureDataStatementKinds.has(statement.kind)) return false;
-    if (
-      statement.kind === ts.SyntaxKind.VariableStatement &&
-      (statement.declarationList.flags & ts.NodeFlags.Const) === 0
-    ) {
-      return false;
-    }
-  }
-  let pure = true;
-  const visit = (node) => {
-    if (!pure) return;
-    if (
-      logicNodeKinds.has(node.kind) ||
-      (node.kind === ts.SyntaxKind.BinaryExpression &&
-        assignmentOperators.has(node.operatorToken.kind)) ||
-      ((node.kind === ts.SyntaxKind.PrefixUnaryExpression ||
-        node.kind === ts.SyntaxKind.PostfixUnaryExpression) &&
-        (node.operator === ts.SyntaxKind.PlusPlusToken ||
-          node.operator === ts.SyntaxKind.MinusMinusToken))
-    ) {
-      pure = false;
-      return;
-    }
-    ts.forEachChild(node, visit);
-  };
-  ts.forEachChild(sourceFile, visit);
-  return pure;
-}
-
-const root = process.cwd();
-const failures = [];
-
-async function readJson(relativePath) {
-  return JSON.parse(await readFile(path.join(root, relativePath), "utf8"));
-}
-
-function fail(message) {
-  failures.push(message);
-}
-
-async function filesBelow(relativeDirectory) {
-  const directory = path.join(root, relativeDirectory);
-  const entries = await readdir(directory, { withFileTypes: true });
-  const files = [];
-
-  for (const entry of entries) {
-    const relativePath = path.join(relativeDirectory, entry.name);
-    if (entry.isDirectory()) {
-      files.push(...(await filesBelow(relativePath)));
-    } else {
-      files.push(relativePath);
-    }
-  }
-
-  return files;
-}
-
-function canonicalRelative(value) {
-  return value.split(path.sep).join("/");
-}
-
-async function runPolicyChecks() {
-  const tauriConfig = await readJson("src-tauri/tauri.conf.json");
-  const tauriWindowsConfig = await readJson(
-    "src-tauri/tauri.windows.conf.json",
-  );
-  const contractDirectory = "src-tauri/testdata/acp/contracts";
-  const fixtureVectors = await readJson(
-    `${contractDirectory}/fixture-vectors-v1.json`,
-  );
-  const packageCargoToml = await readFile(
-    path.join(root, "src-tauri/Cargo.toml"),
-    "utf8",
-  );
-  const csp = tauriConfig.app?.security?.csp;
-  const devCsp = tauriConfig.app?.security?.devCsp;
-
-  if (csp === null || csp === undefined) {
-    fail("Tauri CSP must be enabled.");
-  }
-
-  if (typeof csp === "string" && csp.trim().length === 0) {
-    fail("Tauri CSP must not be empty.");
-  }
-
-  const productionCspText = JSON.stringify(csp);
-  for (const forbidden of [
-    "ws://127.0.0.1:1420",
-    "http://127.0.0.1:1420",
-    "ws://localhost",
-    "http://localhost",
-    "'unsafe-eval'",
-  ]) {
-    if (productionCspText.includes(forbidden)) {
-      fail(
-        `Production CSP contains forbidden development source: ${forbidden}`,
-      );
-    }
-  }
-
-  if (
-    csp?.["script-src"] !== "'self'" ||
-    csp?.["connect-src"] !==
-      "'self' ipc: http://ipc.localhost http://tauri.localhost"
-  ) {
-    fail(
-      "Production script/connect CSP must match the reviewed exact allowlist.",
-    );
-  }
-
-  for (const [label, policy] of [
-    ["Production", csp],
-    ["Development", devCsp],
-  ]) {
-    for (const directive of ["object-src", "base-uri", "form-action"]) {
-      if (policy?.[directive] !== "'none'") {
-        fail(`${label} CSP must set ${directive} to 'none'.`);
-      }
-    }
-  }
-
-  if (
-    devCsp?.["connect-src"] !==
-    "'self' ipc: http://ipc.localhost http://tauri.localhost ws://127.0.0.1:1420 http://127.0.0.1:1420"
-  ) {
-    fail("Development CSP must add only the exact loopback Vite origins.");
-  }
-
-  const expectedWindowsTargets = ["nsis"];
-  const windowsBundle = tauriWindowsConfig.bundle;
-  const windowsWebview = windowsBundle?.windows?.webviewInstallMode;
-  if (
-    JSON.stringify(windowsBundle?.targets) !==
-      JSON.stringify(expectedWindowsTargets) ||
-    windowsWebview?.type !== "downloadBootstrapper" ||
-    windowsWebview?.silent !== true
-  ) {
-    fail(
-      "Windows production-default packaging must explicitly use NSIS and the silent WebView2 download bootstrapper.",
-    );
-  }
-
-  for (const error of await packageResourcePolicyErrors({
-    tauriRoot: path.join(root, "src-tauri"),
-    bundle: tauriConfig.bundle,
-    windowsBundle,
-  })) {
-    fail(error);
-  }
-
-  for (const error of cargoFeaturePolicyErrors(packageCargoToml)) fail(error);
-
-  const capabilities = await readJson("src-tauri/capabilities/main.json");
-  try {
-    const { validateMainCapabilityPermissions } =
-      await import("./check-policy-permissions.mjs");
-    validateMainCapabilityPermissions(capabilities);
-  } catch (error) {
-    fail(error.message);
-  }
-
-  const packageJson = await readJson("package.json");
-  const allPackages = {
-    ...(packageJson.dependencies ?? {}),
-    ...(packageJson.devDependencies ?? {}),
-  };
-  const forbiddenPackages = [
-    "electron",
-    "monaco-editor",
-    "node-pty",
-    "simple-git",
-    "isomorphic-git",
-  ];
-
-  for (const dependency of forbiddenPackages) {
-    if (dependency in allPackages) {
-      fail(`Forbidden core dependency: ${dependency}`);
-    }
-  }
-
-  const cargoToml = await readFile(
-    path.join(root, "src-tauri/Cargo.toml"),
-    "utf8",
-  );
-  // External crates are pinned once, in the workspace manifest; members only
-  // opt in with `.workspace = true` and choose whether a dependency is optional.
-  const workspaceCargoToml = await readFile(
-    path.join(root, "Cargo.toml"),
-    "utf8",
-  );
-  const crateManifestPaths = (await readdir(path.join(root, "crates")))
-    .sort()
-    .map((crate) => `crates/${crate}/Cargo.toml`);
-  const crateManifests = await Promise.all(
-    crateManifestPaths.map((file) => readFile(path.join(root, file), "utf8")),
-  );
-  const cargoManifests = [cargoToml, workspaceCargoToml, ...crateManifests];
-  for (const [file, manifest] of [
-    ["src-tauri/Cargo.toml", cargoToml],
-    ...crateManifestPaths.map((file, index) => [file, crateManifests[index]]),
-  ]) {
-    for (const error of memberDependencyErrors(file, manifest)) fail(error);
-    for (const error of crateManifestHygieneErrors(file, manifest)) fail(error);
-  }
-  const cargoMetadata = JSON.parse(
-    execFileSync(
-      "cargo",
-      ["metadata", "--format-version", "1", "--all-features", "--locked"],
-      {
-        cwd: root,
-        encoding: "utf8",
-        maxBuffer: 64 * 1024 * 1024,
-      },
-    ),
-  );
-  for (const error of testSupportGraphErrors(cargoMetadata)) fail(error);
-  for (const error of workspaceLayeringErrors(cargoMetadata)) fail(error);
-  for (const error of targetDependencyErrors(
-    cargoMetadata,
-    readMemberRustSources,
-  )) {
-    fail(error);
-  }
-  const nativeLibrary = await readFile(
-    path.join(root, "src-tauri/src/lib.rs"),
-    "utf8",
-  );
-  const viteConfig = await readFile(path.join(root, "vite.config.ts"), "utf8");
-  const acpProtocolContract = await readJson(
-    `${contractDirectory}/protocol-contract-v1.json`,
-  );
-  const projectionEvent = acpProtocolContract.projectionEvent?.name;
-  const nativeState = await readFile(
-    path.join(root, "src-tauri/src/state.rs"),
-    "utf8",
-  );
-  const frontendAcpDesktop = await readFile(
-    path.join(root, "src/services/acpDesktop.ts"),
-    "utf8",
-  );
-
-  const cspFixture = fixtureVectors.cases?.find(
-    (fixtureCase) => fixtureCase.id === "csp-production-and-development",
-  );
-  const cspBuilds = cspFixture?.steps?.[0]?.builds;
-  const productionConnectSrc = csp?.["connect-src"]?.split(/\s+/u) ?? [];
-  const developmentConnectSrc = devCsp?.["connect-src"]?.split(/\s+/u) ?? [];
-  const productionConnectSet = new Set(productionConnectSrc);
-  const cspObservation = {
-    cspDisabled: csp === null || csp === undefined,
-    unsafeEvalAdded:
-      String(csp?.["script-src"]).includes("unsafe-eval") ||
-      String(devCsp?.["script-src"]).includes("unsafe-eval"),
-    productionConnectSrcExact: productionConnectSrc,
-    developmentConnectSrcAdditionalExact: developmentConnectSrc.filter(
-      (source) => !productionConnectSet.has(source),
-    ),
-    productionForbidden: [
-      "ws://127.0.0.1:1420",
-      "http://127.0.0.1:1420",
-      "http://localhost:*",
-      "ws://localhost:*",
-      "remote-script",
-      "new-scheme",
-      "unsafe-eval",
-    ].filter((source) => !productionCspText.includes(source)),
-    scriptSrcExact: csp?.["script-src"]?.split(/\s+/u) ?? [],
-    rawAdapterEndpointExposed:
-      /commands::(?:raw|fixture|adapter)[A-Za-z0-9_]*/u.test(nativeLibrary),
-  };
-  if (
-    JSON.stringify(cspBuilds) !==
-      JSON.stringify([
-        "production-default",
-        "development",
-        "feature-gated-characterization",
-      ]) ||
-    JSON.stringify(cspObservation) !== JSON.stringify(cspFixture?.oracle)
-  ) {
-    fail("Frozen production/development CSP fixture oracle did not match.");
-  }
-
-  if (
-    projectionEvent !== "acp-projection-changed-v1" ||
-    !nativeState.includes(`emit(ACP_PROJECTION_CHANGED_EVENT, event)`) ||
-    !frontendAcpDesktop.includes(
-      `ACP_PROJECTION_CHANGED_EVENT = "${projectionEvent}"`,
-    )
-  ) {
-    fail(
-      "Native and frontend ACP projection events must match the frozen contract.",
-    );
-  }
-
-  if (/\bsourcemap\s*:\s*true\b/u.test(viteConfig)) {
-    fail(
-      "Production source maps must be explicitly opt-in, not unconditionally packaged.",
-    );
-  }
-
-  if (
-    cargoManifests.some((manifest) =>
-      /^\s*git2(?:\.workspace)?\s*=/m.test(manifest),
-    )
-  ) {
-    fail("git2 is forbidden; Sage uses the installed Git CLI.");
-  }
-
-  if (
-    cargoManifests.some((manifest) =>
-      /^agent-client-protocol(?:\.workspace)?\s*=/mu.test(manifest),
-    )
-  ) {
-    fail(
-      "The ACP runtime crate is forbidden; Sage owns bounded transport and process control.",
-    );
-  }
-
-  if (/^acp-runtime\s*=/mu.test(cargoToml)) {
-    fail("The rejected acp-runtime feature must not be reachable.");
-  }
-
-  const tracingDeclaration = workspaceCargoToml.match(
-    /^tracing-subscriber\s*=\s*\{([^}]*)\}/mu,
-  )?.[1];
-  if (
-    tracingDeclaration === undefined ||
-    !/version\s*=\s*"=0\.3\.23"/u.test(tracingDeclaration) ||
-    !/default-features\s*=\s*false/u.test(tracingDeclaration) ||
-    !/features\s*=\s*\["fmt"\]/u.test(tracingDeclaration) ||
-    /env-filter/u.test(tracingDeclaration)
-  ) {
-    fail(
-      "Tracing must use exact fmt-only 0.3.23 without default or ambient filters.",
-    );
-  }
-
-  const windowsDeclaration = workspaceCargoToml.match(
-    /^windows-sys\s*=\s*\{([\s\S]*?)^\] \}\s*$/mu,
-  )?.[1];
-  const windowsFeatures = [
-    "Win32_Foundation",
-    "Win32_Security",
-    "Win32_Storage_FileSystem",
-    "Win32_System_Console",
-    "Win32_System_JobObjects",
-    "Win32_System_Pipes",
-    "Win32_System_Performance",
-    "Win32_System_SystemInformation",
-    "Win32_System_Threading",
-  ];
-  const declaredWindowsFeatures = windowsDeclaration
-    ?.split(/features\s*=\s*\[/u)[1]
-    ?.match(/"[^"]+"/gu)
-    ?.map((feature) => feature.slice(1, -1));
-  if (
-    windowsDeclaration === undefined ||
-    !/version\s*=\s*"=0\.61\.2"/u.test(windowsDeclaration) ||
-    !/default-features\s*=\s*false/u.test(windowsDeclaration) ||
-    declaredWindowsFeatures === undefined ||
-    declaredWindowsFeatures.length !== windowsFeatures.length ||
-    declaredWindowsFeatures.some(
-      (feature, index) => feature !== windowsFeatures[index],
-    )
-  ) {
-    fail(
-      "windows-sys must expose exactly the reviewed Windows containment API set.",
-    );
-  }
-
-  const sourceInventory = await discoverSourceFilesWithCssBound(root);
-  const securityFiles = [
-    ...sourceInventory.files,
-    ...(await filesBelow("src-tauri/src")),
-    ...(await filesBelow("crates")),
-  ];
-  const scannedSources = new Map();
-  for (const file of securityFiles.filter((file) =>
-    /\.(?:[cm]?[jt]sx?|rs)$/.test(file),
-  )) {
-    const source = await readFile(path.join(root, file), "utf8");
-    scannedSources.set(canonicalRelative(file), source);
-    for (const error of sourceSecurityErrors(file, source)) fail(error);
-  }
-  const scannedRustSources = [...scannedSources].filter(([file]) =>
-    file.endsWith(".rs"),
-  );
-  const tauriTestRustFiles = existsSync(path.join(root, "src-tauri/tests"))
-    ? (await filesBelow("src-tauri/tests")).filter((file) =>
-        file.endsWith(".rs"),
-      )
-    : [];
-  const rustIncludeSources = [
-    ...scannedRustSources,
-    ...(await Promise.all(
-      tauriTestRustFiles.map(async (file) => [
-        canonicalRelative(file),
-        await readFile(path.join(root, file), "utf8"),
-      ]),
-    )),
-  ];
-  for (const error of rustSrcIncludeTargetErrors(rustIncludeSources, (target) =>
-    existsSync(path.join(root, target)),
-  )) {
-    fail(error);
-  }
-  const rustTestOnly = rustTestOnlyFiles(scannedRustSources);
-  for (const [file, source] of scannedSources) {
-    for (const error of testDoubleStructErrors(file, source, rustTestOnly)) {
-      fail(error);
-    }
-    for (const error of crateUntypedResultErrors(file, source, rustTestOnly)) {
-      fail(error);
-    }
-  }
-  for (const [rule, pending, label] of [
-    [
-      stringErrorNewtypeErrors,
-      PENDING_STRING_ERROR_NEWTYPE_FILES,
-      "single-String error newtype",
-    ],
-    [directSqliteErrors, PENDING_DIRECT_SQLITE_FILES, "direct SQLite"],
-  ]) {
-    for (const error of pendingRuleErrors(
-      scannedRustSources,
-      rule,
-      pending,
-      label,
-      rustTestOnly,
-    )) {
-      fail(error);
-    }
-  }
-  const productionFiles = securityFiles.filter(
-    (file) =>
-      /\.(?:ts|tsx|rs)$/.test(file) &&
-      !/\.test\.tsx?$/u.test(file) &&
-      !/(?:^|[\\/])tests(?:[\\/]|\.rs$)/u.test(file) &&
-      !/(?:^|[\\/])[^\\/]+_tests\.rs$/u.test(file),
-  );
-
-  const productionCssFiles = sourceInventory.cssFiles.map(canonicalRelative);
-  for (const error of await cssHighlightPolicyErrors(
-    root,
-    productionCssFiles,
-  )) {
-    fail(error);
-  }
-  for (const error of await cssHygienePolicyErrors(root, productionCssFiles)) {
-    fail(error);
-  }
-  for (const error of await cssScalePolicyErrors(root, productionCssFiles)) {
-    fail(error);
-  }
-  const productionScriptFiles = sourceInventory.files
-    .filter((file) => /\.tsx?$/u.test(file) && !/\.test\.tsx?$/u.test(file))
-    .map(canonicalRelative);
-  for (const error of await cssTokenPolicyErrors(
-    root,
-    productionCssFiles,
-    productionScriptFiles,
-  )) {
-    fail(error);
-  }
-  for (const error of await cssInlineControlPolicyErrors(
-    root,
-    productionCssFiles,
-  )) {
-    fail(error);
-  }
-
-  // Reviewed per-file exceptions to the 400-line production cap, as
-  // [path, { limit, reason }]. Delete an entry once its module fits the cap.
-  const productionLineExceptions = new Map();
-
-  const tsProductionLineCounts = new Map();
-
-  for (const file of productionFiles) {
-    const source = await readFile(path.join(root, file), "utf8");
-    if (
-      file.startsWith("crates/sage-acp-core/src/transport/") &&
-      source.includes("#![allow(dead_code")
-    ) {
-      fail(`${file} must not use module-wide dead-code suppression.`);
-    }
-    const forbiddenRuntimePatterns = [
-      ["agent_client_protocol::Builder", "ACP runtime Builder"],
-      ["agent_client_protocol::Stdio", "ACP runtime Stdio"],
-      ["agent_client_protocol::ConnectionTo", "ACP runtime ConnectionTo"],
-      ["AsyncBufReadExt::lines", "unbounded async line reader"],
-      ["mpsc::unbounded_channel", "unbounded MPSC channel"],
-      ["EnvFilter", "ambient tracing filter"],
-      ["RUST_LOG", "ambient tracing configuration"],
-    ];
-    for (const [pattern, description] of forbiddenRuntimePatterns) {
-      if (source.includes(pattern)) {
-        fail(`${file} contains forbidden ${description}.`);
-      }
-    }
-    const productionSource = file.endsWith(".rs")
-      ? splitRustCfgTestItems(source).production
-      : source;
-    for (const error of unboundedStdChannelErrors(file, source)) fail(error);
-    const lineCount = productionLineCount(productionSource);
-    const normalizedFile = file.split(path.sep).join("/");
-    if (isSmallTsRatchetFile(normalizedFile)) {
-      tsProductionLineCounts.set(normalizedFile, lineCount);
-    }
-    const exception = productionLineExceptions.get(normalizedFile);
-    const lineLimit = exception?.limit ?? 400;
-    if (lineCount > lineLimit && !isPureDataModule(normalizedFile, source)) {
-      const exceptionContext = exception
-        ? `; reviewed exception: ${exception.reason}`
-        : "";
-      fail(
-        `${file} has ${lineCount} non-comment lines (limit ${lineLimit})${exceptionContext}.`,
-      );
-    }
-  }
-
-  for (const error of await smallTsFileRatchetErrors(
-    root,
-    tsProductionLineCounts,
-  )) {
-    fail(error);
-  }
-  for (const error of await eslintDisableRatchetErrors(root)) {
-    fail(error);
-  }
-  for (const error of await workbenchTransportParityErrors(root)) {
-    fail(error);
-  }
-  for (const error of await acpTransportParityErrors(root)) {
-    fail(error);
-  }
-  for (const error of await browserTestPolicyErrors(root)) {
-    fail(error);
-  }
-  for (const error of await lineCountRatchetErrors(root)) {
-    fail(error);
-  }
-
-  if (failures.length > 0) {
-    for (const failure of failures) {
-      console.error(`policy: ${failure}`);
-    }
-    process.exitCode = 1;
-  } else {
-    console.log(
-      `policy: passed (${productionFiles.length} production modules checked)`,
-    );
-  }
-}
-
-const isMain =
-  process.argv[1] &&
-  path.resolve(process.argv[1]) ===
-    path.resolve(fileURLToPath(import.meta.url));
-
-if (isMain) {
-  await runPolicyChecks();
-}
-
-// Every dependency table of a workspace member takes its crate from the
-// workspace and may only add `optional`, so the pins, default features and
-// feature sets the checks above read from the workspace manifest are what
-// builds.
 function memberDependencyErrors(file, manifest) {
   const storeSqlManifests = new Set([
     "crates/sage-acp-store/Cargo.toml",
@@ -1030,6 +314,12 @@ function memberDependencyErrors(file, manifest) {
         /^sage-test-fixtures\s*=\s*\{\s*workspace\s*=\s*true\s*,\s*features\s*=\s*\["fixture"\]\s*\}\s*$/u.test(
           line,
         );
+      const gpuiTestSupport =
+        file === "apps/sage-gpui/Cargo.toml" &&
+        kind === "dev-" &&
+        /^gpui\s*=\s*\{\s*package\s*=\s*"gpui-pre"\s*,\s*version\s*=\s*"=0\.3\.14"\s*,\s*features\s*=\s*\["test-support"\]\s*\}\s*$/u.test(
+          line,
+        );
       const storeSqlDep =
         kind === undefined &&
         storeSqlManifests.has(file) &&
@@ -1037,7 +327,7 @@ function memberDependencyErrors(file, manifest) {
           line,
         );
       if (
-        !(kind === "dev-" && (testSupport || fixtureDevDep)) &&
+        !(kind === "dev-" && (testSupport || fixtureDevDep || gpuiTestSupport)) &&
         !storeSqlDep &&
         !/^[A-Za-z0-9_-]+(?:\.workspace\s*=\s*true|\s*=\s*\{\s*workspace\s*=\s*true\s*,\s*optional\s*=\s*true\s*\})\s*$/u.test(
           line,
@@ -1050,4 +340,200 @@ function memberDependencyErrors(file, manifest) {
     }
   }
   return errors;
+}
+
+async function filesBelow(root, relativeDirectory) {
+  const directory = path.join(root, relativeDirectory);
+  if (!existsSync(directory)) return [];
+  const entries = await readdir(directory, { withFileTypes: true });
+  const files = [];
+  for (const entry of entries) {
+    const rel = path.join(relativeDirectory, entry.name);
+    if (entry.isDirectory()) {
+      files.push(...(await filesBelow(root, rel)));
+    } else {
+      files.push(rel);
+    }
+  }
+  return files;
+}
+
+async function runPolicyChecks(root = process.cwd()) {
+  const failures = [];
+  const fail = (message) => failures.push(message);
+
+  const workspaceCargoToml = await readFile(
+    path.join(root, "Cargo.toml"),
+    "utf8",
+  );
+  const metadata = JSON.parse(
+    execFileSync("cargo", ["metadata", "--format-version", "1"], {
+      cwd: root,
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+    }),
+  );
+
+  for (const error of workspaceLayeringErrors(metadata)) fail(error);
+  for (const error of testSupportGraphErrors(metadata)) fail(error);
+  for (const error of targetDependencyErrors(metadata, readMemberRustSources)) {
+    fail(error);
+  }
+
+  const memberIds = new Set(metadata.workspace_members ?? []);
+  const memberManifests = [];
+  for (const pkg of (metadata.packages ?? []).filter((p) =>
+    memberIds.has(p.id),
+  )) {
+    const rel = canonicalRelative(path.relative(root, pkg.manifest_path));
+    const manifest = await readFile(pkg.manifest_path, "utf8");
+    memberManifests.push([rel, manifest]);
+    for (const error of crateManifestHygieneErrors(rel, manifest)) fail(error);
+    for (const error of memberDependencyErrors(rel, manifest)) fail(error);
+  }
+
+  const allManifests = [workspaceCargoToml, ...memberManifests.map(([, m]) => m)];
+  if (allManifests.some((m) => /^git2(?:\.workspace)?\s*=/mu.test(m))) {
+    fail("git2 is forbidden; Sage uses the installed Git CLI.");
+  }
+  if (
+    allManifests.some((m) =>
+      /^agent-client-protocol(?:\.workspace)?\s*=/mu.test(m),
+    )
+  ) {
+    fail(
+      "The ACP runtime crate is forbidden; Sage owns bounded transport and process control.",
+    );
+  }
+
+  const tracingDeclaration = workspaceCargoToml.match(
+    /^tracing-subscriber\s*=\s*\{([^}]*)\}/mu,
+  )?.[1];
+  if (
+    tracingDeclaration === undefined ||
+    !/version\s*=\s*"=0\.3\.23"/u.test(tracingDeclaration) ||
+    !/default-features\s*=\s*false/u.test(tracingDeclaration) ||
+    !/features\s*=\s*\["fmt"\]/u.test(tracingDeclaration) ||
+    /env-filter/u.test(tracingDeclaration)
+  ) {
+    fail(
+      "Tracing must use exact fmt-only 0.3.23 without default or ambient filters.",
+    );
+  }
+
+  const windowsDeclaration = workspaceCargoToml.match(
+    /^windows-sys\s*=\s*\{([\s\S]*?)^\] \}\s*$/mu,
+  )?.[1];
+  const declaredWindowsFeatures = windowsDeclaration
+    ?.split(/features\s*=\s*\[/u)[1]
+    ?.match(/"[^"]+"/gu)
+    ?.map((feature) => feature.slice(1, -1));
+  if (
+    windowsDeclaration === undefined ||
+    !/version\s*=\s*"=0\.61\.2"/u.test(windowsDeclaration) ||
+    !/default-features\s*=\s*false/u.test(windowsDeclaration) ||
+    declaredWindowsFeatures === undefined ||
+    declaredWindowsFeatures.length !== WINDOWS_FEATURES.length ||
+    declaredWindowsFeatures.some(
+      (feature, index) => feature !== WINDOWS_FEATURES[index],
+    )
+  ) {
+    fail(
+      "windows-sys must expose exactly the reviewed Windows containment API set.",
+    );
+  }
+
+  const rustFiles = [
+    ...(await filesBelow(root, "apps/sage-gpui/src")),
+    ...(await filesBelow(root, "crates")),
+  ].filter((file) => file.endsWith(".rs"));
+
+  const scannedRustSources = await Promise.all(
+    rustFiles.map(async (file) => [
+      canonicalRelative(file),
+      await readFile(path.join(root, file), "utf8"),
+    ]),
+  );
+  const rustTestOnly = rustTestOnlyFiles(scannedRustSources);
+
+  for (const [file, source] of scannedRustSources) {
+    for (const error of sourceSecurityErrors(file, source, rustTestOnly)) {
+      fail(error);
+    }
+    for (const error of testDoubleStructErrors(file, source, rustTestOnly)) {
+      fail(error);
+    }
+    for (const error of crateUntypedResultErrors(file, source, rustTestOnly)) {
+      fail(error);
+    }
+    for (const error of unboundedStdChannelErrors(file, source)) {
+      fail(error);
+    }
+  }
+
+  for (const [rule, pending, label] of [
+    [
+      stringErrorNewtypeErrors,
+      PENDING_STRING_ERROR_NEWTYPE_FILES,
+      "single-String error newtype",
+    ],
+    [directSqliteErrors, PENDING_DIRECT_SQLITE_FILES, "direct SQLite"],
+  ]) {
+    for (const error of pendingRuleErrors(
+      scannedRustSources,
+      rule,
+      pending,
+      label,
+      rustTestOnly,
+    )) {
+      fail(error);
+    }
+  }
+
+  const productionFiles = scannedRustSources.filter(
+    ([file]) =>
+      RUST_SOURCE_PATH.test(file) &&
+      !TEST_SOURCE_PATH.test(file) &&
+      !isRustTestPath(file) &&
+      !rustTestOnly.has(file),
+  );
+
+  for (const [file, source] of productionFiles) {
+    const prod = rustProductionCode(source);
+    if (
+      file.startsWith("crates/sage-acp-core/src/transport/") &&
+      source.includes("#![allow(dead_code")
+    ) {
+      fail(`${file} must not use module-wide dead-code suppression.`);
+    }
+    for (const [pattern, description] of FORBIDDEN_RUNTIME_PATTERNS) {
+      if (prod.includes(pattern)) {
+        fail(`${file} contains forbidden ${description}.`);
+      }
+    }
+    const lineCount = rustProductionCapLineCount(source);
+    if (lineCount > 400) {
+      fail(`${file} has ${lineCount} non-comment lines (limit 400).`);
+    }
+  }
+
+  for (const error of await lineCountRatchetErrors(root)) fail(error);
+
+  if (failures.length > 0) {
+    for (const failure of failures) console.error(`policy: ${failure}`);
+    process.exitCode = 1;
+  } else {
+    console.log(
+      `policy: passed (${productionFiles.length} production Rust modules checked)`,
+    );
+  }
+}
+
+const isMain =
+  process.argv[1] &&
+  path.resolve(process.argv[1]) ===
+    path.resolve(fileURLToPath(import.meta.url));
+
+if (isMain) {
+  await runPolicyChecks();
 }
