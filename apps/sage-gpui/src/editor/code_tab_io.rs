@@ -1,7 +1,8 @@
 //! Async document persistence (`open_editor_document`, `save_editor_document`,
 //! `discard_editor_document`) and background Git gutter diff lookup for `CodeTabView`.
 
-use gpui::Context;
+use gpui::{Context, Entity, Window};
+use gpui_component::input::{EditorState, Position};
 use sage_domain::editor::EditorDocument;
 
 use crate::state::EditorTabKind;
@@ -53,7 +54,10 @@ impl CodeTabView {
                         view.pending_editor_content = Some(doc.buffer.content);
                         view.sync_tab_dirty(doc.dirty, cx);
                     }
-                    Err(err) => view.load_error = Some(err),
+                    Err(err) => {
+                        view.load_error = Some(err);
+                        view.pending_jump_line = None;
+                    }
                 }
                 cx.notify();
             });
@@ -229,6 +233,57 @@ impl CodeTabView {
                 cx.notify();
             });
         }));
+    }
+
+    pub(super) fn go_to_line(&mut self, line: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.loading || self.pending_editor_content.is_some() {
+            self.pending_jump_line = Some(line);
+            cx.notify();
+            return;
+        }
+        self.apply_jump_to_line(line, window, cx);
+    }
+
+    pub(super) fn apply_jump_to_line(
+        &mut self,
+        line: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let pos = Position::new(line.saturating_sub(1) as u32, 0);
+        self.editor.update(cx, |ed, cx| {
+            ed.set_cursor_position(pos, window, cx);
+        });
+        let next = (line.max(1), 1);
+        self.last_cursor = next;
+        let tab_id = self.tab_id.clone();
+        self.state.update(cx, |st, cx| {
+            if st.active_editor_tab_id.as_deref() == Some(tab_id.as_str()) {
+                st.active_file_line_col = next;
+                cx.notify();
+            }
+        });
+        cx.notify();
+    }
+
+    pub(super) fn sync_cursor_position(
+        &mut self,
+        editor: &Entity<EditorState>,
+        cx: &mut Context<Self>,
+    ) {
+        let pos = editor.read(cx).cursor_position();
+        let next = (pos.line as usize + 1, pos.character as usize + 1);
+        if next == self.last_cursor {
+            return;
+        }
+        self.last_cursor = next;
+        let tab_id = self.tab_id.clone();
+        self.state.update(cx, |st, cx| {
+            if st.active_editor_tab_id.as_deref() == Some(tab_id.as_str()) {
+                st.active_file_line_col = next;
+                cx.notify();
+            }
+        });
     }
 
     fn project_and_runtime(&self, cx: &Context<Self>) -> (String, crate::runtime::BackendRuntime) {

@@ -135,7 +135,9 @@ impl EditorRail {
             .gap(px(4.0))
             .pt(px(6.0))
             .pb(px(10.0))
-            .bg(palette.window);
+            .bg(palette.window)
+            .border_r_1()
+            .border_color(palette.hairline);
 
         for (tab, id, icon, tip) in ITEMS {
             let active = !collapsed && active_tab == tab;
@@ -147,20 +149,34 @@ impl EditorRail {
             };
             rail = rail.child(
                 div()
+                    .w_full()
+                    .h(px(40.0))
                     .relative()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(active, |wrap| {
+                        wrap.child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .w(px(3.0))
+                                .h(px(18.0))
+                                .rounded_r(px(2.0))
+                                .bg(palette.accent),
+                        )
+                    })
                     .child(
                         Button::new(id)
                             .ghost()
                             .small()
                             .compact()
-                            .size(px(32.0))
+                            .size(px(36.0))
                             .rounded(px(8.0))
-                            .icon(Icon::new(icon))
+                            .icon(Icon::new(icon).size(px(18.0)))
                             .selected(active)
                             .tooltip(tip)
-                            .when(active, |b| {
-                                b.bg(palette.fill_soft).text_color(palette.text_primary)
-                            })
+                            .when(active, |b| b.text_color(palette.text_primary))
                             .when(!active, |b| b.text_color(palette.text_muted))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.state.update(cx, |st, cx| {
@@ -181,10 +197,10 @@ impl EditorRail {
                         wrap.child(
                             div()
                                 .absolute()
-                                .bottom(px(0.0))
-                                .right(px(-3.0))
-                                .min_w(px(14.0))
-                                .h(px(13.0))
+                                .bottom(px(3.0))
+                                .right(px(4.0))
+                                .min_w(px(15.0))
+                                .h(px(14.0))
                                 .px(px(3.0))
                                 .rounded_full()
                                 .bg(palette.accent)
@@ -204,12 +220,12 @@ impl EditorRail {
         rail.child(div().flex_1()).child(
             Button::new("editor-rail-settings")
                 .ghost()
-                .xsmall()
+                .small()
                 .compact()
-                .size(px(34.0))
+                .size(px(36.0))
                 .rounded(px(8.0))
-                .icon(Icon::new(AssetIcon::Settings))
-                .text_color(palette.text_secondary)
+                .icon(Icon::new(AssetIcon::Settings).size(px(18.0)))
+                .text_color(palette.text_muted)
                 .tooltip("Settings (Ctrl+,)")
                 .on_click(move |_, _, cx| {
                     settings_st.update(cx, |s, cx| s.open_settings(cx));
@@ -292,14 +308,16 @@ pub(super) fn section_header(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     h_flex()
-        .h(px(32.0))
+        .h(px(35.0))
         .px_3()
+        .items_center()
         .justify_between()
         .border_b_1()
         .border_color(palette.hairline)
         .child(
             div()
-                .text_xs()
+                .text_size(px(11.0))
+                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(palette.text_muted)
                 .truncate()
                 .child(title.to_owned()),

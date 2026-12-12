@@ -10,8 +10,8 @@ use gpui::{
     App, Context, Entity, Global, KeyBinding, Subscription, Task, Window, actions, div, prelude::*,
 };
 use gpui_component::input::{
-    EditorState, GutterDecorationCollection, InputEvent, InputState, Position,
-    RangeDecorationCollection, TabSize,
+    EditorState, GutterDecorationCollection, InputEvent, InputState, RangeDecorationCollection,
+    TabSize,
 };
 use sage_domain::editor::{DocumentVersion, FileDiff};
 use sage_domain::resource::ResourceRef;
@@ -62,6 +62,14 @@ fn ensure_code_editor_keybindings(cx: &mut App) {
     ]);
 }
 
+pub fn format_line_ending_label(raw: &str) -> &'static str {
+    if raw.eq_ignore_ascii_case("crlf") {
+        "CRLF"
+    } else {
+        "LF"
+    }
+}
+
 pub(super) struct CodeTabView {
     pub(super) state: Entity<WorkbenchState>,
     pub(super) tab_id: String,
@@ -92,6 +100,7 @@ pub(super) struct CodeTabView {
     pub(super) applied_settings_rev: u64,
     pub(super) editor_font_size: f32,
     pub(super) pending_editor_content: Option<String>,
+    pub(super) pending_jump_line: Option<usize>,
     pub(super) focus_find_pending: bool,
     pub(super) focus_goto_pending: bool,
     pub(super) load_task: Option<Task<()>>,
@@ -209,7 +218,7 @@ impl CodeTabView {
             active_match_idx: 0,
             saved_content: String::new(),
             doc_base: None,
-            doc_line_ending: "\n".into(),
+            doc_line_ending: "none".into(),
             doc_revision: 0,
             conflict_message: None,
             language,
@@ -222,6 +231,7 @@ impl CodeTabView {
             applied_settings_rev: settings_rev,
             editor_font_size: font_size,
             pending_editor_content: None,
+            pending_jump_line: None,
             focus_find_pending: false,
             focus_goto_pending: false,
             load_task: None,
@@ -245,6 +255,10 @@ impl CodeTabView {
         self.language
     }
 
+    pub(super) fn line_ending_label(&self) -> &'static str {
+        format_line_ending_label(&self.doc_line_ending)
+    }
+
     pub(super) fn cursor_line_col(&self) -> (usize, usize) {
         self.last_cursor
     }
@@ -265,36 +279,6 @@ impl CodeTabView {
             true,
             cx,
         );
-    }
-
-    pub(super) fn go_to_line(&mut self, line: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let pos = Position::new(line.saturating_sub(1) as u32, 0);
-        self.editor.update(cx, |ed, cx| {
-            ed.set_cursor_position(pos, window, cx);
-        });
-        let next = (line.max(1), 1);
-        self.last_cursor = next;
-        self.state.update(cx, |st, cx| {
-            st.active_file_line_col = next;
-            cx.notify();
-        });
-        cx.notify();
-    }
-
-    fn sync_cursor_position(&mut self, editor: &Entity<EditorState>, cx: &mut Context<Self>) {
-        let pos = editor.read(cx).cursor_position();
-        let next = (pos.line as usize + 1, pos.character as usize + 1);
-        if next == self.last_cursor {
-            return;
-        }
-        self.last_cursor = next;
-        let tab_id = self.tab_id.clone();
-        self.state.update(cx, |st, cx| {
-            if st.active_editor_tab_id.as_deref() == Some(tab_id.as_str()) {
-                st.active_file_line_col = next;
-                cx.notify();
-            }
-        });
     }
 
     fn on_find_in_file(&mut self, _: &FindInFile, _: &mut Window, cx: &mut Context<Self>) {
@@ -350,6 +334,12 @@ impl Render for CodeTabView {
             self.editor
                 .update(cx, |ed, cx| ed.set_value(content, window, cx));
             self.apply_gutter_decorations(cx);
+        }
+        if !self.loading
+            && self.load_error.is_none()
+            && let Some(line) = self.pending_jump_line.take()
+        {
+            self.apply_jump_to_line(line, window, cx);
         }
         if self.focus_find_pending {
             self.focus_find_pending = false;
