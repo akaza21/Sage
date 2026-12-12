@@ -1112,3 +1112,393 @@ fn composer_models_lru_cache_optimistic_switch_and_starred_cap(cx: &mut TestAppC
 
     let _ = fs::remove_dir_all(&profile);
 }
+
+#[test]
+fn transcript_duration_prompt_clamp_and_tool_grouping_contract() {
+    use sage_acp_protocol::contract::{
+        EntityRevision, RuntimeEpoch, SafeText, SageAgentSessionId, SageChatId, SageItemId,
+        SageProjectId, SageTurnId,
+    };
+    use sage_acp_protocol::lifecycle::ItemLifecycle;
+    use sage_acp_store::{ItemContent, ItemProjection, ToolPresentation};
+    use sage_gpui::agent::transcript_format::{
+        ToolFamily, clamp_prompt_preview, format_work_duration, group_tool_runs,
+    };
+
+    // 1. Duration formatting ignores <1s and invalid ranges, formats seconds and minutes.
+    assert_eq!(format_work_duration(10_000, 10_500), None);
+    assert_eq!(format_work_duration(10_000, 9_000), None);
+    assert_eq!(format_work_duration(1_000, 13_400).as_deref(), Some("12s"));
+    assert_eq!(
+        format_work_duration(1_000, 75_000).as_deref(),
+        Some("1m 14s")
+    );
+
+    // 2. Prompt clamping enforces 6-line and 420-char limits cleanly.
+    let short = "line 1\nline 2";
+    assert_eq!(clamp_prompt_preview(short), (short.to_owned(), false));
+    let many_lines = (1..=8)
+        .map(|i| format!("line {i}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let (preview, clamped) = clamp_prompt_preview(&many_lines);
+    assert!(clamped);
+    assert_eq!(preview.lines().count(), 6);
+    let long_single = "a".repeat(500);
+    let (cut, clamped_long) = clamp_prompt_preview(&long_single);
+    assert!(clamped_long);
+    assert!(cut.ends_with('…'));
+
+    // 3. Tool grouping merges adjacent same-family calls while keeping shell commands individual.
+    use sage_acp_protocol::contract::BoundedVec;
+    use sage_acp_protocol::declared_test::CommandActivity;
+    use sage_acp_store::ItemOrigin;
+    let mk_tool = |id: &str, presentation: ToolPresentation| ItemProjection {
+        id: SageItemId::parse(id).unwrap(),
+        project_id: SageProjectId::parse("p-1").unwrap(),
+        chat_id: SageChatId::parse("c-1").unwrap(),
+        session_id: SageAgentSessionId::parse("s-1").unwrap(),
+        turn_id: SageTurnId::parse("t-1").unwrap(),
+        runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+        ordinal: 1,
+        origin: ItemOrigin::Primary,
+        activity_id: None,
+        lifecycle: ItemLifecycle::Completed,
+        revision: EntityRevision::new(1).unwrap(),
+        created_at: 1_000,
+        updated_at: 2_000,
+        terminal_at: Some(2_000),
+        tool_state: None,
+        content: ItemContent::ToolCall {
+            presentation,
+            input_summary: None,
+            output_summary: None,
+        },
+    };
+    let mk_exec = |cmd: &str| ToolPresentation::Execute {
+        label: SafeText::new("l", cmd).unwrap(),
+        summary: None,
+        cwd: None,
+        exit_code: Some(0),
+        output_tail: None,
+        output_truncated: false,
+        output_head: None,
+        output_total_bytes: None,
+        output_omitted_bytes: None,
+        output_omitted_lines: None,
+        output_spill: None,
+        resources: BoundedVec::default(),
+        activity: CommandActivity::default(),
+    };
+    let i1 = mk_tool(
+        "i-1",
+        ToolPresentation::Read {
+            label: SafeText::new("l", "src/lib.rs").unwrap(),
+            resources: BoundedVec::default(),
+        },
+    );
+    let i2 = mk_tool(
+        "i-2",
+        ToolPresentation::Search {
+            label: SafeText::new("l", "rg foo").unwrap(),
+            query_summary: SafeText::new("q", "foo").unwrap(),
+            resources: BoundedVec::default(),
+            match_count: Some(3),
+            truncated: false,
+        },
+    );
+    let i3 = mk_tool("i-3", mk_exec("cargo test"));
+    let i4 = mk_tool("i-4", mk_exec("cargo clippy"));
+    let groups = group_tool_runs(&[&i1, &i2, &i3, &i4]);
+    assert_eq!(groups.len(), 3);
+    assert_eq!(groups[0].family, ToolFamily::Explored);
+    assert_eq!(groups[0].items.len(), 2);
+    assert_eq!(groups[1].family, ToolFamily::Shell);
+    assert_eq!(groups[2].family, ToolFamily::Shell);
+
+    // 4. Turn file-change collector merges duplicate paths and caps at 32 unique files + truncated.
+    use sage_acp_protocol::intent::{PermissionOptionKind, SafeResourceLocation, SafeResourceRef};
+    use sage_acp_protocol::permissions::PermissionDecision;
+    use sage_acp_store::{FileChangeProjection, FileOperation, FilePairState};
+    use sage_gpui::agent::build_approval_options;
+    use sage_gpui::agent::transcript_format::collect_turn_file_changes;
+
+    let mk_diff_item = |id: &str, path: &str, op: FileOperation, add: u32, del: u32| {
+        let ch = FileChangeProjection {
+            resource: SafeResourceLocation::Resource {
+                resource: SafeResourceRef::new(
+                    sage_acp_protocol::contract::SageRootId::parse("root-1").unwrap(),
+                    path,
+                )
+                .unwrap(),
+            },
+            operation: op,
+            original_resource: None,
+            summary: SafeText::new("s", "").unwrap(),
+            additions: Some(add),
+            deletions: Some(del),
+            pair_state: FilePairState::Unavailable,
+            snapshot_revision: 0,
+            old_bytes: None,
+            new_bytes: None,
+            content_digest: None,
+        };
+        ItemProjection {
+            id: SageItemId::parse(id).unwrap(),
+            project_id: SageProjectId::parse("p-1").unwrap(),
+            chat_id: SageChatId::parse("c-1").unwrap(),
+            session_id: SageAgentSessionId::parse("s-1").unwrap(),
+            turn_id: SageTurnId::parse("t-1").unwrap(),
+            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+            ordinal: 1,
+            origin: ItemOrigin::HarnessActivity,
+            activity_id: None,
+            lifecycle: ItemLifecycle::Completed,
+            revision: EntityRevision::new(1).unwrap(),
+            created_at: 1_000,
+            updated_at: 2_000,
+            terminal_at: Some(2_000),
+            tool_state: None,
+            content: ItemContent::FileChangeDiff {
+                changes: BoundedVec::new("ch", vec![ch]).unwrap(),
+                truncated: false,
+            },
+        }
+    };
+    let mut diff_items = vec![
+        mk_diff_item("d-dup-1", "src/a.rs", FileOperation::Created, 10, 0),
+        mk_diff_item("d-dup-2", "src/a.rs", FileOperation::Updated, 5, 2),
+    ];
+    for idx in 1..=32 {
+        diff_items.push(mk_diff_item(
+            &format!("d-{idx}"),
+            &format!("src/f{idx}.rs"),
+            FileOperation::Updated,
+            1,
+            1,
+        ));
+    }
+    let (merged, truncated) = collect_turn_file_changes(&diff_items);
+    assert_eq!(merged.len(), 32);
+    assert!(truncated, "33rd unique file must set truncated");
+    assert_eq!(merged[0].operation, FileOperation::Created);
+    assert_eq!(merged[0].additions, Some(15));
+    assert_eq!(merged[0].deletions, Some(2));
+
+    // 5. Approval options strictly honor offered_option_kinds (None => Deny only).
+    let none_opts = build_approval_options(None);
+    assert_eq!(none_opts.len(), 1);
+    assert_eq!(none_opts[0].decision, PermissionDecision::DENY);
+    assert_eq!(none_opts[0].num, "1");
+
+    let once_opts = build_approval_options(Some(&[PermissionOptionKind::AllowOnce]));
+    assert_eq!(once_opts.len(), 2);
+    assert_eq!(once_opts[0].decision, PermissionDecision::AllowOnce);
+    assert_eq!(once_opts[1].decision, PermissionDecision::DENY);
+
+    let all_opts = build_approval_options(Some(&[
+        PermissionOptionKind::AllowOnce,
+        PermissionOptionKind::AllowAlways,
+    ]));
+    assert_eq!(all_opts.len(), 3);
+    assert_eq!(all_opts[2].num, "3");
+
+    // 6. Session reuse planning (hot same-binding, legacy Claude alias, binding switch, cold next_runtime_epoch).
+    use sage_acp_protocol::contract::ProjectionRevision;
+    use sage_acp_protocol::intent::{BindingId, CapabilitySnapshotV1, ModelId};
+    use sage_acp_protocol::lifecycle::{Residency, SessionState};
+    use sage_acp_protocol::session_config::{
+        Choice, Choices, ConfigId, ConfigKind, ConfigOption, ConfigOptions, Label, SessionConfig,
+    };
+    use sage_acp_store::{PENDING_CAPABILITIES_JSON, SessionProjection};
+    use sage_gpui::runtime::{
+        ModelSelection, SessionReusePlan, plan_session_reuse, select_model_option,
+    };
+
+    let caps: CapabilitySnapshotV1 = serde_json::from_str(PENDING_CAPABILITIES_JSON).unwrap();
+    let mk_session = |binding: &str,
+                      residency: Residency,
+                      state: SessionState,
+                      epoch: Option<u64>,
+                      next_epoch: Option<u64>| SessionProjection {
+        id: SageAgentSessionId::parse("sess-1").unwrap(),
+        ordinal: 0,
+        binding_id: BindingId::new("bindingId", binding).unwrap(),
+        model_id: Some(ModelId::new("modelId", "claude-opus-5-5").unwrap()),
+        state,
+        residency,
+        runtime_epoch: epoch.map(|v| RuntimeEpoch::new(v).unwrap()),
+        next_runtime_epoch: next_epoch.map(|v| RuntimeEpoch::new(v).unwrap()),
+        permission_requests: true,
+        capabilities: caps.clone(),
+        revision: EntityRevision::new(1).unwrap(),
+        projection_revision: ProjectionRevision::new(1).unwrap(),
+        legacy: false,
+    };
+
+    assert_eq!(
+        plan_session_reuse(None, "claude-code-sdk"),
+        SessionReusePlan::StartNew
+    );
+    let reuse_cases = [
+        (
+            "hot same binding reuses epoch",
+            mk_session(
+                "claude-code-sdk",
+                Residency::Hot,
+                SessionState::Ready,
+                Some(2),
+                None,
+            ),
+            "claude-code-sdk",
+            SessionReusePlan::ReuseHot {
+                session_id: SageAgentSessionId::parse("sess-1").unwrap(),
+                runtime_epoch: RuntimeEpoch::new(2).unwrap(),
+                existing_model_id: Some("claude-opus-5-5".into()),
+            },
+        ),
+        (
+            "legacy claude-agent-acp cold ready resumes via ActivateCold",
+            mk_session(
+                "claude-agent-acp",
+                Residency::Cold,
+                SessionState::Ready,
+                None,
+                Some(3),
+            ),
+            "claude-code-sdk",
+            SessionReusePlan::ActivateCold {
+                session_id: SageAgentSessionId::parse("sess-1").unwrap(),
+                runtime_epoch: RuntimeEpoch::new(3).unwrap(),
+                existing_model_id: Some("claude-opus-5-5".into()),
+            },
+        ),
+        (
+            "cold session without epoch refuses fabricated epoch 1",
+            mk_session(
+                "claude-code-sdk",
+                Residency::Cold,
+                SessionState::Ready,
+                None,
+                None,
+            ),
+            "claude-code-sdk",
+            SessionReusePlan::Busy,
+        ),
+        (
+            "hot different binding replaces head instead of misrouting",
+            mk_session(
+                "claude-code-sdk",
+                Residency::Hot,
+                SessionState::Ready,
+                Some(1),
+                None,
+            ),
+            "codex-app-server",
+            SessionReusePlan::SwitchHead,
+        ),
+        (
+            "cold ready session uses next_runtime_epoch after Stop",
+            mk_session(
+                "claude-code-sdk",
+                Residency::Cold,
+                SessionState::Ready,
+                None,
+                Some(2),
+            ),
+            "claude-code-sdk",
+            SessionReusePlan::ActivateCold {
+                session_id: SageAgentSessionId::parse("sess-1").unwrap(),
+                runtime_epoch: RuntimeEpoch::new(2).unwrap(),
+                existing_model_id: Some("claude-opus-5-5".into()),
+            },
+        ),
+        (
+            "closed head replaces session",
+            mk_session(
+                "claude-code-sdk",
+                Residency::Cold,
+                SessionState::Closed,
+                None,
+                None,
+            ),
+            "claude-code-sdk",
+            SessionReusePlan::SwitchHead,
+        ),
+        (
+            "starting session reports busy",
+            mk_session(
+                "claude-code-sdk",
+                Residency::Cold,
+                SessionState::Starting,
+                Some(1),
+                None,
+            ),
+            "claude-code-sdk",
+            SessionReusePlan::Busy,
+        ),
+    ];
+    for (name, session, target_binding, expected) in reuse_cases {
+        assert_eq!(
+            plan_session_reuse(Some(&session), target_binding),
+            expected,
+            "{name}"
+        );
+    }
+
+    let model_cfg = SessionConfig {
+        config_options: ConfigOptions::new(
+            "opts",
+            vec![ConfigOption {
+                id: ConfigId::new("id", "model").unwrap(),
+                name: Label::new("n", "Model").unwrap(),
+                description: None,
+                category: Some(ConfigId::new("c", "model").unwrap()),
+                default_value: None,
+                kind: ConfigKind::Select {
+                    current_value: ConfigId::new("v", "claude-opus-5-5").unwrap(),
+                    options: Choices::Flat(
+                        BoundedVec::new(
+                            "choices",
+                            vec![
+                                Choice {
+                                    value: ConfigId::new("v", "claude-opus-5-5").unwrap(),
+                                    name: Label::new("n", "Opus").unwrap(),
+                                    description: None,
+                                },
+                                Choice {
+                                    value: ConfigId::new("v", "claude-sonnet-5-5").unwrap(),
+                                    name: Label::new("n", "Sonnet").unwrap(),
+                                    description: None,
+                                },
+                            ],
+                        )
+                        .unwrap(),
+                    ),
+                },
+            }],
+        )
+        .unwrap(),
+        ..Default::default()
+    };
+    assert_eq!(
+        select_model_option(&model_cfg, Some("claude-opus-5-5"), None),
+        ModelSelection::Current
+    );
+    assert!(matches!(
+        select_model_option(&model_cfg, Some("claude-sonnet-5-5"), None),
+        ModelSelection::Change(_)
+    ));
+    assert_eq!(
+        select_model_option(&model_cfg, Some("unknown-model"), None),
+        ModelSelection::NotOffered
+    );
+    let unreported_model_cfg = SessionConfig {
+        unreported: BoundedVec::new("u", vec![ConfigId::new("id", "model").unwrap()]).unwrap(),
+        ..Default::default()
+    };
+    assert_eq!(
+        select_model_option(&unreported_model_cfg, Some("claude-sonnet-5-5"), None),
+        ModelSelection::PendingUnreported
+    );
+}

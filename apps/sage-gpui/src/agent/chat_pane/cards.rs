@@ -1,27 +1,28 @@
-//! Transcript tool cards: Shell execution output and Files edited in this turn.
+//! Transcript tool cards: flat collapsible Shell command rows and grouped tool-family runs.
 
 use gpui::{
-    AnyElement, Entity, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, div, prelude::*, px,
+    AnyElement, Entity, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
-use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{Icon, IconName, Sizable as _, h_flex};
-use sage_acp_protocol::intent::SafeResourceLocation;
+use gpui_component::{Icon, IconName, h_flex, v_flex};
 use sage_acp_protocol::lifecycle::ToolState;
-use sage_acp_store::{FileChangeProjection, FileOperation, ToolPresentation};
-use sage_domain::resource::ResourceRef;
+use sage_acp_store::{ItemContent, ToolPresentation};
 
-use super::items::subcard_box;
+use super::ChatPane;
+use super::format::ToolRunGroup;
 use crate::agent::render_tool_row;
-use crate::state::WorkbenchState;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 
 const MAX_SHELL_OUTPUT_CHARS: usize = 1200;
 
-/// Renders a `ToolCall` item: rich monospace `Shell` card for `Execute`, compact row otherwise.
+/// Renders a single tool call: flat collapsible Shell row for `Execute`, quiet row otherwise.
 pub(super) fn render_tool_item(
+    slot_tag: &str,
+    item_id: &str,
     presentation: &ToolPresentation,
     tool_state: Option<ToolState>,
+    shell_expanded: bool,
+    pane: &Entity<ChatPane>,
     palette: &SagePalette,
 ) -> AnyElement {
     let ToolPresentation::Execute {
@@ -42,26 +43,51 @@ pub(super) fn render_tool_item(
         summary.as_ref().map(|s| s.as_str()),
         *output_omitted_lines,
     );
-    let (status_label, status_color) = shell_status(*exit_code, tool_state, palette);
+    let has_body = !body.is_empty();
+    let (dot_color, status_label) = shell_status(*exit_code, tool_state, palette);
+    let hover = palette.row_hover;
+    let key = format!("{slot_tag}-sh-{item_id}");
+    let toggle_pane = pane.clone();
+    let toggle_key = key.clone();
+
+    let first_cmd_line = {
+        let mut lines = label
+            .as_str()
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty());
+        match (lines.next(), lines.next()) {
+            (Some(first), Some(_)) => format!("$ {first} …"),
+            (Some(first), None) => format!("$ {first}"),
+            (None, _) => "$ (command)".to_owned(),
+        }
+    };
     let header = h_flex()
-        .h(px(32.0))
-        .px(px(12.0))
+        .id(SharedString::from(key))
+        .h(px(28.0))
+        .px(px(8.0))
         .gap(px(8.0))
         .items_center()
-        .when(!body.is_empty(), |d| {
-            d.border_b_1().border_color(palette.hairline)
+        .overflow_hidden()
+        .rounded(px(7.0))
+        .when(has_body, |row| {
+            row.cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .on_click(move |_, _, cx| {
+                    toggle_pane.update(cx, |this, cx| {
+                        if !this.expanded_shells.remove(&toggle_key) {
+                            this.expanded_shells.insert(toggle_key.clone());
+                        }
+                        cx.notify();
+                    });
+                })
         })
         .child(
-            Icon::new(IconName::SquareTerminal)
-                .size(px(13.0))
-                .text_color(palette.text_muted),
-        )
-        .child(
             div()
-                .text_size(px(12.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(palette.text_secondary)
-                .child("Shell"),
+                .size(px(6.0))
+                .flex_shrink_0()
+                .rounded_full()
+                .bg(dot_color),
         )
         .child(
             div()
@@ -70,25 +96,42 @@ pub(super) fn render_tool_item(
                 .truncate()
                 .font_family(MONO_FONT_FAMILY)
                 .text_size(px(12.0))
-                .text_color(palette.text_body)
-                .child(label.as_str().to_owned()),
+                .text_color(palette.text_secondary)
+                .child(first_cmd_line),
         )
         .when(!status_label.is_empty(), |d| {
             d.child(
                 div()
                     .text_size(px(11.0))
-                    .text_color(status_color)
+                    .text_color(palette.text_muted)
                     .child(status_label),
+            )
+        })
+        .when(has_body, |d| {
+            d.child(
+                Icon::new(if shell_expanded {
+                    IconName::ChevronDown
+                } else {
+                    IconName::ChevronRight
+                })
+                .size(px(11.0))
+                .text_color(palette.text_muted),
             )
         });
 
-    subcard_box(palette)
+    v_flex()
+        .gap(px(4.0))
         .child(header)
-        .when(!body.is_empty(), |d| {
+        .when(has_body && shell_expanded, |d| {
             d.child(
                 div()
-                    .px(px(12.0))
+                    .ml(px(14.0))
+                    .px(px(10.0))
                     .py(px(8.0))
+                    .rounded(px(10.0))
+                    .bg(palette.card)
+                    .border_1()
+                    .border_color(palette.hairline)
                     .font_family(MONO_FONT_FAMILY)
                     .text_size(px(11.5))
                     .line_height(px(18.0))
@@ -99,20 +142,102 @@ pub(super) fn render_tool_item(
         .into_any_element()
 }
 
+/// Renders a grouped family run (`Edited 3 files`, `Explored 5 files`, etc.) or single item.
+pub(super) fn render_tool_group(
+    pane_ref: &ChatPane,
+    group_key: String,
+    group: &ToolRunGroup<'_>,
+    pane: &Entity<ChatPane>,
+    palette: &SagePalette,
+) -> AnyElement {
+    let slot_tag = pane_ref.slot.tag();
+    if group.items.len() == 1 {
+        let item = group.items[0];
+        if let ItemContent::ToolCall { presentation, .. } = &item.content {
+            let sh_key = format!("{slot_tag}-sh-{}", item.id.as_str());
+            let sh_open = pane_ref.expanded_shells.contains(&sh_key);
+            return render_tool_item(
+                slot_tag,
+                item.id.as_str(),
+                presentation,
+                item.tool_state,
+                sh_open,
+                pane,
+                palette,
+            );
+        }
+        return div().into_any_element();
+    }
+    let open = pane_ref.expanded_tool_groups.contains(&group_key);
+    let label = group.family.group_label(group.items.len());
+    let hover = palette.row_hover;
+    let toggle_pane = pane.clone();
+    let toggle_key = group_key.clone();
+
+    let mut box_el = v_flex().gap(px(2.0)).child(
+        h_flex()
+            .id(SharedString::from(group_key))
+            .h(px(26.0))
+            .px(px(6.0))
+            .gap(px(6.0))
+            .items_center()
+            .rounded(px(6.0))
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .on_click(move |_, _, cx| {
+                toggle_pane.update(cx, |this, cx| {
+                    if !this.expanded_tool_groups.remove(&toggle_key) {
+                        this.expanded_tool_groups.insert(toggle_key.clone());
+                    }
+                    cx.notify();
+                });
+            })
+            .child(
+                Icon::new(if open {
+                    IconName::ChevronDown
+                } else {
+                    IconName::ChevronRight
+                })
+                .size(px(11.0))
+                .text_color(palette.text_muted),
+            )
+            .child(
+                div()
+                    .text_size(px(12.5))
+                    .text_color(palette.text_secondary)
+                    .child(label),
+            ),
+    );
+    if open {
+        let mut inner = v_flex()
+            .pl(px(12.0))
+            .border_l_1()
+            .border_color(palette.hairline)
+            .gap(px(2.0));
+        for item in &group.items {
+            if let ItemContent::ToolCall { presentation, .. } = &item.content {
+                inner = inner.child(render_tool_row(presentation, item.tool_state, palette));
+            }
+        }
+        box_el = box_el.child(inner);
+    }
+    box_el.into_any_element()
+}
+
 fn shell_status(
     exit_code: Option<i32>,
     tool_state: Option<ToolState>,
     palette: &SagePalette,
-) -> (String, Hsla) {
+) -> (Hsla, String) {
     match (exit_code, tool_state) {
-        (Some(0), _) => ("ok".to_owned(), palette.success),
-        (Some(c), _) => (format!("exit {c}"), palette.danger),
+        (Some(0), _) => (palette.success, "ok".to_owned()),
+        (Some(c), _) => (palette.text_muted, format!("exit {c}")),
         (None, Some(ToolState::InProgress | ToolState::Pending)) => {
-            ("running".to_owned(), palette.accent_text)
+            (palette.accent, "running".to_owned())
         }
-        (None, Some(ToolState::Failed)) => ("failed".to_owned(), palette.danger),
-        (None, Some(ToolState::WaitingForApproval)) => ("approval".to_owned(), palette.warning),
-        _ => (String::new(), palette.text_muted),
+        (None, Some(ToolState::Failed)) => (palette.text_muted, "failed".to_owned()),
+        (None, Some(ToolState::WaitingForApproval)) => (palette.warning, "approval".to_owned()),
+        _ => (palette.text_dim, String::new()),
     }
 }
 
@@ -149,165 +274,4 @@ fn format_shell_output(
     } else {
         out
     }
-}
-
-/// Renders the `Files edited in this turn` card with clickable review & peek rows.
-pub(super) fn render_file_edits_card(
-    changes: &[FileChangeProjection],
-    truncated: bool,
-    slot_tag: &str,
-    item_id: &str,
-    state: &Entity<WorkbenchState>,
-    palette: &SagePalette,
-) -> AnyElement {
-    let total_add: u32 = changes.iter().filter_map(|c| c.additions).sum();
-    let total_del: u32 = changes.iter().filter_map(|c| c.deletions).sum();
-    let mut card = subcard_box(palette).child(
-        h_flex()
-            .h(px(36.0))
-            .px(px(12.0))
-            .gap(px(8.0))
-            .items_center()
-            .border_b_1()
-            .border_color(palette.hairline)
-            .child(
-                div()
-                    .flex_1()
-                    .text_size(px(12.5))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(palette.text_primary)
-                    .child("Files edited in this turn"),
-            )
-            .when(total_add > 0 || total_del > 0, |d| {
-                d.child(
-                    h_flex()
-                        .gap(px(6.0))
-                        .text_size(px(12.0))
-                        .child(
-                            div()
-                                .text_color(palette.success)
-                                .child(format!("+{total_add}")),
-                        )
-                        .child(
-                            div()
-                                .text_color(palette.danger)
-                                .child(format!("−{total_del}")),
-                        ),
-                )
-            }),
-    );
-
-    for (idx, ch) in changes.iter().enumerate() {
-        card = card.child(render_file_edit_row(
-            ch,
-            format!("fedit-{slot_tag}-{item_id}-{idx}"),
-            format!("fpeek-{slot_tag}-{item_id}-{idx}"),
-            state,
-            palette,
-        ));
-    }
-
-    if truncated {
-        card = card.child(
-            div()
-                .px(px(12.0))
-                .py(px(6.0))
-                .text_size(px(11.0))
-                .text_color(palette.text_muted)
-                .child("Additional edits truncated."),
-        );
-    }
-    card.into_any_element()
-}
-
-fn render_file_edit_row(
-    ch: &FileChangeProjection,
-    row_id: String,
-    peek_id: String,
-    state: &Entity<WorkbenchState>,
-    palette: &SagePalette,
-) -> impl IntoElement {
-    let (path_text, clickable) = match &ch.resource {
-        SafeResourceLocation::Resource { resource } => (
-            resource.relative_path.as_str().to_owned(),
-            Some(ResourceRef {
-                root_id: resource.root_id.as_str().to_owned(),
-                relative_path: resource.relative_path.as_str().to_owned(),
-            }),
-        ),
-        SafeResourceLocation::Unavailable { label, .. } => (label.as_str().to_owned(), None),
-    };
-    let (op_tag, op_color) = match ch.operation {
-        FileOperation::Created => ("A", palette.success),
-        FileOperation::Updated => ("M", palette.accent),
-        FileOperation::Deleted => ("D", palette.danger),
-    };
-    let review_st = state.clone();
-    let review_res = clickable.clone();
-    let peek_st = state.clone();
-    let hover_bg = palette.row_hover;
-
-    h_flex()
-        .id(SharedString::from(row_id))
-        .h(px(30.0))
-        .px(px(12.0))
-        .gap(px(8.0))
-        .items_center()
-        .when(review_res.is_some(), |d| {
-            d.cursor_pointer().hover(move |s| s.bg(hover_bg))
-        })
-        .on_click(move |_, _, cx| {
-            if let Some(res) = review_res.clone() {
-                review_st.update(cx, |s, cx| s.enter_editor_review_for_file(res, cx));
-            }
-        })
-        .child(
-            div()
-                .text_size(px(11.0))
-                .font_weight(FontWeight::BOLD)
-                .text_color(op_color)
-                .child(op_tag),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .font_family(MONO_FONT_FAMILY)
-                .text_size(px(12.0))
-                .text_color(palette.text_secondary)
-                .child(path_text),
-        )
-        .when_some(ch.additions, |d, a| {
-            d.child(
-                div()
-                    .text_size(px(11.5))
-                    .text_color(palette.success)
-                    .child(format!("+{a}")),
-            )
-        })
-        .when_some(ch.deletions, |d, del| {
-            d.child(
-                div()
-                    .text_size(px(11.5))
-                    .text_color(palette.danger)
-                    .child(format!("−{del}")),
-            )
-        })
-        .when_some(clickable, |d, res| {
-            d.child(
-                Button::new(SharedString::from(peek_id))
-                    .icon(IconName::Eye)
-                    .ghost()
-                    .xsmall()
-                    .compact()
-                    .tooltip("Peek file in right pane")
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        peek_st.update(cx, |s, cx| {
-                            s.peek_file_in_right_pane(res.clone(), cx);
-                        });
-                    }),
-            )
-        })
 }

@@ -21,9 +21,14 @@ use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
 use self::chat_pane::ChatPane;
+pub use self::chat_pane::{
+    ApprovalOptionSpec, build_approval_options, format as transcript_format,
+};
 use self::right_pane::AgentRightPane;
 use self::sidebar::AgentSidebar;
-pub(crate) use self::widgets::{render_failure_banner, render_plan_card, render_tool_row};
+pub(crate) use self::widgets::{
+    PlanCardProps, render_failure_banner, render_plan_card, render_tool_row,
+};
 
 const ICON_RAIL_PX: f32 = 48.0;
 const SIDEBAR_NARROW_CAP_PX: f32 = 256.0;

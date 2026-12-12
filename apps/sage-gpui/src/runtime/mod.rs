@@ -5,13 +5,18 @@
 //! & bounded walks), and `git.rs` (Git CLI facade).
 
 mod acp;
+mod chats;
 pub use self::model_discovery::{
     EffortSelection, SendPromptRequest, build_command_prompt, select_effort_option,
+};
+pub use self::session_lifecycle::{
+    ModelSelection, SessionReusePlan, plan_session_reuse, same_binding, select_model_option,
 };
 mod external_vault;
 mod git;
 mod model_discovery;
 mod passwords;
+mod session_lifecycle;
 mod workspace;
 
 use std::collections::{BTreeMap, HashMap};

@@ -1,10 +1,14 @@
 //! Agent Mode chat pane (`sage-ui-refresh` `C01`, `C09–C14`): entity, Find cache, render root.
 
 mod approval;
+mod approval_card;
 mod cards;
 mod draft;
+mod file_edits;
+pub mod format;
 mod header;
 mod items;
+mod rollup;
 mod turn;
 
 use std::collections::HashSet;
@@ -17,23 +21,20 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::v_flex;
-use sage_acp_store::ItemContent;
 
-use self::approval::{PermissionTarget, deny_and_send_alternative};
+pub use self::approval::{ApprovalOptionSpec, build_approval_options};
+use self::approval::{
+    deny_and_send_alternative, latest_pending_permission, latest_pending_permission_item,
+};
+use self::approval_card::render_docked_approval_card;
 use self::draft::{DraftViewProps, render_draft_view};
-use self::header::{render_find_bar, render_header};
+use self::header::{FindMatch, collect_find_matches, render_find_bar, render_header};
 use self::items::FindHighlight;
-use self::turn::render_turn;
+use self::turn::{TurnRenderCtx, render_turn};
 use super::composer::ComposerView;
 use super::{ChatSlot, resolve_slot_chat_id};
 use crate::state::{LoadedChat, WorkbenchState};
 use crate::theme::SagePalette;
-
-#[derive(Debug, Clone, Copy)]
-struct FindMatch {
-    turn_idx: usize,
-    item_idx: usize,
-}
 
 type FindCacheKey = (Option<String>, u64, String);
 
@@ -49,8 +50,17 @@ pub(super) struct ChatPane {
     was_find_open: bool,
     pub(super) approval_focus: FocusHandle,
     pub(super) approval_input: Entity<InputState>,
+    pub(super) selected_approval_idx: usize,
+    last_approval_request_id: Option<String>,
+    last_chat_id: Option<String>,
+    last_newest_turn_id: Option<String>,
     pub(super) expanded_thoughts: HashSet<String>,
     pub(super) expanded_rollups: HashSet<String>,
+    pub(super) collapsed_live_rollups: HashSet<String>,
+    pub(super) expanded_prompts: HashSet<String>,
+    pub(super) expanded_shells: HashSet<String>,
+    pub(super) expanded_diffs: HashSet<String>,
+    pub(super) expanded_tool_groups: HashSet<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -108,8 +118,17 @@ impl ChatPane {
             was_find_open: false,
             approval_focus,
             approval_input,
+            selected_approval_idx: 0,
+            last_approval_request_id: None,
+            last_chat_id: None,
+            last_newest_turn_id: None,
             expanded_thoughts: HashSet::new(),
             expanded_rollups: HashSet::new(),
+            collapsed_live_rollups: HashSet::new(),
+            expanded_prompts: HashSet::new(),
+            expanded_shells: HashSet::new(),
+            expanded_diffs: HashSet::new(),
+            expanded_tool_groups: HashSet::new(),
             _subscriptions: vec![state_sub, find_sub, approval_sub],
         }
     }
@@ -187,10 +206,23 @@ impl ChatPane {
             deny_and_send_alternative(&self.state, &target, &self.approval_input, win, cx);
         }
     }
+
+    fn clear_transient_state(&mut self) {
+        self.expanded_thoughts.clear();
+        self.expanded_rollups.clear();
+        self.collapsed_live_rollups.clear();
+        self.expanded_prompts.clear();
+        self.expanded_shells.clear();
+        self.expanded_diffs.clear();
+        self.expanded_tool_groups.clear();
+        self.selected_approval_idx = 0;
+        self.last_approval_request_id = None;
+        self.last_newest_turn_id = None;
+    }
 }
 
 impl Render for ChatPane {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pane = cx.entity();
         let slot_tag = self.slot.tag();
         let find_query = self.find_input.read(cx).value().trim().to_lowercase();
@@ -203,6 +235,26 @@ impl Render for ChatPane {
                 s.chat_find_open && self.slot == ChatSlot::Primary,
             )
         };
+        if self.last_chat_id != chat_id {
+            self.last_chat_id = chat_id.clone();
+            self.clear_transient_state();
+            self.approval_input
+                .update(cx, |inp, cx| inp.set_value("", window, cx));
+        }
+        let pending_approval_id = {
+            let s = self.state.read(cx);
+            chat_id
+                .as_deref()
+                .and_then(|id| s.chat_pages.get(id))
+                .and_then(latest_pending_permission_item)
+                .map(|item| item.id.as_str().to_owned())
+        };
+        if self.last_approval_request_id != pending_approval_id {
+            self.last_approval_request_id = pending_approval_id;
+            self.selected_approval_idx = 0;
+            self.approval_input
+                .update(cx, |inp, cx| inp.set_value("", window, cx));
+        }
         if show_find {
             let s = self.state.read(cx);
             let loaded = chat_id.as_deref().and_then(|id| s.chat_pages.get(id));
@@ -247,6 +299,8 @@ impl Render for ChatPane {
         };
         let body: AnyElement = match loaded {
             Some(chat) if !chat.view.turns.is_empty() => {
+                let chat_running = chat.view.cancellable_turn_id.is_some();
+                let pending_approval = latest_pending_permission_item(chat);
                 let mut scroll = v_flex()
                     .id(SharedString::from(format!("chat-scroll-{slot_tag}")))
                     .size_full()
@@ -254,26 +308,40 @@ impl Render for ChatPane {
                     .track_scroll(&self.scroll_handle)
                     .py(px(20.0))
                     .gap(px(20.0));
+                let total_turns = chat.view.turns.len();
+                let newest_turn_id = chat.page.turns.as_slice().first().map(|t| t.id.as_str());
+                if newest_turn_id.is_some() && newest_turn_id != self.last_newest_turn_id.as_deref()
+                {
+                    self.last_newest_turn_id = newest_turn_id.map(str::to_owned);
+                    self.scroll_handle.scroll_to_item(total_turns - 1);
+                }
                 let mut base_item_idx = 0usize;
-                for (vm, proj) in chat
+                for (display_idx, (vm, proj)) in chat
                     .view
                     .turns
                     .iter()
                     .zip(chat.page.turns.as_slice().iter())
+                    .rev()
+                    .enumerate()
                 {
                     scroll = scroll.child(
                         div()
                             .flex_shrink_0()
                             .w_full()
-                            .max_w(px(640.0))
+                            .max_w(px(768.0))
                             .mx_auto()
-                            .px(px(24.0))
+                            .px(px(16.0))
                             .child(render_turn(
                                 self,
                                 vm,
                                 proj,
-                                base_item_idx,
-                                active_item_idx,
+                                &TurnRenderCtx {
+                                    chat_id: chat_id.as_deref(),
+                                    chat_running,
+                                    is_latest_turn: display_idx + 1 == total_turns,
+                                    base_item_idx,
+                                    active_item_idx,
+                                },
                                 &palette,
                                 &pane,
                             )),
@@ -293,6 +361,9 @@ impl Render for ChatPane {
                             .child(scroll)
                             .vertical_scrollbar(&self.scroll_handle),
                     )
+                    .when_some(pending_approval, |col, item| {
+                        col.child(render_docked_approval_card(self, item, &pane, &palette))
+                    })
                     .child(self.composer.clone())
                     .into_any_element()
             }
@@ -335,34 +406,4 @@ impl Render for ChatPane {
                     }),
             )
     }
-}
-
-fn latest_pending_permission(loaded: &LoadedChat) -> Option<PermissionTarget> {
-    loaded.page.turns.as_slice().iter().rev().find_map(|t| {
-        t.items
-            .as_slice()
-            .iter()
-            .rev()
-            .find_map(PermissionTarget::from_item)
-    })
-}
-
-fn collect_find_matches(loaded: Option<&LoadedChat>, needle: &str) -> Vec<FindMatch> {
-    let Some(chat) = loaded else {
-        return Vec::new();
-    };
-    let mut matches = Vec::new();
-    let mut item_idx = 0usize;
-    for (turn_idx, turn) in chat.page.turns.as_slice().iter().enumerate() {
-        for item in turn.items.as_slice() {
-            if let ItemContent::UserPrompt { text } | ItemContent::Text { text, .. } = &item.content
-                && !text.as_str().is_empty()
-                && text.as_str().to_lowercase().contains(needle)
-            {
-                matches.push(FindMatch { turn_idx, item_idx });
-            }
-            item_idx += 1;
-        }
-    }
-    matches
 }
