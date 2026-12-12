@@ -2,12 +2,12 @@
 
 use gpui::{
     AnyElement, App, ClickEvent, Div, Entity, Hsla, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    MouseButton, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window,
+    deferred, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 
-use crate::state::{SidebarGroupBy, WorkbenchState};
+use crate::state::{SidebarGroupBy, SidebarSortBy, WorkbenchState};
 use crate::theme::SagePalette;
 
 use super::AgentSidebar;
@@ -42,7 +42,9 @@ pub(super) enum SidebarPopover {
 
 pub(super) struct OptionsSnapshot {
     pub(super) group_by: SidebarGroupBy,
+    pub(super) sort_by: SidebarSortBy,
     pub(super) archived_only: bool,
+    pub(super) show_subtitle: bool,
     pub(super) show_timestamps: bool,
     pub(super) show_badges: bool,
     pub(super) auto_pin: bool,
@@ -81,30 +83,34 @@ pub(super) fn render_popover(
         .into_any_element(),
     };
 
+    let top_px = if options.archived_only { 40.0 } else { 112.0 };
     let anchor = if options.narrow {
-        div().absolute().top(px(40.0)).left(px(48.0))
+        div().absolute().top(px(top_px)).left(px(48.0))
     } else {
-        div().absolute().top(px(40.0)).left(px(52.0))
+        div().absolute().top(px(top_px)).left(px(52.0))
     };
 
     let is_options = matches!(popover, SidebarPopover::Options { .. });
-    anchor
-        .id("sidebar-popover-anchor")
-        .occlude()
-        .on_mouse_down_out(move |_, _, cx| {
-            close_sb.update(cx, |this, cx| {
-                if is_options {
-                    this.suppress_options_press = true;
-                    let weak = cx.weak_entity();
-                    cx.defer(move |cx| {
-                        let _ = weak.update(cx, |this, _| this.suppress_options_press = false);
-                    });
-                }
-                this.close_popover(cx);
-            });
-        })
-        .child(box_el)
-        .into_any_element()
+    deferred(
+        anchor
+            .id("sidebar-popover-anchor")
+            .occlude()
+            .on_mouse_down_out(move |_, _, cx| {
+                close_sb.update(cx, |this, cx| {
+                    if is_options {
+                        this.suppress_options_press = true;
+                        let weak = cx.weak_entity();
+                        cx.defer(move |cx| {
+                            let _ = weak.update(cx, |this, _| this.suppress_options_press = false);
+                        });
+                    }
+                    this.close_popover(cx);
+                });
+            })
+            .child(box_el),
+    )
+    .with_priority(2)
+    .into_any_element()
 }
 
 pub(super) fn card(width: f32, palette: SagePalette) -> Div {

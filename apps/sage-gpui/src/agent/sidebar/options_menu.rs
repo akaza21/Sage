@@ -1,4 +1,6 @@
-//! `272px` Sidebar Options popover (`S09–S10`).
+//! `268px` Sidebar Options popover (`Group By`, `Sort By`, `Archived Only`,
+//! collapsible `Advanced`: `Subtitle`, `Timestamps`, `Status Badges`, `Auto Pin`,
+//! `Mark All as Read`).
 
 use gpui::{
     Div, Entity, FontWeight, InteractiveElement as _, ParentElement as _, SharedString,
@@ -7,14 +9,14 @@ use gpui::{
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Icon, IconName, Sizable as _, h_flex};
 
-use crate::state::{SidebarGroupBy, SidebarRailTab, WorkbenchState};
+use crate::state::{SidebarGroupBy, SidebarRailTab, SidebarSortBy, WorkbenchState};
 use crate::theme::SagePalette;
 
 use super::AgentSidebar;
 use super::actions::mark_all_chats_read;
 use super::menus::{OptionsSnapshot, SidebarPopover, bool_switch_row, card, sep, switch_row};
 
-const OPTIONS_POPOVER_WIDTH_PX: f32 = 248.0;
+const OPTIONS_POPOVER_WIDTH_PX: f32 = 268.0;
 
 pub(super) fn render_options(
     state: &Entity<WorkbenchState>,
@@ -23,7 +25,7 @@ pub(super) fn render_options(
     adv_open: bool,
     palette: SagePalette,
 ) -> Div {
-    let mut pills = h_flex().gap(px(3.0));
+    let mut group_pills = h_flex().gap(px(3.0));
     for (mode, label) in [
         (SidebarGroupBy::Project, "Project"),
         (SidebarGroupBy::Status, "Status"),
@@ -31,7 +33,7 @@ pub(super) fn render_options(
     ] {
         let on = opts.group_by == mode;
         let st = state.clone();
-        pills = pills.child(
+        group_pills = group_pills.child(
             div()
                 .id(SharedString::from(format!("opt-g-{label}")))
                 .h(px(24.0))
@@ -63,6 +65,44 @@ pub(super) fn render_options(
         );
     }
 
+    let mut sort_pills = h_flex().gap(px(3.0));
+    for (mode, label) in [
+        (SidebarSortBy::LastUpdated, "Updated"),
+        (SidebarSortBy::Manual, "Manual"),
+    ] {
+        let on = opts.sort_by == mode;
+        let st = state.clone();
+        sort_pills = sort_pills.child(
+            div()
+                .id(SharedString::from(format!("opt-s-{label}")))
+                .h(px(24.0))
+                .px(px(8.0))
+                .rounded(px(7.0))
+                .flex()
+                .items_center()
+                .cursor_pointer()
+                .text_size(px(11.5))
+                .font_weight(FontWeight::MEDIUM)
+                .bg(if on {
+                    palette.accent_surface
+                } else {
+                    palette.fill_soft
+                })
+                .text_color(if on {
+                    palette.accent_text
+                } else {
+                    palette.text_secondary
+                })
+                .on_click(move |_, _, cx| {
+                    st.update(cx, |s, cx| {
+                        s.sidebar_sort_by = mode;
+                        cx.notify();
+                    });
+                })
+                .child(label),
+        );
+    }
+
     let arch_st = state.clone();
     let adv_sb = sidebar.clone();
     let mut box_el = card(OPTIONS_POPOVER_WIDTH_PX, palette)
@@ -78,7 +118,21 @@ pub(super) fn render_options(
                         .text_color(palette.text_secondary)
                         .child("Group By"),
                 )
-                .child(pills),
+                .child(group_pills),
+        )
+        .child(
+            h_flex()
+                .h(px(32.0))
+                .px(px(8.0))
+                .justify_between()
+                .items_center()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(palette.text_secondary)
+                        .child("Sort By"),
+                )
+                .child(sort_pills),
         )
         .child(switch_row(
             "opt-arch",
@@ -139,6 +193,14 @@ pub(super) fn render_options(
         let rd_st = state.clone();
         let rd_sb = sidebar.clone();
         box_el = box_el
+            .child(bool_switch_row(
+                "opt-sub",
+                "Subtitle",
+                opts.show_subtitle,
+                state,
+                palette,
+                |s| &mut s.sidebar_show_subtitle,
+            ))
             .child(bool_switch_row(
                 "opt-ts",
                 "Timestamps",

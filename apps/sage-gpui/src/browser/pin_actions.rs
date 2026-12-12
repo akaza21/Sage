@@ -143,7 +143,11 @@ impl BrowserPane {
                         this.pinned_apps = updated;
                         this.pin_form_open = false;
                         this.pending_clear_pin_inputs = true;
-                        this.toast("Pinned web app saved.", false, cx);
+                        this.state.update(cx, |s, cx| {
+                            s.rail_revision = s.rail_revision.wrapping_add(1);
+                            s.push_toast("Pinned web app saved.", false);
+                            cx.notify();
+                        });
                     }
                     Err(err) => this.toast(format!("Could not pin app: {err}"), true, cx),
                 }
@@ -165,7 +169,11 @@ impl BrowserPane {
                 match outcome {
                     Ok(updated) => {
                         this.pinned_apps = updated;
-                        this.toast("Pinned web app removed.", false, cx);
+                        this.state.update(cx, |s, cx| {
+                            s.rail_revision = s.rail_revision.wrapping_add(1);
+                            s.push_toast("Pinned web app removed.", false);
+                            cx.notify();
+                        });
                     }
                     Err(err) => this.toast(format!("Could not remove app: {err}"), true, cx),
                 }

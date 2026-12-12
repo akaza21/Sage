@@ -101,7 +101,13 @@ impl AgentRightPane {
         let artifact_editor = artifact_diff::new_artifact_editor(window, cx);
 
         let subscriptions = vec![
-            cx.observe(&state, |_, _, cx| cx.notify()),
+            cx.observe_in(&state, window, |this, state, window, cx| {
+                let pending = state.update(cx, |s, _| s.pending_preview_url.take());
+                if let Some(url) = pending {
+                    this.open_preview_url(url, window, cx);
+                }
+                cx.notify();
+            }),
             cx.subscribe_in(
                 &comment_input,
                 window,
@@ -261,6 +267,9 @@ impl AgentRightPane {
 
 impl Render for AgentRightPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(url) = self.state.update(cx, |s, _| s.pending_preview_url.take()) {
+            self.open_preview_url(url, window, cx);
+        }
         let (lens, expanded, palette) = {
             let s = self.state.read(cx);
             (

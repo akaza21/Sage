@@ -18,7 +18,23 @@ use tokio::sync::broadcast::error::RecvError;
 gpui_kit_assets::icon_assets!(
     SageExtraIcons,
     [
-        AudioLines, FolderPlus, Gauge, GitBranch, Laptop, ListTree, Mic, Shield, SquarePen
+        Archive,
+        AudioLines,
+        Columns2,
+        FolderOpen,
+        FolderPlus,
+        Gauge,
+        GitBranch,
+        House,
+        Laptop,
+        LayoutGrid,
+        ListTree,
+        Mic,
+        Pin,
+        PinOff,
+        Shield,
+        SlidersHorizontal,
+        SquarePen
     ]
 );
 
