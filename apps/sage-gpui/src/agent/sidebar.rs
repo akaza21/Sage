@@ -27,8 +27,9 @@ use sage_domain::chat::AgentChatSplit;
 use sage_domain::harness::HarnessDefinition;
 use sage_domain::project::ProjectListItem;
 use sage_ui_model::ChatRailStatusViewModel;
+use sage_workbench_store::PinnedAppRecord;
 
-use crate::state::{ArchivedUndo, SidebarGroupBy, SidebarRailTab, WorkbenchState};
+use crate::state::{ArchivedUndo, SidebarGroupBy, SidebarRailTab, SidebarSortBy, WorkbenchState};
 use crate::theme::SagePalette;
 
 use self::archived::render_archived_view;
@@ -47,6 +48,8 @@ struct SidebarSnapshot {
     collapsed: bool,
     rail_tab: SidebarRailTab,
     group_by: SidebarGroupBy,
+    sort_by: SidebarSortBy,
+    show_subtitle: bool,
     show_timestamps: bool,
     show_badges: bool,
     auto_pin: bool,
@@ -66,6 +69,8 @@ impl SidebarSnapshot {
             collapsed: state.sidebar_collapsed,
             rail_tab: state.sidebar_rail_tab,
             group_by: state.sidebar_group_by,
+            sort_by: state.sidebar_sort_by,
+            show_subtitle: state.sidebar_show_subtitle,
             show_timestamps: state.sidebar_show_timestamps,
             show_badges: state.sidebar_show_badges,
             auto_pin: state.sidebar_auto_pin,
@@ -87,6 +92,7 @@ pub(super) struct AgentSidebar {
     pub(super) rename_input: Entity<InputState>,
     pub(super) renaming_chat: Option<(String, String)>,
     pub(super) confirm_delete_chat: Option<(String, String)>,
+    pub(super) hovered_chat_id: Option<String>,
     pub(super) expanded_projects: HashSet<String>,
     pub(super) expanded_all: HashSet<String>,
     pub(super) done_expanded: bool,
@@ -95,6 +101,7 @@ pub(super) struct AgentSidebar {
     pub(super) suppress_options_click: bool,
     pub(super) rail_statuses: HashMap<String, ChatRailStatusViewModel>,
     pub(super) read_marks: HashMap<String, i64>,
+    pub(super) pinned_apps: Vec<PinnedAppRecord>,
     pub(super) last_rail_revision: u64,
     _subscriptions: Vec<Subscription>,
 }
@@ -139,6 +146,7 @@ impl AgentSidebar {
             rename_input,
             renaming_chat: None,
             confirm_delete_chat: None,
+            hovered_chat_id: None,
             expanded_projects: HashSet::new(),
             expanded_all: HashSet::new(),
             done_expanded: false,
@@ -147,6 +155,7 @@ impl AgentSidebar {
             suppress_options_click: false,
             rail_statuses: HashMap::new(),
             read_marks: HashMap::new(),
+            pinned_apps: Vec::new(),
             last_rail_revision: initial_rev,
             _subscriptions,
         };
@@ -181,6 +190,7 @@ impl Render for AgentSidebar {
                 &this_entity,
                 snap.rail_tab,
                 &snap.harnesses,
+                &self.pinned_apps,
                 snap.palette,
             ));
 
@@ -217,11 +227,13 @@ impl Render for AgentSidebar {
             let params = ListViewParams {
                 rail_tab: snap.rail_tab,
                 group_by: snap.group_by,
+                sort_by: snap.sort_by,
                 projects: &snap.projects,
                 unscoped_chats: &snap.unscoped_chats,
                 active_cid: snap.active_cid.as_deref(),
                 split_ids,
                 done_ids: &snap.done_ids,
+                show_subtitle: snap.show_subtitle,
                 show_badges: snap.show_badges,
                 show_timestamps: snap.show_timestamps,
                 now_ms,
@@ -236,13 +248,15 @@ impl Render for AgentSidebar {
                     snap.show_timestamps,
                     now_ms,
                 );
-                panel = panel.child(render_done_footer(
-                    &self.state,
-                    &this_entity,
-                    &done_rows,
-                    self.done_expanded,
-                    snap.palette,
-                ));
+                if !done_rows.is_empty() {
+                    panel = panel.child(render_done_footer(
+                        &self.state,
+                        &this_entity,
+                        &done_rows,
+                        self.done_expanded,
+                        snap.palette,
+                    ));
+                }
             }
         }
 
@@ -260,7 +274,9 @@ impl Render for AgentSidebar {
                 .collect();
             let opts = OptionsSnapshot {
                 group_by: snap.group_by,
+                sort_by: snap.sort_by,
                 archived_only: snap.rail_tab == SidebarRailTab::Archived,
+                show_subtitle: snap.show_subtitle,
                 show_timestamps: snap.show_timestamps,
                 show_badges: snap.show_badges,
                 auto_pin: snap.auto_pin,

@@ -105,6 +105,14 @@ impl WorkbenchState {
         cx.notify();
     }
 
+    pub fn open_preview_url(&mut self, url: String, cx: &mut Context<Self>) {
+        self.pending_preview_url = Some(url);
+        self.right_pane_lens = super::RightPaneLens::Preview;
+        let expanded = self.right_pane_expanded;
+        self.set_right_pane(true, expanded, cx);
+        cx.notify();
+    }
+
     pub fn persist_layout(&self) {
         let layout = WorkbenchLayout {
             editor_tool_rail_width: f64::from(clamp_bounds(

@@ -18,6 +18,9 @@ impl AgentSidebar {
         self.last_rail_revision = s.rail_revision;
         self.rail_statuses.clear();
         self.read_marks.clear();
+        self.pinned_apps = s
+            .runtime
+            .pinned_apps(s.active_project.as_ref().map(|p| p.id.as_str()));
         if let Some(active) = &s.active_project {
             self.expanded_projects.insert(active.id.clone());
         }

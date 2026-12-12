@@ -10,7 +10,7 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::v_flex;
 use sage_domain::project::{AgentRailChat, ProjectListItem};
 
-use crate::state::{SidebarGroupBy, SidebarRailTab};
+use crate::state::{SidebarGroupBy, SidebarRailTab, SidebarSortBy, sort_rail_chats};
 use crate::theme::SagePalette;
 
 use super::actions::format_relative_age;
@@ -21,11 +21,13 @@ use super::{AgentSidebar, MAX_PINNED_CHATS, MAX_RAIL_CHATS, PROJECT_PREVIEW_LIMI
 pub(super) struct ListViewParams<'a> {
     pub(super) rail_tab: SidebarRailTab,
     pub(super) group_by: SidebarGroupBy,
+    pub(super) sort_by: SidebarSortBy,
     pub(super) projects: &'a [ProjectListItem],
     pub(super) unscoped_chats: &'a [ProjectListItem],
     pub(super) active_cid: Option<&'a str>,
     pub(super) split_ids: Option<(&'a str, &'a str)>,
     pub(super) done_ids: &'a HashSet<String>,
+    pub(super) show_subtitle: bool,
     pub(super) show_badges: bool,
     pub(super) show_timestamps: bool,
     pub(super) now_ms: i64,
@@ -34,18 +36,14 @@ pub(super) struct ListViewParams<'a> {
 pub(super) fn sorted_chats<'a>(
     projects: &'a [ProjectListItem],
     unscoped_chats: &'a [ProjectListItem],
+    sort_by: SidebarSortBy,
 ) -> Vec<(&'a ProjectListItem, &'a AgentRailChat)> {
     let mut all: Vec<(&ProjectListItem, &AgentRailChat)> = projects
         .iter()
         .chain(unscoped_chats.iter())
-        .flat_map(|p| {
-            p.rail_chats
-                .iter()
-                .take(MAX_RAIL_CHATS)
-                .map(move |c| (p, c))
-        })
+        .flat_map(|p| p.rail_chats.iter().map(move |c| (p, c)))
         .collect();
-    all.sort_by_key(|(_, c)| std::cmp::Reverse(c.updated_at));
+    sort_rail_chats(&mut all, sort_by, |(_, c)| c);
     all.truncate(MAX_RAIL_CHATS);
     all
 }
@@ -108,20 +106,28 @@ impl AgentSidebar {
         if params.rail_tab == SidebarRailTab::Recent
             || (params.rail_tab == SidebarRailTab::Home && params.group_by == SidebarGroupBy::None)
         {
-            list = list.child(section_hdr(
+            let effective_sort = if params.rail_tab == SidebarRailTab::Recent {
+                SidebarSortBy::LastUpdated
+            } else {
+                params.sort_by
+            };
+            list = list.child(self.render_section_with_options(
                 "Chats",
                 "sb-flat-new",
                 "New chat",
                 palette,
                 cx.listener(|this, _, _, cx| this.new_chat_in_project(None, cx)),
+                cx,
             ));
-            for (project, chat) in sorted_chats(params.projects, params.unscoped_chats)
-                .into_iter()
-                .filter(|(_, c)| !params.done_ids.contains(&c.id))
+            for (project, chat) in
+                sorted_chats(params.projects, params.unscoped_chats, effective_sort)
+                    .into_iter()
+                    .filter(|(_, c)| !params.done_ids.contains(&c.id))
             {
                 ctx.scope = "flat";
                 ctx.project_id = &project.id;
-                ctx.subtitle = (!project.name.is_empty()).then_some(project.name.as_str());
+                ctx.subtitle = (params.show_subtitle && !project.name.is_empty())
+                    .then_some(project.name.as_str());
                 ctx.indent = false;
                 list = list.child(self.render_chat_row(chat, false, &ctx, palette, cx));
             }
@@ -129,10 +135,20 @@ impl AgentSidebar {
         }
 
         if params.rail_tab == SidebarRailTab::Home && params.group_by == SidebarGroupBy::Status {
+            list = list.child(self.render_section_with_options(
+                "Chats",
+                "sb-status-new",
+                "New chat",
+                palette,
+                cx.listener(|this, _, _, cx| this.new_chat_in_project(None, cx)),
+                cx,
+            ));
             let mut running = Vec::new();
             let mut idle = Vec::new();
             let mut done = Vec::new();
-            for (project, chat) in sorted_chats(params.projects, params.unscoped_chats) {
+            for (project, chat) in
+                sorted_chats(params.projects, params.unscoped_chats, params.sort_by)
+            {
                 if params.done_ids.contains(&chat.id) {
                     done.push((project, chat));
                 } else if self.rail_statuses.get(&chat.id).is_some_and(|v| v.live) {
@@ -146,11 +162,15 @@ impl AgentSidebar {
                 ("Idle", "st-idle", false, idle),
                 ("Done", "st-done", true, done),
             ] {
+                if group.is_empty() {
+                    continue;
+                }
                 list = list.child(section_label(label, palette));
                 for (project, chat) in group {
                     ctx.scope = scope;
                     ctx.project_id = &project.id;
-                    ctx.subtitle = (!project.name.is_empty()).then_some(project.name.as_str());
+                    ctx.subtitle = (params.show_subtitle && !project.name.is_empty())
+                        .then_some(project.name.as_str());
                     ctx.indent = false;
                     list = list.child(self.render_chat_row(chat, is_done, &ctx, palette, cx));
                 }
@@ -158,7 +178,7 @@ impl AgentSidebar {
             return list;
         }
 
-        let pinned: Vec<(&ProjectListItem, &AgentRailChat)> = params
+        let mut pinned: Vec<(&ProjectListItem, &AgentRailChat)> = params
             .projects
             .iter()
             .chain(params.unscoped_chats.iter())
@@ -168,8 +188,9 @@ impl AgentSidebar {
                     .filter(|c| c.pinned && !params.done_ids.contains(&c.id))
                     .map(move |c| (p, c))
             })
-            .take(MAX_PINNED_CHATS)
             .collect();
+        sort_rail_chats(&mut pinned, params.sort_by, |(_, c)| c);
+        pinned.truncate(MAX_PINNED_CHATS);
 
         if params.rail_tab == SidebarRailTab::Home && !pinned.is_empty() {
             list = list.child(section_label("Pinned", palette));
@@ -182,12 +203,13 @@ impl AgentSidebar {
             }
         }
 
-        list = list.child(section_hdr(
+        list = list.child(self.render_section_with_options(
             "Projects",
             "sb-add-proj",
             "Open folder",
             palette,
             cx.listener(|this, _, _, cx| this.open_project_folder(cx)),
+            cx,
         ));
         if params.projects.is_empty() {
             list = list.child(
@@ -203,15 +225,16 @@ impl AgentSidebar {
         for project in params.projects {
             list = list.child(self.render_project_row(project, palette, cx));
             if self.expanded_projects.contains(&project.id) {
-                let visible: Vec<&AgentRailChat> = project
+                let mut visible: Vec<&AgentRailChat> = project
                     .rail_chats
                     .iter()
                     .filter(|c| {
                         !params.done_ids.contains(&c.id)
                             && (params.rail_tab == SidebarRailTab::Projects || !c.pinned)
                     })
-                    .take(MAX_RAIL_CHATS)
                     .collect();
+                sort_rail_chats(&mut visible, params.sort_by, |c| c);
+                visible.truncate(MAX_RAIL_CHATS);
                 let limit = if self.expanded_all.contains(&project.id) {
                     visible.len()
                 } else {
@@ -245,13 +268,6 @@ impl AgentSidebar {
         }
 
         if params.rail_tab == SidebarRailTab::Home {
-            list = list.child(section_hdr(
-                "Chats",
-                "sb-chats-new",
-                "New chat",
-                palette,
-                cx.listener(|this, _, _, cx| this.new_chat_in_project(None, cx)),
-            ));
             let standalone = params.unscoped_chats.iter().flat_map(|p| {
                 p.rail_chats
                     .iter()
@@ -268,13 +284,26 @@ impl AgentSidebar {
                         .filter(|c| !c.pinned && !params.done_ids.contains(&c.id))
                         .map(move |c| (p, c, true))
                 });
-            for (project, chat, show_sub) in standalone.chain(collapsed_proj).take(MAX_RAIL_CHATS) {
-                ctx.scope = "ext";
-                ctx.project_id = &project.id;
-                ctx.subtitle =
-                    (show_sub && !project.name.is_empty()).then_some(project.name.as_str());
-                ctx.indent = false;
-                list = list.child(self.render_chat_row(chat, false, &ctx, palette, cx));
+            let mut ext_chats: Vec<(&ProjectListItem, &AgentRailChat, bool)> =
+                standalone.chain(collapsed_proj).collect();
+            sort_rail_chats(&mut ext_chats, params.sort_by, |(_, c, _)| c);
+            ext_chats.truncate(MAX_RAIL_CHATS);
+            if !ext_chats.is_empty() {
+                list = list.child(section_hdr(
+                    "Chats",
+                    "sb-chats-new",
+                    "New chat",
+                    palette,
+                    cx.listener(|this, _, _, cx| this.new_chat_in_project(None, cx)),
+                ));
+                for (project, chat, show_sub) in ext_chats {
+                    ctx.scope = "ext";
+                    ctx.project_id = &project.id;
+                    ctx.subtitle = (params.show_subtitle && show_sub && !project.name.is_empty())
+                        .then_some(project.name.as_str());
+                    ctx.indent = false;
+                    list = list.child(self.render_chat_row(chat, false, &ctx, palette, cx));
+                }
             }
         }
 

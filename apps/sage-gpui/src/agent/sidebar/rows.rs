@@ -1,4 +1,6 @@
-//! Chat list rows including inline rename editor, status badges, and context trigger.
+//! Exact `32px` chat list rows with non-overlapping sibling hover quick actions
+//! (`Columns2`, `Pin`/`PinOff`, `Archive`, `Ellipsis`), 3-bar accent working equalizer,
+//! inline rename editor, and right-click context menu.
 
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
@@ -8,13 +10,16 @@ use gpui::{
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::project::AgentRailChat;
 use sage_ui_model::{RailAttention, RailSessionStatus};
 
 use crate::theme::SagePalette;
 
 use super::AgentSidebar;
-use super::actions::format_relative_age;
+use super::actions::{
+    archive_chat_with_undo, format_relative_age, open_chat_to_side_in_project, toggle_pin_chat,
+};
 use super::menus::{ChatActionTarget, SidebarPopover};
 
 pub(super) struct RowCtx<'a> {
@@ -29,6 +34,34 @@ pub(super) struct RowCtx<'a> {
     pub(super) now_ms: i64,
 }
 
+fn render_equalizer(palette: SagePalette) -> impl IntoElement {
+    h_flex()
+        .h(px(12.0))
+        .gap(px(2.0))
+        .items_end()
+        .child(
+            div()
+                .w(px(2.0))
+                .h(px(6.0))
+                .rounded_full()
+                .bg(palette.accent),
+        )
+        .child(
+            div()
+                .w(px(2.0))
+                .h(px(11.0))
+                .rounded_full()
+                .bg(palette.accent),
+        )
+        .child(
+            div()
+                .w(px(2.0))
+                .h(px(8.0))
+                .rounded_full()
+                .bg(palette.accent),
+        )
+}
+
 impl AgentSidebar {
     fn render_rename_row(
         &self,
@@ -37,7 +70,7 @@ impl AgentSidebar {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         h_flex()
-            .min_h(px(30.0))
+            .min_h(px(32.0))
             .pl(pad_l)
             .pr(px(4.0))
             .gap(px(4.0))
@@ -86,7 +119,7 @@ impl AgentSidebar {
         } else {
             chat.title.clone()
         };
-        let pad_l = if row.indent { px(28.0) } else { px(10.0) };
+        let pad_l = if row.indent { px(26.0) } else { px(10.0) };
 
         if self
             .renaming_chat
@@ -116,31 +149,56 @@ impl AgentSidebar {
         let strong = !is_done && (is_active || unread);
         let sel_p = row.project_id.to_owned();
         let sel_c = chat.id.clone();
-        let target = ChatActionTarget {
+        let is_hovered = self.hovered_chat_id.as_deref() == Some(chat.id.as_str());
+        let hover_cid = chat.id.clone();
+        let ctx_target = ChatActionTarget {
             project_id: row.project_id.to_owned(),
             chat_id: chat.id.clone(),
             title: title.clone(),
             pinned: chat.pinned,
             done: is_done,
         };
-        let ctx_target = target.clone();
+        let menu_target = ctx_target.clone();
+        let (st_side, st_pin, st_arc) =
+            (self.state.clone(), self.state.clone(), self.state.clone());
+        let (p_side, c_side) = (row.project_id.to_owned(), chat.id.clone());
+        let (p_pin, c_pin) = (row.project_id.to_owned(), chat.id.clone());
+        let (p_arc, c_arc, t_arc) = (row.project_id.to_owned(), chat.id.clone(), title.clone());
 
         h_flex()
             .id(SharedString::from(format!("row-{}-{}", row.scope, chat.id)))
-            .min_h(px(30.0))
+            .min_h(px(32.0))
             .pl(pad_l)
             .pr(px(4.0))
             .py(if row.subtitle.is_some() {
-                px(3.0)
+                px(4.0)
             } else {
                 px(0.0)
             })
             .gap(px(4.0))
-            .rounded(px(7.0))
+            .rounded(px(8.0))
             .items_center()
             .when(is_active, |d| d.bg(palette.row_selected))
             .when(!is_active && paired, |d| d.bg(palette.row_hover))
             .hover(move |s| s.bg(palette.row_hover))
+            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                let changed = if *hovered {
+                    if this.hovered_chat_id.as_deref() != Some(hover_cid.as_str()) {
+                        this.hovered_chat_id = Some(hover_cid.clone());
+                        true
+                    } else {
+                        false
+                    }
+                } else if this.hovered_chat_id.as_deref() == Some(hover_cid.as_str()) {
+                    this.hovered_chat_id = None;
+                    true
+                } else {
+                    false
+                };
+                if changed {
+                    cx.notify();
+                }
+            }))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, _, window, cx| {
@@ -177,7 +235,7 @@ impl AgentSidebar {
                     })
                     .when(chat.pinned && !is_done, |d| {
                         d.child(
-                            Icon::new(IconName::StarFill)
+                            Icon::new(AssetIcon::Pin)
                                 .size(px(11.0))
                                 .text_color(palette.text_muted),
                         )
@@ -214,61 +272,132 @@ impl AgentSidebar {
                     )
                     .when(paired, |d| {
                         d.child(
-                            Icon::new(IconName::PanelRightOpen)
+                            Icon::new(AssetIcon::Columns2)
                                 .size(px(12.0))
                                 .text_color(palette.text_muted),
                         )
                     }),
             )
-            .when(approval, |d| {
+            .when(!is_hovered, |d| {
                 d.child(
-                    div()
-                        .px(px(6.0))
-                        .py(px(1.0))
-                        .rounded_full()
-                        .bg(palette.accent_surface)
-                        .text_size(px(10.5))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(palette.accent_text)
-                        .child("Approval"),
+                    h_flex()
+                        .flex_shrink_0()
+                        .pr(px(4.0))
+                        .gap(px(4.0))
+                        .items_center()
+                        .when(approval, |d| {
+                            d.child(div().size(px(7.0)).rounded_full().bg(palette.warning))
+                        })
+                        .when(working, |d| d.child(render_equalizer(palette)))
+                        .when(unread, |d| {
+                            d.child(div().size(px(7.0)).rounded_full().bg(palette.accent))
+                        })
+                        .when(!age.is_empty(), |d| {
+                            d.child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(palette.text_muted)
+                                    .child(age),
+                            )
+                        }),
                 )
             })
-            .when(working, |d| {
+            .when(is_hovered, |d| {
                 d.child(
-                    Icon::new(IconName::LoaderCircle)
-                        .size(px(12.0))
-                        .text_color(palette.accent),
-                )
-            })
-            .when(unread, |d| {
-                d.child(div().size(px(7.0)).rounded_full().bg(palette.accent))
-            })
-            .when(!age.is_empty(), |d| {
-                d.child(
-                    div()
-                        .text_size(px(11.0))
-                        .text_color(palette.text_muted)
-                        .child(age),
-                )
-            })
-            .child(
-                Button::new(SharedString::from(format!("act-{}-{}", row.scope, chat.id)))
-                    .ghost()
-                    .xsmall()
-                    .compact()
-                    .icon(IconName::Ellipsis)
-                    .tooltip("Chat actions")
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.set_popover(
-                            Some(SidebarPopover::ChatActions {
-                                target: target.clone(),
-                                move_sub: false,
+                    h_flex()
+                        .flex_shrink_0()
+                        .gap(px(1.0))
+                        .items_center()
+                        .child(
+                            Button::new(SharedString::from(format!(
+                                "qa-side-{}-{}",
+                                row.scope, chat.id
+                            )))
+                            .ghost()
+                            .xsmall()
+                            .compact()
+                            .size(px(22.0))
+                            .icon(Icon::new(AssetIcon::Columns2).size(px(12.5)))
+                            .text_color(palette.text_muted)
+                            .tooltip("Open to the side")
+                            .on_click(move |_, _, cx| {
+                                cx.stop_propagation();
+                                open_chat_to_side_in_project(&st_side, &p_side, &c_side, cx);
                             }),
-                            window,
-                            cx,
-                        );
-                    })),
-            )
+                        )
+                        .child(
+                            Button::new(SharedString::from(format!(
+                                "qa-pin-{}-{}",
+                                row.scope, chat.id
+                            )))
+                            .ghost()
+                            .xsmall()
+                            .compact()
+                            .size(px(22.0))
+                            .icon(
+                                Icon::new(if chat.pinned {
+                                    AssetIcon::PinOff
+                                } else {
+                                    AssetIcon::Pin
+                                })
+                                .size(px(12.5)),
+                            )
+                            .text_color(palette.text_muted)
+                            .tooltip(if chat.pinned {
+                                "Unpin chat"
+                            } else {
+                                "Pin chat"
+                            })
+                            .on_click(move |_, _, cx| {
+                                cx.stop_propagation();
+                                toggle_pin_chat(&st_pin, &p_pin, &c_pin, cx);
+                            }),
+                        )
+                        .child(
+                            Button::new(SharedString::from(format!(
+                                "qa-arc-{}-{}",
+                                row.scope, chat.id
+                            )))
+                            .ghost()
+                            .xsmall()
+                            .compact()
+                            .size(px(22.0))
+                            .icon(Icon::new(AssetIcon::Archive).size(px(12.5)))
+                            .text_color(palette.text_muted)
+                            .tooltip("Archive chat")
+                            .on_click(move |_, _, cx| {
+                                cx.stop_propagation();
+                                archive_chat_with_undo(&st_arc, &p_arc, &c_arc, &t_arc, cx);
+                            }),
+                        )
+                        .child(
+                            Button::new(SharedString::from(format!(
+                                "act-{}-{}",
+                                row.scope, chat.id
+                            )))
+                            .ghost()
+                            .xsmall()
+                            .compact()
+                            .size(px(22.0))
+                            .icon(Icon::new(IconName::Ellipsis).size(px(12.5)))
+                            .text_color(palette.text_muted)
+                            .tooltip("More actions")
+                            .on_click(cx.listener(
+                                move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.set_popover(
+                                        Some(SidebarPopover::ChatActions {
+                                            target: menu_target.clone(),
+                                            move_sub: false,
+                                        }),
+                                        window,
+                                        cx,
+                                    );
+                                },
+                            )),
+                        ),
+                )
+            })
             .into_any_element()
     }
 }

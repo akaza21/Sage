@@ -30,6 +30,34 @@ pub enum SidebarGroupBy {
     None,
 }
 
+/// Sidebar chat ordering mode (`S09`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SidebarSortBy {
+    #[default]
+    LastUpdated,
+    Manual,
+}
+
+/// Orders sidebar chats according to `sort_by` (`LastUpdated`: newest first;
+/// `Manual`: persisted `position` ascending with recency tie-breaker).
+pub fn sort_rail_chats<T>(
+    items: &mut [T],
+    sort_by: SidebarSortBy,
+    chat_of: impl Fn(&T) -> &sage_domain::project::AgentRailChat,
+) {
+    match sort_by {
+        SidebarSortBy::LastUpdated => {
+            items.sort_by_key(|item| std::cmp::Reverse(chat_of(item).updated_at));
+        }
+        SidebarSortBy::Manual => {
+            items.sort_by_key(|item| {
+                let chat = chat_of(item);
+                (chat.position, std::cmp::Reverse(chat.updated_at))
+            });
+        }
+    }
+}
+
 /// Right-pane disposable lens in Agent mode (`R01–R12`, never a workbench tab kind).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RightPaneLens {

@@ -236,7 +236,7 @@ pub fn apply_sage_theme(theme: UiTheme, window: Option<&mut Window>, cx: &mut Ap
     global.colors.link_hover = palette.accent_hover;
 }
 
-const EMBEDDED_SVG_ASSETS: [(&str, &[u8]); 11] = [
+const EMBEDDED_SVG_ASSETS: [(&str, &[u8]); 12] = [
     (
         "harnesses/claude.svg",
         include_bytes!("../assets/harnesses/harness-claude.svg"),
@@ -268,6 +268,10 @@ const EMBEDDED_SVG_ASSETS: [(&str, &[u8]); 11] = [
     (
         "chrome/chat-resources.svg",
         include_bytes!("../assets/chrome/chat-resources.svg"),
+    ),
+    (
+        "chrome/history.svg",
+        include_bytes!("../assets/chrome/history.svg"),
     ),
     (
         "chrome/panel-right-close.svg",

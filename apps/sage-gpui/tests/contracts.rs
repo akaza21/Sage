@@ -847,6 +847,7 @@ fn foundation_fonts_chrome_svgs_and_persisted_layout_widths(cx: &mut TestAppCont
     });
     for path in [
         "chrome/chat-resources.svg",
+        "chrome/history.svg",
         "chrome/panel-right-close.svg",
         "chrome/panel-right-open-filled.svg",
         "chrome/panel-bottom.svg",
@@ -886,10 +887,47 @@ fn foundation_fonts_chrome_svgs_and_persisted_layout_widths(cx: &mut TestAppCont
 
     // Closing the right pane via set_right_pane must persist so restart stays closed.
     reopened.update(cx, |s, cx| s.set_right_pane(false, false, cx));
-    let reopened_closed = cx.new(|_| WorkbenchState::new(rt));
+    let reopened_closed = cx.new(|_| WorkbenchState::new(rt.clone()));
     reopened_closed.read_with(cx, |s, _| {
         assert!(!s.right_pane_open);
         assert!(!s.right_pane_expanded);
     });
+
+    // 3. Pinned-app preview routing queues the target URL and opens Preview in the right pane.
+    reopened_closed.update(cx, |s, cx| {
+        s.open_preview_url("https://example.com/docs".to_owned(), cx);
+    });
+    reopened_closed.read_with(cx, |s, _| {
+        assert_eq!(
+            s.pending_preview_url.as_deref(),
+            Some("https://example.com/docs")
+        );
+        assert_eq!(s.right_pane_lens, sage_gpui::state::RightPaneLens::Preview);
+        assert!(s.right_pane_open);
+    });
+
+    // 4. Sidebar sorting distinguishes Manual (position ascending) from LastUpdated (newest first).
+    use sage_domain::project::AgentRailChat;
+    use sage_gpui::state::{SidebarSortBy, sort_rail_chats};
+    let make_chat = |id: &str, pos: i64, updated_at: i64| AgentRailChat {
+        id: id.to_owned(),
+        title: id.to_owned(),
+        position: pos,
+        pinned: false,
+        updated_at: Some(updated_at),
+        finished_at: None,
+        status: None,
+    };
+    let mut manual = vec![
+        make_chat("new-pos2", 2, 500),
+        make_chat("old-pos0", 0, 100),
+        make_chat("mid-pos1", 1, 300),
+    ];
+    sort_rail_chats(&mut manual, SidebarSortBy::Manual, |c| c);
+    let manual_ids: Vec<&str> = manual.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(manual_ids, vec!["old-pos0", "mid-pos1", "new-pos2"]);
+    sort_rail_chats(&mut manual, SidebarSortBy::LastUpdated, |c| c);
+    let recency_ids: Vec<&str> = manual.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(recency_ids, vec!["new-pos2", "mid-pos1", "old-pos0"]);
     let _ = fs::remove_dir_all(&profile);
 }
