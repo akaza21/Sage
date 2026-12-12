@@ -1572,3 +1572,168 @@ fn transcript_duration_prompt_clamp_and_tool_grouping_contract() {
         ModelSelection::PendingUnreported
     );
 }
+
+#[test]
+fn harness_override_verification_and_custom_acp_contract() {
+    use sage_workbench_store::CustomAcpAgentDraft;
+
+    let profile = temp_dir("harness-ov");
+    let bin_dir = temp_dir("harness-bin");
+    let rt = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+
+    // 1. Rejects relative, missing, and UNC binary paths fail-closed.
+    for bad in [
+        "relative/pi.cmd",
+        r"\\server\share\pi.cmd",
+        &bin_dir.join("missing.cmd").display().to_string(),
+    ] {
+        assert!(
+            rt.verify_harness_binary_path(bad).is_err(),
+            "must reject {bad}"
+        );
+        assert!(
+            rt.save_harness_override("pi", Some(bad), None).is_err(),
+            "save must reject {bad}"
+        );
+    }
+
+    // 2. Verifies a real local shim (even via Windows `\\?\` canonical path), persists override, and resets.
+    #[cfg(windows)]
+    let shim = {
+        let p = bin_dir.join("probe-harness.cmd");
+        fs::write(&p, "@echo off\r\necho probe-harness 1.2.3\r\n").expect("write cmd shim");
+        p
+    };
+    #[cfg(not(windows))]
+    let shim = {
+        use std::os::unix::fs::PermissionsExt;
+        let p = bin_dir.join("probe-harness");
+        fs::write(&p, "#!/bin/sh\necho probe-harness 1.2.3\n").expect("write sh shim");
+        let mut perms = fs::metadata(&p).unwrap().permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&p, perms).unwrap();
+        p
+    };
+
+    let verified = rt
+        .verify_harness_binary_path(&shim.display().to_string())
+        .expect("verify local shim");
+    assert_eq!(verified.version_output, "probe-harness 1.2.3");
+
+    // Failing --version exit must be rejected by strict verification.
+    #[cfg(windows)]
+    let bad_shim = {
+        let p = bin_dir.join("broken-harness.cmd");
+        fs::write(&p, "@echo off\r\nexit /b 1\r\n").expect("write broken shim");
+        p
+    };
+    #[cfg(not(windows))]
+    let bad_shim = {
+        use std::os::unix::fs::PermissionsExt;
+        let p = bin_dir.join("broken-harness");
+        fs::write(&p, "#!/bin/sh\nexit 1\n").expect("write broken sh shim");
+        let mut perms = fs::metadata(&p).unwrap().permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&p, perms).unwrap();
+        p
+    };
+    assert!(
+        rt.verify_harness_binary_path(&bad_shim.display().to_string())
+            .is_err(),
+        "failing --version must not pass verification"
+    );
+
+    let saved = rt
+        .save_harness_override("pi", Some(&shim.display().to_string()), None)
+        .expect("save binary override");
+    assert!(
+        saved
+            .iter()
+            .any(|o| o.harness_id == "pi" && o.binary_path.is_some())
+    );
+
+    let cleared = rt
+        .save_harness_override("pi", None, None)
+        .expect("reset binary override");
+    assert!(cleared.iter().all(|o| o.harness_id != "pi"));
+
+    // 3. Config-dir overrides reject files, relative/UNC paths, unknown harnesses, and unsupported
+    //    harnesses, while accepting a real local directory for harnesses with a config_dir_env_var.
+    let cfg_dir_raw = temp_dir("harness-cfg");
+    #[cfg(not(windows))]
+    let cfg_dir = cfg_dir_raw.canonicalize().expect("canonicalize cfg_dir");
+    #[cfg(windows)]
+    let cfg_dir = cfg_dir_raw.clone();
+    let cfg_file = cfg_dir.join("not-a-dir.txt");
+    fs::write(&cfg_file, "x").expect("write regular file");
+    assert!(
+        rt.save_harness_override("unknown-harness", None, None)
+            .is_err(),
+        "unknown harness id must be rejected"
+    );
+    assert!(
+        rt.save_harness_override("pi", None, Some(&cfg_dir.display().to_string()))
+            .is_err(),
+        "pi does not support config_dir_env_var"
+    );
+    for bad_cfg in [
+        "relative/config",
+        r"\\server\share\cfg",
+        &cfg_file.display().to_string(),
+    ] {
+        assert!(
+            rt.save_harness_override("claude-code", None, Some(bad_cfg))
+                .is_err(),
+            "config_dir must reject {bad_cfg}"
+        );
+    }
+    let saved_cfg = rt
+        .save_harness_override("claude-code", None, Some(&cfg_dir.display().to_string()))
+        .expect("accept local directory config_dir for claude-code");
+    assert!(
+        saved_cfg
+            .iter()
+            .any(|o| o.harness_id == "claude-code" && o.config_dir.is_some())
+    );
+    rt.save_harness_override("claude-code", None, None)
+        .expect("clear claude-code override");
+
+    // 4. Onboarding definitions expose install metadata; custom ACP rejects `.cmd` shims on Windows
+    //    (matching admission) and accepts a real local executable.
+    let defs = rt.harness_definitions();
+    assert!(
+        defs.iter().any(|d| d.install_command.is_some()),
+        "onboarding_definitions must populate install_command metadata"
+    );
+    #[cfg(windows)]
+    assert!(
+        rt.save_custom_acp_agent(CustomAcpAgentDraft {
+            id: None,
+            name: "Rejected Cmd Shim".into(),
+            executable: shim.display().to_string(),
+            args: vec!["--acp".into()],
+            env: vec![],
+        })
+        .is_err(),
+        "custom ACP must reject .cmd shims on Windows to match admission"
+    );
+    let real_exe = std::env::current_exe().expect("current test executable");
+    let agents = rt
+        .save_custom_acp_agent(CustomAcpAgentDraft {
+            id: None,
+            name: "Local Test Agent".into(),
+            executable: real_exe.display().to_string(),
+            args: vec!["--acp".into()],
+            env: vec!["MY_API_KEY".into()],
+        })
+        .expect("save custom acp agent");
+    assert_eq!(agents.len(), 1);
+    let after_rm = rt
+        .remove_custom_acp_agent(&agents[0].id)
+        .expect("remove custom acp agent");
+    assert!(after_rm.is_empty());
+
+    let _ = fs::remove_dir_all(&cfg_dir);
+    let _ = fs::remove_dir_all(&profile);
+    let _ = fs::remove_dir_all(&bin_dir);
+}

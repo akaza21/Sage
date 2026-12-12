@@ -6,6 +6,8 @@
 
 mod acp;
 mod chats;
+mod harnesses;
+pub use self::harnesses::VerifiedHarnessBinary;
 pub use self::model_discovery::{
     EffortSelection, SendPromptRequest, build_command_prompt, select_effort_option,
 };
@@ -126,8 +128,15 @@ impl BackendRuntime {
         sage_workbench_store::cleanup_empty_private_chats(&database);
 
         let settings = SettingsStore::open(&profile_dir.join("settings.db"))?;
+        sage_acp_service::use_pi_bridge_profile_copy(
+            sage_acp_service::pi_bridge_checkout_root(),
+            profile_dir.join("pi-bridge"),
+        );
         let (events, _) = broadcast::channel(256);
         let registry = Arc::new(BindingRegistry::default());
+        if let Ok(custom) = settings.custom_acp_agents() {
+            registry.apply_custom_acp_agents(&custom);
+        }
         let title_settings = settings.clone();
         let acp = AcpService::new_with_notification_sink_and_registry(
             database.clone(),
@@ -233,6 +242,12 @@ impl BackendRuntime {
             }
         }
         self.inner.harnesses.apply_overrides(config_dirs);
+        if let Ok(custom) = self.inner.settings.custom_acp_agents() {
+            self.inner
+                .harnesses
+                .binding_registry()
+                .apply_custom_acp_agents(&custom);
+        }
 
         let presence =
             sage_acp_core::discover_installed_harness_presence_with_overrides(&overrides);
@@ -267,7 +282,7 @@ impl BackendRuntime {
     }
 
     pub fn harness_definitions(&self) -> Vec<HarnessDefinition> {
-        self.inner.harnesses.definitions()
+        self.inner.harnesses.onboarding_definitions()
     }
 
     pub fn sample_resources(&self) -> ResourceSnapshot {

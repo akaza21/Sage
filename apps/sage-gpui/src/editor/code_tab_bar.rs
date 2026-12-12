@@ -9,6 +9,7 @@ use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Editor, GutterDecoration};
 use gpui_component::{Disableable as _, IconName, Sizable as _, h_flex};
 use sage_domain::editor::FileDiff;
+use sage_workbench_store::{EditorSettings, EditorValue};
 
 use crate::theme::SagePalette;
 
@@ -156,6 +157,7 @@ pub(super) fn render_code_body(view: &CodeTabView, palette: SagePalette) -> AnyE
             .child(
                 Editor::new(&view.editor)
                     .bordered(false)
+                    .text_size(px(view.editor_font_size))
                     .h(relative(1.0))
                     .w_full(),
             )
@@ -283,4 +285,27 @@ pub(super) fn infer_language(relative_path: &str) -> &'static str {
 
 pub(super) fn file_basename(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
+}
+
+pub(super) fn read_editor_prefs(settings: &EditorSettings) -> (f32, usize, bool, bool, bool, bool) {
+    let font_size = match settings.get("editor.fontSize") {
+        Some(EditorValue::Int(v)) => (*v as f32).clamp(11.0, 24.0),
+        _ => 13.0,
+    };
+    let tab_size = match settings.get("editor.tabSize") {
+        Some(EditorValue::Int(v)) => (*v).clamp(2, 8) as usize,
+        _ => 2,
+    };
+    let bool_val = |key: &str, def: bool| match settings.get(key) {
+        Some(EditorValue::Bool(v)) => *v,
+        _ => def,
+    };
+    (
+        font_size,
+        tab_size,
+        bool_val("editor.insertSpaces", true),
+        bool_val("editor.wordWrap", false),
+        bool_val("editor.lineNumbers", true),
+        bool_val("editor.indentGuides", true),
+    )
 }

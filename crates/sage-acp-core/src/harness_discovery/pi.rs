@@ -5,11 +5,16 @@ use serde_json::Value;
 use super::{
     ProbeLimits,
     claude::{
-        cached_sha256_file, discover_node_from, node_candidates, npm_global_roots, read_json,
+        cached_sha256_file, discover_node_matching, node_candidates, npm_global_roots, read_json,
         required_package_text,
     },
     validation::authentic_descendant_file,
 };
+
+const PI_PACKAGES: [&str; 2] = [
+    crate::harness_discovery::PI_PACKAGE,
+    crate::harness_discovery::PI_LEGACY_PACKAGE,
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiscoveredPiLaunch {
@@ -54,10 +59,8 @@ pub fn discover_pi_launch_near(executable: Option<&Path>) -> PiLaunchDiscovery {
     discover_pi_launch_from(roots, node_candidates(), ProbeLimits::PRODUCTION)
 }
 
-fn package_relative(name: impl AsRef<Path>) -> PathBuf {
-    Path::new("node_modules")
-        .join(crate::harness_discovery::PI_PACKAGE)
-        .join(name)
+fn package_relative(package: &str, name: impl AsRef<Path>) -> PathBuf {
+    Path::new("node_modules").join(package).join(name)
 }
 
 pub(crate) fn discover_pi_launch_from(
@@ -65,26 +68,37 @@ pub(crate) fn discover_pi_launch_from(
     node_paths: Vec<PathBuf>,
     limits: ProbeLimits,
 ) -> PiLaunchDiscovery {
-    let Some(npm_root) = npm_roots
-        .into_iter()
-        .find(|root| authentic_descendant_file(root, package_relative("package.json")))
-    else {
+    let found = npm_roots.into_iter().find_map(|root| {
+        let canonical = root.canonicalize().ok().unwrap_or(root);
+        PI_PACKAGES.into_iter().find_map(|pkg| {
+            authentic_descendant_file(&canonical, package_relative(pkg, "package.json"))
+                .then_some((canonical.clone(), pkg))
+        })
+    });
+    let Some((npm_root, package_name)) = found else {
         return PiLaunchDiscovery::Absent;
     };
-    let Some(package) = read_package(&npm_root) else {
+    let Some(package) = read_package(&npm_root, package_name) else {
         return PiLaunchDiscovery::PackageUnreadable;
     };
     let bundled = npm_root.join(if cfg!(windows) { "node.exe" } else { "node" });
     let mut candidates = vec![bundled];
     candidates.extend(node_paths);
-    let Some((node_path, node_version)) = discover_node_from(candidates.clone(), limits) else {
+    let node_engine = package.node_engine.clone();
+    let Some((node_path, node_version)) =
+        discover_node_matching(candidates.clone(), limits, |version| {
+            crate::node_engine::parse_node_version(version)
+                .and_then(|parsed| crate::node_engine::satisfies(&node_engine, parsed))
+                .unwrap_or(false)
+        })
+    else {
         return if candidates.iter().any(|path| path.is_file()) {
             PiLaunchDiscovery::NodeVersionUnreadable
         } else {
             PiLaunchDiscovery::NodeAbsent
         };
     };
-    let entrypoint_path = npm_root.join(package_relative(&package.entry));
+    let entrypoint_path = npm_root.join(package_relative(package_name, &package.entry));
     let Some(entrypoint_sha256) = cached_sha256_file(&entrypoint_path) else {
         return PiLaunchDiscovery::PackageUnreadable;
     };
@@ -108,14 +122,14 @@ struct PiPackage {
     entry: PathBuf,
 }
 
-fn read_package(npm_root: &Path) -> Option<PiPackage> {
-    let manifest = read_json(&npm_root.join(package_relative("package.json")))?;
+fn read_package(npm_root: &Path, package_name: &str) -> Option<PiPackage> {
+    let manifest = read_json(&npm_root.join(package_relative(package_name, "package.json")))?;
     let name = manifest.get("name").and_then(Value::as_str)?;
-    if name != crate::harness_discovery::PI_PACKAGE {
+    if name != package_name {
         return None;
     }
     let entry = super::npm_package::bin_entry(&manifest, "pi")?;
-    if !authentic_descendant_file(npm_root, package_relative(&entry)) {
+    if !authentic_descendant_file(npm_root, package_relative(package_name, &entry)) {
         return None;
     }
     let engine = manifest

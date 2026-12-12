@@ -199,7 +199,9 @@ pub(crate) fn known_install_roots_from_windows_env(
                 roots.push(PathBuf::from(app_data).join("npm"));
             }
             if let Some(local_app_data) = local_app_data {
-                roots.push(PathBuf::from(local_app_data).join("pnpm"));
+                let local = PathBuf::from(local_app_data);
+                roots.push(local.join("pnpm"));
+                roots.push(local.join("Volta").join("bin"));
             }
             if let Some(app_data) = app_data {
                 roots.push(PathBuf::from(app_data).join("pnpm"));

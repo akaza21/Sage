@@ -1,4 +1,5 @@
-//! Harnesses section for `SettingsView`: curated list, default harness & derived models.
+//! Harnesses section for `SettingsView`: status-sorted curated harness groups,
+//! binary path override drawer, derived models, and custom stdio ACP agents.
 
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
@@ -10,6 +11,7 @@ use gpui_component::{
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 
 use super::SettingsView;
+use super::custom_acp::render_custom_acp_section;
 use super::harness_card::{brand_dot_color, render_harness_card};
 use super::ui::{action_button, divider, section_header, status_badge, subcard};
 use crate::theme::{SagePalette, harness_brand_icon};
@@ -29,6 +31,24 @@ pub(super) fn render_harnesses(
     };
     let mono = cx.theme().mono_font_family.clone();
 
+    let available: Vec<&HarnessDefinition> = harnesses
+        .iter()
+        .filter(|h| matches!(h.install_state.as_str(), "available" | "detecting"))
+        .collect();
+    let unavailable: Vec<&HarnessDefinition> = harnesses
+        .iter()
+        .filter(|h| h.install_state == "unavailable")
+        .collect();
+    let not_installed: Vec<&HarnessDefinition> = harnesses
+        .iter()
+        .filter(|h| {
+            !matches!(
+                h.install_state.as_str(),
+                "available" | "detecting" | "unavailable"
+            )
+        })
+        .collect();
+
     v_flex()
         .gap_4()
         .child(
@@ -38,28 +58,24 @@ pub(super) fn render_harnesses(
                 .gap_3()
                 .child(section_header(
                     "Harnesses",
-                    "Curated ACP CLI harnesses discovered out-of-process and derived models.",
+                    "Auto-discovered out-of-process CLI harnesses, binary path overrides, and custom ACP agents.",
                     palette,
                 ))
-                .child(action_button(
-                    "rediscover-harnesses",
-                    "Rediscover harnesses",
-                    IconName::RefreshCw,
-                    false,
-                    palette,
-                    cx.listener(|this, _, _, cx| this.rediscover_harnesses(cx)),
-                )),
-        )
-        .when(harnesses.is_empty(), |this| {
-            this.child(
-                subcard(palette).child(
-                    div()
-                        .text_sm()
-                        .text_color(palette.text_muted)
-                        .child("No harnesses registered yet. Click Rediscover harnesses to probe."),
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap_2()
+                        .flex_shrink_0()
+                        .child(action_button(
+                            "rediscover-harnesses",
+                            "Refresh discovery",
+                            IconName::RefreshCw,
+                            false,
+                            palette,
+                            cx.listener(|this, _, _, cx| this.rediscover_harnesses(cx)),
+                        )),
                 ),
-            )
-        })
+        )
         .when(!harnesses.is_empty(), |this| {
             let selection = SelectionView {
                 harnesses: &harnesses,
@@ -70,9 +86,64 @@ pub(super) fn render_harnesses(
             };
             this.child(render_selection_card(&selection, palette, &mono, cx))
         })
-        .children(harnesses.iter().map(|harness| {
-            let is_default = selected_harness_id.as_deref() == Some(harness.id.as_str());
-            render_harness_card(harness, is_default, palette, &mono)
+        .when(!available.is_empty(), |el| {
+            el.child(render_status_group(
+                "Available",
+                &available,
+                selected_harness_id.as_deref(),
+                view,
+                palette,
+                &mono,
+                cx,
+            ))
+        })
+        .when(!unavailable.is_empty(), |el| {
+            el.child(render_status_group(
+                "Unavailable",
+                &unavailable,
+                selected_harness_id.as_deref(),
+                view,
+                palette,
+                &mono,
+                cx,
+            ))
+        })
+        .when(!not_installed.is_empty(), |el| {
+            el.child(render_status_group(
+                "Not installed",
+                &not_installed,
+                selected_harness_id.as_deref(),
+                view,
+                palette,
+                &mono,
+                cx,
+            ))
+        })
+        .child(render_custom_acp_section(view, palette, &mono, cx))
+        .into_any_element()
+}
+
+fn render_status_group(
+    heading: &'static str,
+    items: &[&HarnessDefinition],
+    selected_id: Option<&str>,
+    view: &SettingsView,
+    palette: SagePalette,
+    mono: &SharedString,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    v_flex()
+        .gap_2()
+        .child(
+            div()
+                .text_xs()
+                .font_semibold()
+                .text_color(palette.text_muted)
+                .child(format!("{heading} ({})", items.len())),
+        )
+        .children(items.iter().map(|harness| {
+            let is_default = selected_id == Some(harness.id.as_str());
+            render_harness_card(view, harness, is_default, palette, mono, cx)
         }))
         .into_any_element()
 }
@@ -109,7 +180,7 @@ fn render_selection_card(
         div()
             .text_xs()
             .text_color(palette.text_muted)
-            .child(format!("Querying models from {selected_name}..."))
+            .child(format!("Querying models from {selected_name}…"))
             .into_any_element()
     } else if sel.models.is_empty() {
         div()

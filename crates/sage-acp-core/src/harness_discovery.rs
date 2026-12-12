@@ -37,7 +37,8 @@ use version_probe::run_version_command;
 
 pub const PATH_BYTES_MAX: usize = 32 * 1024;
 pub const PI_PACKAGE: &str = "@earendil-works/pi-coding-agent";
-pub(crate) const KNOWN_INSTALL_ROOT_CAP: usize = 12;
+pub(crate) const PI_LEGACY_PACKAGE: &str = "@mariozechner/pi-coding-agent";
+pub(crate) const KNOWN_INSTALL_ROOT_CAP: usize = 16;
 pub(crate) const VERSION_OUTPUT_BYTES_MAX: usize = 16 * 1024;
 pub(crate) const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) const VERSION_REAP_TIMEOUT: Duration = Duration::from_millis(250);
@@ -242,7 +243,7 @@ pub struct ProbeLimits {
 }
 
 impl ProbeLimits {
-    pub(crate) const PRODUCTION: Self = Self {
+    pub const PRODUCTION: Self = Self {
         command_deadline: VERSION_TIMEOUT,
         reap_deadline: VERSION_REAP_TIMEOUT,
         output_bytes_max: VERSION_OUTPUT_BYTES_MAX,

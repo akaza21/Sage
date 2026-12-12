@@ -11,7 +11,7 @@ use gpui::{
 };
 use gpui_component::input::{
     EditorState, GutterDecorationCollection, InputEvent, InputState, Position,
-    RangeDecorationCollection,
+    RangeDecorationCollection, TabSize,
 };
 use sage_domain::editor::{DocumentVersion, FileDiff};
 use sage_domain::resource::ResourceRef;
@@ -20,7 +20,7 @@ use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
 use super::code_tab_bar::{
-    infer_language, render_code_body, render_conflict_banner, render_toolbar,
+    infer_language, read_editor_prefs, render_code_body, render_conflict_banner, render_toolbar,
 };
 use super::code_tab_find::render_floating_find;
 use super::tab_strip::open_tab_for_project;
@@ -89,6 +89,8 @@ pub(super) struct CodeTabView {
     pub(super) load_error: Option<String>,
     pub(super) last_cursor: (usize, usize),
     pub(super) last_diff: Option<FileDiff>,
+    pub(super) applied_settings_rev: u64,
+    pub(super) editor_font_size: f32,
     pub(super) pending_editor_content: Option<String>,
     pub(super) focus_find_pending: bool,
     pub(super) focus_goto_pending: bool,
@@ -109,10 +111,22 @@ impl CodeTabView {
     ) -> Self {
         ensure_code_editor_keybindings(cx);
         let language = infer_language(&resource.relative_path);
+        let (ed_settings, settings_rev) = {
+            let s = state.read(cx);
+            (s.editor_settings.clone(), s.editor_settings_revision)
+        };
+        let (font_size, tab_size, insert_spaces, word_wrap, line_numbers, indent_guides) =
+            read_editor_prefs(&ed_settings);
         let editor = cx.new(|cx| {
             EditorState::new(window, cx)
                 .language(language)
-                .line_number(true)
+                .line_number(line_numbers)
+                .soft_wrap(word_wrap)
+                .indent_guides(indent_guides)
+                .tab_size(TabSize {
+                    tab_size,
+                    hard_tabs: !insert_spaces,
+                })
                 .searchable(false)
         });
         let gutter_decorations = editor.update(cx, |ed, cx| {
@@ -172,6 +186,11 @@ impl CodeTabView {
                 this.submit_goto_line(win, cx);
             }
         });
+        let state_sub = cx.observe(&state, |this, state, cx| {
+            if this.applied_settings_rev != state.read(cx).editor_settings_revision {
+                cx.notify();
+            }
+        });
 
         let mut view = Self {
             state,
@@ -200,13 +219,22 @@ impl CodeTabView {
             load_error: None,
             last_cursor: (1, 1),
             last_diff: None,
+            applied_settings_rev: settings_rev,
+            editor_font_size: font_size,
             pending_editor_content: None,
             focus_find_pending: false,
             focus_goto_pending: false,
             load_task: None,
             save_task: None,
             gutter_task: None,
-            _subs: vec![editor_sub, cursor_sub, find_sub, replace_sub, goto_sub],
+            _subs: vec![
+                editor_sub,
+                cursor_sub,
+                find_sub,
+                replace_sub,
+                goto_sub,
+                state_sub,
+            ],
         };
         view.spawn_load_document(cx);
         view.refresh_git_gutter(cx);
@@ -298,6 +326,26 @@ impl CodeTabView {
 
 impl Render for CodeTabView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let settings_rev = self.state.read(cx).editor_settings_revision;
+        if self.applied_settings_rev != settings_rev {
+            let prefs = self.state.read(cx).editor_settings.clone();
+            let (font_size, tab_size, insert_spaces, word_wrap, line_numbers, indent_guides) =
+                read_editor_prefs(&prefs);
+            self.applied_settings_rev = settings_rev;
+            self.editor_font_size = font_size;
+            self.editor.update(cx, |ed, cx| {
+                ed.set_line_number(line_numbers, window, cx);
+                ed.set_soft_wrap(word_wrap, window, cx);
+                ed.set_indent_guides(indent_guides, window, cx);
+                ed.set_tab_size(
+                    TabSize {
+                        tab_size,
+                        hard_tabs: !insert_spaces,
+                    },
+                    cx,
+                );
+            });
+        }
         if let Some(content) = self.pending_editor_content.take() {
             self.editor
                 .update(cx, |ed, cx| ed.set_value(content, window, cx));

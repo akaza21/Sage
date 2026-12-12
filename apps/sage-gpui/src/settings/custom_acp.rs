@@ -1,0 +1,224 @@
+//! `Your ACP agents` section inside Settings -> Harnesses (up to 4 custom stdio ACP agents).
+
+use gpui::{
+    AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, div,
+    prelude::FluentBuilder, px,
+};
+use gpui_component::{IconName, Sizable as _, StyledExt as _, h_flex, input::Input, v_flex};
+use sage_acp_core::MAX_CUSTOM_ACP_AGENTS;
+
+use super::SettingsView;
+use super::ui::{action_button, divider, meta_kv, subcard};
+use crate::theme::SagePalette;
+
+pub(super) fn render_custom_acp_section(
+    view: &SettingsView,
+    palette: SagePalette,
+    mono: &SharedString,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    let agents = &view.custom_acp_agents;
+    let can_add = agents.len() < MAX_CUSTOM_ACP_AGENTS;
+    let busy = view.custom_acp_busy;
+
+    v_flex()
+        .gap_2()
+        .child(
+            h_flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    v_flex()
+                        .gap(px(2.0))
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_semibold()
+                                .text_color(palette.text_secondary)
+                                .child(format!(
+                                    "Your ACP Agents ({}/{MAX_CUSTOM_ACP_AGENTS})",
+                                    agents.len()
+                                )),
+                        )
+                        .child(
+                            div().text_xs().text_color(palette.text_muted).child(
+                                "Register custom local stdio ACP-compatible CLI executables.",
+                            ),
+                        ),
+                )
+                .when(can_add && !view.custom_acp_form_open, |row| {
+                    row.child(action_button(
+                        "custom-acp-open-form",
+                        "Add ACP agent",
+                        IconName::Plus,
+                        busy,
+                        palette,
+                        cx.listener(|this, _, _, cx| {
+                            this.custom_acp_form_open = true;
+                            cx.notify();
+                        }),
+                    ))
+                }),
+        )
+        .children(agents.iter().map(|agent| {
+            let agent_id = agent.id.clone();
+            let args_text = if agent.args.is_empty() {
+                None
+            } else {
+                Some(agent.args.join(" "))
+            };
+            subcard(palette)
+                .gap_1p5()
+                .child(
+                    h_flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_semibold()
+                                .text_color(palette.text_primary)
+                                .child(agent.name.clone()),
+                        )
+                        .child(action_button(
+                            format!("custom-acp-del-{}", agent.id),
+                            if busy { "Working…" } else { "Remove" },
+                            IconName::Delete,
+                            busy,
+                            palette,
+                            cx.listener(move |this, _, _, cx| {
+                                this.remove_custom_acp_agent(agent_id.clone(), cx);
+                            }),
+                        )),
+                )
+                .child(meta_kv(
+                    "Executable",
+                    agent.executable.clone(),
+                    palette,
+                    mono,
+                ))
+                .when_some(args_text, |el, args| {
+                    el.child(meta_kv("Arguments", args, palette, mono))
+                })
+        }))
+        .when(view.custom_acp_form_open, |col| {
+            col.child(
+                subcard(palette)
+                    .gap_2p5()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_semibold()
+                            .text_color(palette.text_primary)
+                            .child("New Custom ACP Agent"),
+                    )
+                    .child(divider(palette))
+                    .child(field_box(
+                        "Display Name",
+                        &view.custom_acp_name_input,
+                        palette,
+                    ))
+                    .child(
+                        v_flex()
+                            .gap(px(4.0))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(palette.text_muted)
+                                    .child("Executable Path (absolute)"),
+                            )
+                            .child(
+                                h_flex()
+                                    .gap(px(6.0))
+                                    .items_center()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .px_2()
+                                            .py(px(2.0))
+                                            .rounded(px(7.0))
+                                            .bg(palette.composer)
+                                            .border_1()
+                                            .border_color(palette.hairline_strong)
+                                            .child(
+                                                Input::new(&view.custom_acp_exe_input)
+                                                    .small()
+                                                    .appearance(false)
+                                                    .bordered(false),
+                                            ),
+                                    )
+                                    .child(action_button(
+                                        "custom-acp-browse-exe",
+                                        "Browse…",
+                                        IconName::FolderOpen,
+                                        false,
+                                        palette,
+                                        cx.listener(|this, _, window, cx| {
+                                            this.browse_custom_acp_exe(window, cx);
+                                        }),
+                                    )),
+                            ),
+                    )
+                    .child(field_box(
+                        "Arguments (optional, space-separated)",
+                        &view.custom_acp_args_input,
+                        palette,
+                    ))
+                    .child(field_box(
+                        "Pass-through Env Var Names (optional, comma-separated)",
+                        &view.custom_acp_env_input,
+                        palette,
+                    ))
+                    .child(
+                        h_flex()
+                            .pt_1()
+                            .gap(px(6.0))
+                            .child(action_button(
+                                "custom-acp-save",
+                                if busy { "Saving…" } else { "Save agent" },
+                                IconName::Check,
+                                busy,
+                                palette,
+                                cx.listener(|this, _, window, cx| {
+                                    this.save_custom_acp_agent(window, cx);
+                                }),
+                            ))
+                            .child(action_button(
+                                "custom-acp-cancel",
+                                "Cancel",
+                                IconName::Close,
+                                false,
+                                palette,
+                                cx.listener(|this, _, _, cx| {
+                                    this.custom_acp_form_open = false;
+                                    cx.notify();
+                                }),
+                            )),
+                    ),
+            )
+        })
+        .into_any_element()
+}
+
+fn field_box(
+    label: &'static str,
+    input: &gpui::Entity<gpui_component::input::InputState>,
+    palette: SagePalette,
+) -> impl IntoElement {
+    v_flex()
+        .gap(px(4.0))
+        .child(div().text_xs().text_color(palette.text_muted).child(label))
+        .child(
+            div()
+                .px_2()
+                .py(px(2.0))
+                .rounded(px(7.0))
+                .bg(palette.composer)
+                .border_1()
+                .border_color(palette.hairline_strong)
+                .child(Input::new(input).small().appearance(false).bordered(false)),
+        )
+}

@@ -362,8 +362,12 @@ impl OverlayHost {
         palette: SagePalette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        modal_card(760.0, palette)
-            .h(px(560.0))
+        modal_card(1024.0, palette)
+            .max_w(relative(0.94))
+            .h(px(704.0))
+            .max_h(relative(0.88))
+            .rounded(px(20.0))
+            .bg(palette.window)
             .child(modal_header(
                 "Settings",
                 IconName::Settings,
