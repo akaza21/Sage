@@ -2,7 +2,11 @@
 
 mod actions;
 mod browser;
+mod custom_acp;
+mod general_pages;
+mod harness_actions;
 mod harness_card;
+mod harness_drawer;
 mod harnesses;
 mod nav;
 mod passwords;
@@ -24,14 +28,15 @@ use gpui_component::{
     scroll::ScrollableElement as _,
     v_flex,
 };
+use sage_acp_core::{CustomAcpAgent, TitlePreferences};
 use sage_browser::PasswordsOverview;
 use sage_domain::harness::ModelOption;
 use sage_resource_monitor::ResourceSnapshot;
-use sage_workbench_store::{PinnedAppRecord, VoicePreferences};
+use sage_workbench_store::{EditorSettings, HarnessOverride, PinnedAppRecord, VoicePreferences};
 
 use self::nav::SettingsSection;
 use self::sections::VoiceRuntimeStatus;
-use crate::runtime::{ExternalCliStatus, ExternalVaultProvider};
+use crate::runtime::{ExternalCliStatus, ExternalVaultProvider, VerifiedHarnessBinary};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
@@ -49,6 +54,24 @@ pub struct SettingsView {
     pub(super) harness_models_loaded: bool,
     pub(super) harness_models_loading: bool,
     pub(super) models_seq: u64,
+    pub(super) harness_overrides: Vec<HarnessOverride>,
+    pub(super) expanded_harness_id: Option<String>,
+    pub(super) harness_bin_input: Entity<InputState>,
+    pub(super) harness_cfg_input: Entity<InputState>,
+    pub(super) harness_verifying: bool,
+    pub(super) harness_verify_result: Option<Result<VerifiedHarnessBinary, String>>,
+    pub(super) verify_seq: u64,
+    pub(super) verify_task: Option<Task<()>>,
+    pub(super) custom_acp_agents: Vec<CustomAcpAgent>,
+    pub(super) custom_acp_form_open: bool,
+    pub(super) custom_acp_busy: bool,
+    pub(super) custom_acp_task: Option<Task<()>>,
+    pub(super) custom_acp_name_input: Entity<InputState>,
+    pub(super) custom_acp_exe_input: Entity<InputState>,
+    pub(super) custom_acp_args_input: Entity<InputState>,
+    pub(super) custom_acp_env_input: Entity<InputState>,
+    pub(super) editor_settings: EditorSettings,
+    pub(super) title_prefs: TitlePreferences,
     pub(super) resource_snapshot: Option<ResourceSnapshot>,
     pub(super) active_terminals: usize,
     pub(super) resources_loading: bool,
@@ -84,13 +107,43 @@ pub struct SettingsView {
 
 impl SettingsView {
     pub fn new(state: Entity<WorkbenchState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let profile_dir = state.read(cx).runtime.profile_dir().display().to_string();
-        let vault_provider = state.read(cx).runtime.vault_provider();
+        let (
+            profile_dir,
+            vault_provider,
+            harness_overrides,
+            custom_acp_agents,
+            editor_settings,
+            title_prefs,
+        ) = {
+            let rt = &state.read(cx).runtime;
+            let st = rt.settings();
+            (
+                rt.profile_dir().display().to_string(),
+                rt.vault_provider(),
+                rt.harness_overrides(),
+                rt.custom_acp_agents(),
+                st.editor_settings().unwrap_or_default(),
+                st.title_preferences().unwrap_or_default(),
+            )
+        };
 
-        let search_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Filter settings..."));
+        let search_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search settings"));
         let password_search_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Filter by site or username..."));
+        let harness_bin_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Auto-detected (paste absolute path to .exe or .cmd)")
+        });
+        let harness_cfg_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Default config directory"));
+        let custom_acp_name_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("e.g. My Local Agent"));
+        let custom_acp_exe_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(r"C:\path\to\agent.exe"));
+        let custom_acp_args_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("e.g. --acp --stdio"));
+        let custom_acp_env_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("e.g. OPENAI_API_KEY, MY_TOKEN"));
         let search_sub = cx.subscribe_in(
             &search_input,
             window,
@@ -120,6 +173,21 @@ impl SettingsView {
                 }
             },
         );
+        let harness_bin_sub = cx.subscribe_in(
+            &harness_bin_input,
+            window,
+            |this, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change)
+                    && (this.harness_verify_result.is_some() || this.harness_verifying)
+                {
+                    this.verify_seq = this.verify_seq.wrapping_add(1);
+                    this.harness_verifying = false;
+                    this.harness_verify_result = None;
+                    this.verify_task = None;
+                    cx.notify();
+                }
+            },
+        );
         let state_sub = cx.observe(&state, |this, _, cx| {
             this.sync_for_state_change(cx);
         });
@@ -143,6 +211,24 @@ impl SettingsView {
             harness_models_loaded: false,
             harness_models_loading: false,
             models_seq: 0,
+            harness_overrides,
+            expanded_harness_id: None,
+            harness_bin_input,
+            harness_cfg_input,
+            harness_verifying: false,
+            harness_verify_result: None,
+            verify_seq: 0,
+            verify_task: None,
+            custom_acp_agents,
+            custom_acp_form_open: false,
+            custom_acp_busy: false,
+            custom_acp_task: None,
+            custom_acp_name_input,
+            custom_acp_exe_input,
+            custom_acp_args_input,
+            custom_acp_env_input,
+            editor_settings,
+            title_prefs,
             resource_snapshot: None,
             active_terminals: 0,
             resources_loading: false,
@@ -173,7 +259,13 @@ impl SettingsView {
             passwords_load_task: None,
             passwords_import_task: None,
             passwords_op_task: None,
-            _subscriptions: vec![search_sub, password_search_sub, state_sub, quit_sub],
+            _subscriptions: vec![
+                search_sub,
+                password_search_sub,
+                harness_bin_sub,
+                state_sub,
+                quit_sub,
+            ],
         }
     }
 }
@@ -280,21 +372,30 @@ impl Render for SettingsView {
                         Some(SettingsSection::Appearance) => {
                             sections::render_appearance(self, palette, cx)
                         }
+                        Some(SettingsSection::Editor) => {
+                            general_pages::render_editor(self, palette, cx)
+                        }
+                        Some(SettingsSection::Shortcuts) => {
+                            shortcuts::render_shortcuts(self, palette, cx)
+                        }
                         Some(SettingsSection::Harnesses) => {
                             harnesses::render_harnesses(self, palette, cx)
                         }
-                        Some(SettingsSection::Resources) => {
-                            resources::render_resources(self, palette, cx)
+                        Some(SettingsSection::Chats) => {
+                            general_pages::render_chats(self, palette, cx)
                         }
+                        Some(SettingsSection::Voice) => sections::render_voice(self, palette, cx),
                         Some(SettingsSection::Browser) => {
                             browser::render_browser(self, palette, cx)
                         }
                         Some(SettingsSection::Passwords) => {
                             passwords::render_passwords(self, palette, cx)
                         }
-                        Some(SettingsSection::Voice) => sections::render_voice(self, palette, cx),
-                        Some(SettingsSection::Shortcuts) => {
-                            shortcuts::render_shortcuts(self, palette, cx)
+                        Some(SettingsSection::Resources) => {
+                            resources::render_resources(self, palette, cx)
+                        }
+                        Some(SettingsSection::Data) => {
+                            general_pages::render_data(self, palette, cx)
                         }
                         None => div()
                             .p_4()

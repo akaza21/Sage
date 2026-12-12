@@ -78,7 +78,11 @@ impl SettingsView {
                     cx.notify();
                 }
             }
-            SettingsSection::Appearance | SettingsSection::Shortcuts => cx.notify(),
+            SettingsSection::Appearance
+            | SettingsSection::Editor
+            | SettingsSection::Shortcuts
+            | SettingsSection::Chats
+            | SettingsSection::Data => cx.notify(),
         }
     }
 

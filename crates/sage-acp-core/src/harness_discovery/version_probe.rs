@@ -1,6 +1,7 @@
 use std::{
+    borrow::Cow,
     io::Read,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::mpsc,
     thread,
@@ -26,13 +27,29 @@ pub(crate) fn run_version_command(
     run_bounded_command(path, &[std::ffi::OsStr::new("--version")], None, limits)
 }
 
+fn spawn_path(path: &Path) -> Cow<'_, Path> {
+    #[cfg(windows)]
+    {
+        let is_batch = path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"));
+        if is_batch {
+            let cleaned = super::validation::clean_display_path(path);
+            return Cow::Owned(PathBuf::from(cleaned));
+        }
+    }
+    Cow::Borrowed(path)
+}
+
 pub fn run_bounded_command(
     path: &Path,
     args: &[&std::ffi::OsStr],
     current_dir: Option<&Path>,
     limits: ProbeLimits,
 ) -> Option<VersionCommandOutput> {
-    let mut command = Command::new(path);
+    let resolved = spawn_path(path);
+    let mut command = Command::new(resolved.as_ref());
     if let Some(directory) = current_dir {
         command.current_dir(directory);
     }

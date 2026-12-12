@@ -21,7 +21,7 @@ use sage_domain::project::{ProjectListItem, ProjectSummary};
 use sage_domain::repository::{FileChange, ProjectRepositoryStatus};
 use sage_domain::resource::ResourceRef;
 use sage_ui_model::{ChatViewModelCache, EditorReviewState};
-use sage_workbench_store::UiTheme;
+use sage_workbench_store::{EditorSettings, UiTheme};
 
 use crate::runtime::{BackendEvent, BackendRuntime};
 
@@ -87,6 +87,8 @@ pub struct WorkbenchState {
     pub composer_attachments: HashMap<String, Vec<ComposerAttachment>>,
     pub projection_revision: u64,
     pub rail_revision: u64,
+    pub editor_settings: EditorSettings,
+    pub editor_settings_revision: u64,
     pub show_editor_status_bar: bool,
     pub active_file_line_col: (usize, usize),
     pub nav_history: Vec<String>,
@@ -110,6 +112,7 @@ impl WorkbenchState {
             .map(|a| a.theme)
             .unwrap_or(UiTheme::Dark);
         let layout = Self::load_initial_layout(&runtime);
+        let editor_settings = runtime.settings().editor_settings().unwrap_or_default();
 
         let mut this = Self {
             runtime,
@@ -166,6 +169,8 @@ impl WorkbenchState {
             composer_attachments: HashMap::new(),
             projection_revision: 0,
             rail_revision: 0,
+            editor_settings,
+            editor_settings_revision: 0,
             show_editor_status_bar: true,
             active_file_line_col: (1, 1),
             nav_history: Vec::new(),

@@ -173,8 +173,11 @@ fn run(
     entrypoint_path: &Path,
     environment: &[(OsString, OsString)],
 ) -> Option<(Option<Value>, Value)> {
-    let mut command = Command::new(node_path);
-    command.arg(entrypoint_path).args(PROBE_ARGS);
+    let entry_arg = entrypoint_path.as_os_str().to_os_string();
+    let (program, entry_args) =
+        sage_core::win32_path::ordinary_invocation(node_path, std::slice::from_ref(&entry_arg));
+    let mut command = Command::new(&program);
+    command.args(&entry_args).args(PROBE_ARGS);
     let requests = [
         json!({"type": "get_state", "id": STATE_ID}),
         json!({"type": "get_available_models", "id": MODELS_ID}),

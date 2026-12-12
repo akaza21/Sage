@@ -12,7 +12,7 @@ use sage_workbench_store::UiTheme;
 use super::SettingsView;
 use super::ui::{
     divider, format_mb, meta_kv, section_header, segment_pill, segmented_bar, setting_row,
-    status_badge, subcard, switch_control,
+    status_badge, subcard,
 };
 use crate::theme::SagePalette;
 
@@ -57,22 +57,13 @@ pub(super) fn render_appearance(
     palette: SagePalette,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
-    let (active_theme, show_status_bar, show_timestamps, show_badges, auto_pin) = {
-        let s = view.state.read(cx);
-        (
-            s.theme,
-            s.show_editor_status_bar,
-            s.sidebar_show_timestamps,
-            s.sidebar_show_badges,
-            s.sidebar_auto_pin,
-        )
-    };
+    let active_theme = view.state.read(cx).theme;
 
     v_flex()
         .gap_4()
         .child(section_header(
             "Appearance",
-            "Theme palette, editor chrome, and sidebar display preferences.",
+            "Theme palette and workspace surface colors.",
             palette,
         ))
         .child(
@@ -102,65 +93,6 @@ pub(super) fn render_appearance(
                         }),
                     )),
             )),
-        )
-        .child(
-            subcard(palette)
-                .gap_3()
-                .child(setting_row(
-                    "Editor Status Bar",
-                    "Show cursor position, language, and file metadata in Editor mode.",
-                    palette,
-                    switch_control(
-                        "appearance-editor-status-bar",
-                        show_status_bar,
-                        palette,
-                        cx.listener(|this, _, _, cx| {
-                            this.toggle_state_bool(|s| &mut s.show_editor_status_bar, cx);
-                        }),
-                    ),
-                ))
-                .child(divider(palette))
-                .child(setting_row(
-                    "Sidebar Timestamps",
-                    "Show relative last-updated timestamps on Agent sidebar chat rows.",
-                    palette,
-                    switch_control(
-                        "appearance-sidebar-timestamps",
-                        show_timestamps,
-                        palette,
-                        cx.listener(|this, _, _, cx| {
-                            this.toggle_state_bool(|s| &mut s.sidebar_show_timestamps, cx);
-                        }),
-                    ),
-                ))
-                .child(divider(palette))
-                .child(setting_row(
-                    "Sidebar Status Badges",
-                    "Show running, approval, and unread status indicators on chat rows.",
-                    palette,
-                    switch_control(
-                        "appearance-sidebar-badges",
-                        show_badges,
-                        palette,
-                        cx.listener(|this, _, _, cx| {
-                            this.toggle_state_bool(|s| &mut s.sidebar_show_badges, cx);
-                        }),
-                    ),
-                ))
-                .child(divider(palette))
-                .child(setting_row(
-                    "Auto-Pin Active Chats",
-                    "Automatically pin chats to the top of the sidebar when you send a message.",
-                    palette,
-                    switch_control(
-                        "appearance-sidebar-auto-pin",
-                        auto_pin,
-                        palette,
-                        cx.listener(|this, _, _, cx| {
-                            this.toggle_state_bool(|s| &mut s.sidebar_auto_pin, cx);
-                        }),
-                    ),
-                )),
         )
         .into_any_element()
 }
