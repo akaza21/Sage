@@ -189,6 +189,34 @@ pub(super) fn render_find_bar(
         )
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(super) struct FindMatch {
+    pub turn_idx: usize,
+    pub item_idx: usize,
+}
+
+pub(super) fn collect_find_matches(loaded: Option<&LoadedChat>, needle: &str) -> Vec<FindMatch> {
+    let Some(chat) = loaded else {
+        return Vec::new();
+    };
+    let mut matches = Vec::new();
+    let mut item_idx = 0usize;
+    // `page.turns` is stored newest-first; iterate chronologically (`.rev()`) to match rendered turn indices.
+    for (turn_idx, turn) in chat.page.turns.as_slice().iter().rev().enumerate() {
+        for item in turn.items.as_slice() {
+            if let sage_acp_store::ItemContent::UserPrompt { text }
+            | sage_acp_store::ItemContent::Text { text, .. } = &item.content
+                && !text.as_str().is_empty()
+                && text.as_str().to_lowercase().contains(needle)
+            {
+                matches.push(FindMatch { turn_idx, item_idx });
+            }
+            item_idx += 1;
+        }
+    }
+    matches
+}
+
 fn resolve_chat_title(
     s: &WorkbenchState,
     chat_id: Option<&str>,

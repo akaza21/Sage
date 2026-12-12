@@ -1,0 +1,207 @@
+//! Session reuse planning, cold-to-warm epoch selection, and live model switching.
+
+use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
+use sage_acp_protocol::lifecycle::{Residency, SessionState};
+use sage_acp_protocol::scheduler::RuntimeOwner;
+use sage_acp_protocol::session_config::{
+    ConfigId, ConfigIntent, ConfigKind, ConfigMutation, ConfigValue, SessionConfig,
+};
+use sage_acp_store::SessionProjection;
+use sage_core::error::{AppError, AppResult};
+
+/// How `send_prompt_inner` should obtain an active runtime for a chat turn.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionReusePlan {
+    /// Chat has no head session yet; call `start_session` then `activate_session`.
+    StartNew,
+    /// Head session belongs to a different binding or reached a terminal state; replace it.
+    SwitchHead,
+    /// Head session is already hot on the matching binding; reuse `RuntimeOwner` directly.
+    ReuseHot {
+        session_id: SageAgentSessionId,
+        runtime_epoch: RuntimeEpoch,
+        existing_model_id: Option<String>,
+    },
+    /// Head session is cold (`Created` or `Ready`) on the matching binding; activate with its next epoch.
+    ActivateCold {
+        session_id: SageAgentSessionId,
+        runtime_epoch: RuntimeEpoch,
+        existing_model_id: Option<String>,
+    },
+    /// Head session is mid-transition (`Starting`, `Recovering`, `Closing`) or lacks a valid epoch.
+    Busy,
+}
+
+/// Canonical binding equality via `sage_acp_service::canonical_access_binding_key`
+/// (maps the retired `claude-agent-acp` alias to `claude-code-sdk`).
+pub fn same_binding(a: &str, b: &str) -> bool {
+    sage_acp_service::canonical_access_binding_key(a)
+        == sage_acp_service::canonical_access_binding_key(b)
+}
+
+/// Plans whether to start, replace, reuse hot, or re-activate cold for a chat's head session.
+pub fn plan_session_reuse(
+    current: Option<&SessionProjection>,
+    requested_binding_id: &str,
+) -> SessionReusePlan {
+    let Some(session) = current else {
+        return SessionReusePlan::StartNew;
+    };
+    if !same_binding(session.binding_id.as_str(), requested_binding_id) {
+        return SessionReusePlan::SwitchHead;
+    }
+    let existing_model_id = session.model_id.as_ref().map(|m| m.as_str().to_owned());
+    match (session.residency, session.state) {
+        (Residency::Hot, SessionState::Ready | SessionState::Active) => {
+            match session.runtime_epoch {
+                Some(runtime_epoch) => SessionReusePlan::ReuseHot {
+                    session_id: session.id.clone(),
+                    runtime_epoch,
+                    existing_model_id,
+                },
+                None => SessionReusePlan::Busy,
+            }
+        }
+        (Residency::Cold, SessionState::Created | SessionState::Ready) => {
+            match session.runtime_epoch.or(session.next_runtime_epoch) {
+                Some(runtime_epoch) => SessionReusePlan::ActivateCold {
+                    session_id: session.id.clone(),
+                    runtime_epoch,
+                    existing_model_id,
+                },
+                None => SessionReusePlan::Busy,
+            }
+        }
+        (_, SessionState::Starting | SessionState::Recovering | SessionState::Closing) => {
+            SessionReusePlan::Busy
+        }
+        (_, SessionState::Closed | SessionState::Failed | SessionState::Incompatible) => {
+            SessionReusePlan::SwitchHead
+        }
+        _ => SessionReusePlan::Busy,
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum ModelSelection {
+    Current,
+    PendingUnreported,
+    NotOffered,
+    Change(ConfigMutation),
+}
+
+fn is_model_key(key: &str) -> bool {
+    key == "model"
+}
+
+/// Evaluates whether `config` already matches `requested_model` or needs a `ConfigMutation`.
+pub fn select_model_option(
+    config: &SessionConfig,
+    requested_model: Option<&str>,
+    existing_model_id: Option<&str>,
+) -> ModelSelection {
+    let Some(target) = requested_model.map(str::trim).filter(|m| !m.is_empty()) else {
+        return ModelSelection::Current;
+    };
+    let Some(option) = config.config_options.as_slice().iter().find(|opt| {
+        opt.category
+            .as_ref()
+            .is_some_and(|c| is_model_key(c.as_str()))
+            || is_model_key(opt.id.as_str())
+    }) else {
+        if config
+            .unreported
+            .as_slice()
+            .iter()
+            .any(|id| is_model_key(id.as_str()))
+        {
+            return ModelSelection::PendingUnreported;
+        }
+        return if existing_model_id == Some(target) {
+            ModelSelection::Current
+        } else {
+            ModelSelection::NotOffered
+        };
+    };
+    if let ConfigKind::Select { current_value, .. } = &option.kind
+        && current_value.as_str() == target
+    {
+        return ModelSelection::Current;
+    }
+    let Ok(id) = ConfigId::new("value", target) else {
+        return ModelSelection::NotOffered;
+    };
+    let value = ConfigValue::Select { value: id };
+    if config.validate_value(option.id.as_str(), &value).is_err() {
+        return ModelSelection::NotOffered;
+    }
+    ModelSelection::Change(ConfigMutation::Option {
+        config_id: option.id.clone(),
+        value,
+    })
+}
+
+/// Applies the requested model to an existing active session before effort configuration.
+pub(super) async fn apply_session_model(
+    inner: &super::RuntimeInner,
+    owner: &RuntimeOwner,
+    requested_model: Option<&str>,
+    existing_model_id: Option<&str>,
+) -> AppResult<()> {
+    let Some(target) = requested_model.map(str::trim).filter(|m| !m.is_empty()) else {
+        return Ok(());
+    };
+    let mut overlay = None;
+    for _ in 0..80 {
+        let cur = inner.acp.live_session_config(owner).filter(|o| !o.removed);
+        if let Some(o) = cur
+            && select_model_option(&o.config, Some(target), existing_model_id)
+                != ModelSelection::PendingUnreported
+        {
+            overlay = Some(o);
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    let Some(overlay) = overlay else {
+        return Err(AppError::InvalidRequest(
+            "Timed out waiting for harness model options.".into(),
+        ));
+    };
+    let mutation = match select_model_option(&overlay.config, Some(target), existing_model_id) {
+        ModelSelection::Current => return Ok(()),
+        ModelSelection::PendingUnreported => {
+            return Err(AppError::InvalidRequest(
+                "Timed out waiting for harness model options.".into(),
+            ));
+        }
+        ModelSelection::NotOffered => {
+            return Err(AppError::InvalidRequest(format!(
+                "This session does not offer model '{target}'."
+            )));
+        }
+        ModelSelection::Change(mutation) => mutation,
+    };
+    inner
+        .acp
+        .configure_session(ConfigIntent {
+            owner: owner.clone(),
+            expected_config_revision: overlay.config_revision,
+            mutation,
+        })
+        .map_err(|e| AppError::InvalidRequest(format!("set model failed: {e:?}")))?;
+    for _ in 0..80 {
+        let ready = inner.acp.live_session_config(owner).is_some_and(|o| {
+            !o.removed
+                && select_model_option(&o.config, Some(target), existing_model_id)
+                    == ModelSelection::Current
+        });
+        if ready {
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    Err(AppError::InvalidRequest(format!(
+        "Timed out switching session model to '{target}'."
+    )))
+}

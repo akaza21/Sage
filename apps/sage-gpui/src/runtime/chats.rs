@@ -1,0 +1,140 @@
+//! Project and chat SQLite lifecycle operations (create, switch, pin, rename, archive, move).
+
+use std::path::Path;
+
+use sage_core::error::AppResult;
+use sage_domain::chat::{
+    ChatDeleteRequest, ChatLifecycleRequest, MoveChatRequest, PinChatRequest, ProjectLayoutRequest,
+    RenameChatRequest,
+};
+use sage_domain::project::{BootstrapSnapshot, ProjectSwitchRequest};
+use sage_workbench_store::{
+    ArchivedChatDeleteStore, ChatArchiveStore, ChatCreateStore, ChatMoveStore, ChatPinStore,
+    ChatRenameStore, ProjectCreateStore, ProjectRegistryStore, WorkbenchStore,
+};
+
+use super::BackendRuntime;
+
+impl BackendRuntime {
+    pub fn create_project(&self, folder: &Path) -> AppResult<BootstrapSnapshot> {
+        let _summary = self.inner.database.create_project_from_root(folder)?;
+        self.bootstrap()
+    }
+
+    pub fn switch_project(&self, target_project_id: &str) -> AppResult<BootstrapSnapshot> {
+        let active = self.inner.database.active_project_id()?.unwrap_or_default();
+        let current_layout = self.current_layout_for(&active);
+        self.inner.database.switch_project(&ProjectSwitchRequest {
+            target_project_id: target_project_id.to_owned(),
+            current_layout,
+        })?;
+        self.bootstrap()
+    }
+
+    pub fn create_chat(&self, project_id: &str) -> AppResult<String> {
+        let layout = self.current_layout_for(project_id);
+        self.inner
+            .database
+            .create_chat_with_parent(project_id, &layout, None)
+    }
+
+    /// Creates a standalone chat without requiring a registered user project folder.
+    pub fn create_private_chat(&self) -> AppResult<String> {
+        let chat_id = uuid::Uuid::new_v4().to_string();
+        let current = self
+            .inner
+            .database
+            .active_project_id()?
+            .map(|pid| self.current_layout_for(&pid));
+        sage_workbench_store::create_private_chat(
+            &self.inner.database,
+            current.as_ref(),
+            &chat_id,
+        )?;
+        Ok(chat_id)
+    }
+
+    pub fn rename_chat(&self, project_id: &str, chat_id: &str, title: &str) -> AppResult<()> {
+        let layout = self.current_layout_for(project_id);
+        self.inner.database.rename_chat(&RenameChatRequest {
+            project_id: project_id.to_owned(),
+            chat_id: chat_id.to_owned(),
+            title: title.to_owned(),
+            current_layout: layout,
+        })
+    }
+
+    pub fn toggle_pin_chat(&self, project_id: &str, chat_id: &str) -> AppResult<()> {
+        self.inner.database.pin_chat(&PinChatRequest {
+            project_id: project_id.to_owned(),
+            chat_id: chat_id.to_owned(),
+        })
+    }
+
+    /// Idempotently pins `chat_id` in `project_id`; returns `Ok(true)` if the row changed.
+    pub fn ensure_chat_pinned(&self, project_id: &str, chat_id: &str) -> AppResult<bool> {
+        self.inner.database.set_chat_pinned(
+            &PinChatRequest {
+                project_id: project_id.to_owned(),
+                chat_id: chat_id.to_owned(),
+            },
+            true,
+        )
+    }
+
+    pub fn archive_chat(&self, project_id: &str, chat_id: &str) -> AppResult<()> {
+        let layout = self.current_layout_for(project_id);
+        self.inner.database.archive_chat(&ChatLifecycleRequest {
+            project_id: project_id.to_owned(),
+            chat_id: chat_id.to_owned(),
+            current_layout: layout,
+        })
+    }
+
+    pub fn restore_chat(&self, project_id: &str, chat_id: &str) -> AppResult<()> {
+        let layout = self.current_layout_for(project_id);
+        self.inner.database.restore_chat(&ChatLifecycleRequest {
+            project_id: project_id.to_owned(),
+            chat_id: chat_id.to_owned(),
+            current_layout: layout,
+        })
+    }
+
+    pub fn move_chat(
+        &self,
+        source_project_id: &str,
+        target_project_id: &str,
+        chat_id: &str,
+    ) -> AppResult<()> {
+        let layout = self.current_layout_for(source_project_id);
+        self.inner.database.move_chat(&MoveChatRequest {
+            project_id: source_project_id.to_owned(),
+            target_project_id: target_project_id.to_owned(),
+            chat_id: chat_id.to_owned(),
+            current_layout: layout,
+        })
+    }
+
+    pub fn delete_archived_chat(&self, project_id: &str, chat_id: &str) -> AppResult<()> {
+        self.inner
+            .database
+            .delete_archived_chat(&ChatDeleteRequest {
+                project_id: project_id.to_owned(),
+                chat_id: chat_id.to_owned(),
+            })
+    }
+
+    fn current_layout_for(&self, project_id: &str) -> ProjectLayoutRequest {
+        let matched = self
+            .bootstrap()
+            .ok()
+            .filter(|s| s.project.as_ref().is_some_and(|p| p.id == project_id));
+        ProjectLayoutRequest {
+            project_id: project_id.to_owned(),
+            tabs: matched.as_ref().map(|s| s.tabs.clone()).unwrap_or_default(),
+            active_tab_id: matched.as_ref().and_then(|s| s.active_tab_id.clone()),
+            selected_root_id: matched.as_ref().and_then(|s| s.selected_root_id.clone()),
+            selected_resource: matched.and_then(|s| s.selected_resource),
+        }
+    }
+}
