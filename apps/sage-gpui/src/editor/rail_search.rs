@@ -4,7 +4,7 @@
 //! caps rendered matches at `MAX_SEARCH_MATCHES` (500), and displays an explicit
 //! truncation indicator when the cap is reached.
 
-use gpui::{AnyElement, Context, Entity, Task, Window, div, prelude::*, px};
+use gpui::{AnyElement, Context, Entity, FontWeight, Task, Window, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputState};
 use gpui_component::scroll::ScrollableElement as _;
@@ -14,7 +14,7 @@ use crate::runtime::{MAX_SEARCH_MATCHES, SearchHit};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
-use super::rail::EditorRail;
+use super::rail::{EditorRail, EditorRailEvent, active_tab_resource};
 
 pub(super) struct SearchState {
     pub(super) search_input: Entity<InputState>,
@@ -144,6 +144,7 @@ impl SearchState {
 
         let items = self.hits.iter().enumerate().map(|(idx, hit)| {
             let res = hit.resource.clone();
+            let line = hit.line_number;
             v_flex()
                 .id(("search-hit", idx))
                 .px_3()
@@ -155,7 +156,13 @@ impl SearchState {
                 .hover(move |s| s.bg(palette.row_hover))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let r = res.clone();
-                    this.state.update(cx, |st, cx| st.open_file_tab(r, cx));
+                    let activated = this.state.update(cx, |st, cx| {
+                        st.open_file_tab(r.clone(), cx);
+                        active_tab_resource(st).as_ref() == Some(&r)
+                    });
+                    if activated {
+                        cx.emit(EditorRailEvent::JumpToLine(line));
+                    }
                 }))
                 .child(
                     div()
@@ -181,14 +188,15 @@ impl SearchState {
             .min_h_0()
             .child(
                 h_flex()
-                    .h(px(32.0))
+                    .h(px(35.0))
                     .px_3()
                     .items_center()
                     .border_b_1()
                     .border_color(palette.hairline)
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(11.0))
+                            .font_weight(FontWeight::SEMIBOLD)
                             .text_color(palette.text_muted)
                             .child("SEARCH"),
                     ),

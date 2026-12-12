@@ -200,6 +200,36 @@ fn backend_runtime_project_chat_workspace_and_pinned_apps_contract() {
     let resources = runtime.sample_resources();
     assert!(resources.sampled_at_ms > 0);
 
+    // Editor line-ending detection surfaces "CRLF" for Windows CRLF files and "LF" for LF/single-line files.
+    fs::write(repo.join("win_crlf.txt"), "one\r\ntwo\r\n").unwrap();
+    fs::write(repo.join("unix_lf.txt"), "one\ntwo\n").unwrap();
+    let crlf_doc = runtime
+        .open_editor_document(
+            &project.id,
+            &ResourceRef {
+                root_id: root_id.clone(),
+                relative_path: "win_crlf.txt".into(),
+            },
+        )
+        .expect("open crlf doc");
+    assert_eq!(
+        sage_gpui::editor::format_line_ending_label(&crlf_doc.line_ending),
+        "CRLF"
+    );
+    let lf_doc = runtime
+        .open_editor_document(
+            &project.id,
+            &ResourceRef {
+                root_id: root_id.clone(),
+                relative_path: "unix_lf.txt".into(),
+            },
+        )
+        .expect("open lf doc");
+    assert_eq!(
+        sage_gpui::editor::format_line_ending_label(&lf_doc.line_ending),
+        "LF"
+    );
+
     // Archiving the sole attached chat is refused; adding a second chat permits archiving + deletion.
     assert!(runtime.archive_chat(&project.id, &chat_id).is_err());
     let _second_chat = runtime

@@ -5,10 +5,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use gpui::{AnyElement, Context, Entity, Task, prelude::*, px};
-use gpui_component::button::{Button, ButtonVariants as _};
+use gpui::{AnyElement, Context, Entity, FontWeight, Task, div, prelude::*, px};
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{Icon, Sizable as _, v_flex};
+use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::project::{DirectoryListing, WorkspaceEntry};
 
@@ -256,25 +255,52 @@ impl ExplorerState {
             notice_text(err.clone(), palette.danger)
         } else if self.loading && rows.is_empty() {
             notice_text("Loading workspace files…".into(), palette.text_muted)
-        } else if rows.is_empty() {
+        } else if !has_user_project {
             v_flex()
                 .p_3()
-                .gap_2()
-                .child(notice_text(
-                    "No workspace folder open.".into(),
-                    palette.text_muted,
-                ))
+                .gap_2p5()
                 .child(
-                    Button::new("rail-explorer-open-folder")
-                        .small()
-                        .secondary()
-                        .icon(Icon::new(AssetIcon::FolderPlus))
-                        .label("Open Folder…")
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(palette.text_secondary)
+                        .child("No Folder Opened"),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(palette.text_muted)
+                        .child("You have not yet opened a folder."),
+                )
+                .child(
+                    h_flex()
+                        .id("rail-explorer-open-folder")
+                        .h(px(28.0))
+                        .w_full()
+                        .px_3()
+                        .gap_1p5()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(6.0))
+                        .bg(palette.accent)
+                        .text_color(palette.text_inverse)
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .cursor_pointer()
+                        .hover(move |s| s.opacity(0.9))
                         .on_click(move |_, _, cx| {
                             prompt_open_project_folder(open_st.clone(), cx);
-                        }),
+                        })
+                        .child(
+                            Icon::new(AssetIcon::FolderPlus)
+                                .size(px(13.0))
+                                .text_color(palette.text_inverse),
+                        )
+                        .child("Open Folder"),
                 )
                 .into_any_element()
+        } else if rows.is_empty() {
+            notice_text("This folder is empty.".into(), palette.text_muted)
         } else {
             let items = rows
                 .into_iter()

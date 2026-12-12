@@ -42,12 +42,13 @@ use crate::state::{EditorTab, EditorTabKind, WorkbenchState};
 use crate::theme::SagePalette;
 
 use self::code_tab::CodeTabView;
+pub use self::code_tab::format_line_ending_label;
 use self::diff_tab::DiffTabView;
 use self::image_tab::{ImageTabView, image_format_for_path};
 use self::rail::{EditorRail, EditorRailEvent};
 use self::review_bar::render_review_bar;
 use self::review_popover::ReviewPopover;
-use self::status_bar::{render_empty_state, render_status_bar};
+use self::status_bar::{ActiveTabMeta, render_empty_state, render_status_bar};
 use self::tab_strip::{render_close_confirm_banner, render_tab_strip};
 
 pub type EditorMode = EditorView;
@@ -61,6 +62,7 @@ pub struct EditorView {
     diff_tabs: HashMap<String, Entity<DiffTabView>>,
     settings_view: Option<Entity<SettingsView>>,
     pub(super) confirm_close_tab: Option<String>,
+    pub(super) hovered_tab: Option<String>,
     pending_jump_line: Option<usize>,
     dragging_rail: bool,
     _subs: Vec<Subscription>,
@@ -89,6 +91,7 @@ impl EditorView {
             diff_tabs: HashMap::new(),
             settings_view: None,
             confirm_close_tab: None,
+            hovered_tab: None,
             pending_jump_line: None,
             dragging_rail: false,
             _subs: vec![state_sub, rail_sub],
@@ -137,6 +140,11 @@ impl EditorView {
         self.diff_tabs.retain(|id, _| open_ids.contains(id));
         if !open_ids.contains("settings") {
             self.settings_view = None;
+        }
+        if let Some(hovered) = &self.hovered_tab
+            && !open_ids.contains(hovered)
+        {
+            self.hovered_tab = None;
         }
         if let Some(pending) = &self.confirm_close_tab
             && !open_ids.contains(pending)
@@ -208,10 +216,15 @@ impl EditorView {
         palette: SagePalette,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> (AnyElement, Option<&'static str>) {
+    ) -> (AnyElement, ActiveTabMeta) {
         let Some(tab) = active_tab else {
-            return (render_empty_state(&self.state, palette, cx), None);
+            self.pending_jump_line = None;
+            return (
+                render_empty_state(&self.state, palette, cx),
+                ActiveTabMeta::default(),
+            );
         };
+        let state = self.state.clone();
         match tab.kind {
             EditorTabKind::File {
                 project_id,
@@ -222,42 +235,39 @@ impl EditorView {
                     self.pending_jump_line = None;
                     let view = self
                         .image_tabs
-                        .entry(tab.id.clone())
+                        .entry(tab.id)
                         .or_insert_with(|| {
-                            cx.new(|cx| {
-                                ImageTabView::new(
-                                    self.state.clone(),
-                                    project_id,
-                                    resource,
-                                    format,
-                                    cx,
-                                )
-                            })
+                            cx.new(|cx| ImageTabView::new(state, project_id, resource, format, cx))
                         })
                         .clone();
-                    return (view.into_any_element(), Some(format.extension()));
+                    return (
+                        view.into_any_element(),
+                        ActiveTabMeta {
+                            language: Some(format.extension()),
+                            ..Default::default()
+                        },
+                    );
                 }
+                let tid = tab.id.clone();
                 let view = self
                     .code_tabs
-                    .entry(tab.id.clone())
+                    .entry(tab.id)
                     .or_insert_with(|| {
-                        cx.new(|cx| {
-                            CodeTabView::new(
-                                self.state.clone(),
-                                tab.id.clone(),
-                                project_id,
-                                resource,
-                                window,
-                                cx,
-                            )
-                        })
+                        cx.new(|cx| CodeTabView::new(state, tid, project_id, resource, window, cx))
                     })
                     .clone();
                 if let Some(line) = self.pending_jump_line.take() {
                     view.update(cx, |code, cx| code.go_to_line(line, window, cx));
                 }
-                let lang = view.read(cx).language();
-                (view.into_any_element(), Some(lang))
+                let meta = {
+                    let v = view.read(cx);
+                    ActiveTabMeta {
+                        language: Some(v.language()),
+                        line_ending: Some(v.line_ending_label()),
+                        line_col: Some(v.cursor_line_col()),
+                    }
+                };
+                (view.into_any_element(), meta)
             }
             EditorTabKind::Diff {
                 project_id,
@@ -265,33 +275,29 @@ impl EditorView {
                 ..
             } => {
                 self.pending_jump_line = None;
+                let tid = tab.id.clone();
                 let view = self
                     .diff_tabs
-                    .entry(tab.id.clone())
+                    .entry(tab.id)
                     .or_insert_with(|| {
-                        cx.new(|cx| {
-                            DiffTabView::new(
-                                self.state.clone(),
-                                tab.id.clone(),
-                                project_id,
-                                resource,
-                                window,
-                                cx,
-                            )
-                        })
+                        cx.new(|cx| DiffTabView::new(state, tid, project_id, resource, window, cx))
                     })
                     .clone();
-                (view.into_any_element(), Some("diff"))
+                (
+                    view.into_any_element(),
+                    ActiveTabMeta {
+                        language: Some("diff"),
+                        ..Default::default()
+                    },
+                )
             }
             EditorTabKind::Settings => {
                 self.pending_jump_line = None;
                 let view = self
                     .settings_view
-                    .get_or_insert_with(|| {
-                        cx.new(|cx| SettingsView::new(self.state.clone(), window, cx))
-                    })
+                    .get_or_insert_with(|| cx.new(|cx| SettingsView::new(state, window, cx)))
                     .clone();
-                (view.into_any_element(), None)
+                (view.into_any_element(), ActiveTabMeta::default())
             }
         }
     }
@@ -324,14 +330,20 @@ impl Render for EditorView {
             .as_deref()
             .and_then(|id| tabs.iter().find(|t| t.id == id).cloned());
         let review_bar = render_review_bar(&self.state, palette, cx);
-        let tab_strip = render_tab_strip(&tabs, active_id.as_deref(), palette, cx);
+        let tab_strip = render_tab_strip(
+            &tabs,
+            active_id.as_deref(),
+            self.hovered_tab.as_deref(),
+            palette,
+            cx,
+        );
         let confirm_banner = self.confirm_close_tab.clone().and_then(|pending_id| {
             tabs.iter()
                 .find(|t| t.id == pending_id)
                 .map(|t| render_close_confirm_banner(pending_id, t.title.clone(), palette, cx))
         });
-        let (body, active_lang) = self.active_tab_element(active_tab, palette, window, cx);
-        let status = show_status.then(|| render_status_bar(&self.state, active_lang, palette, cx));
+        let (body, active_meta) = self.active_tab_element(active_tab, palette, window, cx);
+        let status = show_status.then(|| render_status_bar(&self.state, active_meta, palette, cx));
 
         let is_docked = popover_mode == EditorChatPopoverMode::Docked;
         let is_overlay = matches!(

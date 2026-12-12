@@ -31,39 +31,71 @@ pub(super) fn open_tab_for_project(
 pub(super) fn render_tab_strip(
     tabs: &[EditorTab],
     active_id: Option<&str>,
+    hovered_id: Option<&str>,
     palette: SagePalette,
     cx: &mut Context<EditorView>,
 ) -> AnyElement {
     let tab_items = tabs.iter().enumerate().map(|(idx, tab)| {
         let is_active = active_id == Some(tab.id.as_str());
+        let is_hovered = hovered_id == Some(tab.id.as_str());
         let (icon, is_dirty) = match &tab.kind {
             EditorTabKind::File { dirty, .. } => (IconName::FileText, *dirty),
             EditorTabKind::Diff { .. } => (IconName::Replace, false),
             EditorTabKind::Settings => (IconName::Settings, false),
         };
+        let id_hover = tab.id.clone();
         let id_select = tab.id.clone();
         let id_close = tab.id.clone();
+        let show_dot = is_dirty && !is_hovered;
+        let show_close = is_hovered || (is_active && !is_dirty);
 
         h_flex()
-            .h(px(28.0))
-            .px_2()
-            .gap_1()
+            .id(("editor-tab-shell", idx))
+            .relative()
+            .h_full()
             .flex_shrink_0()
-            .rounded(px(7.0))
-            .when(is_active, |this| this.bg(palette.row_selected))
+            .border_r_1()
+            .border_color(palette.hairline)
+            .when(is_active, |this| this.bg(palette.card))
             .when(!is_active, |this| {
-                this.hover(move |s| s.bg(palette.row_hover))
+                this.bg(palette.window)
+                    .hover(move |s| s.bg(palette.row_hover))
+            })
+            .on_hover(cx.listener(move |this, &entered, _, cx| {
+                if entered {
+                    if this.hovered_tab.as_deref() != Some(id_hover.as_str()) {
+                        this.hovered_tab = Some(id_hover.clone());
+                        cx.notify();
+                    }
+                } else if this.hovered_tab.as_deref() == Some(id_hover.as_str()) {
+                    this.hovered_tab = None;
+                    cx.notify();
+                }
+            }))
+            .when(is_active, |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(2.0))
+                        .bg(palette.accent),
+                )
             })
             .child(
                 h_flex()
                     .id(("editor-tab", idx))
                     .h_full()
-                    .gap_1p5()
+                    .pl(px(11.0))
+                    .pr(px(6.0))
+                    .gap(px(6.0))
+                    .items_center()
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.select_tab(id_select.clone(), cx);
                     }))
-                    .child(Icon::new(icon).xsmall().text_color(if is_active {
+                    .child(Icon::new(icon).size(px(13.0)).text_color(if is_active {
                         palette.text_primary
                     } else {
                         palette.text_muted
@@ -79,31 +111,43 @@ pub(super) fn render_tab_strip(
                             })
                             .truncate()
                             .child(tab.title.clone()),
-                    )
-                    .when(is_dirty, |this| {
-                        this.child(div().size(px(6.0)).rounded_full().bg(palette.warning))
-                    }),
+                    ),
             )
             .child(
-                Button::new(("editor-tab-close", idx))
-                    .xsmall()
-                    .ghost()
-                    .compact()
-                    .icon(IconName::Close)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.request_close_tab(id_close.clone(), cx);
-                    })),
+                div()
+                    .w(px(24.0))
+                    .h_full()
+                    .pr(px(4.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .flex_shrink_0()
+                    .when(show_dot, |slot| {
+                        slot.child(div().size(px(8.0)).rounded_full().bg(palette.warning))
+                    })
+                    .when(show_close, |slot| {
+                        slot.child(
+                            Button::new(("editor-tab-close", idx))
+                                .xsmall()
+                                .ghost()
+                                .compact()
+                                .size(px(20.0))
+                                .rounded(px(4.0))
+                                .icon(IconName::Close)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.request_close_tab(id_close.clone(), cx);
+                                })),
+                        )
+                    }),
             )
     });
 
     h_flex()
-        .h(px(40.0))
+        .h(px(35.0))
         .w_full()
-        .px(px(6.0))
-        .gap(px(4.0))
         .items_center()
         .flex_shrink_0()
-        .bg(palette.card)
+        .bg(palette.window)
         .border_b_1()
         .border_color(palette.hairline)
         .children(tab_items)
