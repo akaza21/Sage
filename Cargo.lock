@@ -6410,7 +6410,7 @@ dependencies = [
  "uuid",
  "windows 0.61.3",
  "windows-core 0.61.2",
- "windows-future 0.2.1",
+ "windows-future 0.3.2",
  "windows-sys 0.61.2",
  "zeroize",
 ]
@@ -6485,6 +6485,7 @@ version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
  "base64 0.22.1",
+ "embed-resource",
  "gpui-component",
  "gpui-kit-assets",
  "gpui-pre",
