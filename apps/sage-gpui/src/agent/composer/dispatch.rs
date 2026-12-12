@@ -1,7 +1,11 @@
 //! Composer availability gating, prompt composition, context usage, and active popover router.
 
+use std::collections::HashSet;
+
 use gpui::{AnyElement, App, Entity, Hsla, IntoElement, ParentElement, Styled};
 use gpui_component::h_flex;
+use gpui_component::input::InputState;
+use sage_acp_core::AvailableCommand;
 use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode};
 use sage_domain::harness::{HarnessBrand, HarnessDefinition, HarnessTransport, ModelOption};
 use sage_domain::project::WorkspaceEntry;
@@ -10,11 +14,12 @@ use sage_ui_model::{
     project_composer_view,
 };
 
+use super::context_popover::{ContextUsage, render_context_popover};
 use super::inline_popovers::{SlashAction, render_mention_popover, render_slash_popover};
-use super::model_menu::{
-    ContextUsage, ModelMenuProps, render_context_popover, render_model_popover,
+use super::model_menu::{ModelMenuProps, render_model_popover};
+use super::popovers::{
+    AccessPopoverProps, PlusMenuProps, render_access_popover, render_plus_popover,
 };
-use super::popovers::{PlusMenuProps, render_access_popover, render_plus_popover};
 use super::{ComposerPopover, ComposerView};
 use crate::agent::{ChatSlot, resolve_slot_chat_id};
 use crate::state::{
@@ -33,11 +38,17 @@ pub(super) struct ActivePopoverCtx<'a> {
     pub access_mode: SessionAccessMode,
     pub access_label: &'a str,
     pub access_modes: &'a [AccessModeCapability],
+    pub confirm_full_access: bool,
     pub plan_mode: bool,
     pub harnesses: &'a [HarnessDefinition],
     pub selected_harness_id: Option<&'a str>,
     pub models: &'a [ModelOption],
     pub selected_model_id: Option<&'a str>,
+    pub selected_effort: Option<&'a str>,
+    pub starred_models: &'a HashSet<String>,
+    pub model_filter: &'a str,
+    pub starred_only: bool,
+    pub acp_commands: &'a [AvailableCommand],
     pub mention_files: &'a [WorkspaceEntry],
     pub mention_loading: bool,
     pub usage: &'a ContextUsage,
@@ -45,6 +56,7 @@ pub(super) struct ActivePopoverCtx<'a> {
 
 pub(super) fn render_active_popover(
     ctx: &ActivePopoverCtx<'_>,
+    model_filter_input: &Entity<InputState>,
     palette: &SagePalette,
     state: &Entity<WorkbenchState>,
     composer: &Entity<ComposerView>,
@@ -63,7 +75,9 @@ pub(super) fn render_active_popover(
             state,
             composer,
         ),
-        ComposerPopover::Slash => render_slash_popover(ctx.draft, ctx.slot_tag, palette, composer),
+        ComposerPopover::Slash => {
+            render_slash_popover(ctx.draft, ctx.acp_commands, ctx.slot_tag, palette, composer)
+        }
         ComposerPopover::Mention => render_mention_popover(
             extract_mention_query(ctx.draft).unwrap_or(""),
             ctx.mention_files,
@@ -78,8 +92,13 @@ pub(super) fn render_active_popover(
                 selected_harness_id: ctx.selected_harness_id,
                 models: ctx.models,
                 selected_model_id: ctx.selected_model_id,
+                selected_effort: ctx.selected_effort,
+                starred_models: ctx.starred_models,
+                filter_query: ctx.model_filter,
+                starred_only: ctx.starred_only,
                 slot_tag: ctx.slot_tag,
             },
+            model_filter_input,
             palette,
             state,
             composer,
@@ -89,15 +108,65 @@ pub(super) fn render_active_popover(
             .w_full()
             .justify_end()
             .child(render_access_popover(
-                ctx.harness_name,
-                ctx.access_mode,
-                ctx.access_modes,
-                ctx.slot_tag,
+                &AccessPopoverProps {
+                    harness_name: ctx.harness_name,
+                    current_mode: ctx.access_mode,
+                    admitted: ctx.access_modes,
+                    confirm_full_access: ctx.confirm_full_access,
+                    slot_tag: ctx.slot_tag,
+                },
                 palette,
                 state,
                 composer,
             ))
             .into_any_element(),
+    }
+}
+
+pub(super) fn resolve_active_slash_commands(
+    s: &WorkbenchState,
+    loaded: Option<&LoadedChat>,
+) -> Vec<AvailableCommand> {
+    loaded
+        .and_then(|l| {
+            let sid = l.page.current_session_id.as_ref()?;
+            let epoch = l
+                .page
+                .sessions
+                .as_slice()
+                .iter()
+                .find(|se| &se.id == sid)
+                .and_then(|se| se.runtime_epoch)
+                .or_else(|| sage_acp_protocol::contract::RuntimeEpoch::new(1).ok())?;
+            Some(s.runtime.available_slash_commands(
+                l.view.project_id.as_str(),
+                l.view.chat_id.as_str(),
+                sid.as_str(),
+                epoch,
+            ))
+        })
+        .unwrap_or_default()
+}
+
+pub(super) fn format_model_label(
+    models: &[ModelOption],
+    sel_model: Option<&str>,
+    sel_effort: Option<&str>,
+) -> String {
+    let base = ModelOption::launched(models, sel_model)
+        .map(|m| m.name.clone())
+        .or_else(|| sel_model.map(str::to_owned))
+        .unwrap_or_else(|| "Default model".into());
+    match sel_effort {
+        Some(effort) if !effort.is_empty() => {
+            let mut ch = effort.chars();
+            let cap = ch
+                .next()
+                .map(|c| format!("{}{}", c.to_uppercase(), ch.as_str()))
+                .unwrap_or_default();
+            format!("{base} · {cap}")
+        }
+        _ => base,
     }
 }
 

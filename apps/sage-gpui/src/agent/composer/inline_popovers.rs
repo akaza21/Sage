@@ -4,7 +4,9 @@ use gpui::{
     AnyElement, Context, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
     SharedString, StatefulInteractiveElement, Styled, Task, div, prelude::*, px,
 };
-use gpui_component::{Icon, IconName, h_flex};
+use gpui_component::scroll::ScrollableElement as _;
+use gpui_component::{Icon, IconName, h_flex, v_flex};
+use sage_acp_core::AvailableCommand;
 use sage_domain::project::WorkspaceEntry;
 
 use super::ComposerView;
@@ -56,35 +58,95 @@ const SLASH_COMMANDS: [(&str, &str, IconName, SlashAction); 5] = [
 
 pub(super) fn render_slash_popover(
     query: &str,
+    acp_commands: &[AvailableCommand],
     slot_tag: &str,
     palette: &SagePalette,
     composer: &Entity<ComposerView>,
 ) -> AnyElement {
     let needle = query.trim().to_lowercase();
+    let trimmed = needle.trim_start_matches('/');
     let hover = palette.row_hover;
-    let mut box_el = popover_shell(palette)
-        .w_full()
-        .child(section_head("Commands", palette));
+    let mut scroll = v_flex()
+        .id(SharedString::from(format!("slash-scroll-{slot_tag}")))
+        .max_h(px(260.0))
+        .overflow_y_scrollbar();
     let mut matched = 0usize;
 
+    let mut acp_rows: Vec<&AvailableCommand> = acp_commands
+        .iter()
+        .filter(|c| {
+            trimmed.is_empty()
+                || c.name.to_lowercase().contains(trimmed)
+                || c.description.to_lowercase().contains(trimmed)
+        })
+        .take(24)
+        .collect();
+    acp_rows.sort_by_key(|c| c.name.as_str());
+
+    if !acp_rows.is_empty() {
+        scroll = scroll.child(section_head("Session commands & skills", palette));
+        for (idx, cmd) in acp_rows.into_iter().enumerate() {
+            let comp = composer.clone();
+            let first = matched == 0;
+            let insert = format!("/{} ", cmd.name.trim_start_matches('/'));
+            matched += 1;
+            scroll = scroll.child(
+                h_flex()
+                    .id(SharedString::from(format!("slash-acp-{slot_tag}-{idx}")))
+                    .h(px(32.0))
+                    .px(px(10.0))
+                    .gap(px(10.0))
+                    .items_center()
+                    .rounded(px(8.0))
+                    .cursor_pointer()
+                    .when(first, |d| d.bg(palette.fill_soft))
+                    .hover(move |s| s.bg(hover))
+                    .on_click(move |_, win, cx| {
+                        comp.update(cx, |c, cx| c.set_draft(&insert, win, cx));
+                    })
+                    .child(
+                        div()
+                            .min_w(px(90.0))
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(palette.text_primary)
+                            .child(format!("/{}", cmd.name.trim_start_matches('/'))),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(12.0))
+                            .text_color(palette.text_muted)
+                            .child(cmd.description.clone()),
+                    ),
+            );
+        }
+    }
+
+    let mut builtin_added = false;
     for (idx, (cmd, desc, icon, action)) in SLASH_COMMANDS.iter().enumerate() {
-        let trimmed = needle.trim_start_matches('/');
         if !needle.is_empty() && !cmd.starts_with(&needle) && !desc.to_lowercase().contains(trimmed)
         {
             continue;
+        }
+        if !builtin_added {
+            scroll = scroll.child(section_head("Commands", palette));
+            builtin_added = true;
         }
         let comp = composer.clone();
         let first = matched == 0;
         let act = *action;
         matched += 1;
-        box_el = box_el.child(
+        scroll = scroll.child(
             h_flex()
                 .id(SharedString::from(format!("slash-{slot_tag}-{idx}")))
-                .h(px(34.0))
+                .h(px(32.0))
                 .px(px(10.0))
                 .gap(px(10.0))
                 .items_center()
-                .rounded(px(10.0))
+                .rounded(px(8.0))
                 .cursor_pointer()
                 .when(first, |d| d.bg(palette.fill_soft))
                 .hover(move |s| s.bg(hover))
@@ -99,7 +161,7 @@ pub(super) fn render_slash_popover(
                 .child(
                     div()
                         .w(px(76.0))
-                        .text_size(px(13.0))
+                        .text_size(px(12.5))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(palette.text_primary)
                         .child(*cmd),
@@ -109,7 +171,7 @@ pub(super) fn render_slash_popover(
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(12.5))
+                        .text_size(px(12.0))
                         .text_color(palette.text_muted)
                         .child(*desc),
                 ),
@@ -117,9 +179,12 @@ pub(super) fn render_slash_popover(
     }
 
     if matched == 0 {
-        box_el = box_el.child(empty_hint("No matching slash commands.", palette));
+        scroll = scroll.child(empty_hint("No matching slash commands.", palette));
     }
-    box_el.into_any_element()
+    popover_shell(palette)
+        .w_full()
+        .child(scroll)
+        .into_any_element()
 }
 
 pub(super) fn render_mention_popover(

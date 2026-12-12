@@ -2,57 +2,43 @@
 
 use std::path::Path;
 
-use sage_acp_core::Prompt;
-use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::contract::{
     ClientIntentId, ProjectGeneration, RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId,
-    SageRootId, SageTurnId,
+    SageTurnId,
 };
 use sage_acp_protocol::intent::{BindingId, ModelId};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_runtime::{HostCancelIntent, HostPromptIntent};
-use sage_acp_service::{PermissionDecisionIntent, ProjectRoots};
+use sage_acp_service::PermissionDecisionIntent;
 use sage_acp_store::{
     AcpChatPage, ActivateSessionCommand, PrepareTurnCommand, StartSessionCommand,
 };
 use sage_core::error::{AppError, AppResult};
-use sage_db::database::Database;
 use sage_domain::chat::{
     ChatDeleteRequest, ChatLifecycleRequest, MoveChatRequest, PinChatRequest, ProjectLayoutRequest,
     RenameChatRequest,
 };
 use sage_domain::harness::ModelOption;
 use sage_domain::project::{BootstrapSnapshot, ProjectSwitchRequest};
-use sage_project::{ProjectRootAcquisitionError, ProjectRootAuthority};
 use sage_workbench_store::{
     ArchivedChatDeleteStore, ChatArchiveStore, ChatCreateStore, ChatMoveStore, ChatPinStore,
     ChatRenameStore, ProjectCreateStore, ProjectRegistryStore, WorkbenchStore,
 };
 
+use super::model_discovery::{DirectProjectRoots, SendPromptRequest};
 use super::{BackendEvent, BackendRuntime};
-
-struct DirectProjectRoots {
-    project_id: SageProjectId,
-    generation: ProjectGeneration,
-}
-
-impl ProjectRoots for DirectProjectRoots {
-    fn project_id(&self) -> &SageProjectId {
-        &self.project_id
-    }
-
-    fn root_authority(
-        &self,
-        database: &Database,
-        root_id: &SageRootId,
-    ) -> Result<ProjectRootAuthority, ProjectRootAcquisitionError> {
-        database.project_root_authority_for(&self.project_id, self.generation, root_id)
-    }
-}
 
 impl BackendRuntime {
     pub fn models_for_harness(&self, harness_id: &str) -> Vec<ModelOption> {
         self.inner.harnesses.models(harness_id).unwrap_or_default()
+    }
+
+    /// Non-probing cached/known model lookup safe on the UI thread (0ms stall).
+    pub fn known_models_for_harness(&self, harness_id: &str) -> Vec<ModelOption> {
+        self.inner
+            .harnesses
+            .known_models(harness_id)
+            .unwrap_or_default()
     }
 
     pub fn create_project(&self, folder: &Path) -> AppResult<BootstrapSnapshot> {
@@ -175,37 +161,25 @@ impl BackendRuntime {
     }
 
     /// Starts (if needed), activates, and dispatches a live user prompt turn to the selected harness.
-    pub fn send_prompt_async(
-        &self,
-        project_id: String,
-        chat_id: String,
-        binding_id: String,
-        model_id: Option<String>,
-        access_mode: SessionAccessMode,
-        prompt_text: String,
-    ) {
+    pub fn send_prompt_async(&self, req: SendPromptRequest) {
         let rt = self.clone();
         self.inner.tokio.spawn(async move {
-            if let Err(err) = rt
-                .send_prompt_inner(
-                    &project_id,
-                    &chat_id,
-                    &binding_id,
-                    model_id.as_deref(),
-                    access_mode,
-                    &prompt_text,
-                )
-                .await
-            {
-                tracing::warn!(%project_id, %chat_id, %binding_id, %err, "send_prompt_inner failed");
+            if let Err(err) = rt.send_prompt_inner(&req).await {
+                tracing::warn!(
+                    project_id = %req.project_id,
+                    chat_id = %req.chat_id,
+                    binding_id = %req.binding_id,
+                    %err,
+                    "send_prompt_inner failed"
+                );
                 rt.emit(BackendEvent::Toast {
                     message: format!("Send failed: {err}"),
                     is_error: true,
                 });
             } else {
                 rt.emit(BackendEvent::ProjectionChanged {
-                    project_id,
-                    chat_id,
+                    project_id: req.project_id,
+                    chat_id: req.chat_id,
                 });
             }
         });
@@ -253,20 +227,12 @@ impl BackendRuntime {
             .map_err(|e| AppError::InvalidRequest(format!("permission failed: {e:?}")))
     }
 
-    async fn send_prompt_inner(
-        &self,
-        project_id: &str,
-        chat_id: &str,
-        binding_id: &str,
-        model_id: Option<&str>,
-        access_mode: SessionAccessMode,
-        prompt_text: &str,
-    ) -> AppResult<()> {
-        let proj_id = SageProjectId::parse(project_id)
+    async fn send_prompt_inner(&self, req: &SendPromptRequest) -> AppResult<()> {
+        let proj_id = SageProjectId::parse(&req.project_id)
             .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
         let chat_typed =
-            SageChatId::parse(chat_id).map_err(|e| AppError::InvalidRequest(e.to_string()))?;
-        let binding = BindingId::new("bindingId", binding_id)
+            SageChatId::parse(&req.chat_id).map_err(|e| AppError::InvalidRequest(e.to_string()))?;
+        let binding = BindingId::new("bindingId", &req.binding_id)
             .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
         let generation =
             ProjectGeneration::new(1).map_err(|e| AppError::InvalidRequest(e.to_string()))?;
@@ -294,11 +260,14 @@ impl BackendRuntime {
                 .find(|s| &s.id == sid)
                 .map(|s| (s.id.clone(), s.runtime_epoch.unwrap_or_else(default_epoch)))
         });
+        let had_existing_session = existing_session.is_some();
 
         let (session_id, runtime_epoch) = if let Some(pair) = existing_session {
             pair
         } else {
-            let requested_model = model_id
+            let requested_model = req
+                .model_id
+                .as_deref()
                 .filter(|m| !m.trim().is_empty())
                 .and_then(|m| ModelId::new("modelId", m).ok());
             let (parsed_model, discovered) =
@@ -315,6 +284,13 @@ impl BackendRuntime {
             if discovered {
                 self.emit(BackendEvent::HarnessesUpdated);
             }
+            let effort_choice = super::model_discovery::resolve_launch_effort_choice(
+                &self.inner,
+                &admitted,
+                &project_root,
+                parsed_model.as_ref(),
+                req.effort.as_deref(),
+            )?;
             let start = StartSessionCommand {
                 project_id: proj_id.clone(),
                 chat_id: chat_typed.clone(),
@@ -332,6 +308,17 @@ impl BackendRuntime {
                 .start_session(admitted, &project_root, start)
                 .await
                 .map_err(|e| AppError::InvalidRequest(format!("start session failed: {e:?}")))?;
+            if let Some(choice) = effort_choice
+                && !self.inner.acp.remember_start_choice(
+                    &started.session_id,
+                    &choice.choice,
+                    &choice.offered,
+                )
+            {
+                return Err(AppError::InvalidRequest(
+                    "The chosen thinking level could not be kept. Send again.".into(),
+                ));
+            }
             page = self
                 .inner
                 .acp
@@ -363,23 +350,33 @@ impl BackendRuntime {
             .acp
             .activate_session(admitted_act, activate, project_root)
             .await
-            .map_err(|e| super::model_discovery::format_activation_error(self, binding_id, e))?;
+            .map_err(|e| {
+                super::model_discovery::format_activation_error(self, &req.binding_id, e)
+            })?;
 
         super::model_discovery::apply_session_access_mode(
             &self.inner,
             &owner,
-            binding_id,
-            access_mode,
+            &req.binding_id,
+            req.access_mode,
         )
         .await?;
+        if had_existing_session {
+            super::model_discovery::apply_session_effort(
+                &self.inner,
+                &owner,
+                req.effort.as_deref(),
+            )
+            .await?;
+        }
 
         let fresh = self
             .inner
             .acp
             .load_chat_page(proj_id.clone(), chat_typed.clone(), None)
             .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
-        let prompt = Prompt::new("prompt", prompt_text)
-            .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
+        let prompt =
+            super::model_discovery::build_session_prompt(&self.inner, &owner, &req.prompt_text)?;
         let intent = HostPromptIntent {
             command: PrepareTurnCommand {
                 project_id: owner.project_id,
@@ -392,7 +389,7 @@ impl BackendRuntime {
                 prompt,
                 now_millis: sage_core::time::now_millis(),
             },
-            access_mode,
+            access_mode: req.access_mode,
         };
         self.inner
             .acp
