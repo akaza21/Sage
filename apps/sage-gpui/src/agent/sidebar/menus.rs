@@ -82,9 +82,9 @@ pub(super) fn render_popover(
     };
 
     let anchor = if options.narrow {
-        div().absolute().top(px(40.0)).left(px(4.0))
+        div().absolute().top(px(40.0)).left(px(48.0))
     } else {
-        div().absolute().top(px(40.0)).right(px(6.0))
+        div().absolute().top(px(40.0)).left(px(52.0))
     };
 
     let is_options = matches!(popover, SidebarPopover::Options { .. });

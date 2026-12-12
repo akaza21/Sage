@@ -1,22 +1,19 @@
 //! `48px` Left Icon Rail (`S01`, `S15`) with curated harness status rings.
 
 use gpui::{
-    Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
-    px,
+    Entity, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{IconName, Selectable as _, Sizable as _, v_flex};
-use sage_domain::harness::HarnessDefinition;
+use gpui_component::{Icon, IconName, Selectable as _, Sizable as _, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
+use sage_domain::harness::{HarnessBrand, HarnessDefinition};
 
 use crate::agent::brand_color;
 use crate::state::{SidebarRailTab, WorkbenchState};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, harness_brand_icon};
 
 use super::AgentSidebar;
-
-const ICON_RAIL_WIDTH_PX: f32 = 48.0;
-const MAX_RAIL_HARNESSES: usize = 3;
 
 const RAIL_NAV: [(SidebarRailTab, &str, IconName, &str); 4] = [
     (
@@ -45,17 +42,39 @@ const RAIL_NAV: [(SidebarRailTab, &str, IconName, &str); 4] = [
     ),
 ];
 
-fn is_harness_available(harness: &HarnessDefinition) -> bool {
-    harness.install_state == "available"
+fn select_rail_harnesses(harnesses: &[HarnessDefinition]) -> Vec<&HarnessDefinition> {
+    const PRIORITY: [HarnessBrand; 4] = [
+        HarnessBrand::Claude,
+        HarnessBrand::Codex,
+        HarnessBrand::Antigravity,
+        HarnessBrand::Pi,
+    ];
+    let mut picked: Vec<&HarnessDefinition> = PRIORITY
+        .iter()
+        .filter_map(|&b| harnesses.iter().find(|h| h.brand == Some(b)))
+        .take(3)
+        .collect();
+    for h in harnesses {
+        if picked.len() >= 3 {
+            break;
+        }
+        if !picked.iter().any(|p| p.id == h.id) {
+            picked.push(h);
+        }
+    }
+    picked
 }
 
-fn harness_glyph(harness: &HarnessDefinition) -> String {
-    harness
-        .name
-        .chars()
-        .find(|ch| !ch.is_whitespace())
-        .map(|ch| ch.to_ascii_uppercase().to_string())
-        .unwrap_or_else(|| "H".to_owned())
+fn rail_btn(id: &'static str, icon: Icon, color: Hsla, tip: &'static str) -> Button {
+    Button::new(id)
+        .ghost()
+        .small()
+        .compact()
+        .size(px(34.0))
+        .rounded(px(8.0))
+        .icon(icon)
+        .text_color(color)
+        .tooltip(tip)
 }
 
 pub(super) fn render_icon_rail(
@@ -66,7 +85,7 @@ pub(super) fn render_icon_rail(
     palette: SagePalette,
 ) -> impl IntoElement {
     let mut rail = v_flex()
-        .w(px(ICON_RAIL_WIDTH_PX))
+        .w(px(48.0))
         .flex_shrink_0()
         .h_full()
         .items_center()
@@ -77,23 +96,16 @@ pub(super) fn render_icon_rail(
 
     for (tab, id, icon, label) in RAIL_NAV {
         let active = active_tab == tab;
-        let st = state.clone();
-        let sb = sidebar.clone();
+        let (st, sb) = (state.clone(), sidebar.clone());
+        let color = if active {
+            palette.text_primary
+        } else {
+            palette.text_muted
+        };
         rail = rail.child(
-            Button::new(id)
-                .ghost()
-                .small()
-                .compact()
-                .w(px(32.0))
-                .h(px(32.0))
-                .rounded(px(8.0))
-                .icon(icon)
+            rail_btn(id, Icon::new(icon).size(px(17.0)), color, label)
                 .selected(active)
-                .tooltip(label)
-                .when(active, |b| {
-                    b.bg(palette.fill_soft).text_color(palette.text_primary)
-                })
-                .when(!active, |b| b.text_color(palette.text_muted))
+                .when(active, |b| b.bg(palette.fill_soft))
                 .on_click(move |_, _, cx| {
                     st.update(cx, |s, cx| {
                         s.sidebar_rail_tab = tab;
@@ -115,45 +127,34 @@ pub(super) fn render_icon_rail(
         )
         .child(div().flex_1());
 
-    for harness in harnesses.iter().take(MAX_RAIL_HARNESSES) {
+    for harness in select_rail_harnesses(harnesses) {
         let color = brand_color(harness.brand, &palette);
         rail = rail.child(harness_ring(state.clone(), harness, color, palette));
     }
 
-    let local_st = state.clone();
-    let settings_st = state.clone();
+    let (local_st, settings_st) = (state.clone(), state.clone());
     rail.child(
-        Button::new("rail-local-machine")
-            .ghost()
-            .xsmall()
-            .compact()
-            .w(px(32.0))
-            .h(px(32.0))
-            .rounded(px(8.0))
-            .icon(IconName::SquareTerminal)
-            .text_color(palette.text_muted)
-            .tooltip("This machine · Running locally")
-            .on_click(move |_, _, cx| {
-                local_st.update(cx, |s, cx| {
-                    s.push_toast("This machine · Running locally", false);
-                    cx.notify();
-                });
-            }),
+        rail_btn(
+            "rail-local-machine",
+            Icon::new(AssetIcon::Laptop).size(px(17.0)),
+            palette.text_muted,
+            "This machine · Running locally",
+        )
+        .on_click(move |_, _, cx| {
+            local_st.update(cx, |s, cx| {
+                s.push_toast("This machine · Running locally", false);
+                cx.notify();
+            });
+        }),
     )
     .child(
-        Button::new("rail-settings")
-            .ghost()
-            .xsmall()
-            .compact()
-            .w(px(34.0))
-            .h(px(34.0))
-            .rounded(px(8.0))
-            .icon(IconName::Settings)
-            .text_color(palette.text_secondary)
-            .tooltip("Settings (Ctrl+,)")
-            .on_click(move |_, _, cx| {
-                settings_st.update(cx, |s, cx| s.open_settings(cx));
-            }),
+        rail_btn(
+            "rail-settings",
+            Icon::new(IconName::Settings).size(px(18.0)),
+            palette.text_secondary,
+            "Settings (Ctrl+,)",
+        )
+        .on_click(move |_, _, cx| settings_st.update(cx, |s, cx| s.open_settings(cx))),
     )
 }
 
@@ -163,25 +164,23 @@ fn harness_ring(
     color: Hsla,
     palette: SagePalette,
 ) -> impl IntoElement {
-    let available = is_harness_available(harness);
-    let ring = if available {
-        color
+    let available = harness.install_state == "available";
+    let (ring, tint, dot) = if available {
+        (color, color, color)
     } else {
-        palette.hairline_strong
+        (
+            palette.hairline_strong,
+            palette.text_dim,
+            palette.text_disabled,
+        )
     };
-    let tint = if available { color } else { palette.text_dim };
-    let dot = if available {
-        color
-    } else {
-        palette.text_disabled
+    let status = match harness.install_state.as_str() {
+        "available" => "available",
+        "detecting" => "detecting",
+        "unavailable" => "unavailable",
+        _ => "not installed",
     };
-    let name = harness.name.clone();
-    let glyph = harness_glyph(harness);
-    let status_label = if available {
-        "available"
-    } else {
-        "not installed"
-    };
+    let toast = format!("{} · {status}", harness.name);
 
     div()
         .id(SharedString::from(format!("rail-harness-{}", harness.id)))
@@ -193,29 +192,23 @@ fn harness_ring(
         .cursor_pointer()
         .hover(move |s| s.bg(palette.row_hover))
         .on_click(move |_, _, cx| {
-            let toast = format!("{name} · {status_label}");
+            let msg = toast.clone();
             state.update(cx, |s, cx| {
-                s.push_toast(toast, false);
+                s.push_toast(msg, false);
                 s.open_settings(cx);
             });
         })
         .child(
             div()
                 .relative()
-                .size(px(24.0))
+                .size(px(26.0))
                 .rounded_full()
                 .border_2()
                 .border_color(ring)
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(
-                    div()
-                        .text_size(px(10.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(tint)
-                        .child(glyph),
-                )
+                .child(harness_brand_icon(harness.brand, 14.0, tint))
                 .child(
                     div()
                         .absolute()

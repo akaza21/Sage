@@ -51,6 +51,7 @@ struct SidebarSnapshot {
     show_badges: bool,
     auto_pin: bool,
     projects: Vec<ProjectListItem>,
+    unscoped_chats: Vec<ProjectListItem>,
     harnesses: Vec<HarnessDefinition>,
     active_cid: Option<String>,
     split_pair: Option<AgentChatSplit>,
@@ -69,6 +70,7 @@ impl SidebarSnapshot {
             show_badges: state.sidebar_show_badges,
             auto_pin: state.sidebar_auto_pin,
             projects: state.projects.clone(),
+            unscoped_chats: state.unscoped_chats.clone(),
             harnesses: state.harnesses.clone(),
             active_cid: state.active_chat_id.clone(),
             split_pair: state.split_chats.clone(),
@@ -207,7 +209,7 @@ impl Render for AgentSidebar {
                 &this_entity,
                 &self.archive_filter,
                 self.confirm_delete_chat.as_ref(),
-                &snap.projects,
+                (&snap.projects, &snap.unscoped_chats),
                 snap.palette,
                 cx,
             ));
@@ -216,6 +218,7 @@ impl Render for AgentSidebar {
                 rail_tab: snap.rail_tab,
                 group_by: snap.group_by,
                 projects: &snap.projects,
+                unscoped_chats: &snap.unscoped_chats,
                 active_cid: snap.active_cid.as_deref(),
                 split_ids,
                 done_ids: &snap.done_ids,
@@ -226,8 +229,13 @@ impl Render for AgentSidebar {
             panel = panel.child(self.render_chat_list(&params, snap.palette, cx));
 
             if !(snap.rail_tab == SidebarRailTab::Home && snap.group_by == SidebarGroupBy::Status) {
-                let done_rows =
-                    collect_done_rows(&snap.projects, &snap.done_ids, snap.show_timestamps, now_ms);
+                let done_rows = collect_done_rows(
+                    &snap.projects,
+                    &snap.unscoped_chats,
+                    &snap.done_ids,
+                    snap.show_timestamps,
+                    now_ms,
+                );
                 panel = panel.child(render_done_footer(
                     &self.state,
                     &this_entity,

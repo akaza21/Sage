@@ -1,18 +1,16 @@
 //! Canonical chat creation, prompt dispatch, auto-pin, queued prompt draining, and turn cancel.
 
 use gpui::Context;
-use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::lifecycle::ServerRequestState;
 use sage_acp_store::ItemContent;
 use sage_domain::chat::WorkbenchWindowMode;
-use sage_domain::harness::HarnessDefinition;
+use sage_domain::harness::{HarnessDefinition, ModelOption};
 
-use super::{WorkbenchState, access_mode_from_key};
+use super::WorkbenchState;
 
 impl WorkbenchState {
     pub fn project_id_for_chat(&self, chat_id: &str) -> Option<String> {
-        self.projects
-            .iter()
+        self.all_chat_containers()
             .find(|p| p.rail_chats.iter().any(|c| c.id == chat_id))
             .map(|p| p.id.clone())
             .or_else(|| self.active_project.as_ref().map(|p| p.id.clone()))
@@ -25,25 +23,97 @@ impl WorkbenchState {
             .or_else(|| self.harnesses.first())
     }
 
+    /// Reconciles `selected_harness_id` and `selected_model_id` without dropping a persisted
+    /// or user-selected harness while startup discovery/version probes are still pending,
+    /// and never pairs a model from one harness with a different selected harness.
+    pub(super) fn sync_selected_harness_and_model(
+        &mut self,
+        preferred: Option<(String, Option<String>)>,
+    ) {
+        let (pref_harness, pref_model) = match preferred {
+            Some((h, m)) => (Some(h), m),
+            None => (None, None),
+        };
+        let any_available = self
+            .harnesses
+            .iter()
+            .any(|h| h.install_state == "available");
+        let usable_or_pending = |h: &HarnessDefinition| {
+            h.install_state == "available"
+                || h.install_state == "detecting"
+                || h.version_checking
+                || !any_available
+        };
+        if self.selected_harness_id.is_none()
+            && let Some(pref) = pref_harness.as_deref()
+            && self
+                .harnesses
+                .iter()
+                .any(|h| h.id == pref && usable_or_pending(h))
+        {
+            self.selected_harness_id = Some(pref.to_owned());
+        }
+        let current_ok = self.selected_harness_id.as_deref().is_some_and(|id| {
+            self.harnesses
+                .iter()
+                .any(|h| h.id == id && usable_or_pending(h))
+        });
+        if !current_ok {
+            let any_pending = self
+                .harnesses
+                .iter()
+                .any(|h| h.install_state == "detecting" || h.version_checking);
+            let next_id = pref_harness
+                .as_ref()
+                .filter(|id| {
+                    self.harnesses
+                        .iter()
+                        .any(|h| h.id == **id && usable_or_pending(h))
+                })
+                .cloned()
+                .or_else(|| {
+                    self.harnesses
+                        .iter()
+                        .find(|h| h.install_state == "available")
+                        .map(|h| h.id.clone())
+                })
+                .or_else(|| {
+                    if any_pending {
+                        self.selected_harness_id.clone()
+                    } else {
+                        self.harnesses.first().map(|h| h.id.clone())
+                    }
+                });
+            if next_id != self.selected_harness_id {
+                self.selected_harness_id = next_id;
+                self.selected_model_id = None;
+            }
+        }
+        if self.selected_model_id.is_none() {
+            if pref_harness.as_deref() == self.selected_harness_id.as_deref()
+                && pref_model.is_some()
+            {
+                self.selected_model_id = pref_model;
+            } else if let Some(h) = self
+                .selected_harness_id
+                .as_deref()
+                .and_then(|id| self.harnesses.iter().find(|h| h.id == id))
+                && h.install_state == "available"
+            {
+                let models = self.runtime.models_for_harness(&h.id);
+                self.selected_model_id = ModelOption::launched(&models, None).map(|m| m.id.clone());
+            }
+        }
+    }
+
     /// Single canonical chat-creation helper (switches project if needed, enters Agent mode).
     pub fn create_chat_in_project(
         &mut self,
         project_id: &str,
         cx: &mut Context<Self>,
     ) -> Option<String> {
-        let same_project = self
-            .active_project
-            .as_ref()
-            .is_some_and(|p| p.id == project_id);
-        if !same_project {
-            match self.runtime.switch_project(project_id) {
-                Ok(_) => self.reload_bootstrap(),
-                Err(err) => {
-                    self.push_toast(format!("Switch project failed: {err}"), true);
-                    cx.notify();
-                    return None;
-                }
-            }
+        if !self.ensure_project_active(project_id, cx) {
+            return None;
         }
         match self.runtime.create_chat(project_id) {
             Ok(chat_id) => {
@@ -60,11 +130,29 @@ impl WorkbenchState {
         }
     }
 
+    /// Creates a standalone chat without requiring a registered user project folder.
+    pub fn create_private_chat(&mut self, cx: &mut Context<Self>) -> Option<String> {
+        match self.runtime.create_private_chat() {
+            Ok(chat_id) => {
+                self.reload_bootstrap();
+                self.set_window_mode(WorkbenchWindowMode::Agent, cx);
+                self.select_chat(chat_id.clone(), cx);
+                Some(chat_id)
+            }
+            Err(err) => {
+                self.push_toast(format!("Could not create chat: {err}"), true);
+                cx.notify();
+                None
+            }
+        }
+    }
+
     pub fn create_chat_in_active_project(&mut self, cx: &mut Context<Self>) -> Option<String> {
+        if self.is_active_project_private() {
+            return self.create_private_chat(cx);
+        }
         let Some(project_id) = self.active_project.as_ref().map(|p| p.id.clone()) else {
-            self.push_toast("Open a project folder before creating a chat.", true);
-            cx.notify();
-            return None;
+            return self.create_private_chat(cx);
         };
         self.create_chat_in_project(&project_id, cx)
     }
@@ -78,6 +166,7 @@ impl WorkbenchState {
             if let Some(chat) = self
                 .projects
                 .iter_mut()
+                .chain(self.unscoped_chats.iter_mut())
                 .find(|p| p.id == project_id)
                 .and_then(|p| p.rail_chats.iter_mut().find(|c| c.id == chat_id))
             {
@@ -135,11 +224,7 @@ impl WorkbenchState {
                 (pid, cid)
             }
         };
-        let mode = if plan_mode {
-            SessionAccessMode::Plan
-        } else {
-            access_mode_from_key(&self.selected_access_mode)
-        };
+        let mode = self.effective_access_mode(plan_mode);
         let model_id = self.selected_model_id.clone();
         self.apply_auto_pin_if_enabled(&project_id, &chat_id);
         self.runtime.send_prompt_async(

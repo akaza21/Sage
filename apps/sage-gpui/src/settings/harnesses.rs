@@ -12,7 +12,7 @@ use sage_domain::harness::{HarnessDefinition, ModelOption};
 use super::SettingsView;
 use super::harness_card::{brand_dot_color, render_harness_card};
 use super::ui::{action_button, divider, section_header, status_badge, subcard};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, harness_brand_icon};
 
 pub(super) fn render_harnesses(
     view: &SettingsView,
@@ -192,7 +192,7 @@ fn render_harness_pill(
         .on_click(cx.listener(move |this, _, _, cx| {
             this.select_default_harness(target_id.clone(), cx);
         }))
-        .child(div().size(px(8.0)).rounded_full().bg(dot).flex_shrink_0())
+        .child(harness_brand_icon(harness.brand, 14.0, dot))
         .child(div().text_xs().child(harness.name.clone()))
         .into_any_element()
 }

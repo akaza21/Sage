@@ -5,13 +5,13 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, prelude::*, px, relative,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
-use sage_domain::harness::{HarnessDefinition, ModelOption};
+use sage_domain::harness::{HarnessBrand, HarnessDefinition, ModelOption};
 
 use super::ComposerView;
 use super::popovers::{popover_shell, section_head};
 use crate::agent::brand_color;
 use crate::state::WorkbenchState;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, harness_brand_icon};
 
 pub(super) struct ContextUsage {
     pub input_tokens: u64,
@@ -56,8 +56,23 @@ pub(super) fn render_model_popover(
         .border_b_1()
         .border_color(palette.hairline);
 
-    for h in props.harnesses.iter().take(6) {
+    let mut ordered: Vec<&HarnessDefinition> = props.harnesses.iter().collect();
+    ordered.sort_by_key(|h| {
+        let avail_rank = if h.install_state == "available" { 0 } else { 1 };
+        let brand_rank = match h.brand {
+            Some(HarnessBrand::Claude) => 0,
+            Some(HarnessBrand::Codex) => 1,
+            Some(HarnessBrand::Antigravity) => 2,
+            Some(HarnessBrand::Pi) => 3,
+            Some(HarnessBrand::OpenCode) => 4,
+            None => 5,
+        };
+        (avail_rank, brand_rank)
+    });
+
+    for h in ordered.into_iter().take(6) {
         let is_sel = props.selected_harness_id == Some(h.id.as_str());
+        let is_avail = h.install_state == "available";
         let short = h
             .name
             .split_whitespace()
@@ -66,23 +81,30 @@ pub(super) fn render_model_popover(
             .to_owned();
         let st = state.clone();
         let hid = h.id.clone();
-        let dot = brand_color(h.brand, palette);
+        let dot = if is_avail {
+            brand_color(h.brand, palette)
+        } else {
+            palette.text_dim
+        };
         let fg = if is_sel {
             palette.text_primary
+        } else if is_avail {
+            palette.text_secondary
         } else {
-            palette.text_muted
+            palette.text_dim
         };
         strip = strip.child(
             v_flex()
                 .id(SharedString::from(format!("h-tab-{slot_tag}-{}", h.id)))
                 .flex_1()
-                .h(px(42.0))
+                .h(px(46.0))
                 .items_center()
                 .justify_center()
                 .gap(px(4.0))
                 .rounded(px(9.0))
                 .cursor_pointer()
                 .when(is_sel, |d| d.bg(palette.row_selected))
+                .when(!is_avail, |d| d.opacity(0.6))
                 .hover(move |s| s.bg(hover))
                 .on_click(move |_, _, cx| {
                     st.update(cx, |s, cx| {
@@ -93,7 +115,7 @@ pub(super) fn render_model_popover(
                         cx.notify();
                     });
                 })
-                .child(div().size(px(8.0)).rounded_full().bg(dot))
+                .child(harness_brand_icon(h.brand, 15.0, dot))
                 .child(
                     div()
                         .text_size(px(10.5))

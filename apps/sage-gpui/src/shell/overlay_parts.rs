@@ -123,9 +123,9 @@ pub(super) fn render_toasts(
 ) -> impl IntoElement {
     v_flex()
         .absolute()
-        .bottom_4()
+        .top(px(52.0))
         .right_4()
-        .w(px(340.0))
+        .w(px(360.0))
         .gap_2()
         .children(toasts.iter().map(|toast| {
             let id = toast.id;
@@ -159,13 +159,16 @@ pub(super) fn render_toasts(
                 .shadow_md()
                 .child(
                     h_flex()
-                        .items_center()
+                        .items_start()
                         .gap_2()
                         .flex_1()
                         .min_w_0()
-                        .child(Icon::new(icon).small().text_color(tint))
+                        .child(Icon::new(icon).small().flex_shrink_0().text_color(tint))
                         .child(
                             div()
+                                .flex_1()
+                                .min_w_0()
+                                .whitespace_normal()
                                 .text_xs()
                                 .text_color(palette.text_primary)
                                 .child(toast.message.clone()),

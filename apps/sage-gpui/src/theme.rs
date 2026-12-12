@@ -1,8 +1,11 @@
 //! Exact `sage-ui-refresh` warm-neutral Dark & `origin/main` Light design tokens
 //! plus `gpui-component` theme + typography synchronization.
 
-use gpui::{App, Hsla, Window, hsla, px, rgb};
+use std::borrow::Cow;
+
+use gpui::{App, Hsla, SharedString, Styled as _, Svg, Window, hsla, px, rgb, svg};
 use gpui_component::{Theme, ThemeMode};
+use sage_domain::harness::HarnessBrand;
 use sage_workbench_store::UiTheme;
 
 #[cfg(windows)]
@@ -58,25 +61,25 @@ impl SagePalette {
     pub fn dark() -> Self {
         Self {
             is_dark: true,
-            window: rgb(0x161615).into(),
-            card: rgb(0x1b1b1a).into(),
-            subcard: rgb(0x201f1e).into(),
-            composer: rgb(0x232321).into(),
-            raised: rgb(0x232321).into(),
-            popover: rgb(0x262624).into(),
-            submenu: rgb(0x2d2d2b).into(),
-            row_selected: rgb(0x2b2b29).into(),
-            row_hover: hsla(0.0, 0.0, 1.0, 0.05),
-            fill_soft: hsla(0.0, 0.0, 1.0, 0.07),
+            window: rgb(0x111114).into(),
+            card: rgb(0x070708).into(),
+            subcard: rgb(0x111114).into(),
+            composer: rgb(0x131317).into(),
+            raised: rgb(0x131317).into(),
+            popover: rgb(0x131317).into(),
+            submenu: rgb(0x1a1a1f).into(),
+            row_selected: rgb(0x1f1f24).into(),
+            row_hover: hsla(0.0, 0.0, 1.0, 0.042),
+            fill_soft: hsla(0.0, 0.0, 1.0, 0.075),
             hairline: hsla(0.0, 0.0, 1.0, 0.06),
-            hairline_strong: hsla(0.0, 0.0, 1.0, 0.10),
-            text_primary: rgb(0xeeede6).into(),
-            text_body: rgb(0xdcdbd4).into(),
-            text_secondary: rgb(0xb5b4ac).into(),
-            text_muted: rgb(0x8f8e87).into(),
-            text_placeholder: rgb(0x86857e).into(),
-            text_dim: rgb(0x6c6b65).into(),
-            text_disabled: rgb(0x53524d).into(),
+            hairline_strong: hsla(0.0, 0.0, 1.0, 0.08),
+            text_primary: rgb(0xffffff).into(),
+            text_body: rgb(0xe4e5ec).into(),
+            text_secondary: rgb(0xbcbdc6).into(),
+            text_muted: rgb(0x87888f).into(),
+            text_placeholder: rgb(0x80818a).into(),
+            text_dim: rgb(0x636470).into(),
+            text_disabled: rgb(0x636470).into(),
             text_inverse: rgb(0x07111c).into(),
             accent: rgb(0x4c9df3).into(),
             accent_hover: rgb(0x75b4f7).into(),
@@ -85,12 +88,12 @@ impl SagePalette {
             accent_text: rgb(0xa6cff9).into(),
             success: rgb(0x7aae66).into(),
             warning: rgb(0xf3c949).into(),
-            danger: rgb(0xef6d67).into(),
-            danger_surface: rgb(0x7c211f).into(),
+            danger: rgb(0xde5555).into(),
+            danger_surface: rgb(0x280b0a).into(),
             brand_claude: rgb(0xeb8a60).into(),
             brand_codex: rgb(0x75b4f7).into(),
             brand_antigravity: rgb(0xa78bfa).into(),
-            brand_pi: rgb(0xb5b4ac).into(),
+            brand_pi: rgb(0xbcbdc6).into(),
             diff_add_bg: hsla(103.0 / 360.0, 0.31, 0.54, 0.13),
             diff_del_bg: hsla(3.0 / 360.0, 0.81, 0.67, 0.13),
         }
@@ -157,8 +160,8 @@ pub fn apply_sage_theme(theme: UiTheme, window: Option<&mut Window>, cx: &mut Ap
     let global = Theme::global_mut(cx);
     global.font_family = UI_FONT_FAMILY.into();
     global.mono_font_family = MONO_FONT_FAMILY.into();
-    global.font_size = px(13.0);
-    global.mono_font_size = px(12.0);
+    global.font_size = px(13.5);
+    global.mono_font_size = px(12.5);
     global.radius = px(10.0);
     global.radius_lg = px(12.0);
     global.colors.background = palette.card;
@@ -199,4 +202,82 @@ pub fn apply_sage_theme(theme: UiTheme, window: Option<&mut Window>, cx: &mut Ap
     global.colors.warning = palette.warning;
     global.colors.link = palette.accent_text;
     global.colors.link_hover = palette.accent_hover;
+}
+
+const HARNESS_SVG_ASSETS: [(&str, &[u8]); 7] = [
+    (
+        "harnesses/claude.svg",
+        include_bytes!("../assets/harnesses/harness-claude.svg"),
+    ),
+    (
+        "harnesses/codex.svg",
+        include_bytes!("../assets/harnesses/harness-codex.svg"),
+    ),
+    (
+        "harnesses/antigravity.svg",
+        include_bytes!("../assets/harnesses/harness-antigravity.svg"),
+    ),
+    (
+        "harnesses/pi.svg",
+        include_bytes!("../assets/harnesses/harness-pi.svg"),
+    ),
+    (
+        "harnesses/opencode.svg",
+        include_bytes!("../assets/harnesses/harness-opencode.svg"),
+    ),
+    (
+        "harnesses/generic.svg",
+        include_bytes!("../assets/harnesses/harness-generic.svg"),
+    ),
+    (
+        "harnesses/sage-mark.svg",
+        include_bytes!("../assets/harnesses/sage-mark.svg"),
+    ),
+];
+
+/// Resolves embedded harness brand SVG bytes for GPUI's `AssetSource`.
+pub fn load_embedded_harness_svg(path: &str) -> Option<Cow<'static, [u8]>> {
+    HARNESS_SVG_ASSETS
+        .iter()
+        .find(|(asset_path, _)| *asset_path == path)
+        .map(|(_, bytes)| Cow::Borrowed(*bytes))
+}
+
+/// Lists all embedded harness brand SVG asset paths under `prefix`.
+pub fn list_embedded_harness_svgs(prefix: &str) -> Vec<SharedString> {
+    HARNESS_SVG_ASSETS
+        .iter()
+        .filter(|(asset_path, _)| asset_path.starts_with(prefix))
+        .map(|(asset_path, _)| SharedString::from(*asset_path))
+        .collect()
+}
+
+/// Canonical asset path for a harness brand mark.
+pub fn harness_brand_svg_path(brand: Option<HarnessBrand>) -> &'static str {
+    match brand {
+        Some(HarnessBrand::Claude) => "harnesses/claude.svg",
+        Some(HarnessBrand::Codex) => "harnesses/codex.svg",
+        Some(HarnessBrand::Antigravity) => "harnesses/antigravity.svg",
+        Some(HarnessBrand::Pi) => "harnesses/pi.svg",
+        Some(HarnessBrand::OpenCode) => "harnesses/opencode.svg",
+        None => "harnesses/generic.svg",
+    }
+}
+
+/// Renders a crisp brand-colored harness SVG icon at `size_px`.
+pub fn harness_brand_icon(brand: Option<HarnessBrand>, size_px: f32, color: Hsla) -> Svg {
+    svg()
+        .path(harness_brand_svg_path(brand))
+        .size(px(size_px))
+        .text_color(color)
+        .flex_shrink_0()
+}
+
+/// Renders the Sage brand mark SVG at `size_px`.
+pub fn sage_mark_icon(size_px: f32, color: Hsla) -> Svg {
+    svg()
+        .path("harnesses/sage-mark.svg")
+        .size(px(size_px))
+        .text_color(color)
+        .flex_shrink_0()
 }

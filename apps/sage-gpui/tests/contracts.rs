@@ -697,3 +697,127 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
 
     let _ = fs::remove_dir_all(&profile);
 }
+
+#[gpui::test]
+fn projectless_chat_and_embedded_harness_icons_contract(cx: &mut TestAppContext) {
+    use sage_domain::harness::HarnessBrand;
+    use sage_gpui::theme::{harness_brand_svg_path, load_embedded_harness_svg};
+
+    for brand in [
+        Some(HarnessBrand::Claude),
+        Some(HarnessBrand::Codex),
+        Some(HarnessBrand::Antigravity),
+        Some(HarnessBrand::Pi),
+        Some(HarnessBrand::OpenCode),
+        None,
+    ] {
+        let path = harness_brand_svg_path(brand);
+        let bytes = load_embedded_harness_svg(path).expect("embedded harness SVG present");
+        let text = std::str::from_utf8(&bytes).expect("valid UTF-8 SVG");
+        assert!(text.contains("<svg"), "{path} must contain <svg");
+    }
+    let mark = load_embedded_harness_svg("harnesses/sage-mark.svg").expect("sage-mark.svg");
+    assert!(std::str::from_utf8(&mark).expect("utf8").contains("<svg"));
+
+    // Creating a chat with zero user projects open must succeed via private chat storage.
+    let profile = temp_dir("projectless-chat");
+    let rt = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+    let cid = state.update(cx, |s, cx| {
+        assert!(s.projects.is_empty());
+        assert!(s.active_project.is_none());
+        s.create_chat_in_active_project(cx)
+            .expect("create projectless chat without user project")
+    });
+    state.read_with(cx, |s, _| {
+        assert_eq!(s.active_chat_id.as_deref(), Some(cid.as_str()));
+        assert!(s.is_active_project_private());
+        assert!(
+            s.unscoped_chats
+                .iter()
+                .any(|u| u.rail_chats.iter().any(|c| c.id == cid)),
+            "projectless chat must appear in unscoped_chats"
+        );
+        assert!(s.project_id_for_chat(&cid).is_some());
+    });
+
+    // Restoring a persisted default harness+model survives startup before discovery completes,
+    // and never leaks that default model onto a different selected harness.
+    rt.settings()
+        .set_new_chat_defaults(sage_workbench_store::NewChatDefaults {
+            harness_id: Some("claude-code".to_owned()),
+            model_id: Some("claude-opus-4-6".to_owned()),
+            effort: None,
+        })
+        .expect("persist default harness");
+    let restored = cx.new(|_| WorkbenchState::new(rt.clone()));
+    restored.read_with(cx, |s, _| {
+        assert_eq!(s.selected_harness_id.as_deref(), Some("claude-code"));
+        assert_eq!(s.selected_model_id.as_deref(), Some("claude-opus-4-6"));
+    });
+    restored.update(cx, |s, _| {
+        s.selected_harness_id = Some("opencode".to_owned());
+        s.selected_model_id = None;
+        s.reload_bootstrap();
+        assert_eq!(s.selected_harness_id.as_deref(), Some("opencode"));
+        assert_eq!(
+            s.selected_model_id, None,
+            "default model for claude-code must never attach to opencode"
+        );
+    });
+
+    // Harness-derived access mode resolution never dispatches unadmitted modes and never
+    // silently widens a restrictive choice (e.g. ReadOnly -> Auto, AcceptEdits -> WorkspaceWrite).
+    use sage_acp_protocol::access_mode::SessionAccessMode as M;
+    use sage_gpui::state::resolve_harness_access_mode;
+    for (binding, requested, plan_mode, expected) in [
+        ("claude-code-sdk", None, false, M::Auto),
+        ("claude-code-sdk", Some(M::ReadOnly), false, M::Plan),
+        (
+            "claude-code-sdk",
+            Some(M::WorkspaceWrite),
+            false,
+            M::AcceptEdits,
+        ),
+        (
+            "claude-code-sdk",
+            Some(M::AcceptEdits),
+            false,
+            M::AcceptEdits,
+        ),
+        ("claude-code-sdk", Some(M::Auto), true, M::Plan),
+        ("antigravity-acp", None, false, M::Auto),
+        ("antigravity-acp", Some(M::ReadOnly), false, M::Plan),
+        (
+            "antigravity-acp",
+            Some(M::WorkspaceWrite),
+            false,
+            M::AcceptEdits,
+        ),
+        ("antigravity-acp", Some(M::Ask), false, M::Ask),
+        ("codex-app-server", None, false, M::ReadOnly),
+        ("codex-app-server", Some(M::AcceptEdits), false, M::ReadOnly),
+        (
+            "codex-app-server",
+            Some(M::WorkspaceWrite),
+            false,
+            M::WorkspaceWrite,
+        ),
+        ("codex-app-server", Some(M::Auto), false, M::WorkspaceWrite),
+        (
+            "codex-app-server",
+            Some(M::WorkspaceWrite),
+            true,
+            M::ReadOnly,
+        ),
+    ] {
+        let admitted = sage_acp_core::admitted_modes(binding, true, Ok(()));
+        assert_eq!(
+            resolve_harness_access_mode(&admitted, requested, plan_mode),
+            expected,
+            "access mode resolution mismatch for {binding}"
+        );
+    }
+
+    let _ = fs::remove_dir_all(&profile);
+}

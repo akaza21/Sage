@@ -14,7 +14,7 @@ use super::AgentSidebar;
 use super::actions::mark_all_chats_read;
 use super::menus::{OptionsSnapshot, SidebarPopover, bool_switch_row, card, sep, switch_row};
 
-const OPTIONS_POPOVER_WIDTH_PX: f32 = 272.0;
+const OPTIONS_POPOVER_WIDTH_PX: f32 = 248.0;
 
 pub(super) fn render_options(
     state: &Entity<WorkbenchState>,

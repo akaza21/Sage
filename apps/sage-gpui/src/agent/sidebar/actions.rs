@@ -181,7 +181,7 @@ pub(super) fn mark_all_chats_read(state: &Entity<WorkbenchState>, cx: &mut App) 
     state.update(cx, |s, cx| {
         let now = now_millis();
         let mut first_err: Option<String> = None;
-        for project in &s.projects {
+        for project in s.projects.iter().chain(s.unscoped_chats.iter()) {
             for chat in &project.rail_chats {
                 let mark = ChatReadMark {
                     chat_id: chat.id.clone(),

@@ -186,7 +186,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> (AnyElement, Option<&'static str>) {
         let Some(tab) = active_tab else {
-            return (render_empty_state(palette, cx), None);
+            return (render_empty_state(&self.state, palette, cx), None);
         };
         match tab.kind {
             EditorTabKind::File {

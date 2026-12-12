@@ -6,12 +6,14 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui::{AnyElement, Context, Entity, Task, prelude::*, px};
+use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::v_flex;
+use gpui_component::{Icon, Sizable as _, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::project::{DirectoryListing, WorkspaceEntry};
 
 use crate::runtime::MAX_EXPLORER_ENTRIES;
-use crate::state::WorkbenchState;
+use crate::state::{WorkbenchState, prompt_open_project_folder};
 use crate::theme::SagePalette;
 
 use super::rail::{EditorRail, active_tab_resource, project_and_runtime, section_header};
@@ -70,7 +72,10 @@ impl ExplorerState {
     fn load_roots(&mut self, state: &Entity<WorkbenchState>, cx: &mut Context<EditorRail>) {
         let (project, runtime) = {
             let st = state.read(cx);
-            (st.active_project.clone(), st.runtime.clone())
+            let proj = (!st.is_active_project_private())
+                .then(|| st.active_project.clone())
+                .flatten();
+            (proj, st.runtime.clone())
         };
         let Some(project) = project else {
             self.loading = false;
@@ -225,11 +230,15 @@ impl ExplorerState {
     ) -> AnyElement {
         let st = rail.state.read(cx);
         let active_res = active_tab_resource(st);
-        let roots = st
-            .active_project
-            .as_ref()
-            .map(|p| p.roots.clone())
-            .unwrap_or_default();
+        let has_user_project = st.active_project.is_some() && !st.is_active_project_private();
+        let roots = if has_user_project {
+            st.active_project
+                .as_ref()
+                .map(|p| p.roots.clone())
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let (mut rows, mut hit_cap) = (Vec::new(), false);
         for root in &roots {
             self.collect_tree_rows(&root.id, "", 0, &mut rows, &mut hit_cap);
@@ -242,12 +251,30 @@ impl ExplorerState {
             palette,
             cx.listener(|this, _, _, cx| this.explorer.refresh(&this.state, cx)),
         );
+        let open_st = rail.state.clone();
         let body = if let Some(err) = &self.explorer_error {
             notice_text(err.clone(), palette.danger)
         } else if self.loading && rows.is_empty() {
             notice_text("Loading workspace files…".into(), palette.text_muted)
         } else if rows.is_empty() {
-            notice_text("No workspace folder open.".into(), palette.text_muted)
+            v_flex()
+                .p_3()
+                .gap_2()
+                .child(notice_text(
+                    "No workspace folder open.".into(),
+                    palette.text_muted,
+                ))
+                .child(
+                    Button::new("rail-explorer-open-folder")
+                        .small()
+                        .secondary()
+                        .icon(Icon::new(AssetIcon::FolderPlus))
+                        .label("Open Folder…")
+                        .on_click(move |_, _, cx| {
+                            prompt_open_project_folder(open_st.clone(), cx);
+                        }),
+                )
+                .into_any_element()
         } else {
             let items = rows
                 .into_iter()
