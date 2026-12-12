@@ -123,9 +123,7 @@ pub(super) fn render_file_edits_card(
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
                         review_st.update(cx, |s, cx| {
-                            s.right_pane_lens = RightPaneLens::Changes;
-                            s.set_right_pane(true, s.right_pane_expanded, cx);
-                            cx.notify();
+                            s.open_right_pane_lens(RightPaneLens::Changes, cx);
                         });
                     })
                     .child("Review"),

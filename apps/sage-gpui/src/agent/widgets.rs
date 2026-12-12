@@ -90,9 +90,7 @@ pub(crate) fn render_plan_card(
                     .xsmall()
                     .on_click(move |_, _, cx| {
                         open_st.update(cx, |s, cx| {
-                            s.right_pane_lens = RightPaneLens::Artifacts;
-                            s.set_right_pane(true, s.right_pane_expanded, cx);
-                            cx.notify();
+                            s.open_right_pane_lens(RightPaneLens::Artifacts, cx);
                         });
                     }),
                 )

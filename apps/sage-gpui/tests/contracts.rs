@@ -433,6 +433,47 @@ fn workbench_state_enforces_agent_editor_split_tab_and_review_invariants(cx: &mu
         assert!(db_pinned, "repeated auto-pin must stay pinned in SQLite");
     });
 
+    // Dynamic right-pane tabs: starts empty on NewTab, adds without duplicates, closes back cleanly.
+    entity.update(cx, |s, cx| {
+        use sage_gpui::state::RightPaneLens;
+        s.set_right_pane(false, false, cx);
+        s.right_pane_tabs.clear();
+        s.set_right_pane(true, false, cx);
+        assert!(s.right_pane_tabs.is_empty());
+        assert_eq!(s.right_pane_lens, RightPaneLens::NewTab);
+
+        s.open_right_pane_lens(RightPaneLens::Changes, cx);
+        s.open_right_pane_lens(RightPaneLens::Changes, cx);
+        s.peek_file_in_right_pane(
+            ResourceRef {
+                root_id: root_id.clone(),
+                relative_path: "a.rs".into(),
+            },
+            cx,
+        );
+        assert_eq!(
+            s.right_pane_tabs,
+            vec![RightPaneLens::Changes, RightPaneLens::File]
+        );
+        assert_eq!(s.right_pane_lens, RightPaneLens::File);
+
+        s.close_right_pane_tab(RightPaneLens::File, cx);
+        assert!(s.right_pane_file.is_none());
+        assert_eq!(s.right_pane_tabs, vec![RightPaneLens::Changes]);
+        assert_eq!(s.right_pane_lens, RightPaneLens::Changes);
+
+        s.close_right_pane_tab(RightPaneLens::Changes, cx);
+        assert!(!s.right_pane_open);
+        assert!(s.right_pane_tabs.is_empty());
+        assert_eq!(s.right_pane_lens, RightPaneLens::NewTab);
+
+        // Switching from Agent to Editor clears non-modal Overview drawer.
+        s.set_window_mode(WorkbenchWindowMode::Agent, cx);
+        s.overlay = Some(ActiveOverlay::Overview);
+        s.set_window_mode(WorkbenchWindowMode::Editor, cx);
+        assert_eq!(s.overlay, None);
+    });
+
     let _ = fs::remove_dir_all(&profile);
     let _ = fs::remove_dir_all(&repo);
 }
@@ -678,6 +719,35 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
             assert_eq!(window.focused(cx), Some(external_focus.clone()));
         })
         .expect("check unfocused terminal preserve");
+
+    // 8. Closing non-modal Overview does not steal focus if user moved focus elsewhere while open.
+    state.update(&mut vcx, |s, cx| {
+        s.terminal_open = true;
+        s.set_window_mode(WorkbenchWindowMode::Agent, cx);
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    window
+        .update(&mut vcx, |_, window, cx| window.focus(&term_focus, cx))
+        .expect("focus terminal");
+    state.update(&mut vcx, |s, cx| {
+        s.overlay = Some(ActiveOverlay::Overview);
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    window
+        .update(&mut vcx, |_, window, cx| window.focus(&external_focus, cx))
+        .expect("user clicks composer while Overview open");
+    state.update(&mut vcx, |s, cx| {
+        s.overlay = None;
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    window
+        .update(&mut vcx, |_, window, cx| {
+            assert_eq!(window.focused(cx), Some(external_focus.clone()));
+        })
+        .expect("closing Overview must not jump focus back to terminal");
 
     state.update(&mut vcx, |s, cx| {
         s.chat_find_open = true;

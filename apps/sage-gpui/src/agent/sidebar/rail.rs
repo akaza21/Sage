@@ -154,9 +154,7 @@ pub(super) fn render_icon_rail(
             )
             .on_click(move |_, _, cx| {
                 spaces_st.update(cx, |s, cx| {
-                    s.right_pane_lens = RightPaneLens::NewTab;
-                    s.set_right_pane(true, s.right_pane_expanded, cx);
-                    cx.notify();
+                    s.open_right_pane_lens(RightPaneLens::NewTab, cx);
                 });
             }),
         );

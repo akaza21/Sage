@@ -36,8 +36,7 @@ impl AgentRightPane {
         let browser = self.ensure_browser(window, cx);
         browser.update(cx, |pane, cx| pane.load_url(url, window, cx));
         self.state.update(cx, |s, cx| {
-            s.right_pane_lens = RightPaneLens::Preview;
-            cx.notify();
+            s.open_right_pane_lens(RightPaneLens::Preview, cx);
         });
         cx.notify();
     }
@@ -96,14 +95,13 @@ pub(super) fn render_new_tab(
                 let fallback = first_res.clone();
                 st_files.update(cx, |s, cx| {
                     if s.right_pane_file.is_some() {
-                        s.right_pane_lens = RightPaneLens::File;
+                        s.open_right_pane_lens(RightPaneLens::File, cx);
                     } else if let Some(r) = fallback {
                         s.peek_file_in_right_pane(r, cx);
-                        return;
                     } else {
                         s.overlay = Some(ActiveOverlay::QuickOpen);
+                        cx.notify();
                     }
-                    cx.notify();
                 });
             }),
         )
@@ -112,7 +110,7 @@ pub(super) fn render_new_tab(
                 "rp-nt-term",
                 IconName::SquareTerminal,
                 "Terminal",
-                "Ctrl `".to_owned(),
+                "Ctrl+J".to_owned(),
                 p,
             )
             .on_click(move |_, _, cx| {
@@ -211,8 +209,7 @@ fn lens_tile(
     let st = state.clone();
     tool_tile(id, icon, label, sub, p).on_click(move |_, _, cx| {
         st.update(cx, |s, cx| {
-            s.right_pane_lens = lens;
-            cx.notify();
+            s.open_right_pane_lens(lens, cx);
         });
     })
 }

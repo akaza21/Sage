@@ -8,6 +8,7 @@ mod commands;
 mod overlay_parts;
 mod overlays;
 mod overview;
+mod overview_sections;
 mod quick_open;
 pub(crate) mod splitter;
 mod titlebar;
@@ -159,16 +160,23 @@ impl WorkbenchView {
                 }
             } else if overlay_closed {
                 let saved = this.saved_focus.take();
-                let saved_is_closed_terminal = !terminal_open
-                    && saved
-                        .as_ref()
-                        .is_some_and(|h| this.terminal_dock.read(cx).is_focus_handle(h));
-                let target = if saved_is_closed_terminal {
-                    this.focus_handle.clone()
-                } else {
-                    saved.unwrap_or_else(|| this.focus_handle.clone())
-                };
-                window.focus(&target, cx);
+                let was_overview = this.last_overlay == Some(ActiveOverlay::Overview);
+                let restore_allowed = !was_overview
+                    || window
+                        .focused(cx)
+                        .is_none_or(|cur| cur == this.focus_handle);
+                if restore_allowed {
+                    let saved_is_closed_terminal = !terminal_open
+                        && saved
+                            .as_ref()
+                            .is_some_and(|h| this.terminal_dock.read(cx).is_focus_handle(h));
+                    let target = if saved_is_closed_terminal {
+                        this.focus_handle.clone()
+                    } else {
+                        saved.unwrap_or_else(|| this.focus_handle.clone())
+                    };
+                    window.focus(&target, cx);
+                }
             } else if (overlay_opened || overlay_swapped) && non_input_overlay {
                 window.focus(&this.focus_handle, cx);
             } else if terminal_closed {
@@ -333,11 +341,11 @@ impl Render for WorkbenchView {
             }))
             .on_action(cx.listener(|this, _: &ToggleOverview, _, cx| {
                 this.state.update(cx, |s, cx| {
-                    s.overlay = if s.overlay == Some(ActiveOverlay::Overview) {
-                        None
-                    } else {
-                        Some(ActiveOverlay::Overview)
-                    };
+                    if s.overlay == Some(ActiveOverlay::Overview) {
+                        s.overlay = None;
+                    } else if s.window_mode == WorkbenchWindowMode::Agent {
+                        s.overlay = Some(ActiveOverlay::Overview);
+                    }
                     cx.notify();
                 });
             }))

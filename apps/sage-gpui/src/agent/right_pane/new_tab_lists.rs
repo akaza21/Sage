@@ -108,8 +108,7 @@ pub(super) fn render_active_chats(
                     let chat_id = cid.clone();
                     st_jump.update(cx, |s, cx| {
                         if s.select_chat_in_project(&project_id, chat_id, cx) {
-                            s.right_pane_lens = RightPaneLens::Changes;
-                            cx.notify();
+                            s.open_right_pane_lens(RightPaneLens::Changes, cx);
                         }
                     });
                 })

@@ -3,7 +3,7 @@
 
 use gpui::{
     App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, Render, Styled as _, Subscription, Window, div, hsla, px,
+    ParentElement as _, Render, Styled as _, Subscription, Window, div, hsla, px, relative,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::scroll::ScrollableElement as _;
@@ -198,6 +198,24 @@ impl OverlayHost {
         palette: SagePalette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        if overlay == ActiveOverlay::Overview {
+            return div()
+                .id("overview-drawer-host")
+                .absolute()
+                .top(px(44.0))
+                .right(px(10.0))
+                .bottom(px(12.0))
+                .w(px(310.0))
+                .max_w(relative(0.92))
+                .occlude()
+                .child(render_overview_dialog(
+                    &self.state,
+                    palette,
+                    cx.listener(|this, _, _, cx| this.close_overlay(cx)),
+                    cx,
+                ))
+                .into_any_element();
+        }
         let backdrop_state = self.state.clone();
         let card = match overlay {
             ActiveOverlay::QuickOpen => {
@@ -216,13 +234,7 @@ impl OverlayHost {
             ActiveOverlay::SettingsModal => {
                 self.render_settings_modal(palette, cx).into_any_element()
             }
-            ActiveOverlay::Overview => render_overview_dialog(
-                &self.state,
-                palette,
-                cx.listener(|this, _, _, cx| this.close_overlay(cx)),
-                cx,
-            )
-            .into_any_element(),
+            ActiveOverlay::Overview => unreachable!(),
         };
 
         div()
@@ -247,6 +259,7 @@ impl OverlayHost {
                 });
             })
             .child(card)
+            .into_any_element()
     }
 
     fn render_palette_shell(
