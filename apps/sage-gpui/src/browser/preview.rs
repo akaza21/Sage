@@ -39,77 +39,50 @@ pub(super) fn render_preview_surface(
         }
     };
 
-    let (w, h) = pane.viewport.dimensions(pane.rotated);
-    let badge = if pane.is_live() {
-        format!(
-            "Live · {} ({w}×{h} · {}%)",
-            pane.viewport.label(),
-            pane.zoom_pct
-        )
-    } else {
-        format!("{} ({w}×{h})", pane.viewport.label())
-    };
-    let header_title = match &pane.surface {
-        EngineSurface::Live(f) => (!f.title.is_empty())
-            .then(|| f.title.clone())
-            .or_else(|| (!f.url.is_empty()).then(|| f.url.clone())),
-        _ => pane.current_url.clone(),
-    };
+    if let Some(max_w) = pane.viewport.max_width_px(pane.rotated) {
+        let emulated = v_flex()
+            .w_full()
+            .max_w(px(max_w))
+            .mx_auto()
+            .when(matches!(pane.surface, EngineSurface::Live(_)), |el| {
+                el.flex_1().min_h(px(320.0))
+            })
+            .rounded(px(10.0))
+            .bg(p.subcard)
+            .border_1()
+            .border_color(if pane.annotate_active {
+                p.accent
+            } else {
+                p.hairline
+            })
+            .overflow_hidden()
+            .child(content);
+        return v_flex()
+            .id("browser-preview-scroll")
+            .flex_1()
+            .min_h_0()
+            .p_3()
+            .overflow_y_scrollbar()
+            .child(emulated)
+            .into_any_element();
+    }
 
-    let frame = v_flex()
-        .w_full()
-        .when(matches!(pane.surface, EngineSurface::Live(_)), |el| {
-            el.flex_1().min_h(px(320.0))
-        })
-        .when_some(pane.viewport.max_width_px(pane.rotated), |el, max_w| {
-            el.max_w(px(max_w)).mx_auto()
-        })
-        .rounded(px(10.0))
-        .bg(p.subcard)
-        .border_1()
-        .border_color(if pane.annotate_active {
-            p.accent
-        } else {
-            p.hairline
-        })
-        .overflow_hidden()
-        .child(
-            h_flex()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .px_3()
-                .py(px(6.0))
-                .bg(p.card)
-                .border_b_1()
-                .border_color(p.hairline)
-                .child(
-                    div()
-                        .text_xs()
-                        .font_medium()
-                        .text_color(p.text_secondary)
-                        .child(badge),
-                )
-                .when_some(header_title, |el, title| {
-                    el.child(
-                        div()
-                            .text_xs()
-                            .text_color(p.text_muted)
-                            .truncate()
-                            .child(title),
-                    )
-                }),
-        )
-        .child(content);
-
-    v_flex()
+    let base = v_flex()
         .id("browser-preview-scroll")
         .flex_1()
         .min_h_0()
-        .p_3()
-        .overflow_y_scrollbar()
-        .child(frame)
-        .into_any_element()
+        .w_full()
+        .bg(p.window)
+        .when(pane.annotate_active, |el| {
+            el.border_t_1().border_color(p.accent)
+        });
+    if matches!(pane.surface, EngineSurface::Live(_)) {
+        base.child(content).into_any_element()
+    } else {
+        base.overflow_y_scrollbar()
+            .child(content)
+            .into_any_element()
+    }
 }
 
 fn render_live_frame(
@@ -241,32 +214,39 @@ fn map_point_to_viewport(
 
 pub(super) fn render_idle(p: SagePalette, cx: &mut Context<BrowserPane>) -> AnyElement {
     v_flex()
-        .p_4()
+        .flex_1()
+        .size_full()
+        .p_6()
         .gap_3()
-        .items_start()
+        .items_center()
+        .justify_center()
         .child(
-            h_flex()
-                .items_center()
-                .gap_2()
-                .child(Icon::new(IconName::Globe).text_color(p.accent))
-                .child(
-                    div()
-                        .text_sm()
-                        .font_semibold()
-                        .text_color(p.text_primary)
-                        .child("Live Browser Preview"),
-                ),
+            Icon::new(IconName::Globe)
+                .size(px(22.0))
+                .text_color(p.text_muted),
         )
-        .child(div().text_xs().text_color(p.text_secondary).child(
-            "Zero idle RAM: Chromium launches lazily only when you navigate or click below.",
-        ))
+        .child(
+            div()
+                .text_sm()
+                .font_semibold()
+                .text_color(p.text_primary)
+                .child("Browser Preview"),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(p.text_muted)
+                .child("Enter a URL above or pick a local server to preview."),
+        )
         .child(
             h_flex()
+                .pt_1()
                 .gap_2()
                 .flex_wrap()
+                .justify_center()
                 .child(
                     Button::new("browser-launch-live")
-                        .label("Launch Live Engine")
+                        .label("Open preview")
                         .icon(IconName::Play)
                         .small()
                         .primary()

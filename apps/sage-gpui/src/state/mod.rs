@@ -78,6 +78,7 @@ pub struct WorkbenchState {
     pub right_pane_expanded: bool,
     pub right_pane_follow_latest: bool,
     pub right_pane_lens: RightPaneLens,
+    pub right_pane_tabs: Vec<RightPaneLens>,
     pub right_pane_file: Option<ResourceRef>,
     pub pending_preview_url: Option<String>,
     pub chat_find_open: bool,
@@ -155,7 +156,8 @@ impl WorkbenchState {
             right_pane_open: layout.right_pane_open,
             right_pane_expanded: layout.right_pane_expanded,
             right_pane_follow_latest: true,
-            right_pane_lens: RightPaneLens::Changes,
+            right_pane_lens: RightPaneLens::NewTab,
+            right_pane_tabs: Vec::new(),
             right_pane_file: None,
             pending_preview_url: None,
             chat_find_open: false,
@@ -369,6 +371,9 @@ impl WorkbenchState {
             return;
         }
         self.window_mode = mode;
+        if mode != WorkbenchWindowMode::Agent && self.overlay == Some(ActiveOverlay::Overview) {
+            self.overlay = None;
+        }
         self.persist_layout();
         if mode == WorkbenchWindowMode::Editor
             && let Some(project_id) = self.active_project.as_ref().map(|p| p.id.clone())

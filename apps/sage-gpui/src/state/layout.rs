@@ -96,21 +96,53 @@ impl WorkbenchState {
 
     pub fn set_right_pane(&mut self, open: bool, expanded: bool, cx: &mut Context<Self>) {
         let next_expanded = open && expanded;
+        let opening = open && !self.right_pane_open;
         if self.right_pane_open == open && self.right_pane_expanded == next_expanded {
             return;
         }
         self.right_pane_open = open;
         self.right_pane_expanded = next_expanded;
+        if opening && self.right_pane_tabs.is_empty() {
+            self.right_pane_lens = super::RightPaneLens::NewTab;
+        }
         self.persist_layout();
         cx.notify();
     }
 
+    pub fn open_right_pane_lens(&mut self, lens: super::RightPaneLens, cx: &mut Context<Self>) {
+        if lens != super::RightPaneLens::NewTab && !self.right_pane_tabs.contains(&lens) {
+            self.right_pane_tabs.push(lens);
+        }
+        self.right_pane_lens = lens;
+        let expanded = self.right_pane_expanded;
+        if !self.right_pane_open {
+            self.set_right_pane(true, expanded, cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    pub fn close_right_pane_tab(&mut self, lens: super::RightPaneLens, cx: &mut Context<Self>) {
+        self.right_pane_tabs.retain(|t| *t != lens);
+        if lens == super::RightPaneLens::File {
+            self.right_pane_file = None;
+        }
+        if self.right_pane_tabs.is_empty() {
+            self.right_pane_lens = super::RightPaneLens::NewTab;
+            self.set_right_pane(false, false, cx);
+        } else {
+            if self.right_pane_lens == lens
+                && let Some(&fallback) = self.right_pane_tabs.last()
+            {
+                self.right_pane_lens = fallback;
+            }
+            cx.notify();
+        }
+    }
+
     pub fn open_preview_url(&mut self, url: String, cx: &mut Context<Self>) {
         self.pending_preview_url = Some(url);
-        self.right_pane_lens = super::RightPaneLens::Preview;
-        let expanded = self.right_pane_expanded;
-        self.set_right_pane(true, expanded, cx);
-        cx.notify();
+        self.open_right_pane_lens(super::RightPaneLens::Preview, cx);
     }
 
     pub fn persist_layout(&self) {

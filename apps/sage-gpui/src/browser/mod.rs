@@ -56,14 +56,6 @@ impl DeviceViewport {
         }
     }
 
-    pub(super) const fn label(self) -> &'static str {
-        match self {
-            Self::Desktop => "Desktop",
-            Self::Tablet => "Tablet",
-            Self::Mobile => "Mobile",
-        }
-    }
-
     pub(super) const fn dimensions(self, rotated: bool) -> (u32, u32) {
         let (w, h) = match self {
             Self::Desktop => (1024, 720),
@@ -130,8 +122,7 @@ enum EngineSurface {
 /// Cross-platform Live Browser Preview & Pinned Web Apps pane (`R08–R11`).
 ///
 /// Launches headless Chromium/Edge strictly lazily on explicit navigation or
-/// `"Launch Live Engine"` click (`0 MB` idle RAM) and reaps processes off-thread
-/// on stop, release, or app quit.
+/// `"Open preview"` click and reaps processes off-thread on stop, release, or app quit.
 pub struct BrowserPane {
     pub state: Entity<WorkbenchState>,
     pub(super) url_input: Entity<InputState>,
@@ -301,6 +292,16 @@ impl BrowserPane {
 
     pub(super) fn is_live(&self) -> bool {
         self.worker.is_some()
+    }
+
+    pub(crate) fn tab_title(&self) -> Option<&str> {
+        match &self.surface {
+            EngineSurface::Live(frame) => {
+                let title = frame.title.trim();
+                (!title.is_empty()).then_some(title)
+            }
+            _ => None,
+        }
     }
 
     pub(super) fn can_autofill(&self) -> bool {

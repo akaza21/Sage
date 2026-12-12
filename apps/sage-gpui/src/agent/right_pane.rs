@@ -102,9 +102,18 @@ impl AgentRightPane {
 
         let subscriptions = vec![
             cx.observe_in(&state, window, |this, state, window, cx| {
-                let pending = state.update(cx, |s, _| s.pending_preview_url.take());
+                let (pending, keep_browser) = state.update(cx, |s, _| {
+                    let pending = s.pending_preview_url.take();
+                    let keep = pending.is_some()
+                        || (s.right_pane_open
+                            && s.right_pane_tabs.contains(&RightPaneLens::Preview));
+                    (pending, keep)
+                });
                 if let Some(url) = pending {
                     this.open_preview_url(url, window, cx);
+                } else if !keep_browser && this.browser.is_some() {
+                    // Unmount & reap headless Chromium even when the right pane is hidden.
+                    this.browser = None;
                 }
                 cx.notify();
             }),

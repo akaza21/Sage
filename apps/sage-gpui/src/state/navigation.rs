@@ -276,8 +276,6 @@ impl WorkbenchState {
 
     pub fn peek_file_in_right_pane(&mut self, resource: ResourceRef, cx: &mut Context<Self>) {
         self.right_pane_file = Some(resource);
-        self.right_pane_lens = RightPaneLens::File;
-        self.set_right_pane(true, self.right_pane_expanded, cx);
-        cx.notify();
+        self.open_right_pane_lens(RightPaneLens::File, cx);
     }
 }
