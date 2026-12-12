@@ -154,7 +154,7 @@ objc2-foundation = { version = "=0.3.2", default-features = false, features = ["
 objc2-user-notifications = { version = "=0.3.2", default-features = false, features = ["std", "block2", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationTrigger", "UNUserNotificationCenter"] }
 
 # Windows only.
-windows = { version = "=0.61.3", default-features = false, features = [
+windows = { version = "=0.62.2", default-features = false, features = [
   "std",
   "Win32_Foundation",
   "Win32_Graphics_Gdi",

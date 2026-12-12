@@ -6174,7 +6174,7 @@ dependencies = [
  "unicode-segmentation",
  "url",
  "uuid",
- "windows 0.61.3",
+ "windows 0.62.2",
  "windows-sys 0.61.2",
 ]
 
@@ -6408,7 +6408,7 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
- "windows 0.61.3",
+ "windows 0.62.2",
  "windows-core 0.61.2",
  "windows-future 0.2.1",
  "windows-sys 0.61.2",
@@ -6485,6 +6485,7 @@ version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
  "base64 0.22.1",
+ "embed-resource",
  "gpui-component",
  "gpui-kit-assets",
  "gpui-pre",
@@ -6701,7 +6702,7 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
- "windows 0.61.3",
+ "windows 0.62.2",
  "windows-core 0.61.2",
  "windows-sys 0.61.2",
 ]
