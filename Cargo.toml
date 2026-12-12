@@ -183,6 +183,10 @@ windows-future = { version = "=0.2.1", default-features = false }
 # Extracts the live GPUI Window HWND on Windows for concealed clipboard and
 # Windows Hello verification; already in Cargo.lock through gpui-pre.
 raw-window-handle = "=0.6.2"
+# Embeds the Sage Win32 app icon (`IDI_ICON1 = 1`) into `sage-gpui.exe` at
+# build time; already in Cargo.lock (MIT, build-dep only, 0 B runtime cost,
+# ~9 KB `.ico` resource).
+embed-resource = "=3.0.11"
 # Native lane only (`native-lane`): the loopback HTTPS fixture's self-signed
 # certificate and TLS server. Never in default or release builds.
 rcgen = { version = "=0.14.10", default-features = false, features = ["crypto", "ring"] }
