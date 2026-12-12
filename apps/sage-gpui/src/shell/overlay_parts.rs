@@ -1,15 +1,46 @@
 //! Reusable `sage-ui-refresh` popover card (`#262624`), palette rows, and toast stack.
 
+use std::collections::HashMap;
+use std::time::Duration;
+
 use gpui::{
-    App, ClickEvent, Div, ElementId, Entity, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    App, ClickEvent, Context, Div, ElementId, Entity, InteractiveElement as _, IntoElement,
+    MouseButton, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Task, Window,
+    div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 
 use crate::state::{ToastMessage, WorkbenchState};
 use crate::theme::SagePalette;
+
+pub(super) fn sync_toast_timers<V: 'static>(
+    toast_timers: &mut HashMap<u64, Task<()>>,
+    state: &Entity<WorkbenchState>,
+    cx: &mut Context<V>,
+) {
+    let active: Vec<(u64, bool)> = state
+        .read(cx)
+        .toasts
+        .iter()
+        .map(|t| (t.id, t.is_error))
+        .collect();
+    toast_timers.retain(|id, _| active.iter().any(|(tid, _)| tid == id));
+    for (id, is_error) in active {
+        if toast_timers.contains_key(&id) {
+            continue;
+        }
+        let ttl = Duration::from_secs(if is_error { 10 } else { 4 });
+        let st = state.clone();
+        let task = cx.spawn(async move |_, cx| {
+            cx.background_executor().timer(ttl).await;
+            st.update(cx, |s, cx| {
+                s.dismiss_toast(id, cx);
+            });
+        });
+        toast_timers.insert(id, task);
+    }
+}
 
 pub(super) fn modal_header(
     title: &'static str,

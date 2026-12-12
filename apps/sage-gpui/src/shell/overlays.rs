@@ -1,9 +1,11 @@
 //! Transient shell overlays (Quick Open, Command Palette, Chat Search, Overview, Settings)
 //! plus the bottom-right Toast notification stack.
 
+use std::collections::HashMap;
+
 use gpui::{
     App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, Render, Styled as _, Subscription, Window, div, hsla, px, relative,
+    ParentElement as _, Render, Styled as _, Subscription, Task, Window, div, hsla, px, relative,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::scroll::ScrollableElement as _;
@@ -16,7 +18,9 @@ use crate::state::{ActiveOverlay, WorkbenchState};
 use crate::theme::SagePalette;
 
 use super::commands::{CommandId, execute_command, filter_commands};
-use super::overlay_parts::{empty_hint, modal_card, modal_header, palette_row, render_toasts};
+use super::overlay_parts::{
+    empty_hint, modal_card, modal_header, palette_row, render_toasts, sync_toast_timers,
+};
 use super::overview::render_overview_dialog;
 use super::quick_open::QuickOpenState;
 
@@ -35,6 +39,7 @@ pub(crate) struct OverlayHost {
     settings_view: Entity<SettingsView>,
     last_overlay: Option<ActiveOverlay>,
     quick_open: QuickOpenState,
+    toast_timers: HashMap<u64, Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -65,6 +70,7 @@ impl OverlayHost {
             settings_view,
             last_overlay: None,
             quick_open: QuickOpenState::new(),
+            toast_timers: HashMap::new(),
             _subscriptions: vec![state_sub, input_sub],
         }
     }
@@ -75,6 +81,7 @@ impl OverlayHost {
         cx: &mut Context<Self>,
     ) {
         self.quick_open.apply_index(result);
+        sync_toast_timers(&mut self.toast_timers, &self.state, cx);
         cx.notify();
     }
 
@@ -103,6 +110,7 @@ impl OverlayHost {
                 }
             }
         }
+        sync_toast_timers(&mut self.toast_timers, &self.state, cx);
         cx.notify();
     }
 

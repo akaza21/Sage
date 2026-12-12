@@ -22,7 +22,7 @@ use crate::theme::SagePalette;
 
 use self::chat_pane::ChatPane;
 pub use self::chat_pane::{
-    ApprovalOptionSpec, build_approval_options, format as transcript_format,
+    ApprovalOptionSpec, FollowBottomState, build_approval_options, format as transcript_format,
 };
 use self::right_pane::AgentRightPane;
 use self::sidebar::AgentSidebar;

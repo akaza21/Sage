@@ -795,6 +795,29 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
         })
         .expect("check find close focus");
 
+    // 9. OverlayHost auto-dismisses info toasts after 4s and error toasts after 10s.
+    state.update(&mut vcx, |s, cx| {
+        s.push_toast("info notice", false);
+        s.push_toast("error notice", true);
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    assert_eq!(state.read_with(&vcx, |s, _| s.toasts.len()), 2);
+    vcx.executor()
+        .advance_clock(std::time::Duration::from_secs(4));
+    vcx.run_until_parked();
+    state.read_with(&vcx, |s, _| {
+        assert_eq!(s.toasts.len(), 1);
+        assert!(s.toasts[0].is_error, "error toast must survive 4s");
+    });
+    vcx.executor()
+        .advance_clock(std::time::Duration::from_secs(6));
+    vcx.run_until_parked();
+    assert!(
+        state.read_with(&vcx, |s, _| s.toasts.is_empty()),
+        "error toast must auto-dismiss by 10s"
+    );
+
     let _ = fs::remove_dir_all(&profile);
 }
 
@@ -1600,6 +1623,99 @@ fn transcript_duration_prompt_clamp_and_tool_grouping_contract() {
     assert_eq!(
         select_model_option(&unreported_model_cfg, Some("claude-sonnet-5-5"), None),
         ModelSelection::PendingUnreported
+    );
+
+    // 7. Sticky follow-bottom pins across late >4 KiB async growth, disengages on 1-notch scroll up
+    //    or slow 3px trackpad ticks, honors Find pause from the bottom, and re-engages only on
+    //    downward return to bottom or a new turn.
+    use sage_gpui::agent::FollowBottomState;
+    let mut follow = FollowBottomState::new();
+    assert!(follow.step(0.0, 0.0, Some("t1")));
+    // Prepaint pins cur_y == max_y even across async >4 KiB growth.
+    assert!(follow.step(1000.0, 1000.0, Some("t1")));
+    assert!(follow.step(1600.0, 1600.0, Some("t1")));
+    // Immediately after growth, a single 68px wheel notch up disengages on the first frame, and
+    // continued streaming growth does not pull the reader back down.
+    assert!(!follow.step(1532.0, 1600.0, Some("t1")));
+    assert!(!follow.step(1532.0, 1900.0, Some("t1")));
+    // Scrolling down into the bottom 8px band re-engages.
+    assert!(follow.step(1895.0, 1900.0, Some("t1")));
+    assert!(follow.step(1900.0, 1900.0, Some("t1")));
+    // Slow trackpad scrolling up in 50 x 3px steps stays disengaged on every single frame.
+    let mut y = 1900.0f32;
+    for _ in 0..50 {
+        y -= 3.0;
+        assert!(
+            !follow.step(y, 1900.0, Some("t1")),
+            "3px upward scroll to {y} must not re-engage follow-bottom"
+        );
+    }
+    // Re-engage at bottom, then pause() for Find: next frame still sees cur_y == max_y before
+    // prepaint applies scroll_to_item and must stay paused.
+    assert!(follow.step(1898.0, 1900.0, Some("t1")));
+    assert!(follow.step(1900.0, 1900.0, Some("t1")));
+    follow.pause();
+    assert!(!follow.is_following());
+    assert!(
+        !follow.step(1900.0, 1900.0, Some("t1")),
+        "Find jump from bottom must not re-engage before prepaint scrolls"
+    );
+    assert!(!follow.step(200.0, 1900.0, Some("t1")));
+    // A new turn re-engages follow-bottom.
+    assert!(follow.step(200.0, 1900.0, Some("t2")));
+
+    // 8. Breadth-first Explorer refresh skips hidden subdirs under collapsed parents, enforces cap,
+    //    and re-expanding a collapsed folder includes its visible expanded subtree.
+    use sage_domain::project::WorkspaceEntry;
+    use sage_gpui::editor::{select_visible_refresh_dirs, select_visible_refresh_subtree};
+    use std::collections::{HashMap, HashSet};
+    let mk_dir = |rel: &str| WorkspaceEntry {
+        resource: ResourceRef {
+            root_id: "r1".into(),
+            relative_path: rel.into(),
+        },
+        name: rel.rsplit('/').next().unwrap_or(rel).into(),
+        kind: "directory".into(),
+        byte_len: None,
+        ignored: false,
+    };
+    let mut cache: HashMap<(String, String), Vec<WorkspaceEntry>> = HashMap::new();
+    cache.insert(
+        ("r1".into(), "".into()),
+        vec![mk_dir("vis"), mk_dir("collapsed"), mk_dir("vis2")],
+    );
+    cache.insert(("r1".into(), "vis".into()), vec![mk_dir("vis/child")]);
+    cache.insert(
+        ("r1".into(), "collapsed".into()),
+        vec![mk_dir("collapsed/hidden_child")],
+    );
+    let expanded: HashSet<(String, String)> = [
+        ("r1".into(), "vis".into()),
+        ("r1".into(), "vis2".into()),
+        ("r1".into(), "vis/child".into()),
+        ("r1".into(), "collapsed/hidden_child".into()),
+    ]
+    .into_iter()
+    .collect();
+    let selected = select_visible_refresh_dirs(&["r1".into()], &expanded, &cache, 2);
+    assert_eq!(
+        selected,
+        vec![
+            ("r1".into(), "".into()),
+            ("r1".into(), "vis".into()),
+            ("r1".into(), "vis2".into()),
+        ],
+        "parents must precede children, hidden subdirs under collapsed parents must not consume cap"
+    );
+    let reexpanded =
+        select_visible_refresh_subtree(&[("r1".into(), "collapsed".into())], &expanded, &cache, 4);
+    assert_eq!(
+        reexpanded,
+        vec![
+            ("r1".into(), "collapsed".into()),
+            ("r1".into(), "collapsed/hidden_child".into()),
+        ],
+        "re-expanding a folder must refresh the folder and its visible expanded descendants"
     );
 }
 

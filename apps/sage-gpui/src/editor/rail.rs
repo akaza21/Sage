@@ -3,6 +3,9 @@
 //!
 //! Strictly pure editor chrome: zero project/chat navigation per `AGENTS.md`.
 
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash as _, Hasher as _};
+
 use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FontWeight, Subscription, Window,
     div, prelude::*, px,
@@ -11,6 +14,7 @@ use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::InputEvent;
 use gpui_component::{Icon, Selectable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
+use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::resource::ResourceRef;
 
 use crate::runtime::{BackendRuntime, MAX_GIT_CHANGES};
@@ -34,6 +38,8 @@ pub(super) struct EditorRail {
     pub(super) search: SearchState,
     pub(super) git: GitRailState,
     pub(super) outline: OutlineState,
+    last_mode: WorkbenchWindowMode,
+    last_repo_sig: u64,
     _subs: Vec<Subscription>,
 }
 
@@ -69,12 +75,18 @@ impl EditorRail {
             this.sync_project_and_outline(cx);
             cx.notify();
         });
+        let (initial_mode, initial_repo_sig) = {
+            let st = state.read(cx);
+            (st.window_mode, repo_changes_signature(st))
+        };
         let mut this = Self {
             state,
             explorer: ExplorerState::new(),
             search,
             git,
             outline: OutlineState::new(),
+            last_mode: initial_mode,
+            last_repo_sig: initial_repo_sig,
             _subs: vec![search_sub, commit_sub, state_sub],
         };
         this.sync_project_and_outline(cx);
@@ -82,12 +94,27 @@ impl EditorRail {
     }
 
     fn sync_project_and_outline(&mut self, cx: &mut Context<Self>) {
-        let pid = active_project_id(&self.state, cx);
+        let (pid, mode, repo_sig) = {
+            let st = self.state.read(cx);
+            (
+                st.active_project.as_ref().map(|p| p.id.clone()),
+                st.window_mode,
+                repo_changes_signature(st),
+            )
+        };
+        let entered_editor =
+            mode == WorkbenchWindowMode::Editor && self.last_mode != WorkbenchWindowMode::Editor;
+        let repo_changed = repo_sig != self.last_repo_sig;
+        self.last_mode = mode;
+        self.last_repo_sig = repo_sig;
+
         if pid != self.explorer.loaded_project_id {
             self.search.clear();
             self.outline.clear();
             self.git.clear_confirm_discard();
             self.explorer.reset_for_project(&self.state, pid, cx);
+        } else if mode == WorkbenchWindowMode::Editor && (entered_editor || repo_changed) {
+            self.explorer.refresh(&self.state, cx);
         }
         self.outline.refresh_if_needed(&self.state, false, cx);
     }
@@ -287,8 +314,18 @@ impl Render for EditorRail {
     }
 }
 
-pub(super) fn active_project_id(state: &Entity<WorkbenchState>, cx: &App) -> Option<String> {
-    state.read(cx).active_project.as_ref().map(|p| p.id.clone())
+fn repo_changes_signature(st: &WorkbenchState) -> u64 {
+    let mut h = DefaultHasher::new();
+    for root in &st.repositories.roots {
+        root.root_id.hash(&mut h);
+        root.changes.len().hash(&mut h);
+        for ch in &root.changes {
+            ch.resource.relative_path.hash(&mut h);
+            ch.worktree_status.hash(&mut h);
+            ch.index_status.hash(&mut h);
+        }
+    }
+    h.finish()
 }
 
 pub(super) fn project_and_runtime(
