@@ -214,7 +214,7 @@ pub(super) fn execute_slash_action(
         SlashAction::Plan => *plan_mode = !*plan_mode,
         SlashAction::Review => state.update(cx, |s, cx| {
             s.right_pane_lens = RightPaneLens::Changes;
-            s.right_pane_open = true;
+            s.set_right_pane(true, s.right_pane_expanded, cx);
             cx.notify();
         }),
         SlashAction::Files => state.update(cx, |s, cx| {

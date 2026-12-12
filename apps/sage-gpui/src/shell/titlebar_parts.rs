@@ -1,0 +1,235 @@
+//! TitleBar helpers: theme toggle, active titles, overview badge count,
+//! Editor Command Center pill, and `[ Agent | Editor ]` mode radiogroup.
+
+use gpui::{
+    App, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
+};
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::{Icon, IconName, Selectable as _, Sizable as _, h_flex};
+use sage_acp_protocol::lifecycle::ServerRequestState;
+use sage_acp_store::ItemContent;
+use sage_domain::chat::WorkbenchWindowMode;
+use sage_workbench_store::UiTheme;
+
+use crate::state::{ActiveOverlay, WorkbenchState, chat_edited_files};
+use crate::theme::SagePalette;
+
+pub(super) const MOD_KEY: &str = if cfg!(target_os = "macos") {
+    "Cmd"
+} else {
+    "Ctrl"
+};
+
+/// Toggles Dark / Light appearance, updates `gpui_component::Theme`, and persists via `SettingsStore`.
+pub(crate) fn toggle_theme(state: &Entity<WorkbenchState>, window: &mut Window, cx: &mut App) {
+    let next = state.update(cx, |s, cx| {
+        let next = match s.theme {
+            UiTheme::Light => UiTheme::Dark,
+            UiTheme::Dark | UiTheme::System => UiTheme::Light,
+        };
+        s.theme = next;
+        let mut appearance = s.runtime.settings().ui_appearance().unwrap_or_default();
+        appearance.theme = next;
+        let _ = s.runtime.settings().set_ui_appearance(appearance);
+        cx.notify();
+        next
+    });
+    crate::theme::apply_sage_theme(next, Some(window), cx);
+}
+
+pub(super) fn active_title(snap: &WorkbenchState) -> String {
+    if let Some(cid) = snap.active_chat_id.as_deref() {
+        if let Some(loaded) = snap.chat_pages.get(cid)
+            && !loaded.page.title.as_str().trim().is_empty()
+        {
+            return loaded.page.title.as_str().to_owned();
+        }
+        if let Some(rail) = snap
+            .all_chat_containers()
+            .flat_map(|p| p.rail_chats.iter())
+            .find(|c| c.id == cid)
+            && !rail.title.trim().is_empty()
+        {
+            return rail.title.clone();
+        }
+    }
+    "New chat".to_owned()
+}
+
+pub(super) fn editor_command_center_label(snap: &WorkbenchState) -> String {
+    match &snap.active_project {
+        None => "Search files".to_owned(),
+        Some(_) if snap.is_active_project_private() => "Local Scratch".to_owned(),
+        Some(project) if project.name.trim().is_empty() => "Search files".to_owned(),
+        Some(project) => project.name.clone(),
+    }
+}
+
+pub(super) fn overview_count(snap: &WorkbenchState) -> usize {
+    let Some(loaded) = snap
+        .active_chat_id
+        .as_deref()
+        .and_then(|cid| snap.chat_pages.get(cid))
+    else {
+        return 0;
+    };
+    let pid = snap
+        .active_project
+        .as_ref()
+        .map(|p| p.id.as_str())
+        .unwrap_or(loaded.view.project_id.as_str());
+    let pending = usize::from(loaded.page.turns.as_slice().iter().any(|turn| {
+        turn.items.as_slice().iter().any(|item| {
+            matches!(
+                item.content,
+                ItemContent::PermissionRequest {
+                    state: ServerRequestState::Received | ServerRequestState::Asked,
+                    ..
+                }
+            )
+        })
+    }));
+    chat_edited_files(pid, loaded, false, &snap.turn_changes).len()
+        + pending
+        + usize::from(loaded.view.cancellable_turn_id.is_some())
+}
+
+pub(super) fn chrome_btn(id: &'static str, icon: Icon, color: Hsla) -> Button {
+    Button::new(id)
+        .ghost()
+        .small()
+        .compact()
+        .size(px(28.0))
+        .rounded(px(7.0))
+        .icon(icon)
+        .text_color(color)
+}
+
+pub(super) fn svg_chrome_btn(
+    id: &'static str,
+    svg_path: &'static str,
+    icon_px: f32,
+    selected: bool,
+    tooltip: impl Into<gpui::SharedString>,
+    palette: SagePalette,
+) -> Button {
+    let color = if selected {
+        palette.text_primary
+    } else {
+        palette.text_secondary
+    };
+    Button::new(id)
+        .ghost()
+        .small()
+        .compact()
+        .size(px(28.0))
+        .rounded(px(7.0))
+        .icon(Icon::empty().path(svg_path).size(px(icon_px)))
+        .text_color(color)
+        .selected(selected)
+        .tooltip(tooltip)
+}
+
+pub(super) fn render_editor_center(
+    state: &Entity<WorkbenchState>,
+    label: String,
+    palette: SagePalette,
+) -> impl IntoElement {
+    let quick_st = state.clone();
+    h_flex()
+        .id("titlebar-command-center")
+        .occlude()
+        .flex_shrink_0()
+        .min_w(px(180.0))
+        .w(px(280.0))
+        .h(px(28.0))
+        .px(px(12.0))
+        .gap(px(6.0))
+        .items_center()
+        .rounded(px(8.0))
+        .bg(palette.row_hover)
+        .border_1()
+        .border_color(palette.hairline_strong)
+        .cursor_pointer()
+        .hover(move |s| s.bg(palette.fill_soft))
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+        .on_click(move |_, _, cx| {
+            quick_st.update(cx, |s, cx| {
+                s.overlay = Some(ActiveOverlay::QuickOpen);
+                cx.notify();
+            });
+        })
+        .child(
+            Icon::new(IconName::Search)
+                .size(px(14.0))
+                .text_color(palette.text_muted),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(px(13.0))
+                .text_color(palette.text_primary)
+                .child(label),
+        )
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_size(px(12.0))
+                .text_color(palette.text_muted)
+                .child(format!("{MOD_KEY}+P")),
+        )
+}
+
+pub(super) fn render_mode_toggle(
+    state: &Entity<WorkbenchState>,
+    active_mode: WorkbenchWindowMode,
+    palette: SagePalette,
+) -> impl IntoElement {
+    let pill = |id: &'static str, label: &'static str, target: WorkbenchWindowMode| {
+        let active = active_mode == target;
+        let st = state.clone();
+        h_flex()
+            .id(id)
+            .h(px(24.0))
+            .items_center()
+            .px(px(10.0))
+            .rounded_full()
+            .text_size(px(12.0))
+            .font_weight(FontWeight::MEDIUM)
+            .cursor_pointer()
+            .when(active, |this| {
+                this.bg(palette.seg_active).text_color(palette.text_primary)
+            })
+            .when(!active, |this| {
+                this.text_color(palette.text_muted)
+                    .hover(|s| s.text_color(palette.text_primary))
+            })
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .on_click(move |_, _, cx| st.update(cx, |s, cx| s.set_window_mode(target, cx)))
+            .child(label)
+    };
+    h_flex()
+        .flex_shrink_0()
+        .h(px(28.0))
+        .items_center()
+        .p(px(2.0))
+        .mx(px(4.0))
+        .rounded_full()
+        .bg(palette.hairline)
+        .border_1()
+        .border_color(palette.hairline)
+        .child(pill(
+            "mode-toggle-agent",
+            "Agent",
+            WorkbenchWindowMode::Agent,
+        ))
+        .child(pill(
+            "mode-toggle-editor",
+            "Editor",
+            WorkbenchWindowMode::Editor,
+        ))
+}

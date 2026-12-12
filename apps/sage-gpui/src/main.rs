@@ -10,13 +10,15 @@ use gpui_component::{Root, TitleBar};
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::{WorkbenchView, register_keybindings};
 use sage_gpui::state::WorkbenchState;
-use sage_gpui::theme::{apply_sage_theme, list_embedded_harness_svgs, load_embedded_harness_svg};
+use sage_gpui::theme::{
+    apply_sage_theme, list_embedded_harness_svgs, load_embedded_harness_svg, register_bundled_fonts,
+};
 use tokio::sync::broadcast::error::RecvError;
 
 gpui_kit_assets::icon_assets!(
     SageExtraIcons,
     [
-        AudioLines, FolderPlus, Gauge, GitBranch, Laptop, ListTree, Mic, Shield
+        AudioLines, FolderPlus, Gauge, GitBranch, Laptop, ListTree, Mic, Shield, SquarePen
     ]
 );
 
@@ -58,21 +60,25 @@ fn main() {
     if let Some(open_path) = std::env::var_os("SAGE_OPEN_PROJECT") {
         let _ = runtime.create_project(std::path::Path::new(&open_path));
     }
-    runtime.spawn_harness_discovery();
 
     gpui_platform::application()
         .with_assets(SageAssets)
         .run(move |cx: &mut App| {
             gpui_component::init(cx);
+            if !register_bundled_fonts(cx) {
+                tracing::warn!("failed to register bundled Google Sans Flex UI font");
+            }
             register_keybindings(cx);
 
             let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
             let initial_theme = state.read(cx).theme;
             apply_sage_theme(initial_theme, None, cx);
 
-            // Bridge live Tokio broadcast events into GPUI's foreground executor,
-            // resyncing instead of terminating if a streaming burst causes Lagged.
+            // Bridge live Tokio broadcast events into GPUI's foreground executor
+            // BEFORE spawning background discovery so early HarnessesUpdated events
+            // are never missed.
             let mut rx = runtime.subscribe();
+            runtime.spawn_harness_discovery();
             let weak_state = state.downgrade();
             cx.spawn(async move |cx| {
                 loop {

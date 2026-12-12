@@ -5,6 +5,7 @@ mod changes;
 pub mod composer;
 mod dispatch;
 mod editor_tabs;
+mod layout;
 mod navigation;
 mod types;
 
@@ -13,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{Context, Task};
 use sage_acp_protocol::access_mode::SessionAccessMode;
-use sage_domain::chat::{AgentChatSplit, WorkbenchLayout, WorkbenchWindowMode};
+use sage_domain::chat::{AgentChatSplit, WorkbenchWindowMode};
 use sage_domain::harness::HarnessDefinition;
 use sage_domain::project::{ProjectListItem, ProjectSummary};
 use sage_domain::repository::{FileChange, ProjectRepositoryStatus};
@@ -55,6 +56,9 @@ pub struct WorkbenchState {
     pub editor_rail_tab: EditorRailTab,
     pub editor_review: EditorReviewState,
     pub sidebar_collapsed: bool,
+    pub agent_sidebar_width: f32,
+    pub agent_right_pane_width: Option<f32>,
+    pub editor_tool_rail_width: f32,
     pub sidebar_rail_tab: SidebarRailTab,
     pub sidebar_group_by: SidebarGroupBy,
     pub sidebar_show_timestamps: bool,
@@ -95,17 +99,11 @@ impl WorkbenchState {
             .ui_appearance()
             .map(|a| a.theme)
             .unwrap_or(UiTheme::Dark);
-        let window_mode = runtime
-            .settings()
-            .workbench_layout()
-            .ok()
-            .flatten()
-            .map(|l| l.window_mode)
-            .unwrap_or(WorkbenchWindowMode::Agent);
+        let layout = Self::load_initial_layout(&runtime);
 
         let mut this = Self {
             runtime,
-            window_mode,
+            window_mode: layout.window_mode,
             theme,
             projects: Vec::new(),
             unscoped_chats: Vec::new(),
@@ -128,6 +126,9 @@ impl WorkbenchState {
             editor_rail_tab: EditorRailTab::Explorer,
             editor_review: EditorReviewState::default(),
             sidebar_collapsed: false,
+            agent_sidebar_width: layout.agent_sidebar_width,
+            agent_right_pane_width: None,
+            editor_tool_rail_width: layout.editor_tool_rail_width,
             sidebar_rail_tab: SidebarRailTab::Home,
             sidebar_group_by: SidebarGroupBy::Project,
             sidebar_show_timestamps: true,
@@ -135,8 +136,8 @@ impl WorkbenchState {
             sidebar_auto_pin: false,
             done_chat_ids: HashSet::new(),
             undo_archive: None,
-            right_pane_open: false,
-            right_pane_expanded: false,
+            right_pane_open: layout.right_pane_open,
+            right_pane_expanded: layout.right_pane_expanded,
             right_pane_follow_latest: true,
             right_pane_lens: RightPaneLens::Changes,
             right_pane_file: None,
@@ -347,21 +348,7 @@ impl WorkbenchState {
             return;
         }
         self.window_mode = mode;
-        let mut layout = self
-            .runtime
-            .settings()
-            .workbench_layout()
-            .ok()
-            .flatten()
-            .unwrap_or(WorkbenchLayout {
-                editor_tool_rail_width: 260.0,
-                window_mode: mode,
-                agent_sidebar_width: Some(304.0),
-                agent_pane_open: self.right_pane_open,
-                agent_pane_maximized: self.right_pane_expanded,
-            });
-        layout.window_mode = mode;
-        let _ = self.runtime.settings().set_workbench_layout(layout);
+        self.persist_layout();
         if mode == WorkbenchWindowMode::Editor
             && let Some(project_id) = self.active_project.as_ref().map(|p| p.id.clone())
             && let Ok(status) = self.runtime.git_status(&project_id)
