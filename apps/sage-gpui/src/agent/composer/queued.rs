@@ -6,9 +6,10 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 
 use super::{ComposerPopover, ComposerView};
-use crate::state::{QueuedPrompt, WorkbenchState, access_mode_label};
+use crate::state::{QueuedPrompt, WorkbenchState};
 use crate::theme::SagePalette;
 
 pub(super) struct UnderRowProps<'a> {
@@ -16,7 +17,8 @@ pub(super) struct UnderRowProps<'a> {
     pub active_turn: bool,
     pub is_draft: bool,
     pub project_name: String,
-    pub access_key: &'a str,
+    pub branch_name: Option<String>,
+    pub access_label: String,
     pub access_open: bool,
 }
 
@@ -136,16 +138,17 @@ pub(super) fn render_under_row(
         .when(!active_turn && props.is_draft, |d| {
             d.child("Work in")
                 .child(
-                    div()
+                    h_flex()
                         .h(px(26.0))
                         .px(px(10.0))
+                        .gap(px(5.0))
                         .rounded_full()
                         .bg(palette.fill_soft)
                         .border_1()
                         .border_color(palette.hairline)
-                        .flex()
                         .items_center()
                         .text_color(palette.text_body)
+                        .child(Icon::new(AssetIcon::Laptop).size(px(12.0)))
                         .child("This computer"),
                 )
                 .child(
@@ -162,6 +165,22 @@ pub(super) fn render_under_row(
                         .child(Icon::new(IconName::Folder).size(px(12.0)))
                         .child(props.project_name.clone()),
                 )
+                .when_some(props.branch_name.clone(), |row, branch| {
+                    row.child(
+                        h_flex()
+                            .h(px(26.0))
+                            .px(px(10.0))
+                            .gap(px(5.0))
+                            .rounded_full()
+                            .bg(palette.fill_soft)
+                            .border_1()
+                            .border_color(palette.hairline)
+                            .items_center()
+                            .text_color(palette.text_body)
+                            .child(Icon::new(AssetIcon::GitBranch).size(px(12.0)))
+                            .child(branch),
+                    )
+                })
         })
         .child(div().flex_1())
         .child(
@@ -191,11 +210,11 @@ pub(super) fn render_under_row(
                     }
                 })
                 .child(
-                    Icon::new(IconName::Settings2)
+                    Icon::new(AssetIcon::Shield)
                         .size(px(12.0))
                         .text_color(palette.text_muted),
                 )
-                .child(access_mode_label(props.access_key))
+                .child(props.access_label.clone())
                 .child(
                     Icon::new(IconName::ChevronDown)
                         .size(px(10.0))

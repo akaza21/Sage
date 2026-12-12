@@ -1,11 +1,57 @@
 //! Chat navigation, Back/Forward history, cross-project selection, 2-chat split reducer,
 //! and Done/Undo archive transitions.
 
-use gpui::Context;
+use gpui::{App, Context, Entity, PathPromptOptions};
 use sage_domain::resource::ResourceRef;
 use sage_ui_model::{AgentChatSplitIntent, reduce_agent_chat_split};
 
 use super::{MAX_DONE_CHATS, RightPaneLens, WorkbenchState};
+
+/// Opens a native folder picker and registers the chosen directory as a Sage project.
+pub fn prompt_open_project_folder(state: Entity<WorkbenchState>, cx: &mut App) {
+    let receiver = cx.prompt_for_paths(PathPromptOptions {
+        files: false,
+        directories: true,
+        multiple: false,
+        prompt: Some("Open project folder".into()),
+    });
+    cx.spawn(async move |cx| {
+        let Ok(result) = receiver.await else {
+            return;
+        };
+        match result {
+            Ok(Some(paths)) => {
+                if let Some(folder) = paths.into_iter().next() {
+                    cx.update(|cx| {
+                        state.update(cx, |s, cx| {
+                            match s.runtime.create_project(&folder) {
+                                Ok(_) => {
+                                    s.active_chat_id = None;
+                                    s.reload_bootstrap();
+                                    s.push_toast(format!("Opened {}", folder.display()), false);
+                                }
+                                Err(err) => {
+                                    s.push_toast(format!("Open folder failed: {err}"), true);
+                                }
+                            }
+                            cx.notify();
+                        });
+                    });
+                }
+            }
+            Ok(None) => {}
+            Err(err) => {
+                cx.update(|cx| {
+                    state.update(cx, |s, cx| {
+                        s.push_toast(format!("Open folder failed: {err}"), true);
+                        cx.notify();
+                    });
+                });
+            }
+        }
+    })
+    .detach();
+}
 
 impl WorkbenchState {
     pub fn select_chat(&mut self, chat_id: String, cx: &mut Context<Self>) {
@@ -24,6 +70,31 @@ impl WorkbenchState {
         cx.notify();
     }
 
+    pub(super) fn ensure_project_active(
+        &mut self,
+        project_id: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self
+            .active_project
+            .as_ref()
+            .is_some_and(|p| p.id == project_id)
+        {
+            return true;
+        }
+        match self.runtime.switch_project(project_id) {
+            Ok(_) => {
+                self.reload_bootstrap();
+                true
+            }
+            Err(err) => {
+                self.push_toast(format!("Switch project failed: {err}"), true);
+                cx.notify();
+                false
+            }
+        }
+    }
+
     /// Switches to `project_id` first if needed; bails out without opening if switching fails.
     pub fn select_chat_in_project(
         &mut self,
@@ -31,19 +102,8 @@ impl WorkbenchState {
         chat_id: String,
         cx: &mut Context<Self>,
     ) -> bool {
-        let same = self
-            .active_project
-            .as_ref()
-            .is_some_and(|p| p.id == project_id);
-        if !same {
-            match self.runtime.switch_project(project_id) {
-                Ok(_) => self.reload_bootstrap(),
-                Err(err) => {
-                    self.push_toast(format!("Switch project failed: {err}"), true);
-                    cx.notify();
-                    return false;
-                }
-            }
+        if !self.ensure_project_active(project_id, cx) {
+            return false;
         }
         self.select_chat(chat_id, cx);
         true
@@ -56,19 +116,8 @@ impl WorkbenchState {
         chat_id: String,
         cx: &mut Context<Self>,
     ) -> bool {
-        let same = self
-            .active_project
-            .as_ref()
-            .is_some_and(|p| p.id == project_id);
-        if !same {
-            match self.runtime.switch_project(project_id) {
-                Ok(_) => self.reload_bootstrap(),
-                Err(err) => {
-                    self.push_toast(format!("Switch project failed: {err}"), true);
-                    cx.notify();
-                    return false;
-                }
-            }
+        if !self.ensure_project_active(project_id, cx) {
+            return false;
         }
         self.open_chat_to_side(chat_id, cx);
         true

@@ -1,7 +1,7 @@
 //! Stateful sidebar controller methods: status refresh, popovers, inline rename,
 //! Escape dismissal, and cross-platform folder picking via GPUI's native prompt.
 
-use gpui::{App, Context, PathPromptOptions, Window};
+use gpui::{App, Context, Window};
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 use sage_acp_store::load_chat_statuses;
 use sage_domain::project::AgentRailChat;
@@ -10,6 +10,7 @@ use sage_ui_model::project_chat_status;
 use super::actions::{create_chat_in_project, select_chat_in_project};
 use super::menus::SidebarPopover;
 use super::{AgentSidebar, MAX_RAIL_CHATS};
+use crate::state::prompt_open_project_folder;
 
 impl AgentSidebar {
     pub(super) fn refresh_chat_statuses(&mut self, cx: &App) {
@@ -25,7 +26,7 @@ impl AgentSidebar {
                 .extend(marks.marks.into_iter().map(|m| (m.chat_id, m.read_through)));
         }
         let mut budget = MAX_RAIL_CHATS;
-        for project in &s.projects {
+        for project in s.projects.iter().chain(s.unscoped_chats.iter()) {
             if budget == 0 {
                 break;
             }
@@ -148,49 +149,7 @@ impl AgentSidebar {
     }
 
     pub(super) fn open_project_folder(&self, cx: &mut Context<Self>) {
-        let state = self.state.clone();
-        let receiver = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Open project folder".into()),
-        });
-        cx.spawn(async move |_, cx| {
-            let Ok(result) = receiver.await else {
-                return;
-            };
-            match result {
-                Ok(Some(paths)) => {
-                    if let Some(folder) = paths.into_iter().next() {
-                        cx.update(|cx| {
-                            state.update(cx, |s, cx| {
-                                match s.runtime.create_project(&folder) {
-                                    Ok(_) => {
-                                        s.active_chat_id = None;
-                                        s.reload_bootstrap();
-                                        s.push_toast(format!("Opened {}", folder.display()), false);
-                                    }
-                                    Err(err) => {
-                                        s.push_toast(format!("Open folder failed: {err}"), true);
-                                    }
-                                }
-                                cx.notify();
-                            });
-                        });
-                    }
-                }
-                Ok(None) => {}
-                Err(err) => {
-                    cx.update(|cx| {
-                        state.update(cx, |s, cx| {
-                            s.push_toast(format!("Open folder failed: {err}"), true);
-                            cx.notify();
-                        });
-                    });
-                }
-            }
-        })
-        .detach();
+        prompt_open_project_folder(self.state.clone(), cx);
     }
 
     pub(super) fn new_chat_in_project(&self, project_id: Option<String>, cx: &mut Context<Self>) {

@@ -10,15 +10,23 @@ use gpui_component::{Root, TitleBar};
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::{WorkbenchView, register_keybindings};
 use sage_gpui::state::WorkbenchState;
-use sage_gpui::theme::apply_sage_theme;
+use sage_gpui::theme::{apply_sage_theme, list_embedded_harness_svgs, load_embedded_harness_svg};
 use tokio::sync::broadcast::error::RecvError;
 
-gpui_kit_assets::icon_assets!(SageExtraIcons, [AudioLines, Gauge, GitBranch, ListTree]);
+gpui_kit_assets::icon_assets!(
+    SageExtraIcons,
+    [
+        AudioLines, FolderPlus, Gauge, GitBranch, Laptop, ListTree, Mic, Shield
+    ]
+);
 
 struct SageAssets;
 
 impl AssetSource for SageAssets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+        if let Some(bytes) = load_embedded_harness_svg(path) {
+            return Ok(Some(bytes));
+        }
         if let Some(bytes) = SageExtraIcons.load(path)? {
             return Ok(Some(bytes));
         }
@@ -28,6 +36,7 @@ impl AssetSource for SageAssets {
     fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {
         let mut paths = gpui_kit_assets::Assets.list(path)?;
         paths.extend(SageExtraIcons.list(path)?);
+        paths.extend(list_embedded_harness_svgs(path));
         paths.sort();
         paths.dedup();
         Ok(paths)

@@ -5,11 +5,12 @@ use gpui::{
     ParentElement, SharedString, StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
+use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode};
+use sage_domain::harness::HarnessBrand;
 
 use super::ComposerView;
-use super::dispatch::ACCESS_MODES;
-use crate::state::{RightPaneLens, WorkbenchState, access_mode_label};
-use crate::theme::SagePalette;
+use crate::state::{RightPaneLens, WorkbenchState, access_mode_to_key};
+use crate::theme::{SagePalette, harness_brand_icon};
 
 pub(super) fn popover_shell(palette: &SagePalette) -> Div {
     v_flex()
@@ -37,8 +38,9 @@ pub(super) fn section_head(label: &'static str, palette: &SagePalette) -> impl I
 
 pub(super) struct PlusMenuProps<'a> {
     pub harness_name: &'a str,
+    pub harness_brand: Option<HarnessBrand>,
     pub harness_dot: Hsla,
-    pub access_key: &'a str,
+    pub access_label: &'a str,
     pub plan_mode: bool,
     pub slot_tag: &'a str,
 }
@@ -100,11 +102,7 @@ pub(super) fn render_plus_popover(
             d.justify_start().bg(palette.fill_soft)
         })
         .child(div().size(px(11.0)).rounded_full().bg(palette.text_primary));
-    let footer = format!(
-        "{} · {}",
-        props.harness_name,
-        access_mode_label(props.access_key)
-    );
+    let footer = format!("{} · {}", props.harness_name, props.access_label);
 
     popover_shell(palette)
         .w_full()
@@ -181,7 +179,11 @@ pub(super) fn render_plus_popover(
                 .px(px(10.0))
                 .gap(px(6.0))
                 .items_center()
-                .child(div().size(px(7.0)).rounded_full().bg(props.harness_dot))
+                .child(harness_brand_icon(
+                    props.harness_brand,
+                    12.0,
+                    props.harness_dot,
+                ))
                 .child(
                     div()
                         .text_size(px(11.5))
@@ -194,14 +196,15 @@ pub(super) fn render_plus_popover(
 
 pub(super) fn render_access_popover(
     harness_name: &str,
-    current_key: &str,
+    current_mode: SessionAccessMode,
+    admitted: &[AccessModeCapability],
     slot_tag: &str,
     palette: &SagePalette,
     state: &Entity<WorkbenchState>,
     composer: &Entity<ComposerView>,
 ) -> AnyElement {
     let hover = palette.row_hover;
-    let mut pop = popover_shell(palette).w(px(300.0)).child(
+    let mut pop = popover_shell(palette).w(px(320.0)).child(
         div()
             .px(px(10.0))
             .py(px(6.0))
@@ -210,8 +213,23 @@ pub(super) fn render_access_popover(
             .child(format!("How should {harness_name} actions be approved?")),
     );
 
-    for (key, _, label, desc) in ACCESS_MODES {
-        let is_sel = current_key == key || (current_key == "workspaceWrite" && key == "workspace");
+    if admitted.is_empty() {
+        return pop
+            .child(
+                div()
+                    .px(px(10.0))
+                    .py(px(8.0))
+                    .text_xs()
+                    .text_color(palette.text_muted)
+                    .child("Access mode is managed by this harness."),
+            )
+            .into_any_element();
+    }
+
+    for cap in admitted {
+        let is_sel = cap.id == current_mode;
+        let cap_id = cap.id;
+        let key = access_mode_to_key(cap_id);
         let st = state.clone();
         let comp = composer.clone();
         pop = pop.child(
@@ -227,7 +245,7 @@ pub(super) fn render_access_popover(
                 .hover(move |s| s.bg(hover))
                 .on_click(move |_, _, cx| {
                     st.update(cx, |s, cx| {
-                        s.selected_access_mode = key.to_owned();
+                        s.selected_access_mode = Some(cap_id);
                         cx.notify();
                     });
                     comp.update(cx, |c, cx| c.close_popover(cx));
@@ -242,18 +260,22 @@ pub(super) fn render_access_popover(
                 .child(
                     v_flex()
                         .flex_1()
+                        .min_w_0()
                         .gap(px(1.0))
                         .child(
                             div()
+                                .w_full()
                                 .text_size(px(13.0))
                                 .text_color(palette.text_primary)
-                                .child(label),
+                                .child(cap.label.clone()),
                         )
                         .child(
                             div()
+                                .w_full()
+                                .whitespace_normal()
                                 .text_size(px(11.5))
                                 .text_color(palette.text_muted)
-                                .child(desc),
+                                .child(cap.description.clone()),
                         ),
                 ),
         );

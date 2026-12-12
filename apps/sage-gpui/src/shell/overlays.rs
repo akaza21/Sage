@@ -117,18 +117,23 @@ impl OverlayHost {
         let needle = self.query_input.read(cx).value().trim().to_lowercase();
         let snap = self.state.read(cx);
         let mut results = Vec::new();
-        for project in &snap.projects {
+        for project in snap.all_chat_containers() {
+            let proj_label = if project.name.is_empty() {
+                "No project".to_owned()
+            } else {
+                project.name.clone()
+            };
             for chat in &project.rail_chats {
                 if results.len() >= MAX_CHAT_SEARCH_RESULTS {
                     return results;
                 }
                 if needle.is_empty()
                     || chat.title.to_lowercase().contains(&needle)
-                    || project.name.to_lowercase().contains(&needle)
+                    || proj_label.to_lowercase().contains(&needle)
                 {
                     results.push(ChatMatch {
                         project_id: project.id.clone(),
-                        project_name: project.name.clone(),
+                        project_name: proj_label.clone(),
                         chat_id: chat.id.clone(),
                         chat_title: chat.title.clone(),
                     });

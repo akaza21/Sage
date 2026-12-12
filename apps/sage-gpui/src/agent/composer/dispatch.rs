@@ -2,8 +2,8 @@
 
 use gpui::{AnyElement, App, Entity, Hsla, IntoElement, ParentElement, Styled};
 use gpui_component::h_flex;
-use sage_acp_protocol::access_mode::SessionAccessMode;
-use sage_domain::harness::{HarnessDefinition, HarnessTransport, ModelOption};
+use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode};
+use sage_domain::harness::{HarnessBrand, HarnessDefinition, HarnessTransport, ModelOption};
 use sage_domain::project::WorkspaceEntry;
 use sage_ui_model::{
     ComposerAvailabilityInput, ComposerHarnessDiscoveryPhase, ComposerViewModel,
@@ -23,40 +23,16 @@ use crate::state::{
 };
 use crate::theme::SagePalette;
 
-pub(super) const ACCESS_MODES: [(&str, SessionAccessMode, &str, &str); 4] = [
-    (
-        "readOnly",
-        SessionAccessMode::ReadOnly,
-        "Read-only",
-        "Reads files, never edits or runs",
-    ),
-    (
-        "ask",
-        SessionAccessMode::Ask,
-        "Ask first",
-        "Asks before every edit and command",
-    ),
-    (
-        "workspace",
-        SessionAccessMode::WorkspaceWrite,
-        "Workspace edits",
-        "Edits this project, asks before commands",
-    ),
-    (
-        "fullAccess",
-        SessionAccessMode::FullAccess,
-        "Full access",
-        "Edits and runs anything without asking",
-    ),
-];
-
 pub(super) struct ActivePopoverCtx<'a> {
     pub kind: ComposerPopover,
     pub draft: &'a str,
     pub slot_tag: &'a str,
     pub harness_name: &'a str,
+    pub harness_brand: Option<HarnessBrand>,
     pub harness_dot: Hsla,
-    pub access_key: &'a str,
+    pub access_mode: SessionAccessMode,
+    pub access_label: &'a str,
+    pub access_modes: &'a [AccessModeCapability],
     pub plan_mode: bool,
     pub harnesses: &'a [HarnessDefinition],
     pub selected_harness_id: Option<&'a str>,
@@ -77,8 +53,9 @@ pub(super) fn render_active_popover(
         ComposerPopover::Plus => render_plus_popover(
             &PlusMenuProps {
                 harness_name: ctx.harness_name,
+                harness_brand: ctx.harness_brand,
                 harness_dot: ctx.harness_dot,
-                access_key: ctx.access_key,
+                access_label: ctx.access_label,
                 plan_mode: ctx.plan_mode,
                 slot_tag: ctx.slot_tag,
             },
@@ -113,7 +90,8 @@ pub(super) fn render_active_popover(
             .justify_end()
             .child(render_access_popover(
                 ctx.harness_name,
-                ctx.access_key,
+                ctx.access_mode,
+                ctx.access_modes,
                 ctx.slot_tag,
                 palette,
                 state,

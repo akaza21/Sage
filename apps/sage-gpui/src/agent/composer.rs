@@ -9,8 +9,8 @@ mod popovers;
 mod queued;
 
 use gpui::{
-    Context, Entity, InteractiveElement, IntoElement, ParentElement, Render, Styled, Subscription,
-    Task, Window, div, prelude::*, px,
+    Context, Entity, InteractiveElement, IntoElement, MouseButton, ParentElement, Render, Styled,
+    Subscription, Task, Window, div, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, TextareaState};
 use gpui_component::v_flex;
@@ -44,6 +44,8 @@ pub(super) struct ComposerView {
     slot: ChatSlot,
     textarea: Entity<TextareaState>,
     active_popover: Option<ComposerPopover>,
+    dismissed_popover: Option<ComposerPopover>,
+    focused: bool,
     plan_mode: bool,
     next_attach_id: u64,
     mention_files: Vec<WorkspaceEntry>,
@@ -62,7 +64,7 @@ impl ComposerView {
     ) -> Self {
         let textarea = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .auto_grow(2, 6)
+                .auto_grow(1, 6)
                 .submit_on_enter(true)
                 .placeholder("Ask anything, @ to mention, / for commands")
         });
@@ -83,6 +85,14 @@ impl ComposerView {
                 |this, _, ev: &InputEvent, win, cx| match ev {
                     InputEvent::Change => this.sync_inline_popovers(cx),
                     InputEvent::PressEnter { shift, .. } if !shift => this.send_or_queue(win, cx),
+                    InputEvent::Focus => {
+                        this.focused = true;
+                        cx.notify();
+                    }
+                    InputEvent::Blur => {
+                        this.focused = false;
+                        cx.notify();
+                    }
                     _ => {}
                 },
             );
@@ -91,6 +101,8 @@ impl ComposerView {
             slot,
             textarea,
             active_popover: None,
+            dismissed_popover: None,
+            focused: false,
             plan_mode: false,
             next_attach_id: 1,
             mention_files: Vec::new(),
@@ -113,6 +125,11 @@ impl ComposerView {
     }
 
     pub(super) fn toggle_popover(&mut self, target: ComposerPopover, cx: &mut Context<Self>) {
+        if self.dismissed_popover == Some(target) {
+            self.dismissed_popover = None;
+            return;
+        }
+        self.dismissed_popover = None;
         self.active_popover = if self.active_popover == Some(target) {
             None
         } else {
@@ -243,12 +260,25 @@ impl Render for ComposerView {
             .map(|h| s.runtime.models_for_harness(&h.id))
             .unwrap_or_default();
         let sel_model = s.selected_model_id.clone();
-        let access_key = s.selected_access_mode.clone();
-        let project_name = s
-            .active_project
+        let access_mode = s.effective_access_mode(false);
+        let access_label = s.effective_access_label();
+        let access_modes = cur_h
             .as_ref()
-            .map(|p| p.name.clone())
-            .unwrap_or_else(|| "No project".into());
+            .map(|h| h.access_modes.as_slice())
+            .unwrap_or(&[]);
+        let project_name = if s.is_active_project_private() {
+            "No project".into()
+        } else {
+            s.active_project
+                .as_ref()
+                .map(|p| p.name.clone())
+                .unwrap_or_else(|| "No project".into())
+        };
+        let branch_name = if s.is_active_project_private() {
+            None
+        } else {
+            s.repositories.roots.first().and_then(|r| r.branch.clone())
+        };
         let usage = compute_context_usage(loaded, &attachments, &chips);
         let composed = compose_prompt(draft.trim(), &attachments, &chips);
         let (_, send_ok) = can_dispatch_composer(s, loaded, &composed);
@@ -256,7 +286,8 @@ impl Render for ComposerView {
             .as_ref()
             .map(|h| h.name.clone())
             .unwrap_or_else(|| "Harness".into());
-        let h_dot = brand_color(cur_h.as_ref().and_then(|h| h.brand), &palette);
+        let h_brand = cur_h.as_ref().and_then(|h| h.brand);
+        let h_dot = brand_color(h_brand, &palette);
         let m_label = ModelOption::launched(&models, sel_model.as_deref())
             .map(|m| m.name.clone())
             .or(sel_model.clone())
@@ -269,8 +300,11 @@ impl Render for ComposerView {
                     draft: &draft,
                     slot_tag,
                     harness_name: &h_name,
+                    harness_brand: h_brand,
                     harness_dot: h_dot,
-                    access_key: &access_key,
+                    access_mode,
+                    access_label: &access_label,
+                    access_modes,
                     plan_mode: self.plan_mode,
                     harnesses: &s.harnesses,
                     selected_harness_id: cur_h.as_ref().map(|h| h.id.as_str()),
@@ -290,10 +324,12 @@ impl Render for ComposerView {
                 slot_tag,
                 chat_key: &chat_key,
                 active_popover: self.active_popover,
+                focused: self.focused,
                 plan_mode: self.plan_mode,
                 active_turn,
                 has_content: !composed.trim().is_empty(),
                 send_ok,
+                harness_brand: h_brand,
                 harness_dot: h_dot,
                 model_label: m_label,
                 context_pct: usage.pct(),
@@ -311,25 +347,31 @@ impl Render for ComposerView {
                 active_turn,
                 is_draft,
                 project_name,
-                access_key: &access_key,
+                branch_name,
+                access_label,
                 access_open: self.active_popover == Some(ComposerPopover::Access),
             },
             &this_ent,
             &palette,
         );
 
+        let pop_kind = self.active_popover;
         v_flex()
+            .relative()
             .w_full()
             .max_w(px(704.0))
             .mx_auto()
             .px(px(24.0))
             .pt(px(6.0))
             .pb(px(14.0))
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                if this.active_popover.is_some() {
-                    this.close_popover(cx);
-                }
-            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| this.dismissed_popover = None),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| this.dismissed_popover = None),
+            )
             .on_action(
                 cx.listener(|this, _: &crate::shell::DismissOverlay, _, cx| {
                     if this.active_popover.is_some() {
@@ -339,9 +381,6 @@ impl Render for ComposerView {
                     }
                 }),
             )
-            .when_some(popover_el, |d, pop| {
-                d.child(div().mb(px(6.0)).w_full().child(pop))
-            })
             .when(!queued.is_empty(), |d| {
                 d.child(render_queued_drawer(
                     &queued,
@@ -353,5 +392,32 @@ impl Render for ComposerView {
             })
             .child(pill)
             .child(under_row)
+            .when_some(popover_el, |d, pop| {
+                let is_right = pop_kind == Some(ComposerPopover::Access);
+                let is_full = matches!(
+                    pop_kind,
+                    Some(ComposerPopover::Plus | ComposerPopover::Slash | ComposerPopover::Mention)
+                );
+                d.child(
+                    div()
+                        .id(gpui::SharedString::from(format!(
+                            "composer-popover-anchor-{slot_tag}"
+                        )))
+                        .absolute()
+                        .bottom(px(142.0))
+                        .when(!is_right, |p| p.left(px(24.0)))
+                        .when(is_right || is_full, |p| p.right(px(24.0)))
+                        .occlude()
+                        .on_mouse_down_out(cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
+                            if let Some(prev) = this.active_popover.take() {
+                                if ev.button == MouseButton::Left {
+                                    this.dismissed_popover = Some(prev);
+                                }
+                                cx.notify();
+                            }
+                        }))
+                        .child(pop),
+                )
+            })
     }
 }

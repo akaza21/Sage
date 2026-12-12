@@ -77,6 +77,22 @@ impl BackendRuntime {
             .create_chat_with_parent(project_id, &layout, None)
     }
 
+    /// Creates a standalone chat without requiring a registered user project folder.
+    pub fn create_private_chat(&self) -> AppResult<String> {
+        let chat_id = uuid::Uuid::new_v4().to_string();
+        let current = self
+            .inner
+            .database
+            .active_project_id()?
+            .map(|pid| self.current_layout_for(&pid));
+        sage_workbench_store::create_private_chat(
+            &self.inner.database,
+            current.as_ref(),
+            &chat_id,
+        )?;
+        Ok(chat_id)
+    }
+
     pub fn rename_chat(&self, project_id: &str, chat_id: &str, title: &str) -> AppResult<()> {
         let layout = self.current_layout_for(project_id);
         self.inner.database.rename_chat(&RenameChatRequest {
@@ -181,6 +197,7 @@ impl BackendRuntime {
                 )
                 .await
             {
+                tracing::warn!(%project_id, %chat_id, %binding_id, %err, "send_prompt_inner failed");
                 rt.emit(BackendEvent::Toast {
                     message: format!("Send failed: {err}"),
                     is_error: true,
@@ -257,11 +274,7 @@ impl BackendRuntime {
             project_id: proj_id.clone(),
             generation,
         };
-        let admitted = self
-            .inner
-            .acp
-            .resolve_session_binding(&binding)
-            .map_err(|e| AppError::InvalidRequest(format!("binding unavailable: {e:?}")))?;
+        let admitted = self.resolve_binding_or_heal(&binding).await?;
         let project_root = admitted
             .project_root(&self.inner.database, &roots)
             .map_err(|e| AppError::InvalidRequest(format!("root admission failed: {e:?}")))?;
@@ -334,11 +347,7 @@ impl BackendRuntime {
             (started.session_id, epoch)
         };
 
-        let admitted_act = self
-            .inner
-            .acp
-            .resolve_session_binding(&binding)
-            .map_err(|e| AppError::InvalidRequest(format!("binding unavailable: {e:?}")))?;
+        let admitted_act = self.resolve_binding_or_heal(&binding).await?;
         let activate = ActivateSessionCommand {
             project_id: proj_id.clone(),
             chat_id: chat_typed.clone(),
@@ -354,7 +363,15 @@ impl BackendRuntime {
             .acp
             .activate_session(admitted_act, activate, project_root)
             .await
-            .map_err(|e| AppError::InvalidRequest(format!("activate session failed: {e:?}")))?;
+            .map_err(|e| super::model_discovery::format_activation_error(self, binding_id, e))?;
+
+        super::model_discovery::apply_session_access_mode(
+            &self.inner,
+            &owner,
+            binding_id,
+            access_mode,
+        )
+        .await?;
 
         let fresh = self
             .inner
@@ -384,24 +401,32 @@ impl BackendRuntime {
         Ok(())
     }
 
-    fn current_layout_for(&self, project_id: &str) -> ProjectLayoutRequest {
-        if let Ok(snap) = self.bootstrap()
-            && snap.project.as_ref().is_some_and(|p| p.id == project_id)
-        {
-            return ProjectLayoutRequest {
-                project_id: project_id.to_owned(),
-                tabs: snap.tabs,
-                active_tab_id: snap.active_tab_id,
-                selected_root_id: snap.selected_root_id,
-                selected_resource: snap.selected_resource,
-            };
+    async fn resolve_binding_or_heal(
+        &self,
+        binding: &BindingId,
+    ) -> AppResult<sage_acp_service::AdmittedBindingRecord<'_>> {
+        if let Ok(record) = self.inner.acp.resolve_session_binding(binding) {
+            return Ok(record);
         }
+        let rt = self.clone();
+        let _ = tokio::task::spawn_blocking(move || rt.rediscover_harnesses_blocking()).await;
+        self.inner
+            .acp
+            .resolve_session_binding(binding)
+            .map_err(|e| AppError::InvalidRequest(format!("binding unavailable: {e:?}")))
+    }
+
+    fn current_layout_for(&self, project_id: &str) -> ProjectLayoutRequest {
+        let matched = self
+            .bootstrap()
+            .ok()
+            .filter(|s| s.project.as_ref().is_some_and(|p| p.id == project_id));
         ProjectLayoutRequest {
             project_id: project_id.to_owned(),
-            tabs: Vec::new(),
-            active_tab_id: None,
-            selected_root_id: None,
-            selected_resource: None,
+            tabs: matched.as_ref().map(|s| s.tabs.clone()).unwrap_or_default(),
+            active_tab_id: matched.as_ref().and_then(|s| s.active_tab_id.clone()),
+            selected_root_id: matched.as_ref().and_then(|s| s.selected_root_id.clone()),
+            selected_resource: matched.and_then(|s| s.selected_resource),
         }
     }
 }

@@ -8,7 +8,7 @@ use gpui_component::{StyledExt as _, h_flex};
 use sage_domain::harness::{HarnessBrand, HarnessDefinition};
 
 use super::ui::{meta_kv, status_badge, subcard};
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, harness_brand_icon};
 
 pub(super) fn render_harness_card(
     harness: &HarnessDefinition,
@@ -41,13 +41,7 @@ pub(super) fn render_harness_card(
                         .items_center()
                         .gap_2()
                         .min_w_0()
-                        .child(
-                            div()
-                                .size(px(9.0))
-                                .rounded_full()
-                                .bg(dot_color)
-                                .flex_shrink_0(),
-                        )
+                        .child(harness_brand_icon(harness.brand, 16.0, dot_color))
                         .child(
                             div()
                                 .text_sm()

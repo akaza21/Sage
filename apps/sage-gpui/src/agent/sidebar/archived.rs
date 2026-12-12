@@ -21,24 +21,30 @@ pub(super) fn render_archived_view(
     sidebar: &Entity<AgentSidebar>,
     filter: &Entity<InputState>,
     confirm_delete: Option<&(String, String)>,
-    projects: &[ProjectListItem],
+    containers: (&[ProjectListItem], &[ProjectListItem]),
     palette: SagePalette,
     cx: &App,
 ) -> Div {
+    let (projects, unscoped_chats) = containers;
     let needle = filter.read(cx).value().trim().to_lowercase();
     let mut rows = Vec::new();
-    for project in projects {
+    for project in projects.iter().chain(unscoped_chats.iter()) {
+        let project_label = if project.name.is_empty() {
+            "No project".to_owned()
+        } else {
+            project.name.clone()
+        };
         for chat in &project.rail_archived {
             if rows.len() >= MAX_RAIL_CHATS {
                 break;
             }
             if needle.is_empty()
                 || chat.title.to_lowercase().contains(&needle)
-                || project.name.to_lowercase().contains(&needle)
+                || project_label.to_lowercase().contains(&needle)
             {
                 rows.push((
                     project.id.clone(),
-                    project.name.clone(),
+                    project_label.clone(),
                     chat.id.clone(),
                     chat.title.clone(),
                 ));

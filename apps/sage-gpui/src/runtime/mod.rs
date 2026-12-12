@@ -11,11 +11,11 @@ mod model_discovery;
 mod passwords;
 mod workspace;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use sage_acp_core::ProjectionChangedV1;
+use sage_acp_core::{DisplayVersionCache, ProjectionChangedV1};
 use sage_acp_runtime::{NotificationError, NotificationSink, NotificationSinkFuture};
 use sage_acp_service::{AcpService, BindingRegistry, ServiceHostConfig};
 use sage_acp_store::open_migrated_database;
@@ -83,6 +83,7 @@ pub(super) struct RuntimeInner {
     pub settings: SettingsStore,
     pub acp: AcpService,
     pub harnesses: HarnessCatalog,
+    pub harness_version_cache: DisplayVersionCache,
     pub terminals: TerminalSessionPort,
     pub passwords: sage_browser::PasswordsState,
     pub vault_provider: Mutex<ExternalVaultProvider>,
@@ -149,6 +150,7 @@ impl BackendRuntime {
                 settings,
                 acp,
                 harnesses,
+                harness_version_cache: DisplayVersionCache::default(),
                 terminals: TerminalSessionPort::desktop(),
                 passwords,
                 vault_provider,
@@ -204,29 +206,55 @@ impl BackendRuntime {
             .bootstrap_snapshot_with_catalog(&self.inner.harnesses)
     }
 
-    /// Runs non-blocking CLI harness presence + version discovery on a background thread.
+    /// Runs 2-phase CLI harness presence + version discovery synchronously.
+    ///
+    /// Phase 1 finds executables and marks them detecting; Phase 2 probes versions per binary
+    /// so bindings that require version verification (Claude Code, Antigravity, Pi, OpenCode)
+    /// are admitted into `BindingRegistry` as soon as each probe completes.
+    pub fn rediscover_harnesses_blocking(&self) {
+        let _lock = self.inner.harnesses.lock_rediscovery();
+        let saved = self.inner.settings.harness_overrides().unwrap_or_default();
+        let mut config_dirs = BTreeMap::new();
+        let mut overrides: HashMap<String, PathBuf> = HashMap::new();
+        for ov in saved {
+            if let Some(dir) = ov.config_dir {
+                config_dirs.insert(ov.harness_id.clone(), dir);
+            }
+            if let Some(path) = ov.binary_path {
+                overrides.insert(ov.harness_id, PathBuf::from(path));
+            }
+        }
+        self.inner.harnesses.apply_overrides(config_dirs);
+
+        let presence =
+            sage_acp_core::discover_installed_harness_presence_with_overrides(&overrides);
+        self.inner
+            .harnesses
+            .apply_presence_with_sources(presence.clone());
+        self.emit(BackendEvent::HarnessesUpdated);
+
+        let discovered = sage_acp_core::enrich_installed_harness_versions_each_with_sources(
+            &presence,
+            &self.inner.harness_version_cache,
+            |(probed, source)| {
+                self.inner
+                    .harnesses
+                    .apply_probed_with_source(probed, *source);
+                self.emit(BackendEvent::HarnessesUpdated);
+            },
+        );
+        self.inner
+            .harnesses
+            .apply_discovery_with_sources(discovered);
+        self.emit(BackendEvent::HarnessesUpdated);
+    }
+
+    /// Runs non-blocking 2-phase CLI harness discovery on a background thread.
     pub fn spawn_harness_discovery(&self) {
         let rt = self.clone();
         std::thread::Builder::new()
             .name("sage-harness-discovery".into())
-            .spawn(move || {
-                let _lock = rt.inner.harnesses.lock_rediscovery();
-                let overrides: HashMap<String, PathBuf> = rt
-                    .inner
-                    .settings
-                    .harness_overrides()
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter_map(|ov| {
-                        ov.binary_path
-                            .map(|path| (ov.harness_id, PathBuf::from(path)))
-                    })
-                    .collect();
-                let discovered =
-                    sage_acp_core::discover_installed_harness_presence_with_overrides(&overrides);
-                rt.inner.harnesses.apply_discovery_with_sources(discovered);
-                rt.emit(BackendEvent::HarnessesUpdated);
-            })
+            .spawn(move || rt.rediscover_harnesses_blocking())
             .ok();
     }
 

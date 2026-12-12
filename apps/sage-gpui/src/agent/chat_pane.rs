@@ -20,7 +20,7 @@ use gpui_component::v_flex;
 use sage_acp_store::ItemContent;
 
 use self::approval::{PermissionTarget, deny_and_send_alternative};
-use self::draft::render_draft_view;
+use self::draft::{DraftViewProps, render_draft_view};
 use self::header::{render_find_bar, render_header};
 use self::items::FindHighlight;
 use self::turn::render_turn;
@@ -218,15 +218,33 @@ impl Render for ChatPane {
 
         let s = self.state.read(cx);
         let palette = SagePalette::for_ui_theme(s.theme);
+        let is_split = s.split_chats.is_some();
         let loaded = chat_id.as_deref().and_then(|id| s.chat_pages.get(id));
-        let hdr = render_header(
-            &self.state,
-            self.slot,
-            s,
-            chat_id.as_deref(),
-            loaded,
-            &palette,
-        );
+        let hdr = is_split.then(|| {
+            render_header(
+                &self.state,
+                self.slot,
+                s,
+                chat_id.as_deref(),
+                loaded,
+                &palette,
+            )
+        });
+        let draft_props = DraftViewProps {
+            slot_tag,
+            project_label: if s.is_active_project_private() {
+                "Choose project".into()
+            } else {
+                s.active_project
+                    .as_ref()
+                    .map(|p| p.name.clone())
+                    .unwrap_or_else(|| "Choose project".into())
+            },
+            harness_label: s
+                .selected_harness()
+                .map(|h| h.name.clone())
+                .unwrap_or_else(|| "No harness".into()),
+        };
         let body: AnyElement = match loaded {
             Some(chat) if !chat.view.turns.is_empty() => {
                 let mut scroll = v_flex()
@@ -278,7 +296,7 @@ impl Render for ChatPane {
                     .child(self.composer.clone())
                     .into_any_element()
             }
-            _ => render_draft_view(slot_tag, &self.composer, &palette),
+            _ => render_draft_view(&draft_props, &self.state, &self.composer, &palette),
         };
 
         let focus_st = self.state.clone();
@@ -297,7 +315,7 @@ impl Render for ChatPane {
                     });
                 }
             })
-            .child(hdr)
+            .when_some(hdr, |this, header| this.child(header))
             .child(
                 v_flex()
                     .flex_1()

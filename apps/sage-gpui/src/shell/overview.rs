@@ -66,7 +66,7 @@ pub(super) fn render_overview_dialog(
     let model_label = format!(
         "{} · {}",
         snap.selected_model_id.as_deref().unwrap_or("Default"),
-        crate::state::access_mode_label(&snap.selected_access_mode)
+        snap.effective_access_label()
     );
     let workspace_label = snap
         .active_project

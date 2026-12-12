@@ -22,6 +22,7 @@ pub(super) struct ListViewParams<'a> {
     pub(super) rail_tab: SidebarRailTab,
     pub(super) group_by: SidebarGroupBy,
     pub(super) projects: &'a [ProjectListItem],
+    pub(super) unscoped_chats: &'a [ProjectListItem],
     pub(super) active_cid: Option<&'a str>,
     pub(super) split_ids: Option<(&'a str, &'a str)>,
     pub(super) done_ids: &'a HashSet<String>,
@@ -30,11 +31,13 @@ pub(super) struct ListViewParams<'a> {
     pub(super) now_ms: i64,
 }
 
-pub(super) fn sorted_chats(
-    projects: &[ProjectListItem],
-) -> Vec<(&ProjectListItem, &AgentRailChat)> {
+pub(super) fn sorted_chats<'a>(
+    projects: &'a [ProjectListItem],
+    unscoped_chats: &'a [ProjectListItem],
+) -> Vec<(&'a ProjectListItem, &'a AgentRailChat)> {
     let mut all: Vec<(&ProjectListItem, &AgentRailChat)> = projects
         .iter()
+        .chain(unscoped_chats.iter())
         .flat_map(|p| {
             p.rail_chats
                 .iter()
@@ -49,12 +52,14 @@ pub(super) fn sorted_chats(
 
 pub(super) fn collect_done_rows(
     projects: &[ProjectListItem],
+    unscoped_chats: &[ProjectListItem],
     done_ids: &HashSet<String>,
     show_timestamps: bool,
     now_ms: i64,
 ) -> Vec<(String, String, String)> {
     projects
         .iter()
+        .chain(unscoped_chats.iter())
         .flat_map(|p| p.rail_chats.iter().filter(|c| done_ids.contains(&c.id)))
         .take(MAX_RAIL_CHATS)
         .map(|c| {
@@ -110,13 +115,13 @@ impl AgentSidebar {
                 palette,
                 cx.listener(|this, _, _, cx| this.new_chat_in_project(None, cx)),
             ));
-            for (project, chat) in sorted_chats(params.projects)
+            for (project, chat) in sorted_chats(params.projects, params.unscoped_chats)
                 .into_iter()
                 .filter(|(_, c)| !params.done_ids.contains(&c.id))
             {
                 ctx.scope = "flat";
                 ctx.project_id = &project.id;
-                ctx.subtitle = Some(&project.name);
+                ctx.subtitle = (!project.name.is_empty()).then_some(project.name.as_str());
                 ctx.indent = false;
                 list = list.child(self.render_chat_row(chat, false, &ctx, palette, cx));
             }
@@ -127,7 +132,7 @@ impl AgentSidebar {
             let mut running = Vec::new();
             let mut idle = Vec::new();
             let mut done = Vec::new();
-            for (project, chat) in sorted_chats(params.projects) {
+            for (project, chat) in sorted_chats(params.projects, params.unscoped_chats) {
                 if params.done_ids.contains(&chat.id) {
                     done.push((project, chat));
                 } else if self.rail_statuses.get(&chat.id).is_some_and(|v| v.live) {
@@ -145,7 +150,7 @@ impl AgentSidebar {
                 for (project, chat) in group {
                     ctx.scope = scope;
                     ctx.project_id = &project.id;
-                    ctx.subtitle = Some(&project.name);
+                    ctx.subtitle = (!project.name.is_empty()).then_some(project.name.as_str());
                     ctx.indent = false;
                     list = list.child(self.render_chat_row(chat, is_done, &ctx, palette, cx));
                 }
@@ -156,6 +161,7 @@ impl AgentSidebar {
         let pinned: Vec<(&ProjectListItem, &AgentRailChat)> = params
             .projects
             .iter()
+            .chain(params.unscoped_chats.iter())
             .flat_map(|p| {
                 p.rail_chats
                     .iter()
@@ -246,7 +252,13 @@ impl AgentSidebar {
                 palette,
                 cx.listener(|this, _, _, cx| this.new_chat_in_project(None, cx)),
             ));
-            for (project, chat) in params
+            let standalone = params.unscoped_chats.iter().flat_map(|p| {
+                p.rail_chats
+                    .iter()
+                    .filter(|c| !c.pinned && !params.done_ids.contains(&c.id))
+                    .map(move |c| (p, c, false))
+            });
+            let collapsed_proj = params
                 .projects
                 .iter()
                 .filter(|p| !self.expanded_projects.contains(&p.id))
@@ -254,13 +266,13 @@ impl AgentSidebar {
                     p.rail_chats
                         .iter()
                         .filter(|c| !c.pinned && !params.done_ids.contains(&c.id))
-                        .map(move |c| (p, c))
-                })
-                .take(PROJECT_PREVIEW_LIMIT)
-            {
+                        .map(move |c| (p, c, true))
+                });
+            for (project, chat, show_sub) in standalone.chain(collapsed_proj).take(MAX_RAIL_CHATS) {
                 ctx.scope = "ext";
                 ctx.project_id = &project.id;
-                ctx.subtitle = Some(&project.name);
+                ctx.subtitle =
+                    (show_sub && !project.name.is_empty()).then_some(project.name.as_str());
                 ctx.indent = false;
                 list = list.child(self.render_chat_row(chat, false, &ctx, palette, cx));
             }

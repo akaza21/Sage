@@ -12,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use gpui::{Context, Task};
+use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_domain::chat::{AgentChatSplit, WorkbenchLayout, WorkbenchWindowMode};
 use sage_domain::harness::HarnessDefinition;
 use sage_domain::project::{ProjectListItem, ProjectSummary};
@@ -23,7 +24,11 @@ use sage_workbench_store::UiTheme;
 use crate::runtime::{BackendEvent, BackendRuntime};
 
 pub use changes::chat_edited_files;
-pub use composer::{DRAFT_CHAT_KEY, MAX_ATTACHMENTS, access_mode_from_key, access_mode_label};
+pub use composer::{
+    DRAFT_CHAT_KEY, MAX_ATTACHMENTS, access_mode_label, access_mode_to_key,
+    resolve_harness_access_mode,
+};
+pub use navigation::prompt_open_project_folder;
 pub use types::*;
 
 const RAIL_REFRESH_MIN_INTERVAL: Duration = Duration::from_millis(250);
@@ -34,6 +39,7 @@ pub struct WorkbenchState {
     pub window_mode: WorkbenchWindowMode,
     pub theme: UiTheme,
     pub projects: Vec<ProjectListItem>,
+    pub unscoped_chats: Vec<ProjectListItem>,
     pub active_project: Option<ProjectSummary>,
     pub active_chat_id: Option<String>,
     pub split_chats: Option<AgentChatSplit>,
@@ -41,7 +47,7 @@ pub struct WorkbenchState {
     pub harnesses: Vec<HarnessDefinition>,
     pub selected_harness_id: Option<String>,
     pub selected_model_id: Option<String>,
-    pub selected_access_mode: String,
+    pub selected_access_mode: Option<SessionAccessMode>,
     pub repositories: ProjectRepositoryStatus,
     pub turn_changes: Vec<FileChange>,
     pub editor_tabs: Vec<EditorTab>,
@@ -102,6 +108,7 @@ impl WorkbenchState {
             window_mode,
             theme,
             projects: Vec::new(),
+            unscoped_chats: Vec::new(),
             active_project: None,
             active_chat_id: None,
             split_chats: None,
@@ -109,7 +116,7 @@ impl WorkbenchState {
             harnesses: Vec::new(),
             selected_harness_id: None,
             selected_model_id: None,
-            selected_access_mode: "workspace".into(),
+            selected_access_mode: None,
             repositories: ProjectRepositoryStatus {
                 roots: Vec::new(),
                 truncated: false,
@@ -157,20 +164,29 @@ impl WorkbenchState {
         this
     }
 
+    pub fn all_chat_containers(&self) -> impl Iterator<Item = &ProjectListItem> {
+        self.projects.iter().chain(self.unscoped_chats.iter())
+    }
+
+    pub fn is_active_project_private(&self) -> bool {
+        self.active_project
+            .as_ref()
+            .is_some_and(|p| self.unscoped_chats.iter().any(|u| u.id == p.id))
+    }
+
     pub fn reload_bootstrap(&mut self) {
         if let Ok(snap) = self.runtime.bootstrap() {
             let prev_project = self.active_project.as_ref().map(|p| p.id.clone());
             self.projects = snap.projects;
+            self.unscoped_chats = snap.unscoped_chats;
             self.active_project = snap.project;
             self.harnesses = self.runtime.harness_definitions();
-            if self.selected_harness_id.is_none() {
-                self.selected_harness_id = snap
-                    .selected_harness_id
-                    .or_else(|| self.harnesses.first().map(|h| h.id.clone()));
-            }
-            if self.selected_model_id.is_none() {
-                self.selected_model_id = snap.selected_model_id;
-            }
+            let defaults = self.runtime.settings().new_chat_defaults().ok();
+            let preferred = snap
+                .selected_harness_id
+                .map(|h| (h, snap.selected_model_id))
+                .or_else(|| defaults.and_then(|d| d.harness_id.map(|h| (h, d.model_id))));
+            self.sync_selected_harness_and_model(preferred);
             let same_project = prev_project
                 .as_deref()
                 .zip(self.active_project.as_ref().map(|p| p.id.as_str()))
@@ -202,6 +218,7 @@ impl WorkbenchState {
                     self.active_chat_id = self
                         .projects
                         .iter()
+                        .chain(self.unscoped_chats.iter())
                         .find(|p| p.id == project.id)
                         .and_then(|p| p.rail_chats.first())
                         .map(|c| c.id.clone());
@@ -280,14 +297,7 @@ impl WorkbenchState {
             }
             BackendEvent::HarnessesUpdated => {
                 self.harnesses = self.runtime.harness_definitions();
-                if self.selected_harness_id.is_none() {
-                    self.selected_harness_id = self
-                        .harnesses
-                        .iter()
-                        .find(|h| h.install_state == "available")
-                        .or_else(|| self.harnesses.first())
-                        .map(|h| h.id.clone());
-                }
+                self.sync_selected_harness_and_model(None);
             }
             BackendEvent::Toast { message, is_error } => {
                 self.push_toast(message, is_error);
@@ -323,6 +333,7 @@ impl WorkbenchState {
     fn refresh_rail_snapshot(&mut self) {
         if let Ok(snap) = self.runtime.bootstrap() {
             self.projects = snap.projects;
+            self.unscoped_chats = snap.unscoped_chats;
             if !snap.turn_changes.is_empty() {
                 self.turn_changes = snap.turn_changes;
             }

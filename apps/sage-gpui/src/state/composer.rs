@@ -2,7 +2,7 @@
 //! storage, and canonical access-mode helpers.
 
 use gpui::Context;
-use sage_acp_protocol::access_mode::SessionAccessMode;
+use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode};
 
 use super::{
     ComposerAttachment, ComposerContextChip, MAX_CONTEXT_CHIPS, MAX_QUEUED_CHATS,
@@ -13,27 +13,99 @@ pub const MAX_ATTACHMENTS: usize = 8;
 pub const MAX_DRAFT_CHATS: usize = 16;
 pub const DRAFT_CHAT_KEY: &str = "__draft__";
 
-/// Single canonical mapping from UI access-mode key to ACP `SessionAccessMode`.
-pub fn access_mode_from_key(key: &str) -> SessionAccessMode {
-    match key {
-        "readOnly" => SessionAccessMode::ReadOnly,
-        "ask" => SessionAccessMode::Ask,
-        "fullAccess" => SessionAccessMode::FullAccess,
-        _ => SessionAccessMode::WorkspaceWrite,
+/// Canonical UI key for an ACP `SessionAccessMode`.
+pub fn access_mode_to_key(mode: SessionAccessMode) -> &'static str {
+    match mode {
+        SessionAccessMode::ReadOnly => "readOnly",
+        SessionAccessMode::Ask => "ask",
+        SessionAccessMode::WorkspaceWrite => "workspaceWrite",
+        SessionAccessMode::AcceptEdits => "acceptEdits",
+        SessionAccessMode::Plan => "plan",
+        SessionAccessMode::Auto => "auto",
+        SessionAccessMode::FullAccess => "fullAccess",
     }
 }
 
-/// Human-readable label for the composer access-mode pill.
-pub fn access_mode_label(key: &str) -> &'static str {
-    match key {
-        "readOnly" => "Read-only",
-        "ask" => "Ask first",
-        "fullAccess" => "Full access",
-        _ => "Workspace edits",
+/// Fallback human-readable label for an ACP `SessionAccessMode`.
+pub fn access_mode_label(mode: SessionAccessMode) -> &'static str {
+    match mode {
+        SessionAccessMode::ReadOnly => "Read-only",
+        SessionAccessMode::Ask => "Ask each time",
+        SessionAccessMode::WorkspaceWrite => "Workspace edits",
+        SessionAccessMode::AcceptEdits => "Accept edits",
+        SessionAccessMode::Plan => "Plan",
+        SessionAccessMode::Auto => "Auto",
+        SessionAccessMode::FullAccess => "Full access",
     }
+}
+
+/// Resolves the effective ACP access mode against a harness's admitted modes.
+///
+/// When `requested` is `None`, selects the harness's native fallback default.
+/// When `requested` is `Some(mode)` (or `plan_mode` is enabled), never silently
+/// widens a restrictive choice into a broader mode such as `Auto` or `FullAccess`.
+pub fn resolve_harness_access_mode(
+    admitted: &[AccessModeCapability],
+    requested: Option<SessionAccessMode>,
+    plan_mode: bool,
+) -> SessionAccessMode {
+    use SessionAccessMode as M;
+    let fallback = || {
+        admitted
+            .iter()
+            .find(|m| m.fallback)
+            .or_else(|| admitted.first())
+            .map(|m| m.id)
+    };
+    let wanted = if plan_mode { Some(M::Plan) } else { requested };
+    if admitted.is_empty() {
+        return wanted.unwrap_or(M::ReadOnly);
+    }
+    let Some(req) = wanted else {
+        return fallback().unwrap_or(M::ReadOnly);
+    };
+    if admitted.iter().any(|m| m.id == req) {
+        return req;
+    }
+    let candidates: &[M] = match req {
+        M::ReadOnly => &[M::Plan, M::Ask],
+        M::Plan => &[M::ReadOnly, M::Ask],
+        M::Ask => &[M::ReadOnly, M::Plan],
+        M::WorkspaceWrite => &[M::AcceptEdits, M::Ask, M::ReadOnly, M::Plan],
+        M::AcceptEdits => &[M::Ask, M::ReadOnly, M::Plan],
+        M::Auto => &[M::WorkspaceWrite, M::AcceptEdits, M::Ask, M::ReadOnly],
+        M::FullAccess => &[
+            M::Auto,
+            M::WorkspaceWrite,
+            M::AcceptEdits,
+            M::Ask,
+            M::ReadOnly,
+        ],
+    };
+    candidates
+        .iter()
+        .copied()
+        .find(|c| admitted.iter().any(|m| m.id == *c))
+        .or_else(fallback)
+        .unwrap_or(req)
 }
 
 impl WorkbenchState {
+    pub fn effective_access_mode(&self, plan_mode: bool) -> SessionAccessMode {
+        let admitted = self
+            .selected_harness()
+            .map(|h| h.access_modes.as_slice())
+            .unwrap_or(&[]);
+        resolve_harness_access_mode(admitted, self.selected_access_mode, plan_mode)
+    }
+
+    pub fn effective_access_label(&self) -> String {
+        let mode = self.effective_access_mode(false);
+        self.selected_harness()
+            .and_then(|h| h.access_modes.iter().find(|m| m.id == mode))
+            .map(|m| m.label.clone())
+            .unwrap_or_else(|| access_mode_label(mode).to_owned())
+    }
     pub fn attachments_for(&self, chat_key: &str) -> &[ComposerAttachment] {
         self.composer_attachments
             .get(chat_key)
