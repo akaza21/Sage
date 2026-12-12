@@ -1,15 +1,78 @@
 //! On-demand Codex live model discovery before starting a Codex ACP session.
 
+use sage_acp_core::{AvailableCommand, CommandDispatch, CommandMark, Prompt, SessionAction};
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::contract::ProjectGeneration;
 use sage_acp_protocol::intent::{BindingId, ModelId};
 use sage_acp_protocol::scheduler::RuntimeOwner;
-use sage_acp_protocol::session_config::{ConfigIntent, ModeSelection};
+use sage_acp_protocol::session_config::{
+    ConfigId, ConfigIntent, ConfigKind, ConfigMutation, ConfigValue, ModeSelection, SessionConfig,
+    SessionConfigOverlay,
+};
 use sage_acp_service::{
     AdmittedBindingRecord, BindingProjectRoot, CodexDiscoveryWindow, GetCodexDiscoveryRequest,
     ProjectRoots,
 };
 use sage_core::error::{AppError, AppResult};
+use sage_db::database::Database;
+use sage_project::{ProjectRootAcquisitionError, ProjectRootAuthority};
+use sage_workbench_store::ProjectRegistryStore;
+
+pub(super) struct DirectProjectRoots {
+    pub(super) project_id: sage_acp_protocol::contract::SageProjectId,
+    pub(super) generation: ProjectGeneration,
+}
+
+impl ProjectRoots for DirectProjectRoots {
+    fn project_id(&self) -> &sage_acp_protocol::contract::SageProjectId {
+        &self.project_id
+    }
+
+    fn root_authority(
+        &self,
+        database: &Database,
+        root_id: &sage_acp_protocol::contract::SageRootId,
+    ) -> Result<ProjectRootAuthority, ProjectRootAcquisitionError> {
+        database.project_root_authority_for(&self.project_id, self.generation, root_id)
+    }
+}
+
+pub struct SendPromptRequest {
+    pub project_id: String,
+    pub chat_id: String,
+    pub binding_id: String,
+    pub model_id: Option<String>,
+    pub effort: Option<String>,
+    pub access_mode: SessionAccessMode,
+    pub prompt_text: String,
+}
+
+pub(super) fn resolve_launch_effort_choice(
+    inner: &super::RuntimeInner,
+    admitted: &AdmittedBindingRecord<'_>,
+    project_root: &BindingProjectRoot,
+    parsed_model: Option<&ModelId>,
+    effort: Option<&str>,
+) -> AppResult<Option<sage_acp_service::LaunchEffortChoice>> {
+    let Some(effort) = effort.map(str::trim).filter(|e| !e.is_empty()) else {
+        return Ok(None);
+    };
+    let model = inner
+        .acp
+        .launch_model(admitted, project_root, parsed_model)
+        .ok_or_else(|| {
+            AppError::InvalidRequest("Model metadata unavailable to apply thinking effort.".into())
+        })?;
+    let choice = admitted
+        .launch_effort_choice(&model, effort)
+        .ok_or_else(|| {
+            AppError::InvalidRequest(format!(
+                "Model '{}' does not offer thinking effort '{effort}'.",
+                model.name
+            ))
+        })?;
+    Ok(Some(choice))
+}
 
 pub(super) fn format_activation_error(
     rt: &super::BackendRuntime,
@@ -40,6 +103,21 @@ pub(super) fn format_activation_error(
     AppError::InvalidRequest(format!("activate session failed: {err:?}"))
 }
 
+async fn wait_live_session_config(
+    inner: &super::RuntimeInner,
+    owner: &RuntimeOwner,
+) -> Option<SessionConfigOverlay> {
+    let mut overlay = inner.acp.live_session_config(owner).filter(|o| !o.removed);
+    for _ in 0..80 {
+        if overlay.is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        overlay = inner.acp.live_session_config(owner).filter(|o| !o.removed);
+    }
+    overlay
+}
+
 pub(super) async fn apply_session_access_mode(
     inner: &super::RuntimeInner,
     owner: &RuntimeOwner,
@@ -49,15 +127,7 @@ pub(super) async fn apply_session_access_mode(
     let Some(native) = sage_acp_core::session_mode(binding_id, access_mode) else {
         return Ok(());
     };
-    let mut overlay = inner.acp.live_session_config(owner).filter(|o| !o.removed);
-    for _ in 0..80 {
-        if overlay.is_some() {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-        overlay = inner.acp.live_session_config(owner).filter(|o| !o.removed);
-    }
-    let Some(overlay) = overlay else {
+    let Some(overlay) = wait_live_session_config(inner, owner).await else {
         return Err(AppError::InvalidRequest(
             "Timed out waiting for harness session configuration.".into(),
         ));
@@ -162,4 +232,192 @@ pub(super) async fn resolve_launch_model_for_session(
         None
     };
     Ok((resolved, true))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum EffortSelection {
+    Current,
+    PendingUnreported,
+    NotOffered,
+    Change(ConfigMutation),
+}
+
+fn is_effort_key(key: &str) -> bool {
+    matches!(key, "effort" | "thought_level")
+}
+
+/// Evaluates whether `config` already matches `effort` (or the session default when `None`),
+/// is still waiting on an unreported effort option (e.g. resumed Codex session), does not
+/// offer it, or needs a `ConfigMutation`.
+pub fn select_effort_option(config: &SessionConfig, effort: Option<&str>) -> EffortSelection {
+    let explicit = effort.map(str::trim).filter(|e| !e.is_empty());
+    let Some(option) = config.config_options.as_slice().iter().find(|opt| {
+        opt.category
+            .as_ref()
+            .is_some_and(|c| is_effort_key(c.as_str()))
+            || is_effort_key(opt.id.as_str())
+    }) else {
+        if config
+            .unreported
+            .as_slice()
+            .iter()
+            .any(|id| is_effort_key(id.as_str()))
+        {
+            return EffortSelection::PendingUnreported;
+        }
+        return if explicit.is_some() {
+            EffortSelection::NotOffered
+        } else {
+            EffortSelection::Current
+        };
+    };
+    let target = match explicit {
+        Some(eff) => eff,
+        None => {
+            if let Some(def) = option.default_value.as_ref() {
+                def.as_str()
+            } else if let Ok(def_id) = ConfigId::new("value", "default")
+                && config
+                    .validate_value(option.id.as_str(), &ConfigValue::Select { value: def_id })
+                    .is_ok()
+            {
+                "default"
+            } else {
+                return EffortSelection::Current;
+            }
+        }
+    };
+    if let ConfigKind::Select { current_value, .. } = &option.kind
+        && current_value.as_str() == target
+    {
+        return EffortSelection::Current;
+    }
+    let Ok(id) = ConfigId::new("value", target) else {
+        return EffortSelection::NotOffered;
+    };
+    let value = ConfigValue::Select { value: id };
+    if config.validate_value(option.id.as_str(), &value).is_err() {
+        return EffortSelection::NotOffered;
+    }
+    EffortSelection::Change(ConfigMutation::Option {
+        config_id: option.id.clone(),
+        value,
+    })
+}
+
+/// Applies the requested thinking effort (or resets to default when `None`) on an active session.
+pub(super) async fn apply_session_effort(
+    inner: &super::RuntimeInner,
+    owner: &RuntimeOwner,
+    effort: Option<&str>,
+) -> AppResult<()> {
+    let explicit = effort.map(str::trim).filter(|e| !e.is_empty());
+    let mut overlay = None;
+    for _ in 0..80 {
+        let cur = inner.acp.live_session_config(owner).filter(|o| !o.removed);
+        if let Some(o) = cur
+            && select_effort_option(&o.config, explicit) != EffortSelection::PendingUnreported
+        {
+            overlay = Some(o);
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    let Some(overlay) = overlay else {
+        return if explicit.is_some() {
+            Err(AppError::InvalidRequest(
+                "Timed out waiting for harness thinking effort options.".into(),
+            ))
+        } else {
+            Ok(())
+        };
+    };
+    let label = explicit.unwrap_or("default");
+    let mutation = match select_effort_option(&overlay.config, explicit) {
+        EffortSelection::Current => return Ok(()),
+        EffortSelection::PendingUnreported => {
+            return Err(AppError::InvalidRequest(
+                "Timed out waiting for harness thinking effort options.".into(),
+            ));
+        }
+        EffortSelection::NotOffered => {
+            return Err(AppError::InvalidRequest(format!(
+                "This session does not offer thinking effort '{label}'."
+            )));
+        }
+        EffortSelection::Change(mutation) => mutation,
+    };
+    inner
+        .acp
+        .configure_session(ConfigIntent {
+            owner: owner.clone(),
+            expected_config_revision: overlay.config_revision,
+            mutation,
+        })
+        .map_err(|e| AppError::InvalidRequest(format!("set thinking effort failed: {e:?}")))?;
+    for _ in 0..80 {
+        let ready = inner.acp.live_session_config(owner).is_some_and(|o| {
+            !o.removed && select_effort_option(&o.config, explicit) == EffortSelection::Current
+        });
+        if ready {
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    Err(AppError::InvalidRequest(format!(
+        "Timed out switching thinking effort to '{label}'."
+    )))
+}
+
+/// Builds a protocol `Prompt`, attaching `command_revision`, `command`, and `SessionAction`
+/// when `prompt_text` invokes a slash command advertised by the live session.
+pub(super) fn build_session_prompt(
+    inner: &super::RuntimeInner,
+    owner: &RuntimeOwner,
+    prompt_text: &str,
+) -> AppResult<Prompt> {
+    if prompt_text.starts_with('/')
+        && let Some(state) = inner.acp.available_commands(owner)
+    {
+        let list = state.snapshot();
+        if let Some(listed) = list.find(list.revision, prompt_text) {
+            return build_command_prompt(listed, prompt_text, list.revision);
+        }
+    }
+    Prompt::new("prompt", prompt_text).map_err(|e| AppError::InvalidRequest(e.to_string()))
+}
+
+/// Translates a matched advertised slash command into a protocol `Prompt` with command metadata.
+pub fn build_command_prompt(
+    listed: &AvailableCommand,
+    text: &str,
+    revision: u64,
+) -> AppResult<Prompt> {
+    let input = text
+        .split_once(char::is_whitespace)
+        .map(|(_, rest)| rest.trim())
+        .filter(|s| !s.is_empty());
+    let mut prompt = match listed.dispatch {
+        CommandDispatch::Panel(_) => {
+            return Err(AppError::InvalidRequest(
+                "This command opens a panel and sends nothing.".into(),
+            ));
+        }
+        CommandDispatch::Action => {
+            let action = SessionAction::from_command(&listed.name, input).ok_or_else(|| {
+                AppError::InvalidRequest("This command does not take that input.".into())
+            })?;
+            let mut prompt = Prompt::new("sessionAction", action.prompt_text())
+                .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
+            prompt.action = Some(action);
+            prompt
+        }
+        _ => Prompt::new("command", text).map_err(|e| AppError::InvalidRequest(e.to_string()))?,
+    };
+    prompt.command_revision = Some(revision);
+    prompt.command = Some(CommandMark {
+        name: listed.name.clone(),
+        source: listed.source,
+    });
+    Ok(prompt)
 }

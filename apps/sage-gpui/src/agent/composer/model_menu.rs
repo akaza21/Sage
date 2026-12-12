@@ -1,60 +1,105 @@
-//! Harness-first Model popover (`C04`) and Context breakdown popover (`C06`).
+//! Unified `376px` Harness + Model + Thinking Effort picker (0ms optimistic switch)
+//! and `300px` Context window (`% left`) breakdown popover.
+
+use std::collections::HashSet;
 
 use gpui::{
-    AnyElement, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, prelude::*, px, relative,
+    AnyElement, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::input::{Input, InputState};
+use gpui_component::scroll::ScrollableElement as _;
+use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use sage_domain::harness::{HarnessBrand, HarnessDefinition, ModelOption};
 
 use super::ComposerView;
-use super::popovers::{popover_shell, section_head};
+use super::context_popover::{render_effort_section, render_model_footer};
+use super::popovers::popover_shell;
 use crate::agent::brand_color;
 use crate::state::WorkbenchState;
 use crate::theme::{SagePalette, harness_brand_icon};
-
-pub(super) struct ContextUsage {
-    pub input_tokens: u64,
-    pub output_tokens: u64,
-    pub attached_tokens: u64,
-    pub window_tokens: Option<u64>,
-}
-
-impl ContextUsage {
-    pub(super) fn used(&self) -> u64 {
-        self.input_tokens
-            .saturating_add(self.output_tokens)
-            .saturating_add(self.attached_tokens)
-    }
-
-    pub(super) fn pct(&self) -> Option<u32> {
-        let cap = self.window_tokens.filter(|&w| w > 0)?;
-        Some(((self.used().min(cap) * 100) / cap) as u32)
-    }
-}
 
 pub(super) struct ModelMenuProps<'a> {
     pub harnesses: &'a [HarnessDefinition],
     pub selected_harness_id: Option<&'a str>,
     pub models: &'a [ModelOption],
     pub selected_model_id: Option<&'a str>,
+    pub selected_effort: Option<&'a str>,
+    pub starred_models: &'a HashSet<String>,
+    pub filter_query: &'a str,
+    pub starred_only: bool,
     pub slot_tag: &'a str,
+}
+
+fn fmt_window_hint(tokens: u32) -> String {
+    if tokens >= 1_000_000 {
+        format!("{}M", tokens / 1_000_000)
+    } else if tokens >= 1_000 {
+        format!("{}k", tokens / 1_000)
+    } else {
+        tokens.to_string()
+    }
 }
 
 pub(super) fn render_model_popover(
     props: &ModelMenuProps<'_>,
+    filter_input: &Entity<InputState>,
     palette: &SagePalette,
     state: &Entity<WorkbenchState>,
     composer: &Entity<ComposerView>,
 ) -> AnyElement {
     let hover = palette.row_hover;
     let slot_tag = props.slot_tag;
+    let star_c = composer.clone();
+
     let mut strip = h_flex()
         .gap(px(3.0))
         .pb(px(6.0))
-        .mb(px(4.0))
+        .mb(px(6.0))
         .border_b_1()
-        .border_color(palette.hairline);
+        .border_color(palette.hairline)
+        .child(
+            v_flex()
+                .id(SharedString::from(format!("h-tab-starred-{slot_tag}")))
+                .w(px(46.0))
+                .h(px(44.0))
+                .items_center()
+                .justify_center()
+                .gap(px(3.0))
+                .rounded(px(8.0))
+                .cursor_pointer()
+                .when(props.starred_only, |d| d.bg(palette.row_selected))
+                .hover(move |s| s.bg(hover))
+                .on_click(move |_, _, cx| {
+                    star_c.update(cx, |c, cx| {
+                        c.starred_only = !c.starred_only;
+                        cx.notify();
+                    });
+                })
+                .child(
+                    Icon::new(if props.starred_only {
+                        IconName::StarFill
+                    } else {
+                        IconName::Star
+                    })
+                    .size(px(13.0))
+                    .text_color(if props.starred_only {
+                        palette.warning
+                    } else {
+                        palette.text_muted
+                    }),
+                )
+                .child(
+                    div()
+                        .text_size(px(10.0))
+                        .text_color(if props.starred_only {
+                            palette.text_primary
+                        } else {
+                            palette.text_muted
+                        })
+                        .child("Starred"),
+                ),
+        );
 
     let mut ordered: Vec<&HarnessDefinition> = props.harnesses.iter().collect();
     ordered.sort_by_key(|h| {
@@ -70,8 +115,8 @@ pub(super) fn render_model_popover(
         (avail_rank, brand_rank)
     });
 
-    for h in ordered.into_iter().take(6) {
-        let is_sel = props.selected_harness_id == Some(h.id.as_str());
+    for h in ordered.into_iter().take(5) {
+        let is_sel = !props.starred_only && props.selected_harness_id == Some(h.id.as_str());
         let is_avail = h.install_state == "available";
         let short = h
             .name
@@ -80,6 +125,7 @@ pub(super) fn render_model_popover(
             .unwrap_or(&h.name)
             .to_owned();
         let st = state.clone();
+        let comp = composer.clone();
         let hid = h.id.clone();
         let dot = if is_avail {
             brand_color(h.brand, palette)
@@ -97,28 +143,29 @@ pub(super) fn render_model_popover(
             v_flex()
                 .id(SharedString::from(format!("h-tab-{slot_tag}-{}", h.id)))
                 .flex_1()
-                .h(px(46.0))
+                .min_w_0()
+                .h(px(44.0))
                 .items_center()
                 .justify_center()
-                .gap(px(4.0))
-                .rounded(px(9.0))
+                .gap(px(3.0))
+                .rounded(px(8.0))
                 .cursor_pointer()
                 .when(is_sel, |d| d.bg(palette.row_selected))
-                .when(!is_avail, |d| d.opacity(0.6))
+                .when(!is_avail, |d| d.opacity(0.55))
                 .hover(move |s| s.bg(hover))
                 .on_click(move |_, _, cx| {
-                    st.update(cx, |s, cx| {
-                        let next = s.runtime.models_for_harness(&hid);
-                        s.selected_harness_id = Some(hid.clone());
-                        s.selected_model_id =
-                            ModelOption::launched(&next, None).map(|m| m.id.clone());
+                    comp.update(cx, |c, cx| {
+                        c.starred_only = false;
                         cx.notify();
                     });
+                    st.update(cx, |s, cx| s.select_harness_optimistic(hid.clone(), cx));
                 })
-                .child(harness_brand_icon(h.brand, 15.0, dot))
+                .child(harness_brand_icon(h.brand, 14.0, dot))
                 .child(
                     div()
-                        .text_size(px(10.5))
+                        .max_w_full()
+                        .px(px(2.0))
+                        .text_size(px(10.0))
                         .text_color(fg)
                         .truncate()
                         .child(short),
@@ -126,217 +173,161 @@ pub(super) fn render_model_popover(
         );
     }
 
-    let mut box_el = popover_shell(palette)
-        .w(px(276.0))
-        .child(strip)
-        .child(section_head("Models", palette));
+    let needle = props.filter_query.trim().to_lowercase();
+    let hid_cur = props.selected_harness_id.unwrap_or("");
+    let mut list = v_flex()
+        .id(SharedString::from(format!("m-list-{slot_tag}")))
+        .max_h(px(210.0))
+        .gap(px(1.0))
+        .overflow_y_scrollbar();
 
-    if props.models.is_empty() {
-        box_el = box_el.child(
-            div()
-                .px(px(10.0))
-                .py(px(6.0))
-                .text_xs()
-                .text_color(palette.text_muted)
-                .child("Harness chooses its default model."),
-        );
-    } else {
-        for m in props.models.iter().take(10) {
-            let is_sel = props.selected_model_id == Some(m.id.as_str());
-            let st = state.clone();
-            let comp = composer.clone();
-            let mid = m.id.clone();
-            box_el = box_el.child(
-                h_flex()
-                    .id(SharedString::from(format!("m-opt-{slot_tag}-{}", m.id)))
-                    .h(px(30.0))
-                    .px(px(10.0))
-                    .gap(px(8.0))
-                    .items_center()
-                    .rounded(px(8.0))
-                    .cursor_pointer()
-                    .when(is_sel, |d| d.bg(palette.fill_soft))
-                    .hover(move |s| s.bg(hover))
-                    .on_click(move |_, _, cx| {
-                        st.update(cx, |s, cx| {
-                            s.selected_model_id = Some(mid.clone());
-                            cx.notify();
-                        });
-                        comp.update(cx, |c, cx| c.close_popover(cx));
-                    })
-                    .child(div().w(px(14.0)).when(is_sel, |d| {
-                        d.child(
-                            Icon::new(IconName::Check)
-                                .size(px(12.0))
-                                .text_color(palette.accent),
-                        )
-                    }))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(12.5))
-                            .text_color(palette.text_primary)
-                            .child(m.name.clone()),
-                    ),
-            );
+    let mut shown = 0usize;
+    for m in props.models {
+        let starred = props
+            .starred_models
+            .contains(&format!("{hid_cur}:{}", m.id));
+        if props.starred_only && !starred {
+            continue;
         }
-    }
-
-    let manage_st = state.clone();
-    let manage_c = composer.clone();
-    box_el
-        .child(
-            div()
-                .h(px(1.0))
-                .mx(px(8.0))
-                .my(px(4.0))
-                .bg(palette.hairline),
-        )
-        .child(
-            div()
-                .px(px(10.0))
-                .py(px(4.0))
-                .text_size(px(11.5))
-                .text_color(palette.text_muted)
-                .child("Model parameters managed by harness"),
-        )
-        .child(
-            div()
-                .h(px(1.0))
-                .mx(px(8.0))
-                .my(px(4.0))
-                .bg(palette.hairline),
-        )
-        .child(
-            div()
-                .id(SharedString::from(format!("m-manage-{slot_tag}")))
-                .h(px(28.0))
-                .px(px(10.0))
-                .flex()
+        if !needle.is_empty()
+            && !m.name.to_lowercase().contains(&needle)
+            && !m.id.to_lowercase().contains(&needle)
+        {
+            continue;
+        }
+        let is_sel = props.selected_model_id == Some(m.id.as_str());
+        let st = state.clone();
+        let star_st = state.clone();
+        let comp = composer.clone();
+        let mid = m.id.clone();
+        let star_hid = hid_cur.to_owned();
+        let star_mid = m.id.clone();
+        shown += 1;
+        list = list.child(
+            h_flex()
+                .id(SharedString::from(format!("m-opt-{slot_tag}-{}", m.id)))
+                .h(px(30.0))
+                .px(px(8.0))
+                .gap(px(6.0))
                 .items_center()
                 .rounded(px(8.0))
-                .cursor_pointer()
+                .when(is_sel, |d| d.bg(palette.fill_soft))
                 .hover(move |s| s.bg(hover))
-                .text_size(px(12.0))
-                .text_color(palette.text_muted)
-                .on_click(move |_, _, cx| {
-                    manage_st.update(cx, |s, cx| s.open_settings(cx));
-                    manage_c.update(cx, |c, cx| c.close_popover(cx));
-                })
-                .child("Manage harnesses…"),
-        )
-        .into_any_element()
-}
-
-pub(super) fn render_context_popover(usage: &ContextUsage, palette: &SagePalette) -> AnyElement {
-    let used = usage.used();
-    let mut rows = vec![
-        ("Input tokens", usage.input_tokens, palette.accent),
-        ("Output tokens", usage.output_tokens, palette.accent_text),
-        (
-            "Attachments & context",
-            usage.attached_tokens,
-            palette.text_secondary,
-        ),
-    ];
-    if let Some(cap) = usage.window_tokens.filter(|&w| w > 0) {
-        rows.push(("Free", cap.saturating_sub(used), palette.row_selected));
-    }
-
-    let summary_tail = match (usage.window_tokens.filter(|&w| w > 0), usage.pct()) {
-        (Some(cap), Some(pct)) => format!("/ {} · {pct}%", fmt_tokens(cap)),
-        _ => "· Window: not reported".to_owned(),
-    };
-    let footer_note = if usage.window_tokens.is_some_and(|w| w > 0) {
-        "Window reported by harness"
-    } else {
-        "Window: not reported"
-    };
-
-    let mut pop = popover_shell(palette).w(px(300.0)).p(px(12.0)).child(
-        h_flex()
-            .gap(px(6.0))
-            .items_baseline()
-            .child(
-                div()
-                    .flex_1()
-                    .text_size(px(13.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(palette.text_primary)
-                    .child("Context window"),
-            )
-            .child(
-                div()
-                    .text_size(px(12.5))
-                    .text_color(palette.text_primary)
-                    .child(fmt_tokens(used)),
-            )
-            .child(
-                div()
-                    .text_size(px(12.0))
-                    .text_color(palette.text_muted)
-                    .child(summary_tail),
-            ),
-    );
-
-    if let Some(cap) = usage.window_tokens.filter(|&w| w > 0) {
-        let mut bar = h_flex()
-            .h(px(8.0))
-            .rounded(px(4.0))
-            .overflow_hidden()
-            .bg(palette.row_selected)
-            .my(px(8.0));
-        for (_, count, color) in &rows[..3] {
-            if *count > 0 {
-                let frac = (*count).min(cap) as f32 / cap as f32;
-                bar = bar.child(div().h_full().w(relative(frac)).bg(*color));
-            }
-        }
-        pop = pop.child(bar);
-    } else {
-        pop = pop.child(div().h(px(6.0)));
-    }
-
-    for (label, count, color) in rows {
-        pop = pop.child(
-            h_flex()
-                .h(px(22.0))
-                .gap(px(8.0))
-                .items_center()
-                .child(div().size(px(8.0)).rounded(px(2.0)).bg(color))
                 .child(
-                    div()
+                    h_flex()
+                        .id(SharedString::from(format!("m-sel-{slot_tag}-{}", m.id)))
                         .flex_1()
-                        .text_size(px(12.0))
-                        .text_color(palette.text_body)
-                        .child(label),
+                        .min_w_0()
+                        .h_full()
+                        .gap(px(8.0))
+                        .items_center()
+                        .cursor_pointer()
+                        .on_click(move |_, win, cx| {
+                            st.update(cx, |s, cx| s.select_model(mid.clone(), cx));
+                            comp.update(cx, |c, cx| c.close_popover(win, cx));
+                        })
+                        .child(div().w(px(14.0)).when(is_sel, |d| {
+                            d.child(
+                                Icon::new(IconName::Check)
+                                    .size(px(12.0))
+                                    .text_color(palette.accent),
+                            )
+                        }))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(12.5))
+                                .text_color(palette.text_primary)
+                                .child(m.name.clone()),
+                        )
+                        .when_some(m.context_window, |row, win| {
+                            row.child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(palette.text_muted)
+                                    .child(fmt_window_hint(win)),
+                            )
+                        }),
                 )
                 .child(
-                    div()
-                        .text_size(px(12.0))
-                        .text_color(palette.text_muted)
-                        .child(fmt_tokens(count)),
+                    h_flex()
+                        .id(SharedString::from(format!("m-star-{slot_tag}-{}", m.id)))
+                        .size(px(22.0))
+                        .rounded(px(5.0))
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(palette.fill_soft))
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            star_st.update(cx, |s, cx| {
+                                s.toggle_star_model(&star_hid, &star_mid, cx);
+                            });
+                        })
+                        .child(
+                            Icon::new(if starred {
+                                IconName::StarFill
+                            } else {
+                                IconName::Star
+                            })
+                            .size(px(11.5))
+                            .text_color(if starred {
+                                palette.warning
+                            } else {
+                                palette.text_dim
+                            }),
+                        ),
                 ),
         );
     }
+    if shown == 0 {
+        list = list.child(
+            div()
+                .px(px(10.0))
+                .py(px(8.0))
+                .text_xs()
+                .text_color(palette.text_muted)
+                .child(if props.starred_only {
+                    "No starred models for this harness yet."
+                } else if props.models.is_empty() {
+                    "Harness chooses its default model."
+                } else {
+                    "No models match your filter."
+                }),
+        );
+    }
 
-    pop.child(div().h(px(1.0)).my(px(6.0)).bg(palette.hairline))
+    let active_model = ModelOption::launched(props.models, props.selected_model_id);
+    let effort_levels: Vec<String> = active_model
+        .and_then(|m| m.effort_levels.clone())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_default();
+
+    let mut box_el = popover_shell(palette)
+        .w(px(376.0))
+        .max_w_full()
+        .child(strip)
         .child(
             div()
-                .text_size(px(11.5))
-                .line_height(px(16.0))
-                .text_color(palette.text_muted)
-                .child(footer_note),
+                .px(px(4.0))
+                .pb(px(6.0))
+                .child(Input::new(filter_input).xsmall()),
         )
-        .into_any_element()
-}
+        .child(list);
 
-fn fmt_tokens(tokens: u64) -> String {
-    if tokens >= 1_000 {
-        format!("{:.1}k", (tokens as f64) / 1000.0)
-    } else {
-        tokens.to_string()
+    if !effort_levels.is_empty() {
+        box_el = box_el.child(render_effort_section(
+            &effort_levels,
+            props.selected_effort,
+            slot_tag,
+            palette,
+            state,
+        ));
     }
+
+    box_el
+        .child(render_model_footer(slot_tag, palette, state, composer))
+        .into_any_element()
 }

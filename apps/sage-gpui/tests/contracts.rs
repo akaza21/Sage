@@ -931,3 +931,184 @@ fn foundation_fonts_chrome_svgs_and_persisted_layout_widths(cx: &mut TestAppCont
     assert_eq!(recency_ids, vec!["new-pos2", "mid-pos1", "old-pos0"]);
     let _ = fs::remove_dir_all(&profile);
 }
+
+#[gpui::test]
+fn composer_models_lru_cache_optimistic_switch_and_starred_cap(cx: &mut TestAppContext) {
+    use sage_acp_core::{AvailableCommand, CommandDispatch, CommandPanel, CommandSource};
+    use sage_acp_protocol::access_mode::SessionAccessMode;
+    use sage_domain::harness::ModelOption;
+    use sage_gpui::runtime::build_command_prompt;
+
+    let profile = temp_dir("models_lru");
+    let rt = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let state = cx.new(|_| WorkbenchState::new(rt));
+
+    let mk_model = |id: &str, efforts: Option<Vec<&str>>| ModelOption {
+        id: id.to_owned(),
+        name: id.to_owned(),
+        description: None,
+        is_default: Some(true),
+        context_window: Some(200_000),
+        effort_levels: efforts.map(|v| v.into_iter().map(str::to_owned).collect()),
+    };
+
+    state.update(cx, |s, cx| {
+        // 1. LRU cache evicts oldest past 16 entries and promotes touched entries.
+        for i in 0..17 {
+            s.cache_harness_models(
+                format!("h-{i}"),
+                vec![mk_model(&format!("m-{i}"), Some(vec!["low", "high"]))],
+            );
+        }
+        assert!(s.cached_models_for_harness("h-0").is_empty());
+        // Promote h-1 by re-caching it; inserting h-17 must then evict h-2, not h-1.
+        s.cache_harness_models(
+            "h-1".into(),
+            vec![
+                mk_model("m-rich", Some(vec!["low", "high", "xhigh"])),
+                mk_model("m-basic", Some(vec!["low", "high"])),
+            ],
+        );
+        s.cache_harness_models("h-17".into(), vec![mk_model("m-17", None)]);
+        assert!(!s.cached_models_for_harness("h-1").is_empty());
+        assert!(s.cached_models_for_harness("h-2").is_empty());
+
+        // 2. Optimistic harness switch adopts cached model and clears effort + FullAccess.
+        s.selected_effort = Some("high".to_owned());
+        s.selected_access_mode = Some(SessionAccessMode::FullAccess);
+        s.select_harness_optimistic("h-1".to_owned(), cx);
+        assert_eq!(s.selected_harness_id.as_deref(), Some("h-1"));
+        assert_eq!(s.selected_model_id.as_deref(), Some("m-rich"));
+        assert_eq!(s.selected_effort, None);
+        assert_eq!(s.selected_access_mode, None);
+
+        // 3. select_model retains supported effort and resets unsupported effort.
+        s.selected_effort = Some("high".to_owned());
+        s.select_model("m-basic".into(), cx);
+        assert_eq!(s.selected_effort.as_deref(), Some("high"));
+        s.select_model("m-rich".into(), cx);
+        s.selected_effort = Some("xhigh".to_owned());
+        s.select_model("m-basic".into(), cx);
+        assert_eq!(
+            s.selected_effort, None,
+            "unsupported effort must reset on model switch"
+        );
+
+        // 4. Starred models toggle cleanly and enforce the 32-entry cap.
+        for i in 0..33 {
+            s.toggle_star_model("h-1", &format!("star-{i}"), cx);
+        }
+        assert!(s.is_model_starred("h-1", "star-0"));
+        assert!(!s.is_model_starred("h-1", "star-32"));
+        s.toggle_star_model("h-1", "star-0", cx);
+        assert!(!s.is_model_starred("h-1", "star-0"));
+    });
+
+    // 5. ACP slash command translation preserves revision/mark/action and rejects panels.
+    let cmd = |name: &str, dispatch: CommandDispatch| {
+        AvailableCommand::new(name, "", None, CommandSource::Builtin, dispatch).expect("cmd")
+    };
+    let rev = build_command_prompt(
+        &cmd("review", CommandDispatch::Action),
+        "/review base main",
+        7,
+    )
+    .expect("action command");
+    assert!(rev.action.is_some());
+    assert_eq!(rev.command_revision, Some(7));
+    assert_eq!(
+        rev.command.as_ref().map(|m| m.name.as_str()),
+        Some("review")
+    );
+    assert!(
+        build_command_prompt(
+            &cmd("status", CommandDispatch::Panel(CommandPanel::Status)),
+            "/status",
+            7,
+        )
+        .is_err(),
+        "panel-only commands must not dispatch prompts"
+    );
+    let plan = build_command_prompt(&cmd("plan", CommandDispatch::Prompt), "/plan it", 9)
+        .expect("prompt command");
+    assert!(plan.action.is_none());
+    assert_eq!(plan.command_revision, Some(9));
+
+    // 6. Existing-session effort selection handles Codex ("effort" + unreported) and Claude ("thought_level").
+    use sage_acp_protocol::contract::BoundedVec;
+    use sage_acp_protocol::session_config::{
+        Choice, Choices, ConfigId, ConfigKind, ConfigMutation, ConfigOption, ConfigValue, Label,
+        SessionConfig,
+    };
+    use sage_gpui::runtime::{EffortSelection, select_effort_option};
+
+    let mk_cfg = |id: &str, cat: &str, cur: &str, vals: &[&str]| -> SessionConfig {
+        let opts = vals
+            .iter()
+            .map(|v| Choice {
+                value: ConfigId::new("v", *v).unwrap(),
+                name: Label::new("n", *v).unwrap(),
+                description: None,
+            })
+            .collect();
+        let opt = ConfigOption {
+            id: ConfigId::new("id", id).unwrap(),
+            name: Label::new("n", "Effort").unwrap(),
+            description: None,
+            category: Some(ConfigId::new("c", cat).unwrap()),
+            default_value: None,
+            kind: ConfigKind::Select {
+                current_value: ConfigId::new("cur", cur).unwrap(),
+                options: Choices::Flat(BoundedVec::new("opts", opts).unwrap()),
+            },
+        };
+        SessionConfig {
+            config_options: BoundedVec::new("co", vec![opt]).unwrap(),
+            ..Default::default()
+        }
+    };
+    let codex_cfg = mk_cfg("effort", "effort", "low", &["low", "high"]);
+    assert_eq!(
+        select_effort_option(&codex_cfg, Some("low")),
+        EffortSelection::Current
+    );
+    assert_eq!(
+        select_effort_option(&codex_cfg, Some("high")),
+        EffortSelection::Change(ConfigMutation::Option {
+            config_id: ConfigId::new("id", "effort").unwrap(),
+            value: ConfigValue::Select {
+                value: ConfigId::new("v", "high").unwrap(),
+            },
+        })
+    );
+    assert_eq!(
+        select_effort_option(&codex_cfg, Some("max")),
+        EffortSelection::NotOffered
+    );
+    // Claude offers "default" as a choice with default_value: None; selecting Default (None) resets to "default".
+    let claude_cfg = mk_cfg(
+        "effort",
+        "thought_level",
+        "high",
+        &["default", "low", "high"],
+    );
+    assert_eq!(
+        select_effort_option(&claude_cfg, None),
+        EffortSelection::Change(ConfigMutation::Option {
+            config_id: ConfigId::new("id", "effort").unwrap(),
+            value: ConfigValue::Select {
+                value: ConfigId::new("v", "default").unwrap(),
+            },
+        })
+    );
+    let pending_cfg = SessionConfig {
+        unreported: BoundedVec::new("u", vec![ConfigId::new("u", "effort").unwrap()]).unwrap(),
+        ..Default::default()
+    };
+    assert_eq!(
+        select_effort_option(&pending_cfg, Some("high")),
+        EffortSelection::PendingUnreported
+    );
+
+    let _ = fs::remove_dir_all(&profile);
+}

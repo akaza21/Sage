@@ -5,6 +5,9 @@
 //! & bounded walks), and `git.rs` (Git CLI facade).
 
 mod acp;
+pub use self::model_discovery::{
+    EffortSelection, SendPromptRequest, build_command_prompt, select_effort_option,
+};
 mod external_vault;
 mod git;
 mod model_discovery;
@@ -353,6 +356,44 @@ impl BackendRuntime {
             .first()
             .ok_or_else(|| AppError::InvalidRequest("project has no roots".into()))?;
         Workspace::open(project_id, &first.id, Path::new(&first.absolute_path))
+    }
+
+    /// Reads real ACP slash commands advertised by an active session, excluding panel-only entries.
+    pub fn available_slash_commands(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+        session_id: &str,
+        runtime_epoch: sage_acp_protocol::contract::RuntimeEpoch,
+    ) -> Vec<sage_acp_core::AvailableCommand> {
+        use sage_acp_core::CommandDispatch;
+        use sage_acp_protocol::contract::{SageAgentSessionId, SageChatId, SageProjectId};
+        use sage_acp_protocol::scheduler::RuntimeOwner;
+        let (Ok(project_id), Ok(chat_id), Ok(session_id)) = (
+            SageProjectId::parse(project_id),
+            SageChatId::parse(chat_id),
+            SageAgentSessionId::parse(session_id),
+        ) else {
+            return Vec::new();
+        };
+        let owner = RuntimeOwner {
+            project_id,
+            chat_id,
+            session_id,
+            runtime_epoch,
+        };
+        self.inner
+            .acp
+            .available_commands(&owner)
+            .map(|state| {
+                state
+                    .snapshot()
+                    .commands
+                    .into_iter()
+                    .filter(|c| !matches!(c.dispatch, CommandDispatch::Panel(_)))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 }
 

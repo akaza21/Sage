@@ -177,6 +177,12 @@ impl SettingsView {
         self.state.update(cx, |s, cx| {
             s.selected_harness_id = Some(harness_id.clone());
             s.selected_model_id = None;
+            s.selected_effort = None;
+            if s.selected_access_mode
+                == Some(sage_acp_protocol::access_mode::SessionAccessMode::FullAccess)
+            {
+                s.selected_access_mode = None;
+            }
             if let Err(err) = save_res {
                 s.push_toast(format!("Failed to save default harness: {err}"), true);
             }
@@ -234,8 +240,7 @@ impl SettingsView {
             (s.runtime.clone(), s.selected_harness_id.clone())
         };
         self.state.update(cx, |s, cx| {
-            s.selected_model_id = Some(model_id.clone());
-            cx.notify();
+            s.select_model(model_id.clone(), cx);
         });
         if let Some(harness_id) = harness_id {
             let res = runtime.settings().set_new_chat_defaults(NewChatDefaults {

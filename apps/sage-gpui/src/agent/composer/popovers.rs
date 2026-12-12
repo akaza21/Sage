@@ -1,4 +1,5 @@
-//! Composer popovers (`+` menu and Access mode) plus shared popover chrome helpers.
+//! Composer popovers (`+` menu and Access mode with FullAccess confirmation)
+//! plus shared popover shell helpers.
 
 use gpui::{
     AnyElement, Div, Entity, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton,
@@ -9,13 +10,14 @@ use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode};
 use sage_domain::harness::HarnessBrand;
 
 use super::ComposerView;
+use super::pill::access_mode_icon;
 use crate::state::{RightPaneLens, WorkbenchState, access_mode_to_key};
 use crate::theme::{SagePalette, harness_brand_icon};
 
 pub(super) fn popover_shell(palette: &SagePalette) -> Div {
     v_flex()
         .p(px(6.0))
-        .rounded(px(16.0))
+        .rounded(px(14.0))
         .bg(palette.popover)
         .border_1()
         .border_color(palette.hairline_strong)
@@ -30,8 +32,8 @@ pub(super) fn section_head(label: &'static str, palette: &SagePalette) -> impl I
         .flex()
         .items_end()
         .pb(px(3.0))
-        .text_size(px(11.5))
-        .font_weight(FontWeight::MEDIUM)
+        .text_size(px(11.0))
+        .font_weight(FontWeight::SEMIBOLD)
         .text_color(palette.text_muted)
         .child(label)
 }
@@ -53,20 +55,21 @@ pub(super) fn render_plus_popover(
 ) -> AnyElement {
     let hover = palette.row_hover;
     let slot_tag = props.slot_tag;
-    let attach_c = composer.clone();
-    let plan_c = composer.clone();
-    let chg_c = composer.clone();
-    let set_c = composer.clone();
-    let chg_st = state.clone();
-    let set_st = state.clone();
+    let (attach_c, plan_c, chg_c, set_c) = (
+        composer.clone(),
+        composer.clone(),
+        composer.clone(),
+        composer.clone(),
+    );
+    let (chg_st, set_st) = (state.clone(), state.clone());
     let row = |id: String, icon: IconName, title: &'static str, desc: &'static str| {
         h_flex()
             .id(SharedString::from(id))
-            .h(px(32.0))
             .px(px(10.0))
+            .py(px(6.0))
             .gap(px(10.0))
             .items_center()
-            .rounded(px(9.0))
+            .rounded(px(8.0))
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
             .child(
@@ -75,20 +78,23 @@ pub(super) fn render_plus_popover(
                     .text_color(palette.text_secondary),
             )
             .child(
-                div()
-                    .text_size(px(13.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(palette.text_primary)
-                    .child(title),
-            )
-            .child(
-                div()
+                v_flex()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
-                    .text_size(px(12.0))
-                    .text_color(palette.text_muted)
-                    .child(desc),
+                    .gap(px(1.0))
+                    .child(
+                        div()
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(palette.text_primary)
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(palette.text_muted)
+                            .child(desc),
+                    ),
             )
     };
     let sw = h_flex()
@@ -105,18 +111,18 @@ pub(super) fn render_plus_popover(
     let footer = format!("{} · {}", props.harness_name, props.access_label);
 
     popover_shell(palette)
-        .w_full()
-        .child(section_head("Add", palette))
+        .w(px(280.0))
+        .child(section_head("Add to message", palette))
         .child(
             row(
                 format!("plus-attach-{slot_tag}"),
                 IconName::FolderOpen,
-                "Files and folders",
-                "Attach code, logs, or notes",
+                "Attach files",
+                "Code, images, or logs",
             )
-            .on_click(move |_, _, cx| attach_c.update(cx, |c, cx| c.pick_attachment(cx))),
+            .on_click(move |_, win, cx| attach_c.update(cx, |c, cx| c.pick_attachment(win, cx))),
         )
-        .child(section_head("Modes", palette))
+        .child(section_head("Model and access", palette))
         .child(
             row(
                 format!("plus-plan-{slot_tag}"),
@@ -125,7 +131,7 @@ pub(super) fn render_plus_popover(
                 "Plan first, ask before editing",
             )
             .child(sw)
-            .on_click(move |_, _, cx| plan_c.update(cx, |c, cx| c.toggle_plan_mode(cx))),
+            .on_click(move |_, win, cx| plan_c.update(cx, |c, cx| c.toggle_plan_mode(win, cx))),
         )
         .child(section_head("Tools", palette))
         .child(
@@ -133,20 +139,20 @@ pub(super) fn render_plus_popover(
                 format!("plus-chg-{slot_tag}"),
                 IconName::Eye,
                 "Workspace changes",
-                "Open Changes lens in right pane",
+                "Open Changes lens",
             )
             .child(
                 Icon::new(IconName::ChevronRight)
                     .size(px(11.0))
                     .text_color(palette.text_muted),
             )
-            .on_click(move |_, _, cx| {
+            .on_click(move |_, win, cx| {
                 chg_st.update(cx, |s, cx| {
                     s.right_pane_lens = RightPaneLens::Changes;
                     s.set_right_pane(true, s.right_pane_expanded, cx);
                     cx.notify();
                 });
-                chg_c.update(cx, |c, cx| c.close_popover(cx));
+                chg_c.update(cx, |c, cx| c.close_popover(win, cx));
             }),
         )
         .child(
@@ -162,8 +168,8 @@ pub(super) fn render_plus_popover(
                     .text_color(palette.text_muted),
             )
             .on_click(move |_, _, cx| {
+                set_c.update(cx, |c, cx| c.close_popover_silent(cx));
                 set_st.update(cx, |s, cx| s.open_settings(cx));
-                set_c.update(cx, |c, cx| c.close_popover(cx));
             }),
         )
         .child(
@@ -194,17 +200,39 @@ pub(super) fn render_plus_popover(
         .into_any_element()
 }
 
+pub(super) struct AccessPopoverProps<'a> {
+    pub harness_name: &'a str,
+    pub current_mode: SessionAccessMode,
+    pub admitted: &'a [AccessModeCapability],
+    pub confirm_full_access: bool,
+    pub slot_tag: &'a str,
+}
+
 pub(super) fn render_access_popover(
-    harness_name: &str,
-    current_mode: SessionAccessMode,
-    admitted: &[AccessModeCapability],
-    slot_tag: &str,
+    props: &AccessPopoverProps<'_>,
     palette: &SagePalette,
     state: &Entity<WorkbenchState>,
     composer: &Entity<ComposerView>,
 ) -> AnyElement {
+    let AccessPopoverProps {
+        harness_name,
+        current_mode,
+        admitted,
+        confirm_full_access,
+        slot_tag,
+    } = *props;
     let hover = palette.row_hover;
-    let mut pop = popover_shell(palette).w(px(320.0)).child(
+    if confirm_full_access {
+        return super::queued::render_full_access_confirm(
+            harness_name,
+            slot_tag,
+            palette,
+            state,
+            composer,
+        );
+    }
+
+    let mut pop = popover_shell(palette).w(px(360.0)).max_w_full().child(
         div()
             .px(px(10.0))
             .py(px(6.0))
@@ -228,6 +256,7 @@ pub(super) fn render_access_popover(
 
     for cap in admitted {
         let is_sel = cap.id == current_mode;
+        let is_full = cap.id == SessionAccessMode::FullAccess;
         let cap_id = cap.id;
         let key = access_mode_to_key(cap_id);
         let st = state.clone();
@@ -239,24 +268,37 @@ pub(super) fn render_access_popover(
                 .py(px(8.0))
                 .gap(px(10.0))
                 .items_start()
-                .rounded(px(10.0))
+                .rounded(px(9.0))
                 .cursor_pointer()
                 .when(is_sel, |d| d.bg(palette.fill_soft))
                 .hover(move |s| s.bg(hover))
-                .on_click(move |_, _, cx| {
+                .on_click(move |_, win, cx| {
+                    if is_full && !is_sel {
+                        comp.update(cx, |c, cx| {
+                            c.confirm_full_access = true;
+                            cx.notify();
+                        });
+                        return;
+                    }
                     st.update(cx, |s, cx| {
                         s.selected_access_mode = Some(cap_id);
                         cx.notify();
                     });
-                    comp.update(cx, |c, cx| c.close_popover(cx));
+                    comp.update(cx, |c, cx| c.close_popover(win, cx));
                 })
-                .child(div().w(px(14.0)).pt(px(2.0)).when(is_sel, |d| {
-                    d.child(
-                        Icon::new(IconName::Check)
-                            .size(px(12.0))
-                            .text_color(palette.accent),
-                    )
-                }))
+                .child(
+                    div().pt(px(2.0)).child(
+                        Icon::new(access_mode_icon(cap_id))
+                            .size(px(14.0))
+                            .text_color(if is_full {
+                                palette.warning
+                            } else if is_sel {
+                                palette.accent
+                            } else {
+                                palette.text_muted
+                            }),
+                    ),
+                )
                 .child(
                     v_flex()
                         .flex_1()
@@ -266,7 +308,11 @@ pub(super) fn render_access_popover(
                             div()
                                 .w_full()
                                 .text_size(px(13.0))
-                                .text_color(palette.text_primary)
+                                .text_color(if is_full {
+                                    palette.warning
+                                } else {
+                                    palette.text_primary
+                                })
                                 .child(cap.label.clone()),
                         )
                         .child(
@@ -277,7 +323,16 @@ pub(super) fn render_access_popover(
                                 .text_color(palette.text_muted)
                                 .child(cap.description.clone()),
                         ),
-                ),
+                )
+                .when(is_sel, |row| {
+                    row.child(
+                        div().pt(px(2.0)).child(
+                            Icon::new(IconName::Check)
+                                .size(px(12.0))
+                                .text_color(palette.accent),
+                        ),
+                    )
+                }),
         );
     }
     pop.into_any_element()

@@ -6,6 +6,7 @@ pub mod composer;
 mod dispatch;
 mod editor_tabs;
 mod layout;
+mod models_cache;
 mod navigation;
 mod types;
 
@@ -15,7 +16,7 @@ use std::time::{Duration, Instant};
 use gpui::{Context, Task};
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_domain::chat::{AgentChatSplit, WorkbenchWindowMode};
-use sage_domain::harness::HarnessDefinition;
+use sage_domain::harness::{HarnessDefinition, ModelOption};
 use sage_domain::project::{ProjectListItem, ProjectSummary};
 use sage_domain::repository::{FileChange, ProjectRepositoryStatus};
 use sage_domain::resource::ResourceRef;
@@ -48,7 +49,12 @@ pub struct WorkbenchState {
     pub harnesses: Vec<HarnessDefinition>,
     pub selected_harness_id: Option<String>,
     pub selected_model_id: Option<String>,
+    pub selected_effort: Option<String>,
     pub selected_access_mode: Option<SessionAccessMode>,
+    pub(super) harness_models_cache: Vec<(String, Vec<ModelOption>)>,
+    pub(super) starred_models: HashSet<String>,
+    pub(super) models_fetch_gen: u64,
+    pub(super) models_fetch_task: Option<Task<()>>,
     pub repositories: ProjectRepositoryStatus,
     pub turn_changes: Vec<FileChange>,
     pub editor_tabs: Vec<EditorTab>,
@@ -117,7 +123,12 @@ impl WorkbenchState {
             harnesses: Vec::new(),
             selected_harness_id: None,
             selected_model_id: None,
+            selected_effort: None,
             selected_access_mode: None,
+            harness_models_cache: Vec::new(),
+            starred_models: HashSet::new(),
+            models_fetch_gen: 0,
+            models_fetch_task: None,
             repositories: ProjectRepositoryStatus {
                 roots: Vec::new(),
                 truncated: false,
@@ -304,7 +315,11 @@ impl WorkbenchState {
             }
             BackendEvent::HarnessesUpdated => {
                 self.harnesses = self.runtime.harness_definitions();
+                self.harness_models_cache.clear();
                 self.sync_selected_harness_and_model(None);
+                if let Some(hid) = self.selected_harness_id.clone() {
+                    self.request_harness_models_async(hid, cx);
+                }
             }
             BackendEvent::Toast { message, is_error } => {
                 self.push_toast(message, is_error);

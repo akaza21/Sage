@@ -87,6 +87,12 @@ impl WorkbenchState {
             if next_id != self.selected_harness_id {
                 self.selected_harness_id = next_id;
                 self.selected_model_id = None;
+                self.selected_effort = None;
+                if self.selected_access_mode
+                    == Some(sage_acp_protocol::access_mode::SessionAccessMode::FullAccess)
+                {
+                    self.selected_access_mode = None;
+                }
             }
         }
         if self.selected_model_id.is_none() {
@@ -100,8 +106,19 @@ impl WorkbenchState {
                 .and_then(|id| self.harnesses.iter().find(|h| h.id == id))
                 && h.install_state == "available"
             {
-                let models = self.runtime.models_for_harness(&h.id);
-                self.selected_model_id = ModelOption::launched(&models, None).map(|m| m.id.clone());
+                let hid = h.id.clone();
+                let cached = self.cached_models_for_harness(&hid);
+                if !cached.is_empty() {
+                    self.selected_model_id =
+                        ModelOption::launched(cached, None).map(|m| m.id.clone());
+                } else {
+                    let known = self.runtime.known_models_for_harness(&hid);
+                    if !known.is_empty() {
+                        self.selected_model_id =
+                            ModelOption::launched(&known, None).map(|m| m.id.clone());
+                        self.cache_harness_models(hid, known);
+                    }
+                }
             }
         }
     }
@@ -226,15 +243,18 @@ impl WorkbenchState {
         };
         let mode = self.effective_access_mode(plan_mode);
         let model_id = self.selected_model_id.clone();
+        let effort = self.selected_effort.clone();
         self.apply_auto_pin_if_enabled(&project_id, &chat_id);
-        self.runtime.send_prompt_async(
-            project_id,
-            chat_id.clone(),
-            binding_id,
-            model_id,
-            mode,
-            prompt,
-        );
+        self.runtime
+            .send_prompt_async(crate::runtime::SendPromptRequest {
+                project_id,
+                chat_id: chat_id.clone(),
+                binding_id,
+                model_id,
+                effort,
+                access_mode: mode,
+                prompt_text: prompt,
+            });
         cx.notify();
         Ok(chat_id)
     }
