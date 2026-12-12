@@ -46,6 +46,7 @@ pub use self::code_tab::format_line_ending_label;
 use self::diff_tab::DiffTabView;
 use self::image_tab::{ImageTabView, image_format_for_path};
 use self::rail::{EditorRail, EditorRailEvent};
+pub use self::rail_explorer::{select_visible_refresh_dirs, select_visible_refresh_subtree};
 use self::review_bar::render_review_bar;
 use self::review_popover::ReviewPopover;
 use self::status_bar::{ActiveTabMeta, render_empty_state, render_status_bar};

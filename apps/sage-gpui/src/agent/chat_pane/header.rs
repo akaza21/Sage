@@ -235,3 +235,88 @@ fn resolve_chat_title(
         })
         .unwrap_or_else(|| "New chat".into())
 }
+
+/// Sticky follow-bottom state machine for `ChatPane`.
+///
+/// Keeps the transcript pinned to the bottom across async >4 KiB markdown parses
+/// and streaming flushes, immediately disengages on any upward user scroll (even a
+/// single wheel notch) or Find jump, and re-engages when returning to the bottom
+/// or when a new turn begins.
+#[derive(Debug, Clone)]
+pub struct FollowBottomState {
+    following: bool,
+    jump_pending: bool,
+    last_newest_turn_id: Option<String>,
+    last_scroll_y: f32,
+}
+
+impl Default for FollowBottomState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl FollowBottomState {
+    pub fn new() -> Self {
+        Self {
+            following: true,
+            jump_pending: false,
+            last_newest_turn_id: None,
+            last_scroll_y: 0.0,
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.following = true;
+        self.jump_pending = false;
+        self.last_newest_turn_id = None;
+        self.last_scroll_y = 0.0;
+    }
+
+    pub fn pause(&mut self) {
+        self.following = false;
+        self.jump_pending = true;
+    }
+
+    pub fn is_following(&self) -> bool {
+        self.following
+    }
+
+    /// Evaluates one frame given the current scroll position (`cur_y >= 0`, `max_y >= 0`)
+    /// and newest turn id; returns `true` when the caller should invoke `scroll_to_bottom()`.
+    pub fn step(&mut self, cur_y: f32, max_y: f32, newest_turn_id: Option<&str>) -> bool {
+        let cur_y = cur_y.max(0.0);
+        let max_y = max_y.max(0.0);
+        let new_turn =
+            newest_turn_id.is_some() && newest_turn_id != self.last_newest_turn_id.as_deref();
+        if new_turn {
+            self.last_newest_turn_id = newest_turn_id.map(str::to_owned);
+        }
+        if self.jump_pending {
+            self.jump_pending = false;
+            self.following = false;
+        } else if new_turn {
+            self.following = true;
+        } else if self.following {
+            if max_y > 1.0 && (max_y - cur_y) > 0.5 {
+                self.following = false;
+            }
+        } else if max_y > 1.0 && cur_y > self.last_scroll_y + 0.5 && (max_y - cur_y) <= 8.0 {
+            self.following = true;
+        }
+        self.last_scroll_y = cur_y;
+        self.following
+    }
+
+    pub(super) fn sync(
+        &mut self,
+        scroll_handle: &gpui::ScrollHandle,
+        newest_turn_id: Option<&str>,
+    ) {
+        let max_y = f32::from(scroll_handle.max_offset().y).abs();
+        let cur_y = (-f32::from(scroll_handle.offset().y)).max(0.0);
+        if self.step(cur_y, max_y, newest_turn_id) {
+            scroll_handle.scroll_to_bottom();
+        }
+    }
+}

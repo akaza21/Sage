@@ -28,6 +28,7 @@ use self::approval::{
 };
 use self::approval_card::render_docked_approval_card;
 use self::draft::{DraftViewProps, render_draft_view};
+pub use self::header::FollowBottomState;
 use self::header::{FindMatch, collect_find_matches, render_find_bar, render_header};
 use self::items::FindHighlight;
 use self::turn::{TurnRenderCtx, render_turn};
@@ -53,7 +54,7 @@ pub(super) struct ChatPane {
     pub(super) selected_approval_idx: usize,
     last_approval_request_id: Option<String>,
     last_chat_id: Option<String>,
-    last_newest_turn_id: Option<String>,
+    follow_bottom: FollowBottomState,
     pub(super) expanded_thoughts: HashSet<String>,
     pub(super) expanded_rollups: HashSet<String>,
     pub(super) collapsed_live_rollups: HashSet<String>,
@@ -121,7 +122,7 @@ impl ChatPane {
             selected_approval_idx: 0,
             last_approval_request_id: None,
             last_chat_id: None,
-            last_newest_turn_id: None,
+            follow_bottom: FollowBottomState::new(),
             expanded_thoughts: HashSet::new(),
             expanded_rollups: HashSet::new(),
             collapsed_live_rollups: HashSet::new(),
@@ -145,6 +146,7 @@ impl ChatPane {
         };
         self.find_match_idx = next;
         if let Some(found) = self.find_matches.get(next) {
+            self.follow_bottom.pause();
             self.scroll_handle.scroll_to_item(found.turn_idx);
         }
         cx.notify();
@@ -189,6 +191,7 @@ impl ChatPane {
             self.find_match_idx = 0;
         }
         if should_scroll && let Some(found) = self.find_matches.get(self.find_match_idx) {
+            self.follow_bottom.pause();
             self.scroll_handle.scroll_to_item(found.turn_idx);
         }
     }
@@ -217,7 +220,7 @@ impl ChatPane {
         self.expanded_tool_groups.clear();
         self.selected_approval_idx = 0;
         self.last_approval_request_id = None;
-        self.last_newest_turn_id = None;
+        self.follow_bottom.reset();
     }
 }
 
@@ -282,20 +285,20 @@ impl Render for ChatPane {
                 &palette,
             )
         });
+        let project_label = if s.is_active_project_private() {
+            "Choose project".into()
+        } else {
+            s.active_project
+                .as_ref()
+                .map_or_else(|| "Choose project".into(), |p| p.name.clone())
+        };
+        let harness_label = s
+            .selected_harness()
+            .map_or_else(|| "No harness".into(), |h| h.name.clone());
         let draft_props = DraftViewProps {
             slot_tag,
-            project_label: if s.is_active_project_private() {
-                "Choose project".into()
-            } else {
-                s.active_project
-                    .as_ref()
-                    .map(|p| p.name.clone())
-                    .unwrap_or_else(|| "Choose project".into())
-            },
-            harness_label: s
-                .selected_harness()
-                .map(|h| h.name.clone())
-                .unwrap_or_else(|| "No harness".into()),
+            project_label,
+            harness_label,
         };
         let body: AnyElement = match loaded {
             Some(chat) if !chat.view.turns.is_empty() => {
@@ -310,11 +313,7 @@ impl Render for ChatPane {
                     .gap(px(20.0));
                 let total_turns = chat.view.turns.len();
                 let newest_turn_id = chat.page.turns.as_slice().first().map(|t| t.id.as_str());
-                if newest_turn_id.is_some() && newest_turn_id != self.last_newest_turn_id.as_deref()
-                {
-                    self.last_newest_turn_id = newest_turn_id.map(str::to_owned);
-                    self.scroll_handle.scroll_to_item(total_turns - 1);
-                }
+                self.follow_bottom.sync(&self.scroll_handle, newest_turn_id);
                 let mut base_item_idx = 0usize;
                 for (display_idx, (vm, proj)) in chat
                     .view

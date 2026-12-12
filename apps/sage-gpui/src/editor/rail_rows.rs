@@ -1,12 +1,14 @@
 //! Row renderers for the Explorer and Source Control (Git) rail panels.
 
-use gpui::{AnyElement, Context, Hsla, div, prelude::*, px};
+use gpui::{AnyElement, Context, Entity, FontWeight, Hsla, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::project::WorkspaceEntry;
 use sage_domain::repository::FileChange;
 use sage_domain::resource::ResourceRef;
 
+use crate::state::{WorkbenchState, prompt_open_project_folder};
 use crate::theme::SagePalette;
 
 use super::rail::EditorRail;
@@ -24,6 +26,55 @@ pub(super) fn notice_text(text: String, color: Hsla) -> AnyElement {
         .text_xs()
         .text_color(color)
         .child(text)
+        .into_any_element()
+}
+
+pub(super) fn render_no_folder_empty_state(
+    state: Entity<WorkbenchState>,
+    palette: SagePalette,
+) -> AnyElement {
+    v_flex()
+        .p_3()
+        .gap_2p5()
+        .child(
+            div()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(palette.text_secondary)
+                .child("No Folder Opened"),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(palette.text_muted)
+                .child("You have not yet opened a folder."),
+        )
+        .child(
+            h_flex()
+                .id("rail-explorer-open-folder")
+                .h(px(28.0))
+                .w_full()
+                .px_3()
+                .gap_1p5()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.0))
+                .bg(palette.accent)
+                .text_color(palette.text_inverse)
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .cursor_pointer()
+                .hover(move |s| s.opacity(0.9))
+                .on_click(move |_, _, cx| {
+                    prompt_open_project_folder(state.clone(), cx);
+                })
+                .child(
+                    Icon::new(AssetIcon::FolderPlus)
+                        .size(px(13.0))
+                        .text_color(palette.text_inverse),
+                )
+                .child("Open Folder"),
+        )
         .into_any_element()
 }
 
