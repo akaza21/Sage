@@ -30,11 +30,14 @@ mod tab_strip;
 
 use std::collections::{HashMap, HashSet};
 
-use gpui::{AnyElement, Context, Entity, Subscription, Window, div, prelude::*, px};
+use gpui::{AnyElement, Context, DragMoveEvent, Entity, Subscription, Window, div, prelude::*};
 use gpui_component::{h_flex, v_flex};
 use sage_ui_model::EditorChatPopoverMode;
 
 use crate::settings::SettingsView;
+use crate::shell::splitter::{
+    SPLITTER_WIDTH_PX, SplitterDrag, SplitterKind, render_vertical_splitter,
+};
 use crate::state::{EditorTab, EditorTabKind, WorkbenchState};
 use crate::theme::SagePalette;
 
@@ -59,6 +62,7 @@ pub struct EditorView {
     settings_view: Option<Entity<SettingsView>>,
     pub(super) confirm_close_tab: Option<String>,
     pending_jump_line: Option<usize>,
+    dragging_rail: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -86,8 +90,28 @@ impl EditorView {
             settings_view: None,
             confirm_close_tab: None,
             pending_jump_line: None,
+            dragging_rail: false,
             _subs: vec![state_sub, rail_sub],
         }
+    }
+
+    fn finish_rail_drag(&mut self, cx: &mut Context<Self>) {
+        if self.dragging_rail {
+            self.dragging_rail = false;
+            self.state.read(cx).persist_layout();
+            cx.notify();
+        }
+    }
+
+    fn handle_rail_drag(&mut self, event: &DragMoveEvent<SplitterDrag>, cx: &mut Context<Self>) {
+        if event.drag(cx).kind != SplitterKind::EditorToolRail {
+            return;
+        }
+        self.dragging_rail = true;
+        let local_x = f32::from(event.event.position.x - event.bounds.origin.x);
+        let panel_w = local_x - 48.0 - SPLITTER_WIDTH_PX * 0.5;
+        self.state
+            .update(cx, |s, cx| s.set_editor_tool_rail_width(panel_w, cx));
     }
 
     fn prune_closed_tabs(&mut self, cx: &mut Context<Self>) {
@@ -275,7 +299,10 @@ impl EditorView {
 
 impl Render for EditorView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (palette, tabs, active_id, popover_mode, show_status) = {
+        if self.dragging_rail && !cx.has_active_drag() {
+            self.finish_rail_drag(cx);
+        }
+        let (palette, tabs, active_id, popover_mode, show_status, sidebar_collapsed) = {
             let st = self.state.read(cx);
             let mode = st
                 .editor_review
@@ -289,6 +316,7 @@ impl Render for EditorView {
                 st.active_editor_tab_id.clone(),
                 mode,
                 st.show_editor_status_bar,
+                st.sidebar_collapsed,
             )
         };
 
@@ -311,13 +339,12 @@ impl Render for EditorView {
             EditorChatPopoverMode::Floating | EditorChatPopoverMode::Pill
         );
 
-        let center_card = v_flex()
+        let center_canvas = v_flex()
             .flex_1()
             .min_w_0()
             .h_full()
-            .rounded(px(10.0))
             .bg(palette.card)
-            .border_1()
+            .border_l_1()
             .border_color(palette.hairline)
             .overflow_hidden()
             .when_some(review_bar, |this, bar| this.child(bar))
@@ -326,17 +353,33 @@ impl Render for EditorView {
             .child(div().flex_1().min_h_0().w_full().child(body))
             .when_some(status, |this, bar| this.child(bar));
 
+        let viewport_w = f32::from(window.viewport_size().width);
+        let can_drag_rail =
+            !sidebar_collapsed && viewport_w >= if is_docked { 880.0 } else { 520.0 };
+
         h_flex()
+            .id("editor-view-root")
             .size_full()
             .relative()
             .bg(palette.window)
             .text_color(palette.text_primary)
-            .gap(px(8.0))
-            .pr(px(8.0))
-            .pb(px(8.0))
             .overflow_hidden()
+            .on_drag_move::<SplitterDrag>(cx.listener(|this, event, _, cx| {
+                this.handle_rail_drag(event, cx);
+            }))
+            .on_drop::<SplitterDrag>(cx.listener(|this, _, _, cx| {
+                this.finish_rail_drag(cx);
+            }))
             .child(self.rail.clone())
-            .child(center_card)
+            .when(can_drag_rail, |this| {
+                this.child(render_vertical_splitter(
+                    "splitter-editor-tool-rail",
+                    SplitterKind::EditorToolRail,
+                    self.dragging_rail,
+                    palette,
+                ))
+            })
+            .child(center_canvas)
             .when(is_docked, |this| this.child(self.review_popover.clone()))
             .when(is_overlay, |this| {
                 this.child(

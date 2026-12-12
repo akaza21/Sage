@@ -143,7 +143,7 @@ pub(super) fn render_plus_popover(
             .on_click(move |_, _, cx| {
                 chg_st.update(cx, |s, cx| {
                     s.right_pane_lens = RightPaneLens::Changes;
-                    s.right_pane_open = true;
+                    s.set_right_pane(true, s.right_pane_expanded, cx);
                     cx.notify();
                 });
                 chg_c.update(cx, |c, cx| c.close_popover(cx));

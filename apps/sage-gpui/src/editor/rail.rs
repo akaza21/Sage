@@ -23,7 +23,6 @@ use super::rail_outline::OutlineState;
 use super::rail_search::SearchState;
 
 const ACTIVITY_RAIL_WIDTH_PX: f32 = 48.0;
-const SIDEBAR_PANEL_WIDTH_PX: f32 = 256.0;
 
 pub(super) enum EditorRailEvent {
     JumpToLine(usize),
@@ -222,16 +221,26 @@ impl EditorRail {
 impl Render for EditorRail {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.git.flush_pending_clear(window, cx);
-        let (palette, active_tab, collapsed, dirty_count) = {
+        let (palette, active_tab, collapsed, rail_width, is_docked, dirty_count) = {
             let st = self.state.read(cx);
             let dirty: usize = st.repositories.roots.iter().map(|r| r.changes.len()).sum();
+            let docked =
+                st.editor_review.session.as_ref().is_some_and(|s| {
+                    s.popover_mode == sage_ui_model::EditorChatPopoverMode::Docked
+                });
             (
                 SagePalette::for_ui_theme(st.theme),
                 st.editor_rail_tab,
                 st.sidebar_collapsed,
+                st.editor_tool_rail_width,
+                docked,
                 dirty.min(MAX_GIT_CHANGES),
             )
         };
+        let viewport_w = f32::from(window.viewport_size().width);
+        let docked_reserve = if is_docked { 360.0 } else { 0.0 };
+        let max_rail = (viewport_w - ACTIVITY_RAIL_WIDTH_PX - docked_reserve - 240.0).max(200.0);
+        let effective_rail_w = rail_width.min(max_rail);
 
         let activity = self.render_activity_rail(active_tab, collapsed, dirty_count, palette, cx);
         let mut root = h_flex()
@@ -250,7 +259,7 @@ impl Render for EditorRail {
             };
             root = root.child(
                 v_flex()
-                    .w(px(SIDEBAR_PANEL_WIDTH_PX))
+                    .w(px(effective_rail_w))
                     .h_full()
                     .flex_shrink_0()
                     .bg(palette.window)

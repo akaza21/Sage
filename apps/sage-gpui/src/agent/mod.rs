@@ -4,27 +4,30 @@ mod chat_pane;
 mod composer;
 mod right_pane;
 mod sidebar;
+mod widgets;
 
 use gpui::{
-    Context, Entity, FontWeight, Hsla, IntoElement, ParentElement, Render, Styled, Subscription,
-    Window, div, prelude::*, px,
+    Context, DragMoveEvent, Entity, Hsla, InteractiveElement as _, IntoElement, ParentElement,
+    Render, Styled, Subscription, Window, div, prelude::*, px,
 };
-use gpui_component::{Icon, IconName, h_flex, v_flex};
-use sage_acp_protocol::lifecycle::ToolState;
-use sage_acp_store::{PlanEntry, PlanEntryState, ToolPresentation};
+use gpui_component::h_flex;
+use sage_domain::chat::DEFAULT_SPLIT_PERCENT;
 use sage_domain::harness::HarnessBrand;
 
+use crate::shell::splitter::{
+    SPLITTER_WIDTH_PX, SplitterDrag, SplitterKind, render_vertical_splitter,
+};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
 use self::chat_pane::ChatPane;
 use self::right_pane::AgentRightPane;
 use self::sidebar::AgentSidebar;
+pub(crate) use self::widgets::{render_failure_banner, render_plan_card, render_tool_row};
 
-const SIDEBAR_EXPANDED_PX: f32 = 304.0;
-const SIDEBAR_NARROW_PX: f32 = 256.0;
-const SIDEBAR_COLLAPSED_PX: f32 = 48.0;
-const RIGHT_PANE_WIDTH_PX: f32 = 440.0;
+const ICON_RAIL_PX: f32 = 48.0;
+const SIDEBAR_NARROW_CAP_PX: f32 = 256.0;
+const AGENT_CENTER_MIN_PX: f32 = 320.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ChatSlot {
@@ -61,137 +64,6 @@ pub(super) fn brand_color(brand: Option<HarnessBrand>, palette: &SagePalette) ->
     }
 }
 
-pub(super) fn render_plan_card(entries: &[PlanEntry], palette: &SagePalette) -> impl IntoElement {
-    let mut card = v_flex()
-        .p(px(10.0))
-        .gap(px(5.0))
-        .rounded(px(8.0))
-        .bg(palette.raised)
-        .border_1()
-        .border_color(palette.hairline)
-        .child(
-            div()
-                .text_xs()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(palette.text_primary)
-                .child("Plan"),
-        );
-    for e in entries {
-        let (icon, color) = match e.state {
-            PlanEntryState::Completed => (IconName::CircleCheck, palette.success),
-            PlanEntryState::InProgress => (IconName::LoaderCircle, palette.accent),
-            PlanEntryState::Failed => (IconName::CircleX, palette.danger),
-            PlanEntryState::Pending | PlanEntryState::Skipped => {
-                (IconName::Square, palette.text_muted)
-            }
-        };
-        card = card.child(
-            h_flex()
-                .gap(px(6.0))
-                .child(Icon::new(icon).size(px(12.0)).text_color(color))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(palette.text_secondary)
-                        .child(e.label.as_str().to_owned()),
-                ),
-        );
-    }
-    card
-}
-
-pub(super) fn render_tool_row(
-    p: &ToolPresentation,
-    state: Option<ToolState>,
-    palette: &SagePalette,
-) -> impl IntoElement {
-    let (kind, label) = match p {
-        ToolPresentation::Read { label, .. } => ("Read", label.as_str()),
-        ToolPresentation::Edit { label, .. } => ("Edit", label.as_str()),
-        ToolPresentation::Delete { label, .. } => ("Delete", label.as_str()),
-        ToolPresentation::Move { label, .. } => ("Move", label.as_str()),
-        ToolPresentation::Search { label, .. } => ("Search", label.as_str()),
-        ToolPresentation::Execute { label, .. } => ("Run", label.as_str()),
-        ToolPresentation::Fetch { label, .. } => ("Fetch", label.as_str()),
-        ToolPresentation::WebSearch { label } => ("Web", label.as_str()),
-        ToolPresentation::ImageView { label, .. } => ("Image", label.as_str()),
-        ToolPresentation::Think { label, .. } => ("Think", label.as_str()),
-        ToolPresentation::SwitchMode { label, .. } => ("Mode", label.as_str()),
-        ToolPresentation::Mcp { label, .. } => ("MCP", label.as_str()),
-        ToolPresentation::Subagent { label, .. } => ("Agent", label.as_str()),
-        ToolPresentation::Other { label, .. } => ("Tool", label.as_str()),
-    };
-    let (badge, color) = match state {
-        Some(ToolState::Completed) => ("done", palette.success),
-        Some(ToolState::Failed) => ("failed", palette.danger),
-        Some(ToolState::InProgress | ToolState::Pending) => ("running", palette.accent),
-        Some(ToolState::WaitingForApproval) => ("approval", palette.warning),
-        Some(ToolState::Declined | ToolState::Cancelled) => ("stopped", palette.text_muted),
-        None => ("", palette.text_muted),
-    };
-    h_flex()
-        .px(px(10.0))
-        .py(px(4.0))
-        .gap(px(6.0))
-        .child(
-            div()
-                .text_size(px(10.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(palette.accent_text)
-                .child(kind),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_xs()
-                .text_color(palette.text_secondary)
-                .child(label.to_owned()),
-        )
-        .when(!badge.is_empty(), |d| {
-            d.child(div().text_size(px(10.0)).text_color(color).child(badge))
-        })
-}
-
-pub(super) fn render_failure_banner(
-    message: &str,
-    hint: Option<&str>,
-    palette: &SagePalette,
-) -> impl IntoElement {
-    v_flex()
-        .p(px(10.0))
-        .gap(px(4.0))
-        .rounded(px(8.0))
-        .bg(palette.danger_surface)
-        .border_1()
-        .border_color(palette.danger)
-        .child(
-            h_flex()
-                .gap(px(6.0))
-                .child(
-                    Icon::new(IconName::TriangleAlert)
-                        .size(px(14.0))
-                        .text_color(palette.danger),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(palette.danger)
-                        .child(message.to_owned()),
-                ),
-        )
-        .when_some(hint, |d, h| {
-            d.child(
-                div()
-                    .text_xs()
-                    .text_color(palette.text_secondary)
-                    .child(h.to_owned()),
-            )
-        })
-}
-
 /// Root Agent Mode workspace: Project/Chat sidebar | 1-2 Chat panes | optional Right pane.
 pub struct AgentView {
     pub state: Entity<WorkbenchState>,
@@ -199,6 +71,7 @@ pub struct AgentView {
     primary_chat: Entity<ChatPane>,
     secondary_chat: Entity<ChatPane>,
     right_pane: Entity<AgentRightPane>,
+    dragging: Option<SplitterKind>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -217,87 +90,226 @@ impl AgentView {
             primary_chat,
             secondary_chat,
             right_pane,
+            dragging: None,
             _subscriptions: vec![sub],
+        }
+    }
+
+    fn finish_drag(&mut self, cx: &mut Context<Self>) {
+        let Some(kind) = self.dragging.take() else {
+            return;
+        };
+        match kind {
+            SplitterKind::AgentSidebar => self.state.read(cx).persist_layout(),
+            SplitterKind::AgentSplitChats => self.state.read(cx).persist_split_percent(),
+            SplitterKind::AgentRightPane | SplitterKind::EditorToolRail => {}
+        }
+        cx.notify();
+    }
+
+    fn handle_drag_move(&mut self, event: &DragMoveEvent<SplitterDrag>, cx: &mut Context<Self>) {
+        let kind = event.drag(cx).kind;
+        self.dragging = Some(kind);
+        let bounds_w = f32::from(event.bounds.size.width).max(1.0);
+        let local_x = f32::from(event.event.position.x - event.bounds.origin.x);
+        match kind {
+            SplitterKind::AgentSidebar => {
+                let panel_w = local_x - ICON_RAIL_PX - SPLITTER_WIDTH_PX * 0.5;
+                self.state
+                    .update(cx, |s, cx| s.set_agent_sidebar_width(panel_w, cx));
+            }
+            SplitterKind::AgentRightPane => {
+                let raw_right = bounds_w - local_x - 8.0 - SPLITTER_WIDTH_PX * 0.5;
+                let sidebar_total = {
+                    let s = self.state.read(cx);
+                    if s.sidebar_collapsed {
+                        ICON_RAIL_PX
+                    } else {
+                        ICON_RAIL_PX + s.agent_sidebar_width
+                    }
+                };
+                let max_fit = (bounds_w
+                    - sidebar_total
+                    - 8.0
+                    - SPLITTER_WIDTH_PX * 2.0
+                    - AGENT_CENTER_MIN_PX)
+                    .max(280.0);
+                self.state.update(cx, |s, cx| {
+                    s.set_agent_right_pane_width(raw_right.min(max_fit), cx)
+                });
+            }
+            SplitterKind::AgentSplitChats => {
+                let sidebar_total = {
+                    let s = self.state.read(cx);
+                    if s.sidebar_collapsed {
+                        ICON_RAIL_PX + SPLITTER_WIDTH_PX
+                    } else {
+                        ICON_RAIL_PX + s.agent_sidebar_width + SPLITTER_WIDTH_PX
+                    }
+                };
+                let chats_w = (bounds_w - sidebar_total - 8.0).max(1.0);
+                let pct = (((local_x - sidebar_total) / chats_w) * 100.0).round() as u8;
+                self.state.update(cx, |s, cx| s.set_split_percent(pct, cx));
+            }
+            SplitterKind::EditorToolRail => {}
         }
     }
 }
 
 impl Render for AgentView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let viewport_w = window.viewport_size().width;
-        let narrow = viewport_w < px(1080.0);
-        let (palette, collapsed, has_split, right_open, right_expanded) = {
+        if self.dragging.is_some() && !cx.has_active_drag() {
+            self.finish_drag(cx);
+        }
+        let viewport_w = f32::from(window.viewport_size().width);
+        let narrow = viewport_w < 1080.0;
+        let (
+            palette,
+            collapsed,
+            panel_w,
+            split_pct,
+            has_split,
+            right_open,
+            right_expanded,
+            right_w,
+        ) = {
             let s = self.state.read(cx);
             let split = s.split_chats.is_some() && !narrow;
             let expanded = s.right_pane_open && s.right_pane_expanded && !split;
             let right = s.right_pane_open && !split && (!narrow || expanded);
+            let pct = s
+                .split_chats
+                .as_ref()
+                .map(|sp| sp.split_percent)
+                .unwrap_or(DEFAULT_SPLIT_PERCENT);
             (
                 SagePalette::for_ui_theme(s.theme),
                 s.sidebar_collapsed,
+                s.agent_sidebar_width,
+                pct,
                 split,
                 right,
                 expanded,
+                s.resolved_agent_right_pane_width(viewport_w),
             )
         };
 
         let sidebar_w = if collapsed {
-            px(SIDEBAR_COLLAPSED_PX)
-        } else if viewport_w < px(960.0) {
-            px(SIDEBAR_NARROW_PX)
+            ICON_RAIL_PX
+        } else if viewport_w < 960.0 {
+            ICON_RAIL_PX + panel_w.min(SIDEBAR_NARROW_CAP_PX)
         } else {
-            px(SIDEBAR_EXPANDED_PX)
+            ICON_RAIL_PX + panel_w
         };
+        let joined_right = right_open && !right_expanded;
+        let max_right =
+            (viewport_w - sidebar_w - 8.0 - SPLITTER_WIDTH_PX * 2.0 - AGENT_CENTER_MIN_PX)
+                .max(280.0);
+        let effective_right_w = right_w.min(max_right);
 
-        let inset_card = |child: gpui::AnyElement| {
-            div()
-                .flex_1()
-                .min_w_0()
+        let chat_card = |child: gpui::AnyElement, join_right: bool| {
+            let card = div()
                 .h_full()
-                .rounded(px(10.0))
+                .min_w_0()
                 .bg(palette.card)
                 .border_1()
-                .border_color(palette.hairline)
+                .border_color(palette.card_edge)
                 .overflow_hidden()
-                .child(child)
+                .child(child);
+            if join_right {
+                card.rounded_l(px(12.0))
+            } else {
+                card.rounded(px(12.0))
+            }
         };
 
         let mut root = h_flex()
+            .id("agent-view-root")
             .size_full()
             .overflow_hidden()
             .bg(palette.window)
             .text_color(palette.text_primary)
-            .gap(px(8.0))
             .pr(px(8.0))
             .pb(px(8.0))
+            .on_drag_move::<SplitterDrag>(cx.listener(|this, event, _, cx| {
+                this.handle_drag_move(event, cx);
+            }))
+            .on_drop::<SplitterDrag>(cx.listener(|this, _, _, cx| {
+                this.finish_drag(cx);
+            }))
             .child(
                 div()
-                    .w(sidebar_w)
+                    .w(px(sidebar_w))
                     .flex_shrink_0()
                     .h_full()
                     .child(self.sidebar.clone()),
             );
 
+        if collapsed || viewport_w < 960.0 {
+            root = root.child(div().w(px(SPLITTER_WIDTH_PX)).flex_shrink_0().h_full());
+        } else {
+            root = root.child(render_vertical_splitter(
+                "splitter-agent-sidebar",
+                SplitterKind::AgentSidebar,
+                self.dragging == Some(SplitterKind::AgentSidebar),
+                palette,
+            ));
+        }
+
         if !right_expanded {
-            root = root.child(inset_card(self.primary_chat.clone().into_any_element()));
             if has_split {
-                root = root.child(inset_card(self.secondary_chat.clone().into_any_element()));
+                let primary_grow = f32::from(split_pct);
+                let secondary_grow = f32::from(100u8.saturating_sub(split_pct).max(1));
+                root = root
+                    .child(
+                        chat_card(self.primary_chat.clone().into_any_element(), false)
+                            .flex_grow(primary_grow)
+                            .flex_basis(px(0.0)),
+                    )
+                    .child(render_vertical_splitter(
+                        "splitter-agent-split",
+                        SplitterKind::AgentSplitChats,
+                        self.dragging == Some(SplitterKind::AgentSplitChats),
+                        palette,
+                    ))
+                    .child(
+                        chat_card(self.secondary_chat.clone().into_any_element(), false)
+                            .flex_grow(secondary_grow)
+                            .flex_basis(px(0.0)),
+                    );
+            } else {
+                root = root.child(
+                    chat_card(self.primary_chat.clone().into_any_element(), joined_right).flex_1(),
+                );
             }
+        }
+
+        if joined_right {
+            root = root.child(render_vertical_splitter(
+                "splitter-agent-right-pane",
+                SplitterKind::AgentRightPane,
+                self.dragging == Some(SplitterKind::AgentRightPane),
+                palette,
+            ));
         }
 
         if right_open {
             let right_card = div()
                 .h_full()
-                .rounded(px(10.0))
                 .bg(palette.card)
                 .border_1()
-                .border_color(palette.hairline)
+                .border_color(palette.card_edge)
                 .overflow_hidden()
                 .child(self.right_pane.clone());
-            root = root.child(if right_expanded {
-                right_card.flex_1().min_w_0()
+            let right_card = if right_expanded {
+                right_card.rounded(px(12.0)).flex_1().min_w_0()
             } else {
-                right_card.w(px(RIGHT_PANE_WIDTH_PX)).flex_shrink_0()
-            });
+                right_card
+                    .rounded_r(px(12.0))
+                    .w(px(effective_right_w))
+                    .flex_shrink_0()
+            };
+            root = root.child(right_card);
         }
 
         root

@@ -117,8 +117,8 @@ pub(super) fn render_tab_strip(
             )
             .on_click(move |_, _, cx| {
                 exp_st.update(cx, |st, cx| {
-                    st.right_pane_expanded = !st.right_pane_expanded;
-                    cx.notify();
+                    let next_expanded = !st.right_pane_expanded;
+                    st.set_right_pane(st.right_pane_open, next_expanded, cx);
                 });
             }),
         )
@@ -190,11 +190,10 @@ fn render_tab_pill(
                             if lens == RightPaneLens::File {
                                 st.right_pane_file = None;
                                 st.right_pane_lens = RightPaneLens::Changes;
+                                cx.notify();
                             } else {
-                                st.right_pane_open = false;
-                                st.right_pane_expanded = false;
+                                st.set_right_pane(false, false, cx);
                             }
-                            cx.notify();
                         });
                     })
                     .child(

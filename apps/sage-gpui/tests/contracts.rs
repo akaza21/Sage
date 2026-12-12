@@ -821,3 +821,75 @@ fn projectless_chat_and_embedded_harness_icons_contract(cx: &mut TestAppContext)
 
     let _ = fs::remove_dir_all(&profile);
 }
+
+#[gpui::test]
+fn foundation_fonts_chrome_svgs_and_persisted_layout_widths(cx: &mut TestAppContext) {
+    use sage_gpui::theme::{
+        bundled_ui_font_bytes, load_embedded_harness_svg, register_bundled_fonts,
+    };
+
+    // 1. Bundled Google Sans Flex TTF has valid sfnt magic + family name and registers cleanly.
+    let font_bytes = bundled_ui_font_bytes();
+    assert!(
+        font_bytes.starts_with(b"\x00\x01\x00\x00"),
+        "bundled UI font must have valid TrueType sfnt magic"
+    );
+    let utf16_be: Vec<u8> = "Google Sans Flex"
+        .encode_utf16()
+        .flat_map(u16::to_be_bytes)
+        .collect();
+    assert!(
+        font_bytes.windows(utf16_be.len()).any(|w| w == utf16_be),
+        "bundled UI font must declare Google Sans Flex family name"
+    );
+    cx.update(|cx| {
+        assert!(register_bundled_fonts(cx), "bundled font must register");
+    });
+    for path in [
+        "chrome/chat-resources.svg",
+        "chrome/panel-right-close.svg",
+        "chrome/panel-right-open-filled.svg",
+        "chrome/panel-bottom.svg",
+    ] {
+        let bytes = load_embedded_harness_svg(path)
+            .unwrap_or_else(|| panic!("missing embedded chrome SVG: {path}"));
+        assert!(
+            std::str::from_utf8(&bytes).is_ok_and(|s| s.contains("<svg")),
+            "invalid SVG payload for {path}"
+        );
+    }
+
+    // 2. Drag-resize layout widths clamp to domain bounds, and right-pane open/close
+    //    transitions round-trip persist through SQLite across restarts.
+    let profile = temp_dir("layout_widths");
+    let rt = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let state = cx.new(|_| WorkbenchState::new(rt.clone()));
+    state.update(cx, |s, cx| {
+        s.set_agent_sidebar_width(999.0, cx);
+        s.set_editor_tool_rail_width(120.0, cx);
+        s.set_agent_right_pane_width(2500.0, cx);
+        assert_eq!(s.agent_sidebar_width, 456.0);
+        assert_eq!(s.editor_tool_rail_width, 200.0);
+        assert_eq!(s.resolved_agent_right_pane_width(1600.0), 1200.0);
+        s.set_agent_sidebar_width(340.0, cx);
+        s.set_editor_tool_rail_width(310.0, cx);
+        s.set_right_pane(true, true, cx);
+    });
+
+    let reopened = cx.new(|_| WorkbenchState::new(rt.clone()));
+    reopened.read_with(cx, |s, _| {
+        assert_eq!(s.agent_sidebar_width, 340.0);
+        assert_eq!(s.editor_tool_rail_width, 310.0);
+        assert!(s.right_pane_open);
+        assert!(s.right_pane_expanded);
+    });
+
+    // Closing the right pane via set_right_pane must persist so restart stays closed.
+    reopened.update(cx, |s, cx| s.set_right_pane(false, false, cx));
+    let reopened_closed = cx.new(|_| WorkbenchState::new(rt));
+    reopened_closed.read_with(cx, |s, _| {
+        assert!(!s.right_pane_open);
+        assert!(!s.right_pane_expanded);
+    });
+    let _ = fs::remove_dir_all(&profile);
+}

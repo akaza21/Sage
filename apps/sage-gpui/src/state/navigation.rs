@@ -192,7 +192,7 @@ impl WorkbenchState {
             {
                 self.push_toast(format!("Failed to persist split: {err}"), true);
             }
-            self.right_pane_expanded = false;
+            self.set_right_pane(self.right_pane_open, false, cx);
             self.reload_visible_chats();
             cx.notify();
         }
@@ -277,7 +277,7 @@ impl WorkbenchState {
     pub fn peek_file_in_right_pane(&mut self, resource: ResourceRef, cx: &mut Context<Self>) {
         self.right_pane_file = Some(resource);
         self.right_pane_lens = RightPaneLens::File;
-        self.right_pane_open = true;
+        self.set_right_pane(true, self.right_pane_expanded, cx);
         cx.notify();
     }
 }

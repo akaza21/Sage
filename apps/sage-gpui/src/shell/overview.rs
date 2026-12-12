@@ -226,7 +226,7 @@ fn render_workspace_tools_section(
                 changes_state.update(cx, |s, cx| {
                     s.overlay = None;
                     s.right_pane_lens = RightPaneLens::Changes;
-                    s.right_pane_open = true;
+                    s.set_right_pane(true, s.right_pane_expanded, cx);
                     cx.notify();
                 });
             },
@@ -241,7 +241,7 @@ fn render_workspace_tools_section(
                 files_state.update(cx, |s, cx| {
                     s.overlay = None;
                     s.right_pane_lens = RightPaneLens::NewTab;
-                    s.right_pane_open = true;
+                    s.set_right_pane(true, s.right_pane_expanded, cx);
                     cx.notify();
                 });
             },

@@ -1,0 +1,142 @@
+//! Persisted and session-scoped workbench pane widths and split ratios.
+
+use gpui::Context;
+use sage_domain::chat::{
+    AGENT_SIDEBAR_BOUNDS, EDITOR_TOOL_RAIL_BOUNDS, MAX_SPLIT_PERCENT, MIN_SPLIT_PERCENT,
+    WorkbenchLayout, WorkbenchWindowMode,
+};
+
+use super::WorkbenchState;
+
+const AGENT_RIGHT_PANE_MIN_PX: f32 = 280.0;
+const AGENT_RIGHT_PANE_MAX_PX: f32 = 1200.0;
+const AGENT_RIGHT_PANE_DEFAULT_CAP_PX: f32 = 1046.0;
+
+pub(super) struct InitialLayout {
+    pub window_mode: WorkbenchWindowMode,
+    pub agent_sidebar_width: f32,
+    pub editor_tool_rail_width: f32,
+    pub right_pane_open: bool,
+    pub right_pane_expanded: bool,
+}
+
+impl WorkbenchState {
+    pub(super) fn load_initial_layout(runtime: &crate::runtime::BackendRuntime) -> InitialLayout {
+        if let Some(layout) = runtime.settings().workbench_layout().ok().flatten() {
+            let (rail, sidebar, maximized) = layout.normalized_widths();
+            InitialLayout {
+                window_mode: layout.window_mode,
+                agent_sidebar_width: f32::from(sidebar.unwrap_or(AGENT_SIDEBAR_BOUNDS.1)),
+                editor_tool_rail_width: f32::from(rail),
+                right_pane_open: layout.agent_pane_open,
+                right_pane_expanded: maximized,
+            }
+        } else {
+            InitialLayout {
+                window_mode: WorkbenchWindowMode::Agent,
+                agent_sidebar_width: f32::from(AGENT_SIDEBAR_BOUNDS.1),
+                editor_tool_rail_width: f32::from(EDITOR_TOOL_RAIL_BOUNDS.1),
+                right_pane_open: false,
+                right_pane_expanded: false,
+            }
+        }
+    }
+
+    pub fn set_agent_sidebar_width(&mut self, width: f32, cx: &mut Context<Self>) {
+        let clamped = clamp_bounds(width, AGENT_SIDEBAR_BOUNDS);
+        if (self.agent_sidebar_width - clamped).abs() >= 0.5 {
+            self.agent_sidebar_width = clamped;
+            cx.notify();
+        }
+    }
+
+    pub fn set_editor_tool_rail_width(&mut self, width: f32, cx: &mut Context<Self>) {
+        let clamped = clamp_bounds(width, EDITOR_TOOL_RAIL_BOUNDS);
+        if (self.editor_tool_rail_width - clamped).abs() >= 0.5 {
+            self.editor_tool_rail_width = clamped;
+            cx.notify();
+        }
+    }
+
+    pub fn set_agent_right_pane_width(&mut self, width: f32, cx: &mut Context<Self>) {
+        let clamped = if width.is_finite() {
+            width
+                .round()
+                .clamp(AGENT_RIGHT_PANE_MIN_PX, AGENT_RIGHT_PANE_MAX_PX)
+        } else {
+            AGENT_RIGHT_PANE_MIN_PX
+        };
+        if self
+            .agent_right_pane_width
+            .is_none_or(|prev| (prev - clamped).abs() >= 0.5)
+        {
+            self.agent_right_pane_width = Some(clamped);
+            cx.notify();
+        }
+    }
+
+    pub fn resolved_agent_right_pane_width(&self, viewport_w: f32) -> f32 {
+        let base = self.agent_right_pane_width.unwrap_or_else(|| {
+            (viewport_w * 0.45)
+                .round()
+                .clamp(AGENT_RIGHT_PANE_MIN_PX, AGENT_RIGHT_PANE_DEFAULT_CAP_PX)
+        });
+        base.clamp(AGENT_RIGHT_PANE_MIN_PX, AGENT_RIGHT_PANE_MAX_PX)
+    }
+
+    pub fn set_split_percent(&mut self, percent: u8, cx: &mut Context<Self>) {
+        let clamped = percent.clamp(MIN_SPLIT_PERCENT, MAX_SPLIT_PERCENT);
+        if let Some(split) = &mut self.split_chats
+            && split.split_percent != clamped
+        {
+            split.split_percent = clamped;
+            cx.notify();
+        }
+    }
+
+    pub fn set_right_pane(&mut self, open: bool, expanded: bool, cx: &mut Context<Self>) {
+        let next_expanded = open && expanded;
+        if self.right_pane_open == open && self.right_pane_expanded == next_expanded {
+            return;
+        }
+        self.right_pane_open = open;
+        self.right_pane_expanded = next_expanded;
+        self.persist_layout();
+        cx.notify();
+    }
+
+    pub fn persist_layout(&self) {
+        let layout = WorkbenchLayout {
+            editor_tool_rail_width: f64::from(clamp_bounds(
+                self.editor_tool_rail_width,
+                EDITOR_TOOL_RAIL_BOUNDS,
+            )),
+            window_mode: self.window_mode,
+            agent_sidebar_width: Some(f64::from(clamp_bounds(
+                self.agent_sidebar_width,
+                AGENT_SIDEBAR_BOUNDS,
+            ))),
+            agent_pane_open: self.right_pane_open,
+            agent_pane_maximized: self.right_pane_open && self.right_pane_expanded,
+        };
+        if let Err(err) = self.runtime.settings().set_workbench_layout(layout) {
+            tracing::warn!(%err, "failed to persist workbench layout");
+        }
+    }
+
+    pub fn persist_split_percent(&self) {
+        if let Some(split) = &self.split_chats
+            && let Err(err) = self.runtime.settings().set_agent_chat_split(split.clone())
+        {
+            tracing::warn!(%err, "failed to persist split chat ratio");
+        }
+    }
+}
+
+fn clamp_bounds(width: f32, (min, default, max): (u16, u16, u16)) -> f32 {
+    if width.is_finite() {
+        width.round().clamp(f32::from(min), f32::from(max))
+    } else {
+        f32::from(default)
+    }
+}

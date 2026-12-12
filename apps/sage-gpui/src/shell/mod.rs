@@ -9,7 +9,9 @@ mod overlay_parts;
 mod overlays;
 mod overview;
 mod quick_open;
+pub(crate) mod splitter;
 mod titlebar;
+mod titlebar_parts;
 
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
@@ -90,6 +92,7 @@ pub fn register_keybindings(cx: &mut App) {
             ctx,
         ),
         KeyBinding::new(platform_chord("cmd-`", "ctrl-`"), ToggleTerminal, ctx),
+        KeyBinding::new(platform_chord("cmd-j", "ctrl-j"), ToggleTerminal, ctx),
         KeyBinding::new(platform_chord("cmd-,", "ctrl-,"), OpenSettings, ctx),
         KeyBinding::new(
             platform_chord("cmd-shift-l", "ctrl-shift-l"),

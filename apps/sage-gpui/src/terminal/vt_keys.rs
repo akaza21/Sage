@@ -33,10 +33,12 @@ pub fn encode_keystroke_with_mode(keystroke: &Keystroke, app_cursor: bool) -> Op
     encode_printable(keystroke)
 }
 
-/// Returns `true` when the keystroke should toggle the terminal dock (`Ctrl+\`` / `Cmd+\``).
+/// Returns `true` when the keystroke should toggle the terminal dock
+/// (`Ctrl+\`` / `Cmd+\`` or `Ctrl+J` / `Cmd+J`).
 pub fn is_toggle_dock_shortcut(keystroke: &Keystroke) -> bool {
     let mods = keystroke.modifiers;
-    keystroke.key == "`" && !mods.alt && !mods.shift && (mods.control || mods.platform)
+    let is_key = keystroke.key == "`" || keystroke.key.eq_ignore_ascii_case("j");
+    is_key && !mods.alt && !mods.shift && (mods.control || mods.platform)
 }
 
 /// Returns `true` when the keystroke triggers terminal copy (`Ctrl+Shift+C` or `Cmd+C`).
@@ -305,6 +307,7 @@ mod tests {
             (ks("c", None, ctrl_shift), None),
             (ks("v", None, ctrl_shift), None),
             (ks("`", None, ctrl), None),
+            (ks("j", None, ctrl), None),
             (ks("2", None, ctrl), None),
         ];
 
@@ -322,6 +325,7 @@ mod tests {
         assert!(is_copy_shortcut(&ks("c", None, ctrl_shift)));
         assert!(is_paste_shortcut(&ks("v", None, ctrl_shift)));
         assert!(is_toggle_dock_shortcut(&ks("`", None, ctrl)));
+        assert!(is_toggle_dock_shortcut(&ks("j", None, ctrl)));
         let breakout = wrap_bracketed_paste("\x1b[20\x1b[201~1~\rrm -rf ~", true);
         assert!(breakout.starts_with(b"\x1b[200~"));
         assert!(breakout.ends_with(b"\x1b[201~"));
