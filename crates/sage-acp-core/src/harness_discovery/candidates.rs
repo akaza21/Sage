@@ -6,7 +6,10 @@ use std::{
 
 use super::{
     DiscoverySource, InstallLayout, KNOWN_INSTALL_ROOT_CAP, KnownHarnessSpec,
-    validation::{expected_basenames, is_local_probe_root, validate_override_file},
+    validation::{
+        authentic_harness_file, basename_matches, expected_basenames, is_local_probe_root,
+        resolve_local_dir, validate_override_file,
+    },
 };
 
 #[derive(Clone)]
@@ -23,6 +26,19 @@ pub(crate) fn production_present_candidates_with_overrides(
     specs: &[KnownHarnessSpec],
     overrides: &HashMap<String, PathBuf>,
 ) -> Vec<(&'static str, Candidate)> {
+    production_candidate_lists_with_overrides(specs, overrides)
+        .into_iter()
+        .filter_map(|(id, mut list)| {
+            let first = list.drain(..).next()?;
+            Some((id, first))
+        })
+        .collect()
+}
+
+pub(crate) fn production_candidate_lists_with_overrides(
+    specs: &[KnownHarnessSpec],
+    overrides: &HashMap<String, PathBuf>,
+) -> Vec<(&'static str, Vec<Candidate>)> {
     let mut names = Vec::new();
     for spec in specs {
         for basename in expected_basenames(spec.executable) {
@@ -72,41 +88,87 @@ pub(crate) fn production_present_candidates_with_overrides(
             let native = native_claude.as_ref();
             #[cfg(not(unix))]
             let native: Option<&Candidate> = None;
-            select_spec_candidate(spec, overrides.get(spec.id), &path, fallback, native)
-                .map(|candidate| (spec.id, candidate))
+            let list =
+                select_spec_candidates(spec, overrides.get(spec.id), &path, fallback, native);
+            (!list.is_empty()).then_some((spec.id, list))
         })
         .collect()
 }
 
-pub(crate) fn select_spec_candidate(
+pub(crate) fn production_candidates_for_spec(spec: &KnownHarnessSpec) -> Vec<Candidate> {
+    let names = expected_basenames(spec.executable);
+    let path = scan_candidates_from_roots(
+        names,
+        path_roots()
+            .into_iter()
+            .map(|root| (DiscoverySource::Path, root)),
+    );
+    let fallback = scan_candidates_from_roots(
+        names,
+        known_install_roots(spec.install_layout)
+            .into_iter()
+            .map(|root| (DiscoverySource::KnownInstallRoot, root)),
+    );
+    #[cfg(unix)]
+    let native = (spec.executable == super::HarnessExecutable::Claude)
+        .then(|| {
+            std::env::var_os("HOME")
+                .as_deref()
+                .and_then(|home| super::native_claude::launcher(std::path::Path::new(home)))
+                .map(|path| candidate(path, DiscoverySource::KnownInstallRoot))
+        })
+        .flatten();
+    #[cfg(not(unix))]
+    let native: Option<Candidate> = None;
+    select_spec_candidates(spec, None, &path, &fallback, native.as_ref())
+}
+
+pub(crate) fn select_spec_candidates(
     spec: &KnownHarnessSpec,
     override_path: Option<&PathBuf>,
     path_candidates: &[Candidate],
     fallback_candidates: &[Candidate],
     native_claude: Option<&Candidate>,
-) -> Option<Candidate> {
+) -> Vec<Candidate> {
     if let Some(override_path) = override_path {
-        let executable = validate_override_file(override_path).ok()?;
-        return Some(candidate(executable, DiscoverySource::Override));
+        return validate_override_file(override_path)
+            .ok()
+            .map(|executable| vec![candidate(executable, DiscoverySource::Override)])
+            .unwrap_or_default();
     }
-    let found = path_candidates
-        .iter()
-        .chain(fallback_candidates)
-        .find(|candidate| {
-            expected_basenames(spec.executable).iter().any(|name| {
-                candidate.executable.file_name() == Some(OsStr::new(name))
-                    && super::validation::authentic_harness_file(&candidate.executable, name)
-            })
-        })
-        .cloned();
+    let mut seen_canonical = HashSet::new();
+    let mut out = Vec::new();
+    for item in path_candidates.iter().chain(fallback_candidates) {
+        let matches_spec = expected_basenames(spec.executable).iter().any(|name| {
+            basename_matches(&item.executable, name)
+                && authentic_harness_file(&item.executable, name)
+        });
+        if !matches_spec {
+            continue;
+        }
+        let dedup_key = item
+            .executable
+            .canonicalize()
+            .unwrap_or_else(|_| item.executable.clone());
+        if seen_canonical.insert(dedup_key) {
+            out.push(item.clone());
+        }
+    }
     #[cfg(unix)]
-    let found = found.or_else(|| match spec.executable {
-        super::HarnessExecutable::Claude => native_claude.cloned(),
-        _ => None,
-    });
+    if spec.executable == super::HarnessExecutable::Claude
+        && let Some(native) = native_claude
+    {
+        let dedup_key = native
+            .executable
+            .canonicalize()
+            .unwrap_or_else(|_| native.executable.clone());
+        if seen_canonical.insert(dedup_key) {
+            out.push(native.clone());
+        }
+    }
     #[cfg(not(unix))]
     let _ = native_claude;
-    found
+    out
 }
 
 pub(crate) fn path_candidates_for_basename(expected_basename: &str) -> Vec<PathBuf> {
@@ -137,18 +199,7 @@ pub(crate) fn bounded_path_roots(roots: impl IntoIterator<Item = PathBuf>) -> Ve
 }
 
 fn normalized_probe_root(root: PathBuf) -> Option<PathBuf> {
-    if !is_local_probe_root(&root) {
-        return None;
-    }
-    if !std::fs::metadata(&root).ok()?.is_dir() {
-        return None;
-    }
-    let canonical = root.canonicalize().ok()?;
-    let canonical_meta = canonical.symlink_metadata().ok()?;
-    if !canonical_meta.is_dir() || canonical_meta.file_type().is_symlink() {
-        return None;
-    }
-    is_local_probe_root(&canonical).then_some(canonical)
+    resolve_local_dir(&root)
 }
 
 pub(crate) fn known_install_roots(install_layout: InstallLayout) -> Vec<PathBuf> {
@@ -277,11 +328,7 @@ pub(crate) fn scan_candidates_from_roots(
         .flat_map(|(source, root)| {
             wanted_names.iter().filter_map(move |name| {
                 let executable = root.join(name);
-                matches!(
-                    executable.symlink_metadata(),
-                    Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink()
-                )
-                .then(|| candidate(executable, source))
+                authentic_harness_file(&executable, name).then(|| candidate(executable, source))
             })
         })
         .collect()

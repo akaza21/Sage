@@ -1,11 +1,13 @@
-//! Section selection, state synchronization, and persisted mutations for `SettingsView`.
+//! Section selection, visibility-gated state synchronization, and persisted mutations for `SettingsView`.
 
 use gpui::{Context, Window};
+use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 use sage_workbench_store::{NewChatDefaults, UiTheme};
 
 use super::SettingsView;
 use super::nav::SettingsSection;
+use crate::state::{ActiveOverlay, EditorTabKind, WorkbenchState};
 use crate::theme::DarkThemePreset;
 
 pub(super) type HarnessSignatureKey = (
@@ -15,6 +17,19 @@ pub(super) type HarnessSignatureKey = (
     Option<String>,
     Option<String>,
 );
+
+/// Pure visibility predicate gating `SettingsView`'s `WorkbenchState` observer so hidden
+/// Settings never re-render or perform sync work on background streaming/drag ticks.
+pub fn is_settings_visible(state: &WorkbenchState) -> bool {
+    match state.window_mode {
+        WorkbenchWindowMode::Agent => matches!(state.overlay, Some(ActiveOverlay::SettingsModal)),
+        WorkbenchWindowMode::Editor => state
+            .active_editor_tab_id
+            .as_deref()
+            .and_then(|id| state.editor_tabs.iter().find(|t| t.id == id))
+            .is_some_and(|t| matches!(t.kind, EditorTabKind::Settings)),
+    }
+}
 
 pub(super) fn harness_signature(harnesses: &[HarnessDefinition]) -> Vec<HarnessSignatureKey> {
     harnesses
@@ -35,10 +50,12 @@ impl SettingsView {
     pub(super) fn select_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
         self.active_section = section;
         self.confirm_delete_pinned = None;
+        self.editing_pinned_app_id = None;
         self.confirm_delete_credential = None;
         self.confirm_delete_all_passwords = false;
+        self.confirm_delete_archived = None;
         match section {
-            SettingsSection::Harnesses => {
+            SettingsSection::Harnesses | SettingsSection::Chats => {
                 let (rt, current_harness, sig) = {
                     let s = self.state.read(cx);
                     (
@@ -47,8 +64,12 @@ impl SettingsView {
                         harness_signature(&s.harnesses),
                     )
                 };
-                self.harness_overrides = rt.harness_overrides();
-                self.custom_acp_agents = rt.custom_acp_agents();
+                if section == SettingsSection::Harnesses {
+                    self.harness_overrides = rt.harness_overrides();
+                    self.custom_acp_agents = rt.custom_acp_agents();
+                    self.harness_update_check =
+                        rt.settings().harness_update_check().unwrap_or(true);
+                }
                 if (!self.harness_models_loaded
                     || self.harness_models_for != current_harness
                     || self.harness_signature != sig)
@@ -98,12 +119,19 @@ impl SettingsView {
             SettingsSection::Appearance
             | SettingsSection::Editor
             | SettingsSection::Shortcuts
-            | SettingsSection::Chats
             | SettingsSection::Data => cx.notify(),
         }
     }
 
     pub(super) fn sync_for_state_change(&mut self, cx: &mut Context<Self>) {
+        let visible = is_settings_visible(self.state.read(cx));
+        if !visible {
+            self.was_visible = false;
+            return;
+        }
+        let just_opened = !self.was_visible;
+        self.was_visible = true;
+
         let (sec_rev, req_sec, pinned_rev, voice_rev, editor_settings) = {
             let s = self.state.read(cx);
             (
@@ -122,8 +150,12 @@ impl SettingsView {
                 return;
             }
         }
+        if just_opened {
+            self.select_section(self.active_section, cx);
+            return;
+        }
         match self.active_section {
-            SettingsSection::Harnesses => {
+            SettingsSection::Harnesses | SettingsSection::Chats => {
                 let (rt, current_harness, sig) = {
                     let s = self.state.read(cx);
                     (
@@ -135,8 +167,10 @@ impl SettingsView {
                 if self.harness_signature != sig {
                     self.rediscovering_harnesses = false;
                 }
-                self.harness_overrides = rt.harness_overrides();
-                self.custom_acp_agents = rt.custom_acp_agents();
+                if self.active_section == SettingsSection::Harnesses {
+                    self.harness_overrides = rt.harness_overrides();
+                    self.custom_acp_agents = rt.custom_acp_agents();
+                }
                 if (!self.harness_models_loaded
                     || self.harness_models_for != current_harness
                     || self.harness_signature != sig)
@@ -201,6 +235,22 @@ impl SettingsView {
         if ok {
             self.device_name_input
                 .update(cx, |inp, cx| inp.set_value(detected, window, cx));
+        }
+    }
+
+    pub(super) fn set_harness_update_check(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        let runtime = self.state.read(cx).runtime.clone();
+        match runtime.settings().set_harness_update_check(enabled) {
+            Ok(saved) => {
+                self.harness_update_check = saved;
+                if !saved {
+                    runtime.harnesses().forget_published_releases();
+                }
+                cx.notify();
+            }
+            Err(err) => {
+                self.push_pw_toast(format!("Failed to save update setting: {err}"), true, cx);
+            }
         }
     }
 
@@ -333,6 +383,31 @@ impl SettingsView {
             });
             if let Err(err) = res {
                 self.push_pw_toast(format!("Failed to save default model: {err}"), true, cx);
+            }
+        }
+    }
+
+    pub(super) fn select_default_effort(&mut self, effort: Option<String>, cx: &mut Context<Self>) {
+        let (runtime, harness_id, model_id) = {
+            let s = self.state.read(cx);
+            (
+                s.runtime.clone(),
+                s.selected_harness_id.clone(),
+                s.selected_model_id.clone(),
+            )
+        };
+        self.state.update(cx, |s, cx| {
+            let chat_key = s.active_chat_key();
+            s.select_effort_for_chat(&chat_key, effort.clone(), cx);
+        });
+        if let Some(harness_id) = harness_id {
+            let res = runtime.settings().set_new_chat_defaults(NewChatDefaults {
+                harness_id: Some(harness_id),
+                model_id,
+                effort,
+            });
+            if let Err(err) = res {
+                self.push_pw_toast(format!("Failed to save default effort: {err}"), true, cx);
             }
         }
     }

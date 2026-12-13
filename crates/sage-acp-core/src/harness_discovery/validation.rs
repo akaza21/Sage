@@ -1,6 +1,5 @@
 use std::{
     ffi::OsStr,
-    fs::Metadata,
     path::{Component, Path, PathBuf},
 };
 
@@ -11,13 +10,15 @@ pub(crate) fn expected_basenames(harness: HarnessExecutable) -> &'static [&'stat
     {
         match harness {
             HarnessExecutable::Antigravity => &["agy.exe"],
-            HarnessExecutable::Codex => &["codex.exe", "codex.cmd"],
-            HarnessExecutable::Claude => &["claude.exe", "claude.cmd"],
-            HarnessExecutable::Pi => &["pi.exe", "pi.cmd"],
-            HarnessExecutable::Gemini => &["gemini.exe", "gemini.cmd"],
-            HarnessExecutable::OpenCode => &["opencode.exe", "opencode.cmd"],
-            HarnessExecutable::CursorAgent => &["cursor-agent.exe", "cursor-agent.cmd"],
-            HarnessExecutable::OhMyPi => &["omp.exe", "omp.cmd"],
+            HarnessExecutable::Codex => &["codex.exe", "codex.cmd", "codex.bat"],
+            HarnessExecutable::Claude => &["claude.exe", "claude.cmd", "claude.bat"],
+            HarnessExecutable::Pi => &["pi.exe", "pi.cmd", "pi.bat"],
+            HarnessExecutable::Gemini => &["gemini.exe", "gemini.cmd", "gemini.bat"],
+            HarnessExecutable::OpenCode => &["opencode.exe", "opencode.cmd", "opencode.bat"],
+            HarnessExecutable::CursorAgent => {
+                &["cursor-agent.exe", "cursor-agent.cmd", "cursor-agent.bat"]
+            }
+            HarnessExecutable::OhMyPi => &["omp.exe", "omp.cmd", "omp.bat"],
         }
     }
     #[cfg(not(windows))]
@@ -35,8 +36,21 @@ pub(crate) fn expected_basenames(harness: HarnessExecutable) -> &'static [&'stat
     }
 }
 
+pub(crate) fn basename_matches(path: &Path, expected_basename: &str) -> bool {
+    #[cfg(windows)]
+    {
+        path.file_name()
+            .and_then(OsStr::to_str)
+            .is_some_and(|name| name.eq_ignore_ascii_case(expected_basename))
+    }
+    #[cfg(not(windows))]
+    {
+        path.file_name() == Some(OsStr::new(expected_basename))
+    }
+}
+
 pub(crate) fn authentic_harness_file(path: &Path, expected_basename: &str) -> bool {
-    if path.file_name() != Some(OsStr::new(expected_basename)) {
+    if !basename_matches(path, expected_basename) {
         return false;
     }
     if authentic_file_with_parents(path) {
@@ -109,10 +123,9 @@ pub fn validate_override_file(path: &Path) -> Result<PathBuf, &'static str> {
     if !is_local_probe_root(canonical_parent) {
         return Err("Resolved executable path leaves local storage.");
     }
-    let canonical_meta = canonical
-        .symlink_metadata()
-        .map_err(|_| "Could not inspect resolved executable.")?;
-    if !canonical_meta.is_file() || is_link(&canonical_meta) {
+    let canonical_meta =
+        std::fs::metadata(&canonical).map_err(|_| "Could not inspect resolved executable.")?;
+    if !canonical_meta.is_file() {
         return Err("Resolved executable is not a regular local file.");
     }
     #[cfg(windows)]
@@ -121,8 +134,8 @@ pub fn validate_override_file(path: &Path) -> Result<PathBuf, &'static str> {
             .extension()
             .and_then(|value| value.to_str())
             .map(str::to_ascii_lowercase);
-        if !matches!(ext.as_deref(), Some("exe" | "cmd")) {
-            return Err("On Windows, select a .exe or .cmd executable.");
+        if !matches!(ext.as_deref(), Some("exe" | "cmd" | "bat")) {
+            return Err("On Windows, select a .exe, .cmd, or .bat executable.");
         }
     }
     #[cfg(unix)]
@@ -137,55 +150,64 @@ pub fn validate_override_file(path: &Path) -> Result<PathBuf, &'static str> {
 
 pub fn authentic_descendant_file(root: &Path, relative: impl AsRef<Path>) -> bool {
     let relative = relative.as_ref();
-    if !is_local_probe_root(root)
+    if !usable_probe_directory(root)
         || relative.as_os_str().is_empty()
         || has_aliased_segment(relative)
-        || relative.components().any(|part| {
-            matches!(
-                part,
-                Component::ParentDir
-                    | Component::CurDir
-                    | Component::RootDir
-                    | Component::Prefix(_)
-            )
-        })
+        || relative
+            .components()
+            .any(|part| !matches!(part, Component::Normal(_)))
     {
         return false;
     }
-    let mut current = root.to_path_buf();
-    if !usable_probe_directory(&current) {
-        return false;
-    }
-    let mut parts = relative.components().peekable();
-    while let Some(part) = parts.next() {
-        let Component::Normal(name) = part else {
-            return false;
-        };
-        current.push(name);
-        let metadata = current.symlink_metadata();
-        if parts.peek().is_some() {
-            if !matches!(metadata, Ok(meta) if meta.is_dir() && !is_link(&meta)) {
-                return false;
-            }
-        } else if !matches!(metadata, Ok(meta) if meta.is_file() && !is_link(&meta)) {
-            return false;
-        }
-    }
-    path_native_bytes(current.as_os_str()) <= PATH_BYTES_MAX
+    let candidate = root.join(relative);
+    path_native_bytes(candidate.as_os_str()) <= PATH_BYTES_MAX
+        && resolve_local_file(&candidate).is_some()
 }
 
 fn authentic_file_with_parents(path: &Path) -> bool {
+    resolve_local_file(path).is_some()
+}
+
+pub(crate) fn resolve_local_dir(dir: &Path) -> Option<PathBuf> {
+    if !is_local_probe_root(dir) {
+        return None;
+    }
+    if !std::fs::metadata(dir).ok()?.is_dir() {
+        return None;
+    }
+    let canonical = dir.canonicalize().ok()?;
+    if !is_local_probe_root(&canonical) || !std::fs::metadata(&canonical).ok()?.is_dir() {
+        return None;
+    }
+    Some(canonical)
+}
+
+fn resolve_local_file(path: &Path) -> Option<PathBuf> {
     if path.as_os_str().is_empty()
         || path_native_bytes(path.as_os_str()) > PATH_BYTES_MAX
         || has_aliased_segment(path)
+        || path
+            .components()
+            .any(|component| matches!(component, Component::ParentDir | Component::CurDir))
     {
-        return false;
+        return None;
     }
-    let Some(parent) = path.parent() else {
-        return false;
-    };
-    usable_probe_directory(parent)
-        && matches!(path.symlink_metadata(), Ok(meta) if meta.is_file() && !is_link(&meta))
+    let parent = path.parent()?;
+    if !is_local_probe_root(parent) {
+        return None;
+    }
+    let canonical = path.canonicalize().ok()?;
+    if path_native_bytes(canonical.as_os_str()) > PATH_BYTES_MAX {
+        return None;
+    }
+    let canonical_parent = canonical.parent()?;
+    if !is_local_probe_root(canonical_parent) {
+        return None;
+    }
+    std::fs::metadata(&canonical)
+        .ok()?
+        .is_file()
+        .then_some(canonical)
 }
 
 pub fn is_local_probe_root(dir: &Path) -> bool {
@@ -243,10 +265,7 @@ fn has_aliased_segment(path: &Path) -> bool {
 }
 
 fn usable_probe_directory(dir: &Path) -> bool {
-    if !is_local_probe_root(dir) {
-        return false;
-    }
-    matches!(dir.symlink_metadata(), Ok(meta) if meta.is_dir() && !is_link(&meta))
+    resolve_local_dir(dir).is_some()
 }
 
 fn path_native_bytes(path: &OsStr) -> usize {
@@ -259,22 +278,5 @@ fn path_native_bytes(path: &OsStr) -> usize {
     {
         use std::os::unix::ffi::OsStrExt;
         path.as_bytes().len()
-    }
-}
-
-fn is_link(meta: &Metadata) -> bool {
-    if meta.file_type().is_symlink() {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-        meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = meta;
-        false
     }
 }

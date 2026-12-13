@@ -1,14 +1,16 @@
 //! Expandable `Configure` drawer inside a `HarnessCard`: binary path override
-//! (Browse / Verify / Save / Reset to auto), config dir override, and install/sign-in details.
+//! (Browse / Verify / Save / Reset), config dir override, version/update details,
+//! and sign-in/install commands.
 
 use gpui::{
     AnyElement, ClipboardItem, Context, IntoElement, ParentElement, SharedString, Styled, div,
     prelude::FluentBuilder, px,
 };
 use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, input::Input, v_flex};
-use sage_domain::harness::{HarnessDefinition, HarnessUnavailableReason};
+use sage_domain::harness::HarnessDefinition;
 
 use super::SettingsView;
+use super::harness_readiness::format_unavailable_reason;
 use super::ui::{action_button, divider, meta_kv};
 use crate::theme::SagePalette;
 
@@ -24,8 +26,16 @@ pub(super) fn render_harness_drawer(
         .harness_overrides
         .iter()
         .find(|ov| ov.harness_id == harness.id);
-    let has_bin_override = saved_ov.and_then(|o| o.binary_path.as_ref()).is_some();
-    let has_cfg_override = saved_ov.and_then(|o| o.config_dir.as_ref()).is_some();
+    let saved_bin = saved_ov
+        .and_then(|o| o.binary_path.as_deref())
+        .unwrap_or("");
+    let saved_cfg = saved_ov.and_then(|o| o.config_dir.as_deref()).unwrap_or("");
+    let current_bin = view.harness_bin_input.read(cx).value().trim().to_owned();
+    let current_cfg = view.harness_cfg_input.read(cx).value().trim().to_owned();
+    let has_bin_override = !saved_bin.is_empty();
+    let has_cfg_override = !saved_cfg.is_empty();
+    let bin_dirty = current_bin != saved_bin;
+    let cfg_dirty = current_cfg != saved_cfg;
     let verifying = view.harness_verifying;
 
     let hid_save_bin = hid.clone();
@@ -83,6 +93,11 @@ pub(super) fn render_harness_drawer(
             .into_any_element(),
     });
 
+    let has_version_details = harness.version.is_some()
+        || harness.bound_version.is_some()
+        || harness.latest_version.is_some()
+        || harness.update.is_some();
+
     v_flex()
         .pt_2()
         .gap_3()
@@ -98,12 +113,9 @@ pub(super) fn render_harness_drawer(
                         .child("Binary Path Override"),
                 )
                 .child(
-                    div()
-                        .text_xs()
-                        .text_color(palette.text_muted)
-                        .child(
-                            "Point Sage directly to the harness executable (.exe or .cmd) if auto-discovery misses your PATH.",
-                        ),
+                    div().text_xs().text_color(palette.text_muted).child(
+                        "Point Sage directly to the harness executable (.exe, .cmd, or .bat) if auto-discovery misses your PATH.",
+                    ),
                 )
                 .child(
                     h_flex()
@@ -145,7 +157,7 @@ pub(super) fn render_harness_drawer(
                             format!("hc-verify-bin-{hid}"),
                             if verifying { "Verifying…" } else { "Verify" },
                             IconName::Check,
-                            verifying,
+                            verifying || current_bin.is_empty(),
                             palette,
                             cx.listener(|this, _, _, cx| this.verify_harness_binary(cx)),
                         ))
@@ -153,7 +165,7 @@ pub(super) fn render_harness_drawer(
                             format!("hc-save-bin-{hid}"),
                             "Save",
                             IconName::Check,
-                            false,
+                            !bin_dirty,
                             palette,
                             cx.listener(move |this, _, _, cx| {
                                 this.save_harness_binary(hid_save_bin.clone(), cx);
@@ -221,7 +233,7 @@ pub(super) fn render_harness_drawer(
                                 format!("hc-save-cfg-{hid}"),
                                 "Save",
                                 IconName::Check,
-                                false,
+                                !cfg_dirty,
                                 palette,
                                 cx.listener(move |this, _, _, cx| {
                                     this.save_harness_config_dir(hid_save_cfg.clone(), cx);
@@ -249,31 +261,48 @@ pub(super) fn render_harness_drawer(
                     }),
             )
         })
+        .when(has_version_details, |col| {
+            col.child(divider(palette)).child(render_version_details(
+                harness, palette, mono, cx,
+            ))
+        })
         .when_some(harness.sign_in.clone(), |col, sign_in| {
             let sign_hid = hid.clone();
             col.child(divider(palette)).child(
-                h_flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(div().flex_1().min_w_0().child(meta_kv(
-                        "Sign-in",
-                        sign_in.command,
-                        palette,
-                        mono,
-                    )))
-                    .child(action_button(
-                        format!("hc-drawer-signin-{hid}"),
-                        "Run in Terminal",
-                        IconName::SquareTerminal,
-                        false,
-                        palette,
-                        cx.listener(move |this, _, _, cx| {
-                            this.state.update(cx, |s, cx| {
-                                s.start_harness_sign_in_async(sign_hid.clone(), cx);
-                            });
-                        }),
-                    )),
+                v_flex()
+                    .gap(px(4.0))
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(div().flex_1().min_w_0().child(meta_kv(
+                                "Sign-in",
+                                sign_in.command,
+                                palette,
+                                mono,
+                            )))
+                            .child(action_button(
+                                format!("hc-drawer-signin-{hid}"),
+                                "Run in terminal",
+                                IconName::SquareTerminal,
+                                false,
+                                palette,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.state.update(cx, |s, cx| {
+                                        s.start_harness_sign_in_async(sign_hid.clone(), cx);
+                                    });
+                                }),
+                            )),
+                    )
+                    .when(!sign_in.hint.trim().is_empty(), |el| {
+                        el.child(
+                            div()
+                                .text_xs()
+                                .text_color(palette.text_muted)
+                                .child(sign_in.hint),
+                        )
+                    }),
             )
         })
         .when_some(harness.install_command.clone(), |col, cmd| {
@@ -306,57 +335,69 @@ pub(super) fn render_harness_drawer(
             col.child(
                 div()
                     .text_xs()
-                    .text_color(palette.text_muted)
+                    .text_color(palette.danger)
                     .child(format_unavailable_reason(reason)),
             )
         })
         .into_any_element()
 }
 
-fn format_unavailable_reason(reason: HarnessUnavailableReason) -> &'static str {
-    match reason {
-        HarnessUnavailableReason::PlatformUnsupported => {
-            "This harness is not supported on this platform."
-        }
-        HarnessUnavailableReason::ObservationOnly => {
-            "Detected on disk; protocol integration is not yet enabled."
-        }
-        HarnessUnavailableReason::AdmissionIncomplete => {
-            "Harness binary found, but verification did not complete."
-        }
-        HarnessUnavailableReason::DriftDetected => {
-            "Binary changed on disk; click Refresh discovery to re-verify."
-        }
-        HarnessUnavailableReason::AdapterAbsent => {
-            "Required CLI package or bridge files were not found."
-        }
-        HarnessUnavailableReason::AdapterVersionUnreadable => {
-            "Could not read a valid version from the executable."
-        }
-        HarnessUnavailableReason::NodeAbsent => "Node.js runtime was not found on PATH.",
-        HarnessUnavailableReason::NodeVersionUnreadable => {
-            "Could not read Node.js version from the detected runtime."
-        }
-        HarnessUnavailableReason::NodeEngineMismatch => {
-            "Installed Node.js version does not satisfy this harness's engines.node requirement."
-        }
-        HarnessUnavailableReason::VersionTooOld => {
-            "Installed CLI version is too old; update to a newer release."
-        }
-        HarnessUnavailableReason::CandidateInvalid => {
-            "Executable path failed local security validation."
-        }
-        HarnessUnavailableReason::CapabilityProjectionUnavailable => {
-            "Could not load protocol capabilities for this harness."
-        }
-        HarnessUnavailableReason::NoNativeAcpEndpoint => {
-            "This CLI does not expose a compatible native ACP endpoint."
-        }
-        HarnessUnavailableReason::AcpProbeUncharacterised => {
-            "Could not verify ACP compatibility with this binary."
-        }
-        HarnessUnavailableReason::BindingMissing => {
-            "No runtime binding is registered for this harness."
-        }
+fn render_version_details(
+    harness: &HarnessDefinition,
+    palette: SagePalette,
+    mono: &SharedString,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    let mut summary_parts = Vec::new();
+    if let Some(v) = harness.version.as_deref() {
+        summary_parts.push(format!("Installed v{v}"));
     }
+    if let Some(b) = harness.bound_version.as_deref()
+        && Some(b) != harness.version.as_deref()
+    {
+        summary_parts.push(format!("Sage runs v{b}"));
+    }
+    if let Some(latest) = harness.latest_version.as_deref() {
+        summary_parts.push(format!("Latest v{latest}"));
+    }
+    let summary = summary_parts.join(" · ");
+    let hid = harness.id.clone();
+
+    v_flex()
+        .gap(px(4.0))
+        .when(!summary.is_empty(), |col| {
+            col.child(meta_kv("Versions", summary, palette, mono))
+        })
+        .when_some(harness.update.clone(), |col, update| {
+            let copy_cmd = update.command.clone();
+            let unlocks = (!update.unlocks.is_empty())
+                .then(|| format!("Updating adds: {}", update.unlocks.join(", ")));
+            col.child(
+                h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(div().flex_1().min_w_0().child(meta_kv(
+                        "Update",
+                        update.command,
+                        palette,
+                        mono,
+                    )))
+                    .child(action_button(
+                        format!("hc-copy-update-{hid}"),
+                        "Copy",
+                        IconName::Copy,
+                        false,
+                        palette,
+                        cx.listener(move |this, _, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(copy_cmd.clone()));
+                            this.push_pw_toast("Copied update command.", false, cx);
+                        }),
+                    )),
+            )
+            .when_some(unlocks, |el, text| {
+                el.child(div().text_xs().text_color(palette.text_muted).child(text))
+            })
+        })
+        .into_any_element()
 }

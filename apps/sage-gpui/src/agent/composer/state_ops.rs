@@ -5,12 +5,16 @@ use gpui::{Context, Keystroke, Window};
 use sage_acp_core::NativeControl;
 use sage_domain::project::WorkspaceEntry;
 
-use super::dispatch::{extract_mention_query, resolve_composer_slash_commands};
+use super::dispatch::{
+    extract_mention_at_cursor, resolve_composer_slash_commands, slash_scroll_child_index,
+};
 use super::inline_popovers::{
     SlashAction, filtered_mention_files, parse_sage_builtin_slash, ranked_slash_entries,
     spawn_mention_walk,
 };
-use super::queued::set_textarea_value_at_end;
+use super::queued::{
+    replace_mention_at_cursor, set_textarea_value_at_cursor, set_textarea_value_at_end,
+};
 use super::{ComposerPopover, ComposerView, MAX_PER_CHAT_DRAFTS, ModelFlyout};
 use crate::agent::resolve_slot_chat_id;
 use crate::runtime::SlashCommandEntry;
@@ -25,63 +29,51 @@ impl ComposerView {
         self.state.update(cx, |s, _| {
             if text.is_empty() {
                 s.composer_drafts.remove(&key);
-            } else {
-                if s.composer_drafts.len() >= MAX_PER_CHAT_DRAFTS
-                    && !s.composer_drafts.contains_key(&key)
-                {
-                    let visible: [&str; 3] = [
-                        s.active_chat_id.as_deref().unwrap_or(""),
-                        s.split_chats
-                            .as_ref()
-                            .map(|sp| sp.primary_chat_id.as_str())
-                            .unwrap_or(""),
-                        s.split_chats
-                            .as_ref()
-                            .map(|sp| sp.secondary_chat_id.as_str())
-                            .unwrap_or(""),
-                    ];
-                    if let Some(evict) = s
-                        .composer_drafts
-                        .keys()
-                        .find(|k| !visible.contains(&k.as_str()))
-                        .or_else(|| s.composer_drafts.keys().next())
-                        .cloned()
-                    {
-                        s.composer_drafts.remove(&evict);
-                    }
-                }
-                s.composer_drafts.insert(key, text);
+                return;
             }
+            if s.composer_drafts.len() >= MAX_PER_CHAT_DRAFTS
+                && !s.composer_drafts.contains_key(&key)
+            {
+                let split = s.split_chats.as_ref();
+                let visible = [
+                    s.active_chat_id.as_deref().unwrap_or(""),
+                    split.map(|sp| sp.primary_chat_id.as_str()).unwrap_or(""),
+                    split.map(|sp| sp.secondary_chat_id.as_str()).unwrap_or(""),
+                ];
+                if let Some(evict) = s
+                    .composer_drafts
+                    .keys()
+                    .find(|k| !visible.contains(&k.as_str()))
+                    .or_else(|| s.composer_drafts.keys().next())
+                    .cloned()
+                {
+                    s.composer_drafts.remove(&evict);
+                }
+            }
+            s.composer_drafts.insert(key, text);
         });
     }
 
-    /// Reads textarea draft & `plan_mode` from shared `WorkbenchState` (the single source of
-    /// truth) without destructive removal, reconciling only when the shared value changed since
-    /// this composer's last sync (preserving uncommitted IME composition text across redraws).
     pub(super) fn sync_chat_draft_state(
         &mut self,
         chat_key: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let shared_plan = self
-            .state
-            .read(cx)
-            .composer_plan_modes
-            .get(chat_key)
-            .copied()
-            .unwrap_or(false);
+        let (shared_plan, shared_draft) = {
+            let s = self.state.read(cx);
+            (
+                s.composer_plan_modes
+                    .get(chat_key)
+                    .copied()
+                    .unwrap_or(false),
+                s.composer_drafts.get(chat_key).cloned().unwrap_or_default(),
+            )
+        };
         self.plan_mode = shared_plan;
         if self.active_chat_key != chat_key {
-            let next_draft = self
-                .state
-                .read(cx)
-                .composer_drafts
-                .get(chat_key)
-                .cloned()
-                .unwrap_or_default();
             self.active_chat_key = chat_key.to_owned();
-            self.last_synced_draft = next_draft.clone();
+            self.last_synced_draft = shared_draft.clone();
             self.active_popover = None;
             self.model_flyout = ModelFlyout::None;
             self.flyout_from_hover = false;
@@ -89,102 +81,80 @@ impl ComposerView {
             self.creating_branch = false;
             self.inline_selected_idx = 0;
             self.inline_navigated = false;
-            set_textarea_value_at_end(&self.textarea, next_draft, window, cx);
-        } else {
-            // Reconcile only when shared state diverged from what this composer last synced
-            // (never compare against live textarea value, which would wipe uncommitted IME text).
-            let shared_draft = self
-                .state
-                .read(cx)
-                .composer_drafts
-                .get(chat_key)
-                .cloned()
-                .unwrap_or_default();
-            if shared_draft != self.last_synced_draft {
-                self.last_synced_draft = shared_draft.clone();
-                set_textarea_value_at_end(&self.textarea, shared_draft, window, cx);
-            }
+            set_textarea_value_at_end(&self.textarea, shared_draft, window, cx);
+        } else if shared_draft != self.last_synced_draft {
+            self.last_synced_draft = shared_draft.clone();
+            set_textarea_value_at_end(&self.textarea, shared_draft, window, cx);
         }
-        let restored = self
-            .state
-            .update(cx, |s, _| s.restored_drafts.remove(chat_key));
-        if let Some(prompt) = restored {
-            let current = self.textarea.read(cx).value().to_string();
-            let combined = if current.trim().is_empty() {
-                prompt
-            } else {
-                format!("{prompt}\n\n{current}")
-            };
-            set_textarea_value_at_end(&self.textarea, combined, window, cx);
-            self.persist_current_draft(cx);
-        }
-        let voice_text = self.state.update(cx, |s, _| {
-            if s.voice_dictation_insert
+        let (restored, voice_text) = self.state.update(cx, |s, _| {
+            let restored = s.restored_drafts.remove(chat_key);
+            let voice = s
+                .voice_dictation_insert
                 .as_ref()
                 .is_some_and(|(cid, _)| cid == chat_key)
-            {
-                s.voice_dictation_insert.take().map(|(_, text)| text)
-            } else {
-                None
-            }
+                .then(|| s.voice_dictation_insert.take().map(|(_, text)| text))
+                .flatten();
+            (restored, voice)
         });
-        if let Some(spoken) = voice_text {
-            let current = self.textarea.read(cx).value().to_string();
-            let combined = if current.trim().is_empty() {
-                spoken
-            } else if current.ends_with(char::is_whitespace) {
-                format!("{current}{spoken}")
+        if let Some(prompt) = restored {
+            let cur = self.textarea.read(cx).value().to_string();
+            let next = if cur.trim().is_empty() {
+                prompt
             } else {
-                format!("{current} {spoken}")
+                format!("{prompt}\n\n{cur}")
             };
-            set_textarea_value_at_end(&self.textarea, combined, window, cx);
+            set_textarea_value_at_end(&self.textarea, next, window, cx);
+            self.persist_current_draft(cx);
+        }
+        if let Some(spoken) = voice_text {
+            let cur = self.textarea.read(cx).value().to_string();
+            let next = if cur.trim().is_empty() {
+                spoken
+            } else if cur.ends_with(char::is_whitespace) {
+                format!("{cur}{spoken}")
+            } else {
+                format!("{cur} {spoken}")
+            };
+            set_textarea_value_at_end(&self.textarea, next, window, cx);
             self.persist_current_draft(cx);
         }
     }
 
-    /// Refreshes cached slash commands only when chat, project, session, harness, live rev,
-    /// or probed draft-command revision changes.
     pub(super) fn refresh_slash_cache_if_needed(&mut self, cx: &Context<Self>) {
         if self.active_popover != Some(ComposerPopover::Slash) {
             return;
         }
         let s = self.state.read(cx);
         let chat_id = resolve_slot_chat_id(s, self.slot);
-        let chat_key = chat_id
-            .as_deref()
-            .unwrap_or(crate::state::DRAFT_CHAT_KEY)
-            .to_owned();
+        let chat_key = chat_id.as_deref().unwrap_or(crate::state::DRAFT_CHAT_KEY);
         let project_id = s.active_project.as_ref().map(|p| p.id.clone());
         let loaded = chat_id.as_deref().and_then(|id| s.chat_pages.get(id));
         let harness_id = s
-            .harness_for_chat(&chat_key)
+            .harness_for_chat(chat_key)
+            .or_else(|| s.selected_harness())
             .map(|h| h.id.clone())
-            .or_else(|| s.selected_harness().map(|h| h.id.clone()))
             .or_else(|| s.selected_harness_id.clone())
             .unwrap_or_default();
-        let (sid, live_rev) = match loaded {
-            Some(l) => {
-                let sid = l.page.current_session_id.as_ref();
-                let epoch = sid.and_then(|cur| {
-                    l.page
-                        .sessions
-                        .as_slice()
-                        .iter()
-                        .find(|se| &se.id == cur)
-                        .and_then(|se| se.runtime_epoch)
-                });
-                let rev = s.runtime.live_commands_revision(
-                    Some(l.view.project_id.as_str()),
-                    Some(l.view.chat_id.as_str()),
-                    sid.map(|id| id.as_str()),
-                    epoch,
-                );
-                (sid.map(|id| id.as_str().to_owned()), rev)
-            }
-            None => (None, 0),
-        };
+        let (sid, live_rev) = loaded.map_or((None, 0), |l| {
+            let sid = l.page.current_session_id.as_ref();
+            let epoch = sid.and_then(|cur| {
+                l.page
+                    .sessions
+                    .as_slice()
+                    .iter()
+                    .find(|se| &se.id == cur)
+                    .and_then(|se| se.runtime_epoch)
+            });
+            let rev = s.runtime.live_commands_revision(
+                Some(l.view.project_id.as_str()),
+                Some(l.view.chat_id.as_str()),
+                sid.map(|id| id.as_str()),
+                epoch,
+            );
+            (sid.map(|id| id.as_str().to_owned()), rev)
+        });
         let key = (
-            chat_id,
+            chat_id.clone(),
             project_id,
             sid,
             harness_id,
@@ -192,53 +162,42 @@ impl ComposerView {
             s.draft_commands_rev,
         );
         if self.cached_slash_key.as_ref() != Some(&key) {
-            self.cached_slash_commands = resolve_composer_slash_commands(s, &chat_key, loaded);
+            self.cached_slash_commands = resolve_composer_slash_commands(s, chat_key, loaded);
             self.cached_slash_key = Some(key);
         }
     }
 
-    /// Handles `Up`/`Down`/`Tab` before GPUI key-bound actions (`MoveUp`, `MoveDown`, focus `Tab`).
-    /// `Enter` is intentionally NOT handled here so `InputEvent::PressEnter` runs once without
-    /// double-firing `send_or_queue`.
     pub(super) fn handle_inline_keystroke(
         &mut self,
         ks: &Keystroke,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !matches!(
+        let open = matches!(
             self.active_popover,
             Some(ComposerPopover::Slash | ComposerPopover::Mention)
-        ) {
-            return false;
-        }
-        if ks.modifiers.control
-            || ks.modifiers.alt
-            || ks.modifiers.platform
-            || ks.modifiers.function
-        {
+        );
+        let m = ks.modifiers;
+        if !open || m.control || m.alt || m.platform || m.function {
             return false;
         }
         let count = self.inline_item_count(cx);
         if count == 0 {
-            return ks.key.as_str() == "tab" && !ks.modifiers.shift;
+            return ks.key.as_str() == "tab" && !m.shift;
         }
         match ks.key.as_str() {
-            "up" => {
-                self.inline_selected_idx = self.inline_selected_idx.saturating_sub(1);
+            "up" | "down" => {
+                self.inline_selected_idx = if ks.key.as_str() == "up" {
+                    self.inline_selected_idx.saturating_sub(1)
+                } else {
+                    (self.inline_selected_idx + 1).min(count - 1)
+                };
                 self.inline_navigated = true;
-                self.slash_scroll.scroll_to_item(self.inline_selected_idx);
+                self.scroll_inline_selection(cx);
                 cx.notify();
                 true
             }
-            "down" => {
-                self.inline_selected_idx = (self.inline_selected_idx + 1).min(count - 1);
-                self.inline_navigated = true;
-                self.slash_scroll.scroll_to_item(self.inline_selected_idx);
-                cx.notify();
-                true
-            }
-            "tab" if !ks.modifiers.shift => {
+            "tab" if !m.shift => {
                 self.accept_inline_selection(false, window, cx);
                 true
             }
@@ -246,14 +205,30 @@ impl ComposerView {
         }
     }
 
+    fn scroll_inline_selection(&self, cx: &Context<Self>) {
+        if self.active_popover == Some(ComposerPopover::Slash) {
+            let draft = self.textarea.read(cx).value().to_string();
+            let child_idx = slash_scroll_child_index(
+                &draft,
+                &self.cached_slash_commands,
+                self.inline_selected_idx,
+            );
+            self.slash_scroll.scroll_to_item(child_idx);
+        }
+    }
+
     fn inline_item_count(&self, cx: &Context<Self>) -> usize {
-        let draft = self.textarea.read(cx).value().to_string();
+        let ta = self.textarea.read(cx);
+        let draft = ta.value().to_string();
+        let cursor = ta.selected_range().end;
         match self.active_popover {
             Some(ComposerPopover::Slash) => {
                 ranked_slash_entries(&draft, &self.cached_slash_commands).len()
             }
             Some(ComposerPopover::Mention) => {
-                let q = extract_mention_query(&draft).unwrap_or("");
+                let q = extract_mention_at_cursor(&draft, cursor)
+                    .map(|(_, _, q)| q)
+                    .unwrap_or("");
                 filtered_mention_files(q, &self.mention_files).len()
             }
             _ => 0,
@@ -266,7 +241,10 @@ impl ComposerView {
         win: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let draft = self.textarea.read(cx).value().to_string();
+        let (draft, cursor) = {
+            let ta = self.textarea.read(cx);
+            (ta.value().to_string(), ta.selected_range().end)
+        };
         match self.active_popover {
             Some(ComposerPopover::Slash) => {
                 let picked = ranked_slash_entries(&draft, &self.cached_slash_commands)
@@ -274,7 +252,7 @@ impl ComposerView {
                     .copied()
                     .cloned();
                 if let Some(entry) = picked {
-                    if !from_enter && !entry.is_sage_builtin && entry.hint.is_some() {
+                    if !from_enter {
                         let cmd = format!("/{} ", entry.name.trim_start_matches('/'));
                         self.set_draft(&cmd, win, cx);
                     } else {
@@ -285,18 +263,40 @@ impl ComposerView {
                 }
             }
             Some(ComposerPopover::Mention) => {
-                let q = extract_mention_query(&draft).unwrap_or("");
+                let q = extract_mention_at_cursor(&draft, cursor)
+                    .map(|(_, _, q)| q)
+                    .unwrap_or("");
                 let picked = filtered_mention_files(q, &self.mention_files)
                     .get(self.inline_selected_idx)
                     .map(|e| e.resource.relative_path.clone());
                 if let Some(rel) = picked {
-                    self.insert_mention(&rel, win, cx);
+                    self.insert_mention_at_cursor(&rel, win, cx);
                 } else {
                     self.send_or_queue(win, cx);
                 }
             }
             _ => {}
         }
+    }
+
+    pub(super) fn insert_mention_at_cursor(
+        &mut self,
+        rel_path: &str,
+        win: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (cur, cursor) = {
+            let ta = self.textarea.read(cx);
+            (ta.value().to_string(), ta.selected_range().end)
+        };
+        if cursor >= cur.len() {
+            self.insert_mention(rel_path, win, cx);
+            return;
+        }
+        let (next, next_cursor) = replace_mention_at_cursor(&cur, cursor, rel_path);
+        set_textarea_value_at_cursor(&self.textarea, next, next_cursor, win, cx);
+        self.persist_current_draft(cx);
+        self.close_popover(win, cx);
     }
 
     pub(super) fn activate_slash_entry(
@@ -315,30 +315,26 @@ impl ComposerView {
         }
         if let Some(ctrl) = entry.native_control {
             match ctrl {
-                NativeControl::ModelPicker => {
+                NativeControl::ModelPicker | NativeControl::EffortPicker => {
                     self.replace_draft("", win, cx);
                     self.active_popover = Some(ComposerPopover::Model);
-                    self.model_flyout = ModelFlyout::None;
-                    self.state
-                        .update(cx, |s, cx| s.ensure_selected_models_cached(cx));
-                    cx.notify();
-                    return;
-                }
-                NativeControl::EffortPicker => {
-                    self.replace_draft("", win, cx);
-                    self.active_popover = Some(ComposerPopover::Model);
-                    self.model_flyout = ModelFlyout::Effort;
+                    self.model_flyout = if ctrl == NativeControl::EffortPicker {
+                        ModelFlyout::Effort
+                    } else {
+                        ModelFlyout::None
+                    };
                     self.state
                         .update(cx, |s, cx| s.ensure_selected_models_cached(cx));
                     cx.notify();
                     return;
                 }
                 NativeControl::AccessMenu => {
-                    let active_turn = {
+                    let busy = {
                         let s = self.state.read(cx);
                         resolve_slot_chat_id(s, self.slot).is_some_and(|cid| s.is_chat_busy(&cid))
                     };
-                    if active_turn {
+                    self.replace_draft("", win, cx);
+                    if busy {
                         self.state.update(cx, |s, cx| {
                             s.push_toast(
                                 "Wait for the current turn to finish before changing access mode.",
@@ -346,27 +342,16 @@ impl ComposerView {
                             );
                             cx.notify();
                         });
-                        self.replace_draft("", win, cx);
                         self.close_popover(win, cx);
-                        return;
+                    } else {
+                        self.active_popover = Some(ComposerPopover::Access);
+                        cx.notify();
                     }
-                    self.replace_draft("", win, cx);
-                    self.active_popover = Some(ComposerPopover::Access);
-                    cx.notify();
                     return;
                 }
-                NativeControl::UsagePanel => {
-                    self.apply_slash(SlashAction::Usage, win, cx);
-                    return;
-                }
-                NativeControl::GoalEditor => {
-                    self.set_draft("/goal ", win, cx);
-                    return;
-                }
-                NativeControl::NewChat => {
-                    self.apply_slash(SlashAction::New, win, cx);
-                    return;
-                }
+                NativeControl::UsagePanel => return self.apply_slash(SlashAction::Usage, win, cx),
+                NativeControl::GoalEditor => return self.set_draft("/goal ", win, cx),
+                NativeControl::NewChat => return self.apply_slash(SlashAction::New, win, cx),
                 _ => {}
             }
         }
@@ -378,13 +363,16 @@ impl ComposerView {
     }
 
     pub(super) fn sync_inline_popovers(&mut self, cx: &mut Context<Self>) {
-        let text = self.textarea.read(cx).value().to_string();
+        let (text, cursor) = {
+            let ta = self.textarea.read(cx);
+            (ta.value().to_string(), ta.selected_range().end)
+        };
         self.inline_selected_idx = 0;
         self.inline_navigated = false;
         if text.starts_with('/') && !text.contains(char::is_whitespace) {
             self.active_popover = Some(ComposerPopover::Slash);
             self.refresh_slash_cache_if_needed(cx);
-        } else if extract_mention_query(&text).is_some() {
+        } else if extract_mention_at_cursor(&text, cursor).is_some() {
             self.active_popover = Some(ComposerPopover::Mention);
             self.mention_task = spawn_mention_walk(
                 &self.state,

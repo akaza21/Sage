@@ -8,13 +8,14 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 use sage_acp_core::{
-    InstalledHarness, authentic_harness_file, authentic_npm_global_descendant, cached_sha256_file,
+    InstalledHarness, authentic_harness_file, authentic_npm_global_descendant,
+    authentic_regular_file, cached_sha256_file,
 };
 
 use super::{
     AdmittedStandardAcpBinding, NpmPackageManifestRequirement, StandardAcpAdmissionError,
-    StandardAcpArtifact, StandardAcpArtifactProvenance, StandardAcpCandidate, admit, profile_for,
-    registration::StandardAcpRegistrationCore,
+    StandardAcpArtifact, StandardAcpArtifactProvenance, StandardAcpCandidate, StandardAcpProfile,
+    admit, profile_for, registration::StandardAcpRegistrationCore,
 };
 
 pub(crate) const OPENCODE_SHIM: &str = "opencode.cmd";
@@ -22,6 +23,11 @@ pub(crate) const PACKAGE_BYTES_MAX: u64 = 64 * 1024;
 pub const OPENCODE_BINDING_ID: &str = "opencode-acp";
 #[cfg(any(test, feature = "test-support"))]
 pub const OPENCODE_OBSERVED_VERSION: &str = "1.18.21";
+
+const OPENCODE_DIRECT_PROFILE: StandardAcpProfile = StandardAcpProfile {
+    package_manifest: None,
+    ..super::profile::PROFILES[0]
+};
 
 #[derive(Deserialize)]
 struct PackageManifest {
@@ -100,9 +106,14 @@ impl OpenCodeBindingRegistration {
     ) -> Result<Arc<AdmittedStandardAcpBinding>, OpenCodeAdmissionUnavailable> {
         let profile =
             profile_for("opencode").ok_or(OpenCodeAdmissionUnavailable::CandidateInvalid)?;
-        let candidate = candidate_from_global_npm_shim(shim, version.to_owned())
+        if let Some(candidate) = candidate_from_global_npm_shim(shim, version.to_owned()) {
+            return admit(profile, candidate)
+                .map_err(|_| OpenCodeAdmissionUnavailable::CandidateInvalid);
+        }
+        let direct = candidate_from_native_binary(shim, version.to_owned())
             .ok_or(OpenCodeAdmissionUnavailable::CandidateInvalid)?;
-        admit(profile, candidate).map_err(|_| OpenCodeAdmissionUnavailable::CandidateInvalid)
+        admit(&OPENCODE_DIRECT_PROFILE, direct)
+            .map_err(|_| OpenCodeAdmissionUnavailable::CandidateInvalid)
     }
 }
 
@@ -112,13 +123,58 @@ impl super::StandardAcpBindingSource for OpenCodeBindingRegistration {
     }
 }
 
+fn candidate_from_native_binary(
+    executable: &Path,
+    reported_version: String,
+) -> Option<StandardAcpCandidate> {
+    if !OPENCODE_DIRECT_PROFILE
+        .version_shape
+        .accepts(&reported_version)
+    {
+        return None;
+    }
+    let expected_name = if cfg!(windows) {
+        "opencode.exe"
+    } else {
+        "opencode"
+    };
+    if !authentic_harness_file(executable, expected_name) {
+        return None;
+    }
+    let canonical = executable.canonicalize().ok()?;
+    if !authentic_regular_file(&canonical) {
+        return None;
+    }
+    let metadata = std::fs::metadata(&canonical).ok()?;
+    let sha256 = cached_sha256_file(&canonical)?;
+    Some(StandardAcpCandidate {
+        runtime: StandardAcpArtifact {
+            path: canonical,
+            sha256,
+            byte_len: metadata.len(),
+            provenance: StandardAcpArtifactProvenance::Direct,
+        },
+        package_manifest: None,
+        reported_version,
+    })
+}
+
 pub(crate) fn candidate_from_global_npm_shim(
     shim: &Path,
     reported_version: String,
 ) -> Option<StandardAcpCandidate> {
     let profile = profile_for("opencode")?;
+    let valid_shim_name = if cfg!(windows) {
+        authentic_harness_file(shim, OPENCODE_SHIM) || authentic_harness_file(shim, "opencode.bat")
+    } else {
+        authentic_harness_file(shim, "opencode")
+    };
     if !profile.version_shape.accepts(&reported_version)
-        || !authentic_harness_file(shim, OPENCODE_SHIM)
+        || !valid_shim_name
+        || shim
+            .symlink_metadata()
+            .ok()
+            .is_none_or(|m| m.file_type().is_symlink())
     {
         return None;
     }
@@ -130,6 +186,13 @@ pub(crate) fn candidate_from_global_npm_shim(
         package_artifact(&root, &package_relative, requirement, &reported_version)?;
     let runtime = root.join(&runtime_relative);
     authentic_npm_global_descendant(&root, &runtime_relative).then_some(())?;
+    if runtime
+        .symlink_metadata()
+        .ok()
+        .is_none_or(|m| m.file_type().is_symlink())
+    {
+        return None;
+    }
     Some(StandardAcpCandidate {
         runtime: artifact(&root, &runtime_relative, runtime)?,
         package_manifest: Some(package_manifest),

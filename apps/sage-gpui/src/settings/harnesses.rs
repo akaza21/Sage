@@ -1,20 +1,21 @@
-//! Harnesses section for `SettingsView`: status-sorted curated harness groups,
-//! binary path override drawer, derived models, and custom stdio ACP agents.
+//! Harnesses section for `SettingsView`: 4-state readiness grouping (`Ready`,
+//! `Needs sign-in or setup`, `Not installed`), compact default-harness toolbar,
+//! update-check toggle, and custom stdio ACP agents.
 
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
-use gpui_component::{
-    ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _, h_flex,
-    scroll::ScrollableElement as _, v_flex,
-};
-use sage_domain::harness::{HarnessDefinition, ModelOption};
+use gpui_component::{ActiveTheme as _, IconName, StyledExt as _, h_flex, v_flex};
+use sage_domain::harness::HarnessDefinition;
 
 use super::SettingsView;
 use super::custom_acp::render_custom_acp_section;
 use super::harness_card::{brand_dot_color, render_harness_card};
-use super::ui::{action_button, divider, section_header, status_badge, subcard};
+use super::harness_readiness::{
+    HarnessCardState, classify_harness_readiness, visible_harnesses_grouped,
+};
+use super::ui::{action_button, divider, section_header, setting_row, subcard, switch_control};
 use crate::theme::{SagePalette, harness_brand_icon};
 
 pub(super) fn render_harnesses(
@@ -22,33 +23,13 @@ pub(super) fn render_harnesses(
     palette: SagePalette,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
-    let (harnesses, selected_harness_id, selected_model_id) = {
+    let (harnesses, selected_harness_id) = {
         let s = view.state.read(cx);
-        (
-            s.harnesses.clone(),
-            s.selected_harness_id.clone(),
-            s.selected_model_id.clone(),
-        )
+        (s.harnesses.clone(), s.selected_harness_id.clone())
     };
     let mono = cx.theme().mono_font_family.clone();
-
-    let available: Vec<&HarnessDefinition> = harnesses
-        .iter()
-        .filter(|h| matches!(h.install_state.as_str(), "available" | "detecting"))
-        .collect();
-    let unavailable: Vec<&HarnessDefinition> = harnesses
-        .iter()
-        .filter(|h| h.install_state == "unavailable")
-        .collect();
-    let not_installed: Vec<&HarnessDefinition> = harnesses
-        .iter()
-        .filter(|h| {
-            !matches!(
-                h.install_state.as_str(),
-                "available" | "detecting" | "unavailable"
-            )
-        })
-        .collect();
+    let (ready, needs_attention, not_installed) = visible_harnesses_grouped(&harnesses);
+    let update_check_on = view.harness_update_check;
 
     v_flex()
         .gap_4()
@@ -59,7 +40,7 @@ pub(super) fn render_harnesses(
                 .gap_3()
                 .child(section_header(
                     "Harnesses",
-                    "Auto-discovered out-of-process CLI harnesses, binary path overrides, and custom ACP agents.",
+                    "Sage auto-discovers out-of-process CLIs installed outside Sage. Refresh anytime or configure binary overrides below.",
                     palette,
                 ))
                 .child(
@@ -69,7 +50,7 @@ pub(super) fn render_harnesses(
                         .flex_shrink_0()
                         .child(action_button(
                             "open-setup-wizard",
-                            "Setup wizard…",
+                            "Run setup wizard",
                             IconName::Bot,
                             false,
                             palette,
@@ -91,20 +72,17 @@ pub(super) fn render_harnesses(
                         )),
                 ),
         )
-        .when(!harnesses.is_empty(), |this| {
-            let selection = SelectionView {
-                harnesses: &harnesses,
-                selected_harness_id: selected_harness_id.as_deref(),
-                models: &view.harness_models,
-                selected_model_id: selected_model_id.as_deref(),
-                models_loading: view.harness_models_loading,
-            };
-            this.child(render_selection_card(&selection, palette, &mono, cx))
-        })
-        .when(!available.is_empty(), |el| {
+        .child(render_harnesses_toolbar(
+            &harnesses,
+            selected_harness_id.as_deref(),
+            update_check_on,
+            palette,
+            cx,
+        ))
+        .when(!ready.is_empty(), |el| {
             el.child(render_status_group(
-                "Available",
-                &available,
+                "Ready",
+                &ready,
                 selected_harness_id.as_deref(),
                 view,
                 palette,
@@ -112,10 +90,10 @@ pub(super) fn render_harnesses(
                 cx,
             ))
         })
-        .when(!unavailable.is_empty(), |el| {
+        .when(!needs_attention.is_empty(), |el| {
             el.child(render_status_group(
-                "Unavailable",
-                &unavailable,
+                "Needs sign-in or setup",
+                &needs_attention,
                 selected_harness_id.as_deref(),
                 view,
                 palette,
@@ -138,6 +116,55 @@ pub(super) fn render_harnesses(
         .into_any_element()
 }
 
+fn render_harnesses_toolbar(
+    harnesses: &[HarnessDefinition],
+    selected_harness_id: Option<&str>,
+    update_check_on: bool,
+    palette: SagePalette,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    let (ready, needs_attention, _) = visible_harnesses_grouped(harnesses);
+    let mut toolbar_harnesses = ready;
+    toolbar_harnesses.extend(needs_attention);
+
+    subcard(palette)
+        .gap_3()
+        .when(!toolbar_harnesses.is_empty(), |card| {
+            card.child(
+                v_flex()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_semibold()
+                            .text_color(palette.text_secondary)
+                            .child("Default Harness"),
+                    )
+                    .child(h_flex().flex_wrap().gap(px(6.0)).children(
+                        toolbar_harnesses.iter().map(|harness| {
+                            let active = selected_harness_id == Some(harness.id.as_str());
+                            render_harness_pill(harness, active, palette, cx)
+                        }),
+                    )),
+            )
+            .child(divider(palette))
+        })
+        .child(setting_row(
+            "Check for CLI updates",
+            "Periodically check npm and release feeds for newer harness CLI versions.",
+            palette,
+            switch_control(
+                "harnesses-update-check",
+                update_check_on,
+                palette,
+                cx.listener(move |this, _, _, cx| {
+                    this.set_harness_update_check(!update_check_on, cx);
+                }),
+            ),
+        ))
+        .into_any_element()
+}
+
 fn render_status_group(
     heading: &'static str,
     items: &[&HarnessDefinition],
@@ -154,95 +181,12 @@ fn render_status_group(
                 .text_xs()
                 .font_semibold()
                 .text_color(palette.text_muted)
-                .child(format!("{heading} ({})", items.len())),
+                .child(format!("{} ({})", heading.to_uppercase(), items.len())),
         )
         .children(items.iter().map(|harness| {
             let is_default = selected_id == Some(harness.id.as_str());
             render_harness_card(view, harness, is_default, palette, mono, cx)
         }))
-        .into_any_element()
-}
-
-struct SelectionView<'a> {
-    harnesses: &'a [HarnessDefinition],
-    selected_harness_id: Option<&'a str>,
-    models: &'a [ModelOption],
-    selected_model_id: Option<&'a str>,
-    models_loading: bool,
-}
-
-fn render_selection_card(
-    sel: &SelectionView<'_>,
-    palette: SagePalette,
-    mono: &SharedString,
-    cx: &mut Context<SettingsView>,
-) -> AnyElement {
-    let selected_name = sel
-        .selected_harness_id
-        .and_then(|id| sel.harnesses.iter().find(|h| h.id == id))
-        .map(|h| h.name.clone())
-        .unwrap_or_else(|| "Selected harness".to_owned());
-
-    let harness_pills = h_flex()
-        .flex_wrap()
-        .gap(px(6.0))
-        .children(sel.harnesses.iter().map(|harness| {
-            let active = sel.selected_harness_id == Some(harness.id.as_str());
-            render_harness_pill(harness, active, palette, cx)
-        }));
-
-    let models_body = if sel.models_loading {
-        div()
-            .text_xs()
-            .text_color(palette.text_muted)
-            .child(format!("Querying models from {selected_name}…"))
-            .into_any_element()
-    } else if sel.models.is_empty() {
-        div()
-            .text_xs()
-            .text_color(palette.text_muted)
-            .child("This harness chooses its own default model when a session starts.")
-            .into_any_element()
-    } else {
-        v_flex()
-            .id("settings-harness-models-list")
-            .max_h(px(260.0))
-            .gap(px(4.0))
-            .overflow_y_scrollbar()
-            .children(sel.models.iter().map(|model| {
-                let active = sel.selected_model_id == Some(model.id.as_str());
-                render_model_row(model, active, palette, mono, cx)
-            }))
-            .into_any_element()
-    };
-
-    subcard(palette)
-        .gap_3()
-        .child(
-            v_flex()
-                .gap(px(6.0))
-                .child(
-                    div()
-                        .text_xs()
-                        .font_semibold()
-                        .text_color(palette.text_secondary)
-                        .child("Default Harness"),
-                )
-                .child(harness_pills),
-        )
-        .child(divider(palette))
-        .child(
-            v_flex()
-                .gap(px(6.0))
-                .child(
-                    div()
-                        .text_xs()
-                        .font_semibold()
-                        .text_color(palette.text_secondary)
-                        .child(format!("Models · {selected_name}")),
-                )
-                .child(models_body),
-        )
         .into_any_element()
 }
 
@@ -254,9 +198,10 @@ fn render_harness_pill(
 ) -> AnyElement {
     let target_id = harness.id.clone();
     let dot = brand_dot_color(harness.brand, palette);
-    let unavailable = matches!(
-        harness.install_state.as_str(),
-        "notInstalled" | "unavailable"
+    let state = classify_harness_readiness(harness);
+    let unready = matches!(
+        state,
+        HarnessCardState::NotInstalled | HarnessCardState::NeedsSetup
     );
     h_flex()
         .id(SharedString::from(format!(
@@ -270,7 +215,7 @@ fn render_harness_pill(
         .rounded(px(8.0))
         .border_1()
         .cursor_pointer()
-        .when(unavailable && !active, |el| el.opacity(0.55))
+        .when(unready && !active, |el| el.opacity(0.55))
         .when(active, |el| {
             el.bg(palette.row_selected)
                 .border_color(palette.hairline_strong)
@@ -288,79 +233,5 @@ fn render_harness_pill(
         }))
         .child(harness_brand_icon(harness.brand, 14.0, dot))
         .child(div().text_xs().child(harness.name.clone()))
-        .into_any_element()
-}
-
-fn render_model_row(
-    model: &ModelOption,
-    active: bool,
-    palette: SagePalette,
-    mono: &SharedString,
-    cx: &mut Context<SettingsView>,
-) -> AnyElement {
-    let model_id = model.id.clone();
-    let ctx_badge = model.context_window.map(|w| format!("{}k", w / 1_000));
-    let fg = if active {
-        palette.text_primary
-    } else {
-        palette.text_body
-    };
-
-    h_flex()
-        .id(SharedString::from(format!("default-model-{}", model.id)))
-        .h(px(30.0))
-        .px(px(8.0))
-        .gap_2()
-        .items_center()
-        .justify_between()
-        .rounded(px(7.0))
-        .cursor_pointer()
-        .when(active, |el| el.bg(palette.row_selected))
-        .when(!active, |el| el.hover(move |s| s.bg(palette.row_hover)))
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.select_default_model(model_id.clone(), cx);
-        }))
-        .child(
-            h_flex()
-                .items_center()
-                .gap_2()
-                .min_w_0()
-                .child(div().w(px(14.0)).flex_shrink_0().when(active, |el| {
-                    el.child(
-                        Icon::new(IconName::Check)
-                            .xsmall()
-                            .text_color(palette.accent),
-                    )
-                }))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(fg)
-                        .truncate()
-                        .child(model.name.clone()),
-                ),
-        )
-        .child(
-            h_flex()
-                .items_center()
-                .gap(px(6.0))
-                .flex_shrink_0()
-                .when(model.is_default == Some(true), |el| {
-                    el.child(status_badge(
-                        "default",
-                        palette.accent_surface,
-                        palette.accent_text,
-                    ))
-                })
-                .when_some(ctx_badge, |el, label| {
-                    el.child(
-                        div()
-                            .text_xs()
-                            .font_family(mono.clone())
-                            .text_color(palette.text_muted)
-                            .child(label),
-                    )
-                }),
-        )
         .into_any_element()
 }

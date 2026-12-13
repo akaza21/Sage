@@ -149,39 +149,25 @@ pub(super) fn render_slash_popover(
     };
 
     if trimmed_q.is_empty() {
-        let harness_cmds: Vec<_> = entries
-            .iter()
-            .copied()
-            .filter(|e| !e.is_sage_builtin)
-            .collect();
-        let sage_cmds: Vec<_> = entries
-            .iter()
-            .copied()
-            .filter(|e| e.is_sage_builtin)
-            .collect();
         let mut matched = 0usize;
-        if !harness_cmds.is_empty() {
-            scroll = scroll.child(section_head("Harness commands & skills", palette));
-            for (idx, entry) in harness_cmds.into_iter().enumerate() {
-                let active = matched == clamped_sel;
-                matched += 1;
-                scroll = scroll.child(render_slash_row(
-                    format!("slash-h-{slot_tag}-{idx}"),
-                    entry,
-                    active,
-                    hover,
-                    palette,
-                    composer,
-                ));
+        for (heading, tag, is_builtin) in [
+            ("Harness commands & skills", "h", false),
+            ("Sage commands", "s", true),
+        ] {
+            let group: Vec<_> = entries
+                .iter()
+                .copied()
+                .filter(|e| e.is_sage_builtin == is_builtin)
+                .collect();
+            if group.is_empty() {
+                continue;
             }
-        }
-        if !sage_cmds.is_empty() {
-            scroll = scroll.child(section_head("Sage commands", palette));
-            for (idx, entry) in sage_cmds.into_iter().enumerate() {
+            scroll = scroll.child(section_head(heading, palette));
+            for (idx, entry) in group.into_iter().enumerate() {
                 let active = matched == clamped_sel;
                 matched += 1;
                 scroll = scroll.child(render_slash_row(
-                    format!("slash-s-{slot_tag}-{idx}"),
+                    format!("slash-{tag}-{slot_tag}-{idx}"),
                     entry,
                     active,
                     hover,
@@ -341,7 +327,7 @@ pub(super) fn render_mention_popover(
                 .when(active, |d| d.bg(palette.fill_soft))
                 .hover(move |s| s.bg(hover))
                 .on_click(move |_, win, cx| {
-                    comp.update(cx, |c, cx| c.insert_mention(&path, win, cx));
+                    comp.update(cx, |c, cx| c.insert_mention_at_cursor(&path, win, cx));
                 })
                 .child(
                     Icon::new(IconName::File)

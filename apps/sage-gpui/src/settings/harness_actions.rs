@@ -40,6 +40,18 @@ impl SettingsView {
         cx.notify();
     }
 
+    pub(super) fn locate_harness_binary(
+        &mut self,
+        harness_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.expanded_harness_id.as_deref() != Some(harness_id.as_str()) {
+            self.toggle_harness_config(harness_id, window, cx);
+        }
+        self.browse_harness_binary(window, cx);
+    }
+
     pub(super) fn browse_harness_binary(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let rx = cx.prompt_for_paths(PathPromptOptions {
             files: true,
@@ -249,6 +261,20 @@ impl SettingsView {
         .detach();
     }
 
+    pub(super) fn open_new_custom_acp_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.editing_custom_acp_id = None;
+        self.custom_acp_form_open = true;
+        self.custom_acp_name_input
+            .update(cx, |i, cx| i.set_value("", window, cx));
+        self.custom_acp_exe_input
+            .update(cx, |i, cx| i.set_value("", window, cx));
+        self.custom_acp_args_input
+            .update(cx, |i, cx| i.set_value("", window, cx));
+        self.custom_acp_env_input
+            .update(cx, |i, cx| i.set_value("", window, cx));
+        cx.notify();
+    }
+
     pub(super) fn edit_custom_acp_agent(
         &mut self,
         agent: sage_acp_core::CustomAcpAgent,
@@ -262,7 +288,7 @@ impl SettingsView {
         self.custom_acp_exe_input
             .update(cx, |i, cx| i.set_value(agent.executable, window, cx));
         self.custom_acp_args_input.update(cx, |i, cx| {
-            i.set_value(join_cli_args(&agent.args), window, cx)
+            i.set_value(join_multiline_args(&agent.args), window, cx)
         });
         self.custom_acp_env_input
             .update(cx, |i, cx| i.set_value(agent.env.join(", "), window, cx));
@@ -280,7 +306,7 @@ impl SettingsView {
             .trim()
             .to_owned();
         let executable = self.custom_acp_exe_input.read(cx).value().trim().to_owned();
-        let args = parse_cli_args(&self.custom_acp_args_input.read(cx).value());
+        let args = parse_multiline_args(&self.custom_acp_args_input.read(cx).value());
         let env: Vec<String> = self
             .custom_acp_env_input
             .read(cx)
@@ -316,11 +342,12 @@ impl SettingsView {
                         for inp in [
                             &view.custom_acp_name_input,
                             &view.custom_acp_exe_input,
-                            &view.custom_acp_args_input,
                             &view.custom_acp_env_input,
                         ] {
                             inp.update(cx, |i, cx| i.set_value("", window, cx));
                         }
+                        view.custom_acp_args_input
+                            .update(cx, |i, cx| i.set_value("", window, cx));
                         view.push_pw_toast("Saved custom ACP agent.", false, cx);
                     }
                     Err(err) => {
@@ -362,44 +389,14 @@ impl SettingsView {
     }
 }
 
-fn parse_cli_args(raw: &str) -> Vec<String> {
-    let mut args = Vec::new();
-    let mut current = String::new();
-    let mut quote: Option<char> = None;
-    let mut chars = raw.chars().peekable();
-    while let Some(ch) = chars.next() {
-        match quote {
-            Some(q) if ch == q => quote = None,
-            Some('"') if ch == '\\' && chars.peek() == Some(&'"') => {
-                if let Some(escaped) = chars.next() {
-                    current.push(escaped);
-                }
-            }
-            Some(_) => current.push(ch),
-            None if ch == '"' || ch == '\'' => quote = Some(ch),
-            None if ch.is_whitespace() => {
-                if !current.is_empty() {
-                    args.push(std::mem::take(&mut current));
-                }
-            }
-            None => current.push(ch),
-        }
-    }
-    if !current.is_empty() {
-        args.push(current);
-    }
-    args
+pub fn parse_multiline_args(raw: &str) -> Vec<String> {
+    raw.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
-fn join_cli_args(args: &[String]) -> String {
-    args.iter()
-        .map(|arg| {
-            if arg.chars().any(char::is_whitespace) {
-                format!("\"{}\"", arg.replace('"', "\\\""))
-            } else {
-                arg.clone()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
+pub fn join_multiline_args(args: &[String]) -> String {
+    args.join("\n")
 }

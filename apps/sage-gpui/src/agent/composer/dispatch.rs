@@ -172,10 +172,51 @@ pub(super) fn compose_prompt(
     parts.join("\n\n")
 }
 
+pub(super) fn extract_mention_at_cursor(
+    text: &str,
+    cursor_byte: usize,
+) -> Option<(usize, usize, &str)> {
+    let mut cursor = cursor_byte.min(text.len());
+    while cursor > 0 && !text.is_char_boundary(cursor) {
+        cursor -= 1;
+    }
+    let before = &text[..cursor];
+    let start = before
+        .rfind(char::is_whitespace)
+        .map(|idx| idx + before[idx..].chars().next().map_or(1, char::len_utf8))
+        .unwrap_or(0);
+    let prefix = &text[start..cursor];
+    let query = prefix.strip_prefix('@')?;
+    let after = &text[cursor..];
+    let end = cursor + after.find(char::is_whitespace).unwrap_or(after.len());
+    Some((start, end, query))
+}
+
 pub(super) fn extract_mention_query(text: &str) -> Option<&str> {
-    (!text.ends_with(char::is_whitespace))
-        .then(|| text.split_whitespace().last()?.strip_prefix('@'))
-        .flatten()
+    extract_mention_at_cursor(text, text.len()).map(|(_, _, query)| query)
+}
+
+/// Maps a logical `selected_idx` in `ranked_slash_entries(query, commands)` to the child index
+/// inside `render_slash_popover`'s scroll container (accounting for section headers).
+pub(super) fn slash_scroll_child_index(
+    query: &str,
+    commands: &[SlashCommandEntry],
+    selected_idx: usize,
+) -> usize {
+    let entries = super::inline_popovers::ranked_slash_entries(query, commands);
+    if entries.is_empty() {
+        return 0;
+    }
+    let clamped = selected_idx.min(entries.len() - 1);
+    if !query.trim().trim_start_matches('/').is_empty() {
+        return clamped + 1;
+    }
+    let harness_count = entries.iter().filter(|e| !e.is_sage_builtin).count();
+    if harness_count == 0 || clamped < harness_count {
+        clamped + 1
+    } else {
+        clamped + 2
+    }
 }
 
 pub(super) fn execute_slash_action(
@@ -291,4 +332,48 @@ pub(super) fn execute_send_or_queue(
         }
         ok
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{extract_mention_at_cursor, slash_scroll_child_index};
+    use crate::agent::composer::queued::replace_mention_at_cursor;
+    use crate::runtime::SlashCommandEntry;
+
+    #[test]
+    fn cursor_mention_and_slash_scroll_contracts() {
+        assert_eq!(
+            extract_mention_at_cursor("fix @src/ma please", 11),
+            Some((4, 11, "src/ma"))
+        );
+        assert_eq!(extract_mention_at_cursor("fix @src/ma please", 18), None);
+        assert_eq!(extract_mention_at_cursor("mail a@b.com now", 12), None);
+        let (replaced, caret) = replace_mention_at_cursor("fix @src/ma please", 11, "src/main.rs");
+        assert_eq!(replaced, "fix @src/main.rs please");
+        assert_eq!(caret, "fix @src/main.rs ".len());
+
+        let cmds = vec![
+            SlashCommandEntry {
+                name: "compact".into(),
+                description: "Compact".into(),
+                hint: None,
+                source_label: None,
+                is_action: true,
+                is_sage_builtin: false,
+                native_control: None,
+            },
+            SlashCommandEntry {
+                name: "plan".into(),
+                description: "Plan".into(),
+                hint: None,
+                source_label: None,
+                is_action: true,
+                is_sage_builtin: true,
+                native_control: None,
+            },
+        ];
+        assert_eq!(slash_scroll_child_index("/", &cmds, 0), 1);
+        assert_eq!(slash_scroll_child_index("/", &cmds, 1), 3);
+        assert_eq!(slash_scroll_child_index("/p", &cmds, 0), 1);
+    }
 }

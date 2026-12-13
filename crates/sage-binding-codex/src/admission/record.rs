@@ -116,14 +116,31 @@ fn npm_manifest_expectation(
     {
         return Ok(None);
     }
-    let path = entrypoint
+    let parent = entrypoint
         .parent()
-        .ok_or(LaunchError::InvalidAbsolutePath)?
-        .join("node_modules")
-        .join("@openai")
-        .join("codex")
-        .join("package.json");
-    ManifestExpectation::record(path).map(Some)
+        .ok_or(LaunchError::InvalidAbsolutePath)?;
+    let candidates = [
+        parent
+            .join("node_modules")
+            .join("@openai")
+            .join("codex")
+            .join("package.json"),
+        parent
+            .join("global")
+            .join("5")
+            .join("node_modules")
+            .join("@openai")
+            .join("codex")
+            .join("package.json"),
+    ];
+    for candidate in candidates {
+        if candidate.is_file() {
+            return ManifestExpectation::record(candidate).map(Some);
+        }
+    }
+    // pnpm, Volta, Scoop, and Bun shims may live outside a sibling `node_modules` tree.
+    // Still pin the shim file digest via `entrypoint`, without requiring a sibling manifest.
+    Ok(None)
 }
 
 #[cfg(all(windows, feature = "fixture", debug_assertions))]

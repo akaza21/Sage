@@ -1,19 +1,18 @@
-//! Keyboard Shortcuts section for `SettingsView` matching `shell::register_keybindings`.
+//! Keyboard Shortcuts section for `SettingsView` matching `shell::register_keybindings`
+//! and `editor::code_tab` bindings.
 
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, div,
     prelude::FluentBuilder, px,
 };
-use gpui_component::{
-    ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex,
-};
+use gpui_component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex};
 
 use super::SettingsView;
 use super::ui::{section_header, subcard};
 use crate::theme::SagePalette;
 
 #[cfg(target_os = "macos")]
-const WORKBENCH_SHORTCUTS: &[(&str, &str)] = &[
+pub const WORKBENCH_SHORTCUTS: &[(&str, &str)] = &[
     ("Cmd+1", "Switch to Agent mode"),
     ("Cmd+2", "Switch to Editor mode"),
     ("Cmd+Shift+E", "Toggle Agent / Editor mode"),
@@ -25,7 +24,8 @@ const WORKBENCH_SHORTCUTS: &[(&str, &str)] = &[
     ("Cmd+P", "Quick Open file"),
     ("Cmd+Shift+P", "Command Palette"),
     ("Cmd+Alt+O", "Toggle chat Overview"),
-    ("Cmd+`", "Toggle integrated terminal"),
+    ("Cmd+` / Cmd+J", "Toggle integrated terminal"),
+    ("Cmd+Shift+D", "Toggle voice dictation"),
     ("Cmd+,", "Open Settings"),
     ("Cmd+Shift+L", "Toggle Dark / Light theme"),
     ("Cmd+[", "Navigate back"),
@@ -34,7 +34,7 @@ const WORKBENCH_SHORTCUTS: &[(&str, &str)] = &[
 ];
 
 #[cfg(not(target_os = "macos"))]
-const WORKBENCH_SHORTCUTS: &[(&str, &str)] = &[
+pub const WORKBENCH_SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+1", "Switch to Agent mode"),
     ("Ctrl+2", "Switch to Editor mode"),
     ("Ctrl+Shift+E", "Toggle Agent / Editor mode"),
@@ -46,7 +46,8 @@ const WORKBENCH_SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+P", "Quick Open file"),
     ("Ctrl+Shift+P", "Command Palette"),
     ("Ctrl+Alt+O", "Toggle chat Overview"),
-    ("Ctrl+`", "Toggle integrated terminal"),
+    ("Ctrl+` / Ctrl+J", "Toggle integrated terminal"),
+    ("Ctrl+Shift+D", "Toggle voice dictation"),
     ("Ctrl+,", "Open Settings"),
     ("Ctrl+Shift+L", "Toggle Dark / Light theme"),
     ("Alt+Left", "Navigate back"),
@@ -55,19 +56,35 @@ const WORKBENCH_SHORTCUTS: &[(&str, &str)] = &[
 ];
 
 #[cfg(target_os = "macos")]
-const TERMINAL_SHORTCUTS: &[(&str, &str)] = &[
+pub const EDITOR_SHORTCUTS: &[(&str, &str)] = &[
+    ("Cmd+F", "Find in active file"),
+    ("Cmd+G", "Go to line"),
+    ("Cmd+S", "Save active file"),
+    ("Escape", "Close Find bar"),
+];
+
+#[cfg(not(target_os = "macos"))]
+pub const EDITOR_SHORTCUTS: &[(&str, &str)] = &[
+    ("Ctrl+F", "Find in active file"),
+    ("Ctrl+G", "Go to line"),
+    ("Ctrl+S", "Save active file"),
+    ("Escape", "Close Find bar"),
+];
+
+#[cfg(target_os = "macos")]
+pub const TERMINAL_SHORTCUTS: &[(&str, &str)] = &[
     ("Cmd+C", "Copy visible output"),
     ("Cmd+V", "Paste clipboard into terminal"),
 ];
 
 #[cfg(not(target_os = "macos"))]
-const TERMINAL_SHORTCUTS: &[(&str, &str)] = &[
+pub const TERMINAL_SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+Shift+C", "Copy visible output"),
     ("Ctrl+Shift+V", "Paste clipboard into terminal"),
 ];
 
 pub(super) fn render_shortcuts(
-    view: &SettingsView,
+    _view: &SettingsView,
     palette: SagePalette,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
@@ -76,13 +93,19 @@ pub(super) fn render_shortcuts(
     v_flex()
         .gap_4()
         .child(section_header(
-            "Shortcuts",
-            "Active global workbench bindings and Direct-VT terminal clipboard keys.",
+            "Keyboard Shortcuts",
+            "Active global workbench bindings, Code Editor shortcuts, and Direct-VT terminal keys.",
             palette,
         ))
         .child(render_shortcut_table(
-            "Workbench",
+            "Global & Agent",
             WORKBENCH_SHORTCUTS,
+            palette,
+            &mono,
+        ))
+        .child(render_shortcut_table(
+            "Editor",
+            EDITOR_SHORTCUTS,
             palette,
             &mono,
         ))
@@ -92,34 +115,6 @@ pub(super) fn render_shortcuts(
             palette,
             &mono,
         ))
-        .child(
-            subcard(palette)
-                .gap_1()
-                .child(
-                    h_flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            Icon::new(IconName::Folder)
-                                .small()
-                                .text_color(palette.text_muted),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_semibold()
-                                .text_color(palette.text_secondary)
-                                .child("Profile Directory"),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .font_family(mono)
-                        .text_color(palette.text_muted)
-                        .child(view.profile_dir.clone()),
-                ),
-        )
         .into_any_element()
 }
 

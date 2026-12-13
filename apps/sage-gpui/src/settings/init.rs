@@ -1,0 +1,112 @@
+//! Initial settings snapshot loader for `SettingsView::new`.
+
+use gpui::{AppContext as _, Context, Entity, Window};
+use gpui_component::input::{InputState, TextareaState};
+use sage_acp_core::{CustomAcpAgent, TitlePreferences};
+use sage_workbench_store::{
+    ArtifactPreferences, BrowserPreferences, EditorSettings, HarnessOverride,
+    NotificationPreference,
+};
+
+use super::SettingsView;
+use super::actions::is_settings_visible;
+use super::nav::SettingsSection;
+use crate::runtime::ExternalVaultProvider;
+use crate::state::WorkbenchState;
+
+pub(super) struct SettingsInputs {
+    pub search_input: Entity<InputState>,
+    pub device_name_input: Entity<InputState>,
+    pub password_search_input: Entity<InputState>,
+    pub harness_bin_input: Entity<InputState>,
+    pub harness_cfg_input: Entity<InputState>,
+    pub custom_acp_name_input: Entity<InputState>,
+    pub custom_acp_exe_input: Entity<InputState>,
+    pub custom_acp_args_input: Entity<TextareaState>,
+    pub custom_acp_env_input: Entity<InputState>,
+}
+
+impl SettingsInputs {
+    pub(super) fn new(
+        device_name: &str,
+        window: &mut Window,
+        cx: &mut Context<SettingsView>,
+    ) -> Self {
+        let dev_val = device_name.to_owned();
+        Self {
+            search_input: cx.new(|cx| InputState::new(window, cx).placeholder("Search settings")),
+            device_name_input: cx.new(|cx| {
+                let mut st = InputState::new(window, cx).placeholder("Local device name");
+                st.set_value(dev_val, window, cx);
+                st
+            }),
+            password_search_input: cx
+                .new(|cx| InputState::new(window, cx).placeholder("Filter by site or username...")),
+            harness_bin_input: cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder("Auto-detected (paste absolute path to .exe, .cmd, or .bat)")
+            }),
+            harness_cfg_input: cx
+                .new(|cx| InputState::new(window, cx).placeholder("Default config directory")),
+            custom_acp_name_input: cx
+                .new(|cx| InputState::new(window, cx).placeholder("e.g. My Local Agent")),
+            custom_acp_exe_input: cx
+                .new(|cx| InputState::new(window, cx).placeholder(r"C:\path\to\agent.exe")),
+            custom_acp_args_input: cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .auto_grow(2, 5)
+                    .placeholder("--acp\n--stdio")
+            }),
+            custom_acp_env_input: cx
+                .new(|cx| InputState::new(window, cx).placeholder("e.g. OPENAI_API_KEY, MY_TOKEN")),
+        }
+    }
+}
+
+pub(super) struct InitialSettingsSnapshot {
+    pub profile_dir: String,
+    pub vault_provider: ExternalVaultProvider,
+    pub harness_overrides: Vec<HarnessOverride>,
+    pub custom_acp_agents: Vec<CustomAcpAgent>,
+    pub harness_update_check: bool,
+    pub editor_settings: EditorSettings,
+    pub title_prefs: TitlePreferences,
+    pub notification_pref: NotificationPreference,
+    pub artifact_prefs: ArtifactPreferences,
+    pub browser_prefs: BrowserPreferences,
+    pub browser_dev_mode: bool,
+    pub device_name: String,
+    pub section: SettingsSection,
+    pub section_rev: u64,
+    pub pinned_rev: u64,
+    pub voice_rev: u64,
+    pub visible: bool,
+}
+
+impl InitialSettingsSnapshot {
+    pub(super) fn load(state: &WorkbenchState) -> Self {
+        let rt = &state.runtime;
+        let st = rt.settings();
+        Self {
+            profile_dir: rt.profile_dir().display().to_string(),
+            vault_provider: rt.vault_provider(),
+            harness_overrides: rt.harness_overrides(),
+            custom_acp_agents: rt.custom_acp_agents(),
+            harness_update_check: st.harness_update_check().unwrap_or(true),
+            editor_settings: st.editor_settings().unwrap_or_default(),
+            title_prefs: st.title_preferences().unwrap_or_default(),
+            notification_pref: st.notification_preference().unwrap_or_default(),
+            artifact_prefs: st.artifact_preferences().unwrap_or_default(),
+            browser_prefs: st.browser_preferences().unwrap_or_default(),
+            browser_dev_mode: st.browser_developer_mode().unwrap_or(false),
+            device_name: state.local_device_name().to_owned(),
+            section: state
+                .requested_settings_section
+                .unwrap_or(SettingsSection::Appearance),
+            section_rev: state.settings_section_rev,
+            pinned_rev: state.pinned_apps_rev,
+            voice_rev: state.voice_state.status_rev,
+            visible: is_settings_visible(state),
+        }
+    }
+}

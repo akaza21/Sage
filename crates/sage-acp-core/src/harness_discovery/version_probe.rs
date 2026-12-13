@@ -1,30 +1,97 @@
 use std::{
     borrow::Cow,
+    collections::HashMap,
     io::Read,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::mpsc,
+    sync::{Mutex, OnceLock, mpsc},
     thread,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use super::{ProbeLimits, VERSION_POLL_INTERVAL};
 
+#[derive(Clone)]
 pub struct StreamOutput {
     pub bytes: Vec<u8>,
     pub truncated: bool,
 }
 
+#[derive(Clone)]
 pub struct VersionCommandOutput {
     pub stdout: StreamOutput,
     pub stderr: StreamOutput,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct VersionProbeCacheKey {
+    canonical_path: PathBuf,
+    byte_len: u64,
+    sha256: String,
+}
+
+struct CachedVersionProbe {
+    recorded_at: Instant,
+    output: VersionCommandOutput,
+}
+
+const VERSION_PROBE_CACHE_TTL: Duration = Duration::from_secs(5);
+const VERSION_PROBE_CACHE_MAX: usize = 32;
+
+fn version_probe_cache() -> &'static Mutex<HashMap<VersionProbeCacheKey, CachedVersionProbe>> {
+    static CACHE: OnceLock<Mutex<HashMap<VersionProbeCacheKey, CachedVersionProbe>>> =
+        OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn version_probe_cache_key(path: &Path) -> Option<VersionProbeCacheKey> {
+    let canonical_path = path.canonicalize().ok()?;
+    let byte_len = std::fs::metadata(&canonical_path).ok()?.len();
+    let sha256 = super::claude::cached_sha256_file(&canonical_path)?;
+    Some(VersionProbeCacheKey {
+        canonical_path,
+        byte_len,
+        sha256,
+    })
 }
 
 pub(crate) fn run_version_command(
     path: &Path,
     limits: ProbeLimits,
 ) -> Option<VersionCommandOutput> {
-    run_bounded_command(path, &[std::ffi::OsStr::new("--version")], None, limits)
+    let cache_key = version_probe_cache_key(path);
+    if let Some(key) = &cache_key {
+        let mut guard = version_probe_cache()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(entry) = guard.get(key) {
+            if entry.recorded_at.elapsed() <= VERSION_PROBE_CACHE_TTL {
+                return Some(entry.output.clone());
+            }
+            guard.remove(key);
+        }
+    }
+    let output = run_bounded_command(path, &[std::ffi::OsStr::new("--version")], None, limits)?;
+    if let Some(key) = cache_key {
+        let mut guard = version_probe_cache()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.retain(|_, entry| entry.recorded_at.elapsed() <= VERSION_PROBE_CACHE_TTL);
+        if guard.len() >= VERSION_PROBE_CACHE_MAX
+            && !guard.contains_key(&key)
+            && let Some(oldest) = guard.keys().next().cloned()
+        {
+            guard.remove(&oldest);
+        }
+        guard.insert(
+            key,
+            CachedVersionProbe {
+                recorded_at: Instant::now(),
+                output: output.clone(),
+            },
+        );
+    }
+    Some(output)
 }
 
 fn spawn_path(path: &Path) -> Cow<'_, Path> {

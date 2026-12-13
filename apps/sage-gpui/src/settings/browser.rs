@@ -1,17 +1,20 @@
-//! Browser & Preview section for `SettingsView`: pinned web apps and lazy preview status.
+//! Browser & Preview section for `SettingsView`: persisted browser preferences
+//! and pinned web apps list with inline Edit controls.
 
 use gpui::{
-    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
+    AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, div,
+    prelude::FluentBuilder, px,
 };
-use gpui_component::{
-    ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex,
-};
+use gpui_component::{ActiveTheme as _, IconName, StyledExt as _, h_flex, v_flex};
 use sage_workbench_store::{PinnedAppAccess, PinnedAppRecord, PinnedAppScope};
 
 use super::SettingsView;
-use super::nav::SettingsSection;
-use super::ui::{action_button, divider, meta_kv, section_header, status_badge, subcard};
+use super::browser_ops::{
+    render_delete_controls, render_pinned_app_editor, render_preview_runtime_card,
+};
+use super::ui::{
+    action_button, divider, section_header, setting_row, status_badge, subcard, switch_control,
+};
 use crate::theme::SagePalette;
 
 pub(super) fn render_browser(
@@ -20,16 +23,19 @@ pub(super) fn render_browser(
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
     let mono = cx.theme().mono_font_family.clone();
-    let project_name = view
-        .state
-        .read(cx)
-        .active_project
-        .as_ref()
-        .map(|p| p.name.clone());
+    let (active_project_id, project_name) = {
+        let s = view.state.read(cx);
+        (
+            s.active_project.as_ref().map(|p| p.id.clone()),
+            s.active_project.as_ref().map(|p| p.name.clone()),
+        )
+    };
     let scope_note = match project_name {
         Some(name) => format!("Showing global pinned apps and apps pinned to {name}."),
         None => "Showing global pinned apps (no active project selected).".to_owned(),
     };
+    let show_full_url = view.browser_prefs.show_full_url;
+    let dev_mode = view.browser_dev_mode;
 
     v_flex()
         .gap_4()
@@ -40,7 +46,7 @@ pub(super) fn render_browser(
                 .gap_3()
                 .child(section_header(
                     "Browser & Preview",
-                    "Pinned web apps for the active project and lazy Preview runtime status.",
+                    "Address display, pinned web app permissions, CDP access, and lazy Preview runtime.",
                     palette,
                 ))
                 .child(action_button(
@@ -56,6 +62,45 @@ pub(super) fn render_browser(
                     cx.listener(|this, _, _, cx| {
                         this.refresh_pinned_apps(cx);
                     }),
+                )),
+        )
+        .child(
+            subcard(palette)
+                .gap_3()
+                .child(setting_row(
+                    "Show Full URL",
+                    "Display scheme and full path instead of shortened hostname in Preview.",
+                    palette,
+                    switch_control(
+                        "browser-show-full-url",
+                        show_full_url,
+                        palette,
+                        cx.listener(move |this, _, _, cx| {
+                            this.set_show_full_url(!show_full_url, cx);
+                        }),
+                    ),
+                ))
+                .child(divider(palette))
+                .child(setting_row(
+                    "Developer Mode (CDP Access)",
+                    "Allow bounded Chrome DevTools Protocol inspection methods during Preview sessions.",
+                    palette,
+                    h_flex()
+                        .items_center()
+                        .gap_2()
+                        .child(status_badge(
+                            "Elevated risk",
+                            palette.danger_surface,
+                            palette.danger,
+                        ))
+                        .child(switch_control(
+                            "browser-dev-mode",
+                            dev_mode,
+                            palette,
+                            cx.listener(move |this, _, _, cx| {
+                                this.set_browser_developer_mode(!dev_mode, cx);
+                            }),
+                        )),
                 )),
         )
         .child(
@@ -107,17 +152,22 @@ pub(super) fn render_browser(
                     |el| {
                         el.child(div().py_2().text_xs().text_color(palette.text_muted).child(
                             "No pinned web apps saved for this project yet. Pin a URL from \
-                                 the Preview pane in Agent mode.",
+                             the Preview pane in Agent mode.",
                         ))
                     },
                 )
                 .children(view.pinned_apps.iter().enumerate().map(|(idx, app)| {
                     let confirming = view.confirm_delete_pinned.as_deref() == Some(app.id.as_str());
+                    let editing = view.editing_pinned_app_id.as_deref() == Some(app.id.as_str());
                     render_pinned_app_row(
                         app,
-                        idx,
-                        confirming,
-                        view.pinned_apps_loading,
+                        PinnedRowFlags {
+                            idx,
+                            confirming,
+                            editing,
+                            active_project_id: active_project_id.as_deref(),
+                            loading: view.pinned_apps_loading,
+                        },
                         palette,
                         &mono,
                         cx,
@@ -128,16 +178,30 @@ pub(super) fn render_browser(
         .into_any_element()
 }
 
-fn render_pinned_app_row(
-    app: &PinnedAppRecord,
+struct PinnedRowFlags<'a> {
     idx: usize,
     confirming: bool,
+    editing: bool,
+    active_project_id: Option<&'a str>,
     loading: bool,
+}
+
+fn render_pinned_app_row(
+    app: &PinnedAppRecord,
+    flags: PinnedRowFlags<'_>,
     palette: SagePalette,
     mono: &SharedString,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
+    let PinnedRowFlags {
+        idx,
+        confirming,
+        editing,
+        active_project_id,
+        loading,
+    } = flags;
     let app_id = app.id.clone();
+    let edit_id = app.id.clone();
     let monogram = app
         .icon_value
         .clone()
@@ -160,6 +224,7 @@ fn render_pinned_app_row(
     };
 
     v_flex()
+        .gap_2()
         .when(idx > 0, |el| {
             el.pt_2().border_t_1().border_color(palette.hairline)
         })
@@ -228,159 +293,41 @@ fn render_pinned_app_row(
                             palette.composer,
                             palette.text_muted,
                         ))
+                        .when(app.keep_alive, |row| {
+                            row.child(status_badge(
+                                "Keep alive",
+                                palette.accent_surface,
+                                palette.accent_text,
+                            ))
+                        })
+                        .child(action_button(
+                            format!("edit-pinned-app-{idx}"),
+                            if editing { "Done" } else { "Edit" },
+                            IconName::Settings2,
+                            loading,
+                            palette,
+                            cx.listener(move |this, _, _, cx| {
+                                if this.editing_pinned_app_id.as_deref() == Some(edit_id.as_str()) {
+                                    this.editing_pinned_app_id = None;
+                                } else {
+                                    this.editing_pinned_app_id = Some(edit_id.clone());
+                                }
+                                cx.notify();
+                            }),
+                        ))
                         .child(render_delete_controls(
                             app_id, idx, confirming, loading, palette, cx,
                         )),
                 ),
         )
-        .into_any_element()
-}
-
-fn inline_pill() -> Div {
-    h_flex()
-        .h(px(26.0))
-        .px_2()
-        .rounded(px(6.0))
-        .items_center()
-        .justify_center()
-        .text_xs()
-}
-
-fn render_delete_controls(
-    app_id: String,
-    idx: usize,
-    confirming: bool,
-    loading: bool,
-    palette: SagePalette,
-    cx: &mut Context<SettingsView>,
-) -> AnyElement {
-    if !confirming {
-        return inline_pill()
-            .id(SharedString::from(format!("delete-pinned-app-{idx}")))
-            .gap(px(4.0))
-            .text_color(palette.text_muted)
-            .when(!loading, |el| {
-                el.cursor_pointer()
-                    .hover(move |s| s.bg(palette.danger_surface).text_color(palette.danger))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.confirm_delete_pinned = Some(app_id.clone());
-                        cx.notify();
-                    }))
-            })
-            .child(Icon::new(IconName::Delete).xsmall())
-            .child("Remove")
-            .into_any_element();
-    }
-
-    let confirm_btn = inline_pill()
-        .id(SharedString::from(format!("confirm-delete-pinned-{idx}")))
-        .bg(palette.danger_surface)
-        .border_1()
-        .border_color(palette.danger)
-        .font_medium()
-        .text_color(palette.danger)
-        .when(!loading, |el| {
-            el.cursor_pointer()
-                .hover(move |s| s.bg(palette.danger).text_color(palette.text_inverse))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.delete_pinned_app(app_id.clone(), cx);
-                }))
+        .when(editing, |el| {
+            el.child(render_pinned_app_editor(
+                app,
+                idx,
+                active_project_id,
+                palette,
+                cx,
+            ))
         })
-        .child("Confirm");
-
-    let cancel_btn = inline_pill()
-        .id(SharedString::from(format!("cancel-delete-pinned-{idx}")))
-        .bg(palette.row_selected)
-        .border_1()
-        .border_color(palette.hairline_strong)
-        .text_color(palette.text_secondary)
-        .cursor_pointer()
-        .hover(move |s| s.bg(palette.fill_soft).text_color(palette.text_primary))
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.confirm_delete_pinned = None;
-            cx.notify();
-        }))
-        .child("Cancel");
-
-    h_flex()
-        .items_center()
-        .gap(px(6.0))
-        .child(confirm_btn)
-        .child(cancel_btn)
-        .into_any_element()
-}
-
-fn render_preview_runtime_card(
-    palette: SagePalette,
-    mono: &SharedString,
-    cx: &mut Context<SettingsView>,
-) -> AnyElement {
-    subcard(palette)
-        .gap_2()
-        .child(
-            h_flex()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_semibold()
-                        .text_color(palette.text_primary)
-                        .child("Preview Runtime"),
-                )
-                .child(status_badge(
-                    "Lazy · on demand",
-                    palette.accent_surface,
-                    palette.accent_text,
-                )),
-        )
-        .child(divider(palette))
-        .child(meta_kv(
-            "Lifecycle",
-            "Lazy zero-idle preview — inactive surfaces unmount when closed",
-            palette,
-            mono,
-        ))
-        .child(meta_kv(
-            "Preview Engine",
-            "Lazy OS Headless Chromium CDP + HTTP fallback",
-            palette,
-            mono,
-        ))
-        .child(meta_kv(
-            "Autofill",
-            "Zero-exposure exact-origin CDP autofill (Local Vault / op / bw / rbw)",
-            palette,
-            mono,
-        ))
-        .child(
-            h_flex()
-                .pt_1()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_xs()
-                        .text_color(palette.text_muted)
-                        .child(
-                            "Sage keeps zero embedded browser processes running at startup or \
-                             while Preview is closed.",
-                        ),
-                )
-                .child(action_button(
-                    "browser-manage-passwords",
-                    "Manage Passwords ->",
-                    IconName::EyeOff,
-                    false,
-                    palette,
-                    cx.listener(|this, _, _, cx| {
-                        this.select_section(SettingsSection::Passwords, cx);
-                    }),
-                )),
-        )
         .into_any_element()
 }
