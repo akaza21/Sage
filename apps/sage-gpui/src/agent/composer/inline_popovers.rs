@@ -8,14 +8,18 @@ use gpui::{
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, h_flex, v_flex};
-use gpui_kit_assets::IconName as AssetIcon;
+use sage_acp_core::NativeControl;
 use sage_domain::project::WorkspaceEntry;
 
+#[path = "slash_format.rs"]
+mod slash_format;
+
+use self::slash_format::{format_slash_display_title, slash_semantic_icon, slash_shows_chevron};
 use super::ComposerView;
 use super::popovers::{popover_shell, section_head};
 use crate::runtime::SlashCommandEntry;
 use crate::state::WorkbenchState;
-use crate::theme::{MONO_FONT_FAMILY, SagePalette};
+use crate::theme::SagePalette;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SlashAction {
@@ -46,7 +50,7 @@ pub(super) fn parse_sage_builtin_slash(raw: &str) -> Option<SlashAction> {
 }
 
 /// Filters and ranks slash commands across both harness & Sage built-in entries:
-/// exact name -> name prefix -> name substring -> description substring.
+/// exact raw/title -> prefix raw/title -> substring raw/title -> description substring.
 /// When the query is empty, preserves grouped order (harness commands first, then Sage built-ins).
 pub fn ranked_slash_entries<'a>(
     query: &str,
@@ -69,11 +73,12 @@ pub fn ranked_slash_entries<'a>(
         .enumerate()
         .filter_map(|(idx, entry)| {
             let name = entry.name.trim_start_matches('/').to_lowercase();
-            let tier = if name == trimmed {
+            let title = format_slash_display_title(&entry.name).to_lowercase();
+            let tier = if name == trimmed || title == trimmed {
                 0
-            } else if name.starts_with(&trimmed) {
+            } else if name.starts_with(&trimmed) || title.starts_with(&trimmed) {
                 1
-            } else if name.contains(&trimmed) {
+            } else if name.contains(&trimmed) || title.contains(&trimmed) {
                 2
             } else if entry.description.to_lowercase().contains(&trimmed) {
                 3
@@ -99,29 +104,6 @@ pub(super) fn filtered_mention_files<'a>(
         .collect()
 }
 
-fn slash_entry_icon(entry: &SlashCommandEntry) -> AssetIcon {
-    match entry.name.trim_start_matches('/') {
-        "new" => AssetIcon::SquarePen,
-        "clear" | "clear-draft" => AssetIcon::RotateCw,
-        "goal" | "plan" => AssetIcon::ListChecks,
-        "review" | "changes" | "diff" => AssetIcon::FileDiff,
-        "overview" | "status" => AssetIcon::Layers,
-        "files" | "search" => AssetIcon::Eye,
-        "editor" => AssetIcon::FileText,
-        "access" | "permissions" => AssetIcon::Shield,
-        "settings" | "model" | "config" => AssetIcon::Settings,
-        "compact" | "context" | "effort" => AssetIcon::Sparkles,
-        "mcp" | "tools" => AssetIcon::Wrench,
-        _ => match entry.source_label.as_deref() {
-            Some("Skill") => AssetIcon::Sparkles,
-            Some("MCP") | Some("Plugin") | Some("Extension") => AssetIcon::Wrench,
-            Some("Prompt") => AssetIcon::FileText,
-            _ if entry.is_action => AssetIcon::Terminal,
-            _ => AssetIcon::Slash,
-        },
-    }
-}
-
 pub(super) fn render_slash_popover(
     query: &str,
     commands: &[SlashCommandEntry],
@@ -135,7 +117,8 @@ pub(super) fn render_slash_popover(
     let mut scroll = v_flex()
         .id(SharedString::from(format!("slash-scroll-{slot_tag}")))
         .track_scroll(scroll_handle)
-        .max_h(px(280.0))
+        .max_h(px(300.0))
+        .pr(px(10.0))
         .gap(px(1.0))
         .overflow_y_scrollbar();
 
@@ -150,10 +133,7 @@ pub(super) fn render_slash_popover(
 
     if trimmed_q.is_empty() {
         let mut matched = 0usize;
-        for (heading, tag, is_builtin) in [
-            ("Harness commands & skills", "h", false),
-            ("Sage commands", "s", true),
-        ] {
+        for (heading, tag, is_builtin) in [("Commands", "h", false), ("Sage", "s", true)] {
             let group: Vec<_> = entries
                 .iter()
                 .copied()
@@ -196,6 +176,7 @@ pub(super) fn render_slash_popover(
     }
     popover_shell(palette)
         .w_full()
+        .overflow_hidden()
         .child(scroll)
         .into_any_element()
 }
@@ -210,70 +191,76 @@ fn render_slash_row(
 ) -> impl IntoElement {
     let comp = composer.clone();
     let entry_clone = entry.clone();
-    let cmd_name = entry.name.trim_start_matches('/').to_owned();
-    let is_sage = entry.is_sage_builtin;
-    let icon = slash_entry_icon(entry);
+    let display_title = format_slash_display_title(&entry.name);
+    let icon = slash_semantic_icon(&entry.name, &entry.description);
+    let arg_hint = entry
+        .hint
+        .as_deref()
+        .map(str::trim)
+        .filter(|h| !h.is_empty())
+        .map(str::to_owned);
+    let is_submenu_ctrl = matches!(
+        entry.native_control,
+        Some(
+            NativeControl::ModelPicker
+                | NativeControl::EffortPicker
+                | NativeControl::AccessMenu
+                | NativeControl::UsagePanel
+                | NativeControl::McpPanel
+        )
+    );
+    let show_chevron = arg_hint.is_none() && slash_shows_chevron(&entry.name, is_submenu_ctrl);
 
     h_flex()
         .id(SharedString::from(id))
-        .h(px(32.0))
+        .h(px(34.0))
         .px(px(10.0))
         .gap(px(8.0))
         .items_center()
         .rounded(px(8.0))
         .cursor_pointer()
-        .when(active, |d| d.bg(palette.fill_soft))
+        .when(active, |d| d.bg(palette.row_selected))
         .hover(move |s| s.bg(hover))
         .on_click(move |_, win, cx| {
             let picked = entry_clone.clone();
             comp.update(cx, |c, cx| c.activate_slash_entry(&picked, win, cx));
         })
-        .child(Icon::new(icon).size(px(14.0)).text_color(if is_sage {
-            palette.accent_text
-        } else {
+        .child(Icon::new(icon).size(px(15.0)).text_color(if active {
             palette.text_secondary
+        } else {
+            palette.text_muted
         }))
         .child(
             div()
                 .flex_shrink_0()
-                .font_family(MONO_FONT_FAMILY)
-                .text_size(px(12.0))
+                .text_size(px(13.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(palette.text_primary)
-                .child(format!("/{cmd_name}")),
-        )
-        .when_some(
-            entry.hint.clone().filter(|h| !h.trim().is_empty()),
-            |r, h| {
-                r.child(
-                    div()
-                        .flex_shrink_0()
-                        .text_size(px(11.0))
-                        .text_color(palette.text_dim)
-                        .child(h),
-                )
-            },
+                .child(display_title),
         )
         .child(
             div()
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_size(px(11.5))
+                .text_size(px(12.5))
                 .text_color(palette.text_muted)
                 .child(entry.description.clone()),
         )
-        .when_some(entry.source_label.clone(), |r, src| {
+        .when_some(arg_hint, |r, hint| {
             r.child(
                 div()
                     .flex_shrink_0()
-                    .px(px(6.0))
-                    .py(px(1.5))
-                    .rounded(px(5.0))
-                    .bg(palette.row_hover)
-                    .text_size(px(10.0))
+                    .text_size(px(11.5))
                     .text_color(palette.text_dim)
-                    .child(src),
+                    .child(hint),
+            )
+        })
+        .when(show_chevron, |r| {
+            r.child(
+                Icon::new(IconName::ChevronRight)
+                    .size(px(12.0))
+                    .text_color(palette.text_dim),
             )
         })
 }
