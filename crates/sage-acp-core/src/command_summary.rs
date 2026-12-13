@@ -1,5 +1,9 @@
 use std::{borrow::Cow, fmt::Write, path::Path};
 
+#[path = "command_summary/exact.rs"]
+mod exact;
+pub use exact::{collapse_windows_path_backslashes, sanitize_permission_command_with_roots};
+
 use sage_acp_protocol::contract::SafeText;
 
 use crate::redaction::text::{
@@ -59,8 +63,9 @@ pub fn sanitize_command_summary_with_roots(
             }
         })
         .collect();
+    let unescaped = collapse_windows_path_backslashes(&neutral);
     let normalized =
-        rewrite_admitted_command_paths(&neutral, workspace_roots, HomePrefix::current());
+        rewrite_admitted_command_paths(unescaped.as_ref(), workspace_roots, HomePrefix::current());
     let redacted = text::redact(
         "permissionCommand",
         normalized.as_ref(),
@@ -224,6 +229,9 @@ fn rewrite_admitted_path(
     workspace_roots: &[&Path],
     home: Option<&str>,
 ) -> Option<String> {
+    if let Some(shell_name) = paths::system_shell_basename(candidate) {
+        return Some(shell_name.to_owned());
+    }
     let parsed = LexicalPath::parse(candidate)?;
     for root in workspace_roots {
         let Some(root_str) = root.to_str() else {

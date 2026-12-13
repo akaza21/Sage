@@ -203,6 +203,10 @@ impl StandardAcpTranslator {
                 unclaimed.next().is_none().then_some(first)
             })
             .unwrap_or_else(|| raw_id.to_owned());
+        if track_key == self.external_session_id.as_str() {
+            tracing::warn!("Ignoring subagent update matching parent session id");
+            return Ok(vec![AdapterEvent::Absorbed]);
+        }
         let resolved_existing = track_key != raw_id
             || self.async_activity.subagent_aliases.contains_key(raw_id)
             || self

@@ -189,7 +189,13 @@ impl BackendRuntime {
             .delete_archived_chat(&ChatDeleteRequest {
                 project_id: project_id.to_owned(),
                 chat_id: chat_id.to_owned(),
-            })
+            })?;
+        let _ = self
+            .inner
+            .database
+            .chat_search_index()
+            .delete_chat(project_id, chat_id);
+        Ok(())
     }
 
     fn invalidate_layout_cache(&self) {

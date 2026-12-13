@@ -16,6 +16,7 @@ use super::{
 };
 
 mod agent_write;
+mod child;
 mod critical;
 mod permission;
 mod session;
@@ -148,40 +149,30 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                 lifecycle,
                 tool_state,
                 payload,
-            } => {
-                let (payload, payload_digest, payload_bytes, exact_payload_bytes) =
-                    fit_observation_meta(payload)?;
-                Ok(Some(NormalizedFact {
-                    event: DurableAdapterEvent::ChildLiveItem {
-                        scope: self.scope(),
-                        child_thread_id,
-                        child_turn_id,
-                        item_id,
-                        role,
-                        lifecycle,
-                        tool_state,
-                        payload,
-                        payload_digest,
-                        now_millis,
-                    },
-                    payload_bytes,
-                    exact_payload_bytes,
-                }))
-            }
+            } => child::normalize_child_live(
+                &self.intent.external_session_id,
+                self.scope(),
+                child_thread_id,
+                child_turn_id,
+                item_id,
+                role,
+                lifecycle,
+                tool_state,
+                payload,
+                now_millis,
+            ),
             AdapterEvent::ChildTurnStatus {
                 child_thread_id,
                 child_turn_id,
                 status,
-            } => Ok(Some(NormalizedFact::new(
-                DurableAdapterEvent::ChildTurnStatus {
-                    scope: self.scope(),
-                    child_thread_id,
-                    child_turn_id,
-                    status,
-                    now_millis,
-                },
-                64,
-            ))),
+            } => child::normalize_child_turn_status(
+                &self.intent.external_session_id,
+                self.scope(),
+                child_thread_id,
+                child_turn_id,
+                status,
+                now_millis,
+            ),
             AdapterEvent::FilePair {
                 id,
                 external_item_id,
@@ -231,6 +222,10 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                     item_tool_state,
                     payload,
                 } = *activity;
+                if provenance.validate_for_persistence().is_err() {
+                    tracing::warn!("Dropping activity item with unpersistable provenance");
+                    return Ok(None);
+                }
                 let (payload, payload_digest, payload_bytes, exact_payload_bytes) =
                     fit_observation_meta(payload)?;
                 Ok(Some(NormalizedFact {

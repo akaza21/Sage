@@ -9,10 +9,14 @@
 use std::path::Path;
 
 use sage_acp_core::{
-    AccessDowngradeReason, CommandSummaryError, Unavailable, admitted_modes, resolve_turn_among,
-    sanitize_command_summary_with_roots, sanitize_diagnostic_text,
+    AccessDowngradeReason, CommandSummaryError, HarnessTurnAccessRegistry, Mode, Unavailable,
+    admitted_modes, collapse_windows_path_backslashes, discover_windows_claude_desktop_bundle,
+    redact_token, reply_text, resolve_turn_among, sanitize_command_summary_with_roots,
+    sanitize_diagnostic_text, sanitize_permission_command_with_roots,
 };
-use sage_acp_protocol::access_mode::SessionAccessMode::{FullAccess, ReadOnly, WorkspaceWrite};
+use sage_acp_protocol::access_mode::SessionAccessMode::{
+    AcceptEdits, Ask, Auto, FullAccess, ReadOnly, WorkspaceWrite,
+};
 
 #[test]
 fn resolve_turn_among_reports_loud_downgrades() {
@@ -149,4 +153,109 @@ fn command_summary_and_diagnostic_url_security_contracts() {
         assert!(!out.contains(secret), "leaked secret in: {out}");
         assert!(out.contains("[redacted]"), "missing marker in: {out}");
     }
+}
+
+#[test]
+fn wave8_permission_exact_command_backslashes_and_redaction_contracts() {
+    // S-39 & S-40: permission approval summary preserves exact workspace path and collapses
+    // doubled Windows backslashes while still failing closed on outside paths and secrets.
+    let root = Path::new(r"D:\Sage");
+    assert_eq!(
+        sanitize_permission_command_with_roots(r"git -C D:\\Sage log --oneline -3", &[root])
+            .unwrap()
+            .as_str(),
+        r"git -C D:\Sage log --oneline -3"
+    );
+    assert_eq!(
+        collapse_windows_path_backslashes(r"git -C D:\\Sage\\crates log"),
+        r"git -C D:\Sage\crates log"
+    );
+    assert_eq!(
+        sanitize_permission_command_with_roots(r"type C:\Other\secret.txt", &[root]),
+        Err(CommandSummaryError::Hidden)
+    );
+    let with_secret = sanitize_permission_command_with_roots(
+        r#"git -C D:\Sage status && curl -H "Authorization: Bearer sk-secret123" https://api.example.com"#,
+        &[root],
+    )
+    .unwrap();
+    assert!(with_secret.as_str().contains(r"git -C D:\Sage status"));
+    assert!(!with_secret.as_str().contains("sk-secret123"));
+
+    // S-15: normal PowerShell flags (-Path, -PassThru), system shell executables, and prose
+    // stay readable while real credentials remain strictly redacted.
+    assert_eq!(
+        sanitize_permission_command_with_roots(
+            r"Get-ChildItem -Path D:\Sage -Depth 2 -PassThru",
+            &[root]
+        )
+        .unwrap()
+        .as_str(),
+        r"Get-ChildItem -Path D:\Sage -Depth 2 -PassThru"
+    );
+    assert_eq!(
+        redact_token(
+            r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+            false,
+            Mode::CommandOutput
+        )
+        .0,
+        "powershell.exe"
+    );
+    assert_eq!(
+        sanitize_command_summary_with_roots(
+            r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -Command Get-Date",
+            &[root]
+        )
+        .unwrap()
+        .as_str(),
+        "powershell.exe -NoProfile -Command Get-Date"
+    );
+    assert_eq!(
+        reply_text("Basic architecture overview of Get-ChildItem -Path D:\\Sage"),
+        "Basic architecture overview of Get-ChildItem -Path D:\\Sage"
+    );
+    assert!(!reply_text("Authorization: Bearer sk-live-secret999").contains("sk-live-secret999"));
+    assert!(!reply_text("mysql -pMySecret123").contains("MySecret123"));
+    assert!(!reply_text("curl -uuser:topsecret https://example.com").contains("topsecret"));
+}
+
+#[test]
+fn wave8_claude_desktop_bundle_and_harness_turn_access_contracts() {
+    // S-03: Windows Claude Desktop MSIX bundle picks highest valid semver dynamically.
+    let temp = sage_test_support::temp_dir::TestTempDir::new("sage-claude-msix");
+    let base = temp
+        .path()
+        .join("Claude-Data")
+        .join("anthropicpbc.claude_fnn82j28hfe8t")
+        .join("claude-code");
+    for (ver, hash) in [
+        ("2.1.100", "aaaa1111"),
+        ("2.1.341", "bbbb2222"),
+        ("2.10.0", "cccc3333"),
+        ("not-a-semver", "dddd4444"),
+    ] {
+        let dir = base.join(ver).join(hash);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("claude.exe"), b"stub").unwrap();
+    }
+    let found = discover_windows_claude_desktop_bundle(temp.path()).expect("claude.exe found");
+    assert!(
+        found.ends_with(Path::new("2.10.0").join("cccc3333").join("claude.exe")),
+        "expected highest semver 2.10.0, got {}",
+        found.display()
+    );
+
+    // S-07: HarnessTurnAccessRegistry isolates per-chat grants across modes.
+    let registry = HarnessTurnAccessRegistry::new();
+    registry.record(1, "p1", "c1", "claude-code-sdk", Auto);
+    registry.record(1, "p1", "c2", "claude-code-sdk", Ask);
+    assert_eq!(registry.lookup(1, "p1", "c1"), Some((Auto, Some("auto"))));
+    assert_eq!(registry.lookup(1, "p1", "c2"), Some((Ask, Some("default"))));
+    registry.record(1, "p1", "c1", "claude-code-sdk", AcceptEdits);
+    assert_eq!(
+        registry.lookup(1, "p1", "c1"),
+        Some((AcceptEdits, Some("acceptEdits")))
+    );
+    assert_eq!(registry.lookup(2, "p1", "c1"), None);
 }

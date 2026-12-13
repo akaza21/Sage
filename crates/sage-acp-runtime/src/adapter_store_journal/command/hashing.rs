@@ -61,8 +61,14 @@ pub(crate) fn verify_payload(
     #[cfg(test)]
     record_verify();
     let mut sink = CountingDigest::default();
-    serde_json::to_writer(&mut sink, payload)
-        .map_err(|_| PumpJournalError::Rejected(JournalRejectReason::ScopeOrShape))?;
+    if let Err(error) = serde_json::to_writer(&mut sink, payload) {
+        let reason = if error.is_io() {
+            JournalRejectReason::PayloadTooLarge
+        } else {
+            JournalRejectReason::ScopeOrShape
+        };
+        return Err(PumpJournalError::Rejected(reason));
+    }
     sink.matched(expected_digest)
         .ok_or(PumpJournalError::Rejected(JournalRejectReason::Corrupt))
 }

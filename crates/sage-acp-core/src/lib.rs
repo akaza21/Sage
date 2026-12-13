@@ -59,9 +59,9 @@ mod wire;
 
 pub use access_policy::{
     AccessDowngrade, AccessDowngradeReason, BRIDGE_PI_VERSION, CLAUDE_SDK_ACCESS_MODES,
-    CODEX_ASK_NATIVE_APPROVAL_PROVEN, NativeAccessMode, ResolvedTurnAccess, Unavailable,
-    admitted_modes, effective_among, native_access_modes, resolve_turn_among, session_mode,
-    turn_among,
+    CODEX_ASK_NATIVE_APPROVAL_PROVEN, HarnessTurnAccessRegistry, NativeAccessMode,
+    ResolvedTurnAccess, Unavailable, admitted_modes, effective_among, native_access_modes,
+    resolve_turn_among, session_mode, turn_among,
 };
 pub use adapter::{
     AdapterActivityItem, AdapterBatch, AdapterBatchBuilder, AdapterCommand, AdapterEgress,
@@ -112,8 +112,9 @@ pub use command_list::{
     MAX_COMMAND_BYTES, MAX_COMMANDS, wire_text,
 };
 pub use command_summary::{
-    CommandSummaryError, escape_hidden_format, is_hidden_format, sanitize_command_summary,
-    sanitize_command_summary_with_roots,
+    CommandSummaryError, collapse_windows_path_backslashes, escape_hidden_format, is_hidden_format,
+    sanitize_command_summary, sanitize_command_summary_with_roots,
+    sanitize_permission_command_with_roots,
 };
 pub use config_channel::{
     ChoiceRecorder, ConfigChannel, ConfigChannelError, NoticeSink, SnapshotRecorder,
@@ -154,9 +155,9 @@ pub use harness_discovery::{
     PI_PACKAGE, PiLaunchDiscovery, ProbeLimits, authentic_harness_file,
     authentic_npm_global_descendant, authentic_regular_file, cached_sha256_file,
     claude_sdk_executable, clean_display_path, discover_installed_harness_presence_with_overrides,
-    discover_pi_launch_near, enrich_installed_harness_versions_each_with_sources,
-    is_local_probe_root, known_harness_spec, path_candidates_for_basename,
-    revalidate_harness_version, validate_override_file,
+    discover_pi_launch_near, discover_windows_claude_desktop_bundle,
+    enrich_installed_harness_versions_each_with_sources, is_local_probe_root, known_harness_spec,
+    path_candidates_for_basename, revalidate_harness_version, validate_override_file,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use harness_discovery::{discover_pi_launch, enrich_installed_harness_versions, sha256_file};

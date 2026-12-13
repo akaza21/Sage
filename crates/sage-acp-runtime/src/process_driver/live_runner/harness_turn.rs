@@ -83,6 +83,7 @@ where
             tracing::info!(
                 activation_checkpoint = "live_runner.harness_turn.declined",
                 error = %failure.error,
+                detail = ?failure.error,
                 "ACP live runner declined a harness-started Turn"
             );
             let mut parts = Box::new(failure.parts);

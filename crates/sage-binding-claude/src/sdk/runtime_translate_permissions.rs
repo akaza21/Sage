@@ -22,8 +22,8 @@ use super::permission_text::{
 };
 use super::{SdkTranslator, TrackedTool, TurnIds, map_locations};
 use crate::option_admitted;
-use sage_acp_core::normalized_label_text;
 use sage_acp_core::{AdapterEvent, AdapterRuntimeError, ResourceMapper};
+use sage_acp_core::{collapse_windows_path_backslashes, normalized_label_text};
 
 #[derive(Serialize)]
 struct DigestEnvelope<'a> {
@@ -84,7 +84,10 @@ impl SdkTranslator {
                         .filter(|d| !d.eq_ignore_ascii_case("redacted") && generic)
                 })
                 .filter(|t| !t.trim().is_empty())
-                .and_then(|t| normalized_label_text::<512>("toolLabel", t).ok())
+                .and_then(|t| {
+                    let clean = collapse_windows_path_backslashes(t);
+                    normalized_label_text::<512>("toolLabel", clean.as_ref()).ok()
+                })
         };
 
         let (emit_row, category, current_label) = if let Some(tracked) =
@@ -111,7 +114,8 @@ impl SdkTranslator {
         } else {
             let generic = spec.generic_label;
             let label = requested_label(generic).unwrap_or_else(|| {
-                normalized_label_text::<512>("toolLabel", &spec.label).expect("spec label")
+                let clean = collapse_windows_path_backslashes(&spec.label);
+                normalized_label_text::<512>("toolLabel", clean.as_ref()).expect("spec label")
             });
             let locations = map_locations(&spec.paths, resources)?;
             let tracked = TrackedTool {
@@ -121,7 +125,7 @@ impl SdkTranslator {
                 generic_label: generic && ask.title.is_none() && ask.elicitation_title.is_none(),
                 input_summary: command_input.or_else(|| {
                     spec.command.as_deref().and_then(|c| {
-                        sage_acp_core::sanitize_command_summary_with_roots(c, &roots).ok()
+                        sage_acp_core::sanitize_permission_command_with_roots(c, &roots).ok()
                     })
                 }),
                 output_summary: None,

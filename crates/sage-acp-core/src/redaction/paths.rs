@@ -304,3 +304,47 @@ fn unc_path(rest: &[u8]) -> bool {
             .find(|byte| **byte != b'\\')
             .is_none_or(|byte| !matches!(byte, b'"' | b'\'' | b'\x60'))
 }
+
+/// Returns the executable basename (e.g. `powershell.exe`, `pwsh.exe`, `cmd.exe`,
+/// `bash`, `sh`) when `token` is a clean absolute path to a standard system shell
+/// executable, so command rows show `powershell.exe -NoProfile ...` instead of `[path]`.
+pub(crate) fn system_shell_basename(token: &str) -> Option<&str> {
+    if token.contains("..") || token.contains('\0') {
+        return None;
+    }
+    let trimmed = token.trim_matches(['"', '\'']);
+    let lower = trimmed.to_ascii_lowercase();
+    let is_windows_shell = (lower.contains(r":\windows\system32\")
+        || lower.contains(":/windows/system32/")
+        || lower.contains(r":\windows\syswow64\")
+        || lower.contains(":/windows/syswow64/")
+        || lower.contains(r":\program files\powershell\")
+        || lower.contains(":/program files/powershell/")
+        || lower.contains(r":\program files\git\"))
+        && matches!(
+            lower.rsplit(['\\', '/']).next(),
+            Some("powershell.exe" | "pwsh.exe" | "cmd.exe" | "bash.exe" | "sh.exe" | "wsl.exe")
+        );
+    let is_posix_shell = matches!(
+        lower.as_str(),
+        "/bin/sh"
+            | "/bin/bash"
+            | "/bin/zsh"
+            | "/usr/bin/sh"
+            | "/usr/bin/bash"
+            | "/usr/bin/zsh"
+            | "/usr/bin/env"
+            | "/usr/bin/pwsh"
+            | "/usr/local/bin/bash"
+            | "/usr/local/bin/zsh"
+            | "/usr/local/bin/pwsh"
+            | "/opt/homebrew/bin/bash"
+            | "/opt/homebrew/bin/zsh"
+            | "/opt/homebrew/bin/pwsh"
+    );
+    if !is_windows_shell && !is_posix_shell {
+        return None;
+    }
+    let sep = trimmed.rfind(['\\', '/'])?;
+    Some(&trimmed[sep + 1..])
+}

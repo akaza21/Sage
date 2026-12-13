@@ -208,6 +208,17 @@ impl ChatSearchIndex {
         rows.collect::<Result<Vec<_>, _>>().db()
     }
 
+    pub fn delete_chat(&self, project_id: &str, chat_id: &str) -> AppResult<usize> {
+        let conn = self.lock();
+        let removed = conn
+            .execute(
+                "DELETE FROM chat_search_items WHERE project_id = ?1 AND chat_id = ?2",
+                params![project_id, chat_id],
+            )
+            .db()?;
+        Ok(removed)
+    }
+
     pub fn checkpoint_and_close(&self) {
         if !self.is_disk {
             return;
@@ -252,6 +263,8 @@ fn init_schema(connection: &Connection) -> AppResult<()> {
              );
              CREATE INDEX IF NOT EXISTS idx_chat_search_items_project
                ON chat_search_items(project_id, created_at DESC, ordinal DESC, item_id ASC);
+             CREATE INDEX IF NOT EXISTS idx_chat_search_items_chat
+               ON chat_search_items(project_id, chat_id);
              CREATE VIRTUAL TABLE IF NOT EXISTS chat_search_fts USING fts5(
                content,
                content='chat_search_items',
@@ -328,5 +341,16 @@ mod tests {
         let short = index.query("p1", "Ω", 64).unwrap();
         assert_eq!(short.len(), 1);
         assert_eq!(short[0].chat_id, "chat-special");
+
+        // Deleting one chat purges its rows from both items and FTS5 while keeping other chats.
+        assert_eq!(index.delete_chat("p1", "chat-special").unwrap(), 1);
+        assert!(index.query("p1", "%_literal Ω", 64).unwrap().is_empty());
+        assert!(index.query("p1", "Ω", 64).unwrap().is_empty());
+        assert!(
+            !index
+                .query("p1", "routine assistant", 8)
+                .unwrap()
+                .is_empty()
+        );
     }
 }

@@ -76,6 +76,15 @@ pub(crate) fn production_candidate_lists_with_overrides(
         .as_deref()
         .and_then(|home| super::native_claude::launcher(std::path::Path::new(home)))
         .map(|path| candidate(path, DiscoverySource::KnownInstallRoot));
+    #[cfg(windows)]
+    let native_claude = std::env::var_os("LOCALAPPDATA")
+        .as_deref()
+        .and_then(|local| {
+            super::windows_claude::discover_windows_claude_desktop_bundle(std::path::Path::new(
+                local,
+            ))
+        })
+        .map(|path| candidate(path, DiscoverySource::KnownInstallRoot));
     specs
         .iter()
         .filter_map(|spec| {
@@ -84,9 +93,9 @@ pub(crate) fn production_candidate_lists_with_overrides(
                 InstallLayout::NpmGlobal => &npm_global,
                 InstallLayout::CursorAgent => &cursor_agent,
             };
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             let native = native_claude.as_ref();
-            #[cfg(not(unix))]
+            #[cfg(not(any(unix, windows)))]
             let native: Option<&Candidate> = None;
             let list =
                 select_spec_candidates(spec, overrides.get(spec.id), &path, fallback, native);
@@ -118,7 +127,20 @@ pub(crate) fn production_candidates_for_spec(spec: &KnownHarnessSpec) -> Vec<Can
                 .map(|path| candidate(path, DiscoverySource::KnownInstallRoot))
         })
         .flatten();
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    let native = (spec.executable == super::HarnessExecutable::Claude)
+        .then(|| {
+            std::env::var_os("LOCALAPPDATA")
+                .as_deref()
+                .and_then(|local| {
+                    super::windows_claude::discover_windows_claude_desktop_bundle(
+                        std::path::Path::new(local),
+                    )
+                })
+                .map(|path| candidate(path, DiscoverySource::KnownInstallRoot))
+        })
+        .flatten();
+    #[cfg(not(any(unix, windows)))]
     let native: Option<Candidate> = None;
     select_spec_candidates(spec, None, &path, &fallback, native.as_ref())
 }
@@ -154,7 +176,7 @@ pub(crate) fn select_spec_candidates(
             out.push(item.clone());
         }
     }
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     if spec.executable == super::HarnessExecutable::Claude
         && let Some(native) = native_claude
     {
@@ -166,7 +188,7 @@ pub(crate) fn select_spec_candidates(
             out.push(native.clone());
         }
     }
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     let _ = native_claude;
     out
 }

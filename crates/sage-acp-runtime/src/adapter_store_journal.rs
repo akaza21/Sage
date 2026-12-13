@@ -77,7 +77,15 @@ impl AdapterBatchJournal for SqliteAdapterBatchJournal {
             )
         });
         let rejection_context = JournalRejectionContext::from_events(&events);
-        let command = build_command(&self.intent, events, actual_bytes)?;
+        let command = build_command(&self.intent, events, actual_bytes).inspect_err(|error| {
+            let kinds: Vec<&'static str> = rejection_context.items.iter().map(|i| i.kind).collect();
+            tracing::warn!(
+                journal_phase = "preflight",
+                ?error,
+                ?kinds,
+                "ACP adapter journal preflight rejected batch"
+            );
+        })?;
         let ticket = self
             .handle
             .enqueue_one(

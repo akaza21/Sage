@@ -165,6 +165,10 @@ impl StandardAcpTranslator {
         {
             return Ok(None);
         }
+        if id == &self.external_session_id {
+            tracing::warn!("Ignoring collaboration tool call matching parent session id");
+            return Ok(None);
+        }
         let Some(parsed) = parse_collaboration_input(update)? else {
             return Ok(None);
         };

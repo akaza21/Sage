@@ -13,7 +13,7 @@ pub fn apply_harness_title_in(
     };
     let changed = transaction.execute(
         "UPDATE chats SET title=?3,updated_at=?4,title_source=?5
-         WHERE project_id=?1 AND id=?2 AND title_source IN (?6,?7,?5)
+         WHERE project_id=?1 AND id=?2 AND title_source IN (?6,?7)
            AND NOT (title=?3 AND title_source=?5)",
         params![
             project_id,

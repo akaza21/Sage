@@ -159,14 +159,7 @@ fn event_bytes(
             status,
             ..
         } => {
-            verify_scope(intent, scope)?;
-            if child_thread_id == &intent.external_session_id || !status.is_terminal() {
-                return Err(reject(Reject::ScopeOrShape));
-            }
-            Ok(scope_heap_bytes(scope)
-                + child_thread_id.as_str().len()
-                + child_turn_id.as_str().len()
-                + 32)
+            child_threads::turn_status_bytes(intent, scope, child_thread_id, child_turn_id, *status)
         }
         DurableAdapterEvent::UsageSnapshot {
             scope,

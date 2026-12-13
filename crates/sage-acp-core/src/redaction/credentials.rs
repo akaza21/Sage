@@ -33,7 +33,7 @@ pub fn redact_token(token: &str, redact_next: bool, mode: Mode) -> (&str, bool) 
     let replacement = if redacted {
         super::secrets::REDACTED
     } else if super::paths::absolute_path(token, mode).is_some() {
-        "[path]"
+        super::paths::system_shell_basename(token).unwrap_or("[path]")
     } else {
         token
     };
@@ -54,7 +54,7 @@ fn sensitive_key_text(decoded: &str) -> bool {
         .filter(|character| !matches!(character, '-' | '_' | '.' | '[' | ']'))
         .collect();
     let normalized = normalized.trim_end_matches(|character: char| character.is_ascii_digit());
-    if normalized == "sessionupdate" {
+    if matches!(normalized, "sessionupdate" | "passthru") {
         return false;
     }
     if matches!(

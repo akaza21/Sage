@@ -349,7 +349,8 @@ impl StandardAcpTranslator {
                     && self.tool_labels.contains_key(id))
             })
         {
-            let label = normalized_label_text::<512>("toolLabel", title)?;
+            let clean = sage_acp_core::collapse_windows_path_backslashes(title);
+            let label = normalized_label_text::<512>("toolLabel", clean.as_ref())?;
             self.tool_labels.insert(id.to_owned(), label.clone());
             return Ok(label);
         }
