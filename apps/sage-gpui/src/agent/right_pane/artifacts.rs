@@ -10,20 +10,42 @@ use crate::mermaid::{
 use crate::state::LoadedChat;
 
 use super::AgentRightPane;
-use super::artifact_editor::{
-    ArtifactViewMode, SaveOutcome, compose_revision_prompt, validate_relative_artifact_path,
-    write_artifact_file,
+use super::artifact_model::{
+    SaveOutcome, compose_revision_prompt, suggest_artifact_path_for,
+    validate_relative_artifact_path, write_artifact_file,
 };
 
 const MAX_ARTIFACTS: usize = 40;
 
 #[derive(Debug, Clone)]
 pub(crate) struct ChatArtifact {
-    pub(super) id: String,
+    pub(crate) id: String,
     pub(crate) title: String,
     pub(crate) kind: &'static str,
-    pub(super) lang: &'static str,
-    pub(super) markdown: String,
+    pub(crate) lang: &'static str,
+    pub(crate) markdown: String,
+    pub(crate) version: u32,
+    pub(crate) version_count: u32,
+    pub(crate) summary: Option<String>,
+}
+
+fn new_artifact(
+    id: String,
+    title: String,
+    kind: &'static str,
+    lang: &'static str,
+    markdown: String,
+) -> ChatArtifact {
+    ChatArtifact {
+        id,
+        title,
+        kind,
+        lang,
+        markdown,
+        version: 1,
+        version_count: 1,
+        summary: None,
+    }
 }
 
 /// Collects the newest `MAX_ARTIFACTS` chat artifacts ordered newest-first (`page.turns` is
@@ -50,13 +72,13 @@ pub(crate) fn collect_artifacts(loaded: &LoadedChat) -> Vec<ChatArtifact> {
                         };
                         md.push_str(&format!("- [{mark}] {}\n", entry.label.as_str()));
                     }
-                    out.push(ChatArtifact {
-                        id: item.id.as_str().to_owned(),
-                        title: format!("Turn {turn_num} Plan ({} steps)", entries.as_slice().len()),
-                        kind: "Plan",
-                        lang: "markdown",
-                        markdown: md,
-                    });
+                    out.push(new_artifact(
+                        item.id.as_str().to_owned(),
+                        format!("Turn {turn_num} Plan ({} steps)", entries.as_slice().len()),
+                        "Plan",
+                        "markdown",
+                        md,
+                    ));
                 }
                 ItemContent::Text {
                     role: TextRole::Assistant,
@@ -94,13 +116,7 @@ pub(crate) fn collect_artifacts(loaded: &LoadedChat) -> Vec<ChatArtifact> {
                                 mermaid_artifact_title(src, turn_num),
                             )
                         };
-                        out.push(ChatArtifact {
-                            id,
-                            title,
-                            kind: "Diagram",
-                            lang,
-                            markdown: src.clone(),
-                        });
+                        out.push(new_artifact(id, title, "Diagram", lang, src.clone()));
                     }
                     let has_heading = raw.lines().any(|l| {
                         l.starts_with("# ") || l.starts_with("## ") || l.starts_with("### ")
@@ -109,8 +125,10 @@ pub(crate) fn collect_artifacts(loaded: &LoadedChat) -> Vec<ChatArtifact> {
                         let t = l.trim_start();
                         t.starts_with("```") && !t.starts_with("```mermaid")
                     });
-                    let is_doc = has_heading || has_code_fence;
-                    if is_doc && (diagrams.is_empty() || has_prose) && out.len() < MAX_ARTIFACTS {
+                    if (has_heading || has_code_fence)
+                        && (diagrams.is_empty() || has_prose)
+                        && out.len() < MAX_ARTIFACTS
+                    {
                         let title = raw
                             .lines()
                             .find(|l| !l.trim().is_empty())
@@ -120,13 +138,13 @@ pub(crate) fn collect_artifacts(loaded: &LoadedChat) -> Vec<ChatArtifact> {
                             .chars()
                             .take(48)
                             .collect();
-                        out.push(ChatArtifact {
-                            id: item.id.as_str().to_owned(),
+                        out.push(new_artifact(
+                            item.id.as_str().to_owned(),
                             title,
-                            kind: "Doc",
-                            lang: "markdown",
-                            markdown: raw.to_owned(),
-                        });
+                            "Doc",
+                            "markdown",
+                            raw.to_owned(),
+                        ));
                     }
                 }
                 ItemContent::ExtensionMessage { label, text, .. } => {
@@ -138,13 +156,13 @@ pub(crate) fn collect_artifacts(loaded: &LoadedChat) -> Vec<ChatArtifact> {
                     } else {
                         ("Note", "markdown")
                     };
-                    out.push(ChatArtifact {
-                        id: item.id.as_str().to_owned(),
-                        title: label.as_str().to_owned(),
+                    out.push(new_artifact(
+                        item.id.as_str().to_owned(),
+                        label.as_str().to_owned(),
                         kind,
                         lang,
-                        markdown: raw.to_owned(),
-                    });
+                        raw.to_owned(),
+                    ));
                 }
                 _ => {}
             }
@@ -154,28 +172,7 @@ pub(crate) fn collect_artifacts(loaded: &LoadedChat) -> Vec<ChatArtifact> {
 }
 
 pub(super) fn suggest_artifact_path(art: &ChatArtifact) -> String {
-    let ext = match art.lang {
-        "mermaid" => "mmd",
-        "svg" => "svg",
-        _ => "md",
-    };
-    let mut slug = String::new();
-    let mut prev_dash = false;
-    for ch in art.title.chars() {
-        if ch.is_ascii_alphanumeric() {
-            slug.push(ch.to_ascii_lowercase());
-            prev_dash = false;
-        } else if !prev_dash && !slug.is_empty() {
-            slug.push('-');
-            prev_dash = true;
-        }
-        if slug.len() >= 36 {
-            break;
-        }
-    }
-    let clean = slug.trim_matches('-');
-    let stem = if clean.is_empty() { "artifact" } else { clean };
-    format!("docs/{stem}.{ext}")
+    suggest_artifact_path_for(&art.title, art.lang)
 }
 
 fn mermaid_artifact_title(src: &str, turn_num: usize) -> String {
@@ -197,36 +194,6 @@ fn looks_like_svg(raw: &str) -> bool {
 }
 
 impl AgentRightPane {
-    pub(super) fn pin_active_artifact(&mut self, cx: &Context<Self>) {
-        if self.selected_artifact_id.is_some() {
-            return;
-        }
-        let active_id = self
-            .artifact_editor
-            .active_key
-            .as_ref()
-            .and_then(|(cid, aid)| {
-                (self.state.read(cx).active_chat_id.as_deref() == Some(cid.as_str()))
-                    .then(|| aid.clone())
-            });
-        if let Some(aid) = active_id {
-            self.selected_artifact_id = Some(aid);
-        } else if let Some((_, art)) = self.resolve_active_artifact(cx) {
-            self.selected_artifact_id = Some(art.id);
-        }
-    }
-
-    pub(super) fn set_artifact_mode(&mut self, mode: ArtifactViewMode, cx: &mut Context<Self>) {
-        if mode != ArtifactViewMode::Preview {
-            self.pin_active_artifact(cx);
-        }
-        self.artifact_editor.mode = mode;
-        if mode == ArtifactViewMode::Edit {
-            self.artifact_editor.focus_editor_pending = true;
-        }
-        cx.notify();
-    }
-
     pub(super) fn resolve_active_artifact(
         &self,
         cx: &Context<Self>,
@@ -251,7 +218,7 @@ impl AgentRightPane {
         let Some(prompt) = self.artifact_editor.drafts.get(&key).and_then(|d| {
             compose_revision_prompt(&art.title, art.kind, &d.original, &d.edited, &d.comments)
         }) else {
-            self.artifact_toast("Make an edit or add a note before sending.", false, cx);
+            self.artifact_toast("Make an edit or add a comment before sending.", false, cx);
             return;
         };
         let sent = self.state.update(cx, |s, cx| {
@@ -283,6 +250,8 @@ impl AgentRightPane {
                 draft.original = draft.edited.clone();
             }
             self.artifact_editor.commenting_target = None;
+            self.artifact_editor.commenting_quote = None;
+            self.artifact_editor.comments_open = false;
             cx.notify();
         }
     }
@@ -390,6 +359,8 @@ impl AgentRightPane {
         let original = draft.original.clone();
         self.artifact_editor.pending_sync_editor = Some(original);
         self.artifact_editor.commenting_target = None;
+        self.artifact_editor.commenting_quote = None;
+        self.artifact_editor.comments_open = false;
         self.artifact_toast("Reset artifact to agent output.", false, cx);
         cx.notify();
     }
@@ -403,7 +374,17 @@ impl AgentRightPane {
             .draft_for(&chat_id, &art.id)
             .map(|d| d.edited.clone())
             .unwrap_or(art.markdown);
-        cx.write_to_clipboard(ClipboardItem::new_string(content));
-        self.artifact_toast("Copied artifact to clipboard.", false, cx);
+        self.copy_text_with_toast(content, "Copied artifact to clipboard.", cx);
+    }
+
+    pub(super) fn copy_text_with_toast(
+        &mut self,
+        text: String,
+        toast: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.artifact_editor.open_menu = None;
+        self.artifact_toast(toast, false, cx);
     }
 }

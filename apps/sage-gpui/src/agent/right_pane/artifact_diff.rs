@@ -1,22 +1,23 @@
-//! Unified diff view, annotated source rows, and collapsible Review lines drawer for Chat Artifacts.
+//! Unified diff view, Code-mode line-comment gutter, and inline comment mutations for Artifacts.
 
 use std::collections::{HashMap, VecDeque};
 
 use gpui::{
-    AnyElement, AppContext as _, Context, Div, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
+    AnyElement, AppContext as _, Context, Div, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{InputState, TextareaState};
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 
 use super::AgentRightPane;
 use super::artifact_editor::{
     ArtifactComment, ArtifactEditorState, ArtifactViewMode, CommentSide, DRAFT_CAP_ERR, DiffRow,
-    DiffRowKind, MAX_COMMENTS, MAX_DRAFTS, build_unified_diff, extract_comment_quote,
+    DiffRowKind, MAX_COMMENTS, MAX_DRAFTS, build_unified_diff, clamp_quote, extract_comment_quote,
 };
 use super::artifact_toolbar::{render_comment_box, render_comment_refs};
 
@@ -28,7 +29,7 @@ pub(super) fn new_artifact_editor(
         TextareaState::new(window, cx).placeholder("Edit artifact markdown or diagram source...")
     });
     let comment_input =
-        cx.new(|cx| InputState::new(window, cx).placeholder("Add a review note on this line..."));
+        cx.new(|cx| InputState::new(window, cx).placeholder("Add a comment or instruction..."));
     let save_path_input = cx.new(|cx| InputState::new(window, cx).placeholder("docs/plan.md"));
     ArtifactEditorState {
         mode: ArtifactViewMode::Preview,
@@ -40,7 +41,12 @@ pub(super) fn new_artifact_editor(
         comment_input,
         save_path_input,
         commenting_target: None,
-        review_lines_open: false,
+        commenting_quote: None,
+        open_menu: None,
+        comments_open: false,
+        code_gutter_open: false,
+        selected_version: None,
+        active_selection: None,
         save_form_open: false,
         pending_overwrite_path: None,
         save_task: None,
@@ -73,15 +79,15 @@ pub(super) fn render_diff_mode(
         .flex_shrink_0()
         .items_center()
         .justify_between()
-        .px(px(10.0))
+        .px(px(12.0))
         .py(px(5.0))
         .border_b_1()
         .border_color(p.hairline)
         .text_size(px(11.0))
         .child(div().text_color(p.text_muted).child(if is_dirty {
-            "Click any line to attach a review note"
+            "Click any line gutter to attach a comment"
         } else {
-            "Unmodified agent output — click any line to comment"
+            "No local edits — click any line to comment"
         }))
         .when(is_dirty, |d| {
             d.child(
@@ -107,7 +113,7 @@ pub(super) fn render_diff_mode(
                     .child(render_comment_refs(&general, "diff-gen", p, cx)),
             )
         })
-        .child(render_review_rows(
+        .child(render_gutter_rows(
             pane,
             &rows,
             comments,
@@ -124,63 +130,100 @@ pub(super) fn render_diff_mode(
         .into_any_element()
 }
 
-pub(super) fn render_review_drawer(
+/// Renders the clean clickable line-comment gutter inside Code mode (never a bottom Preview drawer).
+pub(super) fn render_code_comment_gutter(
     pane: &AgentRightPane,
     current: &str,
     comments: &[ArtifactComment],
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
-    let open = pane.artifact_editor.review_lines_open;
-    let lines = current.lines().count().max(1);
-    let label = if open {
-        "Hide review lines".into()
-    } else {
-        format!("Review lines ({lines}) — click any line to comment")
-    };
-    let mut drawer = v_flex().w_full().gap(px(12.0)).child(
-        h_flex()
-            .items_center()
-            .pt(px(6.0))
-            .border_t_1()
-            .border_color(p.hairline)
-            .child(
-                Button::new("rp-art-review-lines-toggle")
-                    .xsmall()
-                    .ghost()
-                    .icon(IconName::BookOpen)
-                    .label(label)
-                    .on_click(cx.listener(|t, _, _, cx| {
-                        t.artifact_editor.review_lines_open = !t.artifact_editor.review_lines_open;
-                        cx.notify();
-                    })),
-            ),
-    );
-    if open {
-        let rows = build_unified_diff(current, current);
-        drawer = drawer.child(
-            div()
-                .w_full()
-                .rounded(px(8.0))
-                .bg(p.subcard)
-                .border_1()
-                .border_color(p.hairline)
-                .py(px(4.0))
-                .child(render_review_rows(
-                    pane,
-                    &rows,
-                    comments,
-                    false,
-                    "rp-art-prev-ln",
-                    p,
-                    cx,
-                )),
-        );
-    }
-    drawer.into_any_element()
+    let rows = build_unified_diff(current, current);
+    v_flex()
+        .id("rp-art-code-gutter-scroll")
+        .flex_1()
+        .min_h_0()
+        .py(px(4.0))
+        .overflow_y_scrollbar()
+        .child(render_gutter_rows(
+            pane,
+            &rows,
+            comments,
+            false,
+            "rp-art-code-ln",
+            p,
+            cx,
+        ))
+        .into_any_element()
 }
 
-fn render_review_rows(
+pub(super) fn render_comments_drawer(
+    comments: &[ArtifactComment],
+    p: &SagePalette,
+    cx: &Context<AgentRightPane>,
+) -> AnyElement {
+    let refs: Vec<&ArtifactComment> = comments.iter().collect();
+    let title = h_flex()
+        .gap(px(6.0))
+        .items_center()
+        .child(
+            Icon::new(AssetIcon::MessageSquare)
+                .size(px(12.0))
+                .text_color(p.accent_text),
+        )
+        .child(
+            div()
+                .text_size(px(11.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.text_primary)
+                .child(format!("Comments ({})", comments.len())),
+        );
+    let close = Button::new("rp-art-comments-close")
+        .xsmall()
+        .ghost()
+        .compact()
+        .icon(IconName::Close)
+        .tooltip("Close comments panel")
+        .on_click(cx.listener(|t, _, _, cx| t.toggle_artifact_comments(cx)));
+    let hdr = h_flex()
+        .px(px(12.0))
+        .py(px(6.0))
+        .items_center()
+        .justify_between()
+        .border_b_1()
+        .border_color(p.hairline)
+        .child(title)
+        .child(close);
+    let body = if refs.is_empty() {
+        div()
+            .text_xs()
+            .text_color(p.text_muted)
+            .child("Highlight text in Preview or click a line in Code / Diff to add a comment.")
+            .into_any_element()
+    } else {
+        render_comment_refs(&refs, "drawer", p, cx)
+    };
+    v_flex()
+        .id("rp-art-comments-drawer")
+        .flex_shrink_0()
+        .max_h(px(210.0))
+        .border_t_1()
+        .border_color(p.hairline_strong)
+        .bg(p.composer)
+        .child(hdr)
+        .child(
+            div()
+                .id("rp-art-comments-scroll")
+                .flex_1()
+                .min_h_0()
+                .p(px(10.0))
+                .overflow_y_scrollbar()
+                .child(body),
+        )
+        .into_any_element()
+}
+
+fn render_gutter_rows(
     pane: &AgentRightPane,
     rows: &[DiffRow],
     comments: &[ArtifactComment],
@@ -278,6 +321,7 @@ impl AgentRightPane {
         cx: &mut Context<Self>,
     ) {
         let target = (side, line);
+        self.artifact_editor.commenting_quote = None;
         self.artifact_editor.commenting_target =
             if self.artifact_editor.commenting_target == Some(target) {
                 None
@@ -286,6 +330,17 @@ impl AgentRightPane {
                 self.artifact_editor.focus_comment_pending = true;
                 Some(target)
             };
+        cx.notify();
+    }
+
+    /// Starts a highlight-anchored comment from a text selection in Artifact Preview.
+    pub(super) fn start_selection_comment(&mut self, quote: String, cx: &mut Context<Self>) {
+        self.pin_active_artifact(cx);
+        self.artifact_editor.active_selection = None;
+        self.artifact_editor.open_menu = None;
+        self.artifact_editor.commenting_quote = Some(clamp_quote(&quote));
+        self.artifact_editor.commenting_target = Some((CommentSide::New, 0));
+        self.artifact_editor.focus_comment_pending = true;
         cx.notify();
     }
 
@@ -319,17 +374,19 @@ impl AgentRightPane {
         };
         if existing_len >= MAX_COMMENTS {
             self.artifact_toast(
-                format!("Maximum {MAX_COMMENTS} notes per artifact."),
+                format!("Maximum {MAX_COMMENTS} comments per artifact."),
                 true,
                 cx,
             );
             return;
         }
         let next_id = self.artifact_editor.next_comment_id;
+        let selection_quote = self.artifact_editor.commenting_quote.take();
         let Some(draft) = self.artifact_editor.drafts.get_mut(&key) else {
             return;
         };
-        let quote = extract_comment_quote(&draft.original, &draft.edited, side, line);
+        let quote = selection_quote
+            .unwrap_or_else(|| extract_comment_quote(&draft.original, &draft.edited, side, line));
         draft.comments.push(ArtifactComment {
             id: next_id,
             side,
@@ -351,6 +408,9 @@ impl AgentRightPane {
             && let Some(draft) = self.artifact_editor.drafts.get_mut(key)
         {
             draft.comments.retain(|c| c.id != comment_id);
+            if draft.comments.is_empty() {
+                self.artifact_editor.comments_open = false;
+            }
             cx.notify();
         }
     }

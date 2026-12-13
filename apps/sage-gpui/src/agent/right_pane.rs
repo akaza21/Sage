@@ -2,6 +2,8 @@
 
 mod artifact_diff;
 mod artifact_editor;
+mod artifact_menus;
+pub mod artifact_model;
 mod artifact_render;
 mod artifact_toolbar;
 mod artifacts;

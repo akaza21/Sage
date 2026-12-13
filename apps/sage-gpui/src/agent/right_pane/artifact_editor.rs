@@ -1,53 +1,25 @@
-//! Harness-agnostic editable artifact state, diffing, inline review comments, and pure helpers.
+//! Harness-agnostic editable artifact draft state, bounded diff rows, UI state ops, and sync.
 
 use std::collections::{HashMap, VecDeque};
-use std::fs::{self, OpenOptions};
-use std::io::{ErrorKind, Write as _};
-use std::path::Path;
 
-use gpui::{Entity, Task};
+use gpui::{Context, Entity, Task, Window};
 use gpui_component::input::{InputState, TextareaState};
 use similar::{ChangeTag, TextDiff};
 
+use crate::agent::chat_pane::selectable_md::SelectionCapture;
+
+use super::AgentRightPane;
+pub(super) use super::artifact_model::{
+    ArtifactComment, ArtifactMenuKind, ArtifactViewMode, CommentSide, MAX_DIFF_DISPLAY_LINES,
+};
+
 pub(super) const MAX_COMMENTS: usize = 32;
 pub(super) const MAX_DRAFTS: usize = 16;
-pub(super) const MAX_DIFF_DISPLAY_LINES: usize = 600;
 pub(super) const DRAFT_CAP_ERR: &str =
     "Too many unsent artifact drafts (max 16). Send or reset one first.";
-const MAX_PATH_LEN: usize = 200;
 const MAX_QUOTE_CHARS: usize = 80;
 
 pub(super) type DraftKey = (String, String);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(super) enum ArtifactViewMode {
-    #[default]
-    Preview,
-    Edit,
-    Diff,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum CommentSide {
-    New,
-    Old,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum SaveOutcome {
-    Written,
-    AlreadyExists,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct ArtifactComment {
-    pub(super) id: u64,
-    pub(super) side: CommentSide,
-    /// `0` denotes a general artifact note; `1..` denotes a 1-based line number.
-    pub(super) line: usize,
-    pub(super) quote: String,
-    pub(super) body: String,
-}
 
 #[derive(Debug, Clone)]
 pub(super) struct ArtifactDraft {
@@ -105,7 +77,12 @@ pub(super) struct ArtifactEditorState {
     pub(super) comment_input: Entity<InputState>,
     pub(super) save_path_input: Entity<InputState>,
     pub(super) commenting_target: Option<(CommentSide, usize)>,
-    pub(super) review_lines_open: bool,
+    pub(super) commenting_quote: Option<String>,
+    pub(super) open_menu: Option<ArtifactMenuKind>,
+    pub(super) comments_open: bool,
+    pub(super) code_gutter_open: bool,
+    pub(super) selected_version: Option<u32>,
+    pub(super) active_selection: Option<SelectionCapture>,
     pub(super) save_form_open: bool,
     pub(super) pending_overwrite_path: Option<String>,
     pub(super) save_task: Option<Task<()>>,
@@ -180,6 +157,10 @@ impl ArtifactEditorState {
                 .map_or_else(|| markdown.to_owned(), |d| d.edited.clone());
             self.active_key = Some(key);
             self.commenting_target = None;
+            self.commenting_quote = None;
+            self.open_menu = None;
+            self.active_selection = None;
+            self.selected_version = None;
             self.save_form_open = false;
             self.pending_overwrite_path = None;
             self.pending_sync_editor = Some(edited);
@@ -198,7 +179,7 @@ impl ArtifactEditorState {
     }
 }
 
-fn evict_oldest_clean_draft(
+pub(super) fn evict_oldest_clean_draft(
     drafts: &mut HashMap<DraftKey, ArtifactDraft>,
     order: &mut VecDeque<DraftKey>,
 ) -> Result<(), &'static str> {
@@ -251,308 +232,144 @@ pub(super) fn extract_comment_quote(
         .unwrap_or_default()
 }
 
-fn markdown_fence_for(body: &str) -> String {
-    let max_run = body.split(|c| c != '`').map(str::len).max().unwrap_or(0);
-    "`".repeat(max_run.max(2) + 1)
-}
-
-/// Builds a crisp, harness-agnostic revision request containing edits and/or inline review notes.
-pub(super) fn compose_revision_prompt(
-    title: &str,
-    kind: &str,
-    original: &str,
-    edited: &str,
-    comments: &[ArtifactComment],
-) -> Option<String> {
-    let has_edits = edited != original;
-    if !has_edits && comments.is_empty() {
-        return None;
-    }
-    let mut out = format!("Revision feedback for {kind} \"{title}\":\n");
-    if has_edits {
-        let raw_udiff = TextDiff::from_lines(original, edited)
-            .unified_diff()
-            .context_radius(2)
-            .header("original", "edited")
-            .to_string();
-        let mut lines: Vec<&str> = raw_udiff.lines().collect();
-        let truncated = lines.len() > MAX_DIFF_DISPLAY_LINES;
-        lines.truncate(MAX_DIFF_DISPLAY_LINES);
-        let mut diff_body = lines.join("\n");
-        if truncated {
-            diff_body.push_str("\n... (diff truncated)");
-        }
-        let fence = markdown_fence_for(&diff_body);
-        out.push_str(&format!(
-            "\nDirect edits (unified diff):\n{fence}diff\n{diff_body}\n{fence}\n"
-        ));
-    }
-    if !comments.is_empty() {
-        out.push_str("\nInline review notes:\n");
-        for (idx, c) in comments.iter().enumerate() {
-            let n = idx + 1;
-            if c.line == 0 {
-                out.push_str(&format!("{n}. [General] {}\n", c.body));
-                continue;
-            }
-            let tag = if c.side == CommentSide::Old {
-                format!("[Removed L{}]", c.line)
-            } else {
-                format!("[L{}]", c.line)
-            };
-            let q = c.quote.replace('`', "'");
-            let snippet = if q.is_empty() {
-                String::new()
-            } else {
-                format!("`{q}` — ")
-            };
-            out.push_str(&format!("{n}. {tag} {snippet}{}\n", c.body));
-        }
-    }
-    out.push_str("\nPlease update the artifact to incorporate this feedback.");
-    Some(out)
-}
-
-/// Validates and normalizes a workspace-relative save path.
-pub(super) fn validate_relative_artifact_path(raw: &str) -> Result<String, &'static str> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Err("Enter a workspace-relative path (e.g. docs/plan.md).");
-    }
-    if trimmed.len() > MAX_PATH_LEN || trimmed.bytes().any(|b| b < 0x20) {
-        return Err("Path is too long or contains invalid control characters.");
-    }
-    if trimmed.contains(':') {
-        return Err("Path must not contain `:` (drive letters or alternate data streams).");
-    }
-    let normalized = trimmed.replace('\\', "/");
-    if normalized.starts_with('/') || Path::new(&normalized).is_absolute() {
-        return Err("Path must be relative to the project root.");
-    }
-    if normalized.ends_with('/') {
-        return Err("Path must include a file name.");
-    }
-    for seg in normalized.split('/') {
-        if seg.is_empty() || seg == "." || seg == ".." {
-            return Err("Path must not contain empty, `.`, or `..` segments.");
-        }
-        if seg.eq_ignore_ascii_case(".git") {
-            return Err("Saving inside `.git/` is not permitted.");
-        }
-    }
-    Ok(normalized)
-}
-
-pub(super) fn write_artifact_file(
-    root: &Path,
-    rel_path: &str,
-    content: &str,
-    overwrite: bool,
-) -> Result<SaveOutcome, String> {
-    let rel_path = validate_relative_artifact_path(rel_path)?;
-    let canon_root = root
-        .canonicalize()
-        .map_err(|e| format!("Resolve workspace root failed: {e}"))?;
-    let resolve_safe = |p: &Path| -> Result<std::path::PathBuf, String> {
-        let c = p
-            .canonicalize()
-            .map_err(|e| format!("Resolve destination failed: {e}"))?;
-        let rel = c
-            .strip_prefix(&canon_root)
-            .map_err(|_| "Destination escapes workspace root.".to_owned())?;
-        if rel.components().any(|seg| {
-            seg.as_os_str()
-                .to_str()
-                .is_some_and(|s| s.eq_ignore_ascii_case(".git"))
-        }) {
-            return Err("Saving inside `.git/` is not permitted.".into());
-        }
-        Ok(c)
-    };
-    let (dirs, file_name) = rel_path.rsplit_once('/').unwrap_or(("", rel_path.as_str()));
-    let mut cur = canon_root.clone();
-    for dir in dirs.split('/').filter(|s| !s.is_empty()) {
-        cur.push(dir);
-        match fs::symlink_metadata(&cur) {
-            Ok(m) if m.file_type().is_symlink() || !m.is_dir() => {
-                return Err("Destination parent is not a safe workspace directory.".into());
-            }
-            Ok(_) => {
-                resolve_safe(&cur)?;
-            }
-            Err(e) if e.kind() == ErrorKind::NotFound => {
-                fs::create_dir(&cur).map_err(|e| format!("Create directory failed: {e}"))?;
-            }
-            Err(e) => return Err(format!("Inspect directory failed: {e}")),
-        }
-    }
-    let target = resolve_safe(&cur)?.join(file_name);
-    if let Ok(m) = fs::symlink_metadata(&target) {
-        if m.file_type().is_symlink() || m.is_dir() {
-            return Err("Refusing to overwrite symlink or directory.".into());
-        }
-        resolve_safe(&target)?;
-    }
-    if !overwrite {
-        return match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&target)
-        {
-            Ok(mut f) => f
-                .write_all(content.as_bytes())
-                .map(|()| SaveOutcome::Written)
-                .map_err(|e| format!("Write failed: {e}")),
-            Err(e) if e.kind() == ErrorKind::AlreadyExists => Ok(SaveOutcome::AlreadyExists),
-            Err(e) => Err(format!("Write failed: {e}")),
-        };
-    }
-    fs::write(&target, content.as_bytes()).map_err(|e| format!("Write failed: {e}"))?;
-    Ok(SaveOutcome::Written)
-}
-
-fn clamp_quote(line: &str) -> String {
-    if line.chars().count() <= MAX_QUOTE_CHARS {
-        line.to_owned()
+pub(super) fn clamp_quote(line: &str) -> String {
+    let single_line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    if single_line.chars().count() <= MAX_QUOTE_CHARS {
+        single_line
     } else {
-        let prefix: String = line.chars().take(MAX_QUOTE_CHARS - 1).collect();
+        let prefix: String = single_line.chars().take(MAX_QUOTE_CHARS - 1).collect();
         format!("{prefix}…")
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn diff_prompt_and_path_contracts() {
-        let rows = build_unified_diff("a\nb\n", "a\nc\n");
-        assert_eq!(rows.len(), 3);
-        assert_eq!(
-            (rows[1].kind, rows[1].comment_target()),
-            (DiffRowKind::Removed, (CommentSide::Old, 2))
-        );
-        assert_eq!(
-            (rows[2].kind, rows[2].comment_target()),
-            (DiffRowKind::Added, (CommentSide::New, 2))
-        );
-        assert!(compose_revision_prompt("Plan", "Plan", "x", "x", &[]).is_none());
-
-        // Removed-line quoting must come from original ("b"), NOT edited ("c").
-        let old_quote = extract_comment_quote("a\nb\n", "a\nc\n", CommentSide::Old, 2);
-        assert_eq!(old_quote, "b");
-        let notes = [
-            ArtifactComment {
-                id: 1,
-                side: CommentSide::Old,
-                line: 2,
-                quote: old_quote,
-                body: "keep b".into(),
-            },
-            ArtifactComment {
-                id: 2,
-                side: CommentSide::New,
-                line: 2,
-                quote: extract_comment_quote("a\nb\n", "a\nc\n", CommentSide::New, 2),
-                body: "rename c".into(),
-            },
-        ];
-        let prompt = compose_revision_prompt("Plan", "Plan", "a\nb\n", "a\nc\n", &notes).unwrap();
-        assert!(prompt.contains("```diff"));
-        assert!(prompt.contains("[Removed L2] `b` — keep b"));
-        assert!(!prompt.contains("[Removed L2] `c`"));
-        assert!(prompt.contains("[L2] `c` — rename c"));
-
-        // Dynamic fence grows beyond backtick runs inside the diff.
-        let fenced = compose_revision_prompt(
-            "Doc",
-            "Doc",
-            "```rust\nlet x = 1;\n```\n",
-            "```rust\nlet x = 2;\n```\n",
-            &[],
-        )
-        .unwrap();
-        assert!(fenced.contains("````diff\n") && fenced.contains("\n````\n"));
-
-        // Path validation rejects drive letters, Windows ADS, traversal, and .git.
-        assert_eq!(
-            validate_relative_artifact_path(r"docs\plan.md"),
-            Ok("docs/plan.md".into())
-        );
-        for bad in [
-            "",
-            "/etc/passwd",
-            r"C:\a.md",
-            "a.md:stream",
-            "../x.md",
-            ".git/config",
-            "docs/",
-        ] {
-            assert!(
-                validate_relative_artifact_path(bad).is_err(),
-                "expected err for {bad}"
-            );
+impl AgentRightPane {
+    pub(super) fn pin_active_artifact(&mut self, cx: &Context<Self>) {
+        if self.selected_artifact_id.is_some() {
+            return;
         }
-
-        // write_artifact_file refuses silent overwrite and rejects .git.
-        let root = std::env::temp_dir().join(format!(
-            "sage-artifact-save-contract-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(root.join(".git")).unwrap();
-        assert_eq!(
-            write_artifact_file(&root, "docs/plan.md", "v1", false),
-            Ok(SaveOutcome::Written)
-        );
-        assert_eq!(
-            write_artifact_file(&root, "docs/plan.md", "v2", false),
-            Ok(SaveOutcome::AlreadyExists)
-        );
-        assert_eq!(fs::read_to_string(root.join("docs/plan.md")).unwrap(), "v1");
-        assert_eq!(
-            write_artifact_file(&root, "docs/plan.md", "v2", true),
-            Ok(SaveOutcome::Written)
-        );
-        assert_eq!(fs::read_to_string(root.join("docs/plan.md")).unwrap(), "v2");
-        assert!(write_artifact_file(&root, ".git/config", "bad", true).is_err());
-        let _ = fs::remove_dir_all(&root);
-
-        // Clean-only draft eviction preserves all dirty drafts when at capacity.
-        let mut drafts = HashMap::new();
-        let mut order = VecDeque::new();
-        for i in 0..MAX_DRAFTS {
-            let key = ("c".into(), format!("a{i}"));
-            order.push_back(key.clone());
-            drafts.insert(
-                key,
-                ArtifactDraft {
-                    source_markdown: "orig".into(),
-                    original: "orig".into(),
-                    edited: if i == 1 {
-                        "orig".into()
-                    } else {
-                        "dirty".into()
-                    },
-                    comments: Vec::new(),
-                },
-            );
+        let active_id = self
+            .artifact_editor
+            .active_key
+            .as_ref()
+            .and_then(|(cid, aid)| {
+                (self.state.read(cx).active_chat_id.as_deref() == Some(cid.as_str()))
+                    .then(|| aid.clone())
+            });
+        if let Some(aid) = active_id {
+            self.selected_artifact_id = Some(aid);
+        } else if let Some((_, art)) = self.resolve_active_artifact(cx) {
+            self.selected_artifact_id = Some(art.id);
         }
-        assert!(evict_oldest_clean_draft(&mut drafts, &mut order).is_ok());
-        assert!(!drafts.contains_key(&("c".into(), "a1".into())));
-        assert!(drafts.contains_key(&("c".into(), "a0".into())));
-        let dirty_key = ("c".into(), "a99".into());
-        order.push_back(dirty_key.clone());
-        drafts.insert(
-            dirty_key,
-            ArtifactDraft {
-                source_markdown: "orig".into(),
-                original: "orig".into(),
-                edited: "dirty".into(),
-                comments: Vec::new(),
-            },
-        );
-        assert!(evict_oldest_clean_draft(&mut drafts, &mut order).is_err());
-        assert_eq!(drafts.len(), MAX_DRAFTS);
+    }
+
+    pub(super) fn select_artifact(&mut self, id: String, cx: &mut Context<Self>) {
+        self.selected_artifact_id = Some(id);
+        self.artifact_editor.open_menu = None;
+        self.artifact_editor.active_selection = None;
+        cx.notify();
+    }
+
+    pub(super) fn select_artifact_version(&mut self, version: u32, cx: &mut Context<Self>) {
+        self.artifact_editor.selected_version = Some(version.max(1));
+        self.artifact_editor.open_menu = None;
+        cx.notify();
+    }
+
+    pub(super) fn toggle_artifact_menu(&mut self, menu: ArtifactMenuKind, cx: &mut Context<Self>) {
+        self.artifact_editor.open_menu = if self.artifact_editor.open_menu == Some(menu) {
+            None
+        } else {
+            Some(menu)
+        };
+        cx.notify();
+    }
+
+    pub(super) fn close_artifact_menus(&mut self, cx: &mut Context<Self>) {
+        if self.artifact_editor.open_menu.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn toggle_artifact_comments(&mut self, cx: &mut Context<Self>) {
+        self.artifact_editor.comments_open = !self.artifact_editor.comments_open;
+        self.artifact_editor.open_menu = None;
+        cx.notify();
+    }
+
+    pub(super) fn open_artifact_save_form(&mut self, cx: &mut Context<Self>) {
+        self.artifact_editor.open_menu = None;
+        self.artifact_editor.save_form_open = true;
+        self.artifact_editor.focus_save_pending = true;
+        self.artifact_editor.pending_overwrite_path = None;
+        self.pin_active_artifact(cx);
+        cx.notify();
+    }
+
+    pub(super) fn set_artifact_mode(&mut self, mode: ArtifactViewMode, cx: &mut Context<Self>) {
+        if mode != ArtifactViewMode::Preview {
+            self.pin_active_artifact(cx);
+        }
+        self.artifact_editor.mode = mode;
+        self.artifact_editor.open_menu = None;
+        self.artifact_editor.active_selection = None;
+        if mode == ArtifactViewMode::Code && !self.artifact_editor.code_gutter_open {
+            self.artifact_editor.focus_editor_pending = true;
+        }
+        cx.notify();
+    }
+
+    pub(super) fn sync_artifact_editor(
+        &mut self,
+        active: Option<(String, String, String, String)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((chat_id, art_id, markdown, suggested_path)) = active {
+            if self
+                .artifact_editor
+                .active_key
+                .as_ref()
+                .is_some_and(|(prev_chat, _)| prev_chat != &chat_id)
+                && self.selected_artifact_id.as_deref() != Some(art_id.as_str())
+            {
+                self.selected_artifact_id = None;
+            }
+            let key = (chat_id.clone(), art_id.clone());
+            match self.artifact_editor.ensure_active_draft(
+                &chat_id,
+                &art_id,
+                &markdown,
+                suggested_path,
+            ) {
+                Ok(()) => self.artifact_editor.draft_cap_warned_key = None,
+                Err(msg) => {
+                    if self.artifact_editor.draft_cap_warned_key.as_ref() != Some(&key) {
+                        self.artifact_editor.draft_cap_warned_key = Some(key);
+                        self.artifact_toast(msg, true, cx);
+                    }
+                }
+            }
+        }
+        let ed = &mut self.artifact_editor;
+        if let Some(content) = ed.pending_sync_editor.take() {
+            ed.suppress_editor_sync = true;
+            ed.editor_input
+                .update(cx, |ta, cx| ta.set_value(content, window, cx));
+            ed.suppress_editor_sync = false;
+        }
+        if let Some(path) = ed.pending_sync_save_path.take() {
+            ed.save_path_input
+                .update(cx, |inp, cx| inp.set_value(path, window, cx));
+        }
+        if std::mem::take(&mut ed.focus_comment_pending) {
+            ed.comment_input.update(cx, |inp, cx| inp.focus(window, cx));
+        }
+        if std::mem::take(&mut ed.focus_save_pending) {
+            ed.save_path_input
+                .update(cx, |inp, cx| inp.focus(window, cx));
+        }
+        if std::mem::take(&mut ed.focus_editor_pending) {
+            ed.editor_input.update(cx, |ta, cx| ta.focus(window, cx));
+        }
     }
 }
