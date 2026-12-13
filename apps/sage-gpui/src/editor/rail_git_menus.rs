@@ -48,16 +48,41 @@ pub(super) fn render_branch_drawer(
         .border_color(p.hairline_strong)
         .child(
             h_flex()
-                .gap_1()
+                .gap_1p5()
+                .items_center()
                 .child(
-                    div()
+                    h_flex()
                         .flex_1()
                         .min_w_0()
-                        .child(Input::new(&git.branch_input).xsmall()),
+                        .h(px(34.0))
+                        .px(px(10.0))
+                        .gap(px(8.0))
+                        .items_center()
+                        .rounded(px(8.0))
+                        .bg(p.composer)
+                        .border_1()
+                        .border_color(p.hairline_strong)
+                        .child(
+                            Icon::new(IconName::Search)
+                                .size(px(14.0))
+                                .flex_shrink_0()
+                                .text_color(p.text_muted),
+                        )
+                        .child(
+                            div().flex_1().min_w_0().child(
+                                Input::new(&git.branch_input)
+                                    .small()
+                                    .appearance(false)
+                                    .bordered(false)
+                                    .cleanable(true)
+                                    .text_size(px(13.0))
+                                    .p_0(),
+                            ),
+                        ),
                 )
                 .child(
                     Button::new(("scm-br-create", root_idx))
-                        .xsmall()
+                        .small()
                         .primary()
                         .disabled(git.busy || !can_create)
                         .icon(IconName::Plus)

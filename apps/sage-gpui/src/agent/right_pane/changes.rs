@@ -9,6 +9,7 @@ use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::repository::FileChange;
 
+use crate::editor::rail_git_tree::{format_right_pane_changes_count, is_root_truncated};
 use crate::runtime::MAX_GIT_CHANGES;
 use crate::state::{WorkbenchState, git_status_is_staged, git_status_is_unstaged};
 use crate::theme::SagePalette;
@@ -137,6 +138,22 @@ fn render_changes_toolbar(
     cx: &Context<AgentRightPane>,
 ) -> impl IntoElement {
     let count = changes.len();
+    let is_truncated = {
+        let st = pane.state.read(cx);
+        match pane.scope {
+            ChangeScope::Unstaged | ChangeScope::Staged => {
+                st.repositories.truncated
+                    || st.repositories.roots.iter().any(is_root_truncated)
+                    || count >= MAX_GIT_CHANGES
+            }
+            ChangeScope::ThisTurn | ChangeScope::ThisChat => {
+                st.active_chat_edited_files(pane.scope == ChangeScope::ThisTurn)
+                    .len()
+                    > MAX_GIT_CHANGES
+            }
+        }
+    };
+    let count_label = format_right_pane_changes_count(count, MAX_GIT_CHANGES, is_truncated);
     let (adds, dels) = total_stats(changes);
     let sel_res = changes
         .get(pane.selected_change_idx)
@@ -198,7 +215,7 @@ fn render_changes_toolbar(
                     div()
                         .text_size(px(12.0))
                         .text_color(p.text_muted)
-                        .child(format!("({count})")),
+                        .child(count_label),
                 )
                 .child(
                     Icon::new(IconName::ChevronDown)

@@ -168,9 +168,9 @@ pub(super) fn render_find_bar(
         .h(px(36.0))
         .pl(px(10.0))
         .pr(px(6.0))
-        .gap(px(4.0))
+        .gap(px(8.0))
         .items_center()
-        .rounded(px(10.0))
+        .rounded(px(8.0))
         .bg(palette.popover)
         .border_1()
         .border_color(palette.hairline_strong)
@@ -178,15 +178,19 @@ pub(super) fn render_find_bar(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
             Icon::new(IconName::Search)
-                .size(px(13.0))
+                .size(px(14.0))
+                .flex_shrink_0()
                 .text_color(palette.text_muted),
         )
         .child(
-            div().w(px(146.0)).child(
+            div().w(px(176.0)).child(
                 Input::new(find_input)
+                    .small()
                     .appearance(false)
                     .bordered(false)
-                    .xsmall(),
+                    .cleanable(true)
+                    .text_size(px(13.0))
+                    .p_0(),
             ),
         )
         .child(

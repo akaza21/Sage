@@ -15,11 +15,19 @@ use crate::theme::SagePalette;
 use super::git_rules::{
     ExclusiveSequence, exclusive_sequence, partition_root_changes, root_display_labels,
 };
-use super::rail::{EditorRail, active_tab_resource, section_header};
+use super::rail::{EditorRail, active_tab_resource};
 use super::rail_git::GitRailState;
+use super::rail_git_chrome::{
+    render_discard_all_confirm, render_scm_filter_bar, render_scm_header, render_summary_strip,
+    render_truncated_cap_strip,
+};
 use super::rail_git_menus::{render_branch_drawer, render_more_drawer};
 use super::rail_git_rows::ChangeGroupKind;
 use super::rail_git_sections::{render_commit_and_transport, render_group};
+use super::rail_git_tree::{
+    ScmViewMode, filter_change_refs, format_scm_header_title, is_root_truncated,
+    resolve_scm_view_mode, truncated_group_flags,
+};
 
 pub(super) fn render_git_rail(
     git: &GitRailState,
@@ -35,15 +43,15 @@ pub(super) fn render_git_rail(
         .map(|p| root_display_labels(&p.roots))
         .unwrap_or_default();
     let roots = st.repositories.roots.clone();
-    let total_changes: usize = roots.iter().map(|r| r.changes.len()).sum();
+    let project_truncated = st.repositories.truncated;
     let multi_root = roots.len() > 1;
-    let header = section_header(
-        &format!("SOURCE CONTROL ({})", total_changes.min(MAX_GIT_CHANGES)),
-        "rail-git-refresh",
-        "Refresh Git status",
-        palette,
-        cx.listener(|this, _, _, cx| this.git.refresh_status(&this.state, cx)),
-    );
+    let all_changes: Vec<&sage_domain::repository::FileChange> =
+        roots.iter().flat_map(|r| r.changes.iter()).collect();
+    let view_mode = resolve_scm_view_mode(git.view_mode_override, &all_changes);
+    let filter_query = git.filter_input.read(cx).value().trim().to_owned();
+    let header_title = format_scm_header_title(&roots, project_truncated, MAX_GIT_CHANGES);
+    let header = render_scm_header(header_title, view_mode, palette, cx);
+    let filter_bar = (!roots.is_empty()).then(|| render_scm_filter_bar(git, palette));
 
     let mut body = v_flex().flex_1().min_h_0().pb_2().gap_2();
     if roots.is_empty() {
@@ -66,6 +74,8 @@ pub(super) fn render_git_rail(
                 root,
                 &label,
                 multi_root,
+                view_mode,
+                &filter_query,
                 active_res.as_ref(),
                 palette,
                 cx,
@@ -77,6 +87,7 @@ pub(super) fn render_git_rail(
         .flex_1()
         .min_h_0()
         .child(header)
+        .when_some(filter_bar, |v, bar| v.child(bar))
         .child(body.overflow_y_scrollbar().id("rail-git-scroll"))
         .into_any_element()
 }
@@ -88,6 +99,8 @@ fn render_root_section(
     root: &RootRepositoryStatus,
     root_label: &str,
     show_root_name: bool,
+    view_mode: ScmViewMode,
+    filter_query: &str,
     active_res: Option<&ResourceRef>,
     p: SagePalette,
     cx: &mut Context<EditorRail>,
@@ -248,110 +261,113 @@ fn render_root_section(
     sec = sec.child(render_commit_and_transport(git, root_idx, root, seq, p, cx));
 
     if git.confirm_discard_all_root.as_deref() == Some(rid.as_str()) {
-        let rid_c = rid.clone();
-        sec =
-            sec.child(
-                v_flex()
-                    .mx_2()
-                    .mb_1p5()
-                    .p_2()
-                    .gap_1()
-                    .rounded(px(6.0))
-                    .bg(p.danger_surface)
-                    .border_1()
-                    .border_color(p.danger)
-                    .child(div().text_xs().text_color(p.text_primary).child(
-                        "Discard all tracked unstaged changes? Staged & untracked files stay.",
-                    ))
-                    .child(
-                        h_flex()
-                            .gap_1()
-                            .child(
-                                Button::new(("scm-disc-all-ok", root_idx))
-                                    .xsmall()
-                                    .danger()
-                                    .disabled(git.busy)
-                                    .label("Discard All")
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.git.discard_all_safe_in_root(
-                                            &this.state,
-                                            rid_c.clone(),
-                                            cx,
-                                        );
-                                    })),
-                            )
-                            .child(
-                                Button::new(("scm-disc-all-no", root_idx))
-                                    .xsmall()
-                                    .ghost()
-                                    .label("Cancel")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.git.confirm_discard_all_root = None;
-                                        cx.notify();
-                                    })),
-                            ),
-                    ),
-            );
-    }
-
-    if !part.conflicts.is_empty() {
-        let title = seq.map_or("Conflicts", ExclusiveSequence::conflict_group_title);
-        sec = sec.child(render_group(
+        sec = sec.child(render_discard_all_confirm(
             git,
             root_idx,
-            &rid,
-            "conflicts",
-            title,
-            ChangeGroupKind::Conflicts,
-            &part.conflicts,
-            active_res,
+            rid.clone(),
             p,
             cx,
         ));
     }
-    if !part.staged.is_empty() {
-        sec = sec.child(render_group(
+
+    let root_truncated = is_root_truncated(root);
+    let trunc_flags = truncated_group_flags(
+        root_truncated,
+        part.conflicts.len(),
+        part.staged.len(),
+        part.unstaged_tracked.len(),
+        part.untracked.len(),
+    );
+    let filter_active = !filter_query.is_empty();
+    let f_conflicts = filter_change_refs(&part.conflicts, filter_query);
+    let f_staged = filter_change_refs(&part.staged, filter_query);
+    let f_unstaged = filter_change_refs(&part.unstaged_tracked, filter_query);
+    let f_untracked = filter_change_refs(&part.untracked, filter_query);
+
+    if !root.changes.is_empty() {
+        sec = sec.child(render_summary_strip(
             git,
             root_idx,
             &rid,
+            &part,
+            trunc_flags,
+            root_truncated,
+            p,
+            cx,
+        ));
+    }
+    if root_truncated {
+        sec = sec.child(render_truncated_cap_strip(p));
+    }
+
+    let conflict_title = seq.map_or("Conflicts", ExclusiveSequence::conflict_group_title);
+    let groups = [
+        (
+            "conflicts",
+            conflict_title,
+            ChangeGroupKind::Conflicts,
+            &f_conflicts,
+            part.conflicts.len(),
+            trunc_flags.0,
+        ),
+        (
             "staged",
             "Staged Changes",
             ChangeGroupKind::Staged,
-            &part.staged,
-            active_res,
-            p,
-            cx,
-        ));
-    }
-    if !part.unstaged_tracked.is_empty() {
-        sec = sec.child(render_group(
-            git,
-            root_idx,
-            &rid,
+            &f_staged,
+            part.staged.len(),
+            trunc_flags.1,
+        ),
+        (
             "unstaged",
             "Changes",
             ChangeGroupKind::UnstagedTracked,
-            &part.unstaged_tracked,
-            active_res,
-            p,
-            cx,
-        ));
-    }
-    if !part.untracked.is_empty() {
+            &f_unstaged,
+            part.unstaged_tracked.len(),
+            trunc_flags.2,
+        ),
+        (
+            "untracked",
+            "Untracked",
+            ChangeGroupKind::Untracked,
+            &f_untracked,
+            part.untracked.len(),
+            trunc_flags.3,
+        ),
+    ];
+    let mut any_visible = false;
+    for (gkey, title, kind, entries, total_count, truncated) in groups {
+        if entries.is_empty() {
+            continue;
+        }
+        any_visible = true;
         sec = sec.child(render_group(
             git,
             root_idx,
             &rid,
-            "untracked",
-            "Untracked",
-            ChangeGroupKind::Untracked,
-            &part.untracked,
+            gkey,
+            title,
+            kind,
+            entries,
+            total_count,
+            truncated,
+            view_mode,
+            filter_active,
             active_res,
             p,
             cx,
         ));
     }
-    if root.changes.is_empty() && seq.is_none() {
+    if filter_active && !root.changes.is_empty() && !any_visible {
+        sec = sec.child(
+            div()
+                .px_3()
+                .py_1p5()
+                .text_xs()
+                .text_color(p.text_muted)
+                .child(format!("No changed files match \"{filter_query}\".")),
+        );
+    } else if root.changes.is_empty() && seq.is_none() {
         sec = sec.child(
             div()
                 .px_3()
@@ -359,16 +375,6 @@ fn render_root_section(
                 .text_xs()
                 .text_color(p.text_muted)
                 .child("Working tree clean."),
-        );
-    }
-    if root.truncated || root.changes_overflowed {
-        sec = sec.child(
-            div()
-                .px_3()
-                .py_1()
-                .text_xs()
-                .text_color(p.warning)
-                .child(format!("Showing first {MAX_GIT_CHANGES} Git changes.")),
         );
     }
     sec.into_any_element()

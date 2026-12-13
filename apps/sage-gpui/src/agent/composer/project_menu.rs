@@ -164,15 +164,18 @@ pub(super) fn render_project_popover(
         ))
         .child(
             h_flex()
-                .h(px(36.0))
-                .px(px(8.0))
+                .h(px(34.0))
+                .px(px(10.0))
                 .gap(px(8.0))
                 .items_center()
-                .border_b_1()
-                .border_color(palette.hairline)
+                .rounded(px(8.0))
+                .bg(palette.composer)
+                .border_1()
+                .border_color(palette.hairline_strong)
                 .child(
                     Icon::new(IconName::Search)
-                        .size(px(15.0))
+                        .size(px(14.0))
+                        .flex_shrink_0()
                         .text_color(palette.text_muted),
                 )
                 .child(
@@ -181,7 +184,9 @@ pub(super) fn render_project_popover(
                             .small()
                             .appearance(false)
                             .bordered(false)
-                            .cleanable(true),
+                            .cleanable(true)
+                            .text_size(px(13.0))
+                            .p_0(),
                     ),
                 ),
         )
