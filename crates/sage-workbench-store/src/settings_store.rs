@@ -35,6 +35,7 @@ pub(crate) mod sidebar_enrichment;
 mod starred_models;
 mod terminal_dock;
 mod title_preferences;
+pub(crate) mod transcript_display;
 pub(crate) mod ui_appearance;
 pub(crate) mod voice_preferences;
 pub(crate) mod window_placement;
@@ -118,6 +119,7 @@ impl SettingsStore {
             browser_site_permissions::migrate(&migration)?;
             terminal_dock::migrate(&migration)?;
             title_preferences::migrate(&migration)?;
+            transcript_display::migrate(&migration)?;
             voice_preferences::migrate(&migration)?;
             workbench_layout::migrate(&migration)?;
             new_chat_defaults::migrate(&migration)?;

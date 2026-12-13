@@ -4,10 +4,10 @@ use gpui::{
     InteractiveElement as _, IntoElement, ParentElement as _, StatefulInteractiveElement as _,
     Styled as _, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::input::Input;
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 
+use super::ui::search_box;
 pub(super) use crate::state::SettingsSection;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,18 +105,24 @@ pub(super) const fn section_icon(section: SettingsSection) -> IconName {
 const fn section_keywords(section: SettingsSection) -> &'static str {
     match section {
         SettingsSection::Appearance => {
-            "appearance theme dark light warm original palette surface colors device hostname \
-             laptop name sidebar enrichment hover overview"
+            "appearance theme dark light warm original palette accent color swatch font size \
+             density compact comfortable surface colors device hostname laptop name sidebar \
+             enrichment hover overview motion width context"
         }
         SettingsSection::Editor => {
-            "editor font size tab spaces word wrap line numbers indent guides status bar"
+            "editor font size family line height tab spaces word wrap line numbers indent guides \
+             whitespace brackets folding git gutter status bar autosave newline trim terminal"
         }
         SettingsSection::Shortcuts => "keyboard shortcuts keybindings hotkeys ctrl cmd alt escape",
         SettingsSection::Harnesses => {
             "harnesses claude codex pi antigravity opencode acp cli install version model \
-             default rediscover sign in login wizard binary path override config dir custom agents"
+             default rediscover sign in login wizard binary path override config dir custom agents \
+             enable disable visible"
         }
-        SettingsSection::Chats => "chats titles auto generate sidebar timestamps badges auto pin",
+        SettingsSection::Chats => {
+            "chats threads titles auto generate sidebar timestamps badges auto pin transcript \
+             tool calls turns collapse grouped expanded thinking reasoning outline"
+        }
         SettingsSection::Voice => {
             "voice parakeet dictation microphone speech offline onnx download delete idle unload"
         }
@@ -162,13 +168,13 @@ pub(super) fn render_settings_nav_rail(
         }
         group_blocks.push(
             v_flex()
-                .when(gidx > 0, |el| el.pt_2())
+                .when(gidx > 0, |el| el.pt_3())
                 .gap(px(2.0))
                 .child(
                     div()
                         .px_2()
-                        .pb(px(3.0))
-                        .text_size(px(10.0))
+                        .pb(px(4.0))
+                        .text_size(px(10.5))
                         .font_semibold()
                         .text_color(palette.text_dim)
                         .child(group.label()),
@@ -179,8 +185,8 @@ pub(super) fn render_settings_nav_rail(
                         .id(section_id(section))
                         .items_center()
                         .gap_2()
-                        .px_2()
-                        .py(px(6.0))
+                        .px_2p5()
+                        .py(px(6.5))
                         .rounded(px(8.0))
                         .cursor_pointer()
                         .when(selected, |el| {
@@ -195,45 +201,34 @@ pub(super) fn render_settings_nav_rail(
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.select_section(section, cx);
                         }))
-                        .child(Icon::new(section_icon(section)).small())
-                        .child(div().text_sm().truncate().child(section_label(section)))
+                        .child(
+                            Icon::new(section_icon(section))
+                                .small()
+                                .text_color(if selected {
+                                    palette.accent_text
+                                } else {
+                                    palette.text_muted
+                                }),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(13.0))
+                                .truncate()
+                                .child(section_label(section)),
+                        )
                 })),
         );
     }
 
     v_flex()
-        .w(px(208.0))
+        .w(px(216.0))
         .h_full()
         .flex_shrink_0()
         .p_3()
-        .gap_2()
+        .gap_3()
         .border_r_1()
         .border_color(palette.hairline)
-        .child(
-            h_flex()
-                .h(px(30.0))
-                .px_2()
-                .gap(px(6.0))
-                .items_center()
-                .rounded(px(8.0))
-                .bg(palette.composer)
-                .border_1()
-                .border_color(palette.hairline_strong)
-                .child(
-                    Icon::new(IconName::Search)
-                        .xsmall()
-                        .text_color(palette.text_muted),
-                )
-                .child(
-                    div().flex_1().min_w_0().child(
-                        Input::new(search_input)
-                            .small()
-                            .appearance(false)
-                            .bordered(false)
-                            .cleanable(true),
-                    ),
-                ),
-        )
+        .child(search_box(search_input, palette))
         .child(
             v_flex()
                 .flex_1()

@@ -1,35 +1,49 @@
-//! Pure leaf harness readiness cards and pill buttons for the first-run Setup Wizard.
+//! Pure leaf harness readiness rows for the Paseo-inspired 3-step Setup Wizard.
 
 use gpui::{
-    AnyElement, ClipboardItem, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    AnyElement, App, ClickEvent, ClipboardItem, Entity, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
 use sage_domain::harness::{HarnessBrand, HarnessDefinition, HarnessUnavailableReason};
 use sage_workbench_store::NewChatDefaults;
 
+pub(super) use crate::settings::onboarding_ui::{
+    OnboardingVoiceProbe, onboarding_pill_btn as pill_btn, render_capability_grid,
+    render_voice_launch_card, render_welcome_hero,
+};
 use crate::state::{SettingsSection, WorkbenchState};
 use crate::theme::{SagePalette, harness_brand_icon};
 
 pub(super) fn render_harness_row(
     harness: &HarnessDefinition,
+    enabled: bool,
     is_default: bool,
     palette: SagePalette,
     mono: &SharedString,
     state: &Entity<WorkbenchState>,
+    on_toggle_enable: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let dot = brand_color(harness.brand, palette);
     let hid = harness.id.clone();
     let is_ready = harness.install_state == "available";
     let is_detecting = harness.install_state == "detecting" || harness.version_checking;
     let is_not_installed = harness.install_state == "notInstalled";
+    let needs_sign_in = is_ready
+        && harness.sign_in.as_ref().is_some_and(|si| {
+            si.offered_methods
+                .as_ref()
+                .is_some_and(|methods| !methods.is_empty())
+        });
     let is_version_old = matches!(
         harness.unavailable_reason,
         Some(HarnessUnavailableReason::VersionTooOld)
     );
     let (badge, bg, fg) = if is_detecting {
         ("Detecting…", palette.row_selected, palette.warning)
+    } else if needs_sign_in {
+        ("Needs sign-in", palette.row_selected, palette.warning)
     } else if is_ready {
         ("Ready", palette.diff_add_bg, palette.success)
     } else if is_not_installed {
@@ -46,9 +60,12 @@ pub(super) fn render_harness_row(
         .unwrap_or_else(|| harness.description.clone());
 
     h_flex()
+        .w_full()
+        .flex_wrap()
         .items_center()
         .justify_between()
-        .gap_3()
+        .gap_x_3()
+        .gap_y_2()
         .px_3()
         .py_2p5()
         .rounded(px(10.0))
@@ -59,12 +76,37 @@ pub(super) fn render_harness_row(
         } else {
             palette.hairline
         })
+        .when(!enabled, |el| el.opacity(0.62))
         .child(
             h_flex()
                 .items_center()
                 .gap_2p5()
                 .flex_1()
-                .min_w_0()
+                .min_w(px(220.0))
+                .child(
+                    div()
+                        .id(SharedString::from(format!("onboard-enable-{hid}")))
+                        .size(px(16.0))
+                        .flex_shrink_0()
+                        .rounded(px(4.0))
+                        .border_1()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .when(enabled, |el| {
+                            el.bg(palette.accent).border_color(palette.accent).child(
+                                Icon::new(IconName::Check)
+                                    .size(px(11.0))
+                                    .text_color(palette.text_inverse),
+                            )
+                        })
+                        .when(!enabled, |el| {
+                            el.bg(palette.composer)
+                                .border_color(palette.hairline_strong)
+                        })
+                        .on_click(on_toggle_enable),
+                )
                 .child(harness_brand_icon(harness.brand, 18.0, dot))
                 .child(
                     v_flex()
@@ -74,6 +116,7 @@ pub(super) fn render_harness_row(
                         .child(
                             h_flex()
                                 .items_center()
+                                .flex_wrap()
                                 .gap(px(6.0))
                                 .child(
                                     div()
@@ -115,19 +158,16 @@ pub(super) fn render_harness_row(
         .child(
             h_flex()
                 .items_center()
+                .flex_wrap()
                 .gap(px(6.0))
                 .flex_shrink_0()
-                .when(is_ready, |row| {
+                .when(is_ready && enabled, |row| {
                     let use_id = hid.clone();
                     let st = state.clone();
                     row.child(pill_btn(
                         format!("onboard-use-{hid}"),
                         if is_default { "Default" } else { "Use" },
-                        if is_default {
-                            Some(IconName::Check)
-                        } else {
-                            None
-                        },
+                        is_default.then_some(IconName::Check),
                         is_default,
                         palette,
                         move |_, _, cx| {
@@ -202,49 +242,7 @@ pub(super) fn render_harness_row(
         .into_any_element()
 }
 
-pub(super) fn pill_btn(
-    id: impl Into<SharedString>,
-    label: &'static str,
-    icon: Option<IconName>,
-    primary: bool,
-    palette: SagePalette,
-    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
-) -> AnyElement {
-    let fg = if primary {
-        palette.text_inverse
-    } else {
-        palette.text_primary
-    };
-    h_flex()
-        .id(id.into())
-        .h(px(28.0))
-        .px_2p5()
-        .gap(px(5.0))
-        .items_center()
-        .rounded(px(8.0))
-        .text_xs()
-        .font_medium()
-        .text_color(fg)
-        .cursor_pointer()
-        .when(primary, |el| {
-            el.bg(palette.accent)
-                .hover(move |s| s.bg(palette.accent_hover))
-        })
-        .when(!primary, |el| {
-            el.bg(palette.row_selected)
-                .border_1()
-                .border_color(palette.hairline_strong)
-                .hover(move |s| s.bg(palette.fill_soft))
-        })
-        .on_click(on_click)
-        .when_some(icon, |el, ic| {
-            el.child(Icon::new(ic).xsmall().text_color(fg))
-        })
-        .child(label)
-        .into_any_element()
-}
-
-fn brand_color(brand: Option<HarnessBrand>, palette: SagePalette) -> gpui::Hsla {
+fn brand_color(brand: Option<HarnessBrand>, palette: SagePalette) -> Hsla {
     match brand {
         Some(HarnessBrand::Claude) => palette.brand_claude,
         Some(HarnessBrand::Codex) => palette.brand_codex,

@@ -1,10 +1,12 @@
 //! Unified Sage Settings view shared by Editor's `Settings` tab and Agent's `SettingsModal`.
 
 mod actions;
+mod appearance_actions;
 mod browser;
 mod browser_ops;
 mod chats_page;
 mod chats_titles;
+mod chats_transcript;
 mod custom_acp;
 mod data_ops;
 mod data_page;
@@ -17,6 +19,10 @@ mod harness_strip;
 mod harnesses;
 mod init;
 mod nav;
+pub(crate) mod onboarding_chrome;
+mod onboarding_flow;
+pub(crate) mod onboarding_theme_card;
+pub(crate) mod onboarding_ui;
 mod passwords;
 mod passwords_rows;
 mod probes;
@@ -24,20 +30,21 @@ mod resources;
 mod sections;
 mod shortcuts;
 mod ui;
+mod ui_metrics;
 mod voice;
 
 pub use self::actions::is_settings_visible;
 pub use self::harness_actions::{join_multiline_args, parse_multiline_args};
 pub use self::harness_readiness::{
     HarnessCardState, HarnessReadinessGroup, card_status_summary, classify_harness_readiness,
-    format_unavailable_reason, is_harness_visible_in_settings, readiness_group,
-    visible_harnesses_grouped,
+    default_selector_harnesses, format_unavailable_reason, is_harness_visible_in_settings,
+    readiness_group, visible_harnesses_grouped,
 };
+pub use self::onboarding_flow::OnboardingStep;
 pub use self::shortcuts::{EDITOR_SHORTCUTS, TERMINAL_SHORTCUTS, WORKBENCH_SHORTCUTS};
 
 use gpui::{
-    Context, Entity, IntoElement, ParentElement, Render, Styled, Subscription, Task, Window, div,
-    px,
+    Context, Entity, IntoElement, ParentElement, Render, Styled, Subscription, Task, Window, px,
 };
 use gpui_component::{
     h_flex,
@@ -52,11 +59,12 @@ use sage_resource_monitor::ResourceSnapshot;
 use sage_voice::VoiceInputDevice;
 use sage_workbench_store::{
     ArtifactPreferences, BrowserPreferences, EditorSettings, HarnessOverride,
-    NotificationPreference, PinnedAppRecord, VoicePreferences,
+    NotificationPreference, PinnedAppRecord, TranscriptDisplayPrefs, UiAppearance,
+    VoicePreferences,
 };
 
 use self::actions::HarnessSignatureKey;
-use self::init::{InitialSettingsSnapshot, SettingsInputs};
+use self::init::{InitialSettingsSnapshot, SettingsInputs, render_section_body};
 use self::nav::{ALL_SECTIONS, SettingsSection, render_settings_nav_rail, section_matches_query};
 use self::voice::VoiceRuntimeStatus;
 use crate::runtime::{ExternalCliStatus, ExternalVaultProvider, VerifiedHarnessBinary};
@@ -99,11 +107,13 @@ pub struct SettingsView {
     pub(super) custom_acp_exe_input: Entity<InputState>,
     pub(super) custom_acp_args_input: Entity<TextareaState>,
     pub(super) custom_acp_env_input: Entity<InputState>,
+    pub(super) ui_appearance: UiAppearance,
     pub(super) editor_settings: EditorSettings,
     pub(super) title_prefs: TitlePreferences,
     pub(super) title_model_harness_id: Option<String>,
     pub(super) notification_pref: NotificationPreference,
     pub(super) artifact_prefs: ArtifactPreferences,
+    pub(super) transcript_display: TranscriptDisplayPrefs,
     pub(super) resource_snapshot: Option<ResourceSnapshot>,
     pub(super) active_terminals: usize,
     pub(super) resources_loading: bool,
@@ -152,7 +162,12 @@ pub struct SettingsView {
 
 impl SettingsView {
     pub fn new(state: Entity<WorkbenchState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let snap = InitialSettingsSnapshot::load(state.read(cx));
+        let (snap, init_theme, init_preset) = {
+            let s = state.read(cx);
+            (InitialSettingsSnapshot::load(s), s.theme, s.dark_preset)
+        };
+        crate::theme::sync_appearance_tokens(&snap.ui_appearance);
+        crate::theme::apply_sage_theme_preset(init_theme, init_preset, Some(window), cx);
         let SettingsInputs {
             search_input,
             device_name_input,
@@ -271,11 +286,13 @@ impl SettingsView {
             custom_acp_exe_input,
             custom_acp_args_input,
             custom_acp_env_input,
+            ui_appearance: snap.ui_appearance,
             editor_settings: snap.editor_settings,
             title_prefs: snap.title_prefs,
             title_model_harness_id: None,
             notification_pref: snap.notification_pref,
             artifact_prefs: snap.artifact_prefs,
+            transcript_display: snap.transcript_display,
             resource_snapshot: None,
             active_terminals: 0,
             resources_loading: false,
@@ -364,40 +381,17 @@ impl Render for SettingsView {
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .p_4()
                     .overflow_y_scrollbar()
-                    .child(match display_section {
-                        Some(SettingsSection::Appearance) => {
-                            sections::render_appearance(self, palette, cx)
-                        }
-                        Some(SettingsSection::Editor) => {
-                            general_pages::render_editor(self, palette, cx)
-                        }
-                        Some(SettingsSection::Shortcuts) => {
-                            shortcuts::render_shortcuts(self, palette, cx)
-                        }
-                        Some(SettingsSection::Harnesses) => {
-                            harnesses::render_harnesses(self, palette, cx)
-                        }
-                        Some(SettingsSection::Chats) => chats_page::render_chats(self, palette, cx),
-                        Some(SettingsSection::Voice) => voice::render_voice(self, palette, cx),
-                        Some(SettingsSection::Browser) => {
-                            browser::render_browser(self, palette, cx)
-                        }
-                        Some(SettingsSection::Passwords) => {
-                            passwords::render_passwords(self, palette, cx)
-                        }
-                        Some(SettingsSection::Resources) => {
-                            resources::render_resources(self, palette, cx)
-                        }
-                        Some(SettingsSection::Data) => data_page::render_data(self, palette, cx),
-                        None => div()
-                            .p_4()
-                            .text_sm()
-                            .text_color(palette.text_muted)
-                            .child("No settings match your filter.")
-                            .into_any_element(),
-                    }),
+                    .child(
+                        v_flex()
+                            .w_full()
+                            .max_w(px(740.0))
+                            .mx_auto()
+                            .min_w_0()
+                            .px(px(28.0))
+                            .py(px(24.0))
+                            .child(render_section_body(self, display_section, palette, cx)),
+                    ),
             )
     }
 }

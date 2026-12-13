@@ -1,5 +1,5 @@
 //! Two-row `HarnessCard`: leading 20px brand icon, 4-state readiness pill with status dot,
-//! inline path/sign-in/install/issue strip visible without expanding, and `Configure` drawer.
+//! per-harness Enable/Visible checkbox, inline path/sign-in/install/issue strip, and `Configure` drawer.
 
 use gpui::{
     AnyElement, ClipboardItem, Context, Hsla, IntoElement, ParentElement, SharedString, Styled,
@@ -14,7 +14,7 @@ use super::harness_readiness::{
     HarnessCardState, card_status_summary, classify_harness_readiness, format_unavailable_reason,
 };
 use super::harness_strip::{InlineStripProps, render_inline_strip};
-use super::ui::{action_button, divider, status_badge, subcard};
+use super::ui::{action_button, checkbox_toggle, divider, status_badge, subcard};
 use crate::theme::{SagePalette, harness_brand_icon};
 
 pub(super) fn render_harness_card(
@@ -28,6 +28,7 @@ pub(super) fn render_harness_card(
     let dot_color = brand_dot_color(harness.brand, palette);
     let configurable = sage_acp_core::known_harness_spec(&harness.id).is_some();
     let expanded = configurable && view.expanded_harness_id.as_deref() == Some(harness.id.as_str());
+    let enabled = view.ui_appearance.is_harness_enabled(&harness.id);
     let saved_ov = view
         .harness_overrides
         .iter()
@@ -85,10 +86,11 @@ pub(super) fn render_harness_card(
         .or_else(|| saved_ov.and_then(|o| o.binary_path.clone()));
 
     let hid = harness.id.clone();
+    let toggle_hid = harness.id.clone();
     let set_default_hid = harness.id.clone();
     let sign_in_hid = harness.id.clone();
     let locate_hid = harness.id.clone();
-    let can_set_default = card_state == HarnessCardState::Ready && !is_default;
+    let can_set_default = card_state == HarnessCardState::Ready && enabled && !is_default;
     let can_sign_in =
         !matches!(card_state, HarnessCardState::NotInstalled) && harness.sign_in.is_some();
     let show_locate = configurable
@@ -116,24 +118,25 @@ pub(super) fn render_harness_card(
         || inline_signin_cmd.is_some()
         || inline_install_cmd.is_some()
         || has_custom_cfg;
+    let dimmed = (!enabled || card_state == HarnessCardState::NotInstalled) && !expanded;
 
     subcard(palette)
-        .gap_2()
-        .when(
-            card_state == HarnessCardState::NotInstalled && !expanded,
-            |el| el.opacity(0.76),
-        )
+        .gap_2p5()
+        .when(dimmed, |el| el.opacity(0.74))
         .child(
             h_flex()
+                .w_full()
+                .flex_wrap()
                 .items_start()
                 .justify_between()
-                .gap_3()
+                .gap_x_3()
+                .gap_y_2()
                 .child(
                     h_flex()
                         .items_start()
                         .gap_2p5()
                         .flex_1()
-                        .min_w_0()
+                        .min_w(px(220.0))
                         .child(div().pt(px(2.0)).flex_shrink_0().child(harness_brand_icon(
                             harness.brand,
                             20.0,
@@ -182,6 +185,7 @@ pub(super) fn render_harness_card(
                                 .child(
                                     div()
                                         .text_xs()
+                                        .line_height(px(17.0))
                                         .text_color(palette.text_secondary)
                                         .child(summary),
                                 ),
@@ -193,6 +197,16 @@ pub(super) fn render_harness_card(
                         .flex_wrap()
                         .gap(px(6.0))
                         .flex_shrink_0()
+                        .max_w_full()
+                        .child(checkbox_toggle(
+                            format!("hc-enable-{}", harness.id),
+                            enabled,
+                            if enabled { "Enabled" } else { "Hidden" },
+                            palette,
+                            cx.listener(move |this, _, _, cx| {
+                                this.toggle_harness_enabled(toggle_hid.clone(), cx);
+                            }),
+                        ))
                         .when(is_default, |el| {
                             el.child(status_badge(
                                 "Default",
@@ -302,6 +316,7 @@ fn readiness_pill(label: &'static str, bg: Hsla, fg: Hsla, dot: Option<Hsla>) ->
         .text_xs()
         .font_medium()
         .text_color(fg)
+        .whitespace_nowrap()
         .flex_shrink_0()
         .when_some(dot, |el, color| {
             el.child(div().size(px(6.0)).rounded_full().bg(color))

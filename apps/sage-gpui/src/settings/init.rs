@@ -1,18 +1,50 @@
 //! Initial settings snapshot loader for `SettingsView::new`.
 
-use gpui::{AppContext as _, Context, Entity, Window};
+use gpui::{
+    AnyElement, AppContext as _, Context, Entity, IntoElement, ParentElement, Styled, Window, div,
+};
 use gpui_component::input::{InputState, TextareaState};
 use sage_acp_core::{CustomAcpAgent, TitlePreferences};
 use sage_workbench_store::{
     ArtifactPreferences, BrowserPreferences, EditorSettings, HarnessOverride,
-    NotificationPreference,
+    NotificationPreference, TranscriptDisplayPrefs, UiAppearance,
 };
 
-use super::SettingsView;
 use super::actions::is_settings_visible;
 use super::nav::SettingsSection;
+use super::{
+    SettingsView, browser, chats_page, data_page, general_pages, harnesses, passwords, resources,
+    sections, shortcuts, voice,
+};
 use crate::runtime::ExternalVaultProvider;
 use crate::state::WorkbenchState;
+use crate::theme::SagePalette;
+
+pub(super) fn render_section_body(
+    view: &SettingsView,
+    display_section: Option<SettingsSection>,
+    palette: SagePalette,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    match display_section {
+        Some(SettingsSection::Appearance) => sections::render_appearance(view, palette, cx),
+        Some(SettingsSection::Editor) => general_pages::render_editor(view, palette, cx),
+        Some(SettingsSection::Shortcuts) => shortcuts::render_shortcuts(view, palette, cx),
+        Some(SettingsSection::Harnesses) => harnesses::render_harnesses(view, palette, cx),
+        Some(SettingsSection::Chats) => chats_page::render_chats(view, palette, cx),
+        Some(SettingsSection::Voice) => voice::render_voice(view, palette, cx),
+        Some(SettingsSection::Browser) => browser::render_browser(view, palette, cx),
+        Some(SettingsSection::Passwords) => passwords::render_passwords(view, palette, cx),
+        Some(SettingsSection::Resources) => resources::render_resources(view, palette, cx),
+        Some(SettingsSection::Data) => data_page::render_data(view, palette, cx),
+        None => div()
+            .p_4()
+            .text_sm()
+            .text_color(palette.text_muted)
+            .child("No settings match your filter.")
+            .into_any_element(),
+    }
+}
 
 pub(super) struct SettingsInputs {
     pub search_input: Entity<InputState>,
@@ -69,10 +101,12 @@ pub(super) struct InitialSettingsSnapshot {
     pub harness_overrides: Vec<HarnessOverride>,
     pub custom_acp_agents: Vec<CustomAcpAgent>,
     pub harness_update_check: bool,
+    pub ui_appearance: UiAppearance,
     pub editor_settings: EditorSettings,
     pub title_prefs: TitlePreferences,
     pub notification_pref: NotificationPreference,
     pub artifact_prefs: ArtifactPreferences,
+    pub transcript_display: TranscriptDisplayPrefs,
     pub browser_prefs: BrowserPreferences,
     pub browser_dev_mode: bool,
     pub device_name: String,
@@ -93,10 +127,12 @@ impl InitialSettingsSnapshot {
             harness_overrides: rt.harness_overrides(),
             custom_acp_agents: rt.custom_acp_agents(),
             harness_update_check: st.harness_update_check().unwrap_or(true),
+            ui_appearance: st.ui_appearance().unwrap_or_default(),
             editor_settings: st.editor_settings().unwrap_or_default(),
             title_prefs: st.title_preferences().unwrap_or_default(),
             notification_pref: st.notification_preference().unwrap_or_default(),
             artifact_prefs: st.artifact_preferences().unwrap_or_default(),
+            transcript_display: st.transcript_display_prefs().unwrap_or_default(),
             browser_prefs: st.browser_preferences().unwrap_or_default(),
             browser_dev_mode: st.browser_developer_mode().unwrap_or(false),
             device_name: state.local_device_name().to_owned(),

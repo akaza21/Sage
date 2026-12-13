@@ -30,11 +30,15 @@ pub(super) fn render_custom_acp_section(
         .gap_2()
         .child(
             h_flex()
+                .w_full()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
                 .gap_2()
                 .child(
                     v_flex()
+                        .flex_1()
+                        .min_w(px(200.0))
                         .gap(px(2.0))
                         .child(
                             div()

@@ -10,7 +10,9 @@ use sage_resource_monitor::{
 };
 
 use super::SettingsView;
-use super::ui::{action_button, format_mb, metric_tile, section_header, subcard, utilization_bar};
+use super::ui::{
+    action_button, format_mb, metric_tile, page_header_with_actions, subcard, utilization_bar,
+};
 use crate::theme::SagePalette;
 
 const MAX_DISPLAY_PROCESSES: usize = 12;
@@ -25,16 +27,11 @@ pub(super) fn render_resources(
         let s = view.state.read(cx);
         (s.editor_tabs.len(), s.chat_pages.len())
     };
-    let header = h_flex()
-        .items_center()
-        .justify_between()
-        .gap_3()
-        .child(section_header(
-            "Resources",
-            "Live async process-tree memory, child harnesses, and workbench runtime counts.",
-            palette,
-        ))
-        .child(action_button(
+    let header = page_header_with_actions(
+        "Resources",
+        "Live async process-tree memory, child harnesses, and workbench runtime counts.",
+        palette,
+        action_button(
             "refresh-resources",
             if view.resources_loading {
                 "Sampling..."
@@ -45,7 +42,8 @@ pub(super) fn render_resources(
             view.resources_loading,
             palette,
             cx.listener(|this, _, _, cx| this.refresh_resources(cx)),
-        ));
+        ),
+    );
 
     let runtime_counts = h_flex()
         .flex_wrap()
@@ -74,7 +72,7 @@ pub(super) fn render_resources(
 
     let Some(snapshot) = view.resource_snapshot.as_ref() else {
         return v_flex()
-            .gap_4()
+            .gap_5()
             .child(header)
             .child(runtime_counts)
             .child(
@@ -89,7 +87,7 @@ pub(super) fn render_resources(
     };
 
     v_flex()
-        .gap_4()
+        .gap_5()
         .child(header)
         .child(runtime_counts)
         .child(render_summary(snapshot, palette, &mono))

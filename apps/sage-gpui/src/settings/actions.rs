@@ -1,14 +1,13 @@
 //! Section selection, visibility-gated state synchronization, and persisted mutations for `SettingsView`.
 
-use gpui::{Context, Window};
+use gpui::Context;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::harness::{HarnessDefinition, ModelOption};
-use sage_workbench_store::{NewChatDefaults, UiTheme};
+use sage_workbench_store::NewChatDefaults;
 
 use super::SettingsView;
 use super::nav::SettingsSection;
 use crate::state::{ActiveOverlay, EditorTabKind, WorkbenchState};
-use crate::theme::DarkThemePreset;
 
 pub(super) type HarnessSignatureKey = (
     String,
@@ -64,11 +63,18 @@ impl SettingsView {
                         harness_signature(&s.harnesses),
                     )
                 };
+                if section == SettingsSection::Chats {
+                    self.transcript_display =
+                        rt.settings().transcript_display_prefs().unwrap_or_default();
+                }
                 if section == SettingsSection::Harnesses {
                     self.harness_overrides = rt.harness_overrides();
                     self.custom_acp_agents = rt.custom_acp_agents();
                     self.harness_update_check =
                         rt.settings().harness_update_check().unwrap_or(true);
+                    if let Ok(app) = rt.settings().ui_appearance() {
+                        self.ui_appearance = app;
+                    }
                 }
                 if (!self.harness_models_loaded
                     || self.harness_models_for != current_harness
@@ -116,10 +122,17 @@ impl SettingsView {
                     cx.notify();
                 }
             }
-            SettingsSection::Appearance
-            | SettingsSection::Editor
-            | SettingsSection::Shortcuts
-            | SettingsSection::Data => cx.notify(),
+            SettingsSection::Appearance => {
+                let rt = self.state.read(cx).runtime.clone();
+                if let Ok(app) = rt.settings().ui_appearance() {
+                    crate::theme::sync_appearance_tokens(&app);
+                    self.ui_appearance = app;
+                }
+                cx.notify();
+            }
+            SettingsSection::Editor | SettingsSection::Shortcuts | SettingsSection::Data => {
+                cx.notify();
+            }
         }
     }
 
@@ -204,38 +217,6 @@ impl SettingsView {
             _ => {}
         }
         cx.notify();
-    }
-
-    pub(super) fn apply_theme_preset(
-        &mut self,
-        next: UiTheme,
-        preset: DarkThemePreset,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.state.update(cx, |state, cx| {
-            state.set_theme_and_preset(next, preset, Some(window), cx);
-        });
-        cx.notify();
-    }
-
-    pub(super) fn save_local_device_name(&mut self, cx: &mut Context<Self>) {
-        let raw = self.device_name_input.read(cx).value().trim().to_owned();
-        let custom = (!raw.is_empty()).then_some(raw);
-        self.state.update(cx, |s, cx| {
-            let _ = s.rename_local_device(custom.as_deref(), cx);
-        });
-    }
-
-    pub(super) fn reset_local_device_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (ok, detected) = self.state.update(cx, |s, cx| {
-            let ok = s.rename_local_device(None, cx);
-            (ok, s.local_device_name().to_owned())
-        });
-        if ok {
-            self.device_name_input
-                .update(cx, |inp, cx| inp.set_value(detected, window, cx));
-        }
     }
 
     pub(super) fn set_harness_update_check(&mut self, enabled: bool, cx: &mut Context<Self>) {

@@ -1,6 +1,6 @@
 //! Harnesses section for `SettingsView`: 4-state readiness grouping (`Ready`,
-//! `Needs sign-in or setup`, `Not installed`), compact default-harness toolbar,
-//! update-check toggle, and custom stdio ACP agents.
+//! `Needs sign-in or setup`, `Not installed`), clean Default Harness quick-selector
+//! (usable branded harnesses only), update-check toggle, and custom stdio ACP agents.
 
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
@@ -12,10 +12,11 @@ use sage_domain::harness::HarnessDefinition;
 use super::SettingsView;
 use super::custom_acp::render_custom_acp_section;
 use super::harness_card::{brand_dot_color, render_harness_card};
-use super::harness_readiness::{
-    HarnessCardState, classify_harness_readiness, visible_harnesses_grouped,
+use super::harness_readiness::{default_selector_harnesses, visible_harnesses_grouped};
+use super::ui::{
+    action_button, divider, group_label, page_header_with_actions, setting_row, subcard,
+    switch_control,
 };
-use super::ui::{action_button, divider, section_header, setting_row, subcard, switch_control};
 use crate::theme::{SagePalette, harness_brand_icon};
 
 pub(super) fn render_harnesses(
@@ -32,47 +33,40 @@ pub(super) fn render_harnesses(
     let update_check_on = view.harness_update_check;
 
     v_flex()
-        .gap_4()
-        .child(
+        .gap_5()
+        .child(page_header_with_actions(
+            "Harnesses",
+            "Sage auto-discovers out-of-process CLIs installed outside Sage. Enable the harnesses you use, pick a default, or configure binary overrides below.",
+            palette,
             h_flex()
                 .items_center()
-                .justify_between()
-                .gap_3()
-                .child(section_header(
-                    "Harnesses",
-                    "Sage auto-discovers out-of-process CLIs installed outside Sage. Refresh anytime or configure binary overrides below.",
+                .flex_wrap()
+                .gap_2()
+                .child(action_button(
+                    "open-setup-wizard",
+                    "Run setup wizard",
+                    IconName::Bot,
+                    false,
                     palette,
+                    cx.listener(|this, _, _, cx| {
+                        this.state.update(cx, |s, cx| s.open_onboarding(cx));
+                    }),
                 ))
-                .child(
-                    h_flex()
-                        .items_center()
-                        .gap_2()
-                        .flex_shrink_0()
-                        .child(action_button(
-                            "open-setup-wizard",
-                            "Run setup wizard",
-                            IconName::Bot,
-                            false,
-                            palette,
-                            cx.listener(|this, _, _, cx| {
-                                this.state.update(cx, |s, cx| s.open_onboarding(cx));
-                            }),
-                        ))
-                        .child(action_button(
-                            "rediscover-harnesses",
-                            if view.rediscovering_harnesses {
-                                "Refreshing…"
-                            } else {
-                                "Refresh discovery"
-                            },
-                            IconName::RefreshCw,
-                            view.rediscovering_harnesses,
-                            palette,
-                            cx.listener(|this, _, _, cx| this.rediscover_harnesses(cx)),
-                        )),
-                ),
-        )
+                .child(action_button(
+                    "rediscover-harnesses",
+                    if view.rediscovering_harnesses {
+                        "Refreshing…"
+                    } else {
+                        "Refresh discovery"
+                    },
+                    IconName::RefreshCw,
+                    view.rediscovering_harnesses,
+                    palette,
+                    cx.listener(|this, _, _, cx| this.rediscover_harnesses(cx)),
+                )),
+        ))
         .child(render_harnesses_toolbar(
+            view,
             &harnesses,
             selected_harness_id.as_deref(),
             update_check_on,
@@ -117,22 +111,22 @@ pub(super) fn render_harnesses(
 }
 
 fn render_harnesses_toolbar(
+    view: &SettingsView,
     harnesses: &[HarnessDefinition],
     selected_harness_id: Option<&str>,
     update_check_on: bool,
     palette: SagePalette,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
-    let (ready, needs_attention, _) = visible_harnesses_grouped(harnesses);
-    let mut toolbar_harnesses = ready;
-    toolbar_harnesses.extend(needs_attention);
+    let toolbar_harnesses =
+        default_selector_harnesses(harnesses, &view.ui_appearance.disabled_harnesses);
 
     subcard(palette)
         .gap_3()
         .when(!toolbar_harnesses.is_empty(), |card| {
             card.child(
                 v_flex()
-                    .gap(px(6.0))
+                    .gap(px(8.0))
                     .child(
                         div()
                             .text_xs()
@@ -175,14 +169,11 @@ fn render_status_group(
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
     v_flex()
-        .gap_2()
-        .child(
-            div()
-                .text_xs()
-                .font_semibold()
-                .text_color(palette.text_muted)
-                .child(format!("{} ({})", heading.to_uppercase(), items.len())),
-        )
+        .gap_2p5()
+        .child(group_label(
+            format!("{} ({})", heading.to_uppercase(), items.len()),
+            palette,
+        ))
         .children(items.iter().map(|harness| {
             let is_default = selected_id == Some(harness.id.as_str());
             render_harness_card(view, harness, is_default, palette, mono, cx)
@@ -198,27 +189,21 @@ fn render_harness_pill(
 ) -> AnyElement {
     let target_id = harness.id.clone();
     let dot = brand_dot_color(harness.brand, palette);
-    let state = classify_harness_readiness(harness);
-    let unready = matches!(
-        state,
-        HarnessCardState::NotInstalled | HarnessCardState::NeedsSetup
-    );
     h_flex()
         .id(SharedString::from(format!(
             "default-harness-{}",
             harness.id
         )))
-        .h(px(28.0))
-        .px(px(10.0))
+        .h(px(30.0))
+        .px(px(11.0))
         .gap(px(6.0))
         .items_center()
         .rounded(px(8.0))
         .border_1()
         .cursor_pointer()
-        .when(unready && !active, |el| el.opacity(0.55))
         .when(active, |el| {
             el.bg(palette.row_selected)
-                .border_color(palette.hairline_strong)
+                .border_color(palette.accent)
                 .text_color(palette.text_primary)
                 .font_medium()
         })
@@ -226,7 +211,11 @@ fn render_harness_pill(
             el.bg(palette.composer)
                 .border_color(palette.hairline)
                 .text_color(palette.text_secondary)
-                .hover(move |s| s.bg(palette.row_hover).text_color(palette.text_primary))
+                .hover(move |s| {
+                    s.bg(palette.row_hover)
+                        .border_color(palette.hairline_strong)
+                        .text_color(palette.text_primary)
+                })
         })
         .on_click(cx.listener(move |this, _, _, cx| {
             this.select_default_harness(target_id.clone(), cx);
