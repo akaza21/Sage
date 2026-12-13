@@ -15,6 +15,7 @@ use super::canvas_header::render_canvas_header;
 pub use super::canvas_header::{DiagramCanvasOptions, DiagramCanvasState, DiagramMode};
 use super::card::{CachedDiagram, EntryState, cached_diagram};
 use super::highlight::{highlight_code_lines, render_highlighted_code_list};
+use super::normalize::compute_diagram_display_layout;
 use super::svg_safe::MAX_DISPLAY_H;
 use super::zoom_stage::{ZoomStageOptions, ZoomStageState, render_zoom_stage};
 use crate::state::WorkbenchState;
@@ -151,19 +152,18 @@ fn render_stage(
             )
         })
         .unwrap_or((480.0, (stage_h - STAGE_FIT_PAD_PX * 2.0).max(96.0)));
-    let fit_scale = (avail_w / w).min(avail_h / h).min(1.0);
-    let (base_w, base_h) = ((w * fit_scale).max(1.0), (h * fit_scale).max(1.0));
-    let pic = if vp.fit_mode {
+    let layout = compute_diagram_display_layout(w, h, avail_w, avail_h, vp.fit_mode, vp.zoom);
+    let pic = if vp.fit_mode && !layout.overflows_viewport {
         img(ImageSource::Render(entry.render_image))
             .size_full()
-            .max_w(px(w))
-            .max_h(px(h))
+            .max_w(px(layout.display_width))
+            .max_h(px(layout.display_height))
             .object_fit(ObjectFit::Contain)
             .into_any_element()
     } else {
         img(ImageSource::Render(entry.render_image))
-            .w(px(base_w * vp.zoom))
-            .h(px(base_h * vp.zoom))
+            .w(px(layout.display_width))
+            .h(px(layout.display_height))
             .flex_shrink_0()
             .object_fit(ObjectFit::Contain)
             .into_any_element()
@@ -172,7 +172,7 @@ fn render_stage(
         ZoomStageOptions {
             id: id.to_owned(),
             fixed_height_px: Some(stage_h),
-            base_size: (base_w, base_h),
+            base_size: (layout.base_width, layout.base_height),
             default_viewport: (avail_w + STAGE_FIT_PAD_PX * 2.0, stage_h),
             show_floating_controls: true,
             fit_padding_px: STAGE_FIT_PAD_PX,

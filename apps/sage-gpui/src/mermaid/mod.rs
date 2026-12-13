@@ -7,6 +7,7 @@ mod card;
 pub mod export;
 pub mod highlight;
 mod markdown;
+pub mod normalize;
 mod sanitize;
 mod svg_safe;
 pub mod viewers;
@@ -25,6 +26,12 @@ pub use canvas::{
 };
 pub use export::{encode_bgra_png, export_diagram_png, export_diagram_svg, prepare_export_svg};
 pub use markdown::{has_mermaid_blocks, render_markdown_with_mermaid, split_mermaid_blocks};
+pub use normalize::{
+    DARK_EDGE_COLOR, DARK_NODE_BORDER, DARK_NODE_FILL, DARK_TEXT_COLOR, DiagramDisplayLayout,
+    LIGHT_NODE_BORDER, LIGHT_NODE_FILL, LIGHT_TEXT_COLOR, MIN_READABLE_DIAGRAM_SCALE,
+    compute_diagram_display_layout, inject_mermaid_theme_css, normalize_mermaid_source,
+    strip_edge_label_quotes,
+};
 pub use sanitize::{contains_local_or_unc_path, contains_unsafe_uri_or_path};
 #[cfg(test)]
 use svg_safe::MAX_SVG_DIMENSION;
@@ -102,18 +109,32 @@ fn set_all(targets: &mut [&mut String], val: &str) {
 fn sage_mermaid_theme(dark: bool) -> Theme {
     let (bg, pri, bdr, txt, mut_, sec, ter, acc, pie) = if dark {
         (
-            "#1B1B1A", "#262624", "#3D3C39", "#EEEDE6", "#8F8E87", "#2A2927", "#161615", "#4C9DF3",
+            normalize::DARK_CANVAS_BG,
+            DARK_NODE_FILL,
+            DARK_NODE_BORDER,
+            DARK_TEXT_COLOR,
+            DARK_EDGE_COLOR,
+            "#27272A",
+            "#141417",
+            "#60A5FA",
             DARK_PIE,
         )
     } else {
         (
-            "#FFFFFF", "#F7F7F9", "#D4D6DD", "#111114", "#5C606A", "#EFEFF2", "#E7E8EC", "#2563EB",
+            normalize::LIGHT_CANVAS_BG,
+            LIGHT_NODE_FILL,
+            LIGHT_NODE_BORDER,
+            LIGHT_TEXT_COLOR,
+            normalize::LIGHT_EDGE_COLOR,
+            "#F4F4F5",
+            "#E4E4E7",
+            "#2563EB",
             LIGHT_PIE,
         )
     };
     let mut t = if dark { Theme::dark() } else { Theme::modern() };
     t.font_family = DIAGRAM_FONT.to_owned();
-    t.font_size = 13.5;
+    t.font_size = 14.0;
     set_all(
         &mut [
             &mut t.background,
@@ -272,9 +293,11 @@ pub fn render_mermaid(source: &str, dark: bool) -> Result<RenderedDiagram, Merma
         return Err(MermaidError::InputTooLarge);
     }
     let header = first_header_line(source).ok_or(MermaidError::Empty)?;
+    let detected_kind = detect_mermaid_kind(source);
+    let normalized = normalize_mermaid_source(source, detected_kind == Some("Flowchart"));
     let (svg, fallback_kind) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let parsed = parse_mermaid_strict(source).map_err(|err| {
-            if detect_mermaid_kind(source).is_none() {
+        let mut parsed = parse_mermaid_strict(&normalized).map_err(|err| {
+            if detected_kind.is_none() {
                 MermaidError::Unsupported(
                     header
                         .split_whitespace()
@@ -286,6 +309,7 @@ pub fn render_mermaid(source: &str, dark: bool) -> Result<RenderedDiagram, Merma
                 MermaidError::Parse(err.to_string())
             }
         })?;
+        normalize::normalize_parsed_graph(&mut parsed.graph);
         if parsed
             .graph
             .block
@@ -299,7 +323,8 @@ pub fn render_mermaid(source: &str, dark: bool) -> Result<RenderedDiagram, Merma
         }
         let (theme, cfg) = (sage_mermaid_theme(dark), sage_layout_config());
         let layout = compute_layout(&parsed.graph, &theme, &cfg);
-        let svg = render_svg(&layout, &theme, &cfg);
+        let raw_svg = render_svg(&layout, &theme, &cfg);
+        let svg = inject_mermaid_theme_css(&raw_svg, dark);
         let fallback_kind = match parsed.graph.kind {
             DiagramKind::Flowchart => "Flowchart",
             _ => "Mermaid",
@@ -450,7 +475,16 @@ mod tests {
                 let svg = String::from_utf8(d.svg).expect("utf-8");
                 assert!(svg.starts_with("<svg ") && svg.ends_with("</svg>"));
                 assert!(svg.contains(needle) && !svg.contains("<script>"));
-                assert!(svg.contains(if dark { "#1B1B1A" } else { "#FFFFFF" }));
+                assert!(svg.contains(if dark {
+                    DARK_NODE_FILL
+                } else {
+                    LIGHT_NODE_FILL
+                }));
+                assert!(svg.contains(if dark {
+                    DARK_TEXT_COLOR
+                } else {
+                    LIGHT_TEXT_COLOR
+                }));
             }
         }
     }

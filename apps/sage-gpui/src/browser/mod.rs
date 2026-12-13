@@ -14,7 +14,13 @@ mod pinned;
 mod preview;
 mod preview_fallback;
 mod toolbar;
+pub mod viewport_hygiene;
 mod worker;
+
+pub use viewport_hygiene::{
+    compute_browser_viewport, desktop_viewport_needs_sync, emulated_color_scheme_params,
+    prefers_color_scheme_value, sanitize_url_for_prompt,
+};
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -122,11 +128,15 @@ pub struct BrowserPane {
     worker: Option<SessionWorker>,
     pub(super) worker_seq: u64,
     pub(super) frame_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub(super) surface_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub(super) last_synced_desktop_vp: Option<(u32, u32)>,
+    pub(super) last_dark_mode: bool,
     pub(super) pending_url_sync: Option<String>,
     pub(super) pending_clear_pin_inputs: bool,
     pub(super) nav_seq: u64,
     pub(super) find_seq: u64,
     pub(super) worker_task: Option<Task<()>>,
+    pub(super) resize_task: Option<Task<()>>,
     pub(super) find_task: Option<Task<()>>,
     pub(super) pin_task: Option<Task<()>>,
     pub(super) autofill_open: bool,
@@ -178,6 +188,7 @@ impl BrowserPane {
         );
         let state_sub = cx.observe(&state, |this, _, cx| {
             this.sync_pinned_apps(cx);
+            this.sync_color_scheme(cx);
             cx.notify();
         });
         let release_sub = cx.on_release(|this, cx| {
@@ -212,7 +223,13 @@ impl BrowserPane {
             }
         });
 
-        let project_id = state.read(cx).active_project.as_ref().map(|p| p.id.clone());
+        let (project_id, last_dark_mode) = {
+            let s = state.read(cx);
+            (
+                s.active_project.as_ref().map(|p| p.id.clone()),
+                s.palette().is_dark,
+            )
+        };
         let mut pane = Self {
             state,
             url_input,
@@ -239,11 +256,15 @@ impl BrowserPane {
             worker: None,
             worker_seq: 0,
             frame_bounds: Rc::new(Cell::new(None)),
+            surface_bounds: Rc::new(Cell::new(None)),
+            last_synced_desktop_vp: None,
+            last_dark_mode,
             pending_url_sync: None,
             pending_clear_pin_inputs: false,
             nav_seq: 0,
             find_seq: 0,
             worker_task: None,
+            resize_task: None,
             find_task: None,
             pin_task: None,
             autofill_open: false,
@@ -350,6 +371,8 @@ impl Render for BrowserPane {
             self.pin_url_input
                 .update(cx, |input, cx| input.set_value("", window, cx));
         }
+        self.sync_color_scheme(cx);
+        self.sync_desktop_viewport_if_needed(cx);
         let palette = self.state.read(cx).palette();
         let has_popover = self.menu_open || self.autofill_open;
         v_flex()

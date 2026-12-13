@@ -220,7 +220,7 @@ pub(super) fn render_device_bar(
     p: SagePalette,
     cx: &mut Context<BrowserPane>,
 ) -> AnyElement {
-    let (w, h) = pane.viewport.dimensions(pane.rotated);
+    let (w, h, _, _) = pane.effective_viewport();
     h_flex()
         .h(px(34.0))
         .px(px(10.0))

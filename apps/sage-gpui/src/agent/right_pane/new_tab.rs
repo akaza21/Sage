@@ -58,10 +58,10 @@ pub(super) fn render_new_tab(
     } else {
         format!("{} pinned", pinned_apps.len())
     };
-    let art_sub = if art_count == 0 {
-        "No artifacts yet".to_owned()
-    } else {
-        format!("{art_count} items")
+    let art_sub = match art_count {
+        0 => "No artifacts yet".to_owned(),
+        1 => "1 item".to_owned(),
+        n => format!("{n} items"),
     };
 
     let st_files = pane.state.clone();

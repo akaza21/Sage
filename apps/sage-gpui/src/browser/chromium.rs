@@ -17,6 +17,7 @@ use super::chromium_launch::{
 };
 use super::dom_scripts::{build_find_script, build_inspect_script, parse_inspected_element};
 use super::fetch::validate_and_normalize_url;
+use super::viewport_hygiene::emulated_color_scheme_params;
 
 const MAX_CDP_EVENTS_PER_CALL: usize = 256;
 pub(super) const MAX_SCREENSHOT_BYTES: usize = 16 * 1024 * 1024;
@@ -74,6 +75,7 @@ pub(super) struct ChromiumSession {
     pub(super) viewport_height: u32,
     device_scale: f64,
     mobile: bool,
+    dark_mode: bool,
     pub(super) screencast_active: bool,
     pub(super) last_title: String,
     pub(super) last_url: String,
@@ -99,6 +101,7 @@ impl ChromiumSession {
         height: u32,
         scale: f64,
         mobile: bool,
+        dark_mode: bool,
     ) -> Result<Self, String> {
         let binary = detect_chromium_binary().ok_or_else(|| {
             "No Chromium, Chrome, or Edge binary found on this machine.".to_owned()
@@ -134,6 +137,7 @@ impl ChromiumSession {
             viewport_height: height,
             device_scale: scale,
             mobile,
+            dark_mode,
             screencast_active: false,
             last_title: String::new(),
             last_url: String::new(),
@@ -145,6 +149,9 @@ impl ChromiumSession {
             .map_err(CdpError::into_message)?;
         session
             .apply_device_metrics()
+            .map_err(CdpError::into_message)?;
+        session
+            .apply_color_scheme()
             .map_err(CdpError::into_message)?;
         Ok(session)
     }
@@ -289,6 +296,21 @@ impl ChromiumSession {
         Ok((title, url, back, fwd))
     }
 
+    pub(super) fn set_color_scheme(&mut self, dark_mode: bool) -> Result<FrameSnapshot, CdpError> {
+        self.dark_mode = dark_mode;
+        self.apply_color_scheme()?;
+        thread::sleep(Duration::from_millis(40));
+        self.capture_frame()
+    }
+
+    fn apply_color_scheme(&mut self) -> Result<(), CdpError> {
+        self.send_cdp(
+            "Emulation.setEmulatedMedia",
+            emulated_color_scheme_params(self.dark_mode),
+        )
+        .map(|_| ())
+    }
+
     fn apply_device_metrics(&mut self) -> Result<(), CdpError> {
         self.send_cdp(
             "Emulation.setDeviceMetricsOverride",
@@ -303,11 +325,15 @@ impl ChromiumSession {
     }
 
     fn wait_for_ready(&mut self) {
-        for _ in 0..14 {
-            thread::sleep(Duration::from_millis(100));
+        for _ in 0..24 {
+            thread::sleep(Duration::from_millis(50));
             match self.eval_value("document.readyState") {
-                Ok(v) if matches!(v.as_str(), Some("complete" | "interactive")) => {
-                    thread::sleep(Duration::from_millis(120));
+                Ok(v) if v.as_str() == Some("complete") => {
+                    thread::sleep(Duration::from_millis(40));
+                    return;
+                }
+                Ok(v) if v.as_str() == Some("interactive") => {
+                    thread::sleep(Duration::from_millis(80));
                     return;
                 }
                 Err(err) if err.is_transport() => return,

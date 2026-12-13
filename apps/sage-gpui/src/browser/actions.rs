@@ -1,11 +1,16 @@
 //! Bounded-worker CDP navigation, viewport, click, scroll, external URL, and lifecycle actions.
 
+use std::time::Duration;
+
 use gpui::{Context, KeyDownEvent, Window};
 
 use super::cdp_input::key_input_from_gpui;
 use super::fetch;
+use super::viewport_hygiene::{compute_browser_viewport, desktop_viewport_needs_sync};
 use super::worker::{SessionWorker, ViewportSpec, WorkerBatch, WorkerCommand};
 use super::{BrowserPane, DeviceViewport, EngineSurface, LiveFrame};
+
+const RESIZE_SYNC_DEBOUNCE: Duration = Duration::from_millis(100);
 
 impl BrowserPane {
     pub(super) fn replace_surface(&mut self, next: EngineSurface, cx: &mut Context<Self>) {
@@ -14,12 +19,65 @@ impl BrowserPane {
         }
     }
 
+    pub(super) fn measured_container_px(&self) -> Option<(f32, f32)> {
+        self.frame_bounds
+            .get()
+            .or_else(|| self.surface_bounds.get())
+            .map(|b| (f32::from(b.size.width), f32::from(b.size.height)))
+    }
+
     pub(super) fn effective_viewport(&self) -> (u32, u32, f64, bool) {
-        let (base_w, base_h) = self.viewport.dimensions(self.rotated);
-        let scale = (f64::from(self.zoom_pct) / 100.0).clamp(0.5, 2.0);
-        let w = (f64::from(base_w) / scale).round().clamp(240.0, 2560.0) as u32;
-        let h = (f64::from(base_h) / scale).round().clamp(240.0, 2560.0) as u32;
+        let (w, h, scale) = compute_browser_viewport(
+            self.viewport == DeviceViewport::Desktop,
+            self.viewport.dimensions(self.rotated),
+            self.measured_container_px(),
+            self.zoom_pct,
+        );
         (w, h, scale, self.viewport.is_mobile())
+    }
+
+    pub(super) fn sync_color_scheme(&mut self, cx: &mut Context<Self>) {
+        let is_dark = self.state.read(cx).palette().is_dark;
+        if is_dark == self.last_dark_mode {
+            return;
+        }
+        self.last_dark_mode = is_dark;
+        if self.worker.is_some() {
+            let seq = self.bump_nav_seq();
+            if let Some(worker) = &self.worker {
+                worker.submit_command(seq, WorkerCommand::SetColorScheme(is_dark));
+            }
+        }
+    }
+
+    pub(super) fn sync_desktop_viewport_if_needed(&mut self, cx: &mut Context<Self>) {
+        if self.viewport != DeviceViewport::Desktop || self.worker.is_none() {
+            return;
+        }
+        if self.measured_container_px().is_none() {
+            return;
+        }
+        let next = self.effective_viewport();
+        if !desktop_viewport_needs_sync(self.last_synced_desktop_vp, (next.0, next.1)) {
+            return;
+        }
+        self.last_synced_desktop_vp = Some((next.0, next.1));
+        self.resize_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(RESIZE_SYNC_DEBOUNCE).await;
+            let _ = this.update(cx, |this, cx| {
+                this.resize_task = None;
+                if this.viewport != DeviceViewport::Desktop || this.worker.is_none() {
+                    return;
+                }
+                let vp = this.effective_viewport();
+                this.last_synced_desktop_vp = Some((vp.0, vp.1));
+                let seq = this.bump_nav_seq();
+                if let Some(worker) = &this.worker {
+                    worker.submit_command(seq, WorkerCommand::SetViewport(vp));
+                }
+                cx.notify();
+            });
+        }));
     }
 
     pub(super) fn open_external(&mut self, raw: String, cx: &mut Context<Self>) {
@@ -144,7 +202,10 @@ impl BrowserPane {
     }
 
     fn apply_viewport_change(&mut self, cx: &mut Context<Self>) {
+        self.resize_task = None;
         let viewport = self.effective_viewport();
+        self.last_synced_desktop_vp =
+            (self.viewport == DeviceViewport::Desktop).then_some((viewport.0, viewport.1));
         if self.worker.is_some() {
             let seq = self.bump_nav_seq();
             if let Some(worker) = &self.worker {
@@ -212,18 +273,29 @@ impl BrowserPane {
             old.shutdown();
         }
         self.worker_task = None;
+        self.resize_task = None;
         self.worker_seq = self.worker_seq.wrapping_add(1);
         let worker_id = self.worker_seq;
+        self.last_dark_mode = self.state.read(cx).palette().is_dark;
+        self.last_synced_desktop_vp =
+            (self.viewport == DeviceViewport::Desktop).then_some((viewport.0, viewport.1));
         let svg_renderer = cx.svg_renderer();
-        let (worker, rx) =
-            match SessionWorker::spawn(worker_id, seq, url, viewport, self.visible, svg_renderer) {
-                Ok(pair) => pair,
-                Err(err) => {
-                    self.replace_surface(EngineSurface::Idle, cx);
-                    self.toast(err, true, cx);
-                    return;
-                }
-            };
+        let (worker, rx) = match SessionWorker::spawn(
+            worker_id,
+            seq,
+            url,
+            viewport,
+            self.last_dark_mode,
+            self.visible,
+            svg_renderer,
+        ) {
+            Ok(pair) => pair,
+            Err(err) => {
+                self.replace_surface(EngineSurface::Idle, cx);
+                self.toast(err, true, cx);
+                return;
+            }
+        };
         self.worker = Some(worker);
         self.worker_task = Some(cx.spawn(async move |this, cx| {
             while let Some(batch) = rx.recv().await {
@@ -271,11 +343,11 @@ impl BrowserPane {
         {
             self.find_matches = Some(count);
         }
-        if let Some((seq, outcome)) = batch.inspect
+        if let Some((seq, chat_key, outcome)) = batch.inspect
             && self.nav_seq == seq
         {
             match outcome {
-                Ok(el) => self.push_inspected_context(el, cx),
+                Ok(el) => self.push_inspected_context(chat_key, el, cx),
                 Err(err) => self.toast(err, true, cx),
             }
         }
@@ -289,7 +361,9 @@ impl BrowserPane {
         self.bump_nav_seq();
         self.find_seq = self.find_seq.wrapping_add(1);
         self.worker_task = None;
+        self.resize_task = None;
         self.find_task = None;
+        self.last_synced_desktop_vp = None;
         self.can_go_back = false;
         self.can_go_forward = false;
         self.find_matches = None;

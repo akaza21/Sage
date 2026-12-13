@@ -16,6 +16,7 @@ mod diff_actions;
 mod diff_view;
 mod file_list;
 mod file_peek;
+mod header_model;
 mod loaders;
 mod new_tab;
 mod new_tab_lists;
@@ -94,6 +95,7 @@ pub(super) struct AgentRightPane {
     pub(super) ask_input: Entity<InputState>,
     pub(super) new_tab_url_input: Entity<InputState>,
     pub(super) selected_artifact_id: Option<String>,
+    focus_tracker: header_model::RightPaneFocusTracker,
     db_artifacts: artifact_store::DbArtifactsCache,
     artifact_annotations: artifact_annotations::ArtifactAnnotationsState,
     artifact_editor: artifact_editor::ArtifactEditorState,
@@ -189,6 +191,15 @@ impl AgentRightPane {
         cx.on_release(|this, cx| drop_cached_file_image(this.file_cache.take(), cx))
             .detach();
 
+        let focus_tracker = {
+            let s = state.read(cx);
+            header_model::RightPaneFocusTracker::new(
+                s.right_pane_open,
+                s.right_pane_lens,
+                s.artifacts_revision,
+                s.active_chat_id.clone(),
+            )
+        };
         Self {
             state,
             browser: None,
@@ -218,6 +229,7 @@ impl AgentRightPane {
             ask_input,
             new_tab_url_input,
             selected_artifact_id: None,
+            focus_tracker,
             db_artifacts: artifact_store::DbArtifactsCache::default(),
             artifact_annotations,
             artifact_editor,

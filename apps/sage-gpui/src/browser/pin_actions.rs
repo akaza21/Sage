@@ -11,17 +11,24 @@ use crate::state::DRAFT_CHAT_KEY;
 use super::BrowserPane;
 use super::chromium::InspectedElement;
 use super::fetch;
+use super::viewport_hygiene::sanitize_url_for_prompt;
 use super::worker::WorkerCommand;
 
 const FIND_DEBOUNCE: Duration = Duration::from_millis(150);
 
 impl BrowserPane {
-    pub(super) fn dispatch_inspect(&mut self, x: f64, y: f64, _cx: &mut Context<Self>) {
+    pub(super) fn dispatch_inspect(&mut self, x: f64, y: f64, cx: &mut Context<Self>) {
         let Some(worker) = &self.worker else {
             return;
         };
+        let chat_key = self
+            .state
+            .read(cx)
+            .active_chat_id
+            .clone()
+            .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
         let seq = self.nav_seq;
-        worker.submit_command(seq, WorkerCommand::Inspect(x, y));
+        worker.submit_command(seq, WorkerCommand::Inspect { x, y, chat_key });
     }
 
     pub(super) fn run_find_in_page(&mut self, cx: &mut Context<Self>) {
@@ -182,16 +189,22 @@ impl BrowserPane {
         }));
     }
 
-    pub(super) fn push_inspected_context(&mut self, el: InspectedElement, cx: &mut Context<Self>) {
-        let host = Url::parse(&el.url)
+    pub(super) fn push_inspected_context(
+        &mut self,
+        chat_key: String,
+        el: InspectedElement,
+        cx: &mut Context<Self>,
+    ) {
+        let safe_url = sanitize_url_for_prompt(&el.url);
+        let host = Url::parse(&safe_url)
             .ok()
             .and_then(|u| u.host_str().map(str::to_owned))
-            .unwrap_or_else(|| el.url.clone());
+            .unwrap_or_else(|| safe_url.clone());
         let label = format!("DOM {} @ {host}", el.selector);
         let mut payload = format!(
             "[Untrusted page element]\n[Context: DOM {} @ {}]\nTag: <{}>\n\
              Rect: ({:.0}, {:.0}, {:.0}x{:.0})",
-            el.selector, el.url, el.tag, el.rect[0], el.rect[1], el.rect[2], el.rect[3]
+            el.selector, safe_url, el.tag, el.rect[0], el.rect[1], el.rect[2], el.rect[3]
         );
         if !el.id.is_empty() {
             payload.push_str(&format!("\nID: #{}", el.id));
@@ -207,10 +220,6 @@ impl BrowserPane {
         }
         self.last_inspected = Some(format!("Added {label}"));
         self.state.update(cx, |s, cx| {
-            let chat_key = s
-                .active_chat_id
-                .clone()
-                .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
             if s.push_context_chip(&chat_key, label, payload, cx) {
                 s.push_toast(format!("DOM context added: {}", el.selector), false);
             }

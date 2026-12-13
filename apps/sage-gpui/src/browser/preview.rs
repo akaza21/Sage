@@ -67,15 +67,25 @@ pub(super) fn render_preview_surface(
             .into_any_element();
     }
 
+    let surface_bounds = pane.surface_bounds.clone();
     let base = v_flex()
         .id("browser-preview-scroll")
+        .relative()
         .flex_1()
         .min_h_0()
         .w_full()
         .bg(p.window)
         .when(pane.annotate_active, |el| {
             el.border_t_1().border_color(p.accent)
-        });
+        })
+        .child(
+            canvas(
+                move |bounds, _, _| surface_bounds.set(Some(bounds)),
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        );
     if matches!(pane.surface, EngineSurface::Live(_)) {
         base.child(content).into_any_element()
     } else {

@@ -317,7 +317,7 @@ fn wait_for_devtools_ws(stderr: ChildStderr) -> Result<String, String> {
 fn resolve_page_target_ws(browser_ws: &str) -> Result<String, String> {
     let (addr, host_hdr, _) = parse_loopback_ws_url(browser_ws)?;
     let req = format!("GET /json/list HTTP/1.1\r\nHost: {host_hdr}\r\nConnection: close\r\n\r\n");
-    for _ in 0..10 {
+    for _ in 0..25 {
         if let Ok(mut stream) = TcpStream::connect_timeout(&addr, HTTP_TIMEOUT) {
             let _ = stream.set_read_timeout(Some(HTTP_TIMEOUT));
             let _ = stream.set_write_timeout(Some(HTTP_TIMEOUT));
@@ -329,7 +329,7 @@ fn resolve_page_target_ws(browser_ws: &str) -> Result<String, String> {
                 }
             }
         }
-        thread::sleep(Duration::from_millis(100));
+        thread::sleep(Duration::from_millis(35));
     }
     Err("No inspectable Chromium page target found on /json/list".to_owned())
 }

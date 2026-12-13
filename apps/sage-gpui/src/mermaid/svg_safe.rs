@@ -9,7 +9,6 @@ use super::sanitize::{contains_unsafe_uri_or_path, has_inline_event_handler};
 
 const DEFAULT_SVG_SIZE: (f32, f32) = (640.0, 360.0);
 pub(super) const MAX_SVG_DIMENSION: f32 = 4096.0;
-pub(super) const MAX_DISPLAY_W: f32 = 1040.0;
 pub(super) const MAX_DISPLAY_H: f32 = 640.0;
 const HIDPI_SCALE: f32 = 2.0;
 const MAX_SVG_DEPTH: usize = 48;
@@ -323,21 +322,27 @@ pub(super) fn parse_svg_dimensions(svg: &str) -> (f32, f32) {
     }
 }
 
+const MAX_RASTER_EDGE: f32 = 3200.0;
+const MAX_RASTER_PIXELS: f32 = 3_500_000.0;
+
 fn raster_target_size(width: f32, height: f32) -> (i32, i32) {
     let (w, h) = (width.max(1.0), height.max(1.0));
-    let (dw, dh) = (w.clamp(160.0, MAX_DISPLAY_W), h.clamp(96.0, MAX_DISPLAY_H));
-    let fit = (dw / w).min(dh / h);
-    let (tw, th) = (
-        (w * fit).clamp(1.0, MAX_DISPLAY_W),
-        (h * fit).clamp(1.0, MAX_DISPLAY_H),
-    );
+    let mut px_w = (w * HIDPI_SCALE).max(160.0);
+    let mut px_h = (h * HIDPI_SCALE).max(96.0);
+    let edge_scale = (MAX_RASTER_EDGE / px_w)
+        .min(MAX_RASTER_EDGE / px_h)
+        .min(1.0);
+    px_w *= edge_scale;
+    px_h *= edge_scale;
+    let area = px_w * px_h;
+    if area > MAX_RASTER_PIXELS {
+        let area_scale = (MAX_RASTER_PIXELS / area).sqrt();
+        px_w *= area_scale;
+        px_h *= area_scale;
+    }
     (
-        (tw * HIDPI_SCALE)
-            .round()
-            .clamp(1.0, MAX_DISPLAY_W * HIDPI_SCALE) as i32,
-        (th * HIDPI_SCALE)
-            .round()
-            .clamp(1.0, MAX_DISPLAY_H * HIDPI_SCALE) as i32,
+        px_w.round().clamp(1.0, MAX_RASTER_EDGE) as i32,
+        px_h.round().clamp(1.0, MAX_RASTER_EDGE) as i32,
     )
 }
 

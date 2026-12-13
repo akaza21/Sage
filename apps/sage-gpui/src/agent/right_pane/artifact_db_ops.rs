@@ -10,6 +10,7 @@ use crate::state::{RightPaneLens, WorkbenchState};
 
 use super::AgentRightPane;
 use super::artifacts::suggest_artifact_path;
+use super::header_model::resolve_artifact_update_focus;
 
 impl AgentRightPane {
     pub(super) fn on_workbench_state_changed(
@@ -18,21 +19,79 @@ impl AgentRightPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (pending, preview_visible, preview_tab_open, sync_artifacts) =
-            state.update(cx, |s, _| {
-                let pending = s.pending_preview_url.take();
-                let tab_open = s.right_pane_tabs.contains(&RightPaneLens::Preview)
-                    || s.right_pane_lens == RightPaneLens::Preview;
-                let visible = pending.is_some()
-                    || (s.window_mode == sage_domain::chat::WorkbenchWindowMode::Agent
-                        && s.right_pane_open
-                        && s.right_pane_lens == RightPaneLens::Preview);
-                let sync_art = matches!(
+        let prev_open = self.focus_tracker.last_open;
+        let prev_lens = self.focus_tracker.last_lens;
+        let prev_rev = self.focus_tracker.last_artifacts_rev;
+        let prev_chat = self.focus_tracker.last_chat_id.clone();
+
+        let (
+            pending,
+            preview_visible,
+            preview_tab_open,
+            sync_artifacts,
+            cur_open,
+            cur_lens,
+            cur_rev,
+            cur_chat,
+            explicit_focus,
+        ) = state.update(cx, |s, _| {
+            let rev_bumped = s.artifacts_revision > prev_rev;
+            let same_chat = s.active_chat_id == prev_chat;
+            let explicit = s.pending_focus_artifact.is_some();
+            if rev_bumped && same_chat {
+                let res = resolve_artifact_update_focus(
+                    prev_open,
+                    prev_lens,
                     s.right_pane_lens,
-                    RightPaneLens::Artifacts | RightPaneLens::NewTab
+                    explicit,
                 );
-                (pending, visible, tab_open, sync_art)
-            });
+                if res.next_lens != s.right_pane_lens {
+                    s.right_pane_lens = res.next_lens;
+                    if !s.right_pane_tabs.contains(&RightPaneLens::Artifacts) {
+                        s.right_pane_tabs.push(RightPaneLens::Artifacts);
+                    }
+                }
+            }
+            let pending = s.pending_preview_url.take();
+            let tab_open = s.right_pane_tabs.contains(&RightPaneLens::Preview)
+                || s.right_pane_lens == RightPaneLens::Preview;
+            let visible = pending.is_some()
+                || (s.window_mode == sage_domain::chat::WorkbenchWindowMode::Agent
+                    && s.right_pane_open
+                    && s.right_pane_lens == RightPaneLens::Preview);
+            let sync_art = matches!(
+                s.right_pane_lens,
+                RightPaneLens::Artifacts | RightPaneLens::NewTab
+            );
+            (
+                pending,
+                visible,
+                tab_open,
+                sync_art,
+                s.right_pane_open,
+                s.right_pane_lens,
+                s.artifacts_revision,
+                s.active_chat_id.clone(),
+                explicit,
+            )
+        });
+
+        if cur_chat != prev_chat {
+            self.focus_tracker.unread_artifacts = false;
+        } else if cur_rev > prev_rev {
+            let res = resolve_artifact_update_focus(prev_open, prev_lens, cur_lens, explicit_focus);
+            if res.mark_unread {
+                self.focus_tracker.unread_artifacts = true;
+            } else if cur_lens == RightPaneLens::Artifacts {
+                self.focus_tracker.unread_artifacts = false;
+            }
+        } else if cur_open && cur_lens == RightPaneLens::Artifacts {
+            self.focus_tracker.unread_artifacts = false;
+        }
+        self.focus_tracker.last_open = cur_open;
+        self.focus_tracker.last_lens = cur_lens;
+        self.focus_tracker.last_artifacts_rev = cur_rev;
+        self.focus_tracker.last_chat_id = cur_chat;
         if sync_artifacts {
             self.sync_db_artifacts_async(cx);
         }
