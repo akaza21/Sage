@@ -37,6 +37,7 @@ use self::right_pane::AgentRightPane;
 pub use self::right_pane::artifact_model as artifact_surface;
 pub(crate) use self::right_pane::collect_chat_artifacts;
 use self::sidebar::AgentSidebar;
+pub use self::sidebar::equalizer_bar_frames;
 pub(crate) use self::widgets::{render_failure_banner, render_tool_row};
 
 const ICON_RAIL_PX: f32 = 48.0;

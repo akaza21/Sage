@@ -45,6 +45,7 @@ use self::inbox_projection::collect_done_rows;
 use self::list::ListViewParams;
 use self::menus::{PopoverRenderCtx, SidebarPopover, render_popover};
 use self::rail::{RailProps, render_icon_rail};
+pub use self::row_actions::equalizer_bar_frames;
 use self::state_ops::SidebarSnapshot;
 
 pub(super) const MAX_RAIL_CHATS: usize = 100;

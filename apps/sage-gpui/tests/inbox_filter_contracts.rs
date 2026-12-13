@@ -18,7 +18,7 @@ use std::path::PathBuf;
 use gpui::{AppContext as _, TestAppContext, VisualTestContext};
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::repository::{ProjectRepositoryStatus, RootRepositoryStatus};
-use sage_gpui::agent::AgentView;
+use sage_gpui::agent::{AgentView, equalizer_bar_frames};
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::shell::register_keybindings;
 use sage_gpui::state::{SidebarRailTab, WorkbenchState};
@@ -223,4 +223,42 @@ fn agent_sidebar_renders_all_inbox_modes_branch_pills_and_archived_search(cx: &m
     let _ = fs::remove_dir_all(profile);
     let _ = fs::remove_dir_all(repo_a);
     let _ = fs::remove_dir_all(repo_b);
+}
+
+#[test]
+fn equalizer_bar_frames_breathe_within_bounds_and_separate_bars() {
+    let phases = [0.0_f32, 0.25, 0.5, 0.75];
+    let samples: Vec<[(f32, f32); 3]> = phases.into_iter().map(equalizer_bar_frames).collect();
+
+    for &frames in &samples {
+        for (h, opacity) in frames {
+            assert!((3.5..=11.5).contains(&h), "height out of bounds: {h}");
+            assert!(
+                (0.5..=1.0).contains(&opacity),
+                "opacity out of bounds: {opacity}"
+            );
+        }
+        assert!((frames[0].0 - frames[1].0).abs() > 0.25);
+        assert!((frames[1].0 - frames[2].0).abs() > 0.25);
+        assert!((frames[0].0 - frames[2].0).abs() > 0.25);
+    }
+
+    for bar in 0..3 {
+        let min_h = samples
+            .iter()
+            .map(|s| s[bar].0)
+            .fold(f32::INFINITY, f32::min);
+        let max_h = samples
+            .iter()
+            .map(|s| s[bar].0)
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!(max_h - min_h > 3.0, "bar {bar} did not animate enough");
+    }
+
+    for edge in [-0.25_f32, 1.25, f32::NAN, f32::INFINITY] {
+        for (h, opacity) in equalizer_bar_frames(edge) {
+            assert!(h.is_finite() && (3.5..=11.5).contains(&h));
+            assert!(opacity.is_finite() && (0.5..=1.0).contains(&opacity));
+        }
+    }
 }

@@ -1,8 +1,11 @@
 //! Hover `More` menu trigger, inline rename row, and hover overlays for sidebar chat rows.
 
+use std::time::Duration;
+
 use gpui::{
-    AnyElement, Context, Entity, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, deferred, div, px,
+    Animation, AnimationExt as _, AnyElement, Context, Entity, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _,
+    Styled as _, deferred, div, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
@@ -48,31 +51,48 @@ pub(super) fn render_branch_pill(
         )
 }
 
-pub(super) fn render_equalizer(palette: SagePalette) -> impl IntoElement {
+const EQUALIZER_PERIOD: Duration = Duration::from_millis(1400);
+const EQUALIZER_PHASE_OFFSETS: [f32; 3] = [0.52, 0.52 - 1.0 / 3.0, 0.52 - 2.0 / 3.0];
+const EQUALIZER_MIN_H: f32 = 3.5;
+const EQUALIZER_MAX_H: f32 = 11.5;
+const EQUALIZER_MIN_OPACITY: f32 = 0.55;
+const EQUALIZER_MAX_OPACITY: f32 = 1.0;
+
+pub fn equalizer_bar_frames(phase: f32) -> [(f32, f32); 3] {
+    let base = if phase.is_finite() {
+        phase.rem_euclid(1.0)
+    } else {
+        0.0
+    };
+    EQUALIZER_PHASE_OFFSETS.map(|offset| {
+        let wave = 0.5 + 0.5 * ((base + offset) * std::f32::consts::TAU).sin();
+        let height = EQUALIZER_MIN_H + wave * (EQUALIZER_MAX_H - EQUALIZER_MIN_H);
+        let opacity =
+            EQUALIZER_MIN_OPACITY + wave * (EQUALIZER_MAX_OPACITY - EQUALIZER_MIN_OPACITY);
+        (height, opacity)
+    })
+}
+
+pub(super) fn render_equalizer(chat_id: &str, palette: SagePalette) -> impl IntoElement {
+    let accent = palette.accent;
     h_flex()
         .h(px(12.0))
         .gap(px(2.0))
         .items_end()
-        .child(
-            div()
-                .w(px(2.0))
-                .h(px(6.0))
-                .rounded_full()
-                .bg(palette.accent),
-        )
-        .child(
-            div()
-                .w(px(2.0))
-                .h(px(11.0))
-                .rounded_full()
-                .bg(palette.accent),
-        )
-        .child(
-            div()
-                .w(px(2.0))
-                .h(px(8.0))
-                .rounded_full()
-                .bg(palette.accent),
+        .with_animation(
+            SharedString::from(format!("working-eq-{chat_id}")),
+            Animation::new(EQUALIZER_PERIOD).repeat(),
+            move |container, phase| {
+                container.children(equalizer_bar_frames(phase).into_iter().map(
+                    move |(height, opacity)| {
+                        div()
+                            .w(px(2.0))
+                            .h(px(height))
+                            .rounded_full()
+                            .bg(accent.opacity(opacity))
+                    },
+                ))
+            },
         )
 }
 

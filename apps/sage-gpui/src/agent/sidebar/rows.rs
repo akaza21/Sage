@@ -115,7 +115,7 @@ impl AgentSidebar {
                 .text_color(palette.warning)
                 .into_any_element()
         } else if working {
-            render_equalizer(palette).into_any_element()
+            render_equalizer(&chat.id, palette).into_any_element()
         } else if is_done {
             Icon::new(IconName::CircleCheck)
                 .size(px(13.5))
