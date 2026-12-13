@@ -329,10 +329,7 @@ struct StreamEmitPayload {
 }
 
 fn parse_kind_dto(raw: &str) -> Option<ArtifactKindDto> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "markdown" => Some(ArtifactKindDto::Markdown),
-        "diagram" => Some(ArtifactKindDto::Diagram),
-        "html" => Some(ArtifactKindDto::Html),
-        _ => None,
-    }
+    sage_core::artifacts::ArtifactKind::parse(raw)
+        .ok()
+        .map(Into::into)
 }

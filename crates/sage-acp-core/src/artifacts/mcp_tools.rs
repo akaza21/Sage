@@ -48,6 +48,11 @@ pub fn execute_artifact_tool<S: ArtifactRepository>(
                 Some(explicit) => explicit.to_owned(),
                 None => uuid::Uuid::new_v4().to_string(),
             };
+            let summary = if args.summary.trim().is_empty() {
+                args.title.clone()
+            } else {
+                args.summary
+            };
             let record = store
                 .create_artifact(&CreateArtifactInput {
                     project_id: project_id.to_owned(),
@@ -56,8 +61,9 @@ pub fn execute_artifact_tool<S: ArtifactRepository>(
                     id,
                     title: args.title,
                     kind,
+                    language: args.language,
                     content: args.content,
-                    summary: args.summary,
+                    summary,
                     actionable: args.actionable.unwrap_or(false),
                     now_ms,
                 })

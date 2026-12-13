@@ -4,6 +4,7 @@ pub const MAX_ARTIFACT_ID_BYTES: usize = 64;
 pub const MAX_SEGMENT_BYTES: usize = 128;
 pub const MAX_TITLE_BYTES: usize = 160;
 pub const MAX_SUMMARY_BYTES: usize = 400;
+pub const MAX_LANGUAGE_BYTES: usize = 32;
 pub const MAX_CONTENT_BYTES: usize = 512 * 1024;
 pub const MAX_ARTIFACTS_PER_CHAT: usize = 128;
 pub const MAX_VERSIONS_PER_ARTIFACT: i64 = 200;
@@ -15,18 +16,30 @@ pub const MAX_ANNOTATION_COMMENT_BYTES: usize = 2048;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArtifactKind {
     Markdown,
-    Diagram,
+    Mermaid,
+    Svg,
     Html,
+    Csv,
+    Code,
+    Image,
+    Audio,
+    Video,
 }
 
 impl ArtifactKind {
     pub fn parse(value: &str) -> AppResult<Self> {
-        match value {
+        match value.trim().to_ascii_lowercase().as_str() {
             "markdown" => Ok(Self::Markdown),
-            "diagram" => Ok(Self::Diagram),
+            "mermaid" | "diagram" => Ok(Self::Mermaid),
+            "svg" => Ok(Self::Svg),
             "html" => Ok(Self::Html),
+            "csv" => Ok(Self::Csv),
+            "code" => Ok(Self::Code),
+            "image" => Ok(Self::Image),
+            "audio" => Ok(Self::Audio),
+            "video" => Ok(Self::Video),
             _ => Err(AppError::InvalidRequest(
-                "artifact kind must be one of markdown, diagram, or html".into(),
+                "artifact kind must be one of markdown, mermaid, svg, html, csv, code, image, audio, or video".into(),
             )),
         }
     }
@@ -34,16 +47,28 @@ impl ArtifactKind {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Markdown => "markdown",
-            Self::Diagram => "diagram",
+            Self::Mermaid => "mermaid",
+            Self::Svg => "svg",
             Self::Html => "html",
+            Self::Csv => "csv",
+            Self::Code => "code",
+            Self::Image => "image",
+            Self::Audio => "audio",
+            Self::Video => "video",
         }
     }
 
     pub const fn extension(self) -> &'static str {
         match self {
             Self::Markdown => "md",
-            Self::Diagram => "mmd",
+            Self::Mermaid => "mmd",
+            Self::Svg => "svg",
             Self::Html => "html",
+            Self::Csv => "csv",
+            Self::Code => "txt",
+            Self::Image => "img",
+            Self::Audio => "audio",
+            Self::Video => "video",
         }
     }
 }
@@ -56,6 +81,7 @@ pub struct CreateArtifactInput {
     pub id: String,
     pub title: String,
     pub kind: ArtifactKind,
+    pub language: Option<String>,
     pub content: String,
     pub summary: String,
     pub actionable: bool,
@@ -90,6 +116,7 @@ pub struct ArtifactSummary {
     pub turn_id: Option<String>,
     pub title: String,
     pub kind: ArtifactKind,
+    pub language: Option<String>,
     pub summary: String,
     pub actionable: bool,
     pub version: i64,

@@ -14,6 +14,7 @@ pub fn coalesce_backend_events(events: Vec<BackendEvent>) -> Vec<BackendEvent> {
         return events;
     }
     let mut seen_projections: HashSet<(String, String)> = HashSet::new();
+    let mut seen_artifacts: HashSet<(String, String)> = HashSet::new();
     let mut seen_models: HashSet<String> = HashSet::new();
     let mut seen_resync = false;
     let mut seen_harnesses = false;
@@ -30,6 +31,10 @@ pub fn coalesce_backend_events(events: Vec<BackendEvent>) -> Vec<BackendEvent> {
                 project_id,
                 chat_id,
             } => seen_projections.insert((project_id.clone(), chat_id.clone())),
+            BackendEvent::ArtifactsChanged {
+                project_id,
+                chat_id,
+            } => seen_artifacts.insert((project_id.clone(), chat_id.clone())),
             BackendEvent::Resync => {
                 let first = !seen_resync;
                 seen_resync = true;

@@ -34,6 +34,7 @@ fn creates_updates_lists_and_mirrors_files_under_profile_dir() {
             id: "arch-plan".into(),
             title: "Architecture Plan".into(),
             kind: ArtifactKind::Markdown,
+            language: None,
             content: "# Plan\n\nStep 1".into(),
             summary: "High-level rollout plan".into(),
             actionable: true,
@@ -108,6 +109,7 @@ fn enforces_bounds_and_caps_fail_closed() {
             id: "a1".into(),
             title: too_long_title,
             kind: ArtifactKind::Markdown,
+            language: None,
             content: "hi".into(),
             summary: "ok".into(),
             actionable: false,
@@ -124,7 +126,8 @@ fn enforces_bounds_and_caps_fail_closed() {
             turn_id: None,
             id: "a1".into(),
             title: "ok".into(),
-            kind: ArtifactKind::Diagram,
+            kind: ArtifactKind::Mermaid,
+            language: None,
             content: "flowchart LR\nA-->B".into(),
             summary: too_long_summary,
             actionable: false,
@@ -142,6 +145,7 @@ fn enforces_bounds_and_caps_fail_closed() {
             id: "a1".into(),
             title: "ok".into(),
             kind: ArtifactKind::Html,
+            language: None,
             content: too_big_content,
             summary: "ok".into(),
             actionable: false,
@@ -159,6 +163,7 @@ fn enforces_bounds_and_caps_fail_closed() {
                 id: format!("art-{i}"),
                 title: format!("Artifact {i}"),
                 kind: ArtifactKind::Markdown,
+                language: None,
                 content: "body".into(),
                 summary: "sum".into(),
                 actionable: false,
@@ -175,6 +180,7 @@ fn enforces_bounds_and_caps_fail_closed() {
             id: "art-overflow".into(),
             title: "Overflow".into(),
             kind: ArtifactKind::Markdown,
+            language: None,
             content: "body".into(),
             summary: "sum".into(),
             actionable: false,
@@ -224,6 +230,7 @@ fn annotation_lifecycle_filters_unresolved_and_tracks_resolved() {
             id: "plan".into(),
             title: "Plan".into(),
             kind: ArtifactKind::Markdown,
+            language: None,
             content: "## Phase 1\nUse SQLite.".into(),
             summary: "DB plan".into(),
             actionable: true,
@@ -273,4 +280,113 @@ fn annotation_lifecycle_filters_unresolved_and_tracks_resolved() {
             .annotations
             .is_empty()
     );
+    assert!(
+        store
+            .list_annotations("p1", "c1", "plan")
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn supports_all_rich_kinds_and_migrates_legacy_three_kind_schema() {
+    let root = temp_dir("legacy-migration");
+    let db_path = root.join("artifacts.db");
+    {
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE chat_artifacts (
+                id TEXT NOT NULL,
+                project_id TEXT NOT NULL,
+                chat_id TEXT NOT NULL,
+                turn_id TEXT,
+                title TEXT NOT NULL,
+                kind TEXT NOT NULL CHECK(kind IN ('markdown', 'diagram', 'html')),
+                summary TEXT NOT NULL,
+                actionable INTEGER NOT NULL DEFAULT 0 CHECK(actionable IN (0, 1)),
+                version INTEGER NOT NULL DEFAULT 1 CHECK(version >= 1 AND version <= 20),
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (project_id, chat_id, id)
+            ) STRICT;
+            CREATE TABLE artifact_versions (
+                project_id TEXT NOT NULL,
+                chat_id TEXT NOT NULL,
+                artifact_id TEXT NOT NULL,
+                version INTEGER NOT NULL CHECK(version >= 1 AND version <= 20),
+                title TEXT NOT NULL,
+                summary TEXT NOT NULL,
+                content TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                PRIMARY KEY (project_id, chat_id, artifact_id, version),
+                FOREIGN KEY (project_id, chat_id, artifact_id)
+                    REFERENCES chat_artifacts (project_id, chat_id, id)
+                    ON DELETE CASCADE
+            ) STRICT;
+            CREATE TABLE artifact_annotations (
+                id TEXT NOT NULL,
+                project_id TEXT NOT NULL,
+                chat_id TEXT NOT NULL,
+                artifact_id TEXT NOT NULL,
+                version INTEGER NOT NULL CHECK(version >= 1 AND version <= 20),
+                quote TEXT NOT NULL,
+                anchor TEXT NOT NULL,
+                comment TEXT NOT NULL,
+                resolved INTEGER NOT NULL DEFAULT 0 CHECK(resolved IN (0, 1)),
+                created_at INTEGER NOT NULL,
+                resolved_at INTEGER,
+                PRIMARY KEY (project_id, chat_id, artifact_id, id),
+                FOREIGN KEY (project_id, chat_id, artifact_id)
+                    REFERENCES chat_artifacts (project_id, chat_id, id)
+                    ON DELETE CASCADE
+            ) STRICT;
+            INSERT INTO chat_artifacts
+                (id, project_id, chat_id, turn_id, title, kind, summary, actionable, version, created_at, updated_at)
+                VALUES ('legacy-diag', 'p1', 'c1', NULL, 'Old Diagram', 'diagram', 'Legacy', 0, 1, 10, 10);
+            INSERT INTO artifact_versions
+                (project_id, chat_id, artifact_id, version, title, summary, content, created_at)
+                VALUES ('p1', 'c1', 'legacy-diag', 1, 'Old Diagram', 'Legacy', 'graph TD; A-->B;', 10);",
+        )
+        .unwrap();
+    }
+
+    let store = ArtifactStore::open_in_directory(&root).unwrap();
+    let migrated = store
+        .read_artifact("p1", "c1", "legacy-diag", None)
+        .unwrap();
+    assert_eq!(migrated.summary.kind, ArtifactKind::Mermaid);
+    assert_eq!(migrated.summary.language, None);
+
+    let all_kinds = [
+        ("k-md", ArtifactKind::Markdown, None),
+        ("k-mmd", ArtifactKind::Mermaid, None),
+        ("k-svg", ArtifactKind::Svg, None),
+        ("k-html", ArtifactKind::Html, None),
+        ("k-csv", ArtifactKind::Csv, None),
+        ("k-code", ArtifactKind::Code, Some("rust")),
+        ("k-img", ArtifactKind::Image, None),
+        ("k-aud", ArtifactKind::Audio, None),
+        ("k-vid", ArtifactKind::Video, None),
+    ];
+    for (idx, (id, kind, lang)) in all_kinds.into_iter().enumerate() {
+        let rec = store
+            .create_artifact(&CreateArtifactInput {
+                project_id: "p1".into(),
+                chat_id: "c1".into(),
+                turn_id: None,
+                id: id.into(),
+                title: format!("Title {id}"),
+                kind,
+                language: lang.map(str::to_owned),
+                content: format!("payload-{id}"),
+                summary: format!("summary-{id}"),
+                actionable: false,
+                now_ms: 100 + idx as i64,
+            })
+            .unwrap();
+        assert_eq!(rec.summary.kind, kind);
+        assert_eq!(rec.summary.language.as_deref(), lang);
+    }
+    assert_eq!(store.list_artifacts("p1", "c1").unwrap().len(), 10);
+    let _ = fs::remove_dir_all(root);
 }

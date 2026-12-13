@@ -21,7 +21,7 @@ pub(super) fn list_artifacts(
     let counts = annotation_counts_for_chat(connection, project_id, chat_id)?;
     let mut statement = connection
         .prepare(
-            "SELECT id, turn_id, title, kind, summary, actionable, version, created_at, updated_at
+            "SELECT id, turn_id, title, kind, language, summary, actionable, version, created_at, updated_at
              FROM chat_artifacts
              WHERE project_id = ?1 AND chat_id = ?2
              ORDER BY updated_at DESC, rowid DESC
@@ -37,11 +37,12 @@ pub(super) fn list_artifacts(
                     row.get::<_, Option<String>>(1)?,
                     row.get::<_, String>(2)?,
                     row.get::<_, String>(3)?,
-                    row.get::<_, String>(4)?,
-                    row.get::<_, i64>(5)? != 0,
-                    row.get::<_, i64>(6)?,
+                    row.get::<_, Option<String>>(4)?,
+                    row.get::<_, String>(5)?,
+                    row.get::<_, i64>(6)? != 0,
                     row.get::<_, i64>(7)?,
                     row.get::<_, i64>(8)?,
+                    row.get::<_, i64>(9)?,
                 ))
             },
         )
@@ -49,8 +50,18 @@ pub(super) fn list_artifacts(
 
     let mut items = Vec::new();
     for row in rows {
-        let (id, turn_id, title, kind_str, summary, actionable, version, created_at, updated_at) =
-            row.db()?;
+        let (
+            id,
+            turn_id,
+            title,
+            kind_str,
+            language,
+            summary,
+            actionable,
+            version,
+            created_at,
+            updated_at,
+        ) = row.db()?;
         let kind = ArtifactKind::parse(&kind_str)?;
         let (unresolved, resolved) = counts.get(&id).copied().unwrap_or((0, 0));
         items.push(ArtifactSummary {
@@ -60,6 +71,7 @@ pub(super) fn list_artifacts(
             turn_id,
             title,
             kind,
+            language,
             summary,
             actionable,
             version,
@@ -84,31 +96,41 @@ pub(super) fn read_artifact(
     validate_path_segment("chat_id", chat_id, MAX_SEGMENT_BYTES)?;
     validate_artifact_id(artifact_id)?;
 
-    let (turn_id, title, kind_str, summary, actionable, latest_version, created_at, updated_at) =
-        connection
-            .query_row(
-                "SELECT turn_id, title, kind, summary, actionable, version, created_at, updated_at
-                 FROM chat_artifacts
-                 WHERE project_id = ?1 AND chat_id = ?2 AND id = ?3",
-                params![project_id, chat_id, artifact_id],
-                |row| {
-                    Ok((
-                        row.get::<_, Option<String>>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, String>(2)?,
-                        row.get::<_, String>(3)?,
-                        row.get::<_, i64>(4)? != 0,
-                        row.get::<_, i64>(5)?,
-                        row.get::<_, i64>(6)?,
-                        row.get::<_, i64>(7)?,
-                    ))
-                },
-            )
-            .optional()
-            .db()?
-            .ok_or_else(|| {
-                AppError::InvalidRequest(format!("artifact '{artifact_id}' was not found"))
-            })?;
+    let (
+        turn_id,
+        title,
+        kind_str,
+        language,
+        summary,
+        actionable,
+        latest_version,
+        created_at,
+        updated_at,
+    ) = connection
+        .query_row(
+            "SELECT turn_id, title, kind, language, summary, actionable, version, created_at, updated_at
+             FROM chat_artifacts
+             WHERE project_id = ?1 AND chat_id = ?2 AND id = ?3",
+            params![project_id, chat_id, artifact_id],
+            |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, i64>(5)? != 0,
+                    row.get::<_, i64>(6)?,
+                    row.get::<_, i64>(7)?,
+                    row.get::<_, i64>(8)?,
+                ))
+            },
+        )
+        .optional()
+        .db()?
+        .ok_or_else(|| {
+            AppError::InvalidRequest(format!("artifact '{artifact_id}' was not found"))
+        })?;
     let kind = ArtifactKind::parse(&kind_str)?;
     let requested_version = version.unwrap_or(latest_version);
     if !(1..=MAX_VERSIONS_PER_ARTIFACT).contains(&requested_version) {
@@ -149,6 +171,7 @@ pub(super) fn read_artifact(
             turn_id,
             title,
             kind,
+            language,
             summary,
             actionable,
             version: latest_version,

@@ -28,6 +28,7 @@ pub trait ArtifactCapability: Send + Sync {
 }
 
 pub const AGENTS_MCP_SERVER_NAME: &str = "sage-agents";
+pub const ARTIFACTS_MCP_SERVER_NAME: &str = "sage-artifacts";
 
 pub(crate) const AGENTS_TOOL_NAMES: &[&str] = &[
     "sage_list_harnesses",

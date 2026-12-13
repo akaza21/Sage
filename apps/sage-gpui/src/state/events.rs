@@ -246,6 +246,19 @@ impl WorkbenchState {
                 }
                 self.schedule_rail_refresh(cx);
             }
+            BackendEvent::ArtifactsChanged {
+                project_id,
+                chat_id,
+            } => {
+                if self
+                    .active_project
+                    .as_ref()
+                    .is_some_and(|p| p.id == project_id)
+                    && self.visible_chat_ids().iter().any(|id| id == &chat_id)
+                {
+                    self.projection_revision = self.projection_revision.wrapping_add(1);
+                }
+            }
             BackendEvent::HarnessesUpdated => {
                 self.harnesses = self.runtime.harness_definitions();
                 self.sync_selected_harness_and_model(None);

@@ -20,7 +20,8 @@ CREATE TABLE IF NOT EXISTS chat_artifacts (
     chat_id TEXT NOT NULL,
     turn_id TEXT,
     title TEXT NOT NULL,
-    kind TEXT NOT NULL CHECK(kind IN ('markdown', 'diagram', 'html')),
+    kind TEXT NOT NULL CHECK(kind IN ('markdown', 'mermaid', 'svg', 'html', 'csv', 'code', 'image', 'audio', 'video', 'diagram')),
+    language TEXT,
     summary TEXT NOT NULL,
     actionable INTEGER NOT NULL DEFAULT 0 CHECK(actionable IN (0, 1)),
     version INTEGER NOT NULL DEFAULT 1 CHECK(version >= 1 AND version <= 200),
@@ -82,27 +83,46 @@ pub(super) fn configure_connection(connection: &Connection) -> AppResult<()> {
         )
         .db()?;
     connection.execute_batch(SCHEMA_SQL).db()?;
-    upgrade_legacy_version_cap(connection)?;
+    upgrade_schema_if_needed(connection)?;
     Ok(())
 }
 
-/// Existing artifact databases created before version 200 carry a `<= 20`
-/// SQLite `CHECK` constraint on `version`. Rebuild the 3 tables in place once
-/// when detected so older artifacts keep updating smoothly past v20.
-fn upgrade_legacy_version_cap(connection: &Connection) -> AppResult<()> {
-    let legacy: bool = connection
+/// Upgrades legacy artifact databases whose `chat_artifacts` table has either
+/// the old `version <= 20` cap, the old 3-kind `CHECK` constraint, or lacks
+/// the optional `language` column.
+fn upgrade_schema_if_needed(connection: &Connection) -> AppResult<()> {
+    let table_sql: String = connection
         .query_row(
-            "SELECT EXISTS(
-               SELECT 1 FROM sqlite_master
-               WHERE type='table' AND name='chat_artifacts' AND sql LIKE '%version <= 20%'
-             )",
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='chat_artifacts'",
             [],
             |row| row.get(0),
         )
         .db()?;
-    if !legacy {
+    let has_language = has_column(connection, "chat_artifacts", "language")?;
+    let needs_rebuild = table_sql.contains("version <= 20") || !table_sql.contains("'mermaid'");
+    if !needs_rebuild {
+        if !has_language {
+            connection
+                .execute_batch("ALTER TABLE chat_artifacts ADD COLUMN language TEXT;")
+                .db()?;
+        }
         return Ok(());
     }
+    let language_expr = if has_language { "language" } else { "NULL" };
+    let copy_sql = format!(
+        "INSERT INTO chat_artifacts
+             (id, project_id, chat_id, turn_id, title, kind, language, summary, actionable, version, created_at, updated_at)
+         SELECT id, project_id, chat_id, turn_id, title,
+                CASE WHEN kind = 'diagram' THEN 'mermaid' ELSE kind END,
+                {language_expr}, summary, actionable, version, created_at, updated_at
+         FROM chat_artifacts_old;
+         INSERT INTO artifact_versions SELECT * FROM artifact_versions_old;
+         INSERT INTO artifact_annotations SELECT * FROM artifact_annotations_old;
+         DROP TABLE artifact_annotations_old;
+         DROP TABLE artifact_versions_old;
+         DROP TABLE chat_artifacts_old;
+         COMMIT;"
+    );
     connection
         .execute_batch("PRAGMA foreign_keys = OFF;")
         .db()?;
@@ -116,15 +136,7 @@ fn upgrade_legacy_version_cap(connection: &Connection) -> AppResult<()> {
              DROP INDEX IF EXISTS idx_artifact_annotations_unresolved;",
         )?;
         connection.execute_batch(SCHEMA_SQL)?;
-        connection.execute_batch(
-            "INSERT INTO chat_artifacts SELECT * FROM chat_artifacts_old;
-             INSERT INTO artifact_versions SELECT * FROM artifact_versions_old;
-             INSERT INTO artifact_annotations SELECT * FROM artifact_annotations_old;
-             DROP TABLE artifact_annotations_old;
-             DROP TABLE artifact_versions_old;
-             DROP TABLE chat_artifacts_old;
-             COMMIT;",
-        )
+        connection.execute_batch(&copy_sql)
     })();
     if let Err(err) = step {
         let _ = connection.execute_batch("ROLLBACK; PRAGMA foreign_keys = ON;");
@@ -132,6 +144,20 @@ fn upgrade_legacy_version_cap(connection: &Connection) -> AppResult<()> {
     }
     connection.execute_batch("PRAGMA foreign_keys = ON;").db()?;
     Ok(())
+}
+
+fn has_column(connection: &Connection, table: &str, column: &str) -> AppResult<bool> {
+    let mut stmt = connection
+        .prepare(&format!("PRAGMA table_info({table})"))
+        .db()?;
+    let mut rows = stmt.query([]).db()?;
+    while let Some(row) = rows.next().db()? {
+        let name: String = row.get(1).db()?;
+        if name == column {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub(super) fn reject_sidecar_aliases(database_path: &Path) -> AppResult<()> {

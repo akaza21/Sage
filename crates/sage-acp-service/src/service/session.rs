@@ -17,6 +17,7 @@ pub(super) struct PreparedActivation {
     #[cfg(windows)]
     pub(super) browser_mcp_guard: Option<super::host::McpListenerGuard>,
     pub(super) agents_mcp_guard: Option<super::host::McpListenerGuard>,
+    pub(super) artifacts_mcp_guard: Option<super::host::McpListenerGuard>,
     #[cfg(any(debug_assertions, feature = "diagnostics"))]
     pub(super) harness_version: String,
 }
@@ -204,6 +205,7 @@ impl AcpService {
         let agents_mcp_guard = self
             .agents_host()
             .and_then(|host| host.attach_agents_mcp(&self.database, &owner, &mut mcp));
+        let artifacts_mcp_guard = self.attach_artifacts_mcp(&owner, &mut mcp);
         let runtime = admitted
             .into_factory(project_root, mcp)
             .construct(owner.runtime_epoch, owner.session_id.clone())
@@ -216,6 +218,7 @@ impl AcpService {
             #[cfg(windows)]
             browser_mcp_guard,
             agents_mcp_guard,
+            artifacts_mcp_guard,
             #[cfg(any(debug_assertions, feature = "diagnostics"))]
             harness_version,
         })

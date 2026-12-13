@@ -1,3 +1,4 @@
+pub mod artifacts_mcp;
 mod attached_context;
 mod attached_context_artifact;
 mod attached_context_render;
@@ -14,6 +15,13 @@ pub mod test_support;
 mod transcript_quote;
 mod turn_undo;
 
+pub use artifacts_mcp::{
+    ARTIFACTS_MCP_BRIDGE_ARG, ARTIFACTS_MCP_SERVER_NAME, ArtifactsChangedNotice, ArtifactsMcpPort,
+    ArtifactsMcpServer, ArtifactsMcpTcpHost, ArtifactsNoticeSink, ArtifactsPortError,
+    CreateArtifactArgs, CreateArtifactResult, PatchArtifactArgs, ReadArtifactArgs,
+    StoreArtifactsPort, UpdateArtifactArgs, UpdateArtifactResult, artifacts_mcp_tools,
+    run_artifacts_mcp_bridge_if_requested, validate_artifact_payload,
+};
 pub use attached_context::{
     AttachedContext, AttachedContextError, AttachedContexts, BrowserElementRefusal,
     BrowserPageContext, BrowserPageKind, DiffLineCommentContext, DiffLineCommentKind, DiffLineSide,

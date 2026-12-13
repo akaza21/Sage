@@ -8,8 +8,9 @@ use super::types::{
     validate_artifact_id, validate_content, validate_path_segment, validate_single_line_text,
 };
 use sage_core::artifacts::{
-    ArtifactRecord, CreateArtifactInput, MAX_ARTIFACTS_PER_CHAT, MAX_SEGMENT_BYTES,
-    MAX_SUMMARY_BYTES, MAX_TITLE_BYTES, MAX_VERSIONS_PER_ARTIFACT, UpdateArtifactInput,
+    ArtifactKind, ArtifactRecord, CreateArtifactInput, MAX_ARTIFACTS_PER_CHAT, MAX_LANGUAGE_BYTES,
+    MAX_SEGMENT_BYTES, MAX_SUMMARY_BYTES, MAX_TITLE_BYTES, MAX_VERSIONS_PER_ARTIFACT,
+    UpdateArtifactInput,
 };
 
 pub(super) fn create_artifact(
@@ -21,6 +22,13 @@ pub(super) fn create_artifact(
     validate_artifact_id(&input.id)?;
     let title = validate_single_line_text("title", &input.title, MAX_TITLE_BYTES, false)?;
     let summary = validate_single_line_text("summary", &input.summary, MAX_SUMMARY_BYTES, true)?;
+    let language = match input.language.as_deref() {
+        Some(raw) => {
+            let normalized = validate_single_line_text("language", raw, MAX_LANGUAGE_BYTES, true)?;
+            (!normalized.is_empty()).then_some(normalized)
+        }
+        None => None,
+    };
     validate_content(&input.content)?;
 
     let tx = connection
@@ -39,7 +47,7 @@ pub(super) fn create_artifact(
 
     let next_version = match existing {
         Some((existing_kind, current_version)) => {
-            if existing_kind != input.kind.as_str() {
+            if ArtifactKind::parse(&existing_kind)? != input.kind {
                 return Err(AppError::InvalidRequest(format!(
                     "artifact '{}' already exists with kind '{existing_kind}'",
                     input.id
@@ -56,10 +64,11 @@ pub(super) fn create_artifact(
                 "UPDATE chat_artifacts
                  SET turn_id = COALESCE(?4, turn_id),
                      title = ?5,
-                     summary = ?6,
-                     actionable = ?7,
-                     version = ?8,
-                     updated_at = ?9
+                     language = COALESCE(?6, language),
+                     summary = ?7,
+                     actionable = ?8,
+                     version = ?9,
+                     updated_at = ?10
                  WHERE project_id = ?1 AND chat_id = ?2 AND id = ?3",
                 params![
                     &input.project_id,
@@ -67,6 +76,7 @@ pub(super) fn create_artifact(
                     &input.id,
                     input.turn_id.as_deref(),
                     &title,
+                    language.as_deref(),
                     &summary,
                     i64::from(input.actionable),
                     version,
@@ -91,8 +101,8 @@ pub(super) fn create_artifact(
             }
             tx.execute(
                 "INSERT INTO chat_artifacts
-                 (id, project_id, chat_id, turn_id, title, kind, summary, actionable, version, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9, ?9)",
+                 (id, project_id, chat_id, turn_id, title, kind, language, summary, actionable, version, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1, ?10, ?10)",
                 params![
                     &input.id,
                     &input.project_id,
@@ -100,6 +110,7 @@ pub(super) fn create_artifact(
                     input.turn_id.as_deref(),
                     &title,
                     input.kind.as_str(),
+                    language.as_deref(),
                     &summary,
                     i64::from(input.actionable),
                     input.now_ms

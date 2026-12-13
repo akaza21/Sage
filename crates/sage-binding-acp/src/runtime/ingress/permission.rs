@@ -280,6 +280,8 @@ const BUILTIN_SAGE_BROWSER_TOOLS: [&str; 10] = [
 fn is_builtin_sage_mcp_tool(server: &str, tool: &str) -> bool {
     (server == BUILTIN_SAGE_MCP_SERVER
         && (sage_acp_core::is_artifact_tool(tool) || BUILTIN_SAGE_BROWSER_TOOLS.contains(&tool)))
+        || (server == sage_acp_core::ARTIFACTS_MCP_SERVER_NAME
+            && sage_acp_core::is_artifact_tool(tool))
         || (server == sage_acp_core::AGENTS_MCP_SERVER_NAME && sage_acp_core::is_agents_tool(tool))
 }
 

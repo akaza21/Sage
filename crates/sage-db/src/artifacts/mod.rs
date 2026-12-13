@@ -15,9 +15,9 @@ use rusqlite::Connection;
 use sage_core::error::{AppError, AppResult};
 
 use crate::error::SqliteResultExt;
-use sage_core::artifacts::{
-    ArtifactAnnotation, ArtifactKind, ArtifactRecord, ArtifactSummary, CreateAnnotationInput,
-    CreateArtifactInput, UpdateArtifactInput,
+pub use sage_core::artifacts::{
+    ArtifactAnnotation, ArtifactKind, ArtifactRecord, ArtifactSummary, ArtifactVersionSummary,
+    CreateAnnotationInput, CreateArtifactInput, UpdateArtifactInput,
 };
 
 #[derive(Debug, Clone)]
@@ -111,6 +111,16 @@ impl ArtifactStore {
         record.summary.file_path =
             self.existing_file_path(project_id, chat_id, &record.summary.id, record.summary.kind)?;
         Ok(record)
+    }
+
+    pub fn list_annotations(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+        artifact_id: &str,
+    ) -> AppResult<Vec<ArtifactAnnotation>> {
+        let connection = self.lock()?;
+        annotations::list_annotations(&connection, project_id, chat_id, artifact_id)
     }
 
     pub fn create_annotation(

@@ -7,16 +7,29 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "lowercase")]
 pub enum ArtifactKindDto {
     Markdown,
-    Diagram,
+    #[serde(alias = "diagram")]
+    Mermaid,
+    Svg,
     Html,
+    Csv,
+    Code,
+    Image,
+    Audio,
+    Video,
 }
 
 impl From<ArtifactKind> for ArtifactKindDto {
     fn from(kind: ArtifactKind) -> Self {
         match kind {
             ArtifactKind::Markdown => Self::Markdown,
-            ArtifactKind::Diagram => Self::Diagram,
+            ArtifactKind::Mermaid => Self::Mermaid,
+            ArtifactKind::Svg => Self::Svg,
             ArtifactKind::Html => Self::Html,
+            ArtifactKind::Csv => Self::Csv,
+            ArtifactKind::Code => Self::Code,
+            ArtifactKind::Image => Self::Image,
+            ArtifactKind::Audio => Self::Audio,
+            ArtifactKind::Video => Self::Video,
         }
     }
 }
@@ -84,6 +97,8 @@ pub struct ArtifactSummaryDto {
     pub turn_id: Option<String>,
     pub title: String,
     pub kind: ArtifactKindDto,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
     pub summary: String,
     pub actionable: bool,
     pub version: i64,
@@ -103,6 +118,7 @@ impl From<ArtifactSummary> for ArtifactSummaryDto {
             turn_id: item.turn_id,
             title: item.title,
             kind: item.kind.into(),
+            language: item.language,
             summary: item.summary,
             actionable: item.actionable,
             version: item.version,
@@ -187,11 +203,14 @@ pub struct ArtifactStreamEventV1 {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct CreateArtifactToolArgs {
-    #[serde(default)]
+    #[serde(default, alias = "artifact_id")]
     pub id: Option<String>,
     pub title: String,
     pub kind: String,
+    #[serde(default)]
+    pub language: Option<String>,
     pub content: String,
+    #[serde(default)]
     pub summary: String,
     #[serde(default)]
     pub actionable: Option<bool>,

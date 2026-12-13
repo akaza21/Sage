@@ -1,0 +1,499 @@
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpStream;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
+use std::time::Duration;
+
+use sage_acp_core::{McpAdmission, McpEnv, McpServerDescriptor};
+use sage_acp_service::{
+    ARTIFACTS_MCP_BRIDGE_ARG, ARTIFACTS_MCP_SERVER_NAME, ArtifactsChangedNotice,
+    ArtifactsMcpServer, ArtifactsMcpTcpHost, StoreArtifactsPort,
+};
+use sage_core::artifacts::{CreateAnnotationInput, MAX_CONTENT_BYTES};
+use sage_db::artifacts::{ArtifactKind, ArtifactStore};
+use serde_json::{Value, json};
+
+fn temp_profile(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "sage-artifacts-mcp-{name}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn tcp_rpc(stream: &mut TcpStream, reader: &mut BufReader<TcpStream>, req: &Value) -> Value {
+    let line = serde_json::to_string(req).unwrap();
+    stream.write_all(line.as_bytes()).unwrap();
+    stream.write_all(b"\n").unwrap();
+    stream.flush().unwrap();
+    let mut reply = String::new();
+    let n = reader.read_line(&mut reply).unwrap();
+    assert!(n > 0, "expected JSON-RPC reply line");
+    serde_json::from_str(reply.trim()).unwrap()
+}
+
+fn direct_call(server: &ArtifactsMcpServer<StoreArtifactsPort>, name: &str, args: Value) -> Value {
+    let req = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": { "name": name, "arguments": args }
+    });
+    let raw = server
+        .handle(serde_json::to_string(&req).unwrap().as_bytes())
+        .expect("JSON-RPC response");
+    serde_json::from_slice(&raw).unwrap()
+}
+
+#[test]
+fn mcp_jsonrpc_lifecycle_persists_rich_kinds_versions_annotations_and_notices() {
+    let dir = temp_profile("lifecycle");
+    let store = ArtifactStore::open_in_directory(&dir).unwrap();
+    let notices: Arc<Mutex<Vec<ArtifactsChangedNotice>>> = Arc::new(Mutex::new(Vec::new()));
+    let notices_sink = Arc::clone(&notices);
+    let sink_slot = Arc::new(Mutex::new(Some(
+        Arc::new(move |ev: ArtifactsChangedNotice| {
+            notices_sink.lock().unwrap().push(ev);
+        }) as sage_acp_service::ArtifactsNoticeSink,
+    )));
+
+    let port = Arc::new(StoreArtifactsPort::new(
+        store.clone(),
+        "proj-1",
+        "chat-1",
+        Arc::clone(&sink_slot),
+    ));
+    let server = Arc::new(ArtifactsMcpServer::new(port));
+    let host = ArtifactsMcpTcpHost::bind().unwrap();
+    let addr = host.addr().to_owned();
+    let token = host.token().to_owned();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_thread = Arc::clone(&stop);
+    let srv_thread = Arc::clone(&server);
+    let handle = std::thread::spawn(move || {
+        host.serve(srv_thread, stop_thread, || true);
+    });
+
+    // Unauthenticated / wrong-token connections must be closed immediately with no reply.
+    {
+        let mut bad = TcpStream::connect(&addr).unwrap();
+        bad.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        bad.write_all(b"wrong-bearer-token\n").unwrap();
+        bad.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n")
+            .unwrap();
+        bad.flush().unwrap();
+        let mut reader = BufReader::new(bad);
+        let mut line = String::new();
+        assert_eq!(reader.read_line(&mut line).unwrap_or(0), 0);
+    }
+
+    // Authenticated loopback connection exercises full MCP JSON-RPC lifecycle.
+    let mut tcp = TcpStream::connect(&addr).unwrap();
+    tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    tcp.write_all(format!("{token}\n").as_bytes()).unwrap();
+    tcp.flush().unwrap();
+    let mut reader = BufReader::new(tcp.try_clone().unwrap());
+
+    let init = tcp_rpc(
+        &mut tcp,
+        &mut reader,
+        &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }),
+    );
+    assert_eq!(
+        init["result"]["serverInfo"]["name"],
+        ARTIFACTS_MCP_SERVER_NAME
+    );
+    let instructions = init["result"]["instructions"].as_str().unwrap();
+    assert!(instructions.contains("mermaid") && instructions.contains("ASCII"));
+
+    let listed = tcp_rpc(
+        &mut tcp,
+        &mut reader,
+        &json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+    );
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
+    for expected in [
+        "sage_create_artifact",
+        "sage_update_artifact",
+        "sage_patch_artifact",
+        "sage_list_artifacts",
+        "sage_read_artifact",
+    ] {
+        assert!(names.contains(&expected), "missing MCP tool {expected}");
+    }
+    let create_tool = tools
+        .iter()
+        .find(|t| t["name"] == "sage_create_artifact")
+        .unwrap();
+    let desc = create_tool["description"].as_str().unwrap();
+    assert!(desc.contains("mermaid") && desc.contains("svg") && desc.contains("ASCII"));
+    let kind_enum: Vec<&str> = create_tool["inputSchema"]["properties"]["kind"]["enum"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert_eq!(
+        kind_enum,
+        vec![
+            "markdown", "mermaid", "svg", "html", "csv", "code", "image", "audio", "video"
+        ]
+    );
+
+    // Create mermaid, csv, html, and code artifacts over MCP TCP.
+    let created_mmd = tcp_rpc(
+        &mut tcp,
+        &mut reader,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+                "name": "sage_create_artifact",
+                "arguments": {
+                    "artifact_id": "arch-flow",
+                    "title": "System Architecture",
+                    "kind": "mermaid",
+                    "content": "flowchart LR\n  UI --> Runtime\n  Runtime --> SQLite",
+                    "summary": "Core dataflow"
+                }
+            }
+        }),
+    );
+    assert_eq!(created_mmd["result"]["isError"], false);
+    assert_eq!(
+        created_mmd["result"]["structuredContent"]["artifact_id"],
+        "arch-flow"
+    );
+    assert_eq!(created_mmd["result"]["structuredContent"]["version"], 1);
+    assert_eq!(
+        created_mmd["result"]["structuredContent"]["kind"],
+        "mermaid"
+    );
+
+    for (id, kind, content, lang) in [
+        ("metrics-csv", "csv", "metric,value\nlatency_ms,12\n", None),
+        (
+            "preview-html",
+            "html",
+            "<h1>Live Report</h1><p>OK</p>",
+            None,
+        ),
+        (
+            "snippet-rs",
+            "code",
+            "pub fn answer() -> u32 { 42 }",
+            Some("rust"),
+        ),
+    ] {
+        let mut args = json!({
+            "artifact_id": id,
+            "title": format!("Title {id}"),
+            "kind": kind,
+            "content": content
+        });
+        if let Some(l) = lang {
+            args["language"] = json!(l);
+        }
+        let resp = tcp_rpc(
+            &mut tcp,
+            &mut reader,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": { "name": "sage_create_artifact", "arguments": args }
+            }),
+        );
+        assert_eq!(
+            resp["result"]["isError"], false,
+            "failed creating {kind}: {resp}"
+        );
+        assert_eq!(resp["result"]["structuredContent"]["kind"], kind);
+    }
+
+    // Add a user highlight annotation directly in artifacts.db, then read via MCP.
+    store
+        .create_annotation(&CreateAnnotationInput {
+            id: "ann-1".into(),
+            project_id: "proj-1".into(),
+            chat_id: "chat-1".into(),
+            artifact_id: "arch-flow".into(),
+            version: Some(1),
+            quote: "Runtime --> SQLite".into(),
+            anchor: "line:3".into(),
+            comment: "Add WAL checkpoint label".into(),
+            now_ms: 500,
+        })
+        .unwrap();
+
+    let read_v1 = tcp_rpc(
+        &mut tcp,
+        &mut reader,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": {
+                "name": "sage_read_artifact",
+                "arguments": { "artifact_id": "arch-flow" }
+            }
+        }),
+    );
+    assert_eq!(read_v1["result"]["isError"], false);
+    let unresolved = read_v1["result"]["structuredContent"]["unresolvedAnnotations"]
+        .as_array()
+        .unwrap();
+    assert_eq!(unresolved.len(), 1);
+    assert_eq!(unresolved[0]["comment"], "Add WAL checkpoint label");
+
+    // Update to v2 and resolve the user annotation.
+    let updated = tcp_rpc(
+        &mut tcp,
+        &mut reader,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "tools/call",
+            "params": {
+                "name": "sage_update_artifact",
+                "arguments": {
+                    "artifact_id": "arch-flow",
+                    "content": "flowchart LR\n  UI --> Runtime\n  Runtime -->|WAL| SQLite",
+                    "summary": "Added WAL label",
+                    "resolved_annotation_ids": ["ann-1"]
+                }
+            }
+        }),
+    );
+    assert_eq!(updated["result"]["isError"], false);
+    assert_eq!(updated["result"]["structuredContent"]["version"], 2);
+    assert_eq!(
+        updated["result"]["structuredContent"]["unresolved_annotation_count"],
+        0
+    );
+
+    // Verify SQLite persistence across versions and list/isolation contracts.
+    let db_v1 = store
+        .read_artifact("proj-1", "chat-1", "arch-flow", Some(1))
+        .unwrap();
+    let db_v2 = store
+        .read_artifact("proj-1", "chat-1", "arch-flow", Some(2))
+        .unwrap();
+    assert_eq!(db_v1.summary.kind, ArtifactKind::Mermaid);
+    assert_eq!(db_v2.versions.len(), 2);
+    assert!(db_v2.content.contains("WAL"));
+    assert!(db_v2.unresolved_annotations.is_empty());
+
+    let listed_artifacts = tcp_rpc(
+        &mut tcp,
+        &mut reader,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "tools/call",
+            "params": { "name": "sage_list_artifacts", "arguments": {} }
+        }),
+    );
+    assert_eq!(
+        listed_artifacts["result"]["structuredContent"]["artifacts"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+
+    // Cross-chat isolation: chat-2 cannot see chat-1's artifacts.
+    let other_server = ArtifactsMcpServer::new(Arc::new(StoreArtifactsPort::new(
+        store.clone(),
+        "proj-1",
+        "chat-2",
+        Arc::new(Mutex::new(None)),
+    )));
+    let other_list = direct_call(&other_server, "sage_list_artifacts", json!({}));
+    assert!(
+        other_list["result"]["structuredContent"]["artifacts"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    // Notices fired for all 4 creates + 1 update = 5 notices scoped to (proj-1, chat-1).
+    let captured = notices.lock().unwrap();
+    assert_eq!(captured.len(), 5);
+    assert!(
+        captured
+            .iter()
+            .all(|n| n.project_id == "proj-1" && n.chat_id == "chat-1")
+    );
+    assert_eq!(captured.last().unwrap().version, 2);
+
+    stop.store(true, Ordering::Release);
+    drop(reader);
+    drop(tcp);
+    handle.join().unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn mcp_boundary_rejects_unsafe_svg_html_file_uri_and_unc_payloads() {
+    let store = ArtifactStore::open_in_memory().unwrap();
+    let server = ArtifactsMcpServer::new(Arc::new(StoreArtifactsPort::new(
+        store.clone(),
+        "proj-sec",
+        "chat-sec",
+        Arc::new(Mutex::new(None)),
+    )));
+
+    let oversized = "a".repeat(MAX_CONTENT_BYTES + 1);
+    let bad_cases = [
+        ("svg", r#"<svg><image href="file:///etc/passwd"/></svg>"#),
+        (
+            "svg",
+            r#"<svg><image href="\\evil-server\share\leak.png"/></svg>"#,
+        ),
+        ("svg", r#"<svg><script>alert(1)</script></svg>"#),
+        ("svg", r#"<svg onload="alert(1)"></svg>"#),
+        ("svg", r#"<svg><a href="javascript:alert(1)">x</a></svg>"#),
+        (
+            "svg",
+            r#"<svg><foreignObject><div>hi</div></foreignObject></svg>"#,
+        ),
+        ("html", r#"<img src="file:///C:/Windows/win.ini">"#),
+        ("html", r#"<a href="\\fileserver\secret\doc.txt">leak</a>"#),
+        ("html", r#"<iframe src="C:\Users\secret.txt"></iframe>"#),
+        ("image", r#"file:///C:/secret.png"#),
+        ("markdown", oversized.as_str()),
+    ];
+
+    for (idx, (kind, payload)) in bad_cases.into_iter().enumerate() {
+        let resp = direct_call(
+            &server,
+            "sage_create_artifact",
+            json!({
+                "artifact_id": format!("bad-{idx}"),
+                "title": format!("Bad {idx}"),
+                "kind": kind,
+                "content": payload
+            }),
+        );
+        assert_eq!(
+            resp["result"]["isError"], true,
+            "expected rejection for kind={kind} case={idx}: {resp}"
+        );
+    }
+    assert!(
+        store
+            .list_artifacts("proj-sec", "chat-sec")
+            .unwrap()
+            .is_empty()
+    );
+
+    // Clean SVG & HTML payloads pass boundary validation and persist cleanly.
+    let ok_svg = direct_call(
+        &server,
+        "sage_create_artifact",
+        json!({
+            "artifact_id": "good-svg",
+            "title": "Clean SVG",
+            "kind": "svg",
+            "content": r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 40"><rect width="100" height="40" rx="6"/></svg>"#
+        }),
+    );
+    assert_eq!(ok_svg["result"]["isError"], false);
+    assert_eq!(
+        store.list_artifacts("proj-sec", "chat-sec").unwrap().len(),
+        1
+    );
+}
+
+#[test]
+fn mcp_admission_exposes_sage_artifacts_across_claude_codex_pi_and_acp() {
+    let store = ArtifactStore::open_in_memory().unwrap();
+    let notices: Arc<Mutex<Vec<ArtifactsChangedNotice>>> = Arc::new(Mutex::new(Vec::new()));
+    let notices_sink = Arc::clone(&notices);
+    let sink_slot = Arc::new(Mutex::new(Some(
+        Arc::new(move |ev: ArtifactsChangedNotice| {
+            notices_sink.lock().unwrap().push(ev);
+        }) as sage_acp_service::ArtifactsNoticeSink,
+    )));
+
+    let port = Arc::new(StoreArtifactsPort::new(
+        store.clone(),
+        "proj-all",
+        "chat-all",
+        sink_slot,
+    ));
+    let host = ArtifactsMcpTcpHost::bind().unwrap();
+    let env = host
+        .child_env()
+        .into_iter()
+        .map(|(k, v)| McpEnv::new(k, v))
+        .collect();
+    let mut admission = McpAdmission::default();
+    admission.set_artifact_capability(port);
+    admission
+        .push_server(McpServerDescriptor::Stdio {
+            name: ARTIFACTS_MCP_SERVER_NAME.into(),
+            command: if cfg!(windows) {
+                r"C:\Program Files\Sage\sage-gpui.exe".into()
+            } else {
+                "/usr/local/bin/sage-gpui".into()
+            },
+            args: vec![ARTIFACTS_MCP_BRIDGE_ARG.into()],
+            env,
+        })
+        .unwrap();
+
+    // 1. Claude Code config + auto-allowed tool list.
+    let claude_json = admission.claude_config().unwrap().unwrap();
+    assert!(claude_json.contains(ARTIFACTS_MCP_SERVER_NAME));
+    assert!(claude_json.contains(ARTIFACTS_MCP_BRIDGE_ARG));
+    let allowed = admission.claude_artifact_allowed_tools().unwrap();
+    assert!(allowed.contains("mcp__sage-artifacts__sage_create_artifact"));
+
+    // 2. Codex config + env exclusion.
+    let codex_cfg = admission.codex_config().unwrap().unwrap();
+    assert_eq!(
+        codex_cfg["mcp_servers"][ARTIFACTS_MCP_SERVER_NAME]["default_tools_approval_mode"],
+        "approve"
+    );
+    let excluded = codex_cfg["shell_environment_policy"]["exclude"]
+        .as_array()
+        .unwrap();
+    assert!(excluded.iter().any(|v| v == "SAGE_ARTIFACTS_MCP_TOKEN"));
+
+    // 3. Standard ACP / Antigravity wire descriptor.
+    let wire = admission.wire();
+    assert_eq!(wire.len(), 1);
+    assert_eq!(wire[0]["name"], ARTIFACTS_MCP_SERVER_NAME);
+    assert_eq!(wire[0]["args"][0], ARTIFACTS_MCP_BRIDGE_ARG);
+
+    // 4. Pi direct ArtifactCapability seam persists and notifies identically.
+    let cap = admission.artifact_capability().unwrap();
+    let pi_res = cap
+        .call(
+            "sage_create_artifact",
+            json!({
+                "artifact_id": "pi-table",
+                "title": "Pi CSV",
+                "kind": "csv",
+                "content": "a,b\n1,2"
+            }),
+        )
+        .unwrap();
+    assert_eq!(pi_res["version"], 1);
+    assert_eq!(
+        store.list_artifacts("proj-all", "chat-all").unwrap().len(),
+        1
+    );
+    assert_eq!(notices.lock().unwrap().len(), 1);
+}

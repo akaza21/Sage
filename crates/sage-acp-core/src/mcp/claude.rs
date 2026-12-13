@@ -132,6 +132,20 @@ impl McpAdmission {
                     .map(|tool| format!("mcp__sage-agents__{tool}")),
             );
         }
+        let has_artifacts = self.servers.iter().any(|server| {
+            matches!(
+                server,
+                McpServerDescriptor::Stdio { name, .. }
+                    if name == crate::host_tools::ARTIFACTS_MCP_SERVER_NAME
+            )
+        });
+        if has_artifacts {
+            allowed.extend(
+                ARTIFACT_TOOL_NAMES
+                    .iter()
+                    .map(|tool| format!("mcp__sage-artifacts__{tool}")),
+            );
+        }
         (!allowed.is_empty()).then(|| allowed.join(","))
     }
 }

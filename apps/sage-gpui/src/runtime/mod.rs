@@ -5,6 +5,7 @@
 //! & bounded walks), and `git.rs` (Git CLI facade).
 
 mod acp;
+mod artifacts;
 mod chats;
 mod discovery;
 mod event_batch;
@@ -63,6 +64,10 @@ pub use passwords::{
     CredentialSource, ExternalCliStatus, ExternalVaultProvider, OriginCredential,
     exact_autofill_origin, probe_external_vault_clis,
 };
+pub use sage_core::artifacts::{
+    ArtifactAnnotation, ArtifactKind, ArtifactRecord, ArtifactSummary, ArtifactVersionSummary,
+    CreateAnnotationInput, CreateArtifactInput, UpdateArtifactInput,
+};
 pub use workspace::{
     MAX_EXPLORER_ENTRIES, MAX_GIT_CHANGES, MAX_SEARCH_MATCHES, SearchHit, validate_safe_svg_bytes,
 };
@@ -71,6 +76,10 @@ pub use workspace::{
 #[derive(Debug, Clone)]
 pub enum BackendEvent {
     ProjectionChanged {
+        project_id: String,
+        chat_id: String,
+    },
+    ArtifactsChanged {
         project_id: String,
         chat_id: String,
     },
@@ -251,6 +260,7 @@ impl BackendRuntime {
             )
         })?;
         acp.enable_agents_mcp();
+        artifacts::wire_artifacts_mcp(&acp, &events);
         acp.acknowledge_projection_bootstrap();
 
         let harnesses = HarnessCatalog::with_registry(registry);

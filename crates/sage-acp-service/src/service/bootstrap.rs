@@ -86,6 +86,8 @@ impl AcpService {
             browser_attachments: sage_browser::BrowserAttachments::default(),
             host: configuration.host_config.host,
             agents_mcp: AtomicBool::new(false),
+            artifacts_mcp: AtomicBool::new(false),
+            artifacts_notice_sink: Arc::new(std::sync::Mutex::new(None)),
             browser_enabled: AtomicBool::new(false),
             database,
             journal,

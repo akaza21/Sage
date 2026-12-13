@@ -5,7 +5,7 @@ pub fn artifact_mcp_tools() -> Vec<Value> {
     vec![
         json!({
             "name": "sage_create_artifact",
-            "description": "Create local Sage artifact (markdown/diagram/html). Use sage_create_artifact over ASCII diagrams or long Markdown; outline with [Section placeholder] and fill via sage_patch_artifact.",
+            "description": "Create a rich local Sage artifact (markdown, mermaid, svg, html, csv, code, image, audio, video). ALWAYS use kind 'mermaid', 'svg', or 'html' for architecture/flow/sequence/ER/UI diagrams instead of ASCII text boxes.",
             "annotations": {
                 "destructiveHint": false,
                 "openWorldHint": false
@@ -23,8 +23,12 @@ pub fn artifact_mcp_tools() -> Vec<Value> {
                     },
                     "kind": {
                         "type": "string",
-                        "enum": ["markdown", "diagram", "html"],
-                        "description": "markdown, diagram (Mermaid), or html."
+                        "enum": ["markdown", "mermaid", "svg", "html", "csv", "code", "image", "audio", "video"],
+                        "description": "Artifact format kind."
+                    },
+                    "language": {
+                        "type": "string",
+                        "description": "Optional language tag for code artifacts (e.g. rust, typescript, sql)."
                     },
                     "content": {
                         "type": "string",
@@ -32,7 +36,7 @@ pub fn artifact_mcp_tools() -> Vec<Value> {
                     },
                     "summary": {
                         "type": "string",
-                        "description": format!("1-line summary (max {MAX_SUMMARY_BYTES} B).")
+                        "description": format!("Optional 1-line summary (max {MAX_SUMMARY_BYTES} B).")
                     },
                     "actionable": {
                         "type": "boolean",
@@ -43,7 +47,7 @@ pub fn artifact_mcp_tools() -> Vec<Value> {
                         "description": "Open in right pane (default true)."
                     }
                 },
-                "required": ["title", "kind", "content", "summary"],
+                "required": ["title", "kind", "content"],
                 "additionalProperties": false
             }
         }),

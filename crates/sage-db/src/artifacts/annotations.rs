@@ -160,6 +160,9 @@ pub(super) fn list_annotations(
     chat_id: &str,
     artifact_id: &str,
 ) -> AppResult<Vec<ArtifactAnnotation>> {
+    validate_path_segment("project_id", project_id, MAX_SEGMENT_BYTES)?;
+    validate_path_segment("chat_id", chat_id, MAX_SEGMENT_BYTES)?;
+    validate_artifact_id(artifact_id)?;
     let mut stmt = connection
         .prepare(
             "SELECT id, version, quote, anchor, comment, resolved, created_at, resolved_at

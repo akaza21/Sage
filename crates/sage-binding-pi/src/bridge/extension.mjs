@@ -368,19 +368,33 @@ export default function sageBridge(pi) {
       const specs = [
         [
           "sage_create_artifact",
-          "Create a local rich artifact in Sage (markdown, diagram, or html). ALWAYS call sage_create_artifact instead of printing ASCII/Unicode box diagrams or long walls of Markdown/plan text inline in chat replies. For long documents, draft an outline with [Section placeholder] lines immediately using a stable id, then fill sections live via sage_patch_artifact.",
+          "Create a rich local artifact in Sage (markdown, mermaid, svg, html, csv, code, image, audio, video). ALWAYS use kind 'mermaid', 'svg', or 'html' for architecture/flow/sequence/ER/UI diagrams instead of ASCII/Unicode text boxes.",
           {
             type: "object",
             properties: {
               id: { type: "string" },
               title: { type: "string" },
-              kind: { type: "string", enum: ["markdown", "diagram", "html"] },
+              kind: {
+                type: "string",
+                enum: [
+                  "markdown",
+                  "mermaid",
+                  "svg",
+                  "html",
+                  "csv",
+                  "code",
+                  "image",
+                  "audio",
+                  "video",
+                ],
+              },
+              language: { type: "string" },
               content: { type: "string" },
               summary: { type: "string" },
               actionable: { type: "boolean" },
               open: { type: "boolean" },
             },
-            required: ["title", "kind", "content", "summary"],
+            required: ["title", "kind", "content"],
             additionalProperties: false,
           },
         ],
