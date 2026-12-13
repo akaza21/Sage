@@ -1,21 +1,19 @@
 //! Passwords & Autofill section for `SettingsView`: external CLI provider selector and
-//! zero-exposure local encrypted password vault management.
+//! zero-exposure local encrypted password vault management in Linear card grammar.
 
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, PathPromptOptions,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
+    AnyElement, Context, IntoElement, ParentElement, PathPromptOptions, SharedString, Styled,
+    Window, div, prelude::FluentBuilder, px,
 };
-use gpui_component::{
-    ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex,
-};
+use gpui_component::{ActiveTheme as _, IconName, h_flex, v_flex};
 use sage_browser::{CredentialSummary, PasswordsOverview};
 
 use super::SettingsView;
-use super::passwords_rows::{render_credential_row, render_delete_all};
+use super::passwords_rows::{render_credential_row, render_delete_all, render_provider_card};
 use super::ui::{
-    action_button, divider, page_header_with_actions, search_box, status_badge, subcard,
+    action_button, card_row, divider, icon_action_button, linear_card, page_header_with_actions,
+    search_box, status_badge, subsection_header_with_right,
 };
-use crate::runtime::ExternalVaultProvider;
 use crate::theme::SagePalette;
 
 impl SettingsView {
@@ -176,18 +174,13 @@ pub(super) fn render_passwords(
     let mono = cx.theme().mono_font_family.clone();
     let local_supported = view.state.read(cx).runtime.passwords().supported();
     v_flex()
-        .gap_5()
+        .gap(px(24.0))
         .child(page_header_with_actions(
             "Passwords & Autofill",
             "Zero-exposure encrypted local vault and external CLI password managers.",
             palette,
-            action_button(
+            icon_action_button(
                 "refresh-passwords",
-                if view.passwords_loading {
-                    "Loading..."
-                } else {
-                    "Refresh"
-                },
                 IconName::RefreshCw,
                 view.passwords_loading,
                 palette,
@@ -196,65 +189,6 @@ pub(super) fn render_passwords(
         ))
         .child(render_provider_card(view, local_supported, palette, cx))
         .child(render_vault_card(view, local_supported, palette, &mono, cx))
-        .into_any_element()
-}
-
-fn render_provider_card(
-    view: &SettingsView,
-    local_supported: bool,
-    palette: SagePalette,
-    cx: &mut Context<SettingsView>,
-) -> AnyElement {
-    subcard(palette)
-        .gap_2()
-        .child(
-            v_flex()
-                .gap(px(2.0))
-                .child(div().text_sm().font_semibold().text_color(palette.text_primary).child("Autofill Provider"))
-                .child(div().text_xs().text_color(palette.text_muted).child(
-                    "Autofill injects credentials directly into the active browser page for exact \
-                     matching origins only. Passwords never enter chat transcripts, ACP prompts, or logs.",
-                )),
-        )
-        .child(divider(palette))
-        .children(ExternalVaultProvider::ALL.into_iter().map(|provider| {
-            let selected = view.vault_provider == provider;
-            let (desc, badge, avail) = match provider {
-                ExternalVaultProvider::LocalOnly => (
-                    "Windows DPAPI + AES-256-GCM encrypted vault",
-                    if local_supported { "Available" } else { "Windows only" },
-                    local_supported,
-                ),
-                _ => {
-                    let ok = view.cli_statuses.iter().any(|s| s.provider == provider && s.available);
-                    let d = match provider {
-                        ExternalVaultProvider::OnePassword => "Queries exact-origin Login items via `op`",
-                        ExternalVaultProvider::Bitwarden => "Requires unlocked `BW_SESSION` environment variable",
-                        ExternalVaultProvider::Rbw => "Fast local Bitwarden CLI agent (`rbw`)",
-                        ExternalVaultProvider::LocalOnly => "",
-                    };
-                    (d, if ok { "Detected" } else { "Not installed" }, ok)
-                }
-            };
-            h_flex()
-                .id(SharedString::from(format!("vault-provider-{}", provider.id())))
-                .items_center().justify_between().gap_2().px_2().py(px(6.0)).rounded(px(8.0)).cursor_pointer()
-                .when(selected, |el| el.bg(palette.row_selected))
-                .when(!selected, |el| el.hover(move |s| s.bg(palette.row_hover)))
-                .on_click(cx.listener(move |this, _, _, cx| this.select_vault_provider(provider, cx)))
-                .child(
-                    h_flex().items_center().gap_2().flex_1().min_w_0()
-                        .child(Icon::new(if selected { IconName::CircleCheck } else { IconName::EyeOff }).small().text_color(if selected { palette.accent } else { palette.text_muted }))
-                        .child(v_flex().flex_1().min_w_0()
-                            .child(div().text_xs().font_medium().text_color(palette.text_primary).child(provider.label()))
-                            .child(div().text_xs().text_color(palette.text_muted).truncate().child(desc))),
-                )
-                .child(status_badge(
-                    badge,
-                    if avail { palette.accent_surface } else { palette.composer },
-                    if avail { palette.accent_text } else { palette.text_muted },
-                ))
-        }))
         .into_any_element()
 }
 
@@ -273,64 +207,107 @@ fn render_vault_card(
             Some(PasswordsOverview::Unsupported) => ("Unsupported".to_owned(), 0, &[]),
             None => ("—".to_owned(), 0, &[]),
         };
-    subcard(palette)
-        .gap_2()
+
+    let mut card = linear_card(palette)
         .child(
-            h_flex().items_center().justify_between().gap_2()
-                .child(div().text_sm().font_semibold().text_color(palette.text_primary).child("Local Encrypted Vault"))
-                .child(status_badge(count_label, palette.row_selected, palette.text_secondary)),
-        )
-        .child(divider(palette))
-        .child(
-            h_flex()
-                .items_center()
-                .flex_wrap()
-                .gap_2()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(200.0))
-                        .child(search_box(&view.password_search_input, palette)),
-                )
-                .child(action_button(
-                    "passwords-import-csv",
-                    if view.passwords_importing { "Importing..." } else { "Import CSV" },
-                    IconName::FolderOpen,
-                    !local_supported || view.passwords_importing || view.passwords_op_busy,
-                    palette,
-                    cx.listener(|this, _, _, cx| this.import_passwords_csv(cx)),
-                ))
-                .when(view.passwords_can_delete_csv, |el| {
-                    el.child(action_button(
-                        "passwords-delete-csv",
-                        "Delete CSV file",
-                        IconName::Delete,
-                        view.passwords_op_busy,
+            card_row().gap(px(10.0)).child(
+                h_flex()
+                    .items_center()
+                    .flex_wrap()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(200.0))
+                            .child(search_box(&view.password_search_input, palette)),
+                    )
+                    .child(action_button(
+                        "passwords-import-csv",
+                        if view.passwords_importing {
+                            "Importing..."
+                        } else {
+                            "Import CSV"
+                        },
+                        IconName::FolderOpen,
+                        !local_supported || view.passwords_importing || view.passwords_op_busy,
                         palette,
-                        cx.listener(|this, _, _, cx| {
-                            this.run_vault_op(|rt| rt.passwords().delete_imported_file().map_err(|e| e.to_string()), "Deleted imported CSV file.", true, false, cx);
-                        }),
+                        cx.listener(|this, _, _, cx| this.import_passwords_csv(cx)),
                     ))
-                })
-                .when(total > 0, |el| el.child(render_delete_all(view, palette, cx))),
+                    .when(view.passwords_can_delete_csv, |el| {
+                        el.child(action_button(
+                            "passwords-delete-csv",
+                            "Delete CSV file",
+                            IconName::Delete,
+                            view.passwords_op_busy,
+                            palette,
+                            cx.listener(|this, _, _, cx| {
+                                this.run_vault_op(
+                                    |rt| {
+                                        rt.passwords()
+                                            .delete_imported_file()
+                                            .map_err(|e| e.to_string())
+                                    },
+                                    "Deleted imported CSV file.",
+                                    true,
+                                    false,
+                                    cx,
+                                );
+                            }),
+                        ))
+                    })
+                    .when(total > 0, |el| el.child(render_delete_all(view, palette, cx))),
+            ),
         )
-        .when_some(view.passwords_error.clone(), |el, err| el.child(div().text_xs().text_color(palette.danger).child(err)))
+        .when_some(view.passwords_error.clone(), |el, err| {
+            el.child(divider(palette)).child(
+                card_row().child(div().text_size(px(12.0)).text_color(palette.danger).child(err)),
+            )
+        })
         .when(!local_supported, |el| {
-            el.child(div().py_2().text_xs().text_color(palette.text_muted).child(
-                "Local DPAPI encrypted storage is available on Windows. Use an external CLI provider above on this platform.",
-            ))
+            el.child(divider(palette)).child(
+                card_row().child(
+                    div().text_size(px(12.5)).text_color(palette.text_muted).child(
+                        "Local DPAPI encrypted storage is available on Windows. Use an external CLI provider above on this platform.",
+                    ),
+                ),
+            )
         })
-        .when(local_supported && entries.is_empty() && !view.passwords_loading, |el| {
-            let empty_msg = if total == 0 {
-                "Your local encrypted vault is empty. Import a browser CSV to add saved passwords."
-            } else {
-                "No saved passwords match your filter."
-            };
-            el.child(div().py_2().text_xs().text_color(palette.text_muted).child(empty_msg))
-        })
-        .children(entries.iter().enumerate().map(|(idx, entry)| {
-            let confirming = view.confirm_delete_credential.as_deref() == Some(entry.id.as_str());
-            render_credential_row(entry, idx, confirming, palette, mono, cx)
-        }))
+        .when(
+            local_supported && entries.is_empty() && !view.passwords_loading,
+            |el| {
+                let empty_msg = if total == 0 {
+                    "Your local encrypted vault is empty. Import a browser CSV to add saved passwords."
+                } else {
+                    "No saved passwords match your filter."
+                };
+                el.child(divider(palette)).child(
+                    card_row().child(
+                        div()
+                            .text_size(px(12.5))
+                            .text_color(palette.text_muted)
+                            .child(empty_msg),
+                    ),
+                )
+            },
+        );
+
+    for (idx, entry) in entries.iter().enumerate() {
+        let confirming = view.confirm_delete_credential.as_deref() == Some(entry.id.as_str());
+        card = card.child(divider(palette)).child(render_credential_row(
+            entry, idx, confirming, palette, mono, cx,
+        ));
+    }
+
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .gap(px(10.0))
+        .child(subsection_header_with_right(
+            "Local Encrypted Vault",
+            Some("Import, search, or copy saved credentials with OS confirmation.".into()),
+            status_badge(count_label, palette.row_selected, palette.text_secondary),
+            palette,
+        ))
+        .child(card)
         .into_any_element()
 }

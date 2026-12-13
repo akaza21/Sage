@@ -1,9 +1,10 @@
 //! Initial settings snapshot loader for `SettingsView::new`.
 
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, IntoElement, ParentElement, Styled, Window, div,
+    AnyElement, AppContext as _, Context, Entity, IntoElement, ParentElement, Styled, Subscription,
+    Window, div,
 };
-use gpui_component::input::{InputState, TextareaState};
+use gpui_component::input::{InputEvent, InputState, TextareaState};
 use sage_acp_core::{CustomAcpAgent, TitlePreferences};
 use sage_workbench_store::{
     ArtifactPreferences, BrowserPreferences, EditorSettings, HarnessOverride,
@@ -11,7 +12,7 @@ use sage_workbench_store::{
 };
 
 use super::actions::is_settings_visible;
-use super::nav::SettingsSection;
+use super::nav::{ALL_SECTIONS, SettingsSection, section_matches_query};
 use super::{
     SettingsView, browser, chats_page, data_page, general_pages, harnesses, passwords, resources,
     sections, shortcuts, voice,
@@ -66,7 +67,7 @@ impl SettingsInputs {
     ) -> Self {
         let dev_val = device_name.to_owned();
         Self {
-            search_input: cx.new(|cx| InputState::new(window, cx).placeholder("Search settings")),
+            search_input: cx.new(|cx| InputState::new(window, cx).placeholder("Search...")),
             device_name_input: cx.new(|cx| {
                 let mut st = InputState::new(window, cx).placeholder("Local device name");
                 st.set_value(dev_val, window, cx);
@@ -93,6 +94,87 @@ impl SettingsInputs {
                 .new(|cx| InputState::new(window, cx).placeholder("e.g. OPENAI_API_KEY, MY_TOKEN")),
         }
     }
+}
+
+pub(super) fn build_settings_subscriptions(
+    state: &Entity<WorkbenchState>,
+    inputs: &SettingsInputs,
+    window: &mut Window,
+    cx: &mut Context<SettingsView>,
+) -> Vec<Subscription> {
+    vec![
+        cx.subscribe_in(
+            &inputs.device_name_input,
+            window,
+            |_, _, ev: &InputEvent, _, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    cx.notify();
+                }
+            },
+        ),
+        cx.subscribe_in(
+            &inputs.search_input,
+            window,
+            |this, _, ev: &InputEvent, _, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    let query = this.search_input.read(cx).value().to_string();
+                    if !section_matches_query(this.active_section, &query)
+                        && let Some(first) = ALL_SECTIONS
+                            .into_iter()
+                            .find(|sec| section_matches_query(*sec, &query))
+                    {
+                        this.select_section(first, cx);
+                        return;
+                    }
+                    cx.notify();
+                }
+            },
+        ),
+        cx.subscribe_in(
+            &inputs.password_search_input,
+            window,
+            |this, _, ev: &InputEvent, _, cx| {
+                if matches!(ev, InputEvent::Change)
+                    && this.active_section == SettingsSection::Passwords
+                {
+                    this.refresh_passwords_overview(cx);
+                }
+            },
+        ),
+        cx.subscribe_in(
+            &inputs.harness_bin_input,
+            window,
+            |this, _, ev: &InputEvent, _, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    if this.harness_verify_result.is_some() || this.harness_verifying {
+                        this.verify_seq = this.verify_seq.wrapping_add(1);
+                        this.harness_verifying = false;
+                        this.harness_verify_result = None;
+                        this.verify_task = None;
+                    }
+                    cx.notify();
+                }
+            },
+        ),
+        cx.subscribe_in(
+            &inputs.harness_cfg_input,
+            window,
+            |_, _, ev: &InputEvent, _, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    cx.notify();
+                }
+            },
+        ),
+        cx.observe(state, |this, _, cx| this.sync_for_state_change(cx)),
+        cx.on_app_quit(|this, cx| {
+            this.state
+                .read(cx)
+                .runtime
+                .passwords()
+                .clear_clipboard_on_exit();
+            async {}
+        }),
+    ]
 }
 
 pub(super) struct InitialSettingsSnapshot {

@@ -8,16 +8,141 @@ use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_fle
 use sage_browser::CredentialSummary;
 
 use super::SettingsView;
+use super::ui::{card_section, divider, linear_card, status_badge};
+use crate::runtime::ExternalVaultProvider;
 use crate::theme::SagePalette;
+
+pub(super) fn render_provider_card(
+    view: &SettingsView,
+    local_supported: bool,
+    palette: SagePalette,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    let mut card = linear_card(palette);
+    for (idx, provider) in ExternalVaultProvider::ALL.into_iter().enumerate() {
+        if idx > 0 {
+            card = card.child(divider(palette));
+        }
+        let selected = view.vault_provider == provider;
+        let (desc, badge, avail) = match provider {
+            ExternalVaultProvider::LocalOnly => (
+                "Windows DPAPI + AES-256-GCM encrypted vault",
+                if local_supported {
+                    "Available"
+                } else {
+                    "Windows only"
+                },
+                local_supported,
+            ),
+            _ => {
+                let ok = view
+                    .cli_statuses
+                    .iter()
+                    .any(|s| s.provider == provider && s.available);
+                let d = match provider {
+                    ExternalVaultProvider::OnePassword => {
+                        "Queries exact-origin Login items via `op`"
+                    }
+                    ExternalVaultProvider::Bitwarden => {
+                        "Requires unlocked `BW_SESSION` environment variable"
+                    }
+                    ExternalVaultProvider::Rbw => "Fast local Bitwarden CLI agent (`rbw`)",
+                    ExternalVaultProvider::LocalOnly => "",
+                };
+                (d, if ok { "Detected" } else { "Not installed" }, ok)
+            }
+        };
+        card = card.child(
+            h_flex()
+                .id(SharedString::from(format!(
+                    "vault-provider-{}",
+                    provider.id()
+                )))
+                .w_full()
+                .px(px(16.0))
+                .py(px(12.0))
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .cursor_pointer()
+                .when(selected, |el| el.bg(palette.row_selected))
+                .when(!selected, |el| el.hover(move |s| s.bg(palette.row_hover)))
+                .on_click(
+                    cx.listener(move |this, _, _, cx| this.select_vault_provider(provider, cx)),
+                )
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap(px(12.0))
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            Icon::new(if selected {
+                                IconName::CircleCheck
+                            } else {
+                                IconName::EyeOff
+                            })
+                            .size(px(16.0))
+                            .text_color(if selected {
+                                palette.accent_text
+                            } else {
+                                palette.text_muted
+                            }),
+                        )
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap(px(2.0))
+                                .child(
+                                    div()
+                                        .text_size(px(13.0))
+                                        .font_medium()
+                                        .text_color(palette.text_primary)
+                                        .child(provider.label()),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(12.0))
+                                        .text_color(palette.text_muted)
+                                        .truncate()
+                                        .child(desc),
+                                ),
+                        ),
+                )
+                .child(status_badge(
+                    badge,
+                    if avail {
+                        palette.diff_add_bg
+                    } else {
+                        palette.card
+                    },
+                    if avail {
+                        palette.success
+                    } else {
+                        palette.text_muted
+                    },
+                )),
+        );
+    }
+
+    card_section(
+        "Autofill Provider",
+        Some("Injects credentials directly into Preview for exact matching origins. Passwords never enter chat transcripts or logs."),
+        card,
+        palette,
+    )
+    .into_any_element()
+}
 
 fn pill() -> Div {
     h_flex()
-        .h(px(24.0))
-        .px_2()
+        .h(px(26.0))
+        .px(px(8.0))
         .rounded(px(6.0))
         .items_center()
         .gap(px(4.0))
-        .text_xs()
+        .text_size(px(12.0))
 }
 
 pub(super) fn render_delete_all(
@@ -42,7 +167,7 @@ pub(super) fn render_delete_all(
             .into_any_element();
     }
     h_flex()
-        .gap(px(4.0))
+        .gap(px(6.0))
         .child(
             pill()
                 .id("passwords-delete-all-confirm")
@@ -68,8 +193,11 @@ pub(super) fn render_delete_all(
             pill()
                 .id("passwords-delete-all-cancel")
                 .bg(p.row_selected)
+                .border_1()
+                .border_color(p.hairline_strong)
                 .text_color(p.text_secondary)
                 .cursor_pointer()
+                .hover(move |s| s.bg(p.fill_soft).text_color(p.text_primary))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.confirm_delete_all_passwords = false;
                     cx.notify();
@@ -89,19 +217,20 @@ pub(super) fn render_credential_row(
 ) -> AnyElement {
     let (id_copy, id_del, username) = (entry.id.clone(), entry.id.clone(), entry.username.clone());
     h_flex()
+        .w_full()
+        .px(px(16.0))
+        .py(px(11.0))
         .items_center()
         .justify_between()
-        .gap_2()
-        .when(idx > 0, |el| {
-            el.pt_2().border_t_1().border_color(p.hairline)
-        })
+        .gap_3()
         .child(
             v_flex()
                 .flex_1()
                 .min_w_0()
+                .gap(px(2.0))
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(px(13.0))
                         .font_medium()
                         .text_color(p.text_primary)
                         .truncate()
@@ -109,7 +238,7 @@ pub(super) fn render_credential_row(
                 )
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(px(11.5))
                         .font_family(mono.clone())
                         .text_color(p.text_muted)
                         .truncate()
@@ -201,6 +330,8 @@ fn render_row_delete(
             pill()
                 .id(SharedString::from(format!("pw-del-cancel-{idx}")))
                 .bg(p.row_selected)
+                .border_1()
+                .border_color(p.hairline_strong)
                 .text_color(p.text_secondary)
                 .cursor_pointer()
                 .on_click(cx.listener(|this, _, _, cx| {

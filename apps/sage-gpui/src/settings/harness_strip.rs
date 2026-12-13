@@ -1,4 +1,4 @@
-//! Inline Row-2 metadata & command strip for `HarnessCard`: resolved path + Custom/Config badges,
+//! Compact inline metadata & command strip for a `HarnessRow`: custom override badges,
 //! explicit setup-issue banner, sign-in command strip, and install command strip.
 
 use gpui::{
@@ -33,13 +33,25 @@ pub(super) fn render_inline_strip(
         .then(|| harness.config_dir_env_var.clone())
         .flatten();
     let hid = harness.id.clone();
+    let well_bg = if palette.is_dark {
+        palette.card
+    } else {
+        palette.window
+    };
 
     v_flex()
+        .pl(px(30.0))
         .gap(px(6.0))
         .when_some(props.display_path, |col, path| {
             let copy_path = path.clone();
             col.child(
                 h_flex()
+                    .px(px(10.0))
+                    .py(px(6.0))
+                    .rounded(px(7.0))
+                    .bg(well_bg)
+                    .border_1()
+                    .border_color(palette.hairline)
                     .items_center()
                     .justify_between()
                     .gap_2()
@@ -53,7 +65,7 @@ pub(super) fn render_inline_strip(
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .text_xs()
+                                    .text_size(px(11.5))
                                     .font_family(mono.clone())
                                     .text_color(palette.text_muted)
                                     .truncate()
@@ -90,9 +102,9 @@ pub(super) fn render_inline_strip(
         .when_some(props.inline_issue, |col, issue| {
             col.child(
                 h_flex()
-                    .px_2p5()
-                    .py(px(6.0))
-                    .gap(px(6.0))
+                    .px(px(10.0))
+                    .py(px(7.0))
+                    .gap(px(8.0))
                     .items_center()
                     .rounded(px(7.0))
                     .bg(palette.danger_surface)
@@ -105,7 +117,7 @@ pub(super) fn render_inline_strip(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .text_xs()
+                            .text_size(px(12.0))
                             .text_color(palette.danger)
                             .child(issue),
                     ),
@@ -116,32 +128,24 @@ pub(super) fn render_inline_strip(
             let run_hid = hid.clone();
             col.child(
                 h_flex()
+                    .px(px(10.0))
+                    .py(px(6.0))
+                    .rounded(px(7.0))
+                    .bg(well_bg)
+                    .border_1()
+                    .border_color(palette.hairline)
                     .items_center()
                     .justify_between()
                     .gap_2()
                     .child(
-                        h_flex()
+                        div()
                             .flex_1()
                             .min_w_0()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(palette.text_muted)
-                                    .flex_shrink_0()
-                                    .child("Sign in"),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_xs()
-                                    .font_family(mono.clone())
-                                    .text_color(palette.text_primary)
-                                    .truncate()
-                                    .child(cmd),
-                            ),
+                            .text_size(px(11.5))
+                            .font_family(mono.clone())
+                            .text_color(palette.text_secondary)
+                            .truncate()
+                            .child(cmd),
                     )
                     .child(
                         h_flex()
@@ -150,7 +154,7 @@ pub(super) fn render_inline_strip(
                             .flex_shrink_0()
                             .child(action_button(
                                 format!("hc-inline-run-signin-{hid}"),
-                                "Run in terminal",
+                                "Run",
                                 IconName::SquareTerminal,
                                 false,
                                 palette,
@@ -180,6 +184,12 @@ pub(super) fn render_inline_strip(
             let copy_cmd = cmd.clone();
             col.child(
                 h_flex()
+                    .px(px(10.0))
+                    .py(px(6.0))
+                    .rounded(px(7.0))
+                    .bg(well_bg)
+                    .border_1()
+                    .border_color(palette.hairline)
                     .items_center()
                     .justify_between()
                     .gap_2()
@@ -187,9 +197,9 @@ pub(super) fn render_inline_strip(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .text_xs()
+                            .text_size(px(11.5))
                             .font_family(mono.clone())
-                            .text_color(palette.text_secondary)
+                            .text_color(palette.text_muted)
                             .truncate()
                             .child(cmd),
                     )

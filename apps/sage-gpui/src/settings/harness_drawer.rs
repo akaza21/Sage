@@ -1,4 +1,4 @@
-//! Expandable `Configure` drawer inside a `HarnessCard`: binary path override
+//! Expandable `Configure` drawer inside a `HarnessRow`: binary path override
 //! (Browse / Verify / Save / Reset), config dir override, version/update details,
 //! and sign-in/install commands.
 
@@ -44,34 +44,31 @@ pub(super) fn render_harness_drawer(
     let hid_reset_cfg = hid.clone();
 
     let verify_banner = view.harness_verify_result.as_ref().map(|res| match res {
-        Ok(verified) => {
-            let detail = format!("Verified: {}", verified.version_output);
-            h_flex()
-                .px_2p5()
-                .py(px(6.0))
-                .gap(px(6.0))
-                .items_center()
-                .rounded(px(7.0))
-                .bg(palette.diff_add_bg)
-                .child(
-                    Icon::new(IconName::CircleCheck)
-                        .xsmall()
-                        .text_color(palette.success),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_xs()
-                        .font_family(mono.clone())
-                        .text_color(palette.success)
-                        .truncate()
-                        .child(detail),
-                )
-                .into_any_element()
-        }
+        Ok(verified) => h_flex()
+            .px(px(10.0))
+            .py(px(6.0))
+            .gap(px(6.0))
+            .items_center()
+            .rounded(px(7.0))
+            .bg(palette.diff_add_bg)
+            .child(
+                Icon::new(IconName::CircleCheck)
+                    .xsmall()
+                    .text_color(palette.success),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(12.0))
+                    .font_family(mono.clone())
+                    .text_color(palette.success)
+                    .truncate()
+                    .child(format!("Verified: {}", verified.version_output)),
+            )
+            .into_any_element(),
         Err(err) => h_flex()
-            .px_2p5()
+            .px(px(10.0))
             .py(px(6.0))
             .gap(px(6.0))
             .items_center()
@@ -86,7 +83,7 @@ pub(super) fn render_harness_drawer(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_xs()
+                    .text_size(px(12.0))
                     .text_color(palette.danger)
                     .child(err.clone()),
             )
@@ -97,48 +94,41 @@ pub(super) fn render_harness_drawer(
         || harness.bound_version.is_some()
         || harness.latest_version.is_some()
         || harness.update.is_some();
+    let drawer_bg = if palette.is_dark {
+        palette.card
+    } else {
+        palette.window
+    };
 
     v_flex()
-        .pt_2()
-        .gap_3()
-        .child(divider(palette))
+        .w_full()
+        .bg(drawer_bg)
+        .border_t_1()
+        .border_color(palette.hairline)
+        .px(px(16.0))
+        .py(px(14.0))
+        .gap(px(12.0))
         .child(
             v_flex()
                 .gap(px(6.0))
                 .child(
                     div()
-                        .text_xs()
-                        .font_semibold()
-                        .text_color(palette.text_secondary)
+                        .text_size(px(12.5))
+                        .font_medium()
+                        .text_color(palette.text_primary)
                         .child("Binary Path Override"),
                 )
                 .child(
-                    div().text_xs().text_color(palette.text_muted).child(
-                        "Point Sage directly to the harness executable (.exe, .cmd, or .bat) if auto-discovery misses your PATH.",
-                    ),
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(palette.text_muted)
+                        .child("Point Sage directly to the executable if auto-discovery misses your PATH."),
                 )
                 .child(
                     h_flex()
                         .gap(px(6.0))
                         .items_center()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .px_2()
-                                .py(px(2.0))
-                                .rounded(px(7.0))
-                                .bg(palette.composer)
-                                .border_1()
-                                .border_color(palette.hairline_strong)
-                                .child(
-                                    Input::new(&view.harness_bin_input)
-                                        .small()
-                                        .appearance(false)
-                                        .bordered(false)
-                                        .cleanable(true),
-                                ),
-                        )
+                        .child(drawer_input_well(&view.harness_bin_input, palette))
                         .child(action_button(
                             format!("hc-browse-bin-{hid}"),
                             "Browse…",
@@ -192,33 +182,17 @@ pub(super) fn render_harness_drawer(
                     .gap(px(6.0))
                     .child(
                         div()
-                            .text_xs()
-                            .font_semibold()
-                            .text_color(palette.text_secondary)
+                            .text_size(px(12.5))
+                            .font_medium()
+                            .text_color(palette.text_primary)
                             .child(format!("Config Directory ({env_var})")),
                     )
                     .child(
                         h_flex()
                             .gap(px(6.0))
                             .items_center()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .px_2()
-                                    .py(px(2.0))
-                                    .rounded(px(7.0))
-                                    .bg(palette.composer)
-                                    .border_1()
-                                    .border_color(palette.hairline_strong)
-                                    .child(
-                                        Input::new(&view.harness_cfg_input)
-                                            .small()
-                                            .appearance(false)
-                                            .bordered(false)
-                                            .cleanable(true),
-                                    ),
-                            )
+                            .flex_wrap()
+                            .child(drawer_input_well(&view.harness_cfg_input, palette))
                             .child(action_button(
                                 format!("hc-browse-cfg-{hid}"),
                                 "Browse…",
@@ -257,7 +231,7 @@ pub(super) fn render_harness_drawer(
                             }),
                     )
                     .when_some(view.harness_cfg_error.clone(), |col, err| {
-                        col.child(div().text_xs().text_color(palette.danger).child(err))
+                        col.child(div().text_size(px(12.0)).text_color(palette.danger).child(err))
                     }),
             )
         })
@@ -298,7 +272,7 @@ pub(super) fn render_harness_drawer(
                     .when(!sign_in.hint.trim().is_empty(), |el| {
                         el.child(
                             div()
-                                .text_xs()
+                                .text_size(px(12.0))
                                 .text_color(palette.text_muted)
                                 .child(sign_in.hint),
                         )
@@ -334,12 +308,37 @@ pub(super) fn render_harness_drawer(
         .when_some(harness.unavailable_reason, |col, reason| {
             col.child(
                 div()
-                    .text_xs()
+                    .text_size(px(12.0))
                     .text_color(palette.danger)
                     .child(format_unavailable_reason(reason)),
             )
         })
         .into_any_element()
+}
+
+fn drawer_input_well(
+    input: &gpui::Entity<gpui_component::input::InputState>,
+    palette: SagePalette,
+) -> impl IntoElement {
+    h_flex()
+        .flex_1()
+        .min_w(px(180.0))
+        .h(px(30.0))
+        .px(px(9.0))
+        .items_center()
+        .rounded(px(7.0))
+        .bg(palette.subcard)
+        .border_1()
+        .border_color(palette.hairline_strong)
+        .child(
+            div().flex_1().min_w_0().text_size(px(12.5)).child(
+                Input::new(input)
+                    .small()
+                    .appearance(false)
+                    .bordered(false)
+                    .cleanable(true),
+            ),
+        )
 }
 
 fn render_version_details(
@@ -364,7 +363,7 @@ fn render_version_details(
     let hid = harness.id.clone();
 
     v_flex()
-        .gap(px(4.0))
+        .gap(px(6.0))
         .when(!summary.is_empty(), |col| {
             col.child(meta_kv("Versions", summary, palette, mono))
         })
@@ -396,7 +395,12 @@ fn render_version_details(
                     )),
             )
             .when_some(unlocks, |el, text| {
-                el.child(div().text_xs().text_color(palette.text_muted).child(text))
+                el.child(
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(palette.text_muted)
+                        .child(text),
+                )
             })
         })
         .into_any_element()

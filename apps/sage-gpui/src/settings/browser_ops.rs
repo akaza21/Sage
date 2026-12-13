@@ -14,7 +14,8 @@ use sage_workbench_store::{
 use super::SettingsView;
 use super::nav::SettingsSection;
 use super::ui::{
-    action_button, divider, meta_kv, segment_pill, segmented_bar, status_badge, subcard,
+    card_row, chevron_button, divider, linear_card, meta_kv, segment_pill, segmented_bar,
+    status_badge, subsection_header_with_right, switch_control,
 };
 use crate::runtime::BackendEvent;
 use crate::theme::SagePalette;
@@ -34,12 +35,17 @@ pub(super) fn render_pinned_app_editor(
     let id_project = app.id.clone();
     let id_keep = app.id.clone();
     let keep_alive = app.keep_alive;
+    let well_bg = if palette.is_dark {
+        palette.card
+    } else {
+        palette.window
+    };
 
     v_flex()
-        .p_2p5()
-        .gap_2()
+        .p(px(12.0))
+        .gap(px(10.0))
         .rounded(px(8.0))
-        .bg(palette.composer)
+        .bg(well_bg)
         .border_1()
         .border_color(palette.hairline)
         .child(
@@ -50,7 +56,7 @@ pub(super) fn render_pinned_app_editor(
                 .gap_2()
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(px(12.0))
                         .text_color(palette.text_muted)
                         .child("Scope"),
                 )
@@ -104,7 +110,7 @@ pub(super) fn render_pinned_app_editor(
                 .gap_2()
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(px(12.0))
                         .text_color(palette.text_muted)
                         .child("Agent Access"),
                 )
@@ -146,15 +152,13 @@ pub(super) fn render_pinned_app_editor(
                 .gap_2()
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(px(12.0))
                         .text_color(palette.text_muted)
                         .child("Keep Alive (max 2 pinned apps)"),
                 )
-                .child(action_button(
+                .child(switch_control(
                     format!("pinned-keep-alive-{idx}"),
-                    if keep_alive { "Enabled" } else { "Off" },
-                    IconName::Check,
-                    false,
+                    keep_alive,
                     palette,
                     cx.listener(move |this, _, _, cx| {
                         this.update_pinned_app_patch(
@@ -178,7 +182,7 @@ fn inline_pill() -> Div {
         .rounded(px(6.0))
         .items_center()
         .justify_center()
-        .text_xs()
+        .text_size(px(12.0))
 }
 
 pub(super) fn render_delete_controls(
@@ -250,73 +254,75 @@ pub(super) fn render_preview_runtime_card(
     mono: &SharedString,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
-    subcard(palette)
-        .gap_2()
+    let card = linear_card(palette)
         .child(
-            h_flex()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_semibold()
-                        .text_color(palette.text_primary)
-                        .child("Preview Runtime"),
-                )
-                .child(status_badge(
-                    "Lazy · on demand",
-                    palette.accent_surface,
-                    palette.accent_text,
+            card_row()
+                .gap(px(8.0))
+                .child(meta_kv(
+                    "Lifecycle",
+                    "Lazy zero-idle preview — inactive surfaces unmount when closed",
+                    palette,
+                    mono,
+                ))
+                .child(meta_kv(
+                    "Preview Engine",
+                    "Lazy OS Headless Chromium CDP + HTTP fallback",
+                    palette,
+                    mono,
+                ))
+                .child(meta_kv(
+                    "Autofill",
+                    "Zero-exposure exact-origin CDP autofill (Local Vault / op / bw / rbw)",
+                    palette,
+                    mono,
                 )),
         )
         .child(divider(palette))
-        .child(meta_kv(
-            "Lifecycle",
-            "Lazy zero-idle preview — inactive surfaces unmount when closed",
-            palette,
-            mono,
-        ))
-        .child(meta_kv(
-            "Preview Engine",
-            "Lazy OS Headless Chromium CDP + HTTP fallback",
-            palette,
-            mono,
-        ))
-        .child(meta_kv(
-            "Autofill",
-            "Zero-exposure exact-origin CDP autofill (Local Vault / op / bw / rbw)",
-            palette,
-            mono,
-        ))
         .child(
-            h_flex()
-                .pt_1()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_xs()
-                        .text_color(palette.text_muted)
-                        .child(
-                            "Sage keeps zero embedded browser processes running at startup or \
-                             while Preview is closed.",
-                        ),
-                )
-                .child(action_button(
-                    "browser-manage-passwords",
-                    "Manage Passwords ->",
-                    IconName::EyeOff,
-                    false,
-                    palette,
-                    cx.listener(|this, _, _, cx| {
-                        this.select_section(SettingsSection::Passwords, cx);
-                    }),
-                )),
-        )
+            card_row().child(
+                h_flex()
+                    .items_center()
+                    .justify_between()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(200.0))
+                            .text_size(px(12.0))
+                            .text_color(palette.text_muted)
+                            .child(
+                                "Sage keeps zero embedded browser processes running at startup or \
+                                 while Preview is closed.",
+                            ),
+                    )
+                    .child(chevron_button(
+                        "browser-manage-passwords",
+                        "Manage Passwords",
+                        false,
+                        palette,
+                        cx.listener(|this, _, _, cx| {
+                            this.select_section(SettingsSection::Passwords, cx);
+                        }),
+                    )),
+            ),
+        );
+
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .gap(px(10.0))
+        .child(subsection_header_with_right(
+            "Preview Runtime",
+            Some("On-demand headless Chromium lifecycle and autofill isolation.".into()),
+            status_badge(
+                "Lazy · on demand",
+                palette.row_selected,
+                palette.text_secondary,
+            ),
+            palette,
+        ))
+        .child(card)
         .into_any_element()
 }
 

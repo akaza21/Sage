@@ -1,18 +1,21 @@
 //! Offline Voice settings page: Parakeet ONNX download/cancel/delete, input device selector,
-//! and idle unload preferences.
+//! and idle unload preferences in Linear multi-row card grammar.
 
 use std::path::Path;
 
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder};
-use gpui_component::{ActiveTheme as _, IconName, StyledExt as _, h_flex, v_flex};
+use gpui::{
+    AnyElement, Context, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder, px,
+};
+use gpui_component::{ActiveTheme as _, IconName, h_flex, v_flex};
 use sage_voice::{
     PARAKEET_TDT_V3_DISPLAY_NAME, VoicePaths, current_ort_runtime_spec, total_disk_bytes,
 };
 
 use super::SettingsView;
 use super::ui::{
-    action_button, divider, format_mb, meta_kv, section_header, segment_pill, segmented_bar,
-    setting_row, status_badge, subcard, utilization_bar,
+    action_button, card_row, card_section, divider, format_mb, icon_action_button, linear_card,
+    meta_kv, section_header, segment_pill, segmented_bar, setting_row, status_badge,
+    subsection_header_with_right, utilization_bar,
 };
 use crate::theme::SagePalette;
 
@@ -136,11 +139,10 @@ pub(super) fn render_voice(
             None => (0.02, "Preparing verified HTTPS download…".to_owned()),
         };
         v_flex()
-            .gap_1()
-            .pt_1()
+            .gap(px(6.0))
             .child(
                 div()
-                    .text_xs()
+                    .text_size(px(12.0))
                     .font_family(mono.clone())
                     .text_color(palette.text_secondary)
                     .truncate()
@@ -149,31 +151,10 @@ pub(super) fn render_voice(
             .child(utilization_bar(ratio, palette.accent, palette))
     });
 
-    v_flex()
-        .gap_5()
-        .child(section_header(
-            "Voice",
-            "Offline Parakeet ONNX speech-to-text models, microphone selection, and worker unload.",
-            palette,
-        ))
+    let worker_card = linear_card(palette)
         .child(
-            subcard(palette)
-                .gap_2()
-                .child(
-                    h_flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_semibold()
-                                .text_color(palette.text_primary)
-                                .child("sage-voice Worker"),
-                        )
-                        .child(status_badge(badge_label, badge_bg, badge_fg)),
-                )
-                .child(divider(palette))
+            card_row()
+                .gap(px(8.0))
                 .child(meta_kv(
                     "Model",
                     format!("{PARAKEET_TDT_V3_DISPLAY_NAME} ({})", prefs.selected_model),
@@ -184,114 +165,159 @@ pub(super) fn render_voice(
                 .child(meta_kv("Local Cache", files_text, palette, &mono))
                 .when_some(progress_block, |el, block| el.child(block))
                 .when_some(voice_ui.error.clone(), |el, err| {
-                    el.child(div().text_xs().text_color(palette.danger).child(err))
-                })
-                .child(
-                    h_flex()
-                        .pt_1()
-                        .items_center()
-                        .flex_wrap()
-                        .gap_2()
-                        .when(!ready && !voice_ui.downloading && supported, |row| {
-                            row.child(action_button(
-                                "voice-download",
-                                format!("Download models ({expected_mb})"),
-                                IconName::ArrowDown,
+                    el.child(div().text_size(px(12.0)).text_color(palette.danger).child(err))
+                }),
+        )
+        .child(divider(palette))
+        .child(
+            card_row().gap(px(8.0)).child(
+                h_flex()
+                    .items_center()
+                    .justify_between()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(200.0))
+                            .text_size(px(12.0))
+                            .text_color(palette.text_muted)
+                            .child("SHA-256 verified downloads. Runs out-of-process with zero idle RAM until dictation starts."),
+                    )
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .flex_shrink_0()
+                            .when(!ready && !voice_ui.downloading && supported, |row| {
+                                row.child(action_button(
+                                    "voice-download",
+                                    format!("Download ({expected_mb})"),
+                                    IconName::ArrowDown,
+                                    view.voice_loading,
+                                    palette,
+                                    cx.listener(|this, _, _, cx| this.start_voice_download(cx)),
+                                ))
+                            })
+                            .when(voice_ui.downloading, |row| {
+                                row.child(action_button(
+                                    "voice-cancel-download",
+                                    "Cancel",
+                                    IconName::Close,
+                                    false,
+                                    palette,
+                                    cx.listener(|this, _, _, cx| this.cancel_voice_download(cx)),
+                                ))
+                            })
+                            .when(ready && !voice_ui.downloading, |row| {
+                                row.child(action_button(
+                                    "voice-delete-models",
+                                    "Delete models",
+                                    IconName::Delete,
+                                    false,
+                                    palette,
+                                    cx.listener(|this, _, _, cx| this.delete_voice_models(cx)),
+                                ))
+                            })
+                            .child(icon_action_button(
+                                "voice-refresh",
+                                IconName::RefreshCw,
                                 view.voice_loading,
                                 palette,
-                                cx.listener(|this, _, _, cx| this.start_voice_download(cx)),
-                            ))
-                        })
-                        .when(voice_ui.downloading, |row| {
-                            row.child(action_button(
-                                "voice-cancel-download",
-                                "Cancel download",
-                                IconName::Close,
-                                false,
+                                cx.listener(|this, _, _, cx| this.refresh_voice_status(cx)),
+                            )),
+                    ),
+            ),
+        );
+
+    let prefs_card = linear_card(palette)
+        .child(setting_row(
+            "Input Device",
+            "Microphone used when starting dictation from the composer.",
+            palette,
+            segmented_bar(palette)
+                .child(segment_pill(
+                    "voice-dev-default",
+                    "System Default",
+                    None,
+                    prefs.input_device_id.is_none(),
+                    palette,
+                    cx.listener(|this, _, _, cx| this.select_voice_input_device(None, cx)),
+                ))
+                .children(
+                    view.voice_devices
+                        .iter()
+                        .take(6)
+                        .enumerate()
+                        .map(|(i, dev)| {
+                            let id = dev.id.clone();
+                            let active = prefs.input_device_id.as_deref() == Some(dev.id.as_str());
+                            let label = if dev.is_default {
+                                format!("{} (default)", dev.name)
+                            } else {
+                                dev.name.clone()
+                            };
+                            segment_pill(
+                                format!("voice-dev-{i}"),
+                                label,
+                                None,
+                                active,
                                 palette,
-                                cx.listener(|this, _, _, cx| this.cancel_voice_download(cx)),
-                            ))
-                        })
-                        .when(ready && !voice_ui.downloading, |row| {
-                            row.child(action_button(
-                                "voice-delete-models",
-                                "Delete models",
-                                IconName::Delete,
-                                false,
-                                palette,
-                                cx.listener(|this, _, _, cx| this.delete_voice_models(cx)),
-                            ))
-                        })
-                        .child(action_button(
-                            "voice-refresh",
-                            "Refresh",
-                            IconName::RefreshCw,
-                            view.voice_loading,
-                            palette,
-                            cx.listener(|this, _, _, cx| this.refresh_voice_status(cx)),
-                        )),
-                )
-                .child(div().pt_1().text_xs().text_color(palette.text_muted).child(
-                    "SHA-256 verified downloads from Hugging Face & NuGet. Runs out-of-process with zero idle RAM until dictation starts.",
-                )),
-        )
-        .child(
-            subcard(palette).child(setting_row(
-                "Input Device",
-                "Microphone used when clicking the composer Mic button.",
-                palette,
-                segmented_bar(palette)
-                    .child(segment_pill(
-                        "voice-dev-default",
-                        "System Default",
+                                cx.listener(move |this, _, _, cx| {
+                                    this.select_voice_input_device(Some(id.clone()), cx);
+                                }),
+                            )
+                        }),
+                ),
+        ))
+        .child(divider(palette))
+        .child(setting_row(
+            "Idle Model Unload",
+            "Release ONNX runtime RAM automatically after inactivity.",
+            palette,
+            segmented_bar(palette).children(IDLE_UNLOAD_OPTIONS.iter().enumerate().map(
+                |(idx, (secs, label))| {
+                    let target = *secs;
+                    segment_pill(
+                        format!("voice-idle-{idx}"),
+                        *label,
                         None,
-                        prefs.input_device_id.is_none(),
+                        prefs.idle_unload_secs == target,
                         palette,
-                        cx.listener(|this, _, _, cx| this.select_voice_input_device(None, cx)),
-                    ))
-                    .children(view.voice_devices.iter().take(6).enumerate().map(|(i, dev)| {
-                        let id = dev.id.clone();
-                        let active = prefs.input_device_id.as_deref() == Some(dev.id.as_str());
-                        let label = if dev.is_default {
-                            format!("{} (default)", dev.name)
-                        } else {
-                            dev.name.clone()
-                        };
-                        segment_pill(
-                            format!("voice-dev-{i}"),
-                            label,
-                            None,
-                            active,
-                            palette,
-                            cx.listener(move |this, _, _, cx| {
-                                this.select_voice_input_device(Some(id.clone()), cx);
-                            }),
-                        )
-                    })),
+                        cx.listener(move |this, _, _, cx| {
+                            this.set_voice_idle_unload(target, cx);
+                        }),
+                    )
+                },
             )),
-        )
+        ));
+
+    v_flex()
+        .gap(px(24.0))
+        .child(section_header(
+            "Voice",
+            "Offline Parakeet ONNX speech-to-text models, microphone selection, and worker unload.",
+            palette,
+        ))
         .child(
-            subcard(palette).child(setting_row(
-                "Idle Model Unload",
-                "Release ONNX runtime RAM after inactivity (persisted in SQLite).",
-                palette,
-                segmented_bar(palette).children(IDLE_UNLOAD_OPTIONS.iter().enumerate().map(
-                    |(idx, (secs, label))| {
-                        let target = *secs;
-                        segment_pill(
-                            format!("voice-idle-{idx}"),
-                            *label,
-                            None,
-                            prefs.idle_unload_secs == target,
-                            palette,
-                            cx.listener(move |this, _, _, cx| {
-                                this.set_voice_idle_unload(target, cx);
-                            }),
-                        )
-                    },
-                )),
-            )),
+            v_flex()
+                .w_full()
+                .min_w_0()
+                .gap(px(10.0))
+                .child(subsection_header_with_right(
+                    "Speech Engine",
+                    Some("Local sage-voice worker status and ONNX model cache.".into()),
+                    status_badge(badge_label, badge_bg, badge_fg),
+                    palette,
+                ))
+                .child(worker_card),
         )
+        .child(card_section(
+            "Dictation Preferences",
+            Some("Choose your input microphone and idle memory release policy."),
+            prefs_card,
+            palette,
+        ))
         .into_any_element()
 }
 
