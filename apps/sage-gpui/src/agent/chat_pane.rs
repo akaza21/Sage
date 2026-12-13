@@ -4,6 +4,7 @@ mod approval;
 mod approval_card;
 mod approval_ui;
 mod cards;
+pub mod display_prefs;
 mod draft;
 mod file_edits;
 pub mod format;
@@ -77,12 +78,12 @@ pub(super) struct ChatPane {
     last_approval_request_id: Option<String>,
     last_chat_id: Option<String>,
     pub(super) follow_bottom: FollowBottomState,
-    pub(super) expanded_thoughts: HashSet<String>,
+    pub(super) thought_overrides: HashMap<String, bool>,
     pub(super) expanded_prompts: HashSet<String>,
-    pub(super) expanded_shells: HashSet<String>,
+    pub(super) shell_overrides: HashMap<String, bool>,
     pub(super) expanded_diffs: HashSet<String>,
-    pub(super) expanded_tool_groups: HashSet<String>,
-    pub(super) collapsed_live_tool_groups: HashSet<String>,
+    pub(super) tool_group_overrides: HashMap<String, bool>,
+    pub(super) expanded_turns: HashSet<String>,
     pub(super) collapsed_image_strips: HashSet<String>,
     pub(super) image_cache: HashMap<String, Option<Arc<Image>>>,
     pub(super) image_cache_order: VecDeque<String>,
@@ -166,12 +167,12 @@ impl ChatPane {
             last_approval_request_id: None,
             last_chat_id: None,
             follow_bottom: FollowBottomState::new(),
-            expanded_thoughts: HashSet::new(),
+            thought_overrides: HashMap::new(),
             expanded_prompts: HashSet::new(),
-            expanded_shells: HashSet::new(),
+            shell_overrides: HashMap::new(),
             expanded_diffs: HashSet::new(),
-            expanded_tool_groups: HashSet::new(),
-            collapsed_live_tool_groups: HashSet::new(),
+            tool_group_overrides: HashMap::new(),
+            expanded_turns: HashSet::new(),
             collapsed_image_strips: HashSet::new(),
             image_cache: HashMap::new(),
             image_cache_order: VecDeque::new(),

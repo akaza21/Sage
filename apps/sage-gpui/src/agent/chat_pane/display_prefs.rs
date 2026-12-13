@@ -1,0 +1,145 @@
+//! Paseo-inspired `TranscriptDisplayPrefs` resolution helpers and collapsed completed-turn
+//! summary row (`Worked for Xs · N actions >`) for `ChatPane`.
+
+use std::collections::HashMap;
+
+use gpui::{
+    AnyElement, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, div, px,
+};
+use gpui_component::{Icon, IconName, h_flex};
+use gpui_kit_assets::IconName as AssetIcon;
+use sage_acp_protocol::lifecycle::ServerRequestState;
+use sage_acp_store::{ItemContent, ItemProjection};
+use sage_workbench_store::{ToolTurnDisplay, TranscriptDisplayPrefs};
+
+use super::ChatPane;
+use super::format::format_work_duration;
+use crate::theme::SagePalette;
+
+/// Resolves whether a collapsible transcript element is currently open given optional
+/// per-element user click overrides and the preference-derived default.
+pub fn resolve_disclosure(
+    overrides: &HashMap<String, bool>,
+    key: &str,
+    default_open: bool,
+) -> bool {
+    overrides.get(key).copied().unwrap_or(default_open)
+}
+
+/// Flips a collapsible element's open state; removes the override once it returns to `default_open`
+/// so future changes in `Settings -> Chats` take effect cleanly.
+pub fn toggle_disclosure(overrides: &mut HashMap<String, bool>, key: &str, default_open: bool) {
+    let next = !resolve_disclosure(overrides, key, default_open);
+    if next == default_open {
+        overrides.remove(key);
+    } else {
+        overrides.insert(key.to_owned(), next);
+    }
+}
+
+/// Returns true when a completed turn's working items should fold into a single expandable
+/// summary row (`Worked for Xs · N actions >`).
+pub fn should_collapse_completed_turn(prefs: TranscriptDisplayPrefs, turn_completed: bool) -> bool {
+    turn_completed
+        && (prefs.tool_turn_display == ToolTurnDisplay::Collapsed
+            || prefs.collapse_completed_tool_turns)
+}
+
+/// Default open state for `ItemContent::ThoughtSummary` blocks.
+pub const fn default_thought_expanded(prefs: TranscriptDisplayPrefs) -> bool {
+    prefs.auto_expand_reasoning
+}
+
+/// Default open state for multi-item tool groups (`live` groups open while streaming;
+/// `ToolTurnDisplay::Expanded` defaults completed groups open too).
+pub fn default_tool_group_expanded(prefs: TranscriptDisplayPrefs, group_live: bool) -> bool {
+    group_live || prefs.tool_turn_display == ToolTurnDisplay::Expanded
+}
+
+/// Default open state for collapsible shell command cards.
+pub fn default_shell_expanded(prefs: TranscriptDisplayPrefs) -> bool {
+    prefs.tool_turn_display == ToolTurnDisplay::Expanded
+}
+
+/// Returns true if a working item produces visible transcript content under `prefs`.
+pub fn is_working_item_visible(item: &ItemProjection, prefs: TranscriptDisplayPrefs) -> bool {
+    match &item.content {
+        ItemContent::ThoughtSummary { .. } => !prefs.hide_thinking_blocks,
+        ItemContent::ToolCall { .. }
+        | ItemContent::CompactionNotice {}
+        | ItemContent::Unsupported { .. }
+        | ItemContent::Text { .. }
+        | ItemContent::Error { .. }
+        | ItemContent::ExtensionMessage { .. }
+        | ItemContent::Collaboration { .. } => true,
+        ItemContent::UserPrompt { text } => !text.as_str().trim().is_empty(),
+        ItemContent::PermissionRequest { state, .. } => !matches!(
+            state,
+            ServerRequestState::Received | ServerRequestState::Asked
+        ),
+        _ => false,
+    }
+}
+
+/// Formats the collapsed completed-turn disclosure label (`Worked for Xs · N actions`).
+pub fn collapsed_turn_summary_label(created_at: i64, ended_at: i64, action_count: usize) -> String {
+    let actions = if action_count == 1 {
+        "1 action".to_owned()
+    } else {
+        format!("{action_count} actions")
+    };
+    match format_work_duration(created_at, ended_at) {
+        Some(dur) => format!("Worked for {dur} · {actions}"),
+        None => format!("Worked · {actions}"),
+    }
+}
+
+pub(super) fn render_collapsed_turn_header(
+    turn_key: String,
+    label: String,
+    open: bool,
+    pane: &Entity<ChatPane>,
+    palette: &SagePalette,
+) -> AnyElement {
+    let hover = palette.row_hover;
+    let (toggle_pane, toggle_key) = (pane.clone(), turn_key.clone());
+    h_flex()
+        .id(SharedString::from(turn_key))
+        .h(px(26.0))
+        .px(px(4.0))
+        .gap(px(7.0))
+        .items_center()
+        .rounded(px(6.0))
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .on_click(move |_, _, cx| {
+            toggle_pane.update(cx, |this, cx| {
+                if !this.expanded_turns.remove(&toggle_key) {
+                    this.expanded_turns.insert(toggle_key.clone());
+                }
+                cx.notify();
+            });
+        })
+        .child(
+            Icon::new(AssetIcon::Wrench)
+                .size(px(13.5))
+                .text_color(palette.text_muted),
+        )
+        .child(
+            div()
+                .text_size(px(12.5))
+                .text_color(palette.text_muted)
+                .child(label),
+        )
+        .child(
+            Icon::new(if open {
+                IconName::ChevronDown
+            } else {
+                IconName::ChevronRight
+            })
+            .size(px(11.0))
+            .text_color(palette.text_dim),
+        )
+        .into_any_element()
+}

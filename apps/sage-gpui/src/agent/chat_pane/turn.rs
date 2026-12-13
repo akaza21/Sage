@@ -11,6 +11,10 @@ use sage_ui_model::TurnViewModel;
 
 use super::super::render_failure_banner;
 use super::ChatPane;
+use super::display_prefs::{
+    collapsed_turn_summary_label, is_working_item_visible, render_collapsed_turn_header,
+    should_collapse_completed_turn,
+};
 use super::file_edits::{FileEditsProps, render_file_edits_card};
 use super::format::{collect_turn_file_changes, format_work_duration};
 use super::images_strip::{ViewedImagesProps, render_viewed_images_section};
@@ -126,38 +130,97 @@ pub(super) fn render_turn(
         chat_id: ctx.chat_id,
         harness_brand: ctx.harness_brand,
         shimmer_phase: ctx.shimmer_phase,
+        transcript_display: ctx.transcript_display,
         turn_items: turn.items.as_slice(),
     };
-    for wid in &vm.working_item_ids {
-        if rolled_rest.contains(wid.as_str()) || vm.final_answer_id.as_ref() == Some(wid) {
-            continue;
+    let visible_action_count = vm
+        .working_item_ids
+        .iter()
+        .filter(|wid| vm.final_answer_id.as_ref() != Some(*wid))
+        .filter(|wid| {
+            by_id
+                .get(wid.as_str())
+                .is_some_and(|&(_, item)| is_working_item_visible(item, ctx.transcript_display))
+        })
+        .count();
+    let collapse_turn =
+        should_collapse_completed_turn(ctx.transcript_display, !vm.running && vm.terminal)
+            && visible_action_count > 0;
+    let turn_key = format!("{slot_tag}-turn-{}", turn.id.as_str());
+    let turn_expanded = pane_ref.expanded_turns.contains(&turn_key);
+
+    let mut working_nodes = Vec::new();
+    if !collapse_turn || turn_expanded {
+        for wid in &vm.working_item_ids {
+            if rolled_rest.contains(wid.as_str()) || vm.final_answer_id.as_ref() == Some(wid) {
+                continue;
+            }
+            if let Some(&ridx) = rollup_start.get(wid.as_str())
+                && let Some(rollup) = vm.tool_rollups.get(ridx)
+            {
+                let key = format!("{slot_tag}-{}-r{ridx}", turn.id.as_str());
+                working_nodes.push(render_rollup(
+                    pane_ref,
+                    &key,
+                    rollup,
+                    &by_id,
+                    &rollup_ctx,
+                    palette,
+                    pane,
+                ));
+                continue;
+            }
+            if let Some(&(idx, item)) = by_id.get(wid.as_str())
+                && is_working_item_visible(item, ctx.transcript_display)
+            {
+                let hl = pane_ref.highlight_for(idx, ctx.active_item_idx);
+                working_nodes.push(render_working_item(
+                    pane_ref,
+                    item,
+                    vm.running && !item.lifecycle.is_terminal(),
+                    ctx,
+                    hl,
+                    palette,
+                    pane,
+                ));
+            }
         }
-        if let Some(&ridx) = rollup_start.get(wid.as_str())
-            && let Some(rollup) = vm.tool_rollups.get(ridx)
-        {
-            let key = format!("{slot_tag}-{}-r{ridx}", turn.id.as_str());
-            col = col.child(render_rollup(
-                pane_ref,
-                &key,
-                rollup,
-                &by_id,
-                &rollup_ctx,
-                palette,
-                pane,
-            ));
-            continue;
+    }
+    if collapse_turn {
+        let label = collapsed_turn_summary_label(
+            turn.created_at,
+            turn.terminal_at.unwrap_or(turn.updated_at),
+            visible_action_count,
+        );
+        let mut group =
+            v_flex()
+                .w_full()
+                .min_w_0()
+                .gap(px(4.0))
+                .child(render_collapsed_turn_header(
+                    turn_key,
+                    label,
+                    turn_expanded,
+                    pane,
+                    palette,
+                ));
+        if turn_expanded && !working_nodes.is_empty() {
+            let mut inner = v_flex()
+                .flex_1()
+                .min_w_0()
+                .pl(px(13.5))
+                .border_l_1()
+                .border_color(palette.hairline)
+                .gap(px(8.0));
+            for node in working_nodes {
+                inner = inner.child(node);
+            }
+            group = group.child(h_flex().w_full().min_w_0().pl(px(10.5)).child(inner));
         }
-        if let Some(&(idx, item)) = by_id.get(wid.as_str()) {
-            let hl = pane_ref.highlight_for(idx, ctx.active_item_idx);
-            col = col.child(render_working_item(
-                pane_ref,
-                item,
-                vm.running && !item.lifecycle.is_terminal(),
-                ctx,
-                hl,
-                palette,
-                pane,
-            ));
+        col = col.child(group);
+    } else {
+        for node in working_nodes {
+            col = col.child(node);
         }
     }
 

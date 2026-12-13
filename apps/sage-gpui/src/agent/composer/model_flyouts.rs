@@ -14,19 +14,17 @@ use crate::agent::brand_color;
 use crate::state::WorkbenchState;
 use crate::theme::{SagePalette, harness_brand_icon};
 
-pub(super) fn render_harness_bar(
-    harnesses: &[HarnessDefinition],
+pub fn composer_bar_harnesses<'a>(
+    harnesses: &'a [HarnessDefinition],
+    disabled_harnesses: &[String],
     selected_harness_id: Option<&str>,
-    chat_key: &str,
-    slot_tag: &str,
-    palette: &SagePalette,
-    state: &Entity<WorkbenchState>,
-    composer: &Entity<ComposerView>,
-) -> Div {
-    let hover = palette.row_hover;
+) -> Vec<&'a HarnessDefinition> {
     let mut ordered: Vec<&HarnessDefinition> = harnesses
         .iter()
         .filter(|h| {
+            if disabled_harnesses.iter().any(|id| id == &h.id) {
+                return false;
+            }
             matches!(
                 h.id.as_str(),
                 "claude-code" | "codex" | "antigravity" | "pi"
@@ -42,6 +40,32 @@ pub(super) fn render_harness_bar(
         Some(HarnessBrand::OpenCode) => 4,
         None => 5,
     });
+    ordered
+}
+
+pub(super) struct HarnessBarProps<'a> {
+    pub harnesses: &'a [HarnessDefinition],
+    pub disabled_harnesses: &'a [String],
+    pub selected_harness_id: Option<&'a str>,
+    pub chat_key: &'a str,
+    pub slot_tag: &'a str,
+}
+
+pub(super) fn render_harness_bar(
+    props: &HarnessBarProps<'_>,
+    palette: &SagePalette,
+    state: &Entity<WorkbenchState>,
+    composer: &Entity<ComposerView>,
+) -> Div {
+    let HarnessBarProps {
+        harnesses,
+        disabled_harnesses,
+        selected_harness_id,
+        chat_key,
+        slot_tag,
+    } = *props;
+    let hover = palette.row_hover;
+    let ordered = composer_bar_harnesses(harnesses, disabled_harnesses, selected_harness_id);
 
     let mut bar = h_flex()
         .flex_wrap()

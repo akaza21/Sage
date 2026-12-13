@@ -143,11 +143,10 @@ impl SettingsView {
     pub(super) fn toggle_harness_enabled(&mut self, harness_id: String, cx: &mut Context<Self>) {
         let currently_enabled = self.ui_appearance.is_harness_enabled(&harness_id);
         let next_enabled = !currently_enabled;
-        let runtime = self.state.read(cx).runtime.clone();
-        match runtime
-            .settings()
-            .set_harness_enabled(&harness_id, next_enabled)
-        {
+        let result = self.state.update(cx, |s, cx| {
+            s.set_harness_enabled(&harness_id, next_enabled, cx)
+        });
+        match result {
             Ok(disabled) => {
                 self.ui_appearance.disabled_harnesses = disabled;
                 let msg = if next_enabled {

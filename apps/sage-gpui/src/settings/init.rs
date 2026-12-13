@@ -132,7 +132,7 @@ impl InitialSettingsSnapshot {
             title_prefs: st.title_preferences().unwrap_or_default(),
             notification_pref: st.notification_preference().unwrap_or_default(),
             artifact_prefs: st.artifact_preferences().unwrap_or_default(),
-            transcript_display: st.transcript_display_prefs().unwrap_or_default(),
+            transcript_display: state.transcript_display,
             browser_prefs: st.browser_preferences().unwrap_or_default(),
             browser_dev_mode: st.browser_developer_mode().unwrap_or(false),
             device_name: state.local_device_name().to_owned(),

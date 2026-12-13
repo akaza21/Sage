@@ -46,6 +46,8 @@ pub(super) fn render_transcript_display_card(
                                 cx.listener(move |this, _, _, cx| {
                                     let mut next = this.transcript_display;
                                     next.tool_turn_display = mode;
+                                    next.collapse_completed_tool_turns =
+                                        mode == ToolTurnDisplay::Collapsed;
                                     this.set_transcript_display_prefs(next, cx);
                                 }),
                             )
@@ -64,6 +66,11 @@ pub(super) fn render_transcript_display_card(
                         cx.listener(move |this, _, _, cx| {
                             let mut next = this.transcript_display;
                             next.collapse_completed_tool_turns = !prefs.collapse_completed_tool_turns;
+                            if !next.collapse_completed_tool_turns
+                                && next.tool_turn_display == ToolTurnDisplay::Collapsed
+                            {
+                                next.tool_turn_display = ToolTurnDisplay::Grouped;
+                            }
                             this.set_transcript_display_prefs(next, cx);
                         }),
                     ),
@@ -127,20 +134,10 @@ impl SettingsView {
         prefs: TranscriptDisplayPrefs,
         cx: &mut Context<Self>,
     ) {
-        let runtime = self.state.read(cx).runtime.clone();
-        match runtime.settings().set_transcript_display_prefs(prefs) {
-            Ok(saved) => {
-                self.transcript_display = saved;
-                self.state.update(cx, |_, cx| cx.notify());
-                cx.notify();
-            }
-            Err(err) => {
-                self.push_pw_toast(
-                    format!("Failed to save transcript display setting: {err}"),
-                    true,
-                    cx,
-                );
-            }
-        }
+        self.state.update(cx, |s, cx| {
+            s.set_transcript_display(prefs, cx);
+        });
+        self.transcript_display = self.state.read(cx).transcript_display;
+        cx.notify();
     }
 }

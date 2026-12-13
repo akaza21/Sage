@@ -12,17 +12,19 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::lifecycle::ServerRequestState;
 use sage_acp_store::{ItemContent, ItemProjection};
 use sage_domain::harness::HarnessBrand;
+use sage_workbench_store::TranscriptDisplayPrefs;
 
 use super::ChatPane;
 use super::approval_ui::render_resolved_permission_pill;
 use super::cards::{ToolItemProps, render_tool_item};
+use super::display_prefs::{default_shell_expanded, resolve_disclosure};
 use super::format::format_work_duration;
 use super::images_strip::CollectedImage;
 use super::items::{
     AssistantMdProps, FindHighlight, match_pill, render_assistant_footer,
     render_assistant_markdown, render_info_pill, render_working_markdown,
 };
-use super::rollup::render_thought;
+use super::rollup::{ThoughtRenderProps, render_thought};
 use super::subagent_view::{SubagentRowProps, render_subagent_row};
 use super::tool_extra::{render_compaction_notice, render_unsupported_pill};
 use super::user_bubble::{UserBubbleProps, render_user_bubble};
@@ -38,6 +40,7 @@ pub(super) struct TurnRenderCtx<'a> {
     pub base_item_idx: usize,
     pub active_item_idx: Option<usize>,
     pub shimmer_phase: f32,
+    pub transcript_display: TranscriptDisplayPrefs,
     pub viewed_images: &'a [CollectedImage],
     pub resolved_images: &'a [Option<Arc<Image>>],
     pub resolved_attachments: &'a [Option<Arc<Image>>],
@@ -140,22 +143,31 @@ pub(super) fn render_working_item(
 ) -> AnyElement {
     let slot_tag = pane_ref.slot.tag();
     match &item.content {
-        ItemContent::ThoughtSummary { summary } => render_thought(
-            pane_ref,
-            item,
-            summary.as_str(),
-            live,
-            ctx.shimmer_phase,
-            palette,
-            pane,
-        ),
+        ItemContent::ThoughtSummary { summary } => {
+            if ctx.transcript_display.hide_thinking_blocks {
+                return div().into_any_element();
+            }
+            render_thought(
+                pane_ref,
+                &ThoughtRenderProps {
+                    item,
+                    summary: summary.as_str(),
+                    live,
+                    shimmer_phase: ctx.shimmer_phase,
+                    prefs: ctx.transcript_display,
+                },
+                palette,
+                pane,
+            )
+        }
         ItemContent::ToolCall {
             presentation,
             input_summary,
             output_summary,
         } => {
             let sh_key = format!("{slot_tag}-sh-{}", item.id.as_str());
-            let sh_open = pane_ref.expanded_shells.contains(&sh_key);
+            let sh_default = default_shell_expanded(ctx.transcript_display);
+            let sh_open = resolve_disclosure(&pane_ref.shell_overrides, &sh_key, sh_default);
             render_tool_item(
                 &ToolItemProps {
                     slot_tag,
@@ -167,6 +179,7 @@ pub(super) fn render_working_item(
                     output_summary: output_summary.as_ref().map(|s| s.as_str()),
                     turn_items: ctx.turn_items,
                     shell_expanded: sh_open,
+                    shell_default_expanded: sh_default,
                     shimmer_phase: ctx.shimmer_phase,
                 },
                 pane,

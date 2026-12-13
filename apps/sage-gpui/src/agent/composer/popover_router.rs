@@ -42,6 +42,7 @@ pub(super) struct ActivePopoverCtx<'a> {
     pub confirm_full_access: bool,
     pub plan_mode: bool,
     pub harnesses: &'a [HarnessDefinition],
+    pub disabled_harnesses: &'a [String],
     pub selected_harness_id: Option<&'a str>,
     pub models: &'a [ModelOption],
     pub models_loading: bool,
@@ -114,6 +115,7 @@ pub(super) fn render_active_popover(
         ComposerPopover::Model => render_model_popover(
             &ModelMenuProps {
                 harnesses: ctx.harnesses,
+                disabled_harnesses: ctx.disabled_harnesses,
                 selected_harness_id: ctx.selected_harness_id,
                 models: ctx.models,
                 models_loading: ctx.models_loading,

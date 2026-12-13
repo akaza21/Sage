@@ -9,14 +9,21 @@
 //! 3. `OnboardingStep` enforces the 3-step Paseo-inspired flow (`Welcome -> Harnesses -> Launch`)
 //!    with clean Forward/Back boundaries and onboarding completion persistence.
 
+use std::cell::Cell;
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
+use std::rc::Rc;
 
+use gpui::{AppContext as _, TestAppContext};
 use sage_domain::harness::{
     HarnessBrand, HarnessDefinition, HarnessSignIn, HarnessTransport, HarnessUnavailableReason,
     OfferedAuthKind, OfferedAuthMethod,
 };
+use sage_gpui::agent::{composer_bar_harnesses, transcript_display_prefs};
+use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::settings::{OnboardingStep, default_selector_harnesses};
+use sage_gpui::state::WorkbenchState;
 use sage_gpui::theme::{
     ACCENT_SWATCHES, DarkThemePreset, SagePalette, active_accent_hex, active_ui_density,
     active_ui_font_size, density_px, reset_appearance_tokens, swatch_for_hex,
@@ -374,4 +381,136 @@ fn transcript_display_prefs_sqlite_round_trip_contract() {
     );
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[gpui::test]
+fn workbench_transcript_display_and_composer_disabled_harnesses_contract(cx: &mut TestAppContext) {
+    let profile = std::env::temp_dir().join(format!("sage-paseo-live-{}", Uuid::new_v4()));
+    fs::create_dir_all(&profile).expect("create temp profile");
+
+    let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let state = cx.new(|_| WorkbenchState::new(runtime));
+    let notifications = Rc::new(Cell::new(0usize));
+    let notify_counter = Rc::clone(&notifications);
+    let _sub = cx.update(|cx| {
+        cx.observe(&state, move |_, _| {
+            notify_counter.set(notify_counter.get() + 1);
+        })
+    });
+
+    let updated = TranscriptDisplayPrefs {
+        tool_turn_display: ToolTurnDisplay::Expanded,
+        hide_thinking_blocks: true,
+        auto_expand_reasoning: true,
+        collapse_completed_tool_turns: false,
+        show_chat_outline: false,
+    };
+
+    state.update(cx, |s, cx| {
+        assert_eq!(s.transcript_display, TranscriptDisplayPrefs::default());
+        assert!(s.disabled_harnesses.is_empty());
+
+        s.set_transcript_display(updated, cx);
+        assert_eq!(s.transcript_display, updated);
+
+        let disabled = s
+            .set_harness_enabled("codex", false, cx)
+            .expect("disable codex live");
+        assert_eq!(disabled, vec!["codex".to_owned()]);
+        assert_eq!(s.disabled_harnesses, vec!["codex".to_owned()]);
+    });
+    cx.run_until_parked();
+    assert!(
+        notifications.get() >= 1,
+        "WorkbenchState::set_transcript_display / set_harness_enabled must notify observers live"
+    );
+
+    // Reopen from disk to prove WorkbenchState hydrates both prefs at startup.
+    let reopened_runtime = BackendRuntime::open_in(profile.clone()).expect("reopen runtime");
+    let reopened = cx.new(|_| WorkbenchState::new(reopened_runtime));
+    reopened.read_with(cx, |s, _| {
+        assert_eq!(s.transcript_display, updated);
+        assert_eq!(s.disabled_harnesses, vec!["codex".to_owned()]);
+    });
+
+    // Verify transcript display rules & user-click overrides across modes.
+    let collapsed = TranscriptDisplayPrefs::default();
+    assert!(transcript_display_prefs::should_collapse_completed_turn(
+        collapsed, true
+    ));
+    assert!(!transcript_display_prefs::should_collapse_completed_turn(
+        collapsed, false
+    ));
+    assert_eq!(
+        transcript_display_prefs::collapsed_turn_summary_label(1_000, 7_000, 3),
+        "Worked for 6s · 3 actions"
+    );
+
+    let grouped = TranscriptDisplayPrefs {
+        tool_turn_display: ToolTurnDisplay::Grouped,
+        collapse_completed_tool_turns: false,
+        ..collapsed
+    };
+    assert!(!transcript_display_prefs::should_collapse_completed_turn(
+        grouped, true
+    ));
+    assert!(!transcript_display_prefs::default_tool_group_expanded(
+        grouped, false
+    ));
+    assert!(!transcript_display_prefs::default_shell_expanded(grouped));
+
+    assert!(transcript_display_prefs::default_thought_expanded(updated));
+    assert!(transcript_display_prefs::default_tool_group_expanded(
+        updated, false
+    ));
+    assert!(transcript_display_prefs::default_shell_expanded(updated));
+
+    let mut overrides = HashMap::new();
+    let def_open = transcript_display_prefs::default_shell_expanded(updated);
+    assert!(transcript_display_prefs::resolve_disclosure(
+        &overrides, "s1", def_open
+    ));
+    transcript_display_prefs::toggle_disclosure(&mut overrides, "s1", def_open);
+    assert!(
+        !transcript_display_prefs::resolve_disclosure(&overrides, "s1", def_open),
+        "explicit user click must collapse an Expanded-mode shell card"
+    );
+
+    // Verify Composer harness bar filters out user-disabled harnesses.
+    let defs = vec![
+        harness_fixture(
+            "claude-code",
+            "Claude Code",
+            "available",
+            "curated",
+            Some(HarnessBrand::Claude),
+            None,
+            false,
+        ),
+        harness_fixture(
+            "codex",
+            "Codex",
+            "available",
+            "curated",
+            Some(HarnessBrand::Codex),
+            None,
+            false,
+        ),
+        harness_fixture(
+            "antigravity",
+            "Antigravity",
+            "available",
+            "curated",
+            Some(HarnessBrand::Antigravity),
+            None,
+            false,
+        ),
+    ];
+    let bar_ids: Vec<&str> = composer_bar_harnesses(&defs, &["codex".into()], Some("antigravity"))
+        .into_iter()
+        .map(|h| h.id.as_str())
+        .collect();
+    assert_eq!(bar_ids, vec!["claude-code", "antigravity"]);
+
+    let _ = fs::remove_dir_all(&profile);
 }

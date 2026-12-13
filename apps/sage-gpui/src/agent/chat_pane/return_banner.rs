@@ -159,6 +159,7 @@ pub(super) fn render_loaded_chat_body(
                             base_item_idx,
                             active_item_idx,
                             shimmer_phase: props.shimmer_phase,
+                            transcript_display: state_snap.transcript_display,
                             viewed_images,
                             resolved_images,
                             resolved_attachments,

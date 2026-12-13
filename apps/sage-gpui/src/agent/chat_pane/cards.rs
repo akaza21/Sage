@@ -8,8 +8,12 @@ use gpui_component::{Icon, IconName, h_flex, v_flex};
 use sage_acp_protocol::contract::SafeText;
 use sage_acp_store::{ItemContent, ItemProjection, ToolPresentation};
 use sage_domain::harness::HarnessBrand;
+use sage_workbench_store::TranscriptDisplayPrefs;
 
 use super::ChatPane;
+use super::display_prefs::{
+    default_shell_expanded, default_tool_group_expanded, resolve_disclosure, toggle_disclosure,
+};
 use super::format::{ToolRunGroup, format_work_duration};
 use super::rollup::{family_icon, group_summary_label};
 use super::shell_card::{ShellRowProps, render_shell_row};
@@ -39,6 +43,7 @@ pub(super) struct ToolItemProps<'a> {
     pub output_summary: Option<&'a str>,
     pub turn_items: &'a [ItemProjection],
     pub shell_expanded: bool,
+    pub shell_default_expanded: bool,
     pub shimmer_phase: f32,
 }
 
@@ -58,6 +63,7 @@ pub(super) fn render_tool_item(
         output_summary,
         turn_items,
         shell_expanded,
+        shell_default_expanded,
         shimmer_phase,
     } = *props;
     let item_id = item.id.as_str();
@@ -128,6 +134,7 @@ pub(super) fn render_tool_item(
                 output_omitted_lines: *output_omitted_lines,
                 tool_state,
                 shell_expanded,
+                shell_default_expanded,
                 shimmer_phase,
             },
             pane,
@@ -260,6 +267,7 @@ pub(super) struct ToolGroupRenderCtx<'a> {
     pub harness_brand: Option<HarnessBrand>,
     pub live: bool,
     pub shimmer_phase: f32,
+    pub transcript_display: TranscriptDisplayPrefs,
     pub turn_items: &'a [ItemProjection],
 }
 
@@ -280,7 +288,8 @@ pub(super) fn render_tool_group(
         } = &item.content
         {
             let sh_key = format!("{slot_tag}-sh-{}", item.id.as_str());
-            let sh_open = pane_ref.expanded_shells.contains(&sh_key);
+            let sh_default = default_shell_expanded(ctx.transcript_display);
+            let sh_open = resolve_disclosure(&pane_ref.shell_overrides, &sh_key, sh_default);
             render_tool_item(
                 &ToolItemProps {
                     slot_tag,
@@ -292,6 +301,7 @@ pub(super) fn render_tool_group(
                     output_summary: output_summary.as_ref().map(|s| s.as_str()),
                     turn_items: ctx.turn_items,
                     shell_expanded: sh_open,
+                    shell_default_expanded: sh_default,
                     shimmer_phase: ctx.shimmer_phase,
                 },
                 pane,
@@ -306,12 +316,8 @@ pub(super) fn render_tool_group(
         return render_one(group.items[0]);
     }
     let group_live = ctx.live || group.items.iter().any(|it| is_tool_live(it.tool_state));
-    // Auto-show active running rows in real time while still letting the user collapse them.
-    let open = if group_live {
-        !pane_ref.collapsed_live_tool_groups.contains(&group_key)
-    } else {
-        pane_ref.expanded_tool_groups.contains(&group_key)
-    };
+    let default_open = default_tool_group_expanded(ctx.transcript_display, group_live);
+    let open = resolve_disclosure(&pane_ref.tool_group_overrides, &group_key, default_open);
     let label = group_summary_label(group, group_live);
     let hover = palette.row_hover;
     let (toggle_pane, toggle_key) = (pane.clone(), group_key.clone());
@@ -338,13 +344,7 @@ pub(super) fn render_tool_group(
             .hover(move |s| s.bg(hover))
             .on_click(move |_, _, cx| {
                 toggle_pane.update(cx, |this, cx| {
-                    if group_live {
-                        if !this.collapsed_live_tool_groups.remove(&toggle_key) {
-                            this.collapsed_live_tool_groups.insert(toggle_key.clone());
-                        }
-                    } else if !this.expanded_tool_groups.remove(&toggle_key) {
-                        this.expanded_tool_groups.insert(toggle_key.clone());
-                    }
+                    toggle_disclosure(&mut this.tool_group_overrides, &toggle_key, default_open);
                     cx.notify();
                 });
             })

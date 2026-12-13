@@ -33,7 +33,7 @@ use sage_domain::resource::ResourceRef;
 use sage_ui_model::EditorReviewState;
 use sage_workbench_store::{
     AgentRailOrdering, AgentRailOrganize, ChatPullRequest, DevicePreferences, EditorSettings,
-    EditorValue, SidebarEnrichment, UiTheme,
+    EditorValue, SidebarEnrichment, TranscriptDisplayPrefs, UiTheme,
 };
 
 use crate::runtime::BackendRuntime;
@@ -69,6 +69,8 @@ pub struct WorkbenchState {
     pub provider_usage: Option<ProviderUsageSummaryDto>,
     pub device_prefs: DevicePreferences,
     pub sidebar_enrichment: SidebarEnrichment,
+    pub transcript_display: TranscriptDisplayPrefs,
+    pub disabled_harnesses: Vec<String>,
     pub done_tray_height: f32,
     pub chat_pull_requests: HashMap<String, Vec<ChatPullRequest>>,
     pub(super) in_flight_pr_urls: HashSet<String>,
@@ -171,6 +173,11 @@ impl WorkbenchState {
         let appearance = runtime.settings().ui_appearance().unwrap_or_default();
         let theme = appearance.theme;
         let dark_preset = DarkThemePreset::from_preset_str(&appearance.dark_theme.preset);
+        let disabled_harnesses = appearance.disabled_harnesses;
+        let transcript_display = runtime
+            .settings()
+            .transcript_display_prefs()
+            .unwrap_or_default();
         let provider_usage = runtime.provider_usage();
         let device_prefs = runtime.device_preferences();
         let sidebar_enrichment = runtime.sidebar_enrichment();
@@ -209,6 +216,8 @@ impl WorkbenchState {
             provider_usage,
             device_prefs,
             sidebar_enrichment,
+            transcript_display,
+            disabled_harnesses,
             done_tray_height,
             chat_pull_requests: HashMap::new(),
             in_flight_pr_urls: HashSet::new(),
@@ -317,6 +326,36 @@ impl WorkbenchState {
         };
         this.reload_bootstrap();
         this
+    }
+
+    pub fn set_transcript_display(
+        &mut self,
+        prefs: TranscriptDisplayPrefs,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        match self.runtime.settings().set_transcript_display_prefs(prefs) {
+            Ok(saved) => self.transcript_display = saved,
+            Err(err) => self.push_toast(
+                format!("Failed to save transcript display setting: {err}"),
+                true,
+            ),
+        }
+        cx.notify();
+    }
+
+    pub fn set_harness_enabled(
+        &mut self,
+        harness_id: &str,
+        enabled: bool,
+        cx: &mut gpui::Context<Self>,
+    ) -> sage_core::error::AppResult<Vec<String>> {
+        let disabled = self
+            .runtime
+            .settings()
+            .set_harness_enabled(harness_id, enabled)?;
+        self.disabled_harnesses = disabled.clone();
+        cx.notify();
+        Ok(disabled)
     }
 
     pub fn all_chat_containers(&self) -> impl Iterator<Item = &ProjectListItem> {

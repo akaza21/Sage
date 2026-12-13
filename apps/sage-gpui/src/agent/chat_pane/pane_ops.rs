@@ -73,12 +73,12 @@ impl ChatPane {
     }
 
     pub(super) fn clear_transient_state(&mut self) {
-        self.expanded_thoughts.clear();
+        self.thought_overrides.clear();
         self.expanded_prompts.clear();
-        self.expanded_shells.clear();
+        self.shell_overrides.clear();
         self.expanded_diffs.clear();
-        self.expanded_tool_groups.clear();
-        self.collapsed_live_tool_groups.clear();
+        self.tool_group_overrides.clear();
+        self.expanded_turns.clear();
         self.collapsed_image_strips.clear();
         self.image_cache.clear();
         self.image_cache_order.clear();

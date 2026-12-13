@@ -64,8 +64,7 @@ impl SettingsView {
                     )
                 };
                 if section == SettingsSection::Chats {
-                    self.transcript_display =
-                        rt.settings().transcript_display_prefs().unwrap_or_default();
+                    self.transcript_display = self.state.read(cx).transcript_display;
                 }
                 if section == SettingsSection::Harnesses {
                     self.harness_overrides = rt.harness_overrides();
@@ -145,7 +144,7 @@ impl SettingsView {
         let just_opened = !self.was_visible;
         self.was_visible = true;
 
-        let (sec_rev, req_sec, pinned_rev, voice_rev, editor_settings) = {
+        let (sec_rev, req_sec, pinned_rev, voice_rev, editor_settings, transcript_display) = {
             let s = self.state.read(cx);
             (
                 s.settings_section_rev,
@@ -153,9 +152,11 @@ impl SettingsView {
                 s.pinned_apps_rev,
                 s.voice_state.status_rev,
                 s.editor_settings.clone(),
+                s.transcript_display,
             )
         };
         self.editor_settings = editor_settings;
+        self.transcript_display = transcript_display;
         if sec_rev != self.last_settings_section_rev {
             self.last_settings_section_rev = sec_rev;
             if let Some(target) = req_sec {

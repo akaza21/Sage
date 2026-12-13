@@ -12,24 +12,39 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_store::{ItemContent, ItemProjection, ToolPresentation};
 use sage_domain::harness::HarnessBrand;
 use sage_ui_model::ToolRollupView;
+use sage_workbench_store::TranscriptDisplayPrefs;
 
 use super::ChatPane;
 use super::cards::{ToolGroupRenderCtx, render_tool_group};
+use super::display_prefs::{default_thought_expanded, resolve_disclosure, toggle_disclosure};
 use super::format::{ToolFamily, ToolRunGroup, format_work_duration, group_tool_runs};
 use super::shimmer::render_shimmer_text;
 use crate::theme::SagePalette;
 
+pub(super) struct ThoughtRenderProps<'a> {
+    pub item: &'a ItemProjection,
+    pub summary: &'a str,
+    pub live: bool,
+    pub shimmer_phase: f32,
+    pub prefs: TranscriptDisplayPrefs,
+}
+
 pub(super) fn render_thought(
     pane_ref: &ChatPane,
-    item: &ItemProjection,
-    summary: &str,
-    live: bool,
-    shimmer_phase: f32,
+    props: &ThoughtRenderProps<'_>,
     palette: &SagePalette,
     pane: &Entity<ChatPane>,
 ) -> AnyElement {
+    let ThoughtRenderProps {
+        item,
+        summary,
+        live,
+        shimmer_phase,
+        prefs,
+    } = *props;
     let key = format!("{}-t-{}", pane_ref.slot.tag(), item.id.as_str());
-    let open = pane_ref.expanded_thoughts.contains(&key);
+    let default_open = default_thought_expanded(prefs);
+    let open = resolve_disclosure(&pane_ref.thought_overrides, &key, default_open);
     let end = if live {
         sage_core::time::now_millis()
     } else {
@@ -52,10 +67,8 @@ pub(super) fn render_thought(
             palette,
         },
         pane.clone(),
-        |this, k| {
-            if !this.expanded_thoughts.remove(k) {
-                this.expanded_thoughts.insert(k.to_owned());
-            }
+        move |this, k| {
+            toggle_disclosure(&mut this.thought_overrides, k, default_open);
         },
     );
     let normalized_summary = normalize_thought_summary(summary);
@@ -124,6 +137,7 @@ pub(super) struct RollupRenderCtx<'a> {
     pub chat_id: Option<&'a str>,
     pub harness_brand: Option<HarnessBrand>,
     pub shimmer_phase: f32,
+    pub transcript_display: TranscriptDisplayPrefs,
     pub turn_items: &'a [ItemProjection],
 }
 
@@ -148,6 +162,7 @@ pub(super) fn render_rollup(
         harness_brand: ctx.harness_brand,
         live: rollup.live,
         shimmer_phase: ctx.shimmer_phase,
+        transcript_display: ctx.transcript_display,
         turn_items: ctx.turn_items,
     };
     for (gidx, grp) in groups.iter().enumerate() {

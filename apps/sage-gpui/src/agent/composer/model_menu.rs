@@ -13,8 +13,8 @@ use gpui_component::{Icon, IconName, h_flex, v_flex};
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 
 use super::model_flyouts::{
-    ModelRowProps, MoreModelsProps, cap_effort, render_harness_bar, render_model_row,
-    render_more_models_card, render_older_models_card,
+    HarnessBarProps, ModelRowProps, MoreModelsProps, cap_effort, render_harness_bar,
+    render_model_row, render_more_models_card, render_older_models_card,
 };
 use super::model_menu_parts::{
     render_effort_bar, render_effort_card, render_manage_bar, render_model_empty_state,
@@ -28,6 +28,7 @@ const MORE_MODELS_CAP: usize = 4;
 
 pub(super) struct ModelMenuProps<'a> {
     pub harnesses: &'a [HarnessDefinition],
+    pub disabled_harnesses: &'a [String],
     pub selected_harness_id: Option<&'a str>,
     pub models: &'a [ModelOption],
     pub models_loading: bool,
@@ -51,10 +52,13 @@ pub(super) fn render_model_popover(
     let slot_tag = props.slot_tag;
 
     let harness_bar = render_harness_bar(
-        props.harnesses,
-        props.selected_harness_id,
-        props.chat_key,
-        slot_tag,
+        &HarnessBarProps {
+            harnesses: props.harnesses,
+            disabled_harnesses: props.disabled_harnesses,
+            selected_harness_id: props.selected_harness_id,
+            chat_key: props.chat_key,
+            slot_tag,
+        },
         palette,
         state,
         composer,

@@ -128,6 +128,7 @@ impl Render for ComposerView {
                     confirm_full_access: self.confirm_full_access,
                     plan_mode: self.plan_mode,
                     harnesses: &s.harnesses,
+                    disabled_harnesses: &s.disabled_harnesses,
                     selected_harness_id: cur_h.as_ref().map(|h| h.id.as_str()),
                     models,
                     models_loading: s.models_fetch_task.is_some(),

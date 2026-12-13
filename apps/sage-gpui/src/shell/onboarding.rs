@@ -159,13 +159,10 @@ impl OnboardingView {
 
     fn toggle_harness_enabled(&mut self, harness_id: String, cx: &mut Context<Self>) {
         let next_enabled = !self.ui_appearance.is_harness_enabled(&harness_id);
-        let runtime = self.state.read(cx).runtime.clone();
-        if let Ok(disabled) = runtime
-            .settings()
-            .set_harness_enabled(&harness_id, next_enabled)
-        {
+        if let Ok(disabled) = self.state.update(cx, |s, cx| {
+            s.set_harness_enabled(&harness_id, next_enabled, cx)
+        }) {
             self.ui_appearance.disabled_harnesses = disabled;
-            self.state.update(cx, |_, cx| cx.notify());
             cx.notify();
         }
     }

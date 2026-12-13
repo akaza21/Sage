@@ -39,6 +39,7 @@ use crate::runtime::SlashCommandEntry;
 use crate::state::{DRAFT_CHAT_KEY, WorkbenchState};
 
 pub use self::inline_popovers::ranked_slash_entries;
+pub use self::model_flyouts::composer_bar_harnesses;
 
 pub(super) const MAX_PER_CHAT_DRAFTS: usize = 16;
 

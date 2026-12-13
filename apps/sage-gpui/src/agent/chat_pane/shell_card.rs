@@ -9,6 +9,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::lifecycle::ToolState;
 
 use super::ChatPane;
+use super::display_prefs::toggle_disclosure;
 use super::shimmer::render_shimmer_text;
 use super::tool_rows::is_tool_live;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
@@ -27,6 +28,7 @@ pub(super) struct ShellRowProps<'a> {
     pub output_omitted_lines: Option<u64>,
     pub tool_state: Option<ToolState>,
     pub shell_expanded: bool,
+    pub shell_default_expanded: bool,
     pub shimmer_phase: f32,
 }
 
@@ -47,6 +49,7 @@ pub(super) fn render_shell_row(
         output_omitted_lines,
         tool_state,
         shell_expanded,
+        shell_default_expanded,
         shimmer_phase,
     } = *props;
     let body = format_shell_output(
@@ -94,9 +97,11 @@ pub(super) fn render_shell_row(
                 .hover(move |s| s.bg(hover))
                 .on_click(move |_, _, cx| {
                     toggle_pane.update(cx, |this, cx| {
-                        if !this.expanded_shells.remove(&toggle_key) {
-                            this.expanded_shells.insert(toggle_key.clone());
-                        }
+                        toggle_disclosure(
+                            &mut this.shell_overrides,
+                            &toggle_key,
+                            shell_default_expanded,
+                        );
                         cx.notify();
                     });
                 })
