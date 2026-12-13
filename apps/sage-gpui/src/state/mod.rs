@@ -44,6 +44,7 @@ pub use composer::{
     resolve_harness_access_mode,
 };
 pub use navigation::prompt_open_project_folder;
+pub use overview_ops::extract_pending_github_pr_urls;
 pub use types::*;
 pub use workbench_extras::{
     DONE_TRAY_DEFAULT_HEIGHT, DONE_TRAY_MAX_HEIGHT, DONE_TRAY_MIN_HEIGHT, SubagentTranscriptRequest,
@@ -62,6 +63,7 @@ pub struct WorkbenchState {
     pub sidebar_enrichment: SidebarEnrichment,
     pub done_tray_height: f32,
     pub chat_pull_requests: HashMap<String, Vec<ChatPullRequest>>,
+    pub(super) in_flight_pr_urls: HashSet<String>,
     pub active_subagent: Option<SubagentTranscriptView>,
     pub lightbox: Option<ImageLightboxState>,
     pub return_thread: Option<ReferencedThreadReturn>,
@@ -143,6 +145,8 @@ pub struct WorkbenchState {
     pub toasts: Vec<ToastMessage>,
     pub(super) last_rail_refresh: Option<Instant>,
     pub(super) rail_refresh_task: Option<Task<()>>,
+    pub(super) rail_refresh_gen: u64,
+    pub(super) rail_refresh_in_flight: bool,
     pub(super) nav_project_id: Option<String>,
     pub(super) next_chip_id: u64,
     pub(super) next_attach_id: u64,
@@ -195,6 +199,7 @@ impl WorkbenchState {
             sidebar_enrichment,
             done_tray_height,
             chat_pull_requests: HashMap::new(),
+            in_flight_pr_urls: HashSet::new(),
             active_subagent: None,
             lightbox: None,
             return_thread: None,
@@ -286,6 +291,8 @@ impl WorkbenchState {
             toasts: Vec::new(),
             last_rail_refresh: None,
             rail_refresh_task: None,
+            rail_refresh_gen: 0,
+            rail_refresh_in_flight: false,
             nav_project_id: None,
             next_chip_id: 1,
             next_attach_id: 1,

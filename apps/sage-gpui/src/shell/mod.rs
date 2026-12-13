@@ -18,6 +18,7 @@ mod overview_goal;
 mod overview_sections;
 mod overview_tasks;
 mod quick_open;
+mod shell_sig;
 pub(crate) mod splitter;
 mod titlebar;
 mod titlebar_parts;
@@ -47,6 +48,7 @@ pub use self::keybindings::{
 };
 use self::overlays::OverlayHost;
 pub(crate) use self::overview::render_overview_popover;
+use self::shell_sig::ShellRenderSig;
 pub(crate) use self::titlebar_parts::display_chat_title;
 
 const TERMINAL_DOCK_HEIGHT: f32 = 240.0;
@@ -67,6 +69,7 @@ pub struct WorkbenchView {
     last_overview_proj_rev: u64,
     last_active_project_id: Option<String>,
     last_mode: WorkbenchWindowMode,
+    last_shell_sig: ShellRenderSig,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -79,6 +82,7 @@ impl WorkbenchView {
         let last_overlay = initial.overlay;
         let last_active_project_id = initial.active_project.as_ref().map(|p| p.id.clone());
         let last_mode = initial.window_mode;
+        let last_shell_sig = ShellRenderSig::capture(initial);
         let activation_sub = cx.observe_window_activation(window, |_, window, _| {
             sage_acp_core::visibility::set_window_minimized(!window.is_window_active());
         });
@@ -103,6 +107,7 @@ impl WorkbenchView {
                 active_proj_id,
                 overview_chat,
                 proj_rev,
+                next_shell_sig,
             ) = {
                 let snap = state.read(cx);
                 (
@@ -116,6 +121,7 @@ impl WorkbenchView {
                         .then(|| snap.active_chat_id.clone())
                         .flatten(),
                     snap.projection_revision,
+                    ShellRenderSig::capture(snap),
                 )
             };
             if this.last_active_project_id != active_proj_id {
@@ -193,7 +199,10 @@ impl WorkbenchView {
             this.last_overlay = overlay;
             this.last_overview_chat_id = overview_chat;
             this.last_mode = mode;
-            cx.notify();
+            if this.last_shell_sig != next_shell_sig {
+                this.last_shell_sig = next_shell_sig;
+                cx.notify();
+            }
         });
         let agent_view = cx.new(|cx| AgentView::new(state.clone(), window, cx));
         let editor_view = cx.new(|cx| EditorView::new(state.clone(), window, cx));
@@ -219,6 +228,7 @@ impl WorkbenchView {
             last_overview_proj_rev: 0,
             last_active_project_id,
             last_mode,
+            last_shell_sig,
             _subscriptions: vec![activation_sub, appearance_sub, state_sub],
         }
     }

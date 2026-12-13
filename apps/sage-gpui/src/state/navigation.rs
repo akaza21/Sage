@@ -152,8 +152,8 @@ impl WorkbenchState {
             return true;
         }
         match self.runtime.switch_project(project_id) {
-            Ok(_) => {
-                self.reload_bootstrap_selecting(preferred_chat_id);
+            Ok(snap) => {
+                self.apply_bootstrap_snapshot(snap, preferred_chat_id);
                 if !self.is_active_project_private() {
                     self.refresh_active_repositories_async(project_id.to_owned(), cx);
                 }
@@ -313,33 +313,56 @@ impl WorkbenchState {
     }
 
     pub(super) fn schedule_rail_refresh(&mut self, cx: &mut Context<Self>) {
+        if self.rail_refresh_in_flight {
+            return;
+        }
         let elapsed = self
             .last_rail_refresh
             .map(|t| t.elapsed())
             .unwrap_or(super::RAIL_REFRESH_MIN_INTERVAL);
         if elapsed >= super::RAIL_REFRESH_MIN_INTERVAL {
             self.rail_refresh_task = None;
-            self.refresh_rail_snapshot();
+            self.refresh_rail_snapshot_async(cx);
         } else if self.rail_refresh_task.is_none() {
             let wait = super::RAIL_REFRESH_MIN_INTERVAL.saturating_sub(elapsed);
             self.rail_refresh_task = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(wait).await;
                 let _ = this.update(cx, |state, cx| {
                     state.rail_refresh_task = None;
-                    state.refresh_rail_snapshot();
-                    cx.notify();
+                    state.refresh_rail_snapshot_async(cx);
                 });
             }));
         }
     }
 
-    pub(super) fn refresh_rail_snapshot(&mut self) {
-        if let Ok(snap) = self.runtime.bootstrap() {
-            self.projects = snap.projects;
-            self.unscoped_chats = snap.unscoped_chats;
-            self.last_rail_refresh = Some(std::time::Instant::now());
-            self.rail_revision = self.rail_revision.wrapping_add(1);
+    pub(super) fn refresh_rail_snapshot_async(&mut self, cx: &mut Context<Self>) {
+        if self.rail_refresh_in_flight {
+            return;
         }
+        self.rail_refresh_in_flight = true;
+        self.rail_refresh_gen = self.rail_refresh_gen.wrapping_add(1);
+        let refresh_gen = self.rail_refresh_gen;
+        let rt = self.runtime.clone();
+        self.rail_refresh_task = Some(cx.spawn(async move |this, cx| {
+            let snap = cx
+                .background_executor()
+                .spawn(async move { rt.bootstrap().ok() })
+                .await;
+            let _ = this.update(cx, |state, cx| {
+                state.rail_refresh_task = None;
+                state.rail_refresh_in_flight = false;
+                if state.rail_refresh_gen != refresh_gen {
+                    return;
+                }
+                if let Some(snap) = snap {
+                    state.projects = snap.projects;
+                    state.unscoped_chats = snap.unscoped_chats;
+                    state.last_rail_refresh = Some(std::time::Instant::now());
+                    state.rail_revision = state.rail_revision.wrapping_add(1);
+                    cx.notify();
+                }
+            });
+        }));
     }
 
     pub fn push_toast(&mut self, message: impl Into<String>, is_error: bool) {

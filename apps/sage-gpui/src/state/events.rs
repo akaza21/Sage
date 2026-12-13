@@ -5,6 +5,7 @@ use std::time::Instant;
 
 use gpui::Context;
 use sage_acp_protocol::lifecycle::TurnState;
+use sage_domain::project::BootstrapSnapshot;
 use sage_ui_model::ChatViewModelCache;
 
 use super::{LoadedChat, RightPaneLens, WorkbenchState};
@@ -17,117 +18,127 @@ impl WorkbenchState {
 
     pub(super) fn reload_bootstrap_selecting(&mut self, preferred_chat_id: Option<String>) {
         if let Ok(snap) = self.runtime.bootstrap() {
-            let prev_project = self.active_project.as_ref().map(|p| p.id.clone());
-            self.projects = snap.projects;
-            self.unscoped_chats = snap.unscoped_chats;
-            self.active_project = snap.project;
-            self.harnesses = self.runtime.harness_definitions();
-            let defaults = self.runtime.settings().new_chat_defaults().ok();
-            let preferred = snap
-                .selected_harness_id
-                .map(|h| (h, snap.selected_model_id, None))
-                .or_else(|| defaults.and_then(|d| d.harness_id.map(|h| (h, d.model_id, d.effort))));
-            self.sync_selected_harness_and_model(preferred);
-            let next_project_id = self.active_project.as_ref().map(|p| p.id.clone());
-            let same_project = prev_project.as_deref().is_some()
-                && prev_project.as_deref() == next_project_id.as_deref();
-            if !same_project {
-                self.runtime.sync_active_project_to_acp();
-                self.right_pane_file = None;
-                self.right_pane_tabs
-                    .retain(|lens| *lens != RightPaneLens::File);
-                if self.right_pane_lens == RightPaneLens::File {
-                    self.right_pane_lens = self
-                        .right_pane_tabs
-                        .last()
-                        .copied()
-                        .unwrap_or(RightPaneLens::NewTab);
-                }
-                self.active_subagent = None;
-                self.return_thread = None;
-                self.overview_terminals.clear();
-                self.overview_terminals_chat_id = None;
-                self.overview_dismissed_turn_id = None;
-                self.overview_auto_sig = None;
-                self.overview_goal_sig = None;
-            }
-            if !same_project || !snap.repositories.roots.is_empty() {
-                self.repositories = snap.repositories;
-                self.git_revision = self.git_revision.wrapping_add(1);
-            }
-            self.last_rail_refresh = Some(Instant::now());
-            self.rail_revision = self.rail_revision.wrapping_add(1);
-            self.projection_revision = self.projection_revision.wrapping_add(1);
+            self.apply_bootstrap_snapshot(snap, preferred_chat_id);
+        }
+    }
 
-            if let Some(project) = self.active_project.clone() {
-                if prev_project.as_deref() != Some(project.id.as_str()) {
-                    self.nav_history.clear();
-                    self.nav_cursor = 0;
-                    self.nav_project_id = Some(project.id.clone());
-                    self.active_chat_id = None;
+    pub(super) fn apply_bootstrap_snapshot(
+        &mut self,
+        snap: BootstrapSnapshot,
+        preferred_chat_id: Option<String>,
+    ) {
+        self.rail_refresh_gen = self.rail_refresh_gen.wrapping_add(1);
+        self.rail_refresh_in_flight = false;
+        let prev_project = self.active_project.as_ref().map(|p| p.id.clone());
+        self.projects = snap.projects;
+        self.unscoped_chats = snap.unscoped_chats;
+        self.active_project = snap.project;
+        self.harnesses = self.runtime.harness_definitions();
+        let defaults = self.runtime.settings().new_chat_defaults().ok();
+        let preferred = snap
+            .selected_harness_id
+            .map(|h| (h, snap.selected_model_id, None))
+            .or_else(|| defaults.and_then(|d| d.harness_id.map(|h| (h, d.model_id, d.effort))));
+        self.sync_selected_harness_and_model(preferred);
+        let next_project_id = self.active_project.as_ref().map(|p| p.id.clone());
+        let same_project = prev_project.as_deref().is_some()
+            && prev_project.as_deref() == next_project_id.as_deref();
+        if !same_project {
+            self.runtime.sync_active_project_to_acp();
+            self.right_pane_file = None;
+            self.right_pane_tabs
+                .retain(|lens| *lens != RightPaneLens::File);
+            if self.right_pane_lens == RightPaneLens::File {
+                self.right_pane_lens = self
+                    .right_pane_tabs
+                    .last()
+                    .copied()
+                    .unwrap_or(RightPaneLens::NewTab);
+            }
+            self.active_subagent = None;
+            self.return_thread = None;
+            self.overview_terminals.clear();
+            self.overview_terminals_chat_id = None;
+            self.overview_dismissed_turn_id = None;
+            self.overview_auto_sig = None;
+            self.overview_goal_sig = None;
+        }
+        if !same_project || !snap.repositories.roots.is_empty() {
+            self.repositories = snap.repositories;
+            self.git_revision = self.git_revision.wrapping_add(1);
+        }
+        self.last_rail_refresh = Some(Instant::now());
+        self.rail_revision = self.rail_revision.wrapping_add(1);
+        self.projection_revision = self.projection_revision.wrapping_add(1);
+
+        if let Some(project) = self.active_project.clone() {
+            if prev_project.as_deref() != Some(project.id.as_str()) {
+                self.nav_history.clear();
+                self.nav_cursor = 0;
+                self.nav_project_id = Some(project.id.clone());
+                self.active_chat_id = None;
+            }
+            let rail_ids: HashSet<&str> = self
+                .projects
+                .iter()
+                .chain(self.unscoped_chats.iter())
+                .find(|p| p.id == project.id)
+                .map(|p| p.rail_chats.iter().map(|c| c.id.as_str()).collect())
+                .unwrap_or_default();
+            let loaded_split = self
+                .runtime
+                .settings()
+                .agent_chat_split(&project.id)
+                .ok()
+                .flatten();
+            self.split_chats = match loaded_split {
+                Some(pair)
+                    if rail_ids.contains(pair.primary_chat_id.as_str())
+                        && rail_ids.contains(pair.secondary_chat_id.as_str()) =>
+                {
+                    Some(pair)
                 }
-                let rail_ids: HashSet<&str> = self
+                Some(_) => {
+                    let _ = self.runtime.settings().clear_agent_chat_split(&project.id);
+                    None
+                }
+                None => None,
+            };
+            if let Some(pref) = preferred_chat_id
+                && rail_ids.contains(pref.as_str())
+            {
+                self.active_chat_id = Some(pref);
+            }
+            if self.active_chat_id.is_none()
+                || self
+                    .active_chat_id
+                    .as_deref()
+                    .is_some_and(|cid| !rail_ids.contains(cid))
+            {
+                self.active_chat_id = self
                     .projects
                     .iter()
                     .chain(self.unscoped_chats.iter())
                     .find(|p| p.id == project.id)
-                    .map(|p| p.rail_chats.iter().map(|c| c.id.as_str()).collect())
-                    .unwrap_or_default();
-                let loaded_split = self
-                    .runtime
-                    .settings()
-                    .agent_chat_split(&project.id)
-                    .ok()
-                    .flatten();
-                self.split_chats = match loaded_split {
-                    Some(pair)
-                        if rail_ids.contains(pair.primary_chat_id.as_str())
-                            && rail_ids.contains(pair.secondary_chat_id.as_str()) =>
-                    {
-                        Some(pair)
-                    }
-                    Some(_) => {
-                        let _ = self.runtime.settings().clear_agent_chat_split(&project.id);
-                        None
-                    }
-                    None => None,
-                };
-                if let Some(pref) = preferred_chat_id
-                    && rail_ids.contains(pref.as_str())
-                {
-                    self.active_chat_id = Some(pref);
-                }
-                if self.active_chat_id.is_none()
-                    || self
-                        .active_chat_id
-                        .as_deref()
-                        .is_some_and(|cid| !rail_ids.contains(cid))
-                {
-                    self.active_chat_id = self
-                        .projects
-                        .iter()
-                        .chain(self.unscoped_chats.iter())
-                        .find(|p| p.id == project.id)
-                        .and_then(|p| p.rail_chats.first())
-                        .map(|c| c.id.clone());
-                }
-                if self.nav_history.is_empty()
-                    && let Some(cid) = self.active_chat_id.clone()
-                {
-                    self.nav_history.push(cid);
-                    self.nav_cursor = 0;
-                }
-            } else {
-                self.active_chat_id = None;
-                self.split_chats = None;
-                self.nav_history.clear();
-                self.nav_cursor = 0;
-                self.nav_project_id = None;
+                    .and_then(|p| p.rail_chats.first())
+                    .map(|c| c.id.clone());
             }
-            self.reload_visible_chats();
-            self.sync_active_selection_fields();
-            self.refresh_chat_pull_requests_cache();
+            if self.nav_history.is_empty()
+                && let Some(cid) = self.active_chat_id.clone()
+            {
+                self.nav_history.push(cid);
+                self.nav_cursor = 0;
+            }
+        } else {
+            self.active_chat_id = None;
+            self.split_chats = None;
+            self.nav_history.clear();
+            self.nav_cursor = 0;
+            self.nav_project_id = None;
         }
+        self.reload_visible_chats();
+        self.sync_active_selection_fields();
+        self.refresh_chat_pull_requests_cache();
     }
 
     pub(crate) fn visible_chat_ids(&self) -> Vec<String> {
@@ -172,7 +183,22 @@ impl WorkbenchState {
         self.seed_chat_selection_from_page(chat_id);
     }
 
+    pub fn handle_backend_events(&mut self, events: Vec<BackendEvent>, cx: &mut Context<Self>) {
+        if events.is_empty() {
+            return;
+        }
+        for event in events {
+            self.apply_backend_event(event, cx);
+        }
+        cx.notify();
+    }
+
     pub fn handle_backend_event(&mut self, event: BackendEvent, cx: &mut Context<Self>) {
+        self.apply_backend_event(event, cx);
+        cx.notify();
+    }
+
+    fn apply_backend_event(&mut self, event: BackendEvent, cx: &mut Context<Self>) {
         match event {
             BackendEvent::ProjectionChanged {
                 project_id,
@@ -246,6 +272,20 @@ impl WorkbenchState {
             }
             BackendEvent::PinnedAppsChanged => {
                 self.pinned_apps_rev = self.pinned_apps_rev.wrapping_add(1);
+            }
+            BackendEvent::ChatPullRequestsUpdated {
+                chat_id,
+                prs,
+                synced_urls,
+            } => {
+                for url in synced_urls {
+                    self.in_flight_pr_urls.remove(&url);
+                }
+                if prs.is_empty() {
+                    self.chat_pull_requests.remove(&chat_id);
+                } else {
+                    self.chat_pull_requests.insert(chat_id, prs);
+                }
             }
             BackendEvent::QuotaUpdated(summary) => {
                 self.provider_usage = Some(summary);
@@ -326,6 +366,5 @@ impl WorkbenchState {
                 }
             }
         }
-        cx.notify();
     }
 }

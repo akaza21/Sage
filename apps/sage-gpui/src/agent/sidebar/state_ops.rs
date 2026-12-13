@@ -1,14 +1,15 @@
 //! Stateful sidebar controller methods: status refresh, popovers, inline rename,
 //! Escape dismissal, and cross-platform folder picking via GPUI's native prompt.
 
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, HashMap};
 
-use gpui::{App, Context, Window};
+use gpui::{Context, Window};
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 use sage_acp_store::load_chat_statuses;
 use sage_domain::harness::HarnessBrand;
 use sage_domain::project::AgentRailChat;
-use sage_ui_model::project_chat_status;
+use sage_ui_model::{ChatRailStatusViewModel, project_chat_status};
 
 use super::actions::{create_chat_in_project, select_chat_in_project};
 use super::menus::SidebarPopover;
@@ -84,44 +85,93 @@ impl SidebarSnapshot {
 }
 
 impl AgentSidebar {
-    pub(super) fn refresh_chat_statuses(&mut self, cx: &App) {
-        let s = self.state.read(cx);
-        self.last_rail_revision = s.rail_revision;
-        self.rail_statuses.clear();
-        self.read_marks.clear();
-        self.pinned_apps = s
-            .runtime
-            .pinned_apps(s.active_project.as_ref().map(|p| p.id.as_str()));
-        if let Some(active) = &s.active_project {
-            self.expanded_projects.insert(active.id.clone());
-        }
-        if let Ok(marks) = s.runtime.settings().chat_read_marks() {
-            self.read_marks
-                .extend(marks.marks.into_iter().map(|m| (m.chat_id, m.read_through)));
-        }
-        let mut budget = MAX_RAIL_CHATS;
-        for project in s.projects.iter().chain(s.unscoped_chats.iter()) {
-            if budget == 0 {
-                break;
-            }
-            let Ok(pid) = SageProjectId::parse(&project.id) else {
-                continue;
-            };
-            let ids: Vec<SageChatId> = project
-                .rail_chats
-                .iter()
-                .take(budget)
-                .filter_map(|c| SageChatId::parse(&c.id).ok())
-                .collect();
-            budget = budget.saturating_sub(ids.len());
-            if let Ok(statuses) = load_chat_statuses(s.runtime.database(), pid, ids) {
-                for st in statuses {
-                    let view = project_chat_status(st);
-                    self.rail_statuses
-                        .insert(view.status.chat_id.as_str().to_owned(), view.rail);
+    /// Refreshes sidebar chat statuses, read marks, and pinned apps off the UI thread,
+    /// prioritizing the 100-chat budget by `updated_at DESC` across all projects.
+    pub(super) fn refresh_chat_statuses(&mut self, cx: &mut Context<Self>) {
+        let (runtime, rail_rev, pinned_rev, active_pid, grouped_ids) = {
+            let s = self.state.read(cx);
+            let active_pid = s.active_project.as_ref().map(|p| p.id.clone());
+            let mut candidates: Vec<(i64, String, String)> =
+                s.projects
+                    .iter()
+                    .chain(s.unscoped_chats.iter())
+                    .flat_map(|project| {
+                        project.rail_chats.iter().map(move |c| {
+                            (c.updated_at.unwrap_or(0), project.id.clone(), c.id.clone())
+                        })
+                    })
+                    .collect();
+            candidates.sort_by_key(|(updated_at, _, _)| Reverse(*updated_at));
+            candidates.truncate(MAX_RAIL_CHATS);
+
+            let mut by_project: BTreeMap<String, Vec<SageChatId>> = BTreeMap::new();
+            for (_, pid, cid) in candidates {
+                if let Ok(parsed) = SageChatId::parse(&cid) {
+                    by_project.entry(pid).or_default().push(parsed);
                 }
             }
+            (
+                s.runtime.clone(),
+                s.rail_revision,
+                s.pinned_apps_rev,
+                active_pid,
+                by_project,
+            )
+        };
+        if let Some(pid) = &active_pid {
+            self.expanded_projects.insert(pid.clone());
         }
+        let reload_pinned = self.last_pinned_project_id != active_pid
+            || self.last_pinned_apps_rev != pinned_rev
+            || self.status_refresh_gen == 0;
+        self.last_rail_revision = rail_rev;
+        self.last_pinned_apps_rev = pinned_rev;
+        self.last_pinned_project_id = active_pid.clone();
+        self.status_refresh_gen = self.status_refresh_gen.wrapping_add(1);
+        let refresh_gen = self.status_refresh_gen;
+
+        self.status_refresh_task = Some(cx.spawn(async move |this, cx| {
+            let (rail_statuses, read_marks, pinned_apps) = cx
+                .background_executor()
+                .spawn(async move {
+                    let pinned = reload_pinned.then(|| runtime.pinned_apps(active_pid.as_deref()));
+                    let mut marks = HashMap::new();
+                    if let Ok(loaded) = runtime.settings().chat_read_marks() {
+                        marks.extend(
+                            loaded
+                                .marks
+                                .into_iter()
+                                .map(|m| (m.chat_id, m.read_through)),
+                        );
+                    }
+                    let mut statuses: HashMap<String, ChatRailStatusViewModel> = HashMap::new();
+                    for (pid_str, ids) in grouped_ids {
+                        let Ok(pid) = SageProjectId::parse(&pid_str) else {
+                            continue;
+                        };
+                        if let Ok(loaded) = load_chat_statuses(runtime.database(), pid, ids) {
+                            for st in loaded {
+                                let view = project_chat_status(st);
+                                statuses.insert(view.status.chat_id.as_str().to_owned(), view.rail);
+                            }
+                        }
+                    }
+                    (statuses, marks, pinned)
+                })
+                .await;
+            let _ = this.update(cx, |sidebar, cx| {
+                if sidebar.status_refresh_gen != refresh_gen {
+                    return;
+                }
+                sidebar.status_refresh_task = None;
+                sidebar.rail_statuses = rail_statuses;
+                sidebar.read_marks = read_marks;
+                if let Some(pinned) = pinned_apps {
+                    sidebar.pinned_apps = pinned;
+                }
+                cx.notify();
+            });
+        }));
     }
 
     pub(super) fn close_popover(&mut self, cx: &mut Context<Self>) {
@@ -245,7 +295,6 @@ impl AgentSidebar {
         self.hovered_chat_id = None;
         self.hovered_pr_chat_id = None;
         select_chat_in_project(&self.state, &pid, cid, cx);
-        self.refresh_chat_statuses(cx);
         cx.notify();
     }
 

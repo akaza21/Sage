@@ -165,33 +165,39 @@ impl BackendRuntime {
 
     /// Resolves newly discovered GitHub PR URLs for a chat in the background and persists them.
     pub fn sync_chat_pull_requests_async(&self, chat_id: String, urls: Vec<String>) {
-        let refs: Vec<_> = urls
-            .iter()
-            .filter_map(|u| parse_github_pr_url(u))
-            .take(8)
-            .collect();
+        let mut refs = Vec::new();
+        let mut seen = HashSet::new();
+        for url in &urls {
+            if let Some(pr_ref) = parse_github_pr_url(url)
+                && seen.insert(pr_ref.url.clone())
+            {
+                refs.push(pr_ref);
+                if refs.len() >= 8 {
+                    break;
+                }
+            }
+        }
         if refs.is_empty() {
             return;
         }
+        let synced_urls: Vec<String> = refs.iter().map(|r| r.url.clone()).collect();
         let rt = self.clone();
         std::thread::Builder::new()
             .name("sage-pr-sync".into())
             .spawn(move || {
-                let mut changed = false;
                 for pr_ref in refs {
                     let resolved = resolve_github_pr(&pr_ref);
-                    if rt
+                    let _ = rt
                         .inner
                         .settings
-                        .upsert_chat_pull_request(&chat_id, &resolved)
-                        .is_ok()
-                    {
-                        changed = true;
-                    }
+                        .upsert_chat_pull_request(&chat_id, &resolved);
                 }
-                if changed {
-                    rt.emit(BackendEvent::Resync);
-                }
+                let prs = rt.chat_pull_requests(&chat_id);
+                rt.emit(BackendEvent::ChatPullRequestsUpdated {
+                    chat_id,
+                    prs,
+                    synced_urls,
+                });
             })
             .ok();
     }

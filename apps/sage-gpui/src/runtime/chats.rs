@@ -48,6 +48,7 @@ impl BackendRuntime {
 
     pub fn create_project(&self, folder: &Path) -> AppResult<BootstrapSnapshot> {
         let _summary = self.inner.database.create_project_from_root(folder)?;
+        self.invalidate_layout_cache();
         self.sync_active_project_to_acp();
         self.bootstrap()
     }
@@ -59,15 +60,19 @@ impl BackendRuntime {
             target_project_id: target_project_id.to_owned(),
             current_layout,
         })?;
+        self.invalidate_layout_cache();
         self.sync_active_project_to_acp();
         self.bootstrap()
     }
 
     pub fn create_chat(&self, project_id: &str) -> AppResult<String> {
         let layout = self.current_layout_for(project_id);
-        self.inner
+        let id = self
+            .inner
             .database
-            .create_chat_with_parent(project_id, &layout, None)
+            .create_chat_with_parent(project_id, &layout, None)?;
+        self.invalidate_layout_cache();
+        Ok(id)
     }
 
     /// Creates a standalone chat without requiring a registered user project folder.
@@ -83,6 +88,7 @@ impl BackendRuntime {
             current.as_ref(),
             &chat_id,
         )?;
+        self.invalidate_layout_cache();
         self.sync_active_project_to_acp();
         Ok(chat_id)
     }
@@ -101,6 +107,7 @@ impl BackendRuntime {
             chat_id,
             target_project_id,
         )?;
+        self.invalidate_layout_cache();
         self.sync_active_project_to_acp();
         Ok(())
     }
@@ -112,7 +119,9 @@ impl BackendRuntime {
             chat_id: chat_id.to_owned(),
             title: title.to_owned(),
             current_layout: layout,
-        })
+        })?;
+        self.invalidate_layout_cache();
+        Ok(())
     }
 
     pub fn toggle_pin_chat(&self, project_id: &str, chat_id: &str) -> AppResult<()> {
@@ -139,7 +148,9 @@ impl BackendRuntime {
             project_id: project_id.to_owned(),
             chat_id: chat_id.to_owned(),
             current_layout: layout,
-        })
+        })?;
+        self.invalidate_layout_cache();
+        Ok(())
     }
 
     pub fn restore_chat(&self, project_id: &str, chat_id: &str) -> AppResult<()> {
@@ -148,7 +159,9 @@ impl BackendRuntime {
             project_id: project_id.to_owned(),
             chat_id: chat_id.to_owned(),
             current_layout: layout,
-        })
+        })?;
+        self.invalidate_layout_cache();
+        Ok(())
     }
 
     pub fn move_chat(
@@ -165,6 +178,7 @@ impl BackendRuntime {
             current_layout: layout,
         })?;
         sage_workbench_store::cleanup_empty_private_chats(&self.inner.database);
+        self.invalidate_layout_cache();
         self.sync_active_project_to_acp();
         Ok(())
     }
@@ -178,7 +192,26 @@ impl BackendRuntime {
             })
     }
 
+    fn invalidate_layout_cache(&self) {
+        *self
+            .inner
+            .last_layout
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
+
     fn current_layout_for(&self, project_id: &str) -> ProjectLayoutRequest {
+        if let Some(cached) = self
+            .inner
+            .last_layout
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .filter(|layout| layout.project_id == project_id)
+            .cloned()
+        {
+            return cached;
+        }
         let matched = self
             .bootstrap()
             .ok()

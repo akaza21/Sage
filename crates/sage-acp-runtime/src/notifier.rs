@@ -19,6 +19,7 @@ pub type NotificationSinkFuture<'a> =
 
 pub trait NotificationSink: Send + Sync + 'static {
     fn observe_turn_notice(&self, _event: &ProjectionChangedV1) {}
+    fn observe_recovery_required(&self, _reason: NotificationRecovery) {}
     fn publish<'a>(&'a self, event: ProjectionChangedV1) -> NotificationSinkFuture<'a>;
 }
 
@@ -222,6 +223,9 @@ impl ProjectionNotifier {
             self.inner.wake.notify_one();
         }
         if outcome == PublishOutcome::BootstrapRequired {
+            self.inner
+                .sink
+                .observe_recovery_required(NotificationRecovery::TupleContention);
             self.inner.recovery_wake.notify_one();
         }
         Ok(outcome)
@@ -360,6 +364,9 @@ async fn run(inner: Arc<Inner>) {
                 state.bootstrap_ack_pending = false;
                 state.wake_scheduled = false;
                 drop(state);
+                inner
+                    .sink
+                    .observe_recovery_required(NotificationRecovery::SinkFailure);
                 inner.recovery_wake.notify_one();
                 break;
             }

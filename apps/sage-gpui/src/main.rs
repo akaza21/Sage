@@ -7,14 +7,14 @@ use gpui::{
     prelude::*, px, size,
 };
 use gpui_component::{Root, TitleBar};
-use sage_gpui::runtime::{BackendEvent, BackendRuntime};
+use sage_gpui::runtime::{BackendEvent, BackendRuntime, coalesce_backend_events};
 use sage_gpui::shell::{WorkbenchView, register_keybindings};
 use sage_gpui::state::WorkbenchState;
 use sage_gpui::theme::{
     apply_sage_theme_preset, list_embedded_harness_svgs, load_embedded_harness_svg,
     register_bundled_fonts,
 };
-use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 
 gpui_kit_assets::icon_assets!(
     SageExtraIcons,
@@ -156,14 +156,24 @@ fn main() {
             let weak_state = state.downgrade();
             cx.spawn(async move |cx| {
                 loop {
-                    let event = match rx.recv().await {
+                    let first = match rx.recv().await {
                         Ok(ev) => ev,
                         Err(RecvError::Lagged(_)) => BackendEvent::Resync,
                         Err(RecvError::Closed) => break,
                     };
+                    let mut batch = vec![first];
+                    while batch.len() < 128 {
+                        match rx.try_recv() {
+                            Ok(ev) => batch.push(ev),
+                            Err(TryRecvError::Lagged(_)) => batch.push(BackendEvent::Resync),
+                            Err(TryRecvError::Empty | TryRecvError::Closed) => break,
+                        }
+                    }
+                    let coalesced = coalesce_backend_events(batch);
                     let keep_going = cx.update(|cx| {
                         if let Some(entity) = weak_state.upgrade() {
-                            entity.update(cx, |state, cx| state.handle_backend_event(event, cx));
+                            entity
+                                .update(cx, |state, cx| state.handle_backend_events(coalesced, cx));
                             true
                         } else {
                             false

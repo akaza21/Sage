@@ -2,16 +2,17 @@
 
 pub(crate) mod chat_pane;
 mod composer;
+mod drag;
 mod right_pane;
 mod sidebar;
 mod widgets;
 
 use gpui::{
-    Context, DragMoveEvent, Entity, Focusable, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement, Render, Styled, Subscription, Window, div, prelude::*, px,
+    Context, Entity, Focusable, Hsla, InteractiveElement as _, IntoElement, ParentElement, Render,
+    Styled, Subscription, Window, div, prelude::*, px,
 };
 use gpui_component::h_flex;
-use sage_domain::chat::DEFAULT_SPLIT_PERCENT;
+use sage_domain::chat::{DEFAULT_SPLIT_PERCENT, WorkbenchWindowMode};
 use sage_domain::harness::HarnessBrand;
 
 use crate::shell::splitter::{
@@ -79,7 +80,11 @@ pub struct AgentView {
     primary_chat: Entity<ChatPane>,
     secondary_chat: Entity<ChatPane>,
     right_pane: Entity<AgentRightPane>,
-    dragging: Option<SplitterKind>,
+    pub(super) dragging: Option<SplitterKind>,
+    pub(super) drag_sidebar_width: Option<f32>,
+    pub(super) drag_right_pane_width: Option<f32>,
+    pub(super) drag_split_percent: Option<u8>,
+    was_agent_mode: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -90,8 +95,17 @@ impl AgentView {
         let secondary_chat =
             cx.new(|cx| ChatPane::new(state.clone(), ChatSlot::Secondary, window, cx));
         let right_pane = cx.new(|cx| AgentRightPane::new(state.clone(), window, cx));
+        let was_agent_mode = state.read(cx).window_mode == WorkbenchWindowMode::Agent;
 
-        let sub = cx.observe(&state, |_, _, cx| cx.notify());
+        let sub = cx.observe(&state, |this, state, cx| {
+            let in_agent = state.read(cx).window_mode == WorkbenchWindowMode::Agent;
+            if in_agent {
+                this.was_agent_mode = true;
+                cx.notify();
+            } else if this.was_agent_mode {
+                this.was_agent_mode = false;
+            }
+        });
         Self {
             state,
             sidebar,
@@ -99,6 +113,10 @@ impl AgentView {
             secondary_chat,
             right_pane,
             dragging: None,
+            drag_sidebar_width: None,
+            drag_right_pane_width: None,
+            drag_split_percent: None,
+            was_agent_mode,
             _subscriptions: vec![sub],
         }
     }
@@ -134,71 +152,6 @@ impl AgentView {
             .textarea
             .clone()
     }
-
-    fn finish_drag(&mut self, cx: &mut Context<Self>) {
-        let Some(kind) = self.dragging.take() else {
-            return;
-        };
-        match kind {
-            SplitterKind::AgentSidebar => self.state.read(cx).persist_layout(),
-            SplitterKind::AgentSplitChats => self.state.read(cx).persist_split_percent(),
-            SplitterKind::AgentRightPane
-            | SplitterKind::EditorToolRail
-            | SplitterKind::DoneTray => {}
-        }
-        cx.notify();
-    }
-
-    fn handle_drag_move(&mut self, event: &DragMoveEvent<SplitterDrag>, cx: &mut Context<Self>) {
-        let kind = event.drag(cx).kind;
-        self.dragging = Some(kind);
-        let bounds_w = f32::from(event.bounds.size.width).max(1.0);
-        let local_x = f32::from(event.event.position.x - event.bounds.origin.x);
-        match kind {
-            SplitterKind::AgentSidebar => {
-                if self.state.read(cx).sidebar_collapsed {
-                    return;
-                }
-                let panel_w = local_x - ICON_RAIL_PX - SPLITTER_WIDTH_PX * 0.5;
-                self.state
-                    .update(cx, |s, cx| s.set_agent_sidebar_width(panel_w, cx));
-            }
-            SplitterKind::AgentRightPane => {
-                let raw_right = bounds_w - local_x - 8.0 - SPLITTER_WIDTH_PX * 0.5;
-                let sidebar_total = {
-                    let s = self.state.read(cx);
-                    if s.sidebar_collapsed {
-                        ICON_RAIL_PX
-                    } else {
-                        ICON_RAIL_PX + s.agent_sidebar_width
-                    }
-                };
-                let max_fit = (bounds_w
-                    - sidebar_total
-                    - 8.0
-                    - SPLITTER_WIDTH_PX * 2.0
-                    - AGENT_CENTER_MIN_PX)
-                    .max(280.0);
-                self.state.update(cx, |s, cx| {
-                    s.set_agent_right_pane_width(raw_right.min(max_fit), cx)
-                });
-            }
-            SplitterKind::AgentSplitChats => {
-                let sidebar_total = {
-                    let s = self.state.read(cx);
-                    if s.sidebar_collapsed {
-                        ICON_RAIL_PX + SPLITTER_WIDTH_PX
-                    } else {
-                        ICON_RAIL_PX + s.agent_sidebar_width + SPLITTER_WIDTH_PX
-                    }
-                };
-                let chats_w = (bounds_w - sidebar_total - 8.0).max(1.0);
-                let pct = (((local_x - sidebar_total) / chats_w) * 100.0).round() as u8;
-                self.state.update(cx, |s, cx| s.set_split_percent(pct, cx));
-            }
-            SplitterKind::EditorToolRail | SplitterKind::DoneTray => {}
-        }
-    }
 }
 
 impl Render for AgentView {
@@ -232,13 +185,14 @@ impl Render for AgentView {
             (
                 s.palette(),
                 s.sidebar_collapsed,
-                s.agent_sidebar_width,
-                pct,
+                self.drag_sidebar_width.unwrap_or(s.agent_sidebar_width),
+                self.drag_split_percent.unwrap_or(pct),
                 split,
                 right,
                 expanded,
                 drawer,
-                s.resolved_agent_right_pane_width(viewport_w),
+                self.drag_right_pane_width
+                    .unwrap_or_else(|| s.resolved_agent_right_pane_width(viewport_w)),
             )
         };
 

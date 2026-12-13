@@ -1,11 +1,55 @@
 //! Overview auto-surface, Goal mutation, Git repo refresh, Image/Diagram Lightbox,
 //! and referenced-thread return pill helpers on `WorkbenchState`.
 
+use std::collections::HashSet;
+
 use gpui::Context;
+use sage_acp_service::pull_requests::parse_github_pr_url;
+use sage_workbench_store::ChatPullRequest;
 
 use super::{
     ActiveOverlay, ImageLightboxState, LightboxImageItem, ReferencedThreadReturn, WorkbenchState,
 };
+
+const MAX_IN_FLIGHT_PR_URLS: usize = 128;
+
+/// Extracts canonical GitHub PR URLs (`https://github.com/owner/repo/pull/N`) mentioned in `page`
+/// that are not already persisted in `existing` or currently being resolved in `in_flight`.
+pub fn extract_pending_github_pr_urls(
+    page: &sage_acp_store::AcpChatPage,
+    existing: Option<&[ChatPullRequest]>,
+    in_flight: &HashSet<String>,
+) -> Vec<String> {
+    let mut urls: Vec<String> = Vec::new();
+    for turn in page.turns.as_slice() {
+        for item in turn.items.as_slice() {
+            let text = match &item.content {
+                sage_acp_store::ItemContent::Text { text, .. }
+                | sage_acp_store::ItemContent::UserPrompt { text } => text.as_str(),
+                _ => continue,
+            };
+            for token in text.split_whitespace() {
+                let clean = token.trim_matches(|c: char| "()[]<>\"'.,;".contains(c));
+                if !clean.contains("/pull/") {
+                    continue;
+                }
+                let Some(pr_ref) = parse_github_pr_url(clean) else {
+                    continue;
+                };
+                if !urls.iter().any(|u| u == &pr_ref.url)
+                    && !in_flight.contains(&pr_ref.url)
+                    && !existing.is_some_and(|list| list.iter().any(|p| p.url == pr_ref.url))
+                {
+                    urls.push(pr_ref.url);
+                    if urls.len() >= 8 {
+                        return urls;
+                    }
+                }
+            }
+        }
+    }
+    urls
+}
 
 impl WorkbenchState {
     pub fn refresh_active_repositories_if_needed(&self, cx: &mut Context<Self>) {
@@ -243,37 +287,25 @@ impl WorkbenchState {
 
     /// Scans a loaded chat's turns for newly mentioned GitHub PR URLs and resolves them off-thread.
     pub(super) fn scan_chat_pull_requests(
-        &self,
+        &mut self,
         chat_id: &str,
         page: &sage_acp_store::AcpChatPage,
     ) {
-        let existing = self.chat_pull_requests.get(chat_id);
-        let mut urls: Vec<String> = Vec::new();
-        for turn in page.turns.as_slice() {
-            for item in turn.items.as_slice() {
-                let text = match &item.content {
-                    sage_acp_store::ItemContent::Text { text, .. }
-                    | sage_acp_store::ItemContent::UserPrompt { text } => text.as_str(),
-                    _ => continue,
-                };
-                for token in text.split_whitespace() {
-                    let clean = token.trim_matches(|c: char| "()[]<>\"'.,;".contains(c));
-                    if clean.starts_with("https://github.com/")
-                        && clean.contains("/pull/")
-                        && !urls.iter().any(|u| u == clean)
-                        && !existing.is_some_and(|list| list.iter().any(|p| p.url == clean))
-                    {
-                        urls.push(clean.to_owned());
-                        if urls.len() >= 8 {
-                            break;
-                        }
-                    }
-                }
-            }
+        let urls = extract_pending_github_pr_urls(
+            page,
+            self.chat_pull_requests.get(chat_id).map(Vec::as_slice),
+            &self.in_flight_pr_urls,
+        );
+        if urls.is_empty() {
+            return;
         }
-        if !urls.is_empty() {
-            self.runtime
-                .sync_chat_pull_requests_async(chat_id.to_owned(), urls);
+        if self.in_flight_pr_urls.len() >= MAX_IN_FLIGHT_PR_URLS {
+            self.in_flight_pr_urls.clear();
         }
+        for url in &urls {
+            self.in_flight_pr_urls.insert(url.clone());
+        }
+        self.runtime
+            .sync_chat_pull_requests_async(chat_id.to_owned(), urls);
     }
 }

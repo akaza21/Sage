@@ -7,8 +7,10 @@
 mod acp;
 mod chats;
 mod discovery;
+mod event_batch;
 mod harnesses;
 pub use self::discovery::HarnessSignInAction;
+pub use self::event_batch::coalesce_backend_events;
 pub use self::harnesses::VerifiedHarnessBinary;
 pub use self::model_discovery::{
     EffortSelection, SendPromptRequest, SteerTurnRequest, select_effort_option,
@@ -37,18 +39,23 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use sage_acp_core::{DisplayVersionCache, ProjectionChangedV1};
-use sage_acp_runtime::{NotificationError, NotificationSink, NotificationSinkFuture};
+use sage_acp_runtime::{
+    NotificationError, NotificationRecovery, NotificationSink, NotificationSinkFuture,
+};
 use sage_acp_service::{AcpService, BindingRegistry, ServiceHostConfig};
 use sage_acp_store::open_migrated_database;
 use sage_core::error::{AppError, AppResult};
 use sage_db::database::{Database, DatabaseOptions};
 use sage_db::physical_storage::StorageLimits;
+use sage_domain::chat::ProjectLayoutRequest;
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 use sage_domain::project::BootstrapSnapshot;
 use sage_harness_catalog::HarnessCatalog;
 use sage_resource_monitor::{ResourceMonitor, ResourceSnapshot};
 use sage_terminal::TerminalSessionPort;
-use sage_workbench_store::{ProjectRegistryStore, SettingsStore, SideChatStore, WorkbenchStore};
+use sage_workbench_store::{
+    ChatPullRequest, ProjectRegistryStore, SettingsStore, SideChatStore, WorkbenchStore,
+};
 use sage_workspace::Workspace;
 use tokio::sync::broadcast;
 
@@ -74,6 +81,11 @@ pub enum BackendEvent {
     },
     CommandsChanged,
     PinnedAppsChanged,
+    ChatPullRequestsUpdated {
+        chat_id: String,
+        prs: Vec<ChatPullRequest>,
+        synced_urls: Vec<String>,
+    },
     QuotaUpdated(sage_acp_service::ProviderUsageSummaryDto),
     VoiceProgress(VoiceProgressDto),
     VoiceDownloadFinished(Result<(), String>),
@@ -107,17 +119,45 @@ pub enum BackendEvent {
 
 struct GpuiProjectionSink {
     tx: broadcast::Sender<BackendEvent>,
+    active_project_id: Arc<Mutex<Option<String>>>,
+    last_layout: Arc<Mutex<Option<ProjectLayoutRequest>>>,
+}
+
+impl GpuiProjectionSink {
+    fn invalidate_layout(&self) {
+        *self
+            .last_layout
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
 }
 
 impl NotificationSink for GpuiProjectionSink {
     fn observe_turn_notice(&self, event: &ProjectionChangedV1) {
-        let _ = self.tx.send(BackendEvent::ProjectionChanged {
-            project_id: event.project_id.as_str().to_owned(),
-            chat_id: event.chat_id.as_str().to_owned(),
-        });
+        self.invalidate_layout();
+        // Active-project events are delivered by `publish()`; only forward turn notices for
+        // inactive projects whose `publish()` is suppressed so background chats still update.
+        let is_active = self
+            .active_project_id
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_deref()
+            == Some(event.project_id.as_str());
+        if !is_active {
+            let _ = self.tx.send(BackendEvent::ProjectionChanged {
+                project_id: event.project_id.as_str().to_owned(),
+                chat_id: event.chat_id.as_str().to_owned(),
+            });
+        }
+    }
+
+    fn observe_recovery_required(&self, _reason: NotificationRecovery) {
+        self.invalidate_layout();
+        let _ = self.tx.send(BackendEvent::Resync);
     }
 
     fn publish<'a>(&'a self, event: ProjectionChangedV1) -> NotificationSinkFuture<'a> {
+        self.invalidate_layout();
         let tx = self.tx.clone();
         Box::pin(async move {
             let _ = tx.send(BackendEvent::ProjectionChanged {
@@ -147,7 +187,8 @@ pub(super) struct RuntimeInner {
     pub passwords: sage_browser::PasswordsState,
     pub vault_provider: Mutex<ExternalVaultProvider>,
     pub resource_monitor: Mutex<ResourceMonitor>,
-    pub last_acp_project_id: Mutex<Option<String>>,
+    pub last_acp_project_id: Arc<Mutex<Option<String>>>,
+    pub last_layout: Arc<Mutex<Option<ProjectLayoutRequest>>>,
     pub(in crate::runtime) voice: Arc<voice::VoiceManager>,
     pub events: broadcast::Sender<BackendEvent>,
 }
@@ -189,9 +230,15 @@ impl BackendRuntime {
             registry.apply_custom_acp_agents(&custom);
         }
         let title_settings = settings.clone();
+        let last_acp_project_id = Arc::new(Mutex::new(None));
+        let last_layout = Arc::new(Mutex::new(None));
         let acp = AcpService::new_with_notification_sink_and_registry(
             database.clone(),
-            Arc::new(GpuiProjectionSink { tx: events.clone() }),
+            Arc::new(GpuiProjectionSink {
+                tx: events.clone(),
+                active_project_id: Arc::clone(&last_acp_project_id),
+                last_layout: Arc::clone(&last_layout),
+            }),
             registry.clone(),
             ServiceHostConfig {
                 host: None,
@@ -210,7 +257,6 @@ impl BackendRuntime {
         let passwords = sage_browser::PasswordsState::new(&profile_dir.join("passwords"));
         let vault_provider = Mutex::new(passwords::load_vault_provider(&profile_dir));
 
-        let initial_active_project = database.active_project_id().ok().flatten();
         let harness_version_cache =
             DisplayVersionCache::open_persisted(profile_dir.join("harness-versions.json"));
         let voice = Arc::new(voice::VoiceManager::new(&profile_dir, events.clone()));
@@ -226,7 +272,8 @@ impl BackendRuntime {
             passwords,
             vault_provider,
             resource_monitor: Mutex::new(ResourceMonitor::new()),
-            last_acp_project_id: Mutex::new(initial_active_project),
+            last_acp_project_id,
+            last_layout,
             voice,
             events,
         });
@@ -249,7 +296,9 @@ impl BackendRuntime {
         inner.acp.set_commands_notice_sink(Arc::new(move |_ev| {
             let _ = cmd_events.send(BackendEvent::CommandsChanged);
         }));
-        Ok(Self { inner })
+        let runtime = Self { inner };
+        runtime.sync_active_project_to_acp();
+        Ok(runtime)
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<BackendEvent> {
@@ -292,10 +341,33 @@ impl BackendRuntime {
         self.inner.tokio.handle().clone()
     }
 
-    pub fn bootstrap(&self) -> AppResult<BootstrapSnapshot> {
+    pub fn synced_acp_project_id(&self) -> Option<String> {
         self.inner
+            .last_acp_project_id
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    pub fn bootstrap(&self) -> AppResult<BootstrapSnapshot> {
+        let snap = self
+            .inner
             .database
-            .bootstrap_snapshot_with_catalog(&self.inner.harnesses)
+            .bootstrap_snapshot_with_catalog(&self.inner.harnesses)?;
+        if let Some(project) = &snap.project {
+            *self
+                .inner
+                .last_layout
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(ProjectLayoutRequest {
+                project_id: project.id.clone(),
+                tabs: snap.tabs.clone(),
+                active_tab_id: snap.active_tab_id.clone(),
+                selected_root_id: snap.selected_root_id.clone(),
+                selected_resource: snap.selected_resource.clone(),
+            });
+        }
+        Ok(snap)
     }
 
     pub fn harness_definitions(&self) -> Vec<HarnessDefinition> {

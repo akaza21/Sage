@@ -23,20 +23,24 @@ use std::collections::{HashMap, HashSet};
 
 use gpui::{
     AppContext as _, Context, DragMoveEvent, Entity, FocusHandle, InteractiveElement as _,
-    IntoElement, KeyDownEvent, ParentElement as _, Render, Styled as _, Subscription, Window, px,
+    IntoElement, KeyDownEvent, ParentElement as _, Render, Styled as _, Subscription, Task, Window,
+    px,
 };
 use gpui_component::input::{Escape, InputEvent, InputState};
 use gpui_component::{h_flex, v_flex};
 use sage_acp_service::ProviderUsageSummaryDto;
 use sage_core::time::now_millis;
-use sage_domain::chat::AgentChatSplit;
+use sage_domain::chat::{AgentChatSplit, WorkbenchWindowMode};
 use sage_domain::harness::{HarnessBrand, HarnessDefinition};
 use sage_domain::project::ProjectListItem;
 use sage_ui_model::ChatRailStatusViewModel;
 use sage_workbench_store::{ChatPullRequest, PinnedAppRecord, SidebarEnrichment};
 
 use crate::shell::splitter::{SplitterDrag, SplitterKind};
-use crate::state::{ArchivedUndo, SidebarRailTab, SidebarSortBy, WorkbenchState};
+use crate::state::{
+    ArchivedUndo, DONE_TRAY_MAX_HEIGHT, DONE_TRAY_MIN_HEIGHT, SidebarRailTab, SidebarSortBy,
+    WorkbenchState,
+};
 use crate::theme::SagePalette;
 
 use self::archived::render_archived_view;
@@ -92,11 +96,17 @@ pub(super) struct AgentSidebar {
     pub(super) done_expanded: bool,
     pub(super) done_show_all: bool,
     dragging_done_tray: bool,
+    drag_done_tray_height: Option<f32>,
     open_popover: Option<SidebarPopover>,
     pub(super) rail_statuses: HashMap<String, ChatRailStatusViewModel>,
     pub(super) read_marks: HashMap<String, i64>,
     pub(super) pinned_apps: Vec<PinnedAppRecord>,
     pub(super) last_rail_revision: u64,
+    pub(super) last_pinned_apps_rev: u64,
+    pub(super) last_pinned_project_id: Option<String>,
+    pub(super) status_refresh_gen: u64,
+    pub(super) status_refresh_task: Option<Task<()>>,
+    was_agent_mode: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -110,13 +120,37 @@ impl AgentSidebar {
         let archive_filter =
             cx.new(|cx| InputState::new(window, cx).placeholder("Filter archived chats…"));
         let rename_input = cx.new(|cx| InputState::new(window, cx).placeholder("Chat title…"));
-        let initial_rev = state.read(cx).rail_revision;
+        let (initial_rev, initial_pinned_rev, was_agent_mode) = {
+            let s = state.read(cx);
+            (
+                s.rail_revision,
+                s.pinned_apps_rev,
+                s.window_mode == WorkbenchWindowMode::Agent,
+            )
+        };
 
         let _subscriptions = vec![
             cx.observe(&state, |this, state, cx| {
-                let rev = state.read(cx).rail_revision;
-                if rev != this.last_rail_revision {
-                    this.last_rail_revision = rev;
+                let (in_agent, rev, pinned_rev, proj_id) = {
+                    let s = state.read(cx);
+                    (
+                        s.window_mode == WorkbenchWindowMode::Agent,
+                        s.rail_revision,
+                        s.pinned_apps_rev,
+                        s.active_project.as_ref().map(|p| p.id.clone()),
+                    )
+                };
+                if !in_agent {
+                    this.was_agent_mode = false;
+                    return;
+                }
+                let became_visible = !this.was_agent_mode;
+                this.was_agent_mode = true;
+                let needs_refresh = rev != this.last_rail_revision
+                    || pinned_rev != this.last_pinned_apps_rev
+                    || proj_id != this.last_pinned_project_id
+                    || (became_visible && this.rail_statuses.is_empty());
+                if needs_refresh {
                     this.refresh_chat_statuses(cx);
                 }
                 cx.notify();
@@ -151,15 +185,32 @@ impl AgentSidebar {
             done_expanded: false,
             done_show_all: false,
             dragging_done_tray: false,
+            drag_done_tray_height: None,
             open_popover: None,
             rail_statuses: HashMap::new(),
             read_marks: HashMap::new(),
             pinned_apps: Vec::new(),
             last_rail_revision: initial_rev,
+            last_pinned_apps_rev: initial_pinned_rev,
+            last_pinned_project_id: None,
+            status_refresh_gen: 0,
+            status_refresh_task: None,
+            was_agent_mode,
             _subscriptions,
         };
-        this.refresh_chat_statuses(cx);
+        if was_agent_mode {
+            this.refresh_chat_statuses(cx);
+        }
         this
+    }
+
+    fn finish_done_tray_drag(&mut self, cx: &mut Context<Self>) {
+        self.dragging_done_tray = false;
+        if let Some(height) = self.drag_done_tray_height.take() {
+            self.state
+                .update(cx, |s, cx| s.set_done_tray_height(height, cx));
+        }
+        cx.notify();
     }
 
     fn handle_done_tray_drag(
@@ -173,17 +224,23 @@ impl AgentSidebar {
         self.dragging_done_tray = true;
         let bottom_y = f32::from(event.bounds.origin.y + event.bounds.size.height);
         let cur_y = f32::from(event.event.position.y);
-        let desired = (bottom_y - cur_y - 68.0).max(96.0);
-        self.state
-            .update(cx, |s, cx| s.set_done_tray_height_live(desired, cx));
+        let desired = (bottom_y - cur_y - 68.0)
+            .round()
+            .clamp(DONE_TRAY_MIN_HEIGHT, DONE_TRAY_MAX_HEIGHT);
+        if self
+            .drag_done_tray_height
+            .is_none_or(|prev| (prev - desired).abs() >= 0.5)
+        {
+            self.drag_done_tray_height = Some(desired);
+            cx.notify();
+        }
     }
 }
 
 impl Render for AgentSidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.dragging_done_tray && !cx.has_active_drag() {
-            self.dragging_done_tray = false;
-            self.state.read(cx).persist_done_tray_height();
+            self.finish_done_tray_drag(cx);
         }
         let this_entity = cx.entity();
         let snap = SidebarSnapshot::capture(self.state.read(cx));
@@ -211,9 +268,7 @@ impl Render for AgentSidebar {
                     .is_some_and(|s| s.kind == SplitterKind::DoneTray)
             })
             .on_drop::<SplitterDrag>(cx.listener(|this, _, _, cx| {
-                this.dragging_done_tray = false;
-                this.state.read(cx).persist_done_tray_height();
-                cx.notify();
+                this.finish_done_tray_drag(cx);
             }))
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
                 if ev.keystroke.key == "escape" && this.dismiss_transient(cx) {
@@ -295,7 +350,9 @@ impl Render for AgentSidebar {
                                 rows: &done_rows,
                                 expanded: self.done_expanded,
                                 show_all: self.done_show_all,
-                                tray_height: snap.done_tray_height,
+                                tray_height: self
+                                    .drag_done_tray_height
+                                    .unwrap_or(snap.done_tray_height),
                                 dragging_handle: self.dragging_done_tray,
                                 device_name: &snap.device_name,
                                 enrichment: snap.enrichment,
