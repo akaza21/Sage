@@ -1,24 +1,32 @@
-//! Exact `48px` Left Icon Rail (`ref_01_agent_home.png`):
+//! Finalized `48px` Left Icon Rail:
 //! Home (`House`), Recent (`chrome/history.svg`), Projects (`FolderOpen`),
-//! Archived (`Archive`), `22×1px` divider, Spaces dock (`LayoutGrid` + up to 3
-//! pinned apps), 3 `26×26` harness rings, Local machine (`Laptop`), `Settings`.
+//! Archived (`Archive`), divider, Spaces dock + pinned apps, flex spacer,
+//! **3 individual ungrouped split-arc dual-limit provider rings** (`Codex`,
+//! `Claude`, `Antigravity` — NO outer grey pill!) above `Laptop` (`<Device>`)
+//! and `Settings`.
 
 use gpui::{
-    Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
-    px,
+    Div, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div,
+    hsla, prelude::FluentBuilder as _, px, rgb, svg,
 };
-use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{Icon, IconName, Selectable as _, Sizable as _, v_flex};
+use gpui_component::tooltip::Tooltip;
+use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
+use sage_acp_service::ProviderUsageSummaryDto;
 use sage_domain::harness::{HarnessBrand, HarnessDefinition};
 use sage_workbench_store::PinnedAppRecord;
 
 use crate::agent::brand_color;
 use crate::state::{RightPaneLens, SidebarRailTab, WorkbenchState};
-use crate::theme::{SagePalette, harness_brand_icon};
+use crate::theme::{
+    SagePalette, harness_brand_icon, split_ring_bot_svg_path, split_ring_top_svg_path,
+    split_ring_track_svg_path,
+};
 
 use super::AgentSidebar;
+use super::menus::SidebarPopover;
+use super::usage_popover::build_provider_quota_view;
 
 enum RailIcon {
     Asset(AssetIcon),
@@ -30,7 +38,7 @@ const RAIL_NAV: [(SidebarRailTab, &str, RailIcon, &str); 4] = [
         SidebarRailTab::Home,
         "rail-home",
         RailIcon::Asset(AssetIcon::House),
-        "Home",
+        "Inbox",
     ),
     (
         SidebarRailTab::Recent,
@@ -52,47 +60,52 @@ const RAIL_NAV: [(SidebarRailTab, &str, RailIcon, &str); 4] = [
     ),
 ];
 
-fn select_rail_harnesses(harnesses: &[HarnessDefinition]) -> Vec<&HarnessDefinition> {
-    const PRIORITY: [HarnessBrand; 4] = [
-        HarnessBrand::Claude,
-        HarnessBrand::Codex,
-        HarnessBrand::Antigravity,
-        HarnessBrand::Pi,
-    ];
-    let mut picked: Vec<&HarnessDefinition> = PRIORITY
-        .iter()
-        .filter_map(|&b| harnesses.iter().find(|h| h.brand == Some(b)))
-        .take(3)
-        .collect();
-    for h in harnesses {
-        if picked.len() >= 3 {
-            break;
-        }
-        if !picked.iter().any(|p| p.id == h.id) {
-            picked.push(h);
-        }
-    }
-    picked
+/// Fixed finalized order of the 3 individual split-arc dual-limit provider rings above `Laptop`.
+const QUOTA_RING_BRANDS: [HarnessBrand; 3] = [
+    HarnessBrand::Codex,
+    HarnessBrand::Claude,
+    HarnessBrand::Antigravity,
+];
+
+/// Optical-size-preserving `32×32` left icon rail button (`rounded(8)`, exact `16px` glyph).
+fn rail_btn(
+    id: &'static str,
+    icon: Icon,
+    color: Hsla,
+    active: bool,
+    tip: impl Into<SharedString>,
+    palette: SagePalette,
+) -> Stateful<Div> {
+    let tip: SharedString = tip.into();
+    h_flex()
+        .id(id)
+        .size(px(32.0))
+        .rounded(px(8.0))
+        .items_center()
+        .justify_center()
+        .flex_shrink_0()
+        .cursor_pointer()
+        .when(active, |d| d.bg(palette.row_selected))
+        .when(!active, |d| d.hover(move |s| s.bg(palette.row_hover)))
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        .child(icon.text_color(color))
 }
 
-fn rail_btn(id: &'static str, icon: Icon, color: Hsla, tip: &'static str) -> Button {
-    Button::new(id)
-        .ghost()
-        .small()
-        .compact()
-        .size(px(34.0))
-        .rounded(px(10.0))
-        .icon(icon)
-        .text_color(color)
-        .tooltip(tip)
+pub(super) struct RailProps<'a> {
+    pub active_tab: SidebarRailTab,
+    pub harnesses: &'a [HarnessDefinition],
+    pub pinned_apps: &'a [PinnedAppRecord],
+    pub provider_usage: Option<&'a ProviderUsageSummaryDto>,
+    pub device_name: &'a str,
+    pub open_usage_brand: Option<HarnessBrand>,
+    pub now_ms: i64,
 }
 
 pub(super) fn render_icon_rail(
     state: &Entity<WorkbenchState>,
     sidebar: &Entity<AgentSidebar>,
-    active_tab: SidebarRailTab,
-    harnesses: &[HarnessDefinition],
-    pinned_apps: &[PinnedAppRecord],
+    props: &RailProps<'_>,
     palette: SagePalette,
 ) -> impl IntoElement {
     let mut rail = v_flex()
@@ -106,7 +119,7 @@ pub(super) fn render_icon_rail(
         .bg(palette.window);
 
     for (tab, id, icon, label) in RAIL_NAV {
-        let active = active_tab == tab;
+        let active = props.active_tab == tab;
         let (st, sb) = (state.clone(), sidebar.clone());
         let color = if active {
             palette.text_primary
@@ -114,25 +127,18 @@ pub(super) fn render_icon_rail(
             palette.text_muted
         };
         let icon_el = match icon {
-            RailIcon::Asset(asset) => Icon::new(asset).size(px(18.0)),
-            RailIcon::Svg(path) => Icon::empty().path(path).size(px(18.0)),
+            RailIcon::Asset(asset) => Icon::new(asset).size(px(16.0)),
+            RailIcon::Svg(path) => Icon::empty().path(path).size(px(16.0)),
         };
         rail = rail.child(
-            rail_btn(id, icon_el, color, label)
-                .selected(active)
-                .when(active, |b| {
-                    b.bg(palette.fill_soft)
-                        .border_1()
-                        .border_color(palette.hairline_strong)
-                })
-                .on_click(move |_, _, cx| {
-                    st.update(cx, |s, cx| {
-                        s.sidebar_rail_tab = tab;
-                        s.sidebar_collapsed = false;
-                        cx.notify();
-                    });
-                    sb.update(cx, |this, cx| this.clear_transient(cx));
-                }),
+            rail_btn(id, icon_el, color, active, label, palette).on_click(move |_, _, cx| {
+                st.update(cx, |s, cx| {
+                    s.sidebar_rail_tab = tab;
+                    s.sidebar_collapsed = false;
+                    cx.notify();
+                });
+                sb.update(cx, |this, cx| this.clear_transient(cx));
+            }),
         );
     }
 
@@ -140,7 +146,7 @@ pub(super) fn render_icon_rail(
     rail = rail
         .child(
             div()
-                .w(px(22.0))
+                .w(px(20.0))
                 .h(px(1.0))
                 .my(px(4.0))
                 .bg(palette.hairline_strong),
@@ -148,9 +154,11 @@ pub(super) fn render_icon_rail(
         .child(
             rail_btn(
                 "rail-spaces",
-                Icon::new(AssetIcon::LayoutGrid).size(px(18.0)),
+                Icon::new(AssetIcon::LayoutGrid).size(px(16.0)),
                 palette.text_muted,
+                false,
                 "Spaces · Preview & pinned apps",
+                palette,
             )
             .on_click(move |_, _, cx| {
                 spaces_st.update(cx, |s, cx| {
@@ -159,7 +167,7 @@ pub(super) fn render_icon_rail(
             }),
         );
 
-    for app in pinned_apps.iter().take(3) {
+    for app in props.pinned_apps.iter().take(3) {
         let app_st = state.clone();
         let app_url = app.url.clone();
         let initial = app
@@ -170,22 +178,24 @@ pub(super) fn render_icon_rail(
             .unwrap_or('A')
             .to_ascii_uppercase()
             .to_string();
-        let tip = format!("{} · {}", app.title, app.url);
+        let tip: SharedString = format!("{} · {}", app.title, app.url).into();
         rail = rail.child(
-            Button::new(SharedString::from(format!("rail-app-{}", app.id)))
-                .ghost()
-                .small()
-                .compact()
+            h_flex()
+                .id(SharedString::from(format!("rail-app-{}", app.id)))
                 .size(px(30.0))
                 .rounded(px(8.0))
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
                 .bg(palette.row_hover)
                 .border_1()
                 .border_color(palette.hairline)
+                .hover(move |s| s.bg(palette.fill_soft))
                 .text_size(px(11.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(palette.text_secondary)
-                .tooltip(tip)
-                .label(initial)
+                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                .child(initial)
                 .on_click(move |_, _, cx| {
                     let target = app_url.clone();
                     app_st.update(cx, |s, cx| s.open_preview_url(target, cx));
@@ -195,82 +205,199 @@ pub(super) fn render_icon_rail(
 
     rail = rail.child(div().flex_1());
 
-    for harness in select_rail_harnesses(harnesses) {
-        let color = brand_color(harness.brand, &palette);
-        rail = rail.child(harness_ring(state.clone(), harness, color, palette));
+    // Individual ungrouped 26px split-arc dual-limit provider rings (NO outer grey container!).
+    for brand in QUOTA_RING_BRANDS {
+        let qv =
+            build_provider_quota_view(brand, props.harnesses, props.provider_usage, props.now_ms);
+        let active = props.open_usage_brand == Some(brand);
+        rail = rail.child(render_split_quota_ring(
+            sidebar.clone(),
+            brand,
+            qv.five_hr_used,
+            qv.weekly_used,
+            qv.available,
+            active,
+            palette,
+        ));
     }
 
     let (local_st, settings_st) = (state.clone(), state.clone());
-    rail.child(
-        rail_btn(
-            "rail-local-machine",
-            Icon::new(AssetIcon::Laptop).size(px(17.0)),
-            palette.text_muted,
-            "This machine · Running locally",
+    let device_tip = format!("{} · Running locally", props.device_name);
+    let device_toast = device_tip.clone();
+    rail.child(div().h(px(4.0)))
+        .child(
+            rail_btn(
+                "rail-local-machine",
+                Icon::new(AssetIcon::Laptop).size(px(16.0)),
+                palette.text_muted,
+                false,
+                device_tip,
+                palette,
+            )
+            .on_click(move |_, _, cx| {
+                let msg = device_toast.clone();
+                local_st.update(cx, |s, cx| {
+                    s.push_toast(msg, false);
+                    cx.notify();
+                });
+            }),
         )
-        .on_click(move |_, _, cx| {
-            local_st.update(cx, |s, cx| {
-                s.push_toast("This machine · Running locally", false);
-                cx.notify();
-            });
-        }),
-    )
-    .child(
-        rail_btn(
-            "rail-settings",
-            Icon::new(IconName::Settings).size(px(18.0)),
-            palette.text_secondary,
-            "Settings (Ctrl+,)",
+        .child(
+            rail_btn(
+                "rail-settings",
+                Icon::new(IconName::Settings).size(px(16.0)),
+                palette.text_muted,
+                false,
+                "Settings (Ctrl+,)",
+                palette,
+            )
+            .on_click(move |_, _, cx| settings_st.update(cx, |s, cx| s.open_settings(cx))),
         )
-        .on_click(move |_, _, cx| settings_st.update(cx, |s, cx| s.open_settings(cx))),
-    )
 }
 
-fn harness_ring(
-    state: Entity<WorkbenchState>,
-    harness: &HarnessDefinition,
-    color: Hsla,
+fn render_split_quota_ring(
+    sidebar: Entity<AgentSidebar>,
+    brand: HarnessBrand,
+    five_hr_used: Option<u8>,
+    weekly_used: Option<u8>,
+    available: bool,
+    active: bool,
     palette: SagePalette,
 ) -> impl IntoElement {
-    let available = harness.install_state == "available";
-    let (ring, tint) = if available {
-        (color, color)
+    let tag = match brand {
+        HarnessBrand::Codex => "codex",
+        HarnessBrand::Claude => "claude",
+        HarnessBrand::Antigravity => "antigravity",
+        _ => "other",
+    };
+    let logo_tint = if available {
+        brand_color(Some(brand), &palette)
     } else {
-        (palette.hairline_strong, palette.text_dim)
+        palette.text_dim
     };
-    let status = match harness.install_state.as_str() {
-        "available" => "available",
-        "detecting" => "detecting",
-        "unavailable" => "unavailable",
-        _ => "not installed",
+    let track_color: Hsla = if palette.is_dark {
+        hsla(0.0, 0.0, 1.0, 0.20)
+    } else {
+        hsla(240.0 / 360.0, 0.05, 0.18, 0.22)
     };
-    let toast = format!("{} · {status}", harness.name);
+    let ok_stroke: Hsla = if palette.is_dark {
+        rgb(0xe4e4e7).into()
+    } else {
+        rgb(0x27272a).into()
+    };
+    let top_layer = five_hr_used.filter(|&u| u < 100).map(|u| {
+        let color = if 100u8.saturating_sub(u) <= 20 {
+            palette.warning
+        } else {
+            ok_stroke
+        };
+        (split_ring_top_svg_path(u), color)
+    });
+    let bot_layer = weekly_used.filter(|&u| u < 100).map(|u| {
+        let color = if 100u8.saturating_sub(u) <= 20 {
+            palette.warning
+        } else {
+            ok_stroke
+        };
+        (split_ring_bot_svg_path(u), color)
+    });
+    let click_sb = sidebar.clone();
+    let hover_sb = sidebar;
 
     div()
-        .id(SharedString::from(format!("rail-harness-{}", harness.id)))
-        .size(px(34.0))
-        .rounded(px(10.0))
+        .id(SharedString::from(format!("rail-quota-{tag}")))
+        .size(px(30.0))
+        .rounded_full()
         .flex()
         .items_center()
         .justify_center()
         .cursor_pointer()
+        .when(active, |d| d.bg(palette.row_hover))
         .hover(move |s| s.bg(palette.row_hover))
-        .on_click(move |_, _, cx| {
-            let msg = toast.clone();
-            state.update(cx, |s, cx| {
-                s.push_toast(msg, false);
-                s.open_settings(cx);
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_hover(move |hovered: &bool, _, cx| {
+            hover_sb.update(cx, |this, cx| {
+                if *hovered {
+                    if this.dismissed_hover_brand != Some(brand)
+                        && this.hovered_usage_brand != Some(brand)
+                    {
+                        this.hovered_usage_brand = Some(brand);
+                        cx.notify();
+                    }
+                } else {
+                    let mut changed = false;
+                    if this.hovered_usage_brand == Some(brand) {
+                        this.hovered_usage_brand = None;
+                        changed = true;
+                    }
+                    if this.dismissed_hover_brand == Some(brand) {
+                        this.dismissed_hover_brand = None;
+                        changed = true;
+                    }
+                    if this.dismissed_usage_by_out == Some(brand) {
+                        this.dismissed_usage_by_out = None;
+                    }
+                    if changed {
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .on_click(move |_, win, cx| {
+            click_sb.update(cx, |this, cx| {
+                let just_closed = this.dismissed_usage_by_out.take() == Some(brand);
+                let pinned = matches!(
+                    this.open_popover,
+                    Some(SidebarPopover::ProviderUsage { brand: b }) if b == brand
+                );
+                if pinned || just_closed {
+                    this.hovered_usage_brand = None;
+                    this.dismissed_hover_brand = Some(brand);
+                    this.set_popover(None, win, cx);
+                } else {
+                    this.dismissed_hover_brand = None;
+                    this.set_popover(Some(SidebarPopover::ProviderUsage { brand }), win, cx);
+                }
             });
         })
         .child(
             div()
+                .relative()
                 .size(px(26.0))
-                .rounded_full()
-                .border_2()
-                .border_color(ring)
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(harness_brand_icon(harness.brand, 12.0, tint)),
+                .child(
+                    svg()
+                        .path(split_ring_track_svg_path())
+                        .size(px(26.0))
+                        .text_color(track_color),
+                )
+                .when_some(top_layer, |d, (path, color)| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .child(svg().path(path).size(px(26.0)).text_color(color)),
+                    )
+                })
+                .when_some(bot_layer, |d, (path, color)| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .child(svg().path(path).size(px(26.0)).text_color(color)),
+                    )
+                })
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .when(!available, |d| d.opacity(0.45))
+                        .child(harness_brand_icon(Some(brand), 12.0, logo_tint)),
+                ),
         )
 }

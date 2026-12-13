@@ -103,6 +103,36 @@ pub(crate) fn remember_live_models(
     );
 }
 
+/// Validates and builds the `pi.thinking` launch effort `ConfigOption` for a new Pi session.
+pub fn launch_effort_option(
+    model: &ModelOption,
+    effort: &str,
+) -> Option<sage_acp_protocol::session_config::ConfigOption> {
+    let levels = model.effort_levels.as_ref()?;
+    if !model.lists_effort(effort) || !super::translator::valid_thinking_level(effort) {
+        return None;
+    }
+    let options: Vec<Value> = levels
+        .iter()
+        .map(|level| json!({ "value": level, "name": level }))
+        .collect();
+    let cfg = sage_acp_protocol::session_config::SessionConfig::from_wire(
+        &json!({
+            "configOptions": [{
+                "id": "pi.thinking",
+                "name": "Thinking",
+                "category": "effort",
+                "type": "select",
+                "currentValue": effort,
+                "options": options
+            }]
+        }),
+        true,
+    )
+    .ok()?;
+    cfg.config_options.as_slice().first().cloned()
+}
+
 fn format_model_key(model: &ModelSummary) -> Option<String> {
     let key = if model.provider.is_empty() {
         model.id.clone()
@@ -127,7 +157,7 @@ fn build_options(
                 description: (!model.provider.is_empty()).then_some(model.provider),
                 is_default: Some(false),
                 context_window: model.context_window,
-                effort_levels: None,
+                effort_levels: model.effort_levels,
             })
         })
         .collect();
@@ -146,7 +176,7 @@ fn build_options(
         .collect()
 }
 
-pub(crate) fn model_options(state: Option<&Value>, available: &Value) -> Vec<ModelOption> {
+fn model_options(state: Option<&Value>, available: &Value) -> Vec<ModelOption> {
     let Ok(models) = parse_models(available) else {
         return Vec::new();
     };
@@ -207,4 +237,74 @@ fn collect(answers: &mpsc::Receiver<(&'static str, Value)>) -> Option<(Option<Va
         }
     }
     models.map(|available| (state, available))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{launch_effort_option, model_options};
+
+    #[test]
+    fn per_model_thinking_levels_follow_reasoning_and_thinking_level_map() {
+        let available = json!({
+            "models": [
+                { "provider": "openai", "id": "gpt-4o", "name": "GPT-4o", "reasoning": false },
+                {
+                    "provider": "openai",
+                    "id": "o3",
+                    "name": "o3",
+                    "reasoning": true,
+                    "thinkingLevelMap": { "off": null, "minimal": null, "low": "low", "medium": "medium", "high": "high" }
+                },
+                {
+                    "provider": "anthropic",
+                    "id": "claude-sonnet-5-5",
+                    "name": "Claude Sonnet 5.5",
+                    "reasoning": true,
+                    "thinkingLevelMap": { "off": null, "max": "max" }
+                },
+                {
+                    "provider": "openai",
+                    "id": "gpt-5",
+                    "name": "GPT-5",
+                    "reasoning": true
+                }
+            ]
+        });
+        let options = model_options(None, &available);
+        assert_eq!(options.len(), 4);
+        assert_eq!(options[0].effort_levels, None);
+        assert_eq!(
+            options[1].effort_levels.as_deref(),
+            Some(&["low".into(), "medium".into(), "high".into()][..])
+        );
+        assert_eq!(
+            options[2].effort_levels.as_deref(),
+            Some(
+                &[
+                    "minimal".into(),
+                    "low".into(),
+                    "medium".into(),
+                    "high".into(),
+                    "max".into()
+                ][..]
+            )
+        );
+        assert_eq!(
+            options[3].effort_levels.as_deref(),
+            Some(
+                &[
+                    "off".into(),
+                    "minimal".into(),
+                    "low".into(),
+                    "medium".into(),
+                    "high".into()
+                ][..]
+            )
+        );
+        assert!(launch_effort_option(&options[1], "high").is_some());
+        assert!(launch_effort_option(&options[1], "xhigh").is_none());
+        assert!(launch_effort_option(&options[0], "high").is_none());
+    }
 }

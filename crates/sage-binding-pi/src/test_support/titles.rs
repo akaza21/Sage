@@ -49,6 +49,8 @@ pub fn title_runtime(
         id: "same-model".into(),
         name: "Fixture".into(),
         context_window: None,
+        reasoning: false,
+        effort_levels: None,
     }];
     runtime.current_model = Some("fixture:same-model".into());
     runtime

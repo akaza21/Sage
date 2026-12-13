@@ -9,7 +9,7 @@ use std::{
 use serde_json::{Value, json};
 
 use super::admission::{AdmittedClaudeSdkBinding, SDK_ARGS, launch_environment};
-use sage_acp_protocol::usage::UsageSnapshot;
+use sage_acp_protocol::usage::{UsageProbeOutcome, UsageSnapshot};
 use sage_core::limits::LIMITS;
 use sage_domain::harness::ModelOption;
 
@@ -24,7 +24,7 @@ const USAGE_REFRESH_COOLDOWN: Duration = Duration::from_secs(10);
 const MAX_EFFORT_LEVELS: usize = 16;
 const MAX_EFFORT_BYTES: usize = 64;
 const RETRY_AFTER: Duration = Duration::from_secs(10);
-const SETTINGS_TIMEOUT: Duration = Duration::from_secs(2);
+const SETTINGS_TIMEOUT: Duration = Duration::from_secs(6);
 const PROBE_ARGS: [&str; 3] = [
     "--strict-mcp-config",
     "--settings",
@@ -96,12 +96,23 @@ pub fn models(binding: &AdmittedClaudeSdkBinding) -> Option<Vec<ModelOption>> {
 
 pub fn known_usage(binding: &AdmittedClaudeSdkBinding) -> Option<UsageSnapshot> {
     match lock(&PROBED_USAGE).as_ref() {
-        Some((key, _, snapshot)) if *key == binding.binding_digest() => Some(snapshot.clone()),
+        Some((key, at, snapshot))
+            if *key == binding.binding_digest() && at.elapsed() < USAGE_REFRESH_COOLDOWN =>
+        {
+            Some(snapshot.clone())
+        }
         _ => None,
     }
 }
 
 pub fn probe_usage(binding: &AdmittedClaudeSdkBinding) -> Option<UsageSnapshot> {
+    match probe_usage_outcome(binding) {
+        UsageProbeOutcome::Limits(snapshot) => Some(snapshot),
+        UsageProbeOutcome::Unavailable | UsageProbeOutcome::TransientFailure => None,
+    }
+}
+
+pub fn probe_usage_outcome(binding: &AdmittedClaudeSdkBinding) -> UsageProbeOutcome {
     let digest = binding.binding_digest();
     let fresh = || match lock(&PROBED_USAGE).as_ref() {
         Some((key, at, snapshot)) if *key == digest && at.elapsed() < USAGE_REFRESH_COOLDOWN => {
@@ -110,11 +121,11 @@ pub fn probe_usage(binding: &AdmittedClaudeSdkBinding) -> Option<UsageSnapshot> 
         _ => None,
     };
     if let Some(snapshot) = fresh() {
-        return Some(snapshot);
+        return UsageProbeOutcome::Limits(snapshot);
     }
     let _probing = lock(&PROBING);
     if let Some(snapshot) = fresh() {
-        return Some(snapshot);
+        return UsageProbeOutcome::Limits(snapshot);
     }
     let reply = binding
         .revalidate()
@@ -122,14 +133,20 @@ pub fn probe_usage(binding: &AdmittedClaudeSdkBinding) -> Option<UsageSnapshot> 
         .and(binding.probe_executable())
         .and_then(|executable| run(executable, &launch_environment()))
         .flatten();
-    let snapshot = reply
-        .as_ref()
-        .and_then(|(_, _, usage)| usage.as_ref())
-        .and_then(super::bridge::parse_usage_snapshot);
-    if let Some(snapshot) = snapshot.clone() {
-        *lock(&PROBED_USAGE) = Some((digest, Instant::now(), snapshot));
+    let Some(usage_val) = reply.as_ref().and_then(|(_, _, usage)| usage.as_ref()) else {
+        return UsageProbeOutcome::TransientFailure;
+    };
+    let outcome = super::bridge::parse_usage_probe_outcome(usage_val);
+    match &outcome {
+        UsageProbeOutcome::Limits(snapshot) => {
+            *lock(&PROBED_USAGE) = Some((digest, Instant::now(), snapshot.clone()));
+        }
+        UsageProbeOutcome::Unavailable => {
+            *lock(&PROBED_USAGE) = None;
+        }
+        UsageProbeOutcome::TransientFailure => {}
     }
-    snapshot
+    outcome
 }
 
 pub fn known_models(binding: &AdmittedClaudeSdkBinding) -> Option<Vec<ModelOption>> {

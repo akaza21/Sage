@@ -6,6 +6,7 @@ mod limit_notices;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Window {
+    slot: u8,
     used_percent: i64,
     minutes: Option<i64>,
     resets_at: Option<i64>,
@@ -62,12 +63,49 @@ impl RateLimits {
         if self.buckets.is_empty() && self.default_id.is_none() {
             self.default_id.clone_from(&bucket.id);
         }
-        self.merge(bucket);
+        self.merge_sparse(bucket);
     }
 
     fn merge(&mut self, bucket: RateLimitBucket) {
         if let Some(known) = self.buckets.iter_mut().find(|known| known.id == bucket.id) {
             *known = bucket;
+        } else if self.buckets.len() < MAX_USAGE_WINDOWS {
+            self.buckets.push(bucket);
+        }
+    }
+
+    fn merge_sparse(&mut self, bucket: RateLimitBucket) {
+        if let Some(known) = self.buckets.iter_mut().find(|known| known.id == bucket.id) {
+            if bucket.name.is_some() {
+                known.name = bucket.name;
+            }
+            if bucket.plan.is_some() {
+                known.plan = bucket.plan;
+            }
+            known.reached = bucket.reached;
+            for incoming in bucket.windows {
+                let exact = incoming
+                    .minutes
+                    .and_then(|mins| known.windows.iter().position(|w| w.minutes == Some(mins)));
+                let slot_idx = exact.or_else(|| {
+                    known.windows.iter().position(|w| {
+                        (w.minutes.is_none() || incoming.minutes.is_none())
+                            && w.slot == incoming.slot
+                    })
+                });
+                if let Some(idx) = slot_idx {
+                    let existing = &mut known.windows[idx];
+                    existing.used_percent = incoming.used_percent;
+                    if incoming.minutes.is_some() {
+                        existing.minutes = incoming.minutes;
+                    }
+                    if incoming.resets_at.is_some() {
+                        existing.resets_at = incoming.resets_at;
+                    }
+                } else if known.windows.len() < MAX_USAGE_WINDOWS {
+                    known.windows.push(incoming);
+                }
+            }
         } else if self.buckets.len() < MAX_USAGE_WINDOWS {
             self.buckets.push(bucket);
         }
@@ -117,10 +155,12 @@ pub(crate) fn pushed_bucket(params: &Map<String, Value>) -> Option<RateLimitBuck
 fn bucket(value: &Map<String, Value>, key: Option<&str>) -> Option<RateLimitBucket> {
     let windows: Vec<Window> = ["primary", "secondary"]
         .into_iter()
-        .filter_map(|key| {
+        .enumerate()
+        .filter_map(|(slot, key)| {
             let window = value.get(key)?.as_object()?;
             let number = |key| window.get(key).and_then(Value::as_i64);
             Some(Window {
+                slot: slot as u8,
                 used_percent: number("usedPercent")?,
                 minutes: number("windowDurationMins"),
                 resets_at: number("resetsAt"),
@@ -147,4 +187,60 @@ fn text(value: &Map<String, Value>, key: &str) -> Option<String> {
         .and_then(Value::as_str)
         .filter(|text| text.len() <= 128)
         .map(str::to_owned)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{RateLimits, pushed_bucket};
+
+    #[test]
+    fn sparse_rate_limit_push_preserves_weekly_window_and_plan() {
+        let initial = json!({
+            "rateLimits": {
+                "limitId": "default",
+                "planType": "plus",
+                "primary": { "usedPercent": 12, "windowDurationMins": 300, "resetsAt": 1_800_000_000 },
+                "secondary": { "usedPercent": 35, "windowDurationMins": 10080, "resetsAt": 1_800_500_000 }
+            }
+        });
+        let mut limits = RateLimits::read(initial.as_object().unwrap()).expect("read initial");
+        let sparse = json!({
+            "rateLimits": {
+                "primary": { "usedPercent": 18, "windowDurationMins": 300 }
+            }
+        });
+        limits.push(pushed_bucket(sparse.as_object().unwrap()).expect("sparse push"));
+        let snap = limits.snapshot();
+        assert_eq!(snap.plan.as_deref(), Some("Plus"));
+        assert_eq!(snap.windows.len(), 2);
+        assert_eq!(snap.windows[0].used_percent, 18);
+        assert_eq!(snap.windows[0].resets_at, Some(1_800_000_000));
+        assert_eq!(snap.windows[1].used_percent, 35);
+
+        // Reset clears previous account's Weekly/plan so subsequent sparse push does not bleed.
+        limits = RateLimits::default();
+        let next_acct = json!({
+            "rateLimits": {
+                "primary": { "usedPercent": 4 }
+            }
+        });
+        limits.push(pushed_bucket(next_acct.as_object().unwrap()).expect("next push"));
+        limits.push(pushed_bucket(next_acct.as_object().unwrap()).expect("repeat durationless"));
+        let next_snap = limits.snapshot();
+        assert_eq!(next_snap.plan, None);
+        assert_eq!(
+            next_snap.windows.len(),
+            1,
+            "durationless pushes match by slot"
+        );
+        assert_eq!(next_snap.windows[0].used_percent, 4);
+        // Subsequent push supplying windowDurationMins upgrades the durationless slot in place.
+        limits.push(pushed_bucket(sparse.as_object().unwrap()).expect("300m upgrade"));
+        let upgraded = limits.snapshot();
+        assert_eq!(upgraded.windows.len(), 1);
+        assert_eq!(upgraded.windows[0].window_minutes, Some(300));
+        assert_eq!(upgraded.windows[0].used_percent, 18);
+    }
 }

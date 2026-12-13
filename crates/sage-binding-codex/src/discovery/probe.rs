@@ -66,9 +66,14 @@ fn probe_usage_only(
     binding: &AdmittedCodexBinding,
     deadline: CodexDiscoveryDeadline,
     unresolved: &Arc<AtomicUsize>,
-) -> Option<UsageSnapshot> {
-    let mut transport = spawn_probe_transport(binding, deadline, unresolved)?;
-    let runtime_epoch = RuntimeEpoch::new(PROBE_EPOCH).ok()?;
+) -> sage_acp_protocol::usage::UsageProbeOutcome {
+    use sage_acp_protocol::usage::UsageProbeOutcome;
+    let Some(mut transport) = spawn_probe_transport(binding, deadline, unresolved) else {
+        return UsageProbeOutcome::TransientFailure;
+    };
+    let Ok(runtime_epoch) = RuntimeEpoch::new(PROBE_EPOCH) else {
+        return UsageProbeOutcome::TransientFailure;
+    };
     let mut protocol = CodexDiscoveryProtocol::from_admitted_binding(binding, runtime_epoch);
     run_usage_only(&mut protocol, &mut transport, PROBE_EPOCH, deadline)
 }

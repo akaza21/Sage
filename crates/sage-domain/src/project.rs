@@ -24,6 +24,8 @@ pub struct AgentRailChat {
     /// moves `updated_at` but not this.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finished_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_binding_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -213,6 +213,27 @@ impl WorkbenchState {
     }
 
     pub fn queue_prompt(&mut self, chat_id: &str, text: String, cx: &mut Context<Self>) -> bool {
+        self.queue_prompt_with_plan(chat_id, text, false, cx)
+    }
+
+    pub fn queue_prompt_with_plan(
+        &mut self,
+        chat_id: &str,
+        text: String,
+        plan_mode: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.queue_prompt_with_plan_and_images(chat_id, text, plan_mode, Vec::new(), cx)
+    }
+
+    pub fn queue_prompt_with_plan_and_images(
+        &mut self,
+        chat_id: &str,
+        text: String,
+        plan_mode: bool,
+        images: Vec<(sage_acp_protocol::intent::ImageMediaType, Vec<u8>)>,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if !self.queued_prompts.contains_key(chat_id)
             && self.queued_prompts.len() >= MAX_QUEUED_CHATS
         {
@@ -220,6 +241,10 @@ impl WorkbenchState {
             cx.notify();
             return false;
         }
+        let access_mode = self.effective_access_mode(plan_mode);
+        let harness_id = self.selected_harness_id.clone();
+        let model_id = self.selected_model_id.clone();
+        let effort = self.selected_effort.clone();
         let entry = self.queued_prompts.entry(chat_id.to_owned()).or_default();
         if entry.len() >= MAX_QUEUED_PROMPTS {
             self.push_toast("Message queue is full (max 16 per chat).", true);
@@ -228,7 +253,24 @@ impl WorkbenchState {
         }
         let id = self.next_queue_id;
         self.next_queue_id += 1;
-        entry.push(QueuedPrompt { id, text });
+        let is_first = entry.is_empty();
+        entry.push(QueuedPrompt {
+            id,
+            text: text.clone(),
+            plan_mode,
+            access_mode,
+            harness_id,
+            model_id,
+            effort,
+            images: images.clone(),
+            steering: false,
+        });
+        // Continuous default steering: if the live session supports `active_turn_steer` and this
+        // is a normal follow-up (not a `/slash` command), dispatch it straight to the running turn;
+        // the `↳ Waiting to be read` caption disappears the instant the harness accepts it.
+        if is_first && !text.trim_start().starts_with('/') {
+            self.try_steer_queued_entry(chat_id, id);
+        }
         cx.notify();
         true
     }

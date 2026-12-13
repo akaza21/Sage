@@ -1,5 +1,7 @@
 use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
 use std::fmt;
+use std::hash::{Hash as _, Hasher as _};
 
 use sage_acp_protocol::contract::{
     BoundedVec, EntityRevision, ProjectionRevision, SafeText, SageAgentSessionId, SageChatId,
@@ -107,9 +109,38 @@ impl std::error::Error for DeltaMismatch {}
 #[derive(Debug, Clone)]
 struct CachedTurn {
     revision: EntityRevision,
+    items_sig: u64,
     is_latest: bool,
     editing_files: bool,
     view: TurnViewModel,
+}
+
+fn turn_items_signature(turn: &sage_acp_store::TurnProjection) -> u64 {
+    let mut h = DefaultHasher::new();
+    std::mem::discriminant(&turn.state).hash(&mut h);
+    turn.items.as_slice().len().hash(&mut h);
+    turn.activities.as_slice().len().hash(&mut h);
+    turn.session_activities.len().hash(&mut h);
+    turn.browser_operations.as_slice().len().hash(&mut h);
+    turn.browser_operations_collapsed.hash(&mut h);
+    for item in turn.items.as_slice() {
+        item.id.as_str().hash(&mut h);
+        item.ordinal.hash(&mut h);
+        item.revision.get().hash(&mut h);
+        item.updated_at.hash(&mut h);
+        std::mem::discriminant(&item.lifecycle).hash(&mut h);
+        item.tool_state
+            .map(|s| std::mem::discriminant(&s))
+            .hash(&mut h);
+        std::mem::discriminant(&item.content).hash(&mut h);
+        match &item.content {
+            ItemContent::Text { text, .. } => text.as_str().len().hash(&mut h),
+            ItemContent::ThoughtSummary { summary } => summary.as_str().len().hash(&mut h),
+            ItemContent::Plan { entries } => entries.as_slice().len().hash(&mut h),
+            _ => {}
+        }
+    }
+    h.finish()
 }
 
 /// Pure in-memory per-turn memoized view-model cache (bounded at 20 turns).
@@ -144,9 +175,11 @@ impl ChatViewModelCache {
         for (idx, turn) in slice.iter().take(count).enumerate() {
             let is_latest = idx + 1 == count;
             let editing_files = is_editing_files(page, turn);
+            let items_sig = turn_items_signature(turn);
             let view = match self.turn_cache.get(&turn.id) {
                 Some(hit)
                     if hit.revision == turn.revision
+                        && hit.items_sig == items_sig
                         && hit.is_latest == is_latest
                         && hit.editing_files == editing_files =>
                 {
@@ -158,6 +191,7 @@ impl ChatViewModelCache {
                 turn.id.clone(),
                 CachedTurn {
                     revision: turn.revision,
+                    items_sig,
                     is_latest,
                     editing_files,
                     view: view.clone(),
@@ -229,11 +263,13 @@ impl ChatViewModelCache {
         let updated_turn = &page.turns.as_slice()[turn_index];
         let is_latest = turn_index + 1 == turn_count;
         let editing_files = is_editing_files(page, updated_turn);
+        let items_sig = turn_items_signature(updated_turn);
         let updated_view = project_turn(updated_turn, editing_files, is_latest);
         self.turn_cache.insert(
             updated_turn.id.clone(),
             CachedTurn {
                 revision: updated_turn.revision,
+                items_sig,
                 is_latest,
                 editing_files,
                 view: updated_view.clone(),

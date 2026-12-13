@@ -1,35 +1,28 @@
-//! Turn rendering: right-aligned user bubbles, inline Plan Artifact cards, timed Thoughts,
-//! grouped collapsible tool rollups (`Worked for Xs`), flat shell rows, and final prose.
+//! Strict chronological turn rendering: right-aligned user bubbles (with inline image chips),
+//! interleaved timed Thoughts, shimmering live tool rollups, viewed images, clickable Subagents,
+//! and prose. Tasks/Plans live inside Overview rather than cluttering top of transcript.
 
 use std::collections::{HashMap, HashSet};
 
-use gpui::{AnyElement, Entity, IntoElement, ParentElement, Styled, div, px};
+use gpui::{Entity, IntoElement, ParentElement, Styled, hsla, px};
 use gpui_component::{Icon, IconName, h_flex, v_flex};
-use sage_acp_protocol::lifecycle::ServerRequestState;
-use sage_acp_store::{ItemContent, ItemProjection, TurnProjection};
+use sage_acp_store::{ItemContent, ItemProjection, PlanEntryState, TurnProjection};
 use sage_ui_model::TurnViewModel;
 
-use super::super::{PlanCardProps, render_failure_banner, render_plan_card};
+use super::super::render_failure_banner;
 use super::ChatPane;
-use super::approval::render_resolved_permission_pill;
-use super::cards::render_tool_item;
 use super::file_edits::{FileEditsProps, render_file_edits_card};
 use super::format::{collect_turn_file_changes, format_work_duration};
-use super::items::{
-    AssistantMdProps, FindHighlight, UserBubbleProps, render_assistant_markdown, render_info_pill,
-    render_user_bubble, render_working_markdown,
+use super::images_strip::{ViewedImagesProps, decode_data_url_image, render_viewed_images_section};
+use super::items::AssistantMdProps;
+use super::rollup::{RollupRenderCtx, render_rollup};
+use super::shimmer::render_shimmer_text;
+use super::turn_items::{
+    TurnRenderCtx, render_compact_plan_proceed, render_final_md, render_working_item,
 };
-use super::rollup::{render_rollup, render_thought};
-use crate::mermaid::{has_mermaid_blocks, render_markdown_with_mermaid, split_mermaid_blocks};
+use super::user_bubble::{UserBubbleProps, UserImageChip, render_user_bubble};
+use crate::state::LightboxImageItem;
 use crate::theme::SagePalette;
-
-pub(super) struct TurnRenderCtx<'a> {
-    pub chat_id: Option<&'a str>,
-    pub chat_running: bool,
-    pub is_latest_turn: bool,
-    pub base_item_idx: usize,
-    pub active_item_idx: Option<usize>,
-}
 
 pub(super) fn render_turn(
     pane_ref: &ChatPane,
@@ -47,15 +40,55 @@ pub(super) fn render_turn(
         .enumerate()
         .map(|(i, item)| (item.id.as_str(), (ctx.base_item_idx + i, item)))
         .collect();
-    let rolled: HashSet<&str> = vm
-        .tool_rollups
+    let mut rollup_start: HashMap<&str, usize> = HashMap::new();
+    let mut rolled_rest: HashSet<&str> = HashSet::new();
+    for (ridx, rollup) in vm.tool_rollups.iter().enumerate() {
+        if let Some((first, rest)) = rollup.item_ids.split_first() {
+            rollup_start.insert(first.as_str(), ridx);
+            for id in rest {
+                rolled_rest.insert(id.as_str());
+            }
+        }
+    }
+
+    let attached_images: Vec<UserImageChip> = vm
+        .attachment_item_ids
         .iter()
-        .flat_map(|r| r.item_ids.iter().map(|id| id.as_str()))
+        .enumerate()
+        .filter_map(|(idx, aid)| {
+            let &(_, item) = by_id.get(aid.as_str())?;
+            let ItemContent::Image {
+                media_type,
+                data_url,
+                ..
+            } = &item.content
+            else {
+                return None;
+            };
+            let ext = media_type.as_str().rsplit('/').next().unwrap_or("png");
+            let label = format!("image-{}.{ext}", idx + 1);
+            let decoded = decode_data_url_image(data_url.as_str());
+            let lightbox = LightboxImageItem {
+                label: label.clone(),
+                caption: "Attached image".to_owned(),
+                data_url: Some(data_url.as_str().to_owned()),
+                resource: None,
+                decoded: decoded.clone(),
+                render_image: None,
+                diagram_source: None,
+            };
+            Some(UserImageChip {
+                label,
+                decoded,
+                lightbox,
+            })
+        })
         .collect();
-    let mut col = v_flex().gap(px(14.0)).w_full();
+
+    let mut col = v_flex().gap(px(12.0)).w_full();
     let mut first_prompt_text: Option<&str> = None;
 
-    for pid in &vm.prompt_item_ids {
+    for (pidx, pid) in vm.prompt_item_ids.iter().enumerate() {
         if let Some(&(idx, item)) = by_id.get(pid.as_str())
             && let ItemContent::UserPrompt { text } | ItemContent::Text { text, .. } = &item.content
             && !text.as_str().is_empty()
@@ -65,6 +98,11 @@ pub(super) fn render_turn(
             }
             let hl = pane_ref.highlight_for(idx, ctx.active_item_idx);
             let exp_key = format!("{slot_tag}-p-{}", pid.as_str());
+            let imgs: &[UserImageChip] = if pidx + 1 == vm.prompt_item_ids.len() {
+                &attached_images
+            } else {
+                &[]
+            };
             col = col.child(render_user_bubble(
                 &UserBubbleProps {
                     slot_tag,
@@ -75,6 +113,7 @@ pub(super) fn render_turn(
                     chat_id: ctx.chat_id,
                     can_retry: !ctx.chat_running && vm.terminal,
                     hl,
+                    attached_images: imgs,
                 },
                 pane,
                 pane_ref.state.clone(),
@@ -82,51 +121,62 @@ pub(super) fn render_turn(
             ));
         }
     }
-    if let Some(plan_id) = &vm.plan_item_id
-        && let Some(&(_, item)) = by_id.get(plan_id.as_str())
-        && let ItemContent::Plan { entries } = &item.content
-    {
-        col = col.child(render_plan_card(
-            &PlanCardProps {
-                entries: entries.as_slice(),
+
+    let rollup_ctx = RollupRenderCtx {
+        chat_id: ctx.chat_id,
+        harness_brand: ctx.harness_brand,
+        shimmer_phase: ctx.shimmer_phase,
+    };
+    for wid in &vm.working_item_ids {
+        if rolled_rest.contains(wid.as_str()) || vm.final_answer_id.as_ref() == Some(wid) {
+            continue;
+        }
+        if let Some(&ridx) = rollup_start.get(wid.as_str())
+            && let Some(rollup) = vm.tool_rollups.get(ridx)
+        {
+            let key = format!("{slot_tag}-{}-r{ridx}", turn.id.as_str());
+            col = col.child(render_rollup(
+                pane_ref,
+                &key,
+                rollup,
+                &by_id,
+                &rollup_ctx,
+                palette,
+                pane,
+            ));
+            continue;
+        }
+        if let Some(&(idx, item)) = by_id.get(wid.as_str()) {
+            let hl = pane_ref.highlight_for(idx, ctx.active_item_idx);
+            col = col.child(render_working_item(
+                pane_ref,
+                item,
+                vm.running && !item.lifecycle.is_terminal(),
+                ctx,
+                hl,
+                palette,
+                pane,
+            ));
+        }
+    }
+
+    if !ctx.viewed_images.is_empty() {
+        let img_key = format!("{slot_tag}-imgs-{}", turn.id.as_str());
+        let collapsed = pane_ref.collapsed_image_strips.contains(&img_key);
+        col = col.child(render_viewed_images_section(
+            &ViewedImagesProps {
                 slot_tag,
-                item_id: plan_id.as_str(),
-                chat_id: ctx.chat_id,
-                can_proceed: ctx.is_latest_turn && !ctx.chat_running,
+                turn_id: turn.id.as_str(),
+                images: ctx.viewed_images,
+                resolved: ctx.resolved_images,
+                collapsed,
             },
+            pane,
             &pane_ref.state,
             palette,
         ));
     }
-    if let Some(tid) = &vm.live_thought_id
-        && let Some(&(_, item)) = by_id.get(tid.as_str())
-        && let ItemContent::ThoughtSummary { summary } = &item.content
-    {
-        col = col.child(render_thought(
-            pane_ref,
-            item,
-            summary.as_str(),
-            vm.running,
-            palette,
-            pane,
-        ));
-    }
-    for (idx, rollup) in vm.tool_rollups.iter().enumerate() {
-        let key = format!("{slot_tag}-{}-r{idx}", turn.id.as_str());
-        col = col.child(render_rollup(
-            pane_ref, &key, rollup, turn, &by_id, palette, pane,
-        ));
-    }
-    for wid in &vm.working_item_ids {
-        if !rolled.contains(wid.as_str())
-            && vm.live_thought_id.as_ref() != Some(wid)
-            && vm.final_answer_id.as_ref() != Some(wid)
-            && let Some(&(idx, item)) = by_id.get(wid.as_str())
-        {
-            let hl = pane_ref.highlight_for(idx, ctx.active_item_idx);
-            col = col.child(render_working_item(pane_ref, item, hl, palette, pane));
-        }
-    }
+
     if let Some(aid) = &vm.final_answer_id
         && let Some(&(idx, item)) = by_id.get(aid.as_str())
         && let ItemContent::Text { text, .. } = &item.content
@@ -149,6 +199,7 @@ pub(super) fn render_turn(
             palette,
         ));
     }
+
     let (file_changes, changes_truncated) = collect_turn_file_changes(turn.items.as_slice());
     if !file_changes.is_empty() {
         let diff_key = format!("{slot_tag}-diff-{}", turn.id.as_str());
@@ -166,6 +217,34 @@ pub(super) fn render_turn(
             palette,
         ));
     }
+
+    if ctx.is_latest_turn
+        && !ctx.chat_running
+        && let Some(plan_id) = &vm.plan_item_id
+        && let Some(&(_, item)) = by_id.get(plan_id.as_str())
+        && let ItemContent::Plan { entries } = &item.content
+    {
+        let total = entries.as_slice().len();
+        let done = entries
+            .as_slice()
+            .iter()
+            .filter(|e| e.state == PlanEntryState::Completed)
+            .count();
+        if done < total
+            && let Some(cid) = ctx.chat_id
+        {
+            col = col.child(render_compact_plan_proceed(
+                slot_tag,
+                plan_id.as_str(),
+                cid,
+                done,
+                total,
+                &pane_ref.state,
+                palette,
+            ));
+        }
+    }
+
     if vm.failed || vm.failure_item_id.is_some() {
         let msg = vm
             .failure_item_id
@@ -189,6 +268,11 @@ pub(super) fn render_turn(
     } else if vm.running && vm.final_answer_id.is_none() {
         let working_text = format_work_duration(turn.created_at, sage_core::time::now_millis())
             .map_or_else(|| "Working…".to_owned(), |dur| format!("Working for {dur}"));
+        let glow = if palette.is_dark {
+            hsla(0.0, 0.0, 0.98, 1.0)
+        } else {
+            palette.accent
+        };
         col = col.child(
             h_flex()
                 .gap(px(6.0))
@@ -200,98 +284,14 @@ pub(super) fn render_turn(
                         .size(px(13.0))
                         .text_color(palette.accent),
                 )
-                .child(working_text),
+                .child(render_shimmer_text(
+                    &working_text,
+                    true,
+                    ctx.shimmer_phase,
+                    palette.text_muted,
+                    glow,
+                )),
         );
     }
     col
-}
-
-fn render_working_item(
-    pane_ref: &ChatPane,
-    item: &ItemProjection,
-    hl: FindHighlight,
-    palette: &SagePalette,
-    pane: &Entity<ChatPane>,
-) -> AnyElement {
-    let slot_tag = pane_ref.slot.tag();
-    match &item.content {
-        ItemContent::ThoughtSummary { summary } => {
-            render_thought(pane_ref, item, summary.as_str(), false, palette, pane)
-        }
-        ItemContent::ToolCall { presentation, .. } => {
-            let sh_key = format!("{slot_tag}-sh-{}", item.id.as_str());
-            let sh_open = pane_ref.expanded_shells.contains(&sh_key);
-            render_tool_item(
-                slot_tag,
-                item.id.as_str(),
-                presentation,
-                item.tool_state,
-                sh_open,
-                pane,
-                palette,
-            )
-        }
-        ItemContent::PermissionRequest { state, .. } => {
-            if matches!(
-                state,
-                ServerRequestState::Received | ServerRequestState::Asked
-            ) {
-                div().into_any_element()
-            } else {
-                render_resolved_permission_pill(item, palette)
-            }
-        }
-        ItemContent::Text { text, .. } => {
-            render_working_md(pane_ref, item.id.as_str(), text.as_str(), hl, palette)
-        }
-        ItemContent::Error { message, .. } => {
-            render_info_pill(message.as_str().to_owned(), palette)
-        }
-        ItemContent::ExtensionMessage { label, text, .. } => {
-            render_info_pill(format!("{}: {}", label.as_str(), text.as_str()), palette)
-        }
-        ItemContent::Collaboration { label, summary, .. } => render_info_pill(
-            format!("{} — {}", label.as_str(), summary.as_str()),
-            palette,
-        ),
-        _ => div().into_any_element(),
-    }
-}
-
-fn render_final_md(pane: &ChatPane, props: &AssistantMdProps<'_>, p: &SagePalette) -> AnyElement {
-    if props.text.contains("```") || props.text.contains("<svg") {
-        let segs = split_mermaid_blocks(props.text);
-        if has_mermaid_blocks(&segs) {
-            let id_pre = format!("md-{}-{}", props.slot_tag, props.item_id);
-            let h = (props.hl.is_match, props.hl.is_active);
-            return render_markdown_with_mermaid(
-                &id_pre,
-                segs,
-                Some(props.text.to_owned()),
-                h,
-                pane.state.clone(),
-                p,
-            );
-        }
-    }
-    render_assistant_markdown(props, pane.state.clone(), p)
-}
-
-fn render_working_md(
-    pane: &ChatPane,
-    id: &str,
-    text: &str,
-    hl: FindHighlight,
-    p: &SagePalette,
-) -> AnyElement {
-    let tag = pane.slot.tag();
-    if text.contains("```") || text.contains("<svg") {
-        let segs = split_mermaid_blocks(text);
-        if has_mermaid_blocks(&segs) {
-            let id_pre = format!("wmd-{tag}-{id}");
-            let h = (hl.is_match, hl.is_active);
-            return render_markdown_with_mermaid(&id_pre, segs, None, h, pane.state.clone(), p);
-        }
-    }
-    render_working_markdown(tag, id, text.to_owned(), hl, p)
 }

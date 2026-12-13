@@ -26,6 +26,7 @@ pub use fixture_runtime::PiFixtureRuntimeFactory;
 pub(crate) use manifest::PI_SOURCE_COMMIT;
 pub use manifest::PI_VERSION;
 pub use native_runtime::PiNativeRuntimeFactory;
+pub use probe::launch_effort_option;
 pub use protocol::{AdapterError, NativeRequest, Operation, Outbound};
 pub(crate) use protocol::{
     AdapterOutput, ModelSummary, NativeCommand, StateSnapshot, TerminalOutcome, ToolOutcome,

@@ -1,18 +1,21 @@
-//! Collapsible timed Thought (`Thought for Xs`) and tool Rollup (`Worked for Xs`) blocks.
+//! Collapsible timed Thought (`Brain` + `Thinking/Thought for Xs`) and unified tool Rollup blocks.
 
 use std::collections::HashMap;
 
 use gpui::{
     AnyElement, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, prelude::*, px,
+    StatefulInteractiveElement, Styled, div, hsla, prelude::*, px,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
-use sage_acp_store::{ItemProjection, TurnProjection};
+use gpui_kit_assets::IconName as AssetIcon;
+use sage_acp_store::ItemProjection;
+use sage_domain::harness::HarnessBrand;
 use sage_ui_model::ToolRollupView;
 
 use super::ChatPane;
-use super::cards::render_tool_group;
+use super::cards::{ToolGroupRenderCtx, render_tool_group};
 use super::format::{format_work_duration, group_tool_runs};
+use super::shimmer::render_shimmer_text;
 use crate::theme::SagePalette;
 
 pub(super) fn render_thought(
@@ -20,6 +23,7 @@ pub(super) fn render_thought(
     item: &ItemProjection,
     summary: &str,
     live: bool,
+    shimmer_phase: f32,
     palette: &SagePalette,
     pane: &Entity<ChatPane>,
 ) -> AnyElement {
@@ -36,20 +40,42 @@ pub(super) fn render_thought(
         (false, Some(d)) => format!("Thought for {d}"),
         (false, None) => "Thought".to_owned(),
     };
-    let header = disclosure_header(key, label, open, live, palette, pane.clone(), |this, k| {
-        if !this.expanded_thoughts.remove(k) {
-            this.expanded_thoughts.insert(k.to_owned());
-        }
-    });
+    let header = disclosure_header(
+        DisclosureProps {
+            key,
+            icon: Some(AssetIcon::Brain),
+            label: label.into(),
+            open,
+            live,
+            shimmer_phase,
+            palette,
+        },
+        pane.clone(),
+        |this, k| {
+            if !this.expanded_thoughts.remove(k) {
+                this.expanded_thoughts.insert(k.to_owned());
+            }
+        },
+    );
+    let preview_line = live
+        .then(|| {
+            summary
+                .lines()
+                .rev()
+                .find(|l| !l.trim().is_empty())
+                .map(|l| l.trim().to_owned())
+        })
+        .flatten();
     v_flex()
         .gap(px(4.0))
         .child(header)
         .when(open, |d| {
             d.child(
                 div()
-                    .ml(px(4.0))
-                    .pl(px(10.0))
-                    .border_l_2()
+                    .ml(px(9.0))
+                    .pl(px(14.0))
+                    .py(px(3.0))
+                    .border_l_1()
                     .border_color(palette.hairline_strong)
                     .whitespace_normal()
                     .text_size(px(12.5))
@@ -58,133 +84,146 @@ pub(super) fn render_thought(
                     .child(summary.to_owned()),
             )
         })
+        .when(!open, |d| {
+            d.when_some(preview_line, |d, line| {
+                let glow = if palette.is_dark {
+                    hsla(0.0, 0.0, 0.96, 1.0)
+                } else {
+                    palette.accent
+                };
+                d.child(
+                    div()
+                        .ml(px(25.0))
+                        .truncate()
+                        .text_size(px(12.0))
+                        .text_color(palette.text_dim)
+                        .child(render_shimmer_text(
+                            &line,
+                            true,
+                            shimmer_phase,
+                            palette.text_dim,
+                            glow,
+                        )),
+                )
+            })
+        })
         .into_any_element()
+}
+
+pub(super) struct RollupRenderCtx<'a> {
+    pub chat_id: Option<&'a str>,
+    pub harness_brand: Option<HarnessBrand>,
+    pub shimmer_phase: f32,
 }
 
 pub(super) fn render_rollup(
     pane_ref: &ChatPane,
     key: &str,
     rollup: &ToolRollupView,
-    turn: &TurnProjection,
     by_id: &HashMap<&str, (usize, &ItemProjection)>,
+    ctx: &RollupRenderCtx<'_>,
     palette: &SagePalette,
     pane: &Entity<ChatPane>,
 ) -> AnyElement {
-    let live = rollup.live;
-    let open = if live {
-        !pane_ref.collapsed_live_rollups.contains(key)
-    } else {
-        pane_ref.expanded_rollups.contains(key)
-    };
     let items: Vec<&ItemProjection> = rollup
         .item_ids
         .iter()
         .filter_map(|id| by_id.get(id.as_str()).map(|&(_, item)| item))
         .collect();
-    let start = items
-        .first()
-        .map(|i| i.created_at)
-        .unwrap_or(turn.created_at);
-    let end = if live {
-        sage_core::time::now_millis()
-    } else {
-        items
-            .last()
-            .map(|i| i.terminal_at.unwrap_or(i.updated_at))
-            .or(turn.terminal_at)
-            .unwrap_or(turn.updated_at)
+    let groups = group_tool_runs(&items);
+    let mut stack = v_flex().gap(px(3.0));
+    let grp_ctx = ToolGroupRenderCtx {
+        chat_id: ctx.chat_id,
+        harness_brand: ctx.harness_brand,
+        live: rollup.live,
+        shimmer_phase: ctx.shimmer_phase,
     };
-    let count = items.len();
-    let label = match (live, format_work_duration(start, end)) {
-        (true, Some(d)) => format!("Working for {d}"),
-        (true, None) => "Working…".to_owned(),
-        (false, Some(d)) => format!("Worked for {d}"),
-        (false, None) => format!(
-            "Worked · {count} {}",
-            if count == 1 { "step" } else { "steps" }
-        ),
-    };
-    let header = disclosure_header(
-        key.to_owned(),
-        label,
-        open,
-        live,
-        palette,
-        pane.clone(),
-        move |this, k| {
-            let set = if live {
-                &mut this.collapsed_live_rollups
-            } else {
-                &mut this.expanded_rollups
-            };
-            if !set.remove(k) {
-                set.insert(k.to_owned());
-            }
-        },
-    );
-    let mut box_el = v_flex().gap(px(4.0)).child(header);
-    if open {
-        let groups = group_tool_runs(&items);
-        let mut inner = v_flex()
-            .ml(px(4.0))
-            .pl(px(10.0))
-            .border_l_1()
-            .border_color(palette.hairline)
-            .gap(px(4.0));
-        for (gidx, grp) in groups.iter().enumerate() {
-            inner = inner.child(render_tool_group(
-                pane_ref,
-                format!("{key}-g{gidx}"),
-                grp,
-                pane,
-                palette,
-            ));
-        }
-        box_el = box_el.child(inner);
+    for (gidx, grp) in groups.iter().enumerate() {
+        stack = stack.child(render_tool_group(
+            pane_ref,
+            format!("{key}-g{gidx}"),
+            grp,
+            &grp_ctx,
+            pane,
+            palette,
+        ));
     }
-    box_el.into_any_element()
+    stack.into_any_element()
+}
+
+struct DisclosureProps<'a> {
+    key: String,
+    icon: Option<AssetIcon>,
+    label: SharedString,
+    open: bool,
+    live: bool,
+    shimmer_phase: f32,
+    palette: &'a SagePalette,
 }
 
 fn disclosure_header(
-    key: String,
-    label: impl Into<SharedString>,
-    open: bool,
-    live_dot: bool,
-    palette: &SagePalette,
+    props: DisclosureProps<'_>,
     ent: Entity<ChatPane>,
     toggle: impl Fn(&mut ChatPane, &str) + 'static,
 ) -> AnyElement {
+    let DisclosureProps {
+        key,
+        icon,
+        label,
+        open,
+        live,
+        shimmer_phase,
+        palette,
+    } = props;
     let tkey = key.clone();
+    let hover = palette.row_hover;
     let chev = if open {
         IconName::ChevronDown
     } else {
         IconName::ChevronRight
     };
+    let glow = if palette.is_dark {
+        hsla(0.0, 0.0, 0.98, 1.0)
+    } else {
+        palette.accent
+    };
     h_flex()
         .id(SharedString::from(key))
         .h(px(26.0))
-        .gap(px(6.0))
+        .px(px(4.0))
+        .gap(px(7.0))
         .items_center()
+        .rounded(px(6.0))
         .cursor_pointer()
+        .hover(move |s| s.bg(hover))
         .on_click(move |_, _, cx| {
             ent.update(cx, |this, cx| {
                 toggle(this, &tkey);
                 cx.notify();
             });
         })
-        .when(live_dot, |d| {
+        .when(live, |d| {
             d.child(div().size(px(6.0)).rounded_full().bg(palette.accent))
+        })
+        .when_some(icon, |d, ic| {
+            d.child(Icon::new(ic).size(px(14.0)).text_color(if live {
+                palette.accent
+            } else {
+                palette.text_muted
+            }))
         })
         .child(
             div()
-                .text_size(px(14.0))
+                .text_size(px(12.5))
                 .text_color(palette.text_muted)
-                .child(label.into()),
+                .child(render_shimmer_text(
+                    label.as_ref(),
+                    live,
+                    shimmer_phase,
+                    palette.text_muted,
+                    glow,
+                )),
         )
-        .child(
-            Icon::new(chev)
-                .size(px(12.0))
-                .text_color(palette.text_muted),
-        )
+        .child(Icon::new(chev).size(px(11.0)).text_color(palette.text_dim))
         .into_any_element()
 }

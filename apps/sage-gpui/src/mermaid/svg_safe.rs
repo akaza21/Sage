@@ -7,8 +7,8 @@ use gpui::{DevicePixels, RenderImage, SvgRenderer, SvgSize, size};
 
 const DEFAULT_SVG_SIZE: (f32, f32) = (640.0, 360.0);
 pub(super) const MAX_SVG_DIMENSION: f32 = 4096.0;
-pub(super) const MAX_DISPLAY_W: f32 = 960.0;
-pub(super) const MAX_DISPLAY_H: f32 = 560.0;
+pub(super) const MAX_DISPLAY_W: f32 = 1040.0;
+pub(super) const MAX_DISPLAY_H: f32 = 640.0;
 const HIDPI_SCALE: f32 = 2.0;
 const MAX_SVG_DEPTH: usize = 48;
 const MAX_LAYER_DEPTH: usize = 1;

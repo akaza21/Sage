@@ -1,66 +1,95 @@
-//! Agent Mode Composer dock (`ref_01_agent_home.png`): 0ms cached async model picker,
-//! inline top location strip, integrated access pill & circular context ring, and popovers.
+//! Agent Mode Composer dock: harmonized input card, calm `Work in` footer outside card,
+//! cascading Harness -> Model -> Effort selector, searchable project picker, and `/` commands.
 
 mod attachments;
 mod context_popover;
-mod dispatch;
+pub(crate) mod dispatch;
+mod footer;
 mod inline_popovers;
+mod location_menus;
+mod model_flyouts;
 mod model_menu;
 mod pill;
 mod popovers;
+mod project_menu;
 mod queued;
+mod render_view;
+mod state_ops;
 
 use gpui::{
-    Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Render, Styled, Subscription, Task, Window, prelude::*, px,
+    Context, Entity, FocusHandle, Focusable, MouseButton, Subscription, Task, Window, prelude::*,
 };
 use gpui_component::input::{InputEvent, InputState, TextareaState};
-use gpui_component::v_flex;
 use sage_domain::project::WorkspaceEntry;
 
-use self::attachments::prompt_and_load_attachment;
-use self::dispatch::{
-    ActivePopoverCtx, can_dispatch_composer, compose_prompt, compute_context_usage,
-    execute_send_or_queue, execute_slash_action, extract_mention_query, format_model_label,
-    render_active_popover, resolve_active_slash_commands,
+use self::attachments::{
+    attachment_from_clipboard_image, clipboard_image_on_paste, prompt_and_load_attachment,
 };
-use self::inline_popovers::{SlashAction, spawn_mention_walk};
-use self::pill::{PillProps, render_composer_pill};
-use self::queued::{
-    render_popover_anchor, render_queue_hint, render_queued_drawer, replace_mention_in_draft,
-    resolve_location_labels, set_textarea_value_at_end,
-};
-use super::{ChatSlot, brand_color, resolve_slot_chat_id};
+use self::dispatch::{execute_send_or_queue, execute_slash_action};
+use self::inline_popovers::SlashAction;
+use self::queued::{replace_mention_in_draft, set_textarea_value_at_end};
+use super::{ChatSlot, resolve_slot_chat_id};
+use crate::runtime::SlashCommandEntry;
 use crate::state::{DRAFT_CHAT_KEY, WorkbenchState};
-use crate::theme::SagePalette;
+
+pub use self::inline_popovers::ranked_slash_entries;
+
+pub(super) const MAX_PER_CHAT_DRAFTS: usize = 16;
+
+type SlashCacheKey = (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    String,
+    u64,
+    u64,
+);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ComposerPopover {
+pub(in crate::agent) enum ComposerPopover {
     Plus,
     Model,
     Context,
+    Device,
+    Project,
+    Branch,
     Access,
     Slash,
     Mention,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ModelFlyout {
+    None,
+    More,
+    Older,
+    Effort,
+}
+
 pub(super) struct ComposerView {
-    state: Entity<WorkbenchState>,
-    slot: ChatSlot,
-    focus_handle: FocusHandle,
-    textarea: Entity<TextareaState>,
-    model_filter_input: Entity<InputState>,
-    active_popover: Option<ComposerPopover>,
-    dismissed_popover: Option<ComposerPopover>,
-    pub(super) starred_only: bool,
+    pub(super) state: Entity<WorkbenchState>,
+    pub(super) slot: ChatSlot,
+    pub(super) focus_handle: FocusHandle,
+    pub(super) textarea: Entity<TextareaState>,
+    pub(super) project_filter_input: Entity<InputState>,
+    pub(super) active_popover: Option<ComposerPopover>,
+    pub(super) dismissed_popover: Option<ComposerPopover>,
+    pub(super) model_flyout: ModelFlyout,
+    pub(super) flyout_from_hover: bool,
     pub(super) confirm_full_access: bool,
-    focused: bool,
-    plan_mode: bool,
+    pub(super) focused: bool,
+    pub(super) plan_mode: bool,
+    pub(super) inline_selected_idx: usize,
+    pub(super) inline_navigated: bool,
+    pub(super) active_chat_key: String,
+    pub(super) last_synced_draft: String,
+    pub(super) cached_slash_key: Option<SlashCacheKey>,
+    pub(super) cached_slash_commands: Vec<SlashCommandEntry>,
     next_attach_id: u64,
-    mention_files: Vec<WorkspaceEntry>,
-    mention_project_id: Option<String>,
-    mention_loading: bool,
-    mention_task: Option<Task<()>>,
+    pub(super) mention_files: Vec<WorkspaceEntry>,
+    pub(super) mention_project_id: Option<String>,
+    pub(super) mention_loading: bool,
+    pub(super) mention_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -71,14 +100,16 @@ impl ComposerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let initial_key =
+            resolve_slot_chat_id(state.read(cx), slot).unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
         let textarea = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(1, 6)
                 .submit_on_enter(true)
                 .placeholder("Ask anything, @ to mention, / for commands")
         });
-        let model_filter_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Filter models…"));
+        let project_filter_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search projects…"));
         let state_sub = cx.observe(&state, |this, st, cx| {
             let pid = st.read(cx).active_project.as_ref().map(|p| p.id.clone());
             if this.mention_project_id != pid {
@@ -89,14 +120,26 @@ impl ComposerView {
             }
             cx.notify();
         });
-        let filter_sub = cx.subscribe_in(&model_filter_input, window, |_, _, ev, _, cx| {
+        let filter_sub = cx.subscribe_in(&project_filter_input, window, |_, _, ev, _, cx| {
             if matches!(ev, InputEvent::Change) {
                 cx.notify();
             }
         });
         let input_sub = cx.subscribe_in(&textarea, window, |this, _, ev, win, cx| match ev {
-            InputEvent::Change => this.sync_inline_popovers(cx),
-            InputEvent::PressEnter { shift, .. } if !shift => this.send_or_queue(win, cx),
+            InputEvent::Change => {
+                this.persist_current_draft(cx);
+                this.sync_inline_popovers(cx);
+            }
+            InputEvent::PressEnter { shift, .. } if !shift => {
+                if matches!(
+                    this.active_popover,
+                    Some(ComposerPopover::Slash | ComposerPopover::Mention)
+                ) {
+                    this.accept_inline_selection(true, win, cx);
+                } else {
+                    this.send_or_queue(win, cx);
+                }
+            }
             InputEvent::Focus => {
                 this.focused = true;
                 cx.notify();
@@ -107,30 +150,89 @@ impl ComposerView {
             }
             _ => {}
         });
+        let ta_focus = textarea.read(cx).focus_handle(cx);
+        let weak_self = cx.weak_entity();
+        let key_sub = cx.intercept_keystrokes(move |event, win, cx| {
+            if !ta_focus.is_focused(win) {
+                return;
+            }
+            if let Some(clip_img) = clipboard_image_on_paste(&event.keystroke, cx)
+                && weak_self
+                    .update(cx, |this, cx| this.attach_clipboard_image(&clip_img, cx))
+                    .unwrap_or(false)
+            {
+                cx.stop_propagation();
+                return;
+            }
+            if weak_self
+                .update(cx, |this, cx| {
+                    this.handle_inline_keystroke(&event.keystroke, win, cx)
+                })
+                .unwrap_or(false)
+            {
+                cx.stop_propagation();
+            }
+        });
         Self {
             state,
             slot,
             focus_handle: cx.focus_handle(),
             textarea,
-            model_filter_input,
+            project_filter_input,
             active_popover: None,
             dismissed_popover: None,
-            starred_only: false,
+            model_flyout: ModelFlyout::None,
+            flyout_from_hover: false,
             confirm_full_access: false,
             focused: false,
             plan_mode: false,
+            inline_selected_idx: 0,
+            inline_navigated: false,
+            active_chat_key: initial_key,
+            last_synced_draft: String::new(),
+            cached_slash_key: None,
+            cached_slash_commands: Vec::new(),
             next_attach_id: 1,
             mention_files: Vec::new(),
             mention_project_id: None,
             mention_loading: false,
             mention_task: None,
-            _subscriptions: vec![state_sub, filter_sub, input_sub],
+            _subscriptions: vec![state_sub, filter_sub, input_sub, key_sub],
         }
     }
 
+    pub(super) fn replace_draft(
+        &mut self,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if text.is_empty() {
+            self.textarea
+                .update(cx, |ta, cx| ta.set_value("", window, cx));
+        } else {
+            set_textarea_value_at_end(&self.textarea, text.to_owned(), window, cx);
+        }
+        self.persist_current_draft(cx);
+    }
+
     pub(super) fn set_draft(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        set_textarea_value_at_end(&self.textarea, text.to_owned(), window, cx);
+        self.replace_draft(text, window, cx);
         self.close_popover(window, cx);
+    }
+
+    pub(super) fn set_model_flyout(
+        &mut self,
+        flyout: ModelFlyout,
+        from_hover: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let next_hover = from_hover && flyout != ModelFlyout::None;
+        if self.model_flyout != flyout || self.flyout_from_hover != next_hover {
+            self.model_flyout = flyout;
+            self.flyout_from_hover = next_hover;
+            cx.notify();
+        }
     }
 
     pub(super) fn close_popover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -141,19 +243,27 @@ impl ComposerView {
 
     pub(super) fn close_popover_silent(&mut self, cx: &mut Context<Self>) {
         self.active_popover = None;
+        self.model_flyout = ModelFlyout::None;
+        self.flyout_from_hover = false;
         self.confirm_full_access = false;
+        self.inline_selected_idx = 0;
+        self.inline_navigated = false;
         cx.notify();
     }
 
     pub(super) fn dismiss_popover_outside(&mut self, button: MouseButton, cx: &mut Context<Self>) {
         if let Some(prev) = self.active_popover.take() {
+            self.model_flyout = ModelFlyout::None;
+            self.flyout_from_hover = false;
             self.confirm_full_access = false;
+            self.inline_selected_idx = 0;
+            self.inline_navigated = false;
             self.dismissed_popover = (button == MouseButton::Left).then_some(prev);
             cx.notify();
         }
     }
 
-    pub(super) fn toggle_popover(
+    pub(in crate::agent) fn toggle_popover(
         &mut self,
         target: ComposerPopover,
         window: &mut Window,
@@ -166,6 +276,7 @@ impl ComposerView {
             return;
         }
         self.dismissed_popover = None;
+        self.model_flyout = ModelFlyout::None;
         self.confirm_full_access = false;
         self.active_popover = if self.active_popover == Some(target) {
             let fh = self.textarea.focus_handle(cx);
@@ -175,8 +286,12 @@ impl ComposerView {
             if target == ComposerPopover::Model {
                 self.state
                     .update(cx, |s, cx| s.ensure_selected_models_cached(cx));
-                let fh = self.model_filter_input.focus_handle(cx);
-                window.focus(&fh, cx);
+                window.focus(&self.focus_handle, cx);
+            } else if target == ComposerPopover::Project {
+                self.project_filter_input.update(cx, |inp, cx| {
+                    inp.set_value("", window, cx);
+                    inp.focus(window, cx);
+                });
             } else {
                 window.focus(&self.focus_handle, cx);
             }
@@ -187,6 +302,16 @@ impl ComposerView {
 
     pub(super) fn toggle_plan_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.plan_mode = !self.plan_mode;
+        let on = self.plan_mode;
+        let slot = self.slot;
+        self.state.update(cx, |s, _| {
+            let key = resolve_slot_chat_id(s, slot).unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
+            if on {
+                s.composer_plan_modes.insert(key, true);
+            } else {
+                s.composer_plan_modes.remove(&key);
+            }
+        });
         self.close_popover(window, cx);
     }
 
@@ -199,10 +324,41 @@ impl ComposerView {
         prompt_and_load_attachment(self.state.clone(), chat_key, attach_id, cx);
     }
 
-    fn apply_slash(&mut self, action: SlashAction, win: &mut Window, cx: &mut Context<Self>) {
+    fn attach_clipboard_image(&mut self, clip_img: &gpui::Image, cx: &mut Context<Self>) -> bool {
+        let attach_id = format!("att-{}", self.next_attach_id);
+        let Some(att) = attachment_from_clipboard_image(attach_id, clip_img) else {
+            return false;
+        };
+        self.next_attach_id += 1;
+        let chat_key = resolve_slot_chat_id(self.state.read(cx), self.slot)
+            .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
+        self.state
+            .update(cx, |s, cx| s.push_attachment(&chat_key, att, cx))
+    }
+
+    pub(self) fn apply_slash(
+        &mut self,
+        action: SlashAction,
+        win: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         execute_slash_action(&self.state, self.slot, &mut self.plan_mode, action, cx);
-        self.textarea.update(cx, |ta, cx| ta.set_value("", win, cx));
+        self.replace_draft("", win, cx);
         self.close_popover(win, cx);
+    }
+
+    pub(super) fn submit_slash_command(
+        &mut self,
+        cmd: &str,
+        win: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if execute_send_or_queue(&self.state, self.slot, cmd, &mut self.plan_mode, cx) {
+            self.replace_draft("", win, cx);
+            self.close_popover(win, cx);
+        } else {
+            self.set_draft(&format!("{cmd} "), win, cx);
+        }
     }
 
     pub(super) fn insert_mention(
@@ -212,14 +368,14 @@ impl ComposerView {
         cx: &mut Context<Self>,
     ) {
         let next = replace_mention_in_draft(&self.textarea.read(cx).value(), rel_path);
-        set_textarea_value_at_end(&self.textarea, next, win, cx);
+        self.replace_draft(&next, win, cx);
         self.close_popover(win, cx);
     }
 
     pub(super) fn send_or_queue(&mut self, win: &mut Window, cx: &mut Context<Self>) {
         let raw = self.textarea.read(cx).value().trim().to_owned();
-        if execute_send_or_queue(&self.state, self.slot, &raw, self.plan_mode, cx) {
-            self.textarea.update(cx, |ta, cx| ta.set_value("", win, cx));
+        if execute_send_or_queue(&self.state, self.slot, &raw, &mut self.plan_mode, cx) {
+            self.replace_draft("", win, cx);
             self.close_popover(win, cx);
         }
     }
@@ -230,194 +386,5 @@ impl ComposerView {
                 s.cancel_turn_for_chat(&cid, cx);
             }
         });
-    }
-
-    fn sync_inline_popovers(&mut self, cx: &mut Context<Self>) {
-        let text = self.textarea.read(cx).value().to_string();
-        if text.starts_with('/') && !text.contains(char::is_whitespace) {
-            self.active_popover = Some(ComposerPopover::Slash);
-        } else if extract_mention_query(&text).is_some() {
-            self.active_popover = Some(ComposerPopover::Mention);
-            self.mention_task = spawn_mention_walk(
-                &self.state,
-                &mut self.mention_project_id,
-                &mut self.mention_loading,
-                &mut self.mention_files,
-                cx,
-            )
-            .or(self.mention_task.take());
-        } else if matches!(
-            self.active_popover,
-            Some(ComposerPopover::Slash | ComposerPopover::Mention)
-        ) {
-            self.active_popover = None;
-        }
-        cx.notify();
-    }
-
-    pub(super) fn finish_mention_walk(
-        &mut self,
-        req_pid: &str,
-        entries: Option<Vec<WorkspaceEntry>>,
-        cx: &mut Context<Self>,
-    ) {
-        if self.mention_project_id.as_deref() == Some(req_pid) {
-            if let Some(files) = entries {
-                self.mention_files = files;
-            }
-            self.mention_loading = false;
-            self.mention_task = None;
-            cx.notify();
-        }
-    }
-}
-
-impl Render for ComposerView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let this_ent = cx.entity();
-        let slot_tag = self.slot.tag();
-        let draft = self.textarea.read(cx).value().to_string();
-        let model_filter = self.model_filter_input.read(cx).value().to_string();
-        let s = self.state.read(cx);
-        let palette = SagePalette::for_ui_theme(s.theme);
-        let chat_id = resolve_slot_chat_id(s, self.slot);
-        let chat_key = chat_id.as_deref().unwrap_or(DRAFT_CHAT_KEY).to_owned();
-        let loaded = chat_id.as_deref().and_then(|id| s.chat_pages.get(id));
-        let is_draft = loaded.is_none_or(|l| l.view.turns.is_empty());
-        let active_turn = loaded.is_some_and(|l| l.view.cancellable_turn_id.is_some());
-        let queued = chat_id
-            .as_deref()
-            .map_or_else(Vec::new, |id| s.queued_prompts_for(id).to_vec());
-        let attachments = s.attachments_for(&chat_key).to_vec();
-        let chips = s.context_chips_for(&chat_key).to_vec();
-        let cur_h = s.selected_harness().cloned();
-        let models = cur_h
-            .as_ref()
-            .map_or(&[][..], |h| s.cached_models_for_harness(&h.id));
-        let (sel_model, sel_effort) = (s.selected_model_id.clone(), s.selected_effort.as_deref());
-        let (access_mode, access_label) =
-            (s.effective_access_mode(false), s.effective_access_label());
-        let access_modes = cur_h
-            .as_ref()
-            .map_or(&[][..], |h| h.access_modes.as_slice());
-        let (project_name, branch_name) = resolve_location_labels(s);
-        let acp_commands = if self.active_popover == Some(ComposerPopover::Slash) {
-            resolve_active_slash_commands(s, loaded)
-        } else {
-            Vec::new()
-        };
-        let usage = compute_context_usage(loaded, &attachments, &chips);
-        let composed = compose_prompt(draft.trim(), &attachments, &chips);
-        let (_, send_ok) = can_dispatch_composer(s, loaded, &composed);
-        let h_name = cur_h.as_ref().map_or("Harness", |h| h.name.as_str());
-        let h_brand = cur_h.as_ref().and_then(|h| h.brand);
-        let h_dot = brand_color(h_brand, &palette);
-        let m_label = format_model_label(models, sel_model.as_deref(), sel_effort);
-
-        let popover_el = self.active_popover.map(|kind| {
-            render_active_popover(
-                &ActivePopoverCtx {
-                    kind,
-                    draft: &draft,
-                    slot_tag,
-                    harness_name: h_name,
-                    harness_brand: h_brand,
-                    harness_dot: h_dot,
-                    access_mode,
-                    access_label: &access_label,
-                    access_modes,
-                    confirm_full_access: self.confirm_full_access,
-                    plan_mode: self.plan_mode,
-                    harnesses: &s.harnesses,
-                    selected_harness_id: cur_h.as_ref().map(|h| h.id.as_str()),
-                    models,
-                    selected_model_id: sel_model.as_deref(),
-                    selected_effort: sel_effort,
-                    starred_models: &s.starred_models,
-                    model_filter: &model_filter,
-                    starred_only: self.starred_only,
-                    acp_commands: &acp_commands,
-                    mention_files: &self.mention_files,
-                    mention_loading: self.mention_loading,
-                    usage: &usage,
-                },
-                &self.model_filter_input,
-                &palette,
-                &self.state,
-                &this_ent,
-            )
-        });
-        let pill = render_composer_pill(
-            &PillProps {
-                slot_tag,
-                chat_key: &chat_key,
-                is_draft,
-                project_name: &project_name,
-                branch_name: branch_name.as_deref(),
-                active_popover: self.active_popover,
-                focused: self.focused,
-                plan_mode: self.plan_mode,
-                active_turn,
-                has_content: !composed.trim().is_empty(),
-                send_ok,
-                harness_brand: h_brand,
-                harness_dot: h_dot,
-                model_label: m_label,
-                access_mode,
-                access_label: &access_label,
-                context_pct: usage.pct(),
-                attachments: &attachments,
-                chips: &chips,
-            },
-            &self.textarea,
-            &self.state,
-            &this_ent,
-            &palette,
-        );
-
-        let pop_kind = self.active_popover;
-        let pop_bottom = if is_draft { 154.0 } else { 122.0 };
-        v_flex()
-            .track_focus(&self.focus_handle)
-            .relative()
-            .w_full()
-            .max_w(px(768.0))
-            .mx_auto()
-            .px(px(20.0))
-            .pt(px(4.0))
-            .pb(px(14.0))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|t, _, _, _| t.dismissed_popover = None),
-            )
-            .on_mouse_up_out(
-                MouseButton::Left,
-                cx.listener(|t, _, _, _| t.dismissed_popover = None),
-            )
-            .on_action(
-                cx.listener(|this, _: &crate::shell::DismissOverlay, win, cx| {
-                    if this.active_popover.is_some() {
-                        this.close_popover(win, cx);
-                    } else {
-                        cx.propagate();
-                    }
-                }),
-            )
-            .when(!queued.is_empty(), |d| {
-                d.child(render_queued_drawer(
-                    &queued,
-                    chat_id.as_deref(),
-                    slot_tag,
-                    &self.state,
-                    &palette,
-                ))
-            })
-            .child(pill)
-            .when(active_turn, |d| d.child(render_queue_hint(&palette)))
-            .when_some(popover_el, |d, pop| {
-                d.child(render_popover_anchor(
-                    slot_tag, pop_kind, pop_bottom, pop, &this_ent,
-                ))
-            })
     }
 }

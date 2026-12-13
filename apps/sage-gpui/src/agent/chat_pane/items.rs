@@ -1,18 +1,17 @@
-//! Transcript message & text block renderers (`C10`–`C12`):
-//! - Right-aligned `20px` radius `#131317` user bubble (`max-width: 80%`, 6-line clamp + Expand)
-//! - Unboxed full-width `14px` (`lh 22.75px`) assistant prose with Copy / Retry / timestamp
+//! Transcript assistant prose & shared message helpers (`C10`–`C12`):
+//! unboxed full-width `14px` (`lh 22.75px`) assistant prose with Copy / Retry / timestamp,
+//! working Markdown blocks, Find match badges, and info pills.
 
 use gpui::{
-    AnyElement, ClipboardItem, Div, Entity, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, div, prelude::*, px, relative,
+    AnyElement, ClipboardItem, Div, Entity, FontWeight, IntoElement, ParentElement, SharedString,
+    Styled, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::text::TextView;
 use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
-use super::ChatPane;
-use super::format::{clamp_prompt_preview, format_relative_clock};
+use super::format::format_relative_clock;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
@@ -31,7 +30,7 @@ pub(super) fn subcard_box(palette: &SagePalette) -> Div {
         .overflow_hidden()
 }
 
-fn match_pill(active: bool, palette: &SagePalette) -> impl IntoElement {
+pub(super) fn match_pill(active: bool, palette: &SagePalette) -> impl IntoElement {
     div()
         .px(px(7.0))
         .py(px(2.0))
@@ -51,7 +50,7 @@ fn match_pill(active: bool, palette: &SagePalette) -> impl IntoElement {
         .child(if active { "Active match" } else { "Match" })
 }
 
-fn copy_button(
+pub(super) fn copy_button(
     id: String,
     tip: &'static str,
     toast: &'static str,
@@ -73,7 +72,7 @@ fn copy_button(
         })
 }
 
-fn retry_button(
+pub(super) fn retry_button(
     id: String,
     prompt_text: String,
     chat_id: String,
@@ -92,126 +91,6 @@ fn retry_button(
                 let _ = s.dispatch_prompt_to_chat(Some(cid), text, false, cx);
             });
         })
-}
-
-pub(super) struct UserBubbleProps<'a> {
-    pub slot_tag: &'a str,
-    pub item_id: &'a str,
-    pub text: &'a str,
-    pub created_at: i64,
-    pub expanded: bool,
-    pub chat_id: Option<&'a str>,
-    pub can_retry: bool,
-    pub hl: FindHighlight,
-}
-
-/// Renders a right-aligned `20px` radius `#131317` user bubble (`max-width: 80%`, 6-line clamp).
-pub(super) fn render_user_bubble(
-    props: &UserBubbleProps<'_>,
-    pane: &Entity<ChatPane>,
-    st: Entity<WorkbenchState>,
-    palette: &SagePalette,
-) -> AnyElement {
-    let (preview, is_clamped) = if props.expanded {
-        (props.text.to_owned(), clamp_prompt_preview(props.text).1)
-    } else {
-        clamp_prompt_preview(props.text)
-    };
-    let time_label = format_relative_clock(props.created_at);
-    let copy = copy_button(
-        format!("copy-u-{}-{}", props.slot_tag, props.item_id),
-        "Copy prompt",
-        "Copied prompt",
-        props.text.to_owned(),
-        st.clone(),
-    );
-    let retry = props
-        .can_retry
-        .then_some(props.chat_id)
-        .flatten()
-        .map(|cid| {
-            retry_button(
-                format!("retry-u-{}-{}", props.slot_tag, props.item_id),
-                props.text.to_owned(),
-                cid.to_owned(),
-                st,
-            )
-        });
-    let exp_pane = pane.clone();
-    let exp_key = format!("{}-p-{}", props.slot_tag, props.item_id);
-    let expanded = props.expanded;
-
-    let bubble = v_flex()
-        .max_w(relative(0.80))
-        .px(px(16.0))
-        .py(px(10.0))
-        .gap(px(6.0))
-        .rounded(px(20.0))
-        .bg(palette.composer)
-        .border_1()
-        .border_color(if props.hl.is_match {
-            palette.accent
-        } else {
-            palette.hairline_strong
-        })
-        .when(props.hl.is_active, |d| d.border_2())
-        .child(
-            div()
-                .w_full()
-                .min_w_0()
-                .whitespace_normal()
-                .text_size(px(14.0))
-                .line_height(px(20.0))
-                .text_color(palette.text_primary)
-                .child(preview),
-        )
-        .when(is_clamped, |d| {
-            d.child(
-                div()
-                    .id(SharedString::from(format!(
-                        "exp-u-{}-{}",
-                        props.slot_tag, props.item_id
-                    )))
-                    .cursor_pointer()
-                    .text_size(px(12.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(palette.accent_text)
-                    .on_click(move |_, _, cx| {
-                        exp_pane.update(cx, |this, cx| {
-                            if !this.expanded_prompts.remove(&exp_key) {
-                                this.expanded_prompts.insert(exp_key.clone());
-                            }
-                            cx.notify();
-                        });
-                    })
-                    .child(if expanded { "Collapse" } else { "Expand" }),
-            )
-        });
-
-    v_flex()
-        .w_full()
-        .items_end()
-        .gap(px(4.0))
-        .child(bubble)
-        .child(
-            h_flex()
-                .gap(px(6.0))
-                .items_center()
-                .when(props.hl.is_match, |d| {
-                    d.child(match_pill(props.hl.is_active, palette))
-                })
-                .when(!time_label.is_empty(), |d| {
-                    d.child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(palette.text_muted)
-                            .child(time_label),
-                    )
-                })
-                .child(copy)
-                .when_some(retry, |d, btn| d.child(btn)),
-        )
-        .into_any_element()
 }
 
 pub(super) struct AssistantMdProps<'a> {

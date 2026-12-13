@@ -18,13 +18,12 @@ mod shortcuts;
 mod ui;
 
 use gpui::{
-    AppContext as _, Context, Entity, InteractiveElement, IntoElement, ParentElement, Render,
-    StatefulInteractiveElement, Styled, Subscription, Task, Window, div, prelude::FluentBuilder,
-    px,
+    AppContext as _, Context, Entity, IntoElement, ParentElement, Render, Styled, Subscription,
+    Task, Window, div, px,
 };
 use gpui_component::{
-    Icon, IconName, Sizable as _, StyledExt as _, h_flex,
-    input::{Input, InputEvent, InputState},
+    h_flex,
+    input::{InputEvent, InputState},
     scroll::ScrollableElement as _,
     v_flex,
 };
@@ -34,19 +33,17 @@ use sage_domain::harness::ModelOption;
 use sage_resource_monitor::ResourceSnapshot;
 use sage_workbench_store::{EditorSettings, HarnessOverride, PinnedAppRecord, VoicePreferences};
 
-use self::nav::SettingsSection;
+use self::nav::{SettingsSection, render_settings_nav_rail};
 use self::sections::VoiceRuntimeStatus;
 use crate::runtime::{ExternalCliStatus, ExternalVaultProvider, VerifiedHarnessBinary};
 use crate::state::WorkbenchState;
-use crate::theme::SagePalette;
-
-const NAV_WIDTH_PX: f32 = 200.0;
 
 /// Interactive Settings view rendered inside Editor's `Settings` tab or Agent's `SettingsModal`.
 pub struct SettingsView {
     pub state: Entity<WorkbenchState>,
     active_section: SettingsSection,
     search_input: Entity<InputState>,
+    pub(super) device_name_input: Entity<InputState>,
     pub(super) profile_dir: String,
     pub(super) harness_models: Vec<ModelOption>,
     pub(super) harness_models_for: Option<String>,
@@ -127,7 +124,13 @@ impl SettingsView {
             )
         };
 
+        let initial_device_name = state.read(cx).local_device_name().to_owned();
         let search_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search settings"));
+        let device_name_input = cx.new(|cx| {
+            let mut st = InputState::new(window, cx).placeholder("Local device name");
+            st.set_value(initial_device_name, window, cx);
+            st
+        });
         let password_search_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Filter by site or username..."));
         let harness_bin_input = cx.new(|cx| {
@@ -204,6 +207,7 @@ impl SettingsView {
             state,
             active_section: SettingsSection::Appearance,
             search_input,
+            device_name_input,
             profile_dir,
             harness_models: Vec::new(),
             harness_models_for: None,
@@ -272,7 +276,7 @@ impl SettingsView {
 
 impl Render for SettingsView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = SagePalette::for_ui_theme(self.state.read(cx).theme);
+        let palette = self.state.read(cx).palette();
         let query = self.search_input.read(cx).value().to_string();
         let visible_sections: Vec<SettingsSection> = SettingsSection::ALL
             .into_iter()
@@ -294,73 +298,13 @@ impl Render for SettingsView {
             .border_color(palette.hairline)
             .overflow_hidden()
             .text_color(palette.text_primary)
-            .child(
-                v_flex()
-                    .w(px(NAV_WIDTH_PX))
-                    .h_full()
-                    .flex_shrink_0()
-                    .p_3()
-                    .gap_2()
-                    .border_r_1()
-                    .border_color(palette.hairline)
-                    .child(
-                        h_flex()
-                            .h(px(30.0))
-                            .px_2()
-                            .gap(px(6.0))
-                            .items_center()
-                            .rounded(px(8.0))
-                            .bg(palette.composer)
-                            .border_1()
-                            .border_color(palette.hairline_strong)
-                            .child(
-                                Icon::new(IconName::Search)
-                                    .xsmall()
-                                    .text_color(palette.text_muted),
-                            )
-                            .child(
-                                div().flex_1().min_w_0().child(
-                                    Input::new(&self.search_input)
-                                        .small()
-                                        .appearance(false)
-                                        .bordered(false)
-                                        .cleanable(true),
-                                ),
-                            ),
-                    )
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_h_0()
-                            .gap_1()
-                            .overflow_y_scrollbar()
-                            .children(visible_sections.iter().copied().map(|section| {
-                                let selected = display_section == Some(section);
-                                h_flex()
-                                    .id(section.id())
-                                    .items_center()
-                                    .gap_2()
-                                    .px_2()
-                                    .py(px(6.0))
-                                    .rounded(px(8.0))
-                                    .cursor_pointer()
-                                    .when(selected, |el| {
-                                        el.bg(palette.row_selected)
-                                            .text_color(palette.text_primary)
-                                            .font_medium()
-                                    })
-                                    .when(!selected, |el| {
-                                        el.text_color(palette.text_secondary)
-                                            .hover(move |s| s.bg(palette.row_hover))
-                                    })
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.select_section(section, cx);
-                                    }))
-                                    .child(Icon::new(section.icon()).small())
-                                    .child(div().text_sm().truncate().child(section.label()))
-                            })),
-                    ),
-            )
+            .child(render_settings_nav_rail(
+                &self.search_input,
+                &visible_sections,
+                display_section,
+                palette,
+                cx,
+            ))
             .child(
                 v_flex()
                     .flex_1()

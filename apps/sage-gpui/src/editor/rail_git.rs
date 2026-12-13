@@ -4,11 +4,10 @@
 //! `git_commit`) execute on `cx.background_executor().spawn(...)` with cancellable
 //! `Task<()>` handles. Rendered changes are capped at `MAX_GIT_CHANGES` (300).
 
-use gpui::{AnyElement, Context, Entity, Task, Window, div, prelude::*, px};
-use gpui_component::button::{Button, ButtonVariants as _};
+use gpui::{AnyElement, Context, Entity, FontWeight, Task, Window, div, prelude::*, px};
 use gpui_component::input::{Input, InputState};
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{Disableable as _, IconName, Sizable as _, v_flex};
+use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 use sage_domain::repository::{FileChange, ProjectRepositoryStatus};
 use sage_domain::resource::ResourceRef;
 
@@ -282,6 +281,9 @@ impl GitRailState {
             palette,
             cx.listener(|this, _, _, cx| this.git.refresh_status(&this.state, cx)),
         );
+        let has_commit_msg = !self.commit_input.read(cx).value().trim().is_empty();
+        let has_staged = changes.iter().any(|c| !c.index_status.trim().is_empty());
+        let commit_ready = !self.busy && has_commit_msg && has_staged;
         let commit_box = v_flex()
             .p_2()
             .gap_1p5()
@@ -289,14 +291,40 @@ impl GitRailState {
             .border_color(palette.hairline)
             .child(Input::new(&self.commit_input).small())
             .child(
-                Button::new("rail-git-commit")
-                    .small()
-                    .primary()
-                    .disabled(self.busy)
-                    .label(if self.busy { "Working…" } else { "Commit" })
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.git.commit_staged(&this.state, cx);
-                    })),
+                h_flex()
+                    .id("rail-git-commit")
+                    .h(px(28.0))
+                    .w_full()
+                    .rounded(px(7.0))
+                    .items_center()
+                    .justify_center()
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM)
+                    .when(commit_ready, |b| {
+                        b.bg(palette.accent)
+                            .text_color(palette.text_inverse)
+                            .cursor_pointer()
+                            .hover(move |s| s.opacity(0.92))
+                    })
+                    .when(!commit_ready, |b| {
+                        b.bg(palette.row_selected)
+                            .border_1()
+                            .border_color(palette.hairline_strong)
+                            .text_color(if self.busy {
+                                palette.text_muted
+                            } else {
+                                palette.text_secondary
+                            })
+                            .when(!self.busy, |d| {
+                                d.cursor_pointer().hover(move |s| s.bg(palette.fill_soft))
+                            })
+                    })
+                    .when(!self.busy, |b| {
+                        b.on_click(cx.listener(|this, _, _, cx| {
+                            this.git.commit_staged(&this.state, cx);
+                        }))
+                    })
+                    .child(if self.busy { "Working…" } else { "Commit" }),
             );
         let confirm_discard = self.confirm_discard.as_deref();
         let rows = changes.into_iter().enumerate().map(|(i, ch)| {

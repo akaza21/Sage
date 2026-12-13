@@ -1,0 +1,308 @@
+//! Right-aligned user message bubbles (with soft-fade clamp + `Show full message` + inline
+//! clickable image chips) and continuous inline pending follow-ups (`↳ Waiting to be read`).
+
+use std::sync::Arc;
+
+use gpui::{
+    AnyElement, Entity, FontWeight, Image, ImageSource, InteractiveElement, IntoElement, ObjectFit,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage as _, div, img,
+    prelude::*, px, relative,
+};
+use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
+
+use super::ChatPane;
+use super::format::{clamp_prompt_preview, format_relative_clock};
+use super::items::{FindHighlight, copy_button, match_pill, retry_button};
+use crate::state::{LightboxImageItem, QueuedPrompt, WorkbenchState};
+use crate::theme::SagePalette;
+
+pub(super) struct UserImageChip {
+    pub label: String,
+    pub decoded: Option<Arc<Image>>,
+    pub lightbox: LightboxImageItem,
+}
+
+pub(super) struct UserBubbleProps<'a> {
+    pub slot_tag: &'a str,
+    pub item_id: &'a str,
+    pub text: &'a str,
+    pub created_at: i64,
+    pub expanded: bool,
+    pub chat_id: Option<&'a str>,
+    pub can_retry: bool,
+    pub hl: FindHighlight,
+    pub attached_images: &'a [UserImageChip],
+}
+
+/// Renders a right-aligned `20px` radius user bubble (`max-width: 80%`, soft-fade 6-line clamp
+/// with right-aligned `Show full message` / `Show less` toggle and inline image chips).
+pub(super) fn render_user_bubble(
+    props: &UserBubbleProps<'_>,
+    pane: &Entity<ChatPane>,
+    st: Entity<WorkbenchState>,
+    palette: &SagePalette,
+) -> AnyElement {
+    let (preview, is_clamped) = if props.expanded {
+        (props.text.to_owned(), clamp_prompt_preview(props.text).1)
+    } else {
+        clamp_prompt_preview(props.text)
+    };
+    let time_label = format_relative_clock(props.created_at);
+    let copy = copy_button(
+        format!("copy-u-{}-{}", props.slot_tag, props.item_id),
+        "Copy prompt",
+        "Copied prompt",
+        props.text.to_owned(),
+        st.clone(),
+    );
+    let retry = props
+        .can_retry
+        .then_some(props.chat_id)
+        .flatten()
+        .map(|cid| {
+            retry_button(
+                format!("retry-u-{}-{}", props.slot_tag, props.item_id),
+                props.text.to_owned(),
+                cid.to_owned(),
+                st.clone(),
+            )
+        });
+    let exp_pane = pane.clone();
+    let exp_key = format!("{}-p-{}", props.slot_tag, props.item_id);
+    let expanded = props.expanded;
+    let hover_bg = palette.row_hover;
+
+    let body_el: AnyElement = if is_clamped && !expanded {
+        let lines: Vec<&str> = preview.lines().collect();
+        let (head, tail) = match lines.split_last() {
+            Some((last, rest)) if !rest.is_empty() => (rest.join("\n"), (*last).to_owned()),
+            _ => (String::new(), preview.clone()),
+        };
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .when(!head.is_empty(), |col| {
+                col.child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .text_size(px(14.0))
+                        .line_height(px(20.0))
+                        .text_color(palette.text_primary)
+                        .child(head),
+                )
+            })
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .whitespace_normal()
+                    .text_size(px(14.0))
+                    .line_height(px(20.0))
+                    .text_color(palette.text_muted)
+                    .child(tail),
+            )
+            .into_any_element()
+    } else {
+        div()
+            .w_full()
+            .min_w_0()
+            .whitespace_normal()
+            .text_size(px(14.0))
+            .line_height(px(20.0))
+            .text_color(palette.text_primary)
+            .child(preview)
+            .into_any_element()
+    };
+
+    let all_lb: Vec<LightboxImageItem> = props
+        .attached_images
+        .iter()
+        .map(|c| c.lightbox.clone())
+        .collect();
+
+    let bubble = v_flex()
+        .max_w(relative(0.80))
+        .px(px(16.0))
+        .py(px(10.0))
+        .gap(px(6.0))
+        .rounded(px(20.0))
+        .bg(palette.composer)
+        .border_1()
+        .border_color(if props.hl.is_match {
+            palette.accent
+        } else {
+            palette.hairline_strong
+        })
+        .when(props.hl.is_active, |d| d.border_2())
+        .child(body_el)
+        .when(!props.attached_images.is_empty(), |d| {
+            let mut row = h_flex().flex_wrap().gap(px(6.0)).pt(px(2.0));
+            for (i, chip) in props.attached_images.iter().enumerate() {
+                let open_st = st.clone();
+                let list = all_lb.clone();
+                let thumb: AnyElement = if let Some(im) = chip.decoded.as_ref() {
+                    img(ImageSource::Image(im.clone()))
+                        .size(px(18.0))
+                        .rounded(px(4.0))
+                        .object_fit(ObjectFit::Cover)
+                        .into_any_element()
+                } else {
+                    Icon::new(AssetIcon::Images)
+                        .size(px(13.0))
+                        .text_color(palette.accent_text)
+                        .into_any_element()
+                };
+                row = row.child(
+                    h_flex()
+                        .id(SharedString::from(format!(
+                            "uimg-{}-{}-{i}",
+                            props.slot_tag, props.item_id
+                        )))
+                        .h(px(24.0))
+                        .px(px(6.0))
+                        .gap(px(5.0))
+                        .items_center()
+                        .rounded(px(6.0))
+                        .bg(palette.subcard)
+                        .border_1()
+                        .border_color(palette.hairline)
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover_bg))
+                        .on_click(move |_, _, cx| {
+                            let items = list.clone();
+                            open_st.update(cx, |s, cx| s.open_lightbox(items, i, cx));
+                        })
+                        .child(thumb)
+                        .child(
+                            div()
+                                .text_size(px(11.5))
+                                .text_color(palette.accent_text)
+                                .child(chip.label.clone()),
+                        ),
+                );
+            }
+            d.child(row)
+        })
+        .when(is_clamped, |d| {
+            d.child(
+                h_flex().w_full().justify_end().pt(px(2.0)).child(
+                    div()
+                        .id(SharedString::from(format!(
+                            "exp-u-{}-{}",
+                            props.slot_tag, props.item_id
+                        )))
+                        .px(px(8.0))
+                        .py(px(2.0))
+                        .rounded(px(6.0))
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover_bg))
+                        .text_size(px(11.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(palette.text_muted)
+                        .on_click(move |_, _, cx| {
+                            exp_pane.update(cx, |this, cx| {
+                                if !this.expanded_prompts.remove(&exp_key) {
+                                    this.expanded_prompts.insert(exp_key.clone());
+                                }
+                                cx.notify();
+                            });
+                        })
+                        .child(if expanded {
+                            "Show less"
+                        } else {
+                            "Show full message"
+                        }),
+                ),
+            )
+        });
+
+    v_flex()
+        .w_full()
+        .items_end()
+        .gap(px(4.0))
+        .child(bubble)
+        .child(
+            h_flex()
+                .gap(px(6.0))
+                .items_center()
+                .when(props.hl.is_match, |d| {
+                    d.child(match_pill(props.hl.is_active, palette))
+                })
+                .when(!time_label.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(palette.text_muted)
+                            .child(time_label),
+                    )
+                })
+                .child(copy)
+                .when_some(retry, |d, btn| d.child(btn)),
+        )
+        .into_any_element()
+}
+
+/// Renders an inline pending follow-up message directly in the transcript with a quiet
+/// `↳ Waiting to be read` caption above the bubble; disappears the instant the LLM reads it.
+pub(super) fn render_pending_followup_bubble(
+    queued: &QueuedPrompt,
+    chat_id: &str,
+    slot_tag: &str,
+    st: Entity<WorkbenchState>,
+    palette: &SagePalette,
+) -> AnyElement {
+    let qid = queued.id;
+    let cid = chat_id.to_owned();
+    let hover_bg = palette.row_hover;
+
+    v_flex()
+        .w_full()
+        .items_end()
+        .gap(px(4.0))
+        .child(
+            h_flex()
+                .gap(px(5.0))
+                .pr(px(4.0))
+                .items_center()
+                .text_size(px(11.5))
+                .text_color(palette.text_muted)
+                .child("↳ Waiting to be read")
+                .child(
+                    h_flex()
+                        .id(SharedString::from(format!("q-del-{slot_tag}-{qid}")))
+                        .size(px(18.0))
+                        .rounded(px(4.0))
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover_bg))
+                        .on_click(move |_, _, cx| {
+                            st.update(cx, |s, cx| s.remove_queued_prompt(&cid, qid, cx));
+                        })
+                        .child(
+                            Icon::new(IconName::Close)
+                                .size(px(10.0))
+                                .text_color(palette.text_dim),
+                        ),
+                ),
+        )
+        .child(
+            div()
+                .max_w(relative(0.80))
+                .px(px(16.0))
+                .py(px(10.0))
+                .rounded(px(20.0))
+                .bg(palette.composer)
+                .border_1()
+                .border_color(palette.hairline_strong)
+                .whitespace_normal()
+                .text_size(px(14.0))
+                .line_height(px(20.0))
+                .text_color(palette.text_primary)
+                .child(queued.text.clone()),
+        )
+        .into_any_element()
+}

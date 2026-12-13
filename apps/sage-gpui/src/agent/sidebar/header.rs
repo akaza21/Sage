@@ -1,13 +1,14 @@
-//! Sidebar top actions (`+ New chat`, `Search`), uppercase section headings
-//! (`PROJECTS` with `SlidersHorizontal` + `Plus`, `CHATS`), and clean project rows.
+//! Clean finalized `44px` sidebar header (`Inbox` + `Search` + `New chat`, NO sliders icon)
+//! plus crisp section labels and project rows for the `Projects` tab.
 
 use gpui::{
-    App, ClickEvent, Context, Div, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    App, ClickEvent, Context, Div, FontWeight, Hsla, InteractiveElement as _, IntoElement,
+    MouseButton, ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{Icon, IconName, Selectable as _, Sizable as _, h_flex, v_flex};
+use gpui_component::tooltip::Tooltip;
+use gpui_component::{Icon, IconName, Sizable as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::project::ProjectListItem;
 
@@ -17,228 +18,107 @@ use crate::theme::SagePalette;
 use super::AgentSidebar;
 use super::menus::SidebarPopover;
 
-pub(super) fn section_label(title: &'static str, palette: SagePalette) -> Div {
-    div()
-        .h(px(26.0))
-        .pl(px(10.0))
-        .pr(px(4.0))
-        .mt(px(10.0))
-        .flex()
-        .items_center()
-        .text_size(px(11.0))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(palette.text_muted)
-        .child(title.to_ascii_uppercase())
-}
-
-pub(super) fn section_hdr(
+pub(super) fn section_label(
+    id: &'static str,
     title: &'static str,
-    plus_id: &'static str,
-    tooltip: &'static str,
+    count: usize,
+    amber: bool,
+    collapsed: bool,
     palette: SagePalette,
-    on_plus: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     h_flex()
-        .h(px(26.0))
-        .pl(px(10.0))
-        .pr(px(2.0))
-        .mt(px(10.0))
+        .id(id)
+        .h(px(24.0))
+        .pl(px(8.0))
+        .pr(px(8.0))
+        .mt(px(8.0))
+        .rounded(px(6.0))
         .items_center()
-        .gap(px(2.0))
+        .gap(px(5.0))
+        .cursor_pointer()
+        .hover(move |s| s.bg(palette.row_hover))
+        .on_click(on_toggle)
+        .child(
+            Icon::new(if collapsed {
+                IconName::ChevronRight
+            } else {
+                IconName::ChevronDown
+            })
+            .size(px(10.0))
+            .text_color(if amber {
+                palette.warning
+            } else {
+                palette.text_dim
+            }),
+        )
+        .when(amber, |row| {
+            row.child(div().size(px(6.0)).rounded_full().bg(palette.warning))
+        })
         .child(
             div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
                 .text_size(px(11.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(palette.text_muted)
-                .child(title.to_ascii_uppercase()),
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(if amber {
+                    palette.warning
+                } else {
+                    palette.text_muted
+                })
+                .child(title),
         )
-        .child(
-            Button::new(plus_id)
-                .ghost()
-                .xsmall()
-                .compact()
-                .size(px(24.0))
-                .rounded(px(6.0))
-                .icon(Icon::new(IconName::Plus).size(px(14.0)))
-                .text_color(palette.text_muted)
-                .tooltip(tooltip)
-                .on_click(on_plus),
-        )
+        .when(count > 0, |row| {
+            row.child(
+                div()
+                    .text_size(px(10.5))
+                    .text_color(palette.text_dim)
+                    .child(count.to_string()),
+            )
+        })
+}
+
+fn hdr_icon_btn(
+    id: &'static str,
+    icon: Icon,
+    color: Hsla,
+    tip: &'static str,
+    palette: SagePalette,
+) -> Stateful<Div> {
+    h_flex()
+        .id(id)
+        .size(px(28.0))
+        .rounded(px(7.0))
+        .items_center()
+        .justify_center()
+        .flex_shrink_0()
+        .cursor_pointer()
+        .hover(move |s| s.bg(palette.row_hover))
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+        .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
+        .child(icon.text_color(color))
 }
 
 impl AgentSidebar {
-    fn render_options_trigger(
-        &self,
-        palette: SagePalette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let opts_open = matches!(self.open_popover, Some(SidebarPopover::Options { .. }));
-        div()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, _| {
-                    if this.suppress_options_press {
-                        this.suppress_options_press = false;
-                        this.suppress_options_click = true;
-                    } else {
-                        this.suppress_options_click = false;
-                    }
-                }),
-            )
-            .child(
-                Button::new("sb-opt-btn")
-                    .ghost()
-                    .xsmall()
-                    .compact()
-                    .size(px(24.0))
-                    .rounded(px(6.0))
-                    .icon(Icon::new(AssetIcon::SlidersHorizontal).size(px(14.0)))
-                    .text_color(if opts_open {
-                        palette.text_primary
-                    } else {
-                        palette.text_muted
-                    })
-                    .selected(opts_open)
-                    .tooltip("Sidebar options")
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        if this.suppress_options_click {
-                            this.suppress_options_click = false;
-                            return;
-                        }
-                        let next = (!opts_open).then_some(SidebarPopover::Options {
-                            advanced_open: false,
-                        });
-                        this.set_popover(next, window, cx);
-                    })),
-            )
-    }
-
-    /// Renders top actions (`+ New chat` card button + `Search` row) matching `ref_01_agent_home.png`.
+    /// Clean `44px` aligned sidebar header (`Inbox` + `Search` + `New chat`, zero sliders icon).
     pub(super) fn render_header(
         &self,
         tab: SidebarRailTab,
         palette: SagePalette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        if tab == SidebarRailTab::Archived {
-            return v_flex()
-                .flex_shrink_0()
-                .pt(px(4.0))
-                .pb(px(6.0))
-                .px(px(6.0))
-                .child(
-                    h_flex()
-                        .h(px(28.0))
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            div()
-                                .text_size(px(13.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(palette.text_primary)
-                                .child("Archived chats"),
-                        )
-                        .child(self.render_options_trigger(palette, cx)),
-                );
-        }
-
+        let heading = match tab {
+            SidebarRailTab::Home => "Inbox",
+            SidebarRailTab::Recent => "Recent",
+            SidebarRailTab::Projects => "Projects",
+            SidebarRailTab::Archived => "Archived",
+        };
         let search_st = self.state.clone();
-        v_flex()
-            .flex_shrink_0()
-            .gap(px(2.0))
-            .pt(px(2.0))
-            .pb(px(4.0))
-            .child(
-                h_flex()
-                    .id("sb-new-chat-btn")
-                    .h(px(32.0))
-                    .px(px(8.0))
-                    .gap(px(8.0))
-                    .items_center()
-                    .rounded(px(8.0))
-                    .bg(palette.row_hover)
-                    .border_1()
-                    .border_color(palette.hairline_strong)
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(palette.fill_soft))
-                    .on_click(cx.listener(|this, _, _, cx| this.new_chat_in_project(None, cx)))
-                    .child(
-                        div()
-                            .size(px(20.0))
-                            .rounded(px(6.0))
-                            .bg(palette.fill_soft)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(
-                                Icon::new(IconName::Plus)
-                                    .size(px(13.0))
-                                    .text_color(palette.text_primary),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(13.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(palette.text_primary)
-                            .child("New chat"),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .id("sb-search-btn")
-                    .h(px(32.0))
-                    .px(px(8.0))
-                    .gap(px(8.0))
-                    .items_center()
-                    .rounded(px(8.0))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(palette.row_hover))
-                    .on_click(move |_, _, cx| {
-                        search_st.update(cx, |s, cx| {
-                            s.overlay = Some(ActiveOverlay::ChatSearch);
-                            cx.notify();
-                        });
-                    })
-                    .child(
-                        div()
-                            .w(px(20.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(
-                                Icon::new(IconName::Search)
-                                    .size(px(15.0))
-                                    .text_color(palette.text_muted),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(13.0))
-                            .text_color(palette.text_secondary)
-                            .child("Search"),
-                    ),
-            )
-    }
+        let new_st = self.state.clone();
 
-    /// Renders an uppercase section heading with `SlidersHorizontal` (Sidebar options) + `Plus`.
-    pub(super) fn render_section_with_options(
-        &self,
-        title: &'static str,
-        plus_id: &'static str,
-        plus_tip: &'static str,
-        palette: SagePalette,
-        on_plus: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
         h_flex()
-            .h(px(26.0))
+            .h(px(44.0))
+            .flex_shrink_0()
             .pl(px(10.0))
-            .pr(px(2.0))
-            .mt(px(10.0))
+            .pr(px(4.0))
             .items_center()
             .gap(px(2.0))
             .child(
@@ -246,23 +126,49 @@ impl AgentSidebar {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(11.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(palette.text_muted)
-                    .child(title.to_ascii_uppercase()),
+                    .text_size(px(13.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(palette.text_primary)
+                    .child(heading),
             )
-            .child(self.render_options_trigger(palette, cx))
             .child(
-                Button::new(plus_id)
-                    .ghost()
-                    .xsmall()
-                    .compact()
-                    .size(px(24.0))
-                    .rounded(px(6.0))
-                    .icon(Icon::new(IconName::Plus).size(px(14.0)))
-                    .text_color(palette.text_muted)
-                    .tooltip(plus_tip)
-                    .on_click(on_plus),
+                hdr_icon_btn(
+                    "sb-search-btn",
+                    Icon::new(IconName::Search).size(px(15.0)),
+                    palette.text_muted,
+                    "Search chats (Ctrl+K)",
+                    palette,
+                )
+                .on_click(move |_, _, cx| {
+                    search_st.update(cx, |s, cx| {
+                        s.overlay = Some(ActiveOverlay::ChatSearch);
+                        cx.notify();
+                    });
+                }),
+            )
+            .when(tab == SidebarRailTab::Projects, |row| {
+                row.child(
+                    hdr_icon_btn(
+                        "sb-hdr-add-proj",
+                        Icon::new(AssetIcon::FolderPlus).size(px(15.0)),
+                        palette.text_muted,
+                        "Open project folder",
+                        palette,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.open_project_folder(cx))),
+                )
+            })
+            .child(
+                hdr_icon_btn(
+                    "sb-new-chat-btn",
+                    Icon::new(AssetIcon::SquarePen).size(px(15.0)),
+                    palette.text_secondary,
+                    "New chat (Ctrl+N)",
+                    palette,
+                )
+                .on_click(move |_, _, cx| {
+                    new_st.update(cx, |s, cx| s.create_projectless_new_chat(cx));
+                }),
             )
     }
 

@@ -350,7 +350,7 @@ fn validate_id(field: &'static str, value: &str) -> Result<(), AdapterError> {
     validate_opaque_text(value, EXTERNAL_ID_BYTES).map_err(|_| AdapterError::Limit(field))
 }
 
-fn valid_thinking_level(level: &str) -> bool {
+pub(crate) fn valid_thinking_level(level: &str) -> bool {
     matches!(
         level,
         "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"

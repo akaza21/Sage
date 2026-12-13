@@ -64,6 +64,7 @@ pub(super) fn render_tab_strip(
     }
 
     let show_follow = pills.len() > 1 || s.split_chats.is_some();
+    let is_split = s.split_chats.is_some();
     let has_open_tabs = !pills.is_empty();
 
     let mut tabs = h_flex().flex_1().min_w_0().gap(px(2.0)).overflow_hidden();
@@ -82,6 +83,7 @@ pub(super) fn render_tab_strip(
     let new_st = pane.state.clone();
     let follow_st = pane.state.clone();
     let exp_st = pane.state.clone();
+    let close_st = pane.state.clone();
     let new_on = active == RightPaneLens::NewTab;
     let new_btn = icon_btn(
         "rp-tab-new",
@@ -105,7 +107,7 @@ pub(super) fn render_tab_strip(
     });
 
     h_flex()
-        .h(px(40.0))
+        .h(px(44.0))
         .flex_shrink_0()
         .items_center()
         .gap(px(4.0))
@@ -132,25 +134,43 @@ pub(super) fn render_tab_strip(
                 }),
             )
         })
-        .child(
-            icon_btn(
-                "rp-expand-toggle",
-                if expanded {
-                    IconName::Minimize
-                } else {
-                    IconName::Maximize
-                },
-                14.0,
-                p.text_secondary,
-                p.row_hover,
+        .when(!is_split, |bar| {
+            bar.child(
+                icon_btn(
+                    "rp-expand-toggle",
+                    if expanded {
+                        IconName::Minimize
+                    } else {
+                        IconName::Maximize
+                    },
+                    14.0,
+                    p.text_secondary,
+                    p.row_hover,
+                )
+                .on_click(move |_, _, cx| {
+                    exp_st.update(cx, |st, cx| {
+                        let next_expanded = !st.right_pane_expanded;
+                        st.set_right_pane(st.right_pane_open, next_expanded, cx);
+                    });
+                }),
             )
-            .on_click(move |_, _, cx| {
-                exp_st.update(cx, |st, cx| {
-                    let next_expanded = !st.right_pane_expanded;
-                    st.set_right_pane(st.right_pane_open, next_expanded, cx);
-                });
-            }),
-        )
+        })
+        .when(is_split, |bar| {
+            bar.child(
+                icon_btn(
+                    "rp-drawer-close",
+                    IconName::Close,
+                    14.0,
+                    p.text_secondary,
+                    p.row_hover,
+                )
+                .on_click(move |_, _, cx| {
+                    close_st.update(cx, |st, cx| {
+                        st.set_right_pane(false, false, cx);
+                    });
+                }),
+            )
+        })
 }
 
 fn render_tab_pill(

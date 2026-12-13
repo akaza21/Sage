@@ -36,15 +36,50 @@ pub(super) fn parse_model(model: &Value) -> Result<ModelSummary, AdapterError> {
         .and_then(Value::as_u64)
         .and_then(|tokens| u32::try_from(tokens).ok())
         .filter(|tokens| *tokens > 0);
+    let reasoning = model
+        .get("reasoning")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let effort_levels = supported_thinking_levels(reasoning, model.get("thinkingLevelMap"));
     Ok(ModelSummary {
         provider,
         id,
         name,
         context_window,
+        reasoning,
+        effort_levels,
     })
 }
 
-pub(super) fn parse_thinking_levels(value: &Value) -> Result<Vec<String>, AdapterError> {
+/// Computes supported thinking levels matching Pi's `getSupportedThinkingLevels(model)`:
+/// - non-reasoning models offer no effort selector (`None`);
+/// - reasoning models support `off`, `minimal`, `low`, `medium`, `high` unless explicitly
+///   mapped to `null` in `thinkingLevelMap`, and support `xhigh`/`max` only when explicitly
+///   mapped to a non-null entry in `thinkingLevelMap`.
+fn supported_thinking_levels(reasoning: bool, map: Option<&Value>) -> Option<Vec<String>> {
+    if !reasoning {
+        return None;
+    }
+    const EXTENDED: [&str; 7] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+    let map_obj = map.and_then(Value::as_object);
+    let levels: Vec<String> = EXTENDED
+        .into_iter()
+        .filter(|level| {
+            let mapped = map_obj.and_then(|m| m.get(*level));
+            if matches!(mapped, Some(Value::Null)) {
+                return false;
+            }
+            if matches!(*level, "xhigh" | "max") {
+                return mapped.is_some();
+            }
+            true
+        })
+        .map(str::to_owned)
+        .collect();
+    (levels.len() > 1).then_some(levels)
+}
+
+pub(crate) fn parse_thinking_levels(value: &Value) -> Result<Vec<String>, AdapterError> {
     let levels = value
         .get("levels")
         .and_then(Value::as_array)

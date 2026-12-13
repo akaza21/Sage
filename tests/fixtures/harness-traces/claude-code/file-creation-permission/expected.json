@@ -61,7 +61,7 @@
       "event": "item",
       "externalItemId": "agent-message:3",
       "kind": "text",
-      "lifecycle": "streaming",
+      "lifecycle": "completed",
       "text": "I'll write that single file."
     },
     {

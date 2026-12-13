@@ -1,10 +1,15 @@
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
-use sage_acp_core::{InstalledHarness, KnownCommandTable};
-use sage_core::limits::{ECHOED_PROMPT_IMAGE_TOTAL_BYTES, PROMPT_IMAGE_TOTAL_BYTES};
+use sage_acp_core::{ImagePreview, InstalledHarness, KnownCommandTable, PromptImage, PromptImages};
+use sage_acp_protocol::intent::ImageMediaType;
+use sage_core::error::{AppError, AppResult};
+use sage_core::limits::{
+    ECHOED_PROMPT_IMAGE_TOTAL_BYTES, IMAGE_PREVIEW_BYTES, PROMPT_IMAGE_TOTAL_BYTES,
+};
 
 use super::BindingRegistry;
 
@@ -34,6 +39,47 @@ pub fn prompt_image_bounds(binding_id: &str) -> (sage_images::Bounds, usize) {
 
 pub fn requires_prompt_image_echo_fit(binding_id: &str) -> bool {
     binding_id == sage_binding_codex::CODEX_BINDING_ID
+}
+
+/// Transcodes an OS clipboard BMP payload (e.g. Windows `CF_DIB` screenshots) to PNG bytes.
+pub fn transcode_clipboard_bmp_to_png(bmp_bytes: &[u8]) -> AppResult<Vec<u8>> {
+    sage_images::bmp_to_png(bmp_bytes)
+}
+
+/// Normalizes user-attached raster images against `binding_id`'s prompt bounds and builds
+/// `PromptImages` with bounded transcript previews ready for wire delivery.
+pub fn prepare_prompt_images(
+    binding_id: &str,
+    raw: &[(ImageMediaType, Vec<u8>)],
+) -> AppResult<PromptImages> {
+    if raw.is_empty() {
+        return Ok(PromptImages::default());
+    }
+    let (bounds, total_limit) = prompt_image_bounds(binding_id);
+    let mut prepared = Vec::with_capacity(raw.len());
+    for (media_type, bytes) in raw {
+        let normalized = sage_images::normalize_image(*media_type, bytes, bounds)
+            .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
+        let preview = if normalized.bytes.len() <= IMAGE_PREVIEW_BYTES {
+            ImagePreview::Full
+        } else if let Ok(thumb) = sage_images::normalize_image(
+            normalized.media_type,
+            &normalized.bytes,
+            sage_images::PREVIEW_IMAGE_BOUNDS,
+        ) {
+            ImagePreview::Thumbnail(thumb.media_type, thumb.bytes)
+        } else {
+            ImagePreview::Unavailable
+        };
+        prepared.push(PromptImage {
+            media_type: normalized.media_type,
+            bytes: normalized.bytes,
+            preview,
+        });
+    }
+    sage_acp_core::admit_sizes(prepared.iter().map(|i| i.bytes.len()), total_limit)
+        .map_err(|e| AppError::InvalidRequest(e.message()))?;
+    Ok(PromptImages(Arc::new(prepared)))
 }
 
 pub fn check_custom_acp_executable(path: &Path) -> Result<(), CustomExecutableRefusal> {

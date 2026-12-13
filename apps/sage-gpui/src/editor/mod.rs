@@ -36,7 +36,7 @@ use sage_ui_model::EditorChatPopoverMode;
 
 use crate::settings::SettingsView;
 use crate::shell::splitter::{
-    SPLITTER_WIDTH_PX, SplitterDrag, SplitterKind, render_vertical_splitter,
+    SPLITTER_WIDTH_PX, SplitterDrag, SplitterKind, render_vertical_splitter_with_click,
 };
 use crate::state::{EditorTab, EditorTabKind, WorkbenchState};
 use crate::theme::SagePalette;
@@ -318,7 +318,7 @@ impl Render for EditorView {
                 .map(|s| s.popover_mode)
                 .unwrap_or(EditorChatPopoverMode::Closed);
             (
-                SagePalette::for_ui_theme(st.theme),
+                st.palette(),
                 st.editor_tabs.clone(),
                 st.active_editor_tab_id.clone(),
                 mode,
@@ -384,13 +384,22 @@ impl Render for EditorView {
                 this.finish_rail_drag(cx);
             }))
             .child(self.rail.clone())
-            .when(can_drag_rail, |this| {
-                this.child(render_vertical_splitter(
+            .child({
+                let rail_st = self.state.clone();
+                render_vertical_splitter_with_click(
                     "splitter-editor-tool-rail",
                     SplitterKind::EditorToolRail,
-                    self.dragging_rail,
+                    self.dragging_rail && can_drag_rail,
                     palette,
-                ))
+                    Some(
+                        move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
+                            rail_st.update(cx, |s, cx| {
+                                s.sidebar_collapsed = !s.sidebar_collapsed;
+                                cx.notify();
+                            });
+                        },
+                    ),
+                )
             })
             .child(center_canvas)
             .when(is_docked, |this| this.child(self.review_popover.clone()))

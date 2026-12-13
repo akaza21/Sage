@@ -8,7 +8,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sage_acp_protocol::usage::UsageSnapshot;
 use sage_domain::harness::ModelOption;
 
 use sage_acp_core::{cache_entry, lock};
@@ -20,7 +19,6 @@ use sage_process::process_tree::ProcessTree;
 use super::{
     AdmittedStandardAcpBinding,
     antigravity_models::parse_models_output,
-    antigravity_usage::{parse_credits_output, parse_usage_output},
     environment::{extend_passthrough, launch_environment},
 };
 
@@ -28,104 +26,19 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 const PROBE_REAP_TIMEOUT: Duration = Duration::from_millis(250);
 const PROBE_POLL_INTERVAL: Duration = Duration::from_millis(5);
 const PROBE_OUTPUT_BYTES_MAX: usize = 64 * 1024;
-const MAX_CACHED_BINDINGS: usize = 8;
-const RETRY_AFTER: Duration = Duration::from_secs(10);
-const USAGE_CACHE_TTL: Duration = Duration::from_secs(60);
+pub(super) const MAX_CACHED_BINDINGS: usize = 8;
+pub(super) const RETRY_AFTER: Duration = Duration::from_secs(10);
 
 enum Probed {
     Models(Vec<ModelOption>),
     Failed(Instant, bool),
 }
 
-enum ProbedUsage {
-    Usage(UsageSnapshot, Instant),
-    Failed(Instant),
-}
-
 static PROBED: Mutex<Vec<([u8; 32], Probed)>> = Mutex::new(Vec::new());
 static PROBING: Mutex<()> = Mutex::new(());
-static PROBED_USAGE: Mutex<Vec<([u8; 32], ProbedUsage)>> = Mutex::new(Vec::new());
-static PROBING_USAGE: Mutex<()> = Mutex::new(());
 
-pub fn invalidate_models_cache(digest: [u8; 32]) {
+pub(crate) fn invalidate_models_cache(digest: [u8; 32]) {
     lock(&PROBED).retain(|(key, _)| *key != digest);
-    lock(&PROBED_USAGE).retain(|(key, _)| *key != digest);
-}
-
-pub(crate) fn usage(binding: &AdmittedStandardAcpBinding) -> Option<UsageSnapshot> {
-    let digest = binding.binding_digest();
-    let ready = || match lock(&PROBED_USAGE).iter().find(|(key, _)| *key == digest) {
-        Some((_, ProbedUsage::Usage(snapshot, at))) if at.elapsed() < USAGE_CACHE_TTL => {
-            Some(Some(snapshot.clone()))
-        }
-        Some((_, ProbedUsage::Failed(at))) if at.elapsed() < RETRY_AFTER => Some(None),
-        _ => None,
-    };
-    if let Some(known) = ready() {
-        return known;
-    }
-    let _probing = lock(&PROBING_USAGE);
-    if let Some(known) = ready() {
-        return known;
-    }
-    if binding.revalidate().is_err() {
-        return None;
-    }
-    let environment = binding_environment(binding)?;
-    let usage_args = [
-        OsString::from("-p"),
-        OsString::from("/usage"),
-        OsString::from("--output-format"),
-        OsString::from("json"),
-    ];
-    let mut probed = run_probe_command(
-        &binding.candidate().runtime.path,
-        &usage_args,
-        &environment,
-        PROBE_TIMEOUT,
-    )
-    .flatten()
-    .and_then(|bytes| parse_usage_output(&bytes));
-
-    if let Some(snapshot) = probed.as_mut() {
-        let credits_args = [
-            OsString::from("-p"),
-            OsString::from("/credits"),
-            OsString::from("--output-format"),
-            OsString::from("json"),
-        ];
-        if let Some(credits) = run_probe_command(
-            &binding.candidate().runtime.path,
-            &credits_args,
-            &environment,
-            PROBE_TIMEOUT,
-        )
-        .flatten()
-        .and_then(|bytes| parse_credits_output(&bytes))
-        {
-            snapshot.set_remaining_credits(Some(credits));
-        }
-    }
-
-    let now = Instant::now();
-    cache_entry(
-        &PROBED_USAGE,
-        MAX_CACHED_BINDINGS,
-        digest,
-        probed.clone().map_or_else(
-            || ProbedUsage::Failed(now),
-            |snapshot| ProbedUsage::Usage(snapshot, now),
-        ),
-    );
-    probed
-}
-
-pub(crate) fn known_usage(binding: &AdmittedStandardAcpBinding) -> Option<UsageSnapshot> {
-    let digest = binding.binding_digest();
-    match lock(&PROBED_USAGE).iter().find(|(key, _)| *key == digest) {
-        Some((_, ProbedUsage::Usage(snapshot, _))) => Some(snapshot.clone()),
-        _ => None,
-    }
 }
 
 pub(crate) fn models(binding: &AdmittedStandardAcpBinding) -> Option<Vec<ModelOption>> {
@@ -216,16 +129,30 @@ pub fn profile_directory(environment: &[(OsString, OsString)]) -> Option<PathBuf
     Some(path)
 }
 
-fn run_probe_command(
+pub(super) enum ProbeOutput {
+    Success(Vec<u8>),
+    NonZero { stdout: Vec<u8>, stderr: Vec<u8> },
+    TimedOut { stdout: Vec<u8>, stderr: Vec<u8> },
+    Failed,
+}
+
+pub(super) fn run_probe_with_stderr(
     executable: &Path,
     args: &[OsString],
     environment: &[(OsString, OsString)],
     timeout: Duration,
-) -> Option<Option<Vec<u8>>> {
-    let cwd = profile_directory(environment)?;
-    let mut spawned = spawn_contained(executable, args, environment, &cwd, false, true)?;
-    let stdout = spawned.child.stdout.take()?;
-    let stderr = spawned.child.stderr.take()?;
+) -> ProbeOutput {
+    let Some(cwd) = profile_directory(environment) else {
+        return ProbeOutput::Failed;
+    };
+    let Some(mut spawned) = spawn_contained(executable, args, environment, &cwd, false, true)
+    else {
+        return ProbeOutput::Failed;
+    };
+    let (Some(stdout), Some(stderr)) = (spawned.child.stdout.take(), spawned.child.stderr.take())
+    else {
+        return ProbeOutput::Failed;
+    };
     let (stdout_tx, stdout_rx) = mpsc::sync_channel(1);
     let (stderr_tx, stderr_rx) = mpsc::sync_channel(1);
     thread::spawn(move || {
@@ -236,23 +163,46 @@ fn run_probe_command(
     });
     let deadline = Instant::now() + timeout;
     let Some(status) = wait_before(&mut spawned.child, deadline) else {
-        return Some(None);
+        // Drop `spawned` directly without pre-killing the child so `reap_contained`
+        // terminates the entire Unix process group / Windows Job Object cleanly.
+        drop(spawned);
+        let drain = Duration::from_millis(250);
+        let stdout = stdout_rx
+            .recv_timeout(drain)
+            .ok()
+            .map(|(b, _)| b)
+            .unwrap_or_default();
+        let stderr = stderr_rx
+            .recv_timeout(drain)
+            .ok()
+            .map(|(b, _)| b)
+            .unwrap_or_default();
+        return ProbeOutput::TimedOut { stdout, stderr };
     };
-    let result = if status.success() {
-        let out = stdout_rx
-            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-            .ok();
-        let err = stderr_rx
-            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-            .ok();
-        match (out, err) {
-            (Some((bytes, false)), Some((_, false))) => Some(bytes),
-            _ => None,
-        }
-    } else {
-        None
-    };
-    Some(result)
+    let out = stdout_rx
+        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .ok();
+    let err = stderr_rx
+        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .ok();
+    match (status.success(), out, err) {
+        (true, Some((bytes, false)), Some((_, false))) => ProbeOutput::Success(bytes),
+        (false, Some((stdout, _)), Some((stderr, _))) => ProbeOutput::NonZero { stdout, stderr },
+        _ => ProbeOutput::Failed,
+    }
+}
+
+pub(super) fn run_probe_command(
+    executable: &Path,
+    args: &[OsString],
+    environment: &[(OsString, OsString)],
+    timeout: Duration,
+) -> Option<Option<Vec<u8>>> {
+    match run_probe_with_stderr(executable, args, environment, timeout) {
+        ProbeOutput::Success(bytes) => Some(Some(bytes)),
+        ProbeOutput::NonZero { .. } | ProbeOutput::TimedOut { .. } => Some(None),
+        ProbeOutput::Failed => None,
+    }
 }
 
 #[cfg(windows)]

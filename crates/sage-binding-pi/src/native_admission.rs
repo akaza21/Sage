@@ -133,6 +133,7 @@ impl AdmittedPiBinding {
         root: sage_project::ProjectRootAuthority,
         artifact_tools: bool,
         launch_model: Option<&str>,
+        launch_thinking: Option<&str>,
     ) -> Result<LaunchSpec, AdapterRuntimeError> {
         self.revalidate()
             .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
@@ -157,6 +158,11 @@ impl AdmittedPiBinding {
         ));
         if let Some(model) = launch_model {
             append_model_args(&mut fixed_args, model);
+        }
+        if let Some(thinking) = launch_thinking
+            && crate::translator::valid_thinking_level(thinking)
+        {
+            fixed_args.extend([OsString::from("--thinking"), OsString::from(thinking)]);
         }
         Ok(contained_launch_spec(
             identity,

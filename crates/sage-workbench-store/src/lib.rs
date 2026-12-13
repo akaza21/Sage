@@ -119,11 +119,15 @@ pub use settings_store::chat_goals::ChatGoalRecord;
 pub use settings_store::chat_pull_requests::{ChatPullRequest, PullRequestState};
 pub use settings_store::chat_read_marks::{ChatReadMark, ChatReadMarkWrite, ChatReadMarks};
 pub use settings_store::custom_acp_agents::{CustomAcpAgentDraft, validate_custom_acp_agent};
+pub use settings_store::device_preferences::{
+    DeviceEntry, DeviceKind, DevicePreferences, LOCAL_DEVICE_ID, MAX_REMOTE_DEVICES,
+};
 pub use settings_store::editor_settings::{EditorSettings, EditorValue};
 pub use settings_store::harness_overrides::HarnessOverride;
 pub use settings_store::new_chat_defaults::NewChatDefaults;
 pub use settings_store::notifications::NotificationPreference;
 pub use settings_store::overview_section_preferences::OverviewSectionPreferences;
+pub use settings_store::sidebar_enrichment::SidebarEnrichment;
 pub use settings_store::ui_appearance::{
     ConversationSteps, ConversationWidth, ThemeColors, UiAppearance, UiContrast, UiDensity,
     UiFontFamily, UiTheme,

@@ -33,7 +33,6 @@ use sage_workbench_store::PinnedAppRecord;
 
 use crate::runtime::{OriginCredential, exact_autofill_origin};
 use crate::state::WorkbenchState;
-use crate::theme::SagePalette;
 use fetch::PreviewState;
 use worker::SessionWorker;
 
@@ -362,7 +361,7 @@ impl Render for BrowserPane {
             self.pin_url_input
                 .update(cx, |input, cx| input.set_value("", window, cx));
         }
-        let palette = SagePalette::for_ui_theme(self.state.read(cx).theme);
+        let palette = self.state.read(cx).palette();
         v_flex()
             .size_full()
             .min_h_0()

@@ -19,7 +19,7 @@ use sage_process::error::LaunchError;
 
 use super::types::{HostPoolRemoval, SharedHostKey};
 
-const MAX_LEASE_QUEUE: usize = 256;
+const MAX_LEASE_QUEUE: usize = 2048;
 
 pub(super) struct AdmittedLease {
     pub(super) slot: LeaseSlot,

@@ -1,12 +1,19 @@
 //! Approval decision dispatch, alternative instruction write-in, and resolved transcript pills.
 
+use std::collections::HashMap;
+
 use gpui::{AnyElement, App, Entity, IntoElement, ParentElement, Styled, Window, div, px};
 use gpui_component::h_flex;
 use gpui_component::input::InputState;
 use sage_acp_protocol::contract::{
-    RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageServerRequestId, SageTurnId,
+    BoundedVec, RequiredText, RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId,
+    SageServerRequestId, SageTurnId,
 };
 use sage_acp_protocol::intent::PermissionOptionKind;
+use sage_acp_protocol::intent::user_input::{
+    USER_INPUT_MAX_OPTIONS, USER_INPUT_TEXT_BYTES, UserInputAnswer, UserInputAnswers,
+    UserInputQuestion, UserInputRequest,
+};
 use sage_acp_protocol::lifecycle::ServerRequestState;
 use sage_acp_protocol::permissions::PermissionDecision;
 use sage_acp_service::PermissionDecisionIntent;
@@ -210,4 +217,112 @@ pub(super) fn latest_pending_permission_item(loaded: &LoadedChat) -> Option<&Ite
 
 pub(super) fn latest_pending_permission(loaded: &LoadedChat) -> Option<PermissionTarget> {
     latest_pending_permission_item(loaded).and_then(PermissionTarget::from_item)
+}
+
+pub(super) fn pending_question_for_chat(
+    s: &WorkbenchState,
+    chat_id: Option<&str>,
+) -> Option<(UserInputRequest, PermissionTarget)> {
+    chat_id
+        .and_then(|id| s.chat_pages.get(id))
+        .and_then(latest_pending_permission_item)
+        .and_then(|item| match &item.content {
+            ItemContent::PermissionRequest {
+                request_id,
+                user_input: Some(req),
+                ..
+            } if !req.is_confirmation() => Some((
+                (**req).clone(),
+                PermissionTarget {
+                    project_id: item.project_id.clone(),
+                    chat_id: item.chat_id.clone(),
+                    session_id: item.session_id.clone(),
+                    turn_id: item.turn_id.clone(),
+                    runtime_epoch: item.runtime_epoch,
+                    request_id: request_id.clone(),
+                },
+            )),
+            _ => None,
+        })
+}
+
+fn question_title(q: &UserInputQuestion) -> &str {
+    if !q.header.as_str().trim().is_empty() {
+        q.header.as_str()
+    } else if !q.question.as_str().trim().is_empty() {
+        q.question.as_str()
+    } else {
+        q.id.as_str()
+    }
+}
+
+/// Builds validated `UserInputAnswers` from per-question option picks and per-question text inputs.
+pub fn build_user_input_answers(
+    req: &UserInputRequest,
+    choices: &HashMap<String, Vec<String>>,
+    texts: &HashMap<String, String>,
+) -> Result<UserInputAnswers, String> {
+    if req.questions.as_slice().is_empty() {
+        return UserInputAnswers::new(Vec::new()).map_err(|e| e.to_string());
+    }
+    let mut answers = Vec::new();
+    for q in req.questions.as_slice() {
+        let qid = q.id.clone();
+        let picked = choices.get(qid.as_str()).cloned().unwrap_or_default();
+        let accepts_text = q.options.is_none() || q.allows_other || q.secret;
+        let q_text = texts
+            .get(qid.as_str())
+            .map(|s| s.trim())
+            .filter(|s| accepts_text && !s.is_empty());
+
+        if q.multi_select {
+            let labels: Vec<RequiredText<256>> = picked
+                .iter()
+                .filter_map(|l| RequiredText::new("selectedOption", l).ok())
+                .collect();
+            let text =
+                q_text.and_then(|t| RequiredText::<USER_INPUT_TEXT_BYTES>::new("text", t).ok());
+            if labels.is_empty() && text.is_none() {
+                if q.optional {
+                    continue;
+                }
+                return Err(format!("Please answer \"{}\".", question_title(q)));
+            }
+            let selected_options = (!labels.is_empty())
+                .then(|| BoundedVec::<_, USER_INPUT_MAX_OPTIONS>::new("selectedOptions", labels))
+                .transpose()
+                .map_err(|e| e.to_string())?;
+            answers.push(UserInputAnswer {
+                question_id: qid,
+                selected_option: None,
+                selected_options,
+                text,
+            });
+        } else {
+            let selected_option = picked
+                .first()
+                .and_then(|l| RequiredText::new("selectedOption", l).ok());
+            let text =
+                q_text.and_then(|t| RequiredText::<USER_INPUT_TEXT_BYTES>::new("text", t).ok());
+            if selected_option.is_none() && text.is_none() {
+                if q.optional {
+                    continue;
+                }
+                return Err(format!("Please answer \"{}\".", question_title(q)));
+            }
+            answers.push(UserInputAnswer {
+                question_id: qid,
+                selected_option: if text.is_some() && q.other_answer_id.is_none() {
+                    None
+                } else {
+                    selected_option
+                },
+                selected_options: None,
+                text,
+            });
+        }
+    }
+    let built = UserInputAnswers::new(answers).map_err(|e| e.to_string())?;
+    req.admit(&built).map_err(|e| e.to_string())?;
+    Ok(built)
 }

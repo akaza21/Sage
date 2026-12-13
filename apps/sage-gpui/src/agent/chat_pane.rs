@@ -7,43 +7,57 @@ mod draft;
 mod file_edits;
 pub mod format;
 mod header;
+mod images_strip;
 mod items;
+mod pane_ops;
+mod question_card;
+mod return_banner;
 mod rollup;
+mod shell_card;
+mod shimmer;
+mod subagent_view;
+mod tool_rows;
 mod turn;
+mod turn_items;
+mod user_bubble;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Context, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement,
-    Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription, Window,
-    div, prelude::*, px,
+    AnyElement, Context, Entity, FocusHandle, Image, InteractiveElement, IntoElement,
+    ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
+    Subscription, Task, Window, prelude::*,
 };
 use gpui_component::input::{InputEvent, InputState};
-use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::v_flex;
 
 pub use self::approval::{ApprovalOptionSpec, build_approval_options};
 use self::approval::{
     deny_and_send_alternative, latest_pending_permission, latest_pending_permission_item,
 };
-use self::approval_card::render_docked_approval_card;
 use self::draft::{DraftViewProps, render_draft_view};
 pub use self::header::FollowBottomState;
-use self::header::{FindMatch, collect_find_matches, render_find_bar, render_header};
-use self::items::FindHighlight;
-use self::turn::{TurnRenderCtx, render_turn};
+use self::header::{FindMatch, render_find_bar, render_header};
+pub(crate) use self::images_strip::{decode_data_url_image, decode_workspace_image};
+pub use self::question_card::build_user_input_answers;
+use self::return_banner::{
+    LoadedChatBodyProps, chat_has_live_work, render_chat_overview_overlay, render_loaded_chat_body,
+    render_return_thread_banner,
+};
+use self::shimmer::shimmer_phase_now;
+use self::subagent_view::render_subagent_transcript_view;
 use super::composer::ComposerView;
 use super::{ChatSlot, resolve_slot_chat_id};
-use crate::state::{LoadedChat, WorkbenchState};
-use crate::theme::SagePalette;
+use crate::state::{ActiveOverlay, WorkbenchState};
 
 type FindCacheKey = (Option<String>, u64, String);
 
 pub(super) struct ChatPane {
     pub(super) state: Entity<WorkbenchState>,
     pub(super) slot: ChatSlot,
-    composer: Entity<ComposerView>,
-    scroll_handle: ScrollHandle,
+    pub(super) composer: Entity<ComposerView>,
+    pub(super) scroll_handle: ScrollHandle,
     find_input: Entity<InputState>,
     find_match_idx: usize,
     find_cache_key: Option<FindCacheKey>,
@@ -52,16 +66,21 @@ pub(super) struct ChatPane {
     pub(super) approval_focus: FocusHandle,
     pub(super) approval_input: Entity<InputState>,
     pub(super) selected_approval_idx: usize,
+    pub(super) question_choices: HashMap<String, Vec<String>>,
+    pub(super) question_inputs: HashMap<String, Entity<InputState>>,
+    pub(super) question_input_subs: Vec<Subscription>,
     last_approval_request_id: Option<String>,
     last_chat_id: Option<String>,
-    follow_bottom: FollowBottomState,
+    pub(super) follow_bottom: FollowBottomState,
     pub(super) expanded_thoughts: HashSet<String>,
-    pub(super) expanded_rollups: HashSet<String>,
-    pub(super) collapsed_live_rollups: HashSet<String>,
     pub(super) expanded_prompts: HashSet<String>,
     pub(super) expanded_shells: HashSet<String>,
     pub(super) expanded_diffs: HashSet<String>,
     pub(super) expanded_tool_groups: HashSet<String>,
+    pub(super) collapsed_image_strips: HashSet<String>,
+    pub(super) image_cache: HashMap<String, Option<Arc<Image>>>,
+    pub(super) image_cache_order: VecDeque<String>,
+    pub(super) shimmer_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -120,83 +139,29 @@ impl ChatPane {
             approval_focus,
             approval_input,
             selected_approval_idx: 0,
+            question_choices: HashMap::new(),
+            question_inputs: HashMap::new(),
+            question_input_subs: Vec::new(),
             last_approval_request_id: None,
             last_chat_id: None,
             follow_bottom: FollowBottomState::new(),
             expanded_thoughts: HashSet::new(),
-            expanded_rollups: HashSet::new(),
-            collapsed_live_rollups: HashSet::new(),
             expanded_prompts: HashSet::new(),
             expanded_shells: HashSet::new(),
             expanded_diffs: HashSet::new(),
             expanded_tool_groups: HashSet::new(),
+            collapsed_image_strips: HashSet::new(),
+            image_cache: HashMap::new(),
+            image_cache_order: VecDeque::new(),
+            shimmer_task: None,
             _subscriptions: vec![state_sub, find_sub, approval_sub],
         }
     }
 
-    pub(super) fn step_find_match(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let total = self.find_matches.len();
-        if total == 0 {
-            return;
-        }
-        let next = if delta >= 0 {
-            (self.find_match_idx + 1) % total
-        } else {
-            (self.find_match_idx + total - 1) % total
-        };
-        self.find_match_idx = next;
-        if let Some(found) = self.find_matches.get(next) {
-            self.follow_bottom.pause();
-            self.scroll_handle.scroll_to_item(found.turn_idx);
-        }
-        cx.notify();
-    }
-
-    fn highlight_for(&self, item_idx: usize, active_item_idx: Option<usize>) -> FindHighlight {
-        if self.find_matches.is_empty() {
-            return FindHighlight::default();
-        }
-        let is_match = self.find_matches.iter().any(|m| m.item_idx == item_idx);
-        FindHighlight {
-            is_match,
-            is_active: is_match && active_item_idx == Some(item_idx),
-        }
-    }
-
-    fn sync_find_cache(
-        &mut self,
-        chat_id: Option<&str>,
-        revision: u64,
-        loaded: Option<&LoadedChat>,
-        query: &str,
-    ) {
-        if query.is_empty() {
-            self.find_matches.clear();
-            self.find_cache_key = None;
-            return;
-        }
-        let should_scroll = match &self.find_cache_key {
-            Some((prev_chat, _, prev_query)) => {
-                prev_chat.as_deref() != chat_id || prev_query != query
-            }
-            None => true,
-        };
-        let key = (chat_id.map(str::to_owned), revision, query.to_owned());
-        if self.find_cache_key.as_ref() == Some(&key) {
-            return;
-        }
-        self.find_matches = collect_find_matches(loaded, query);
-        self.find_cache_key = Some(key);
-        if self.find_match_idx >= self.find_matches.len() {
-            self.find_match_idx = 0;
-        }
-        if should_scroll && let Some(found) = self.find_matches.get(self.find_match_idx) {
-            self.follow_bottom.pause();
-            self.scroll_handle.scroll_to_item(found.turn_idx);
-        }
-    }
-
     fn submit_pending_approval_alternative(&mut self, win: &mut Window, cx: &mut Context<Self>) {
+        if self.submit_pending_question_answer(win, cx) {
+            return;
+        }
         let target = {
             let s = self.state.read(cx);
             let chat_id = resolve_slot_chat_id(s, self.slot);
@@ -208,19 +173,6 @@ impl ChatPane {
         if let Some(target) = target {
             deny_and_send_alternative(&self.state, &target, &self.approval_input, win, cx);
         }
-    }
-
-    fn clear_transient_state(&mut self) {
-        self.expanded_thoughts.clear();
-        self.expanded_rollups.clear();
-        self.collapsed_live_rollups.clear();
-        self.expanded_prompts.clear();
-        self.expanded_shells.clear();
-        self.expanded_diffs.clear();
-        self.expanded_tool_groups.clear();
-        self.selected_approval_idx = 0;
-        self.last_approval_request_id = None;
-        self.follow_bottom.reset();
     }
 }
 
@@ -255,8 +207,10 @@ impl Render for ChatPane {
         if self.last_approval_request_id != pending_approval_id {
             self.last_approval_request_id = pending_approval_id;
             self.selected_approval_idx = 0;
+            self.question_choices.clear();
             self.approval_input
                 .update(cx, |inp, cx| inp.set_value("", window, cx));
+            self.sync_question_inputs(chat_id.as_deref(), window, cx);
         }
         if show_find {
             let s = self.state.read(cx);
@@ -271,20 +225,63 @@ impl Render for ChatPane {
             .get(self.find_match_idx)
             .map(|m| m.item_idx);
 
+        let has_live_work = {
+            let s = self.state.read(cx);
+            chat_id
+                .as_deref()
+                .and_then(|id| s.chat_pages.get(id))
+                .is_some_and(chat_has_live_work)
+        };
+        self.sync_shimmer_timer(has_live_work, cx);
+        let shimmer_phase = if has_live_work {
+            shimmer_phase_now()
+        } else {
+            0.0
+        };
+
         let s = self.state.read(cx);
-        let palette = SagePalette::for_ui_theme(s.theme);
+        let palette = s.palette();
         let is_split = s.split_chats.is_some();
         let loaded = chat_id.as_deref().and_then(|id| s.chat_pages.get(id));
-        let hdr = is_split.then(|| {
-            render_header(
-                &self.state,
-                self.slot,
-                s,
-                chat_id.as_deref(),
-                loaded,
-                &palette,
-            )
+        let owns_overview = s.overlay == Some(ActiveOverlay::Overview)
+            && if is_split {
+                chat_id.is_some() && s.active_chat_id == chat_id
+            } else {
+                self.slot == ChatSlot::Primary
+            };
+        let active_sub = s.active_subagent.as_ref().and_then(|sub| {
+            (chat_id.as_deref() == Some(sub.parent_chat_id.as_str())).then(|| sub.clone())
         });
+        let return_pill = s
+            .return_thread
+            .clone()
+            .filter(|ret| chat_id.as_deref() == Some(ret.target_chat_id.as_str()));
+        let parent_title = loaded
+            .map(|l| l.page.title.as_str().to_owned())
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or_else(|| "Parent chat".to_owned());
+        let harness_brand = loaded
+            .and_then(|l| l.page.sessions.as_slice().last())
+            .and_then(|sess| {
+                s.harnesses
+                    .iter()
+                    .find(|h| {
+                        h.binding_id.as_deref() == Some(sess.binding_id.as_str())
+                            || h.id == sess.binding_id.as_str()
+                    })
+                    .and_then(|h| h.brand)
+            })
+            .or_else(|| s.selected_harness().and_then(|h| h.brand));
+        let active_pid = s.active_project.as_ref().map(|p| p.id.clone());
+        let hdr = Some(render_header(
+            &self.state,
+            self.slot,
+            s,
+            chat_id.as_deref(),
+            loaded,
+            is_split,
+            &palette,
+        ));
         let project_label = if s.is_active_project_private() {
             "Choose project".into()
         } else {
@@ -300,74 +297,30 @@ impl Render for ChatPane {
             project_label,
             harness_label,
         };
-        let body: AnyElement = match loaded {
-            Some(chat) if !chat.view.turns.is_empty() => {
-                let chat_running = chat.view.cancellable_turn_id.is_some();
-                let pending_approval = latest_pending_permission_item(chat);
-                let mut scroll = v_flex()
-                    .id(SharedString::from(format!("chat-scroll-{slot_tag}")))
-                    .size_full()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll_handle)
-                    .py(px(20.0))
-                    .gap(px(20.0));
-                let total_turns = chat.view.turns.len();
-                let newest_turn_id = chat.page.turns.as_slice().first().map(|t| t.id.as_str());
-                self.follow_bottom.sync(&self.scroll_handle, newest_turn_id);
-                let mut base_item_idx = 0usize;
-                for (display_idx, (vm, proj)) in chat
-                    .view
-                    .turns
-                    .iter()
-                    .zip(chat.page.turns.as_slice().iter())
-                    .rev()
-                    .enumerate()
-                {
-                    scroll = scroll.child(
-                        div()
-                            .flex_shrink_0()
-                            .w_full()
-                            .max_w(px(768.0))
-                            .mx_auto()
-                            .px(px(16.0))
-                            .child(render_turn(
-                                self,
-                                vm,
-                                proj,
-                                &TurnRenderCtx {
-                                    chat_id: chat_id.as_deref(),
-                                    chat_running,
-                                    is_latest_turn: display_idx + 1 == total_turns,
-                                    base_item_idx,
-                                    active_item_idx,
-                                },
-                                &palette,
-                                &pane,
-                            )),
-                    );
-                    base_item_idx += proj.items.as_slice().len();
-                }
-                v_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .child(
-                        div()
-                            .relative()
-                            .flex_1()
-                            .min_h_0()
-                            .w_full()
-                            .child(scroll)
-                            .vertical_scrollbar(&self.scroll_handle),
-                    )
-                    .when_some(pending_approval, |col, item| {
-                        col.child(render_docked_approval_card(self, item, &pane, &palette))
-                    })
-                    .child(self.composer.clone())
-                    .into_any_element()
+        let body: AnyElement = if let Some(sub) = active_sub {
+            render_subagent_transcript_view(&sub, &parent_title, &self.state, &palette)
+        } else {
+            match loaded {
+                Some(chat) if !chat.view.turns.is_empty() => render_loaded_chat_body(
+                    self,
+                    &LoadedChatBodyProps {
+                        chat,
+                        chat_id: chat_id.as_deref(),
+                        harness_brand,
+                        active_pid: active_pid.as_deref(),
+                        active_item_idx,
+                        shimmer_phase,
+                        state_snap: s,
+                    },
+                    &palette,
+                    &pane,
+                ),
+                _ => render_draft_view(&draft_props, &self.state, &self.composer, &palette),
             }
-            _ => render_draft_view(&draft_props, &self.state, &self.composer, &palette),
         };
+
+        let overview_el =
+            owns_overview.then(|| render_chat_overview_overlay(&self.state, slot_tag, palette, cx));
 
         let focus_st = self.state.clone();
         let focus_cid = chat_id;
@@ -386,6 +339,13 @@ impl Render for ChatPane {
                 }
             })
             .when_some(hdr, |this, header| this.child(header))
+            .when_some(return_pill, |this, origin| {
+                this.child(render_return_thread_banner(
+                    origin.title,
+                    &self.state,
+                    &palette,
+                ))
+            })
             .child(
                 v_flex()
                     .flex_1()
@@ -402,7 +362,8 @@ impl Render for ChatPane {
                             &palette,
                             &pane,
                         ))
-                    }),
+                    })
+                    .when_some(overview_el, |d, ov| d.child(ov)),
             )
     }
 }

@@ -143,7 +143,7 @@ pub(super) fn render_tab_strip(
     });
 
     h_flex()
-        .h(px(35.0))
+        .h(px(44.0))
         .w_full()
         .items_center()
         .flex_shrink_0()

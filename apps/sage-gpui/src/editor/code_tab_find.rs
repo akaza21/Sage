@@ -49,7 +49,7 @@ impl CodeTabView {
         if self.find_matches.is_empty() || self.active_match_idx >= self.find_matches.len() {
             self.active_match_idx = 0;
         }
-        let palette = SagePalette::for_ui_theme(self.state.read(cx).theme);
+        let palette = self.state.read(cx).palette();
         let decs = build_match_decorations(&self.find_matches, self.active_match_idx, palette);
         self.match_decorations.set(decs, cx);
     }
@@ -74,7 +74,7 @@ impl CodeTabView {
         let pos = byte_offset_to_position(&content, target_start);
         self.editor
             .update(cx, |ed, cx| ed.set_cursor_position(pos, window, cx));
-        let palette = SagePalette::for_ui_theme(self.state.read(cx).theme);
+        let palette = self.state.read(cx).palette();
         let decs = build_match_decorations(&self.find_matches, self.active_match_idx, palette);
         self.match_decorations.set(decs, cx);
         cx.notify();

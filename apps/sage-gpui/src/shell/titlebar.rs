@@ -1,10 +1,10 @@
 //! Exact `40px` workbench TitleBar matching Sage's Agent & Editor chrome.
 
 use gpui::{
-    App, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _,
-    div, prelude::FluentBuilder as _, px,
+    App, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Disableable as _, Icon, IconName, TitleBar, h_flex};
+use gpui_component::{Icon, IconName, TitleBar, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::chat::WorkbenchWindowMode;
 
@@ -13,7 +13,7 @@ use crate::theme::SagePalette;
 
 pub(crate) use super::titlebar_parts::toggle_theme;
 use super::titlebar_parts::{
-    MOD_KEY, active_title, chrome_btn, editor_command_center_label, overview_count,
+    MOD_KEY, active_title, chrome_icon_btn, editor_command_center_label, overview_count,
     render_editor_center, render_mode_toggle, svg_chrome_btn,
 };
 
@@ -34,11 +34,13 @@ fn render_left(
         state.clone(),
     );
 
-    let sidebar_icon = if collapsed {
-        IconName::PanelLeftOpen
+    let left_svg = if collapsed {
+        "chrome/panel-left.svg"
     } else {
-        IconName::PanelLeftClose
+        "chrome/panel-left-open-filled.svg"
     };
+    let can_back = snap.can_navigate_back();
+    let can_fwd = snap.can_navigate_forward();
     h_flex()
         .flex_1()
         .min_w_0()
@@ -52,12 +54,14 @@ fn render_left(
                 .gap(px(2.0))
                 .occlude()
                 .child(
-                    chrome_btn(
+                    svg_chrome_btn(
                         "titlebar-toggle-sidebar",
-                        Icon::new(sidebar_icon).size(px(16.0)),
-                        palette.text_secondary,
+                        left_svg,
+                        16.0,
+                        !collapsed,
+                        format!("Toggle sidebar ({MOD_KEY}+B)"),
+                        palette,
                     )
-                    .tooltip(format!("Toggle sidebar ({MOD_KEY}+B)"))
                     .on_click(move |_, _, cx| {
                         side_st.update(cx, |s, cx| {
                             s.sidebar_collapsed = !s.sidebar_collapsed;
@@ -66,33 +70,48 @@ fn render_left(
                     }),
                 )
                 .child(
-                    chrome_btn(
+                    chrome_icon_btn(
                         "titlebar-nav-back",
-                        Icon::new(IconName::ArrowLeft).size(px(16.0)),
+                        Icon::new(IconName::ArrowLeft).size(px(15.0)),
                         palette.text_muted,
+                        false,
+                        !can_back,
+                        "Back (Alt+Left)",
+                        palette,
                     )
-                    .disabled(!snap.can_navigate_back())
-                    .tooltip("Back (Alt+Left)")
-                    .on_click(move |_, _, cx| back_st.update(cx, |s, cx| s.navigate_back(cx))),
+                    .when(can_back, |b| {
+                        b.on_click(move |_, _, cx| {
+                            back_st.update(cx, |s, cx| s.navigate_back(cx));
+                        })
+                    }),
                 )
                 .child(
-                    chrome_btn(
+                    chrome_icon_btn(
                         "titlebar-nav-forward",
-                        Icon::new(IconName::ArrowRight).size(px(16.0)),
+                        Icon::new(IconName::ArrowRight).size(px(15.0)),
                         palette.text_muted,
+                        false,
+                        !can_fwd,
+                        "Forward (Alt+Right)",
+                        palette,
                     )
-                    .disabled(!snap.can_navigate_forward())
-                    .tooltip("Forward (Alt+Right)")
-                    .on_click(move |_, _, cx| fwd_st.update(cx, |s, cx| s.navigate_forward(cx))),
+                    .when(can_fwd, |b| {
+                        b.on_click(move |_, _, cx| {
+                            fwd_st.update(cx, |s, cx| s.navigate_forward(cx));
+                        })
+                    }),
                 )
                 .when(is_agent && collapsed, |row| {
                     row.child(
-                        chrome_btn(
+                        chrome_icon_btn(
                             "titlebar-chat-search",
-                            Icon::new(IconName::Search).size(px(16.0)),
+                            Icon::new(IconName::Search).size(px(15.0)),
                             palette.text_secondary,
+                            false,
+                            false,
+                            format!("Search chats ({MOD_KEY}+K)"),
+                            palette,
                         )
-                        .tooltip(format!("Search chats ({MOD_KEY}+K)"))
                         .on_click(move |_, _, cx| {
                             search_st.update(cx, |s, cx| {
                                 s.overlay = Some(ActiveOverlay::ChatSearch);
@@ -101,15 +120,18 @@ fn render_left(
                         }),
                     )
                     .child(
-                        chrome_btn(
+                        chrome_icon_btn(
                             "titlebar-new-chat",
                             Icon::new(AssetIcon::SquarePen).size(px(15.0)),
                             palette.text_secondary,
+                            false,
+                            false,
+                            format!("New chat ({MOD_KEY}+N)"),
+                            palette,
                         )
-                        .tooltip(format!("New chat ({MOD_KEY}+N)"))
                         .on_click(move |_, _, cx| {
                             new_st.update(cx, |s, cx| {
-                                s.create_chat_in_active_project(cx);
+                                s.create_projectless_new_chat(cx);
                             });
                         }),
                     )
@@ -174,9 +196,12 @@ fn render_right(
                         )
                         .on_click(move |_, _, cx| {
                             ov_st.update(cx, |s, cx| {
-                                s.overlay = (s.overlay != Some(ActiveOverlay::Overview))
-                                    .then_some(ActiveOverlay::Overview);
-                                cx.notify();
+                                if s.overlay == Some(ActiveOverlay::Overview) {
+                                    s.dismiss_overview_for_active_turn(cx);
+                                } else {
+                                    s.overlay = Some(ActiveOverlay::Overview);
+                                    cx.notify();
+                                }
                             });
                         }),
                     )
@@ -242,7 +267,7 @@ fn render_right(
                 svg_chrome_btn(
                     "titlebar-toggle-bottom-panel",
                     "chrome/panel-bottom.svg",
-                    14.0,
+                    16.0,
                     terminal_open,
                     format!("Toggle Bottom Panel ({MOD_KEY}+J)"),
                     palette,
@@ -271,7 +296,7 @@ fn render_right(
 /// Renders the `40px` TitleBar matching Sage's Agent and Editor chrome.
 pub(crate) fn render_titlebar(state: &Entity<WorkbenchState>, cx: &App) -> impl IntoElement {
     let snap = state.read(cx);
-    let palette = SagePalette::for_ui_theme(snap.theme);
+    let palette = snap.palette();
     let is_agent = snap.window_mode == WorkbenchWindowMode::Agent;
     let editor_center = (!is_agent)
         .then(|| render_editor_center(state, editor_command_center_label(snap), palette));

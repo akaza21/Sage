@@ -1,45 +1,53 @@
-//! Chat actions popover (`S03–S04`) and Move-to-project submenu.
+//! Codex-style right-click Chat context menu with side-by-side cascading `Move to project >`
+//! and `Sidebar enrichment >` submenus on desktop (stacking back cleanly on narrow viewports).
 
 use gpui::{
-    App, Div, Entity, InteractiveElement as _, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    Div, Entity, InteractiveElement as _, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, IconName, h_flex};
+use gpui_component::scroll::ScrollableElement as _;
+use gpui_component::{Icon, IconName, h_flex, v_flex};
+use sage_workbench_store::SidebarEnrichment;
 
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
 use super::AgentSidebar;
-use super::actions::{
-    archive_chat_with_undo, mark_chat_unread_action, open_chat_to_side_in_project, toggle_pin_chat,
+use super::menus::{
+    ChatActionTarget, ChatOp, ChatSubmenu, SidebarPopover, card, menu_row, run_chat_op, sep,
+    switch_row,
 };
-use super::menus::{ChatActionTarget, SidebarPopover, card, menu_row, sep};
 
-#[derive(Clone, Copy)]
-enum ChatOp {
-    OpenSide,
-    Pin,
-    Done,
-    Move,
-    Rename,
-    Unread,
-    Archive,
+pub(super) struct ChatMenuCtx<'a> {
+    pub(super) target: &'a ChatActionTarget,
+    pub(super) submenu: ChatSubmenu,
+    pub(super) anchor: (f32, f32),
+    pub(super) narrow: bool,
+    pub(super) enrichment: SidebarEnrichment,
+    pub(super) projects: &'a [(String, String)],
 }
 
 pub(super) fn render_chat_menu(
-    target: &ChatActionTarget,
-    move_sub: bool,
+    menu: &ChatMenuCtx<'_>,
     state: &Entity<WorkbenchState>,
     sidebar: &Entity<AgentSidebar>,
-    projects: &[(String, String)],
     palette: SagePalette,
 ) -> Div {
-    let mut box_el = card(224.0, palette);
-    if move_sub {
-        return render_move_submenu(box_el, target, state, sidebar, projects, palette);
+    let target = menu.target;
+    let submenu = menu.submenu;
+    let anchor = menu.anchor;
+    let sub_card = match submenu {
+        ChatSubmenu::Move => Some(render_move_submenu(menu, state, sidebar, palette)),
+        ChatSubmenu::Enrichment => Some(render_enrichment_submenu(menu, state, sidebar, palette)),
+        ChatSubmenu::None => None,
+    };
+    if menu.narrow
+        && let Some(sub) = sub_card
+    {
+        return sub;
     }
 
-    box_el = box_el.child(
+    let mut box_el = card(224.0, palette).child(
         div()
             .px(px(8.0))
             .py(px(3.0))
@@ -100,12 +108,28 @@ pub(super) fn render_chat_menu(
             false,
         ),
         (
+            "ca-copy",
+            IconName::Copy,
+            "Copy title",
+            "",
+            ChatOp::CopyTitle,
+            false,
+        ),
+        (
             "ca-unr",
             IconName::Bell,
             "Mark unread",
             "",
             ChatOp::Unread,
             false,
+        ),
+        (
+            "ca-enr",
+            IconName::Settings,
+            "Sidebar enrichment",
+            "›",
+            ChatOp::Enrichment,
+            true,
         ),
         (
             "ca-arc",
@@ -124,7 +148,7 @@ pub(super) fn render_chat_menu(
         let st = state.clone();
         let sb = sidebar.clone();
         let t = target.clone();
-        box_el = box_el.child(menu_row(
+        let row = menu_row(
             id,
             icon,
             label,
@@ -132,26 +156,43 @@ pub(super) fn render_chat_menu(
             palette.text_body,
             palette,
             move |_, win, cx| {
-                run_chat_op(op, &t, &st, &sb, win, cx);
+                run_chat_op(op, &t, anchor, &st, &sb, win, cx);
             },
-        ));
+        );
+        box_el = box_el.child(row);
     }
-    box_el
+
+    if let Some(sub) = sub_card {
+        let top_pad = match submenu {
+            ChatSubmenu::Move => 96.0,
+            ChatSubmenu::Enrichment => 180.0,
+            ChatSubmenu::None => 0.0,
+        };
+        h_flex()
+            .items_start()
+            .gap(px(5.0))
+            .child(box_el)
+            .child(div().pt(px(top_pad)).child(sub))
+    } else {
+        box_el
+    }
 }
 
-fn render_move_submenu(
-    mut box_el: Div,
-    target: &ChatActionTarget,
-    state: &Entity<WorkbenchState>,
+fn submenu_card(
+    width: f32,
+    back_id: &'static str,
+    title: &'static str,
+    menu: &ChatMenuCtx<'_>,
     sidebar: &Entity<AgentSidebar>,
-    projects: &[(String, String)],
     palette: SagePalette,
 ) -> Div {
-    let back_sb = sidebar.clone();
-    let back_target = target.clone();
-    box_el = box_el
-        .child(menu_row(
-            "ca-back",
+    let mut box_el = card(width, palette);
+    if menu.narrow {
+        let back_sb = sidebar.clone();
+        let back_target = menu.target.clone();
+        let anchor = menu.anchor;
+        box_el = box_el.child(menu_row(
+            back_id,
             IconName::ChevronLeft,
             "Back",
             "",
@@ -162,24 +203,110 @@ fn render_move_submenu(
                     this.set_popover(
                         Some(SidebarPopover::ChatActions {
                             target: back_target.clone(),
-                            move_sub: false,
+                            submenu: ChatSubmenu::None,
+                            anchor,
                         }),
                         window,
                         cx,
                     );
                 });
             },
-        ))
-        .child(
-            div()
-                .px(px(8.0))
-                .py(px(4.0))
-                .text_size(px(11.0))
-                .text_color(palette.text_muted)
-                .child("Move to project"),
-        );
+        ));
+    }
+    box_el.child(
+        div()
+            .px(px(8.0))
+            .py(px(3.0))
+            .text_size(px(11.0))
+            .text_color(palette.text_muted)
+            .child(title),
+    )
+}
 
-    for (dst_id, dst_name) in projects {
+fn render_enrichment_submenu(
+    menu: &ChatMenuCtx<'_>,
+    state: &Entity<WorkbenchState>,
+    sidebar: &Entity<AgentSidebar>,
+    palette: SagePalette,
+) -> Div {
+    let enrichment = menu.enrichment;
+    let mut box_el = submenu_card(
+        216.0,
+        "ce-back",
+        "Sidebar enrichment",
+        menu,
+        sidebar,
+        palette,
+    );
+
+    type EnrichmentToggle = (&'static str, &'static str, bool, fn(&mut SidebarEnrichment));
+    let toggles: [EnrichmentToggle; 6] = [
+        ("ce-proj", "Project name", enrichment.show_project, |e| {
+            e.show_project = !e.show_project
+        }),
+        ("ce-dev", "Device name", enrichment.show_device, |e| {
+            e.show_device = !e.show_device
+        }),
+        ("ce-pr", "Linked PR badge", enrichment.show_pr, |e| {
+            e.show_pr = !e.show_pr
+        }),
+        ("ce-har", "Harness logo", enrichment.show_harness, |e| {
+            e.show_harness = !e.show_harness
+        }),
+        ("ce-diff", "Diff stats", enrichment.show_diff_stats, |e| {
+            e.show_diff_stats = !e.show_diff_stats
+        }),
+        (
+            "ce-hov",
+            "Hover overview",
+            enrichment.show_hover_overview,
+            |e| e.show_hover_overview = !e.show_hover_overview,
+        ),
+    ];
+
+    for (id, label, on, flip) in toggles {
+        let st = state.clone();
+        box_el = box_el.child(switch_row(id, label, on, palette, move |_, _, cx| {
+            st.update(cx, |s, cx| {
+                let mut next = s.sidebar_enrichment;
+                flip(&mut next);
+                s.set_sidebar_enrichment(next, cx);
+            });
+        }));
+    }
+
+    let settings_st = state.clone();
+    let settings_sb = sidebar.clone();
+    box_el.child(sep(palette)).child(menu_row(
+        "ce-rename-dev",
+        IconName::Settings,
+        "Rename this device…",
+        "",
+        palette.text_secondary,
+        palette,
+        move |_, _, cx| {
+            settings_sb.update(cx, |this, cx| this.close_popover(cx));
+            settings_st.update(cx, |s, cx| s.open_settings(cx));
+        },
+    ))
+}
+
+fn render_move_submenu(
+    menu: &ChatMenuCtx<'_>,
+    state: &Entity<WorkbenchState>,
+    sidebar: &Entity<AgentSidebar>,
+    palette: SagePalette,
+) -> Div {
+    let target = menu.target;
+    let projects = menu.projects;
+    let mut box_el = submenu_card(212.0, "ca-back", "Move to project", menu, sidebar, palette);
+    let mut scroll = v_flex()
+        .id("mv-project-scroll")
+        .max_h(px(260.0))
+        .gap(px(2.0))
+        .overflow_y_scrollbar();
+
+    for (dst_id, dst_name) in projects.iter().take(64) {
         let is_cur = *dst_id == target.project_id;
         let st = state.clone();
         let sb = sidebar.clone();
@@ -187,10 +314,10 @@ fn render_move_submenu(
         let dst = dst_id.clone();
         let cid = target.chat_id.clone();
         let name = dst_name.clone();
-        box_el = box_el.child(
+        scroll = scroll.child(
             h_flex()
                 .id(SharedString::from(format!("mv-{dst_id}")))
-                .h(px(30.0))
+                .h(px(29.0))
                 .px(px(8.0))
                 .gap(px(8.0))
                 .rounded(px(6.0))
@@ -242,64 +369,6 @@ fn render_move_submenu(
                 }),
         );
     }
+    box_el = box_el.child(scroll);
     box_el
-}
-
-fn run_chat_op(
-    op: ChatOp,
-    target: &ChatActionTarget,
-    state: &Entity<WorkbenchState>,
-    sidebar: &Entity<AgentSidebar>,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let mut close = true;
-    match op {
-        ChatOp::OpenSide => {
-            open_chat_to_side_in_project(state, &target.project_id, &target.chat_id, cx);
-        }
-        ChatOp::Pin => toggle_pin_chat(state, &target.project_id, &target.chat_id, cx),
-        ChatOp::Done => state.update(cx, |s, cx| s.toggle_done_chat(&target.chat_id, cx)),
-        ChatOp::Move => {
-            close = false;
-            sidebar.update(cx, |sb, cx| {
-                sb.set_popover(
-                    Some(SidebarPopover::ChatActions {
-                        target: target.clone(),
-                        move_sub: true,
-                    }),
-                    window,
-                    cx,
-                );
-            });
-        }
-        ChatOp::Rename => {
-            close = false;
-            sidebar.update(cx, |sb, cx| {
-                sb.start_rename(
-                    target.project_id.clone(),
-                    target.chat_id.clone(),
-                    target.title.clone(),
-                    window,
-                    cx,
-                );
-            });
-        }
-        ChatOp::Unread => {
-            mark_chat_unread_action(state, &target.chat_id, cx);
-            sidebar.update(cx, |sb, cx| sb.refresh_chat_statuses(cx));
-        }
-        ChatOp::Archive => {
-            archive_chat_with_undo(
-                state,
-                &target.project_id,
-                &target.chat_id,
-                &target.title,
-                cx,
-            );
-        }
-    }
-    if close {
-        sidebar.update(cx, |sb, cx| sb.close_popover(cx));
-    }
 }

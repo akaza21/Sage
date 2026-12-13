@@ -161,8 +161,8 @@ pub struct ToolRunGroup<'a> {
     pub items: Vec<&'a ItemProjection>,
 }
 
-/// Groups consecutive tool-call items belonging to the same family while preserving order.
-/// Shell commands are kept individual so each command renders as its own collapsible flat row.
+/// Groups consecutive tool-call items belonging to the same family while preserving order
+/// (including consecutive shell commands into `"Ran N commands"`).
 pub fn group_tool_runs<'a>(items: &[&'a ItemProjection]) -> Vec<ToolRunGroup<'a>> {
     let mut groups: Vec<ToolRunGroup<'a>> = Vec::new();
     for &item in items {
@@ -170,8 +170,7 @@ pub fn group_tool_runs<'a>(items: &[&'a ItemProjection]) -> Vec<ToolRunGroup<'a>
             continue;
         };
         let fam = tool_family(presentation);
-        if fam != ToolFamily::Shell
-            && let Some(last) = groups.last_mut()
+        if let Some(last) = groups.last_mut()
             && last.family == fam
         {
             last.items.push(item);

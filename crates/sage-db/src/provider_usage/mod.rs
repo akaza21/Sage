@@ -139,7 +139,29 @@ impl ProviderUsageStore {
         Ok(())
     }
 
-    #[cfg(test)]
+    /// Clears persisted quota snapshot and windows for a harness (e.g. after explicit sign-out or API billing).
+    pub fn clear_harness_quota(&self, harness_id: &str) -> AppResult<()> {
+        let harness_id = harness_id.trim();
+        if harness_id.is_empty() {
+            return Ok(());
+        }
+        let mut conn = self.lock();
+        let tx = conn.transaction().db()?;
+        tx.execute(
+            "DELETE FROM harness_quota_windows WHERE harness_id = ?1",
+            params![harness_id],
+        )
+        .db()?;
+        tx.execute(
+            "DELETE FROM harness_quota_snapshots WHERE harness_id = ?1",
+            params![harness_id],
+        )
+        .db()?;
+        tx.commit().db()?;
+        Ok(())
+    }
+
+    /// Merges a single live quota window into SQLite without removing or re-stamping sibling windows.
     pub fn merge_quota_window(
         &self,
         harness_id: &str,

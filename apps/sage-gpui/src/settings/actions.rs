@@ -8,7 +8,7 @@ use super::SettingsView;
 use super::nav::SettingsSection;
 use crate::runtime::{BackendRuntime, ExternalVaultProvider, probe_external_vault_clis};
 use crate::state::WorkbenchState;
-use crate::theme::apply_sage_theme;
+use crate::theme::DarkThemePreset;
 
 pub(super) fn harness_signature(harnesses: &[HarnessDefinition]) -> Vec<(String, String)> {
     harnesses
@@ -122,25 +122,35 @@ impl SettingsView {
         cx.notify();
     }
 
-    pub(super) fn apply_theme(
+    pub(super) fn apply_theme_preset(
         &mut self,
         next: UiTheme,
+        preset: DarkThemePreset,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let runtime = self.state.read(cx).runtime.clone();
-        let mut appearance = runtime.settings().ui_appearance().unwrap_or_default();
-        appearance.theme = next;
-        match runtime.settings().set_ui_appearance(appearance) {
-            Ok(_) => {
-                apply_sage_theme(next, Some(window), cx);
-                self.state.update(cx, |state, cx| {
-                    state.theme = next;
-                    cx.notify();
-                });
-                cx.notify();
-            }
-            Err(err) => self.push_pw_toast(format!("Failed to save theme: {err}"), true, cx),
+        self.state.update(cx, |state, cx| {
+            state.set_theme_and_preset(next, preset, Some(window), cx);
+        });
+        cx.notify();
+    }
+
+    pub(super) fn save_local_device_name(&mut self, cx: &mut Context<Self>) {
+        let raw = self.device_name_input.read(cx).value().trim().to_owned();
+        let custom = (!raw.is_empty()).then_some(raw);
+        self.state.update(cx, |s, cx| {
+            let _ = s.rename_local_device(custom.as_deref(), cx);
+        });
+    }
+
+    pub(super) fn reset_local_device_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (ok, detected) = self.state.update(cx, |s, cx| {
+            let ok = s.rename_local_device(None, cx);
+            (ok, s.local_device_name().to_owned())
+        });
+        if ok {
+            self.device_name_input
+                .update(cx, |inp, cx| inp.set_value(detected, window, cx));
         }
     }
 

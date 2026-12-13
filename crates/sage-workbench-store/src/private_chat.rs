@@ -319,12 +319,12 @@ pub(crate) fn list(database: &Database) -> AppResult<Vec<ProjectListItem>> {
     let connection = database.connection();
     let mut select = connection.prepare(&format!("SELECT p.id,p.last_opened_at,c.id,c.title,
         COALESCE(w.pinned,0),c.ordinal,w.status,c.updated_at,
-        EXISTS(SELECT 1 FROM chat_tabs WHERE chat_id=c.id), {}
+        EXISTS(SELECT 1 FROM chat_tabs WHERE chat_id=c.id), {}, {}
         FROM projects p JOIN chats c ON c.project_id=p.id
         JOIN {} owned ON owned.project_id=p.id AND owned.id=c.id
         LEFT JOIN workbench_tabs w ON w.id=c.id
         ORDER BY (p.id IS (SELECT active_project_id FROM app_state WHERE singleton=1)) DESC,c.updated_at DESC,c.id
-        LIMIT ?1", crate::chat_queries::CHAT_FINISHED_AT, visible_chat_set())).db()?;
+        LIMIT ?1", crate::chat_queries::CHAT_FINISHED_AT, crate::chat_queries::CHAT_LAST_BINDING_ID, visible_chat_set())).db()?;
     let rows = select
         .query_map([MAX_UNSCOPED_CHATS], |row| {
             let chat_id: String = row.get(2)?;
@@ -345,6 +345,7 @@ pub(crate) fn list(database: &Database) -> AppResult<Vec<ProjectListItem>> {
                         status: row.get(6)?,
                         updated_at: row.get(7)?,
                         finished_at: row.get(9)?,
+                        last_binding_id: row.get(10)?,
                     }]
                 } else {
                     vec![]

@@ -39,6 +39,7 @@ impl RuntimeFactory for PiNativeRuntimeFactory {
             root: Some(self.root),
             artifact_tools,
             launch_model: None,
+            launch_thinking: None,
         })))
     }
 }
@@ -48,6 +49,7 @@ struct InstalledPi {
     root: Option<sage_project::ProjectRootAuthority>,
     artifact_tools: bool,
     launch_model: Option<String>,
+    launch_thinking: Option<String>,
 }
 
 impl PiLaunch for InstalledPi {
@@ -56,6 +58,9 @@ impl PiLaunch for InstalledPi {
     }
     fn bind_launch_model(&mut self, model: Option<&str>) {
         self.launch_model = model.map(str::to_owned);
+    }
+    fn bind_launch_thinking(&mut self, thinking: Option<&str>) {
+        self.launch_thinking = thinking.map(str::to_owned);
     }
     fn revalidate_title(&self) -> Result<(), AdapterRuntimeError> {
         self.binding
@@ -72,6 +77,7 @@ impl PiLaunch for InstalledPi {
             root,
             self.artifact_tools,
             self.launch_model.as_deref(),
+            self.launch_thinking.as_deref(),
         )
     }
 }

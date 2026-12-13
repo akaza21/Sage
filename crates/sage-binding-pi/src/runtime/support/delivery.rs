@@ -72,6 +72,9 @@ impl PiRuntime {
                         RequestKind::SetModel
                             | RequestKind::SetThinkingLevel
                             | RequestKind::SetAutoCompaction
+                            | RequestKind::RefreshState
+                            | RequestKind::ThinkingLevels
+                            | RequestKind::Models
                             | RequestKind::Commands
                             | RequestKind::Native
                     )

@@ -1,31 +1,38 @@
-//! Exact `32px` chat list rows with non-overlapping sibling hover quick actions
-//! (`Columns2`, `Pin`/`PinOff`, `Archive`, `Ellipsis`), 3-bar accent working equalizer,
-//! inline rename editor, and right-click context menu.
+//! Enriched sidebar chat rows (official harness brand mark, project name, clickable
+//! device name, linked PR badge, urgency indicators, hover quick actions, inline rename,
+//! and Codex-style right-click context menu).
 
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, div,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::input::Input;
-use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
+use sage_domain::harness::HarnessBrand;
 use sage_domain::project::AgentRailChat;
 use sage_ui_model::{RailAttention, RailSessionStatus};
+use sage_workbench_store::{ChatPullRequest, SidebarEnrichment};
 
-use crate::theme::SagePalette;
+use crate::agent::brand_color;
+use crate::shell::display_chat_title;
+use crate::theme::{SagePalette, harness_brand_icon};
 
 use super::AgentSidebar;
-use super::actions::{
-    archive_chat_with_undo, format_relative_age, open_chat_to_side_in_project, toggle_pin_chat,
-};
-use super::menus::{ChatActionTarget, SidebarPopover};
+use super::actions::format_relative_age;
+use super::hover_popover::pr_state_style;
+use super::menus::{ChatActionTarget, ChatSubmenu, SidebarPopover};
+use super::row_actions::{RowQuickActionsProps, render_equalizer, render_row_quick_actions};
 
 pub(super) struct RowCtx<'a> {
     pub(super) scope: &'static str,
     pub(super) project_id: &'a str,
-    pub(super) subtitle: Option<&'a str>,
+    pub(super) project_name: Option<&'a str>,
+    pub(super) device_name: &'a str,
+    pub(super) harness_brand: Option<HarnessBrand>,
+    pub(super) linked_pr: Option<&'a ChatPullRequest>,
+    pub(super) diff_stats: Option<(u64, u64)>,
+    pub(super) enrichment: SidebarEnrichment,
     pub(super) indent: bool,
     pub(super) active_cid: Option<&'a str>,
     pub(super) split_ids: Option<(&'a str, &'a str)>,
@@ -34,78 +41,7 @@ pub(super) struct RowCtx<'a> {
     pub(super) now_ms: i64,
 }
 
-fn render_equalizer(palette: SagePalette) -> impl IntoElement {
-    h_flex()
-        .h(px(12.0))
-        .gap(px(2.0))
-        .items_end()
-        .child(
-            div()
-                .w(px(2.0))
-                .h(px(6.0))
-                .rounded_full()
-                .bg(palette.accent),
-        )
-        .child(
-            div()
-                .w(px(2.0))
-                .h(px(11.0))
-                .rounded_full()
-                .bg(palette.accent),
-        )
-        .child(
-            div()
-                .w(px(2.0))
-                .h(px(8.0))
-                .rounded_full()
-                .bg(palette.accent),
-        )
-}
-
 impl AgentSidebar {
-    fn render_rename_row(
-        &self,
-        pad_l: Pixels,
-        palette: SagePalette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        h_flex()
-            .min_h(px(32.0))
-            .pl(pad_l)
-            .pr(px(4.0))
-            .gap(px(4.0))
-            .items_center()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(Input::new(&self.rename_input).xsmall()),
-            )
-            .child(
-                Button::new("sb-ren-ok")
-                    .ghost()
-                    .xsmall()
-                    .compact()
-                    .icon(IconName::Check)
-                    .text_color(palette.success)
-                    .tooltip("Save")
-                    .on_click(cx.listener(|this, _, _, cx| this.commit_rename(cx))),
-            )
-            .child(
-                Button::new("sb-ren-no")
-                    .ghost()
-                    .xsmall()
-                    .compact()
-                    .icon(IconName::Close)
-                    .tooltip("Cancel")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.renaming_chat = None;
-                        cx.notify();
-                    })),
-            )
-            .into_any_element()
-    }
-
     pub(super) fn render_chat_row(
         &self,
         chat: &AgentRailChat,
@@ -114,12 +50,8 @@ impl AgentSidebar {
         palette: SagePalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let title = if chat.title.trim().is_empty() {
-            "Untitled chat".to_owned()
-        } else {
-            chat.title.clone()
-        };
-        let pad_l = if row.indent { px(26.0) } else { px(10.0) };
+        let title = display_chat_title(&chat.title);
+        let pad_l = if row.indent { px(24.0) } else { px(9.0) };
 
         if self
             .renaming_chat
@@ -146,11 +78,12 @@ impl AgentSidebar {
         } else {
             String::new()
         };
-        let strong = !is_done && (is_active || unread);
+        let strong = !is_done && (is_active || unread || approval);
         let sel_p = row.project_id.to_owned();
         let sel_c = chat.id.clone();
         let is_hovered = self.hovered_chat_id.as_deref() == Some(chat.id.as_str());
         let hover_cid = chat.id.clone();
+        let pr_hover_cid = chat.id.clone();
         let ctx_target = ChatActionTarget {
             project_id: row.project_id.to_owned(),
             chat_id: chat.id.clone(),
@@ -159,23 +92,167 @@ impl AgentSidebar {
             done: is_done,
         };
         let menu_target = ctx_target.clone();
-        let (st_side, st_pin, st_arc) =
-            (self.state.clone(), self.state.clone(), self.state.clone());
-        let (p_side, c_side) = (row.project_id.to_owned(), chat.id.clone());
-        let (p_pin, c_pin) = (row.project_id.to_owned(), chat.id.clone());
-        let (p_arc, c_arc, t_arc) = (row.project_id.to_owned(), chat.id.clone(), title.clone());
+        let st_dev = self.state.clone();
+        let brand_tint = brand_color(row.harness_brand, &palette);
+
+        let diff_stats = row
+            .enrichment
+            .show_diff_stats
+            .then_some(row.diff_stats)
+            .flatten();
+        let show_meta = (row.enrichment.show_project && row.project_name.is_some())
+            || (row.enrichment.show_device && !row.device_name.is_empty())
+            || (row.enrichment.show_pr && row.linked_pr.is_some())
+            || diff_stats.is_some()
+            || row.enrichment.show_harness;
+
+        let status_mark: AnyElement = if approval {
+            Icon::new(AssetIcon::ShieldAlert)
+                .size(px(14.0))
+                .text_color(palette.warning)
+                .into_any_element()
+        } else if working {
+            render_equalizer(palette).into_any_element()
+        } else if is_done {
+            Icon::new(IconName::CircleCheck)
+                .size(px(13.5))
+                .text_color(if is_active {
+                    palette.success
+                } else {
+                    palette.text_dim
+                })
+                .into_any_element()
+        } else if unread || row.show_badges {
+            div()
+                .size(px(6.0))
+                .rounded_full()
+                .bg(if unread || is_active {
+                    palette.accent
+                } else {
+                    palette.text_dim
+                })
+                .into_any_element()
+        } else {
+            div().size(px(6.0)).into_any_element()
+        };
+
+        let meta_row = show_meta.then(|| {
+            let dev_label = row.device_name.to_owned();
+            let dev_toast = format!("{} · Running locally", row.device_name);
+            let pr_url = row.linked_pr.map(|p| p.url.clone());
+            let pr_st = self.state.clone();
+            let meta_fg = if is_active || is_hovered || paired {
+                palette.text_muted
+            } else {
+                palette.text_dim
+            };
+            h_flex()
+                .w_full()
+                .gap(px(5.0))
+                .items_center()
+                .min_w_0()
+                .text_size(px(11.0))
+                .text_color(meta_fg)
+                .when(row.enrichment.show_project, |m| {
+                    m.when_some(row.project_name, |m, pname| {
+                        m.child(div().truncate().max_w(px(90.0)).child(pname.to_owned()))
+                    })
+                })
+                .when(row.enrichment.show_device && !dev_label.is_empty(), |m| {
+                    m.when(
+                        row.enrichment.show_project && row.project_name.is_some(),
+                        |m| m.child("·"),
+                    )
+                    .child(
+                        h_flex()
+                            .id(SharedString::from(format!("dev-{}-{}", row.scope, chat.id)))
+                            .gap(px(3.0))
+                            .items_center()
+                            .min_w_0()
+                            .cursor_pointer()
+                            .hover(move |s| s.text_color(palette.text_secondary))
+                            .on_click(move |_, _, cx| {
+                                cx.stop_propagation();
+                                let msg = dev_toast.clone();
+                                st_dev.update(cx, |s, cx| {
+                                    s.push_toast(msg, false);
+                                    cx.notify();
+                                });
+                            })
+                            .child(
+                                Icon::new(AssetIcon::Laptop)
+                                    .size(px(10.5))
+                                    .text_color(meta_fg),
+                            )
+                            .child(div().truncate().max_w(px(68.0)).child(dev_label)),
+                    )
+                })
+                .when_some(diff_stats, |m, (add, del)| {
+                    m.child(
+                        h_flex()
+                            .gap(px(3.0))
+                            .items_center()
+                            .text_size(px(10.0))
+                            .child(div().text_color(palette.diff_add).child(format!("+{add}")))
+                            .child(
+                                div()
+                                    .text_color(palette.diff_delete)
+                                    .child(format!("−{del}")),
+                            ),
+                    )
+                })
+                .child(div().flex_1().min_w_0())
+                .when(row.enrichment.show_pr, |m| {
+                    m.when_some(row.linked_pr, |m, pr| {
+                        let (_, pr_col) = pr_state_style(pr.state, palette);
+                        let cid_hover = pr_hover_cid.clone();
+                        let open_url = pr_url.clone();
+                        m.child(
+                            h_flex()
+                                .id(SharedString::from(format!("pr-{}-{}", row.scope, chat.id)))
+                                .px(px(4.5))
+                                .py(px(0.5))
+                                .gap(px(3.0))
+                                .rounded(px(4.0))
+                                .bg(palette.fill_soft)
+                                .items_center()
+                                .flex_shrink_0()
+                                .cursor_pointer()
+                                .on_hover(cx.listener(move |this, hov: &bool, _, cx| {
+                                    let next = hov.then(|| cid_hover.clone());
+                                    if this.hovered_pr_chat_id != next {
+                                        this.hovered_pr_chat_id = next;
+                                        cx.notify();
+                                    }
+                                }))
+                                .on_click(move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    if let Some(url) = open_url.clone() {
+                                        pr_st.update(cx, |s, cx| s.open_preview_url(url, cx));
+                                    }
+                                })
+                                .child(div().size(px(5.0)).rounded_full().bg(pr_col))
+                                .child(
+                                    div()
+                                        .text_size(px(10.0))
+                                        .text_color(palette.text_secondary)
+                                        .child(format!("#{}", pr.number)),
+                                ),
+                        )
+                    })
+                })
+                .when(row.enrichment.show_harness, |m| {
+                    m.child(harness_brand_icon(row.harness_brand, 12.0, brand_tint))
+                })
+        });
 
         h_flex()
             .id(SharedString::from(format!("row-{}-{}", row.scope, chat.id)))
-            .min_h(px(32.0))
+            .min_h(if show_meta { px(42.0) } else { px(32.0) })
             .pl(pad_l)
             .pr(px(4.0))
-            .py(if row.subtitle.is_some() {
-                px(4.0)
-            } else {
-                px(0.0)
-            })
-            .gap(px(4.0))
+            .py(if show_meta { px(5.0) } else { px(2.0) })
+            .gap(px(6.0))
             .rounded(px(8.0))
             .items_center()
             .when(is_active, |d| d.bg(palette.row_selected))
@@ -191,6 +268,7 @@ impl AgentSidebar {
                     }
                 } else if this.hovered_chat_id.as_deref() == Some(hover_cid.as_str()) {
                     this.hovered_chat_id = None;
+                    this.hovered_pr_chat_id = None;
                     true
                 } else {
                     false
@@ -201,11 +279,13 @@ impl AgentSidebar {
             }))
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |this, _, window, cx| {
+                cx.listener(move |this, ev: &gpui::MouseDownEvent, window, cx| {
+                    let pos = (f32::from(ev.position.x), f32::from(ev.position.y));
                     this.set_popover(
                         Some(SidebarPopover::ChatActions {
                             target: ctx_target.clone(),
-                            move_sub: false,
+                            submenu: ChatSubmenu::None,
+                            anchor: pos,
                         }),
                         window,
                         cx,
@@ -220,183 +300,92 @@ impl AgentSidebar {
                     )))
                     .flex_1()
                     .min_w_0()
-                    .gap(px(6.0))
+                    .gap(px(8.0))
                     .items_center()
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.open_chat(sel_p.clone(), sel_c.clone(), cx);
                     }))
-                    .when(is_done, |d| {
-                        d.child(
-                            Icon::new(IconName::CircleCheck)
-                                .size(px(13.0))
-                                .text_color(palette.success),
-                        )
-                    })
-                    .when(chat.pinned && !is_done, |d| {
-                        d.child(
-                            Icon::new(AssetIcon::Pin)
-                                .size(px(11.0))
-                                .text_color(palette.text_muted),
-                        )
-                    })
+                    .child(
+                        h_flex()
+                            .w(px(16.0))
+                            .flex_shrink_0()
+                            .items_center()
+                            .justify_center()
+                            .child(status_mark),
+                    )
                     .child(
                         v_flex()
                             .flex_1()
                             .min_w_0()
+                            .gap(px(1.5))
                             .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(13.0))
-                                    .font_weight(if unread {
-                                        FontWeight::MEDIUM
-                                    } else {
-                                        FontWeight::NORMAL
+                                h_flex()
+                                    .w_full()
+                                    .gap(px(5.0))
+                                    .items_center()
+                                    .when(chat.pinned && !is_done, |d| {
+                                        d.child(
+                                            Icon::new(AssetIcon::Pin)
+                                                .size(px(10.5))
+                                                .text_color(palette.text_dim),
+                                        )
                                     })
-                                    .text_color(if strong {
-                                        palette.text_primary
-                                    } else {
-                                        palette.text_secondary
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_size(px(12.8))
+                                            .font_weight(if unread || is_active {
+                                                FontWeight::MEDIUM
+                                            } else {
+                                                FontWeight::NORMAL
+                                            })
+                                            .text_color(if strong {
+                                                palette.text_primary
+                                            } else {
+                                                palette.text_secondary
+                                            })
+                                            .child(title),
+                                    )
+                                    .when(paired, |d| {
+                                        d.child(
+                                            Icon::new(AssetIcon::Columns2)
+                                                .size(px(11.5))
+                                                .text_color(palette.text_muted),
+                                        )
                                     })
-                                    .child(title),
+                                    .when(!is_hovered && !age.is_empty(), |d| {
+                                        d.child(
+                                            div()
+                                                .flex_shrink_0()
+                                                .text_size(px(10.5))
+                                                .text_color(if is_active || paired {
+                                                    palette.text_muted
+                                                } else {
+                                                    palette.text_dim
+                                                })
+                                                .child(age),
+                                        )
+                                    }),
                             )
-                            .when_some(row.subtitle, |d, sub| {
-                                d.child(
-                                    div()
-                                        .truncate()
-                                        .text_size(px(11.0))
-                                        .text_color(palette.text_muted)
-                                        .child(sub.to_owned()),
-                                )
-                            }),
-                    )
-                    .when(paired, |d| {
-                        d.child(
-                            Icon::new(AssetIcon::Columns2)
-                                .size(px(12.0))
-                                .text_color(palette.text_muted),
-                        )
-                    }),
+                            .when_some(meta_row, |col, m| col.child(m)),
+                    ),
             )
-            .when(!is_hovered, |d| {
-                d.child(
-                    h_flex()
-                        .flex_shrink_0()
-                        .pr(px(4.0))
-                        .gap(px(4.0))
-                        .items_center()
-                        .when(approval, |d| {
-                            d.child(div().size(px(7.0)).rounded_full().bg(palette.warning))
-                        })
-                        .when(working, |d| d.child(render_equalizer(palette)))
-                        .when(unread, |d| {
-                            d.child(div().size(px(7.0)).rounded_full().bg(palette.accent))
-                        })
-                        .when(!age.is_empty(), |d| {
-                            d.child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .text_color(palette.text_muted)
-                                    .child(age),
-                            )
-                        }),
-                )
-            })
             .when(is_hovered, |d| {
-                d.child(
-                    h_flex()
-                        .flex_shrink_0()
-                        .gap(px(1.0))
-                        .items_center()
-                        .child(
-                            Button::new(SharedString::from(format!(
-                                "qa-side-{}-{}",
-                                row.scope, chat.id
-                            )))
-                            .ghost()
-                            .xsmall()
-                            .compact()
-                            .size(px(22.0))
-                            .icon(Icon::new(AssetIcon::Columns2).size(px(12.5)))
-                            .text_color(palette.text_muted)
-                            .tooltip("Open to the side")
-                            .on_click(move |_, _, cx| {
-                                cx.stop_propagation();
-                                open_chat_to_side_in_project(&st_side, &p_side, &c_side, cx);
-                            }),
-                        )
-                        .child(
-                            Button::new(SharedString::from(format!(
-                                "qa-pin-{}-{}",
-                                row.scope, chat.id
-                            )))
-                            .ghost()
-                            .xsmall()
-                            .compact()
-                            .size(px(22.0))
-                            .icon(
-                                Icon::new(if chat.pinned {
-                                    AssetIcon::PinOff
-                                } else {
-                                    AssetIcon::Pin
-                                })
-                                .size(px(12.5)),
-                            )
-                            .text_color(palette.text_muted)
-                            .tooltip(if chat.pinned {
-                                "Unpin chat"
-                            } else {
-                                "Pin chat"
-                            })
-                            .on_click(move |_, _, cx| {
-                                cx.stop_propagation();
-                                toggle_pin_chat(&st_pin, &p_pin, &c_pin, cx);
-                            }),
-                        )
-                        .child(
-                            Button::new(SharedString::from(format!(
-                                "qa-arc-{}-{}",
-                                row.scope, chat.id
-                            )))
-                            .ghost()
-                            .xsmall()
-                            .compact()
-                            .size(px(22.0))
-                            .icon(Icon::new(AssetIcon::Archive).size(px(12.5)))
-                            .text_color(palette.text_muted)
-                            .tooltip("Archive chat")
-                            .on_click(move |_, _, cx| {
-                                cx.stop_propagation();
-                                archive_chat_with_undo(&st_arc, &p_arc, &c_arc, &t_arc, cx);
-                            }),
-                        )
-                        .child(
-                            Button::new(SharedString::from(format!(
-                                "act-{}-{}",
-                                row.scope, chat.id
-                            )))
-                            .ghost()
-                            .xsmall()
-                            .compact()
-                            .size(px(22.0))
-                            .icon(Icon::new(IconName::Ellipsis).size(px(12.5)))
-                            .text_color(palette.text_muted)
-                            .tooltip("More actions")
-                            .on_click(cx.listener(
-                                move |this, _, window, cx| {
-                                    cx.stop_propagation();
-                                    this.set_popover(
-                                        Some(SidebarPopover::ChatActions {
-                                            target: menu_target.clone(),
-                                            move_sub: false,
-                                        }),
-                                        window,
-                                        cx,
-                                    );
-                                },
-                            )),
-                        ),
-                )
+                d.child(render_row_quick_actions(
+                    RowQuickActionsProps {
+                        scope: row.scope,
+                        project_id: row.project_id,
+                        chat,
+                        is_done,
+                        menu_target: menu_target.clone(),
+                    },
+                    &self.state,
+                    palette,
+                    cx,
+                ))
             })
             .into_any_element()
     }

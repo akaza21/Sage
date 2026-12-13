@@ -25,7 +25,14 @@
       "externalItemId": "agent-message:3",
       "kind": "text",
       "lifecycle": "streaming",
-      "chunks": 20
+      "chunks": 19
+    },
+    {
+      "event": "item",
+      "externalItemId": "agent-message:3",
+      "kind": "text",
+      "lifecycle": "completed",
+      "text": "I'll read `notes.txt`, run the node command, and create `result.txt` now."
     },
     {
       "event": "item",
@@ -137,17 +144,17 @@
     },
     {
       "event": "item",
-      "externalItemId": "agent-message:3",
+      "externalItemId": "agent-message-1:3",
       "kind": "text",
       "lifecycle": "streaming",
       "chunks": 2
     },
     {
       "event": "item",
-      "externalItemId": "agent-message:3",
+      "externalItemId": "agent-message-1:3",
       "kind": "text",
       "lifecycle": "completed",
-      "text": "I'll read `notes.txt`, run the node command, and create `result.txt` now.PONG"
+      "text": "PONG"
     },
     { "event": "turn", "state": "completed" }
   ],

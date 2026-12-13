@@ -1,7 +1,7 @@
 use super::*;
 use crate::state::{TurnBinding, TurnStartFailure};
 
-const INVALID_REQUEST: i64 = -32600;
+pub(crate) const INVALID_REQUEST: i64 = -32600;
 
 pub(super) fn response<M: ResourceMapper + ?Sized>(
     adapter: &mut CodexAdapter,

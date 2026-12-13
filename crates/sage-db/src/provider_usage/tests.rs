@@ -450,3 +450,38 @@ fn aggregates_more_than_4096_weekly_turns_and_prunes_older_than_seven_days() {
         .expect("count rows");
     assert_eq!(total_rows, 4_501);
 }
+
+#[test]
+fn clear_harness_quota_removes_both_summary_and_windows() {
+    let store = ProviderUsageStore::open_in_memory().expect("open memory");
+    let now_ms = 10 * DAY_MS;
+    store
+        .record_harness_quota(&HarnessQuotaRecord {
+            harness_id: "antigravity-acp".into(),
+            plan: Some("Pro".into()),
+            limit_reached: false,
+            remaining_credits: Some(12.5),
+            updated_at_ms: now_ms,
+            windows: vec![QuotaWindowInput {
+                label: Some("5h · Gemini".into()),
+                window_minutes: 300,
+                used_percent: 25.0,
+                resets_at_ms: Some(1_800_000_000_000),
+            }],
+        })
+        .expect("record quota");
+    assert_eq!(store.query_summary(now_ms).unwrap().quotas.len(), 1);
+    store
+        .clear_harness_quota("antigravity-acp")
+        .expect("clear quota");
+    assert!(store.query_summary(now_ms).unwrap().quotas.is_empty());
+    let win_count: i64 = store
+        .lock()
+        .query_row(
+            "SELECT COUNT(*) FROM harness_quota_windows WHERE harness_id = 'antigravity-acp'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("count quota windows");
+    assert_eq!(win_count, 0);
+}

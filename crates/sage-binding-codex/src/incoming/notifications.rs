@@ -69,13 +69,7 @@ pub(super) fn notification<M: ResourceMapper + ?Sized>(
             adapter.skills_changed();
             Ok(IngressDisposition::IgnoredLate)
         }
-        "account/updated" => Ok(
-            if params.get("authMode").and_then(Value::as_str) == Some("chatgpt") {
-                IngressDisposition::UsageReset
-            } else {
-                IngressDisposition::IgnoredLate
-            },
-        ),
+        "account/updated" => Ok(IngressDisposition::UsageReset),
         "account/rateLimits/updated" => Ok(match super::rate_limits::pushed_bucket(params) {
             Some(bucket) => {
                 adapter.rate_limits_pushed();
@@ -322,6 +316,8 @@ pub(super) fn notification<M: ResourceMapper + ?Sized>(
         }
         "thread/compacted" => compaction::thread_compacted(adapter, params),
         "thread/settings/updated" => settings::thread_settings_updated(adapter, params),
+        // Additive Codex 0.177+ informational streaming previews; absorb without warning.
+        "thread/sample/textDelta" | "thread/search/partial" => Ok(IngressDisposition::IgnoredLate),
         other => {
             record_unprojected(other);
             Ok(IngressDisposition::IgnoredLate)

@@ -39,6 +39,7 @@ mod notifications;
 use notifications::notification;
 
 mod response;
+pub(crate) use response::INVALID_REQUEST;
 use response::{browser_mcp_unavailable, response};
 
 pub(super) mod rate_limits;

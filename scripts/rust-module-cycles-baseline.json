@@ -1,5 +1,5 @@
 {
-  "total": 142,
+  "total": 130,
   "crates": {
     "sage-acp-core": {
       "count": 12,
@@ -45,7 +45,7 @@
       ]
     },
     "sage-acp-service": {
-      "count": 73,
+      "count": 62,
       "pairs": [
         "sage_acp_service::attached_context <-> sage_acp_service::attached_context_artifact",
         "sage_acp_service::attached_context <-> sage_acp_service::attached_context_render",
@@ -60,7 +60,6 @@
         "sage_acp_service::service::background_terminals <-> sage_acp_service::service::shutdown",
         "sage_acp_service::service::background_terminals <-> sage_acp_service::service::slash_commands",
         "sage_acp_service::service::background_terminals <-> sage_acp_service::service::turn_undo",
-        "sage_acp_service::service::background_terminals <-> sage_acp_service::service::usage",
         "sage_acp_service::service::file_rewind <-> sage_acp_service::service::file_snapshot",
         "sage_acp_service::service::file_rewind <-> sage_acp_service::service::goal",
         "sage_acp_service::service::file_rewind <-> sage_acp_service::service::mcp",
@@ -70,7 +69,6 @@
         "sage_acp_service::service::file_rewind <-> sage_acp_service::service::shutdown",
         "sage_acp_service::service::file_rewind <-> sage_acp_service::service::slash_commands",
         "sage_acp_service::service::file_rewind <-> sage_acp_service::service::turn_undo",
-        "sage_acp_service::service::file_rewind <-> sage_acp_service::service::usage",
         "sage_acp_service::service::file_snapshot <-> sage_acp_service::service::goal",
         "sage_acp_service::service::file_snapshot <-> sage_acp_service::service::mcp",
         "sage_acp_service::service::file_snapshot <-> sage_acp_service::service::session_config",
@@ -79,7 +77,6 @@
         "sage_acp_service::service::file_snapshot <-> sage_acp_service::service::shutdown",
         "sage_acp_service::service::file_snapshot <-> sage_acp_service::service::slash_commands",
         "sage_acp_service::service::file_snapshot <-> sage_acp_service::service::turn_undo",
-        "sage_acp_service::service::file_snapshot <-> sage_acp_service::service::usage",
         "sage_acp_service::service::goal <-> sage_acp_service::service::mcp",
         "sage_acp_service::service::goal <-> sage_acp_service::service::session_config",
         "sage_acp_service::service::goal <-> sage_acp_service::service::session_control",
@@ -87,14 +84,12 @@
         "sage_acp_service::service::goal <-> sage_acp_service::service::shutdown",
         "sage_acp_service::service::goal <-> sage_acp_service::service::slash_commands",
         "sage_acp_service::service::goal <-> sage_acp_service::service::turn_undo",
-        "sage_acp_service::service::goal <-> sage_acp_service::service::usage",
         "sage_acp_service::service::mcp <-> sage_acp_service::service::session_config",
         "sage_acp_service::service::mcp <-> sage_acp_service::service::session_control",
         "sage_acp_service::service::mcp <-> sage_acp_service::service::session_surface",
         "sage_acp_service::service::mcp <-> sage_acp_service::service::shutdown",
         "sage_acp_service::service::mcp <-> sage_acp_service::service::slash_commands",
         "sage_acp_service::service::mcp <-> sage_acp_service::service::turn_undo",
-        "sage_acp_service::service::mcp <-> sage_acp_service::service::usage",
         "sage_acp_service::service::project_switch <-> sage_acp_service::service::shutdown",
         "sage_acp_service::service::runtime_slot::access <-> sage_acp_service::service::runtime_slot::recovery",
         "sage_acp_service::service::runtime_slot::access <-> sage_acp_service::service::runtime_slot::shutdown",
@@ -104,22 +99,16 @@
         "sage_acp_service::service::session_config <-> sage_acp_service::service::shutdown",
         "sage_acp_service::service::session_config <-> sage_acp_service::service::slash_commands",
         "sage_acp_service::service::session_config <-> sage_acp_service::service::turn_undo",
-        "sage_acp_service::service::session_config <-> sage_acp_service::service::usage",
         "sage_acp_service::service::session_control <-> sage_acp_service::service::session_surface",
         "sage_acp_service::service::session_control <-> sage_acp_service::service::shutdown",
         "sage_acp_service::service::session_control <-> sage_acp_service::service::slash_commands",
         "sage_acp_service::service::session_control <-> sage_acp_service::service::turn_undo",
-        "sage_acp_service::service::session_control <-> sage_acp_service::service::usage",
         "sage_acp_service::service::session_surface <-> sage_acp_service::service::shutdown",
         "sage_acp_service::service::session_surface <-> sage_acp_service::service::slash_commands",
         "sage_acp_service::service::session_surface <-> sage_acp_service::service::turn_undo",
-        "sage_acp_service::service::session_surface <-> sage_acp_service::service::usage",
         "sage_acp_service::service::shutdown <-> sage_acp_service::service::slash_commands",
         "sage_acp_service::service::shutdown <-> sage_acp_service::service::turn_undo",
-        "sage_acp_service::service::shutdown <-> sage_acp_service::service::usage",
-        "sage_acp_service::service::slash_commands <-> sage_acp_service::service::turn_undo",
-        "sage_acp_service::service::slash_commands <-> sage_acp_service::service::usage",
-        "sage_acp_service::service::turn_undo <-> sage_acp_service::service::usage"
+        "sage_acp_service::service::slash_commands <-> sage_acp_service::service::turn_undo"
       ]
     },
     "sage-acp-store": {
@@ -191,11 +180,10 @@
       ]
     },
     "sage-gpui": {
-      "count": 17,
+      "count": 16,
       "pairs": [
         "sage_gpui::agent::right_pane::changes <-> sage_gpui::agent::right_pane::popovers",
         "sage_gpui::agent::sidebar::chat_menu <-> sage_gpui::agent::sidebar::menus",
-        "sage_gpui::agent::sidebar::menus <-> sage_gpui::agent::sidebar::options_menu",
         "sage_gpui::agent::sidebar::menus <-> sage_gpui::agent::sidebar::project_menu",
         "sage_gpui::browser::chromium <-> sage_gpui::browser::dom_scripts",
         "sage_gpui::browser::preview <-> sage_gpui::browser::preview_fallback",

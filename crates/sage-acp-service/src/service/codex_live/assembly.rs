@@ -136,6 +136,7 @@ impl Lane<'_> {
             .observe_usage(crate::service::usage::quota_observer(
                 self.database.clone(),
                 binding_id.clone(),
+                std::sync::Arc::clone(&self.quota_changed),
             ));
         prepared.runtime.attach_catalog_capabilities(
             super::super::catalog_capabilities::CatalogCapabilities::new(

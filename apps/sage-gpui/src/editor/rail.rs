@@ -7,12 +7,12 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash as _, Hasher as _};
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FontWeight, Subscription, Window,
-    div, prelude::*, px,
+    AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FontWeight, MouseButton,
+    Subscription, Window, div, prelude::*, px,
 };
-use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::InputEvent;
-use gpui_component::{Icon, Selectable as _, Sizable as _, h_flex, v_flex};
+use gpui_component::tooltip::Tooltip;
+use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::resource::ResourceRef;
@@ -194,17 +194,24 @@ impl EditorRail {
                         )
                     })
                     .child(
-                        Button::new(id)
-                            .ghost()
-                            .small()
-                            .compact()
+                        h_flex()
+                            .id(id)
                             .size(px(36.0))
                             .rounded(px(8.0))
-                            .icon(Icon::new(icon).size(px(18.0)))
-                            .selected(active)
-                            .tooltip(tip)
-                            .when(active, |b| b.text_color(palette.text_primary))
-                            .when(!active, |b| b.text_color(palette.text_muted))
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .when(active, |b| b.bg(palette.row_selected))
+                            .when(!active, |b| b.hover(move |s| s.bg(palette.row_hover)))
+                            .on_mouse_down(MouseButton::Left, |_, window, _| {
+                                window.prevent_default();
+                            })
+                            .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
+                            .child(Icon::new(icon).size(px(16.0)).text_color(if active {
+                                palette.text_primary
+                            } else {
+                                palette.text_muted
+                            }))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.state.update(cx, |st, cx| {
                                     if st.editor_rail_tab == tab && !st.sidebar_collapsed {
@@ -245,15 +252,21 @@ impl EditorRail {
 
         let settings_st = self.state.clone();
         rail.child(div().flex_1()).child(
-            Button::new("editor-rail-settings")
-                .ghost()
-                .small()
-                .compact()
+            h_flex()
+                .id("editor-rail-settings")
                 .size(px(36.0))
                 .rounded(px(8.0))
-                .icon(Icon::new(AssetIcon::Settings).size(px(18.0)))
-                .text_color(palette.text_muted)
-                .tooltip("Settings (Ctrl+,)")
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .hover(move |s| s.bg(palette.row_hover))
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                .tooltip(|window, cx| Tooltip::new("Settings (Ctrl+,)").build(window, cx))
+                .child(
+                    Icon::new(AssetIcon::Settings)
+                        .size(px(16.0))
+                        .text_color(palette.text_muted),
+                )
                 .on_click(move |_, _, cx| {
                     settings_st.update(cx, |s, cx| s.open_settings(cx));
                 }),
@@ -272,7 +285,7 @@ impl Render for EditorRail {
                     s.popover_mode == sage_ui_model::EditorChatPopoverMode::Docked
                 });
             (
-                SagePalette::for_ui_theme(st.theme),
+                st.palette(),
                 st.editor_rail_tab,
                 st.sidebar_collapsed,
                 st.editor_tool_rail_width,
@@ -345,7 +358,7 @@ pub(super) fn section_header(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     h_flex()
-        .h(px(35.0))
+        .h(px(44.0))
         .px_3()
         .items_center()
         .justify_between()
@@ -360,11 +373,21 @@ pub(super) fn section_header(
                 .child(title.to_owned()),
         )
         .child(
-            Button::new(btn_id)
-                .xsmall()
-                .ghost()
-                .icon(Icon::new(AssetIcon::RefreshCw))
-                .tooltip(tip)
+            h_flex()
+                .id(btn_id)
+                .size(px(26.0))
+                .rounded(px(6.0))
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .hover(move |s| s.bg(palette.row_hover))
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
+                .child(
+                    Icon::new(AssetIcon::RefreshCw)
+                        .size(px(14.0))
+                        .text_color(palette.text_muted),
+                )
                 .on_click(on_click),
         )
         .into_any_element()

@@ -818,6 +818,190 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
         "error toast must auto-dismiss by 10s"
     );
 
+    // 10. Slash popover keyboard nav (Down/Up/Tab/Enter) via real keystrokes never double-sends,
+    //     and cold `/model` + Enter opens the native Model picker.
+    state.update(&mut vcx, |s, cx| {
+        s.terminal_open = false;
+        s.selected_harness_id = Some("claude-code".into());
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    let composer_focus = window
+        .update(&mut vcx, |view, _, cx| view.composer_snapshot(false, cx).0)
+        .expect("composer focus");
+    window
+        .update(&mut vcx, |_, window, cx| window.focus(&composer_focus, cx))
+        .expect("focus composer");
+    vcx.run_until_parked();
+    // Typing `/p` filters to `plan`; Down/Up keeps selection bounded and Tab activates `/plan`.
+    vcx.simulate_keystrokes("/ p down up tab");
+    vcx.run_until_parked();
+    assert!(
+        state.read_with(&vcx, |s, _| {
+            s.composer_plan_modes.values().any(|&on| on)
+        }),
+        "Down/Up/Tab must select and execute `/plan` without losing focus"
+    );
+    assert!(
+        state.read_with(&vcx, |s, _| {
+            s.toasts.iter().any(|t| t.message == "Plan mode enabled")
+        }),
+        "Tab on `/plan` must enable Plan mode"
+    );
+    let toast_count_before_enter = state.read_with(&vcx, |s, _| s.toasts.len());
+    // Cold `/model` + Enter must open the native Model picker (never send literal `/model`).
+    vcx.simulate_keystrokes("/ m o d e l enter");
+    vcx.run_until_parked();
+    let model_open = window
+        .update(&mut vcx, |view, _, cx| view.composer_snapshot(false, cx).3)
+        .expect("check model popover");
+    assert!(model_open, "cold `/model` + Enter must open Model picker");
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    // Enter on `/overview` opens Overview once and must NOT double-fire `send_or_queue`.
+    window
+        .update(&mut vcx, |_, window, cx| window.focus(&composer_focus, cx))
+        .expect("refocus composer");
+    vcx.simulate_keystrokes("/ o v e r v i e w enter");
+    vcx.run_until_parked();
+    assert_eq!(
+        state.read_with(&vcx, |s, _| s.overlay),
+        Some(ActiveOverlay::Overview)
+    );
+    assert_eq!(
+        state.read_with(&vcx, |s, _| s.toasts.len()),
+        toast_count_before_enter,
+        "Enter on a slash item must not double-fire send_or_queue"
+    );
+
+    // 11. Split-pane drafts & Plan mode survive swapping panes and closing the primary pane,
+    //     and Plan mode carries from `__draft__` onto the first created chat (not later chats).
+    vcx.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(800.0)));
+    state.update(&mut vcx, |s, cx| {
+        s.overlay = None;
+        cx.notify();
+    });
+    let chat_a = state
+        .update(&mut vcx, |s, cx| s.create_private_chat(cx))
+        .expect("chat A");
+    let chat_b = state
+        .update(&mut vcx, |s, cx| s.create_private_chat(cx))
+        .expect("chat B");
+    state.update(&mut vcx, |s, cx| {
+        s.select_chat(chat_a.clone(), cx);
+        s.open_chat_to_side(chat_b.clone(), cx);
+    });
+    vcx.run_until_parked();
+    // chat_a inherited Plan=true from `__draft__`; type "foo" in primary (chat_a), "bar" in secondary (chat_b).
+    let pri_focus = window
+        .update(&mut vcx, |v, _, cx| v.composer_snapshot(false, cx).0)
+        .unwrap();
+    window
+        .update(&mut vcx, |_, w, cx| w.focus(&pri_focus, cx))
+        .unwrap();
+    vcx.simulate_keystrokes("f o o");
+    vcx.run_until_parked();
+    let sec_focus = window
+        .update(&mut vcx, |v, _, cx| v.composer_snapshot(true, cx).0)
+        .unwrap();
+    window
+        .update(&mut vcx, |_, w, cx| w.focus(&sec_focus, cx))
+        .unwrap();
+    vcx.simulate_keystrokes("b a r");
+    vcx.run_until_parked();
+    // Swap panes: primary is now chat_b ("bar", plan=false), secondary is chat_a ("foo", plan=true).
+    state.update(&mut vcx, |s, cx| s.swap_split_chats(cx));
+    vcx.run_until_parked();
+    let (_, pri_text, pri_plan, _) = window
+        .update(&mut vcx, |v, _, cx| v.composer_snapshot(false, cx))
+        .unwrap();
+    let (_, sec_text, sec_plan, _) = window
+        .update(&mut vcx, |v, _, cx| v.composer_snapshot(true, cx))
+        .unwrap();
+    assert_eq!(pri_text, "bar");
+    assert!(!pri_plan);
+    assert_eq!(sec_text, "foo");
+    assert!(sec_plan);
+    // Close primary pane (chat_b): remaining primary shows chat_a ("foo", plan=true).
+    state.update(&mut vcx, |s, cx| s.close_split_slot(&chat_b, cx));
+    vcx.run_until_parked();
+    let (_, rem_text, rem_plan, _) = window
+        .update(&mut vcx, |v, _, cx| v.composer_snapshot(false, cx))
+        .unwrap();
+    assert_eq!(rem_text, "foo");
+    assert!(rem_plan);
+
+    // 12. Uncommitted IME composition text (no `InputEvent::Change`) survives redraws intact.
+    let pri_ta = window
+        .update(&mut vcx, |v, _, cx| v.primary_composer_textarea(cx))
+        .unwrap();
+    window
+        .update(&mut vcx, |_, win, cx| {
+            pri_ta.update(cx, |ta, cx| ta.set_value("foo漢", win, cx));
+        })
+        .unwrap();
+    state.update(&mut vcx, |_, cx| cx.notify());
+    vcx.run_until_parked();
+    let (_, ime_text, _, _) = window
+        .update(&mut vcx, |v, _, cx| v.composer_snapshot(false, cx))
+        .unwrap();
+    assert_eq!(
+        ime_text, "foo漢",
+        "redraw reconciliation must not wipe uncommitted IME composition text"
+    );
+
+    // 13. Clicking the rendered "Return to…" pill in the secondary pane returns cleanly
+    //     (not undone by parent ChatPane click propagation, even if primary pane had focus).
+    let split_repo = temp_dir("focus-split-repo");
+    fs::write(split_repo.join("README.md"), "# split\n").unwrap();
+    let split_pid = state.update(&mut vcx, |s, _| {
+        let snap = s
+            .runtime
+            .create_project(&split_repo)
+            .expect("split project");
+        let pid = snap.project.expect("project").id;
+        s.reload_bootstrap();
+        pid
+    });
+    let s_a = state
+        .update(&mut vcx, |s, cx| s.create_chat_in_project(&split_pid, cx))
+        .expect("split chat A");
+    let s_b = state
+        .update(&mut vcx, |s, cx| s.create_chat_in_project(&split_pid, cx))
+        .expect("split chat B");
+    let s_c = state
+        .update(&mut vcx, |s, cx| s.create_chat_in_project(&split_pid, cx))
+        .expect("split chat C");
+    state.update(&mut vcx, |s, cx| {
+        s.select_chat(s_a.clone(), cx);
+        s.open_chat_to_side(s_b.clone(), cx);
+        // Focus secondary (s_b), jump to s_c -> secondary now shows s_c with "Return to s_b".
+        s.active_chat_id = Some(s_b.clone());
+        s.jump_to_referenced_thread(&split_pid, s_c.clone(), cx);
+        // Move focus back to primary (s_a) so clicking the secondary pill tests both
+        // stop_propagation AND replacing the pill's pane rather than the focused sibling.
+        s.active_chat_id = Some(s_a.clone());
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    let pill_bounds = vcx
+        .debug_bounds("return-to-origin-thread")
+        .expect("Return pill must render in secondary pane");
+    vcx.simulate_click(pill_bounds.center(), gpui::Modifiers::none());
+    vcx.run_until_parked();
+    state.read_with(&vcx, |s, _| {
+        assert_eq!(
+            s.active_chat_id.as_deref(),
+            Some(s_b.as_str()),
+            "clicking Return pill must navigate back without pane click undoing it"
+        );
+        assert!(s.return_thread.is_none());
+        let split = s.split_chats.as_ref().expect("split remains open");
+        assert_eq!(split.primary_chat_id, s_a);
+        assert_eq!(split.secondary_chat_id, s_b);
+    });
+
+    let _ = fs::remove_dir_all(&split_repo);
     let _ = fs::remove_dir_all(&profile);
 }
 
@@ -1040,6 +1224,7 @@ fn foundation_fonts_chrome_svgs_and_persisted_layout_widths(cx: &mut TestAppCont
         updated_at: Some(updated_at),
         finished_at: None,
         status: None,
+        last_binding_id: None,
     };
     let mut manual = vec![
         make_chat("new-pos2", 2, 500),
@@ -1333,11 +1518,15 @@ fn transcript_duration_prompt_clamp_and_tool_grouping_contract() {
     let i3 = mk_tool("i-3", mk_exec("cargo test"));
     let i4 = mk_tool("i-4", mk_exec("cargo clippy"));
     let groups = group_tool_runs(&[&i1, &i2, &i3, &i4]);
-    assert_eq!(groups.len(), 3);
+    assert_eq!(groups.len(), 2);
     assert_eq!(groups[0].family, ToolFamily::Explored);
     assert_eq!(groups[0].items.len(), 2);
     assert_eq!(groups[1].family, ToolFamily::Shell);
-    assert_eq!(groups[2].family, ToolFamily::Shell);
+    assert_eq!(groups[1].items.len(), 2);
+    assert_eq!(
+        groups[1].family.group_label(groups[1].items.len()),
+        "Ran 2 commands"
+    );
 
     // 4. Turn file-change collector merges duplicate paths and caps at 32 unique files + truncated.
     use sage_acp_protocol::intent::{PermissionOptionKind, SafeResourceLocation, SafeResourceRef};
@@ -1882,4 +2071,463 @@ fn harness_override_verification_and_custom_acp_contract() {
     let _ = fs::remove_dir_all(&cfg_dir);
     let _ = fs::remove_dir_all(&profile);
     let _ = fs::remove_dir_all(&bin_dir);
+}
+
+#[gpui::test]
+async fn finalized_ui_projectless_chat_device_enrichment_slash_and_lightbox_contract(
+    cx: &mut TestAppContext,
+) {
+    // Contracts locked in:
+    // 1. Projectless-by-default New chat creates an unscoped private chat, attaches cleanly to
+    //    a user project, and detaches back to projectless mode without losing state.
+    // 2. Device rename/reset, SidebarEnrichment, DarkThemePreset, and slash_commands_for_composer
+    //    persist and isolate cleanly across chats and pre-session drafts.
+    // 3. Lightbox stepping, ReferencedThreadReturn jump/return, and Preview->Changes lens transitions
+    //    behave deterministically.
+    use sage_gpui::state::{LightboxImageItem, RightPaneLens};
+    use sage_gpui::theme::DarkThemePreset;
+    use sage_workbench_store::{SidebarEnrichment, UiTheme};
+
+    let profile = temp_dir("finalized-ui-profile");
+    let repo = temp_dir("finalized-ui-repo");
+    fs::write(repo.join("README.md"), "# Sage\n").unwrap();
+
+    let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let proj_snap = runtime.create_project(&repo).expect("create project");
+    let project_id = proj_snap.project.expect("project").id;
+    let first_chat = runtime
+        .create_chat(&project_id)
+        .expect("create project chat");
+    let second_chat = runtime
+        .create_chat(&project_id)
+        .expect("create second project chat");
+
+    cx.update(gpui_component::init);
+    let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
+
+    // 1. Projectless New chat -> attach -> detach lifecycle.
+    state.update(cx, |s, cx| s.create_projectless_new_chat(cx));
+    state.read_with(cx, |s, _| {
+        assert!(s.is_active_project_private(), "New chat starts projectless");
+        assert!(s.active_chat_id.is_some());
+    });
+    let draft_chat_id = state.read_with(cx, |s, _| s.active_chat_id.clone().unwrap());
+    state.update(cx, |s, cx| s.attach_active_chat_to_project(&project_id, cx));
+    state.read_with(cx, |s, _| {
+        assert!(
+            !s.is_active_project_private(),
+            "Chat attached to user project"
+        );
+        assert_eq!(
+            s.active_project.as_ref().map(|p| p.id.as_str()),
+            Some(project_id.as_str())
+        );
+        assert_eq!(s.active_chat_id.as_deref(), Some(draft_chat_id.as_str()));
+    });
+
+    // 2. Device rename/reset, SidebarEnrichment (incl. show_hover_overview), DarkThemePreset,
+    //    durable Done chats, queued Plan mode, AskUserQuestion Answer, and composer slash resolver.
+    state.update(cx, |s, cx| {
+        assert!(s.rename_local_device(Some("Akaza Lab"), cx));
+        s.set_sidebar_enrichment(
+            SidebarEnrichment {
+                show_project: true,
+                show_device: false,
+                show_pr: true,
+                show_harness: true,
+                show_diff_stats: false,
+                show_hover_overview: false,
+            },
+            cx,
+        );
+        s.set_theme_and_preset(UiTheme::Dark, DarkThemePreset::Original, None, cx);
+        s.toggle_done_chat(&first_chat, cx);
+        // Seed real Codex (ReadOnly/WorkspaceWrite) & Claude (Plan/Ask) capabilities from curated defs
+        // so `effective_access_mode(true)` resolves Codex Plan -> ReadOnly and survives a harness switch.
+        use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode};
+        let cap = |id, label: &str| AccessModeCapability {
+            id,
+            label: label.into(),
+            description: String::new(),
+            fallback: false,
+            session_mode_id: None,
+        };
+        s.harnesses = s.runtime.harness_definitions();
+        for h in &mut s.harnesses {
+            if h.id == "codex" {
+                h.access_modes = vec![
+                    cap(SessionAccessMode::ReadOnly, "Read-only"),
+                    cap(SessionAccessMode::WorkspaceWrite, "Workspace"),
+                ];
+            } else if h.id == "claude-code" {
+                h.access_modes = vec![
+                    cap(SessionAccessMode::Plan, "Plan"),
+                    cap(SessionAccessMode::Ask, "Ask"),
+                ];
+            }
+        }
+        s.selected_harness_id = Some("codex".into());
+        assert!(s.queue_prompt_with_plan(&first_chat, "Queued plan task".into(), true, cx));
+        // Switch harness after queueing; snapshot must preserve the queued harness & access_mode.
+        s.selected_harness_id = Some("claude-code".into());
+        // Seed a probed command catalog under harness ID "claude-code" and select claude-code.
+        let _ = s.runtime.settings().record_draft_commands(
+            "claude-code",
+            "",
+            r#"[{"name":"review","description":"Code review","dispatch":"prompt"},{"name":"status","description":"Panel","dispatch":"panel"}]"#,
+        );
+        s.selected_harness_id = Some("claude-code".into());
+    });
+    state.read_with(cx, |s, _| {
+        assert_eq!(s.local_device_name(), "Akaza Lab");
+        assert!(!s.sidebar_enrichment.show_device);
+        assert!(!s.sidebar_enrichment.show_hover_overview);
+        assert_eq!(s.dark_preset, DarkThemePreset::Original);
+        assert!(s.runtime.done_chat_ids().contains(&first_chat));
+        let q = s.queued_prompts_for(&first_chat);
+        assert_eq!(q.len(), 1);
+        assert!(q[0].plan_mode);
+        assert_eq!(q[0].harness_id.as_deref(), Some("codex"));
+        assert_eq!(
+            q[0].access_mode,
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly
+        );
+        let cmds = sage_gpui::agent::resolve_composer_slash_commands(s, None);
+        assert!(
+            cmds.iter()
+                .any(|c| c.name == "review" && !c.is_sage_builtin)
+        );
+        assert!(!cmds.iter().any(|c| c.name == "status"));
+        assert!(
+            cmds.iter()
+                .any(|c| c.name == "changes" && c.is_sage_builtin)
+        );
+        assert!(cmds.iter().any(|c| c.name == "plan" && c.is_sage_builtin));
+
+        // Exact slash command ranking beats description substring matches across harness & Sage.
+        let mut rank_list = cmds.clone();
+        rank_list.insert(
+            0,
+            sage_gpui::runtime::SlashCommandEntry {
+                name: "z-custom-skill".into(),
+                description: "Creates a plan for the task".into(),
+                hint: None,
+                source_label: Some("Skill".into()),
+                is_sage_builtin: false,
+                is_action: false,
+                native_control: Some(sage_acp_core::NativeControl::ModelPicker),
+            },
+        );
+        let ranked = sage_gpui::agent::ranked_slash_entries("/plan", &rank_list);
+        assert_eq!(ranked[0].name, "plan");
+        assert_eq!(ranked[1].name, "z-custom-skill");
+        assert_eq!(
+            rank_list[0].native_control,
+            Some(sage_acp_core::NativeControl::ModelPicker)
+        );
+    });
+    state.update(cx, |s, cx| {
+        // SendFailed merges with an existing failure entry instead of dropping.
+        s.handle_backend_event(
+            sage_gpui::runtime::BackendEvent::SendFailed {
+                chat_id: first_chat.clone(),
+                prompt: "first failed".into(),
+                error: "net".into(),
+            },
+            cx,
+        );
+        s.handle_backend_event(
+            sage_gpui::runtime::BackendEvent::SendFailed {
+                chat_id: first_chat.clone(),
+                prompt: "second failed".into(),
+                error: "net2".into(),
+            },
+            cx,
+        );
+        assert_eq!(
+            s.restored_drafts.get(&first_chat).map(String::as_str),
+            Some("first failed\n\nsecond failed")
+        );
+        s.restored_drafts.remove(&first_chat);
+        assert!(s.rename_local_device(None, cx));
+    });
+    state.read_with(cx, |s, _| {
+        assert_eq!(s.local_device_name(), s.device_prefs.detected_os_name);
+    });
+
+    // 2b. AskUserQuestion & multi-field form -> PermissionDecision::Answer round-trip builder contract.
+    {
+        use sage_acp_protocol::contract::{BoundedVec, RequiredText, SafeText};
+        use sage_acp_protocol::intent::user_input::{
+            UserInputOption, UserInputQuestion, UserInputRequest,
+        };
+        let mut q1 = UserInputQuestion::text(
+            RequiredText::new("id", "q1").unwrap(),
+            SafeText::new("h", "Choice").unwrap(),
+            SafeText::new("q", "Pick one").unwrap(),
+        );
+        q1.options = Some(
+            BoundedVec::new(
+                "opts",
+                vec![UserInputOption {
+                    label: RequiredText::new("l", "Option A").unwrap(),
+                    description: SafeText::new("d", "").unwrap(),
+                    value: None,
+                }],
+            )
+            .unwrap(),
+        );
+        let q2 = UserInputQuestion::text(
+            RequiredText::new("id", "q2").unwrap(),
+            SafeText::new("h", "Name").unwrap(),
+            SafeText::new("q", "Enter name").unwrap(),
+        );
+        let q3 = UserInputQuestion::text(
+            RequiredText::new("id", "q3").unwrap(),
+            SafeText::new("h", "Region").unwrap(),
+            SafeText::new("q", "Enter region").unwrap(),
+        );
+        let req = UserInputRequest {
+            questions: BoundedVec::new("qs", vec![q1, q2, q3]).unwrap(),
+            auto_resolution_ms: None,
+            url: None,
+        };
+        let mut picks = std::collections::HashMap::new();
+        picks.insert("q1".to_owned(), vec!["Option A".to_owned()]);
+        let mut texts = std::collections::HashMap::new();
+        texts.insert("q2".to_owned(), "Alice".to_owned());
+        texts.insert("q3".to_owned(), "us-east".to_owned());
+        let answers = sage_gpui::agent::build_user_input_answers(&req, &picks, &texts).unwrap();
+        assert_eq!(answers.as_slice().len(), 3);
+        assert_eq!(
+            answers.as_slice()[1].text.as_ref().unwrap().as_str(),
+            "Alice"
+        );
+        assert_eq!(
+            answers.as_slice()[2].text.as_ref().unwrap().as_str(),
+            "us-east"
+        );
+        assert!(req.admit(&answers).is_ok());
+    }
+
+    // 2c. Subagent child transcript read resolves native `external_session_id` != Sage `session_id`.
+    state.read_with(cx, |s, _| {
+        use sage_acp_protocol::contract::RuntimeEpoch;
+        use sage_acp_service::ChildTranscriptRead;
+        use sage_gpui::runtime::ChildTranscriptRequest;
+
+        let conn = s.runtime.database().connection();
+        let now = 1_700_000_000_000_i64;
+        let sess_id = "sess-sage-child-1";
+        let ext_id = "ext-native-parent-uuid-42";
+        let turn_id = "turn-child-1";
+        let item_id = "item-collab-1";
+        let child_id = "child-native-thread-99";
+        let hex64 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        conn.execute(
+            "INSERT INTO agent_sessions (id, project_id, chat_id, ordinal, binding_id, binding_digest, \
+             external_session_id, state, residency, capabilities_json, revision, created_at, updated_at) \
+             VALUES (?1, ?2, ?3, 1, 'claude-code-sdk', ?4, ?5, 'ready', 'cold', '{}', 1, ?6, ?6)",
+            (sess_id, project_id.as_str(), first_chat.as_str(), hex64, ext_id, now),
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT OR REPLACE INTO chat_session_heads (project_id, chat_id, session_id, installed_revision, installed_at) \
+             VALUES (?1, ?2, ?3, 1, ?4)",
+            (project_id.as_str(), first_chat.as_str(), sess_id, now),
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO session_runtime_epochs (project_id, chat_id, session_id, runtime_epoch, state, started_at, terminal_at) \
+             VALUES (?1, ?2, ?3, 2, 'exited', ?4, ?4)",
+            (project_id.as_str(), first_chat.as_str(), sess_id, now),
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO turns (id, project_id, chat_id, session_id, runtime_epoch, ordinal, client_intent_id, \
+             state, delivery_state, revision, created_at, updated_at, terminal_at) \
+             VALUES (?1, ?2, ?3, ?4, 2, 1, 'intent-child-1', 'completed', 'correlated', 1, ?5, ?5, ?5)",
+            (turn_id, project_id.as_str(), first_chat.as_str(), sess_id, now),
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO items (id, project_id, chat_id, session_id, turn_id, runtime_epoch, ordinal, \
+             origin, kind, lifecycle, payload_json, payload_bytes, payload_digest, revision, created_at, updated_at, terminal_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, 2, 1, 'primary', 'collaboration', 'completed', '{}', 2, ?6, 1, ?7, ?7, ?7)",
+            (item_id, project_id.as_str(), first_chat.as_str(), sess_id, turn_id, hex64, now),
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO acp_child_thread_owners (native_child_thread_id, project_id, chat_id, session_id, \
+             runtime_epoch, parent_thread_id, source, created_at) \
+             VALUES (?1, ?2, ?3, ?4, 2, ?5, 'codexSubAgentActivity', ?6)",
+            (child_id, project_id.as_str(), first_chat.as_str(), sess_id, ext_id, now),
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO acp_child_thread_bindings (item_id, project_id, chat_id, session_id, turn_id, \
+             runtime_epoch, native_child_thread_id, created_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, 2, ?6, ?7)",
+            (item_id, project_id.as_str(), first_chat.as_str(), sess_id, turn_id, child_id, now),
+        )
+        .unwrap();
+        let snap_json = serde_json::to_string(
+            &sage_acp_protocol::codex_protocol::ChildTranscriptSnapshot {
+                child_thread_id: child_id.to_owned(),
+                parent_thread_id: ext_id.to_owned(),
+                turns: Vec::new(),
+                retention_limited: false,
+            },
+        )
+        .unwrap();
+        let snap_bytes = snap_json.len() as i64;
+        conn.execute(
+            "INSERT INTO acp_child_thread_transcripts (native_child_thread_id, project_id, chat_id, \
+             session_id, runtime_epoch, parent_thread_id, snapshot_json, snapshot_bytes, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, 2, ?5, ?6, ?7, ?8)",
+            (
+                child_id,
+                project_id.as_str(),
+                first_chat.as_str(),
+                sess_id,
+                ext_id,
+                snap_json.as_str(),
+                snap_bytes,
+                now,
+            ),
+        )
+        .unwrap();
+        drop(conn);
+
+        let read = s
+            .runtime
+            .read_child_transcript(&ChildTranscriptRequest {
+                project_id: &project_id,
+                chat_id: &first_chat,
+                session_id: sess_id,
+                runtime_epoch: RuntimeEpoch::new(2).unwrap(),
+                item_id,
+                child_thread_id: child_id,
+            })
+            .expect("child transcript should resolve external parent_thread_id");
+        assert!(matches!(read, ChildTranscriptRead::FromEarlierSession(snap) if snap.child_thread_id == child_id));
+    });
+
+    // 3. Referenced thread jump + return pill (clears on unrelated chat), Lightbox step/close, and lazy Browser Preview lens.
+    state.update(cx, |s, cx| {
+        s.jump_to_referenced_thread(&project_id, first_chat.clone(), cx);
+    });
+    state.read_with(cx, |s, _| {
+        assert_eq!(s.active_chat_id.as_deref(), Some(first_chat.as_str()));
+        assert_eq!(
+            s.return_thread.as_ref().map(|r| r.chat_id.as_str()),
+            Some(draft_chat_id.as_str())
+        );
+        assert_eq!(
+            s.return_thread.as_ref().map(|r| r.target_chat_id.as_str()),
+            Some(first_chat.as_str())
+        );
+    });
+    // Switching to an unrelated third chat clears `return_thread`.
+    state.update(cx, |s, cx| s.select_chat(second_chat.clone(), cx));
+    state.read_with(cx, |s, _| {
+        assert_eq!(s.active_chat_id.as_deref(), Some(second_chat.as_str()));
+        assert!(
+            s.return_thread.is_none(),
+            "return pill must not leak to unrelated chat"
+        );
+    });
+    state.update(cx, |s, cx| {
+        s.select_chat(draft_chat_id.clone(), cx);
+        s.jump_to_referenced_thread(&project_id, first_chat.clone(), cx);
+        s.return_to_origin_thread(cx);
+    });
+    state.read_with(cx, |s, _| {
+        assert_eq!(s.active_chat_id.as_deref(), Some(draft_chat_id.as_str()));
+        assert!(s.return_thread.is_none());
+    });
+
+    state.update(cx, |s, cx| {
+        s.open_lightbox(
+            vec![
+                LightboxImageItem {
+                    label: "a.png".into(),
+                    caption: "first".into(),
+                    data_url: None,
+                    resource: None,
+                    decoded: None,
+                    render_image: None,
+                    diagram_source: None,
+                },
+                LightboxImageItem {
+                    label: "b.png".into(),
+                    caption: "second".into(),
+                    data_url: None,
+                    resource: None,
+                    decoded: None,
+                    render_image: None,
+                    diagram_source: None,
+                },
+            ],
+            0,
+            cx,
+        );
+        s.step_lightbox(1, cx);
+        s.open_preview_url("https://example.com".into(), cx);
+    });
+    state.read_with(cx, |s, _| {
+        assert_eq!(s.lightbox.as_ref().map(|l| l.active_index), Some(1));
+        assert_eq!(s.right_pane_lens, RightPaneLens::Preview);
+        assert!(s.right_pane_open);
+        // Universal cold slash controls (`/goal` + `/model`) exist across all 4 harnesses.
+        for hid in ["claude-code", "codex", "antigravity", "pi"] {
+            let cmds = s
+                .runtime
+                .slash_commands_for_composer(None, None, None, None, hid);
+            assert!(
+                cmds.iter().any(|c| c.name == "goal"
+                    && c.native_control == Some(sage_acp_core::NativeControl::GoalEditor)),
+                "{hid} missing /goal GoalEditor control"
+            );
+            assert!(
+                cmds.iter().any(|c| c.name == "model"
+                    && c.native_control == Some(sage_acp_core::NativeControl::ModelPicker)),
+                "{hid} missing /model ModelPicker control"
+            );
+        }
+    });
+    // Image normalization facade admits valid PNG bytes and rejects corrupt input.
+    let png_bytes = include_bytes!("../assets/harnesses/antigravity-official.png").to_vec();
+    let prepared = sage_acp_service::prepare_prompt_images(
+        "claude-code-sdk",
+        &[(sage_acp_protocol::intent::ImageMediaType::Png, png_bytes)],
+    )
+    .expect("valid PNG must normalize");
+    assert_eq!(prepared.0.len(), 1);
+    assert!(
+        sage_acp_service::prepare_prompt_images(
+            "claude-code-sdk",
+            &[(
+                sage_acp_protocol::intent::ImageMediaType::Png,
+                b"bad".to_vec()
+            )],
+        )
+        .is_err()
+    );
+    state.update(cx, |s, cx| {
+        s.overlay = Some(ActiveOverlay::Overview);
+        s.dismiss_overview_for_active_turn(cx);
+        s.close_lightbox(cx);
+        s.open_right_pane_lens(RightPaneLens::Changes, cx);
+        s.set_right_pane(false, false, cx);
+    });
+    state.read_with(cx, |s, _| {
+        assert!(s.overlay.is_none());
+        assert!(s.lightbox.is_none());
+        assert!(!s.right_pane_open);
+        assert_eq!(s.right_pane_lens, RightPaneLens::Changes);
+    });
+
+    let _ = fs::remove_dir_all(&repo);
+    let _ = fs::remove_dir_all(&profile);
 }

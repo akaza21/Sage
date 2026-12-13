@@ -113,7 +113,9 @@ impl PiRuntime {
             let Ok(request) = serde_json::from_str::<files::Request>(body) else {
                 return refused(Refusal::Unsupported);
             };
-            if bridge.mode == SessionAccessMode::ReadOnly && !request.is_extension() {
+            if bridge.mode == SessionAccessMode::ReadOnly
+                && (!request.is_extension() || request.tool == "powershell")
+            {
                 return refused(Refusal::ReadOnly);
             }
             if bridge.used.contains(&request.tool_call_id) {

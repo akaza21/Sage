@@ -92,17 +92,14 @@ impl PiRuntime {
                         || self.thinking_request_owner.as_ref()
                             != Some(&(self.session_id.clone(), self.runtime_epoch));
                     self.clear_thinking_request();
+                    self.refresh_thinking_after_model = false;
+                    self.thinking_hydration_failed = !stale;
                     self.available_thinking.clear();
                     return AdapterBatch::new(
-                        vec![if stale {
+                        vec![if stale || self.active_turn.is_some() {
                             sage_acp_core::AdapterEvent::IgnoredLate
-                        } else if self.active_turn.is_none() {
-                            sage_acp_core::AdapterEvent::IgnoredDuplicate
                         } else {
-                            support::unsupported(
-                                "pi_thinking_levels",
-                                "Pi thinking levels reply was not usable",
-                            )
+                            sage_acp_core::AdapterEvent::IgnoredDuplicate
                         }],
                         Vec::new(),
                     );
@@ -143,13 +140,15 @@ impl PiRuntime {
         }
         if thinking_reply && failed {
             self.clear_thinking_request();
+            self.refresh_thinking_after_model = false;
+            self.thinking_hydration_failed = true;
             self.available_thinking.clear();
-            if self.active_turn.is_none() {
-                return AdapterBatch::new(
-                    vec![sage_acp_core::AdapterEvent::IgnoredDuplicate],
-                    Vec::new(),
-                );
-            }
+            let ev = if self.active_turn.is_none() {
+                sage_acp_core::AdapterEvent::IgnoredDuplicate
+            } else {
+                sage_acp_core::AdapterEvent::IgnoredLate
+            };
+            return AdapterBatch::new(vec![ev], Vec::new());
         }
         if failed && self.staged_initialize.is_some() {
             self.staged_initialize = None;

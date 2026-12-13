@@ -174,7 +174,7 @@ impl StandardAcpTranslator {
         frame: Value,
         resources: &impl ResourceMapper,
     ) -> Result<Vec<AdapterEvent>, TranslationError> {
-        if self.terminal.is_some() && !async_activity::is_async_update(&frame) {
+        if self.terminal.is_some() && !focus::is_async_update(&frame) {
             return Ok(vec![AdapterEvent::IgnoredLate]);
         }
         let method = frame
@@ -201,15 +201,22 @@ impl StandardAcpTranslator {
                 events.push(answer);
                 events
             }
-            Some(SessionUpdateKind::AgentThoughtChunk) => vec![self.content_event(update, true)?],
+            Some(SessionUpdateKind::AgentThoughtChunk) => {
+                let mut events = self.advance_message_block()?;
+                events.push(self.content_event(update, true)?);
+                events
+            }
             Some(SessionUpdateKind::Plan) => {
                 let external_key = self.external_key(update, "plan")?;
                 self.admit_open_item(external_key.as_str())?;
                 vec![plan_event(update, external_key)?]
             }
             Some(SessionUpdateKind::ToolCall) => {
+                let mut events = self.close_thought_block()?;
+                events.extend(self.advance_message_block()?);
                 let tool = self.tool_call(update, resources)?;
-                self.text_shown_whole_before(tool)
+                events.extend(self.text_shown_whole_before(tool));
+                events
             }
             Some(SessionUpdateKind::ToolCallUpdate) => self.tool_update(update, resources)?,
             Some(SessionUpdateKind::UsageUpdate) => vec![self.usage_update(update)],

@@ -82,8 +82,9 @@ pub use service::registry::{
     BindingProjectRootError, BindingRecord, BindingRegistry, BoundBuild, CodexRootAuthorityStore,
     LaunchEffortChoice, ModelProvider, RegistryUnavailable, StandardAcpProjectRoots,
     canonical_access_binding_key, check_custom_acp_executable, known_commands,
-    observe_codex_host_present, pi_bridge_checkout_root, prompt_image_bounds,
-    requires_prompt_image_echo_fit, use_pi_bridge_profile_copy,
+    observe_codex_host_present, pi_bridge_checkout_root, prepare_prompt_images,
+    prompt_image_bounds, requires_prompt_image_echo_fit, transcode_clipboard_bmp_to_png,
+    use_pi_bridge_profile_copy,
 };
 #[cfg(all(any(test, feature = "test-support"), windows))]
 pub use service::registry::{

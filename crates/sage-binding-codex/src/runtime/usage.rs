@@ -23,7 +23,10 @@ impl CodexRuntime {
                 self.usage.mark_unsupported();
                 self.native_rpc_reply = Some(NativeRpcReply::Rejected);
             }
-            IngressDisposition::UsageReset => self.usage.reset(),
+            IngressDisposition::UsageReset => {
+                self.usage.reset();
+                self.rate_limits = crate::incoming::rate_limits::RateLimits::default();
+            }
             _ => {}
         }
     }

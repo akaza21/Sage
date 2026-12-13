@@ -1,6 +1,5 @@
 //! On-demand Codex live model discovery before starting a Codex ACP session.
 
-use sage_acp_core::{AvailableCommand, CommandDispatch, CommandMark, Prompt, SessionAction};
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::contract::ProjectGeneration;
 use sage_acp_protocol::intent::{BindingId, ModelId};
@@ -45,6 +44,18 @@ pub struct SendPromptRequest {
     pub effort: Option<String>,
     pub access_mode: SessionAccessMode,
     pub prompt_text: String,
+    pub images: Vec<(sage_acp_protocol::intent::ImageMediaType, Vec<u8>)>,
+}
+
+pub struct SteerTurnRequest {
+    pub project_id: String,
+    pub chat_id: String,
+    pub session_id: String,
+    pub turn_id: String,
+    pub binding_id: String,
+    pub queue_id: u64,
+    pub prompt_text: String,
+    pub images: Vec<(sage_acp_protocol::intent::ImageMediaType, Vec<u8>)>,
 }
 
 pub(super) fn resolve_launch_effort_choice(
@@ -367,57 +378,4 @@ pub(super) async fn apply_session_effort(
     Err(AppError::InvalidRequest(format!(
         "Timed out switching thinking effort to '{label}'."
     )))
-}
-
-/// Builds a protocol `Prompt`, attaching `command_revision`, `command`, and `SessionAction`
-/// when `prompt_text` invokes a slash command advertised by the live session.
-pub(super) fn build_session_prompt(
-    inner: &super::RuntimeInner,
-    owner: &RuntimeOwner,
-    prompt_text: &str,
-) -> AppResult<Prompt> {
-    if prompt_text.starts_with('/')
-        && let Some(state) = inner.acp.available_commands(owner)
-    {
-        let list = state.snapshot();
-        if let Some(listed) = list.find(list.revision, prompt_text) {
-            return build_command_prompt(listed, prompt_text, list.revision);
-        }
-    }
-    Prompt::new("prompt", prompt_text).map_err(|e| AppError::InvalidRequest(e.to_string()))
-}
-
-/// Translates a matched advertised slash command into a protocol `Prompt` with command metadata.
-pub fn build_command_prompt(
-    listed: &AvailableCommand,
-    text: &str,
-    revision: u64,
-) -> AppResult<Prompt> {
-    let input = text
-        .split_once(char::is_whitespace)
-        .map(|(_, rest)| rest.trim())
-        .filter(|s| !s.is_empty());
-    let mut prompt = match listed.dispatch {
-        CommandDispatch::Panel(_) => {
-            return Err(AppError::InvalidRequest(
-                "This command opens a panel and sends nothing.".into(),
-            ));
-        }
-        CommandDispatch::Action => {
-            let action = SessionAction::from_command(&listed.name, input).ok_or_else(|| {
-                AppError::InvalidRequest("This command does not take that input.".into())
-            })?;
-            let mut prompt = Prompt::new("sessionAction", action.prompt_text())
-                .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
-            prompt.action = Some(action);
-            prompt
-        }
-        _ => Prompt::new("command", text).map_err(|e| AppError::InvalidRequest(e.to_string()))?,
-    };
-    prompt.command_revision = Some(revision);
-    prompt.command = Some(CommandMark {
-        name: listed.name.clone(),
-        source: listed.source,
-    });
-    Ok(prompt)
 }

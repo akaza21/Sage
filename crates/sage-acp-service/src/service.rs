@@ -93,6 +93,7 @@ pub use turn_undo::UndoneRelaunchError;
 mod session_error;
 mod slash_commands;
 pub(crate) mod usage;
+mod usage_probe;
 pub use session_error::{CodexSessionError, SessionDispatchError};
 mod host;
 pub(crate) mod project_roots;
@@ -159,6 +160,7 @@ pub struct AcpService {
     codex_discovery: Arc<CodexDiscoveryManager>,
     codex_auth: Arc<CodexAuthManager>,
     codex_shared_hosts: Arc<codex_live::CodexSharedHostPool>,
+    quota_changed: usage::QuotaChangedSlot,
     #[cfg(any(debug_assertions, feature = "diagnostics"))]
     codex_runtime_identity: Arc<CodexRuntimeIdentityLedger>,
     #[cfg(test)]

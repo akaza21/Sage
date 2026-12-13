@@ -1,6 +1,7 @@
 //! Pure-Rust multi-diagram Mermaid & SVG engine and GPU-native GPUI diagram cards.
 
 mod card;
+mod markdown;
 mod svg_safe;
 
 use std::fmt;
@@ -9,9 +10,8 @@ use mermaid_rs_renderer::{
     DiagramKind, LayoutConfig, Theme, compute_layout, parse_mermaid_strict, render_svg,
 };
 
-pub use card::{
-    has_mermaid_blocks, render_markdown_with_mermaid, render_mermaid_card, render_svg_card,
-};
+pub use card::{render_mermaid_card, render_svg_card};
+pub use markdown::{has_mermaid_blocks, render_markdown_with_mermaid};
 #[cfg(test)]
 use svg_safe::MAX_SVG_DIMENSION;
 use svg_safe::{ensure_svg_xmlns, find_svg_open_tag, parse_svg_dimensions, validate_diagram_svg};
@@ -84,7 +84,7 @@ fn set_all(targets: &mut [&mut String], val: &str) {
 fn sage_mermaid_theme(dark: bool) -> Theme {
     let (bg, pri, bdr, txt, mut_, sec, ter, acc, pie) = if dark {
         (
-            "#201F1E", "#262624", "#3D3C39", "#EEEDE6", "#8F8E87", "#2A2927", "#1A1A19", "#4C9DF3",
+            "#1B1B1A", "#262624", "#3D3C39", "#EEEDE6", "#8F8E87", "#2A2927", "#161615", "#4C9DF3",
             DARK_PIE,
         )
     } else {
@@ -451,7 +451,7 @@ mod tests {
                 let svg = String::from_utf8(d.svg).expect("utf-8");
                 assert!(svg.starts_with("<svg ") && svg.ends_with("</svg>"));
                 assert!(svg.contains(needle) && !svg.contains("<script>"));
-                assert!(svg.contains(if dark { "#201F1E" } else { "#FFFFFF" }));
+                assert!(svg.contains(if dark { "#1B1B1A" } else { "#FFFFFF" }));
             }
         }
     }

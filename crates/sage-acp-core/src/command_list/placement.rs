@@ -163,6 +163,19 @@ impl KnownCommandTable {
                 && (entry.control.is_some() || entry.terminal_only.is_some())
         })
     }
+
+    /// Curated non-terminal native control entries (e.g. `/model`, `/effort`) that a composer
+    /// can route directly to native Sage UI controls even before a session starts.
+    pub fn native_controls(&self) -> impl Iterator<Item = (&str, NativeControl)> + '_ {
+        self.0.iter().filter_map(|entry| {
+            entry
+                .terminal_only
+                .is_none()
+                .then_some(entry.control)
+                .flatten()
+                .map(|ctrl| (entry.name.as_str(), ctrl))
+        })
+    }
 }
 
 /// The most built-in commands a draft lists; the curated tables hold far fewer.

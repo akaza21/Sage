@@ -11,7 +11,14 @@
       "externalItemId": "thought:3",
       "kind": "thoughtSummary",
       "lifecycle": "streaming",
-      "chunks": 14
+      "chunks": 13
+    },
+    {
+      "event": "item",
+      "externalItemId": "thought:3",
+      "kind": "thoughtSummary",
+      "lifecycle": "completed",
+      "text": "Let me follow the steps. Step 1: read notes.txt. Step 2: run node command. Step 3: create result.txt with PONG. Step 4: reply PONG.\n\nLet me do steps 1 and 2 in parallel since they're independent."
     },
     {
       "event": "item",
@@ -94,13 +101,6 @@
       "toolState": "completed",
       "category": "edit",
       "label": "Sage-build\\harness-probe\\run2\\opencode\\result.txt"
-    },
-    {
-      "event": "item",
-      "externalItemId": "thought:3",
-      "kind": "thoughtSummary",
-      "lifecycle": "completed",
-      "text": "Let me follow the steps. Step 1: read notes.txt. Step 2: run node command. Step 3: create result.txt with PONG. Step 4: reply PONG.\n\nLet me do steps 1 and 2 in parallel since they're independent."
     },
     {
       "event": "item",

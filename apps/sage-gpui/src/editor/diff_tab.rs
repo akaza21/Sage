@@ -10,7 +10,6 @@ use sage_domain::editor::FileDiff;
 use sage_domain::resource::ResourceRef;
 
 use crate::state::{DRAFT_CHAT_KEY, WorkbenchState};
-use crate::theme::SagePalette;
 
 use super::diff_inline::{empty_notice, render_diff_toolbar};
 use super::diff_render::build_diff_rows;
@@ -248,7 +247,7 @@ impl Render for DiffTabView {
             self.comment_input
                 .update(cx, |inp, cx| inp.focus(window, cx));
         }
-        let palette = SagePalette::for_ui_theme(self.state.read(cx).theme);
+        let palette = self.state.read(cx).palette();
         let mono_font = cx.theme().mono_font_family.clone();
 
         let content: AnyElement = if let Some(err) = &self.load_error {

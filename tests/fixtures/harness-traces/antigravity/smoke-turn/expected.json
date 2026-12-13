@@ -37,7 +37,7 @@
       "event": "item",
       "externalItemId": "agent-message:3",
       "kind": "text",
-      "lifecycle": "streaming",
+      "lifecycle": "completed",
       "text": "Checking src/lib.rs."
     },
     {
@@ -86,17 +86,17 @@
     },
     {
       "event": "item",
-      "externalItemId": "agent-message:3",
+      "externalItemId": "agent-message-1:3",
       "kind": "text",
       "lifecycle": "streaming",
-      "text": "Checking src/lib.rs.Updated "
+      "text": "Updated "
     },
     {
       "event": "item",
-      "externalItemId": "agent-message:3",
+      "externalItemId": "agent-message-1:3",
       "kind": "text",
       "lifecycle": "completed",
-      "text": "Checking src/lib.rs.Updated src/lib.rs."
+      "text": "Updated src/lib.rs."
     },
     { "event": "turn", "state": "completed" }
   ],

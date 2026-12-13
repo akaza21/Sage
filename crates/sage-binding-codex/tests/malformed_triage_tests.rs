@@ -152,6 +152,14 @@ fn tier_b_wire_drift_never_tears_down_live_session() {
             json!({"method":"remoteControl/status/changed","params":{}}),
         ),
         (
+            "codex 0.177.3 additive sample textDelta",
+            json!({"method":"thread/sample/textDelta","params":{"delta":"abc"}}),
+        ),
+        (
+            "codex 0.177.3 additive search partial",
+            json!({"method":"thread/search/partial","params":{"results":[]}}),
+        ),
+        (
             "thread status non-object",
             json!({"method":"thread/status/changed","params":{"threadId":"thread-1","status":"active"}}),
         ),
@@ -448,4 +456,109 @@ fn tier_a_security_correlation_and_identity_invariants_remain_fail_closed() {
             "{label} must fail closed as Identity"
         );
     }
+}
+
+#[test]
+fn image_generation_handles_failure_started_raw_base64_and_unmapped_saved_path_fallback() {
+    let mut adapter = live_adapter();
+    start_turn(&mut adapter);
+    // 1x1 transparent PNG in raw base64 (no `data:` prefix).
+    let png_b64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+
+    // 1. Empty result on item/started must not go terminal or fail.
+    let empty_start = json!({
+        "method": "item/started",
+        "params": {
+            "threadId": "thread-1",
+            "turnId": "turn-1",
+            "item": { "type": "imageGeneration", "id": "img-1", "status": "inProgress", "result": "" }
+        }
+    });
+    let out = adapter
+        .ingest(&serde_json::to_vec(&empty_start).unwrap(), &NoResources)
+        .expect("empty result on started");
+    assert!(matches!(out, IngressDisposition::Events(ref evs) if evs.is_empty()));
+
+    // 2. Valid raw base64 on item/started stays non-terminal so completion does not conflict.
+    let raw_start = json!({
+        "method": "item/started",
+        "params": {
+            "threadId": "thread-1",
+            "turnId": "turn-1",
+            "item": { "type": "imageGeneration", "id": "img-2", "status": "inProgress", "result": png_b64 }
+        }
+    });
+    let out = adapter
+        .ingest(&serde_json::to_vec(&raw_start).unwrap(), &NoResources)
+        .expect("raw base64 on started");
+    assert!(matches!(
+        out,
+        IngressDisposition::Events(ref evs)
+            if matches!(
+                evs.first(),
+                Some(IncomingEvent::Item { lifecycle, payload: NormalizedPayload::Image { .. }, .. })
+                    if !lifecycle.is_terminal()
+            )
+    ));
+
+    // 3. Unmapped savedPath (outside workspace -> NoResources returns Err) falls back to `result`.
+    let fallback_done = json!({
+        "method": "item/completed",
+        "params": {
+            "threadId": "thread-1",
+            "turnId": "turn-1",
+            "item": {
+                "type": "imageGeneration",
+                "id": "img-2",
+                "status": "completed",
+                "savedPath": "/outside/workspace/gen.png",
+                "result": png_b64
+            }
+        }
+    });
+    let out = adapter
+        .ingest(&serde_json::to_vec(&fallback_done).unwrap(), &NoResources)
+        .expect("fallback to result on unmapped savedPath");
+    assert!(matches!(
+        out,
+        IngressDisposition::Events(ref evs)
+            if matches!(
+                evs.first(),
+                Some(IncomingEvent::Item {
+                    lifecycle: ItemLifecycle::Completed,
+                    payload: NormalizedPayload::Image { .. },
+                    ..
+                })
+            )
+    ));
+
+    // 4. `failure` forces ToolState::Failed even when `status` is not "failed".
+    let failed_item = json!({
+        "method": "item/completed",
+        "params": {
+            "threadId": "thread-1",
+            "turnId": "turn-1",
+            "item": {
+                "type": "imageGeneration",
+                "id": "img-3",
+                "status": "completed",
+                "failure": "content policy violation"
+            }
+        }
+    });
+    let out = adapter
+        .ingest(&serde_json::to_vec(&failed_item).unwrap(), &NoResources)
+        .expect("failure item");
+    assert!(matches!(
+        out,
+        IngressDisposition::Events(ref evs)
+            if matches!(
+                evs.first(),
+                Some(IncomingEvent::Item {
+                    tool_state: Some(ToolState::Failed),
+                    payload: NormalizedPayload::ToolCall { label, .. },
+                    ..
+                }) if label.as_str() == "Image generation failed"
+            )
+    ));
 }

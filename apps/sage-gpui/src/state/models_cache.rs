@@ -89,10 +89,16 @@ impl WorkbenchState {
             let hid = req_id.clone();
             let models = cx
                 .background_executor()
-                .spawn(async move { rt.models_for_harness(&hid) })
+                .spawn(async move {
+                    let models = rt.models_for_harness(&hid);
+                    rt.record_probed_commands(&hid);
+                    models
+                })
                 .await;
             let _ = this.update(cx, |s, cx| {
+                s.draft_commands_rev = s.draft_commands_rev.wrapping_add(1);
                 if s.models_fetch_gen != fetch_gen {
+                    cx.notify();
                     return;
                 }
                 s.models_fetch_task = None;

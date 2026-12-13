@@ -12,6 +12,7 @@ mod command_list;
 mod command_summary;
 mod config_channel;
 mod custom_agent;
+mod device_name;
 mod elicitation;
 mod elicitation_form;
 mod error_format;
@@ -118,6 +119,7 @@ pub use config_channel::{
     ChoiceRecorder, ConfigChannel, ConfigChannelError, NoticeSink, SnapshotRecorder,
 };
 pub use custom_agent::{CustomAcpAgent, MAX_CUSTOM_ACP_AGENTS, custom_acp_id, custom_acp_number};
+pub use device_name::{FALLBACK_DEVICE_NAME, detect_local_device_name, sanitize_device_name};
 pub use elicitation::{
     ELICITATION_CREATE, Elicitation, accepted, admit, client_capability, refused,
 };

@@ -1,5 +1,8 @@
 use sage_acp_core::{ActivationMode, AdapterRuntimeError, LaunchSpec, LaunchableRuntime};
-use sage_acp_protocol::contract::RuntimeEpoch;
+use sage_acp_protocol::{
+    contract::RuntimeEpoch,
+    session_config::{ConfigMutation, ConfigValue},
+};
 
 use super::PiRuntime;
 
@@ -8,6 +11,7 @@ pub(crate) trait PiLaunch: Send {
         None
     }
     fn bind_launch_model(&mut self, _model: Option<&str>) {}
+    fn bind_launch_thinking(&mut self, _thinking: Option<&str>) {}
 
     fn launch_spec(&mut self, epoch: RuntimeEpoch) -> Result<LaunchSpec, AdapterRuntimeError>;
     fn revalidate_title(&self) -> Result<(), AdapterRuntimeError> {
@@ -30,6 +34,23 @@ impl LaunchableRuntime for PiRuntime {
         };
         if let Some(launch) = self.launch.as_mut() {
             launch.bind_launch_model(model);
+        }
+    }
+
+    fn bind_launch_choices(&mut self, choices: &[ConfigMutation]) {
+        let thinking = choices.iter().rev().find_map(|choice| match choice {
+            ConfigMutation::Option {
+                config_id,
+                value: ConfigValue::Select { value },
+            } if config_id.as_str() == "pi.thinking"
+                && crate::translator::valid_thinking_level(value.as_str()) =>
+            {
+                Some(value.as_str())
+            }
+            _ => None,
+        });
+        if let Some(launch) = self.launch.as_mut() {
+            launch.bind_launch_thinking(thinking);
         }
     }
 

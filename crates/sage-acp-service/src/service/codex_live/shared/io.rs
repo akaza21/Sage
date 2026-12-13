@@ -97,7 +97,7 @@ impl CodexSharedHost {
     }
 
     fn handle_inbound_value(&self, value: Value) {
-        let mut to_send: Vec<(LeaseSlot, Vec<u8>)> = Vec::new();
+        let mut to_send: Vec<(LeaseSlot, Vec<u8>, bool)> = Vec::new();
         let replies;
         let fault;
         {
@@ -120,9 +120,17 @@ impl CodexSharedHost {
                 self.cv.notify_all();
             }
             for (slot, val) in routed.deliveries {
+                let droppable = matches!(
+                    val.get("method").and_then(Value::as_str),
+                    Some(
+                        "item/commandExecution/outputDelta"
+                            | "item/fileChange/outputDelta"
+                            | "item/mcpToolCall/progress"
+                    )
+                );
                 if let Ok(mut bytes) = serde_json::to_vec(&val) {
                     bytes.push(b'\n');
-                    to_send.push((slot, bytes));
+                    to_send.push((slot, bytes, droppable));
                 }
             }
             replies = routed.replies;
@@ -162,25 +170,49 @@ impl CodexSharedHost {
                     bytes.extend_from_slice(b",\"result\":{\"_oversize\":\"");
                     bytes.resize(bytes.len() + pad_len, b'x');
                     bytes.extend_from_slice(b"\"}}\n");
-                    to_send.push((slot, bytes));
+                    to_send.push((slot, bytes, false));
                 }
             }
         }
         self.deliver_to_leases(to_send);
     }
 
-    fn deliver_to_leases(&self, items: Vec<(LeaseSlot, Vec<u8>)>) {
-        let mut overflowed = Vec::new();
+    fn deliver_to_leases(&self, items: Vec<(LeaseSlot, Vec<u8>, bool)>) {
+        let mut deferred: Vec<(LeaseSlot, mpsc::SyncSender<Vec<u8>>, Vec<u8>)> = Vec::new();
         {
             let inner = self
                 .inner
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            for (slot, bytes) in items {
-                if let Some(tx) = inner.leases.get(&slot).and_then(|entry| entry.tx.as_ref())
-                    && matches!(tx.try_send(bytes), Err(mpsc::TrySendError::Full(_)))
+            for (slot, bytes, droppable) in items {
+                let Some(tx) = inner.leases.get(&slot).and_then(|entry| entry.tx.as_ref()) else {
+                    continue;
+                };
+                if let Err(mpsc::TrySendError::Full(unsent)) = tx.try_send(bytes)
+                    && !droppable
                 {
-                    overflowed.push(slot);
+                    deferred.push((slot, tx.clone(), unsent));
+                }
+            }
+        }
+        let mut overflowed = Vec::new();
+        for (slot, tx, mut unsent) in deferred {
+            let deadline = Instant::now() + std::time::Duration::from_millis(500);
+            loop {
+                match tx.try_send(unsent) {
+                    Ok(()) | Err(mpsc::TrySendError::Disconnected(_)) => break,
+                    Err(mpsc::TrySendError::Full(bytes)) => {
+                        if Instant::now() >= deadline {
+                            tracing::warn!(
+                                slot = ?slot,
+                                "Shared Codex host lease queue remained full after 500ms; isolating lease"
+                            );
+                            overflowed.push(slot);
+                            break;
+                        }
+                        unsent = bytes;
+                        std::thread::sleep(std::time::Duration::from_millis(2));
+                    }
                 }
             }
         }

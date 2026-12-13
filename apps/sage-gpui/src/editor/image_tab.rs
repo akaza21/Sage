@@ -307,7 +307,7 @@ impl ImageTabView {
 
 impl Render for ImageTabView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = SagePalette::for_ui_theme(self.state.read(cx).theme);
+        let p = self.state.read(cx).palette();
         let eid = cx.entity_id();
         let body: AnyElement = if let Some(err) = &self.error {
             status_card(p, true, format!("Unable to load image: {err}"))

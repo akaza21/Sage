@@ -131,26 +131,40 @@ impl CodexModelCatalog {
     }
 
     pub fn probe_usage(&self, binding: &AdmittedCodexBinding) -> Option<UsageSnapshot> {
+        match self.probe_usage_outcome(binding) {
+            sage_acp_protocol::usage::UsageProbeOutcome::Limits(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    pub fn probe_usage_outcome(
+        &self,
+        binding: &AdmittedCodexBinding,
+    ) -> sage_acp_protocol::usage::UsageProbeOutcome {
+        use sage_acp_protocol::usage::UsageProbeOutcome;
         let digest = binding.binding_digest();
         if let Some(fresh) = lock(&self.state).fresh_usage(digest) {
-            return Some(fresh);
+            return UsageProbeOutcome::Limits(fresh);
         }
         let _probing = lock(&self.probing);
         if let Some(fresh) = lock(&self.state).fresh_usage(digest) {
-            return Some(fresh);
+            return UsageProbeOutcome::Limits(fresh);
         }
         let generation = lock(&self.state).generation;
-        let snapshot = CodexDiscoveryDeadline::starting_now(PROBE_OPERATION, PROBE_CLEANUP)
-            .ok()
-            .and_then(|deadline| probe_usage_only(binding, deadline, &self.unresolved));
+        let outcome = CodexDiscoveryDeadline::starting_now(PROBE_OPERATION, PROBE_CLEANUP)
+            .map_or(UsageProbeOutcome::TransientFailure, |deadline| {
+                probe_usage_only(binding, deadline, &self.unresolved)
+            });
         let mut state = lock(&self.state);
         if state.generation != generation {
-            return None;
+            return UsageProbeOutcome::TransientFailure;
         }
-        if let Some(snapshot) = snapshot.clone() {
-            state.store_usage(digest, snapshot);
+        match &outcome {
+            UsageProbeOutcome::Limits(snapshot) => state.store_usage(digest, snapshot.clone()),
+            UsageProbeOutcome::Unavailable => state.usage = None,
+            UsageProbeOutcome::TransientFailure => {}
         }
-        snapshot
+        outcome
     }
 
     fn settled(&self, binding_digest: [u8; 32]) -> Option<Option<Vec<ModelOption>>> {

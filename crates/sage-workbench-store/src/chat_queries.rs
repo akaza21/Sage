@@ -23,6 +23,10 @@ macro_rules! chat_latest_turn {
 
 pub(crate) const CHAT_FINISHED_AT: &str = chat_latest_turn!("terminal_at");
 
+pub(crate) const CHAT_LAST_BINDING_ID: &str = "(SELECT s.binding_id FROM agent_sessions s \
+     WHERE s.project_id = c.project_id AND s.chat_id = c.id \
+     ORDER BY s.ordinal DESC, s.id DESC LIMIT 1)";
+
 pub fn chat_exists(database: &Database, project_id: &str, chat_id: &str) -> AppResult<bool> {
     database
         .connection()

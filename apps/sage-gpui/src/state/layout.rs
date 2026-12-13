@@ -42,6 +42,26 @@ impl WorkbenchState {
         }
     }
 
+    pub fn set_window_mode(&mut self, mode: WorkbenchWindowMode, cx: &mut Context<Self>) {
+        if self.window_mode == mode {
+            return;
+        }
+        self.window_mode = mode;
+        if mode != WorkbenchWindowMode::Agent
+            && self.overlay == Some(super::ActiveOverlay::Overview)
+        {
+            self.overlay = None;
+        }
+        self.persist_layout();
+        if mode == WorkbenchWindowMode::Editor
+            && let Some(project_id) = self.active_project.as_ref().map(|p| p.id.clone())
+            && let Ok(status) = self.runtime.git_status(&project_id)
+        {
+            self.repositories = status;
+        }
+        cx.notify();
+    }
+
     pub fn set_agent_sidebar_width(&mut self, width: f32, cx: &mut Context<Self>) {
         let clamped = clamp_bounds(width, AGENT_SIDEBAR_BOUNDS);
         if (self.agent_sidebar_width - clamped).abs() >= 0.5 {

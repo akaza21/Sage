@@ -103,6 +103,7 @@ impl AcpService {
             codex_discovery,
             codex_auth,
             codex_shared_hosts: Arc::default(),
+            quota_changed: Arc::default(),
             #[cfg(any(debug_assertions, feature = "diagnostics"))]
             codex_runtime_identity: Arc::new(super::CodexRuntimeIdentityLedger::new()),
             #[cfg(test)]

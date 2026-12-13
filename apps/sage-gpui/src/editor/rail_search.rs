@@ -188,7 +188,7 @@ impl SearchState {
             .min_h_0()
             .child(
                 h_flex()
-                    .h(px(35.0))
+                    .h(px(44.0))
                     .px_3()
                     .items_center()
                     .border_b_1()

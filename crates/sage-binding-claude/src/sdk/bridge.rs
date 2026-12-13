@@ -31,7 +31,9 @@ mod usage;
 
 pub(in crate::sdk) use outbound::BridgeCommand;
 pub(super) use types::*;
-pub(super) use usage::{UsageReply, parse_usage_snapshot, read_request as usage_read_request};
+pub(super) use usage::{
+    UsageReply, parse_usage_probe_outcome, parse_usage_snapshot, read_request as usage_read_request,
+};
 
 const MAX_PENDING: usize = 32;
 const OPEN_APPROVALS: usize = sage_core::limits::LIMITS.queues.server_requests_per_session as usize;

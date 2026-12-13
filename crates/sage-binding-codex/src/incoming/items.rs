@@ -35,8 +35,8 @@ use tool_kinds::{explore_presentation, mcp_tool, read_path, web_search};
 
 use presentation::{
     ToolPresentationInput, bounded_command_summary, bounded_label, bounded_summary,
-    context_compaction, declared_tool_state, lenient_tool_state, terminal_lifecycle, tool,
-    tool_with_summary, tool_with_summary_status,
+    context_compaction, declared_tool_state, lenient_tool_state, normalize_image_data_url,
+    rejected_image, terminal_lifecycle, tool, tool_with_summary, tool_with_summary_status,
 };
 
 pub(super) fn normalize_materialized_command(
@@ -310,35 +310,59 @@ fn image_generation<M: ResourceMapper + ?Sized>(
     mapper: &M,
     lifecycle: ItemLifecycle,
 ) -> Result<Option<ItemNormalization>, IngressError> {
-    if let Some(result) = item.get("result") {
-        return match result {
-            Value::Null if !lifecycle.is_terminal() => Ok(None),
-            Value::Null => rejected_image("imageGeneration", ImageAdmitError::MissingBytes),
-            Value::String(url) => match admit_image_data_url(url) {
-                Ok(payload) => Ok(Some((payload, None, Some(ItemLifecycle::Completed)))),
-                Err(reason) => rejected_image("imageGeneration", reason),
-            },
-            _ => rejected_image("imageGeneration", ImageAdmitError::InvalidBase64),
-        };
-    }
-    let has_saved_path = item
+    let has_failure = item.get("failure").is_some_and(|v| !v.is_null());
+    let mapped_saved = item
         .get("savedPath")
         .and_then(Value::as_str)
-        .is_some_and(|path| !path.is_empty());
-    let has_failure = item.get("failure").is_some_and(|v| !v.is_null());
-    if !has_saved_path && !has_failure {
+        .filter(|path| is_well_formed_read_path(path))
+        .map(|absolute| mapped_location(absolute, mapper));
+    let has_usable_saved = matches!(
+        mapped_saved,
+        Some(sage_acp_protocol::intent::SafeResourceLocation::Resource { .. })
+    );
+    if !has_failure
+        && !has_usable_saved
+        && let Some(result) = item.get("result")
+    {
+        match result {
+            Value::String(raw) if !raw.trim().is_empty() => {
+                return match admit_image_data_url(&normalize_image_data_url(raw)) {
+                    Ok(payload) => Ok(Some((
+                        payload,
+                        None,
+                        lifecycle.is_terminal().then_some(ItemLifecycle::Completed),
+                    ))),
+                    Err(_) if !lifecycle.is_terminal() => Ok(None),
+                    Err(reason) => rejected_image("imageGeneration", reason),
+                };
+            }
+            Value::Null | Value::String(_) if !lifecycle.is_terminal() => return Ok(None),
+            Value::Null | Value::String(_) => {
+                if mapped_saved.is_none() {
+                    return rejected_image("imageGeneration", ImageAdmitError::MissingBytes);
+                }
+            }
+            _ if !lifecycle.is_terminal() => return Ok(None),
+            _ => {
+                if mapped_saved.is_none() {
+                    return rejected_image("imageGeneration", ImageAdmitError::InvalidBase64);
+                }
+            }
+        }
+    }
+    if mapped_saved.is_none() && !has_failure {
         return if !lifecycle.is_terminal() {
             Ok(None)
         } else {
             rejected_image("imageGeneration", ImageAdmitError::MissingBytes)
         };
     }
-    let tool_state = lenient_tool_state(item, lifecycle);
-    let locations = item
-        .get("savedPath")
-        .and_then(Value::as_str)
-        .filter(|path| is_well_formed_read_path(path))
-        .map(|absolute| mapped_location(absolute, mapper))
+    let tool_state = if has_failure {
+        ToolState::Failed
+    } else {
+        lenient_tool_state(item, lifecycle)
+    };
+    let locations = mapped_saved
         .map(|location| BoundedVec::new("imageGenLocations", vec![location]))
         .transpose()
         .map_err(content)?
@@ -376,15 +400,4 @@ fn image_generation<M: ResourceMapper + ?Sized>(
         execution: ToolExecution::default(),
     })
     .map(Some)
-}
-
-fn rejected_image(
-    kind: &str,
-    reason: ImageAdmitError,
-) -> Result<Option<ItemNormalization>, IngressError> {
-    Ok(Some((
-        unsupported(kind, reason.unsupported_summary())?,
-        None,
-        Some(ItemLifecycle::Unsupported),
-    )))
 }

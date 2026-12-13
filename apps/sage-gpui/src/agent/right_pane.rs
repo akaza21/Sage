@@ -105,8 +105,9 @@ impl AgentRightPane {
                 let (pending, keep_browser) = state.update(cx, |s, _| {
                     let pending = s.pending_preview_url.take();
                     let keep = pending.is_some()
-                        || (s.right_pane_open
-                            && s.right_pane_tabs.contains(&RightPaneLens::Preview));
+                        || (s.window_mode == sage_domain::chat::WorkbenchWindowMode::Agent
+                            && s.right_pane_open
+                            && s.right_pane_lens == RightPaneLens::Preview);
                     (pending, keep)
                 });
                 if let Some(url) = pending {
@@ -281,11 +282,7 @@ impl Render for AgentRightPane {
         }
         let (lens, expanded, palette) = {
             let s = self.state.read(cx);
-            (
-                s.right_pane_lens,
-                s.right_pane_expanded,
-                SagePalette::for_ui_theme(s.theme),
-            )
+            (s.right_pane_lens, s.right_pane_expanded, s.palette())
         };
         if lens == RightPaneLens::Preview {
             let _ = self.ensure_browser(window, cx);

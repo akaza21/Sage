@@ -80,9 +80,13 @@ pub(super) fn render_active_chats(
         .projects
         .iter()
         .flat_map(|proj| {
-            proj.rail_chats
-                .iter()
-                .map(move |c| (proj.id.clone(), c.id.clone(), c.title.clone()))
+            proj.rail_chats.iter().map(move |c| {
+                (
+                    proj.id.clone(),
+                    c.id.clone(),
+                    crate::shell::display_chat_title(&c.title),
+                )
+            })
         })
         .take(5)
         .collect();

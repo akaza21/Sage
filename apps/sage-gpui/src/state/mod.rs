@@ -8,22 +8,29 @@ mod editor_tabs;
 mod layout;
 mod models_cache;
 mod navigation;
+mod overview_ops;
+mod steer;
 mod types;
+mod workbench_extras;
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use gpui::{Context, Task};
 use sage_acp_protocol::access_mode::SessionAccessMode;
+use sage_acp_service::ProviderUsageSummaryDto;
 use sage_domain::chat::{AgentChatSplit, WorkbenchWindowMode};
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 use sage_domain::project::{ProjectListItem, ProjectSummary};
 use sage_domain::repository::{FileChange, ProjectRepositoryStatus};
 use sage_domain::resource::ResourceRef;
 use sage_ui_model::{ChatViewModelCache, EditorReviewState};
-use sage_workbench_store::{EditorSettings, UiTheme};
+use sage_workbench_store::{
+    ChatPullRequest, DevicePreferences, EditorSettings, SidebarEnrichment, UiTheme,
+};
 
 use crate::runtime::{BackendEvent, BackendRuntime};
+use crate::theme::DarkThemePreset;
 
 pub use changes::chat_edited_files;
 pub use composer::{
@@ -32,6 +39,9 @@ pub use composer::{
 };
 pub use navigation::prompt_open_project_folder;
 pub use types::*;
+pub use workbench_extras::{
+    DONE_TRAY_DEFAULT_HEIGHT, DONE_TRAY_MAX_HEIGHT, DONE_TRAY_MIN_HEIGHT, SubagentTranscriptRequest,
+};
 
 const RAIL_REFRESH_MIN_INTERVAL: Duration = Duration::from_millis(250);
 
@@ -40,6 +50,22 @@ pub struct WorkbenchState {
     pub runtime: BackendRuntime,
     pub window_mode: WorkbenchWindowMode,
     pub theme: UiTheme,
+    pub dark_preset: DarkThemePreset,
+    pub provider_usage: Option<ProviderUsageSummaryDto>,
+    pub device_prefs: DevicePreferences,
+    pub sidebar_enrichment: SidebarEnrichment,
+    pub done_tray_height: f32,
+    pub chat_pull_requests: HashMap<String, Vec<ChatPullRequest>>,
+    pub active_subagent: Option<SubagentTranscriptView>,
+    pub lightbox: Option<ImageLightboxState>,
+    pub return_thread: Option<ReferencedThreadReturn>,
+    pub overview_terminals_chat_id: Option<String>,
+    pub overview_terminals: Vec<sage_acp_core::BackgroundTerminal>,
+    pub overview_dismissed_turn_id: Option<String>,
+    pub overview_auto_sig: Option<(String, u64)>,
+    pub draft_commands_rev: u64,
+    pub composer_drafts: HashMap<String, String>,
+    pub composer_plan_modes: HashMap<String, bool>,
     pub projects: Vec<ProjectListItem>,
     pub unscoped_chats: Vec<ProjectListItem>,
     pub active_project: Option<ProjectSummary>,
@@ -85,6 +111,8 @@ pub struct WorkbenchState {
     pub queued_prompts: HashMap<String, Vec<QueuedPrompt>>,
     pub composer_context_chips: HashMap<String, Vec<ComposerContextChip>>,
     pub composer_attachments: HashMap<String, Vec<ComposerAttachment>>,
+    /// Draft text restored after an async prompt dispatch failure so user drafts are never lost.
+    pub restored_drafts: HashMap<String, String>,
     pub projection_revision: u64,
     pub rail_revision: u64,
     pub editor_settings: EditorSettings,
@@ -106,11 +134,14 @@ pub struct WorkbenchState {
 
 impl WorkbenchState {
     pub fn new(runtime: BackendRuntime) -> Self {
-        let theme = runtime
-            .settings()
-            .ui_appearance()
-            .map(|a| a.theme)
-            .unwrap_or(UiTheme::Dark);
+        let appearance = runtime.settings().ui_appearance().unwrap_or_default();
+        let theme = appearance.theme;
+        let dark_preset = DarkThemePreset::from_preset_str(&appearance.dark_theme.preset);
+        let provider_usage = runtime.provider_usage();
+        let device_prefs = runtime.device_preferences();
+        let sidebar_enrichment = runtime.sidebar_enrichment();
+        let done_tray_height = runtime.done_tray_height();
+        let done_chat_ids = runtime.done_chat_ids();
         let layout = Self::load_initial_layout(&runtime);
         let editor_settings = runtime.settings().editor_settings().unwrap_or_default();
 
@@ -118,6 +149,22 @@ impl WorkbenchState {
             runtime,
             window_mode: layout.window_mode,
             theme,
+            dark_preset,
+            provider_usage,
+            device_prefs,
+            sidebar_enrichment,
+            done_tray_height,
+            chat_pull_requests: HashMap::new(),
+            active_subagent: None,
+            lightbox: None,
+            return_thread: None,
+            overview_terminals_chat_id: None,
+            overview_terminals: Vec::new(),
+            overview_dismissed_turn_id: None,
+            overview_auto_sig: None,
+            draft_commands_rev: 0,
+            composer_drafts: HashMap::new(),
+            composer_plan_modes: HashMap::new(),
             projects: Vec::new(),
             unscoped_chats: Vec::new(),
             active_project: None,
@@ -154,7 +201,7 @@ impl WorkbenchState {
             sidebar_show_timestamps: true,
             sidebar_show_badges: true,
             sidebar_auto_pin: false,
-            done_chat_ids: HashSet::new(),
+            done_chat_ids,
             undo_archive: None,
             right_pane_open: layout.right_pane_open,
             right_pane_expanded: layout.right_pane_expanded,
@@ -167,6 +214,7 @@ impl WorkbenchState {
             queued_prompts: HashMap::new(),
             composer_context_chips: HashMap::new(),
             composer_attachments: HashMap::new(),
+            restored_drafts: HashMap::new(),
             projection_revision: 0,
             rail_revision: 0,
             editor_settings,
@@ -256,6 +304,7 @@ impl WorkbenchState {
                 }
             }
             self.reload_visible_chats();
+            self.refresh_chat_pull_requests_cache();
         }
     }
 
@@ -286,6 +335,7 @@ impl WorkbenchState {
         let Ok(page) = self.runtime.load_chat_page(project_id, chat_id) else {
             return;
         };
+        self.scan_chat_pull_requests(chat_id, &page);
         if let Some(entry) = self.chat_pages.get_mut(chat_id) {
             entry.view = entry.cache.apply_page(&page).clone();
             entry.page = page;
@@ -314,6 +364,9 @@ impl WorkbenchState {
                         .get(&chat_id)
                         .is_some_and(|l| l.view.cancellable_turn_id.is_some());
                     self.reload_chat_page(&project_id, &chat_id);
+                    if self.active_chat_id.as_deref() == Some(chat_id.as_str()) {
+                        self.maybe_auto_open_overview(&chat_id);
+                    }
                     if was_running {
                         self.drain_queued_prompt_if_idle(&chat_id, cx);
                     }
@@ -328,6 +381,25 @@ impl WorkbenchState {
                     self.request_harness_models_async(hid, cx);
                 }
             }
+            BackendEvent::QuotaUpdated(summary) => {
+                self.provider_usage = Some(summary);
+            }
+            BackendEvent::SteerAccepted { chat_id, queue_id } => {
+                self.remove_queued_prompt(&chat_id, queue_id, cx);
+            }
+            BackendEvent::SteerFallback { chat_id, queue_id } => {
+                if let Some(list) = self.queued_prompts.get_mut(&chat_id)
+                    && let Some(item) = list.iter_mut().find(|q| q.id == queue_id)
+                {
+                    item.steering = false;
+                }
+                self.drain_queued_prompt_if_idle(&chat_id, cx);
+            }
+            BackendEvent::SendFailed {
+                chat_id,
+                prompt,
+                error,
+            } => self.record_failed_send_draft(chat_id, prompt, error),
             BackendEvent::Toast { message, is_error } => {
                 self.push_toast(message, is_error);
             }
@@ -335,75 +407,6 @@ impl WorkbenchState {
                 self.reload_bootstrap();
             }
         }
-        cx.notify();
-    }
-
-    fn schedule_rail_refresh(&mut self, cx: &mut Context<Self>) {
-        let elapsed = self
-            .last_rail_refresh
-            .map(|t| t.elapsed())
-            .unwrap_or(RAIL_REFRESH_MIN_INTERVAL);
-        if elapsed >= RAIL_REFRESH_MIN_INTERVAL {
-            self.rail_refresh_task = None;
-            self.refresh_rail_snapshot();
-        } else if self.rail_refresh_task.is_none() {
-            let wait = RAIL_REFRESH_MIN_INTERVAL.saturating_sub(elapsed);
-            self.rail_refresh_task = Some(cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(wait).await;
-                let _ = this.update(cx, |state, cx| {
-                    state.rail_refresh_task = None;
-                    state.refresh_rail_snapshot();
-                    cx.notify();
-                });
-            }));
-        }
-    }
-
-    fn refresh_rail_snapshot(&mut self) {
-        if let Ok(snap) = self.runtime.bootstrap() {
-            self.projects = snap.projects;
-            self.unscoped_chats = snap.unscoped_chats;
-            if !snap.turn_changes.is_empty() {
-                self.turn_changes = snap.turn_changes;
-            }
-            self.last_rail_refresh = Some(Instant::now());
-            self.rail_revision = self.rail_revision.wrapping_add(1);
-        }
-    }
-
-    pub fn set_window_mode(&mut self, mode: WorkbenchWindowMode, cx: &mut Context<Self>) {
-        if self.window_mode == mode {
-            return;
-        }
-        self.window_mode = mode;
-        if mode != WorkbenchWindowMode::Agent && self.overlay == Some(ActiveOverlay::Overview) {
-            self.overlay = None;
-        }
-        self.persist_layout();
-        if mode == WorkbenchWindowMode::Editor
-            && let Some(project_id) = self.active_project.as_ref().map(|p| p.id.clone())
-            && let Ok(status) = self.runtime.git_status(&project_id)
-        {
-            self.repositories = status;
-        }
-        cx.notify();
-    }
-
-    pub fn push_toast(&mut self, message: impl Into<String>, is_error: bool) {
-        let id = self.next_toast_id;
-        self.next_toast_id += 1;
-        if self.toasts.len() >= MAX_TOASTS {
-            self.toasts.remove(0);
-        }
-        self.toasts.push(ToastMessage {
-            id,
-            message: message.into(),
-            is_error,
-        });
-    }
-
-    pub fn dismiss_toast(&mut self, id: u64, cx: &mut Context<Self>) {
-        self.toasts.retain(|t| t.id != id);
         cx.notify();
     }
 }

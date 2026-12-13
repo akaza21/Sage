@@ -99,13 +99,15 @@ type RailChatRow = (
     Option<String>,
     Option<i64>,
     Option<i64>,
+    Option<String>,
 );
 
 fn rail_chat_columns() -> String {
     let finished_at = crate::chat_queries::CHAT_FINISHED_AT;
+    let last_binding = crate::chat_queries::CHAT_LAST_BINDING_ID;
     format!(
         "SELECT w.id, w.title, w.pinned, w.position, w.status,
-                COALESCE(c.updated_at, w.updated_at), {finished_at}
+                COALESCE(c.updated_at, w.updated_at), {finished_at}, {last_binding}
          {RAIL_CHAT_TABS} AND w.project_id = ?1"
     )
 }
@@ -143,6 +145,7 @@ pub(super) fn attach_rail_chats(
             row.get(4)?,
             row.get(5)?,
             row.get(6)?,
+            row.get(7)?,
         ))
     };
     for project in projects.iter_mut() {
@@ -171,7 +174,7 @@ pub(super) fn attach_rail_chats(
             .into_iter()
             .filter(|(id, title, ..)| !id.is_empty() && id.len() <= 512 && !title.contains('\0'))
             .map(
-                |(id, title, pinned, position, status, updated_at, finished_at)| AgentRailChat {
+                |(
                     id,
                     title,
                     pinned,
@@ -179,6 +182,18 @@ pub(super) fn attach_rail_chats(
                     status,
                     updated_at,
                     finished_at,
+                    last_binding_id,
+                )| {
+                    AgentRailChat {
+                        id,
+                        title,
+                        pinned,
+                        position,
+                        status,
+                        updated_at,
+                        finished_at,
+                        last_binding_id,
+                    }
                 },
             )
             .collect();

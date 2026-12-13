@@ -1,14 +1,13 @@
-//! Exact Composer dock card matching `ref_01_agent_home.png`:
-//! - `16px` rounded `#15151a` (dark) / `#ffffff` (light) card with subtle `1px` rim
-//! - Top location strip INSIDE card on new-chat drafts (`This computer` | project | branch)
-//! - Textarea (`min_h: 58px`, `14px`)
-//! - Bottom toolbar INSIDE card: ghost `+`, ghost `Harness + Model [· Effort]`, spacer,
-//!   ghost Access mode pill with mode-specific icon, `16×16` circular context ring,
-//!   ghost `Mic`, and `28×28` accent `Send` / danger `Stop` button.
+//! Composer input card matching our finalized ditto design:
+//! - `18px` rounded card (`#222220` warm dark / `#ffffff` light) with calm `1px` rim
+//! - Attachments & context chips (when present) + auto-growing `14px` textarea
+//! - Harmonized bottom toolbar: `[+] (16px)` `[Harness (16px) + Model + Effort v]` `[Context ring (14px)]`
+//!   spacer `[Mic (14px)]` `[Queue]` `[Send/Stop (16px in 28px circle)]`
 
 use gpui::{
     Entity, Focusable, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton,
     ParentElement, SharedString, StatefulInteractiveElement, Styled, div, hsla, prelude::*, px,
+    svg,
 };
 use gpui_component::input::{Textarea, TextareaState};
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
@@ -17,17 +16,16 @@ use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_domain::harness::HarnessBrand;
 
 use super::attachments::{render_attachments_row, render_chips_row};
-use super::queued::render_location_strip;
 use super::{ComposerPopover, ComposerView};
 use crate::state::{ComposerAttachment, ComposerContextChip, WorkbenchState};
-use crate::theme::{SagePalette, harness_brand_icon};
+use crate::theme::{
+    SagePalette, context_ring_fill_svg_path, context_ring_track_svg_path, harness_brand_icon,
+};
 
 pub(super) struct PillProps<'a> {
     pub slot_tag: &'a str,
     pub chat_key: &'a str,
-    pub is_draft: bool,
-    pub project_name: &'a str,
-    pub branch_name: Option<&'a str>,
+    pub narrow: bool,
     pub active_popover: Option<ComposerPopover>,
     pub focused: bool,
     pub plan_mode: bool,
@@ -36,9 +34,8 @@ pub(super) struct PillProps<'a> {
     pub send_ok: bool,
     pub harness_brand: Option<HarnessBrand>,
     pub harness_dot: Hsla,
-    pub model_label: String,
-    pub access_mode: SessionAccessMode,
-    pub access_label: &'a str,
+    pub model_name: String,
+    pub effort_label: Option<String>,
     pub context_pct: Option<u32>,
     pub attachments: &'a [ComposerAttachment],
     pub chips: &'a [ComposerContextChip],
@@ -64,27 +61,22 @@ pub(super) fn render_composer_pill(
 ) -> impl IntoElement + use<> {
     let slot_tag = props.slot_tag;
     let hover = palette.row_hover;
-    let (plus_c, model_c, ctx_c, acc_c) = (
+    let pill_bg = palette.row_hover.opacity(0.6);
+    let (plus_c, model_c, ctx_c, plan_c) = (
         composer.clone(),
         composer.clone(),
         composer.clone(),
         composer.clone(),
     );
-    let (send_c, stop_c, mic_st) = (composer.clone(), composer.clone(), state.clone());
+    let (send_c, queue_c, stop_c, mic_st) = (
+        composer.clone(),
+        composer.clone(),
+        composer.clone(),
+        state.clone(),
+    );
     let send_ok = props.send_ok;
     let active_turn = props.active_turn;
-    let is_full_access = props.access_mode == SessionAccessMode::FullAccess;
-    let acc_icon_color = if is_full_access {
-        palette.warning
-    } else {
-        palette.text_muted
-    };
-    let acc_text_color = if is_full_access {
-        palette.warning
-    } else {
-        palette.text_secondary
-    };
-    let ctx_pct = props.context_pct;
+    let ctx_pct = props.context_pct.unwrap_or(0).min(100) as u8;
 
     let card_border = if active_turn {
         palette.accent
@@ -102,20 +94,11 @@ pub(super) fn render_composer_pill(
 
     v_flex()
         .w_full()
-        .rounded(px(16.0))
+        .rounded(px(18.0))
         .bg(palette.composer)
         .border_1()
         .border_color(card_border)
-        .shadow_md()
-        .when(props.is_draft, |card| {
-            card.child(render_location_strip(
-                slot_tag,
-                props.project_name,
-                props.branch_name,
-                state,
-                palette,
-            ))
-        })
+        .shadow_sm()
         .when(!props.attachments.is_empty(), |d| {
             d.child(render_attachments_row(
                 props.attachments,
@@ -137,10 +120,10 @@ pub(super) fn render_composer_pill(
         .child({
             let ta_focus = textarea.clone();
             div()
-                .px(px(14.0))
+                .px(px(12.0))
                 .pt(px(10.0))
-                .pb(px(4.0))
-                .min_h(px(56.0))
+                .pb(px(2.0))
+                .min_h(px(50.0))
                 .max_h(px(176.0))
                 .overflow_hidden()
                 .cursor_text()
@@ -157,19 +140,22 @@ pub(super) fn render_composer_pill(
         })
         .child(
             h_flex()
-                .h(px(38.0))
+                .h(px(44.0))
                 .px(px(10.0))
-                .pb(px(6.0))
-                .gap(px(4.0))
+                .gap(px(6.0))
                 .items_center()
                 .child(
                     h_flex()
                         .id(SharedString::from(format!("comp-plus-{slot_tag}")))
                         .size(px(28.0))
-                        .rounded(px(8.0))
-                        .when(ghost_active(ComposerPopover::Plus), |d| {
-                            d.bg(palette.fill_soft)
+                        .rounded_full()
+                        .bg(if ghost_active(ComposerPopover::Plus) {
+                            palette.row_selected
+                        } else {
+                            pill_bg
                         })
+                        .border_1()
+                        .border_color(palette.hairline)
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
@@ -189,13 +175,21 @@ pub(super) fn render_composer_pill(
                     h_flex()
                         .id(SharedString::from(format!("comp-model-{slot_tag}")))
                         .h(px(28.0))
-                        .max_w(px(280.0))
-                        .px(px(8.0))
+                        .max_w(px(290.0))
+                        .px(px(9.0))
                         .gap(px(6.0))
                         .items_center()
-                        .rounded(px(8.0))
-                        .when(ghost_active(ComposerPopover::Model), |d| {
-                            d.bg(palette.fill_soft)
+                        .rounded_full()
+                        .bg(if ghost_active(ComposerPopover::Model) {
+                            palette.row_selected
+                        } else {
+                            pill_bg
+                        })
+                        .border_1()
+                        .border_color(if ghost_active(ComposerPopover::Model) {
+                            palette.hairline_strong
+                        } else {
+                            palette.hairline
                         })
                         .cursor_pointer()
                         .hover(move |d| d.bg(hover))
@@ -206,7 +200,7 @@ pub(super) fn render_composer_pill(
                         })
                         .child(harness_brand_icon(
                             props.harness_brand,
-                            15.0,
+                            16.0,
                             props.harness_dot,
                         ))
                         .child(
@@ -216,114 +210,128 @@ pub(super) fn render_composer_pill(
                                 .text_size(px(12.5))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(palette.text_primary)
-                                .child(props.model_label.clone()),
+                                .child(props.model_name.clone()),
                         )
+                        .when(!props.narrow, |row| {
+                            row.when_some(props.effort_label.clone(), |row, eff| {
+                                row.child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .text_size(px(12.0))
+                                        .text_color(palette.text_muted)
+                                        .child(eff),
+                                )
+                            })
+                        })
                         .child(
                             Icon::new(IconName::ChevronDown)
                                 .size(px(11.0))
                                 .text_color(palette.text_muted),
                         ),
                 )
-                .when(props.plan_mode, |d| {
-                    d.child(
-                        div()
-                            .h(px(22.0))
-                            .px(px(7.0))
-                            .rounded_full()
-                            .bg(palette.accent_surface)
-                            .flex()
-                            .items_center()
-                            .text_size(px(11.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(palette.accent_text)
-                            .child("Plan"),
-                    )
-                })
-                .child(div().flex_1())
                 .child(
                     h_flex()
-                        .id(SharedString::from(format!("comp-access-{slot_tag}")))
-                        .h(px(28.0))
-                        .max_w(px(160.0))
-                        .px(px(8.0))
-                        .gap(px(5.0))
-                        .items_center()
-                        .rounded(px(8.0))
-                        .when(ghost_active(ComposerPopover::Access), |d| {
-                            d.bg(palette.fill_soft)
+                        .id(SharedString::from(format!("comp-ctx-{slot_tag}")))
+                        .size(px(26.0))
+                        .rounded_full()
+                        .when(ghost_active(ComposerPopover::Context), |d| {
+                            d.bg(palette.row_selected)
                         })
-                        .when(active_turn, |b| b.opacity(0.45))
-                        .when(!active_turn, |b| {
-                            b.cursor_pointer().hover(move |s| s.bg(hover))
-                        })
-                        .on_click(move |_, win, cx| {
-                            if !active_turn {
-                                acc_c.update(cx, |c, cx| {
-                                    c.toggle_popover(ComposerPopover::Access, win, cx);
-                                });
-                            }
-                        })
-                        .child(
-                            Icon::new(access_mode_icon(props.access_mode))
-                                .size(px(13.5))
-                                .text_color(acc_icon_color),
-                        )
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(px(12.0))
-                                .text_color(acc_text_color)
-                                .child(props.access_label.to_owned()),
-                        ),
-                )
-                .when(ctx_pct.is_some() || !props.is_draft, |row| {
-                    row.child(
-                        h_flex()
-                            .id(SharedString::from(format!("comp-ctx-{slot_tag}")))
-                            .size(px(24.0))
-                            .rounded_full()
-                            .when(ghost_active(ComposerPopover::Context), |d| {
-                                d.bg(palette.fill_soft)
-                            })
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .hover(move |d| d.bg(hover))
-                            .on_click(move |_, win, cx| {
-                                ctx_c.update(cx, |c, cx| {
-                                    c.toggle_popover(ComposerPopover::Context, win, cx);
-                                });
-                            })
-                            .child(render_context_ring(ctx_pct, *palette)),
-                    )
-                })
-                .child(
-                    h_flex()
-                        .id(SharedString::from(format!("comp-mic-{slot_tag}")))
-                        .size(px(28.0))
-                        .rounded(px(8.0))
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
                         .hover(move |d| d.bg(hover))
-                        .on_click(move |_, _, cx| {
-                            mic_st.update(cx, |st, cx| st.open_settings(cx));
+                        .on_click(move |_, win, cx| {
+                            ctx_c.update(cx, |c, cx| {
+                                c.toggle_popover(ComposerPopover::Context, win, cx);
+                            });
                         })
-                        .child(
-                            Icon::new(AssetIcon::Mic)
-                                .size(px(15.0))
-                                .text_color(palette.text_muted),
-                        ),
+                        .child(render_context_ring(ctx_pct, *palette)),
                 )
-                .when(!active_turn || props.has_content, |d| {
+                .when(props.plan_mode, |d| {
+                    d.child(
+                        h_flex()
+                            .id(SharedString::from(format!("comp-plan-chip-{slot_tag}")))
+                            .h(px(24.0))
+                            .px(px(8.0))
+                            .gap(px(4.0))
+                            .rounded_full()
+                            .bg(palette.accent_surface)
+                            .border_1()
+                            .border_color(palette.accent.opacity(0.35))
+                            .items_center()
+                            .cursor_pointer()
+                            .on_click(move |_, win, cx| {
+                                plan_c.update(cx, |c, cx| c.toggle_plan_mode(win, cx));
+                            })
+                            .child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(palette.accent_text)
+                                    .child("Plan mode"),
+                            )
+                            .child(
+                                Icon::new(IconName::Close)
+                                    .size(px(10.0))
+                                    .text_color(palette.accent_text),
+                            ),
+                    )
+                })
+                .child(div().flex_1())
+                .when(!props.narrow || !active_turn, |row| {
+                    row.child(
+                        h_flex()
+                            .id(SharedString::from(format!("comp-mic-{slot_tag}")))
+                            .size(px(26.0))
+                            .rounded_full()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(move |d| d.bg(hover))
+                            .on_click(move |_, _, cx| {
+                                mic_st.update(cx, |st, cx| st.open_settings(cx));
+                            })
+                            .child(
+                                Icon::new(AssetIcon::Mic)
+                                    .size(px(14.0))
+                                    .text_color(palette.text_muted),
+                            ),
+                    )
+                })
+                .when(active_turn && props.has_content, |d| {
+                    d.child(
+                        h_flex()
+                            .id(SharedString::from(format!("comp-queue-{slot_tag}")))
+                            .h(px(26.0))
+                            .px(px(9.0))
+                            .rounded_full()
+                            .bg(palette.row_selected)
+                            .items_center()
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hover))
+                            .on_click(move |_, win, cx| {
+                                if send_ok {
+                                    queue_c.update(cx, |c, cx| c.send_or_queue(win, cx));
+                                }
+                            })
+                            .child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(palette.text_primary)
+                                    .child("Queue"),
+                            ),
+                    )
+                })
+                .when(!active_turn, |d| {
                     d.child(
                         h_flex()
                             .id(SharedString::from(format!("comp-send-{slot_tag}")))
                             .size(px(28.0))
                             .rounded_full()
                             .bg(if send_ok {
-                                palette.accent
+                                palette.text_primary
                             } else {
                                 palette.fill_soft
                             })
@@ -335,9 +343,9 @@ pub(super) fn render_composer_pill(
                                     send_c.update(cx, |c, cx| c.send_or_queue(win, cx));
                                 }
                             })
-                            .child(Icon::new(IconName::ArrowUp).size(px(15.0)).text_color(
+                            .child(Icon::new(IconName::ArrowUp).size(px(16.0)).text_color(
                                 if send_ok {
-                                    palette.text_inverse
+                                    palette.window
                                 } else {
                                     palette.text_dim
                                 },
@@ -350,7 +358,7 @@ pub(super) fn render_composer_pill(
                             .id(SharedString::from(format!("comp-stop-{slot_tag}")))
                             .size(px(28.0))
                             .rounded_full()
-                            .bg(palette.danger)
+                            .bg(palette.text_primary)
                             .items_center()
                             .justify_center()
                             .cursor_pointer()
@@ -359,30 +367,46 @@ pub(super) fn render_composer_pill(
                             })
                             .child(
                                 Icon::new(IconName::Square)
-                                    .size(px(10.0))
-                                    .text_color(palette.text_primary),
+                                    .size(px(11.0))
+                                    .text_color(palette.window),
                             ),
                     )
                 }),
         )
 }
 
-fn render_context_ring(pct: Option<u32>, palette: SagePalette) -> impl IntoElement {
-    let ring_color = match pct {
-        Some(p) if p >= 85 => palette.danger,
-        Some(p) if p >= 60 => palette.warning,
-        Some(p) if p > 0 => palette.accent,
-        _ => palette.hairline_strong,
+fn render_context_ring(pct: u8, palette: SagePalette) -> impl IntoElement {
+    let track = if palette.is_dark {
+        hsla(0.0, 0.0, 1.0, 0.22)
+    } else {
+        hsla(240.0 / 360.0, 0.05, 0.15, 0.20)
+    };
+    let fill = if pct >= 85 {
+        palette.danger
+    } else if pct >= 65 {
+        palette.warning
+    } else if palette.is_dark {
+        palette.text_body
+    } else {
+        palette.text_secondary
     };
     div()
-        .size(px(16.0))
-        .rounded_full()
-        .border_2()
-        .border_color(ring_color)
-        .flex()
-        .items_center()
-        .justify_center()
-        .when(pct.is_some_and(|p| p > 0), |ring| {
-            ring.child(div().size(px(4.0)).rounded_full().bg(ring_color))
+        .relative()
+        .size(px(14.0))
+        .child(
+            svg()
+                .path(context_ring_track_svg_path())
+                .size(px(14.0))
+                .text_color(track),
+        )
+        .when(pct > 0, |d| {
+            d.child(
+                div().absolute().inset_0().child(
+                    svg()
+                        .path(context_ring_fill_svg_path(pct))
+                        .size(px(14.0))
+                        .text_color(fill),
+                ),
+            )
         })
 }

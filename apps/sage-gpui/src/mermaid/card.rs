@@ -11,12 +11,11 @@ use gpui::{
     SharedString, ViewElement, Window, div, img, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::text::TextView;
 use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 
 use super::svg_safe::{MAX_DISPLAY_H, MAX_DISPLAY_W, rasterize_svg_bytes};
-use super::{MarkdownSegment, render_mermaid_svg, render_svg_diagram};
-use crate::state::WorkbenchState;
+use super::{render_mermaid_svg, render_svg_diagram};
+use crate::state::{LightboxImageItem, WorkbenchState};
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 
 const CACHE_CAP: usize = 24;
@@ -225,14 +224,12 @@ fn cached_diagram(
     result
 }
 
-/// Returns `true` when split Markdown contains at least one fenced Mermaid or SVG diagram block.
-pub fn has_mermaid_blocks(segments: &[MarkdownSegment]) -> bool {
-    segments
-        .iter()
-        .any(|s| matches!(s, MarkdownSegment::Mermaid(_) | MarkdownSegment::Svg(_)))
-}
-
-fn copy_toast(text: String, toast: &'static str, st: Entity<WorkbenchState>, cx: &mut App) {
+pub(super) fn copy_toast(
+    text: String,
+    toast: &'static str,
+    st: Entity<WorkbenchState>,
+    cx: &mut App,
+) {
     cx.write_to_clipboard(ClipboardItem::new_string(text));
     st.update(cx, |s, cx| {
         s.push_toast(toast, false);
@@ -260,7 +257,7 @@ impl RenderOnce for DiagramCard {
             EntryState::Ready(Ok(e)) => e.kind,
             EntryState::Ready(Err(_)) => "Source",
         };
-        let (copy_text, st_copy) = (self.source.clone(), self.state);
+        let (copy_text, st_copy, st_expand) = (self.source.clone(), self.state.clone(), self.state);
         let toast = if raw {
             "Copied SVG source"
         } else {
@@ -272,29 +269,92 @@ impl RenderOnce for DiagramCard {
         let copy_btn = btn.on_click(move |_, _, cx| {
             copy_toast(copy_text.clone(), toast, st_copy.clone(), cx);
         });
-        let b_el = div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD);
-        let b_el = b_el.text_color(p.accent_text).child(badge);
-        let k_el = div().text_size(px(11.0)).text_color(p.text_muted);
-        let title = h_flex().gap(px(6.0)).items_center();
-        let title = title.child(b_el).child(k_el.child(kind_label));
-        let hdr = h_flex().w_full().items_center().justify_between();
-        let hdr = hdr.px(px(10.0)).py(px(6.0)).border_b_1();
-        let header = hdr.border_color(p.hairline).child(title).child(copy_btn);
+        let lb_entry = match &rendered {
+            EntryState::Ready(Ok(e)) => Some(LightboxImageItem {
+                label: format!("{badge} · {kind_label}"),
+                caption: "Click outside or press Esc to close".to_owned(),
+                data_url: None,
+                resource: None,
+                decoded: None,
+                render_image: Some(e.render_image.clone()),
+                diagram_source: Some(self.source.clone()),
+            }),
+            _ => None,
+        };
+        let expand_btn = lb_entry.clone().map(|item| {
+            let (st_exp, eid) = (
+                st_expand.clone(),
+                SharedString::from(format!("{}-expand", self.id)),
+            );
+            Button::new(eid)
+                .xsmall()
+                .ghost()
+                .icon(IconName::Maximize)
+                .label("Expand")
+                .on_click(move |_, _, cx| {
+                    let it = item.clone();
+                    st_exp.update(cx, |s, cx| s.open_lightbox(vec![it], 0, cx));
+                })
+        });
+        let b_el = div()
+            .text_size(px(11.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(p.accent_text)
+            .child(badge);
+        let k_el = div()
+            .text_size(px(11.0))
+            .text_color(p.text_muted)
+            .child(kind_label);
+        let title = h_flex().gap(px(6.0)).items_center().child(b_el).child(k_el);
+        let actions = h_flex()
+            .gap(px(4.0))
+            .items_center()
+            .when_some(expand_btn, |r, eb| r.child(eb))
+            .child(copy_btn);
+        let header = h_flex()
+            .w_full()
+            .items_center()
+            .justify_between()
+            .px(px(10.0))
+            .py(px(6.0))
+            .border_b_1()
+            .border_color(p.hairline)
+            .child(title)
+            .child(actions);
         let body = match rendered {
-            EntryState::Pending => {
-                let d = div().w_full().h(px(96.0)).flex();
-                let d = d.justify_center().items_center().text_xs();
-                let d = d.text_color(p.text_muted).child("Rendering diagram...");
-                d.into_any_element()
-            }
+            EntryState::Pending => div()
+                .w_full()
+                .h(px(96.0))
+                .flex()
+                .justify_center()
+                .items_center()
+                .text_xs()
+                .text_color(p.text_muted)
+                .child("Rendering diagram...")
+                .into_any_element(),
             EntryState::Ready(Ok(entry)) => {
-                let dw = entry.width.clamp(160.0, MAX_DISPLAY_W);
-                let dh = entry.height.clamp(96.0, MAX_DISPLAY_H);
-                let pic = img(ImageSource::Render(entry.render_image));
-                let pic = pic.w(px(dw)).h(px(dh)).max_w_full();
-                let pic = pic.object_fit(ObjectFit::Contain);
-                let b = div().w_full().p(px(12.0)).flex();
-                let b = b.justify_center().items_center().overflow_hidden();
+                let (w, h) = (entry.width.max(1.0), entry.height.max(1.0));
+                let fit = (MAX_DISPLAY_W / w).min(MAX_DISPLAY_H / h).min(1.0);
+                let pic = img(ImageSource::Render(entry.render_image))
+                    .w(px((w * fit).max(160.0)))
+                    .h(px((h * fit).max(96.0)))
+                    .max_w_full()
+                    .object_fit(ObjectFit::Contain);
+                let b = div()
+                    .id(SharedString::from(format!("{}-canvas", self.id)))
+                    .w_full()
+                    .p(px(12.0))
+                    .flex()
+                    .justify_center()
+                    .items_center()
+                    .overflow_hidden()
+                    .when_some(lb_entry, |el, item| {
+                        let st_click = st_expand.clone();
+                        el.cursor_pointer().on_click(move |_, _, cx| {
+                            let it = item.clone();
+                            st_click.update(cx, |s, cx| s.open_lightbox(vec![it], 0, cx));
+                        })
+                    });
                 b.child(pic).into_any_element()
             }
             EntryState::Ready(Err(reason)) => {
@@ -348,53 +408,4 @@ pub fn render_svg_card(
     p: &SagePalette,
 ) -> AnyElement {
     render_diagram_card(id, src, true, state, p)
-}
-
-/// Renders segmented Markdown prose + inline Mermaid/SVG diagram cards with optional copy footer.
-pub fn render_markdown_with_mermaid(
-    id_prefix: &str,
-    segments: Vec<MarkdownSegment>,
-    copy_source: Option<String>,
-    hl: (bool, bool),
-    state: Entity<WorkbenchState>,
-    p: &SagePalette,
-) -> AnyElement {
-    let (is_match, is_active) = hl;
-    let body = v_flex().w_full().gap(px(10.0)).when(is_match, |d| {
-        let d = d.px(px(10.0)).py(px(8.0)).rounded(px(10.0));
-        d.border_color(p.accent)
-    });
-    let body = body.when(is_active, |d| d.border_2());
-    let mut body = body.when(is_match && !is_active, |d| d.border_1());
-
-    for (idx, seg) in segments.into_iter().enumerate() {
-        let child = match seg {
-            MarkdownSegment::Prose(md) => {
-                let id = SharedString::from(format!("{id_prefix}-p{idx}"));
-                let tv = TextView::markdown(id, md).selectable(true);
-                let d = div().w_full().text_size(px(14.0)).line_height(px(23.0));
-                d.text_color(p.text_body).child(tv).into_any_element()
-            }
-            MarkdownSegment::Mermaid(src) => {
-                render_diagram_card(format!("{id_prefix}-m{idx}"), &src, false, state.clone(), p)
-            }
-            MarkdownSegment::Svg(src) => {
-                render_diagram_card(format!("{id_prefix}-s{idx}"), &src, true, state.clone(), p)
-            }
-        };
-        body = body.child(child);
-    }
-
-    let mut wrap = v_flex().w_full().gap(px(6.0)).child(body);
-    if let Some(full_text) = copy_source {
-        let st_copy = state;
-        let cid = SharedString::from(format!("{id_prefix}-copy-all"));
-        let btn = Button::new(cid).icon(IconName::Copy).ghost();
-        let btn = btn.xsmall().compact().tooltip("Copy response");
-        let copy = btn.on_click(move |_, _, cx| {
-            copy_toast(full_text.clone(), "Copied response", st_copy.clone(), cx);
-        });
-        wrap = wrap.child(h_flex().gap(px(6.0)).items_center().child(copy));
-    }
-    wrap.into_any_element()
 }

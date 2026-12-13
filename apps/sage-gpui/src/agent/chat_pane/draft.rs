@@ -6,8 +6,8 @@ use gpui::{
 };
 use gpui_component::{h_flex, v_flex};
 
-use super::super::composer::ComposerView;
-use crate::state::{WorkbenchState, prompt_open_project_folder};
+use super::super::composer::{ComposerPopover, ComposerView};
+use crate::state::WorkbenchState;
 use crate::theme::{SagePalette, sage_mark_icon};
 
 const MOD_KEY: &str = if cfg!(target_os = "macos") {
@@ -90,7 +90,8 @@ pub(super) fn render_draft_view(
             .child(keys)
     };
 
-    let open_st = state.clone();
+    let picker_comp = composer.clone();
+    let _ = state;
     v_flex()
         .flex_1()
         .min_h_0()
@@ -127,8 +128,10 @@ pub(super) fn render_draft_view(
                         .text_size(px(13.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(palette.text_primary)
-                        .on_click(move |_, _, cx| {
-                            prompt_open_project_folder(open_st.clone(), cx);
+                        .on_click(move |_, win, cx| {
+                            picker_comp.update(cx, |c, cx| {
+                                c.toggle_popover(ComposerPopover::Project, win, cx);
+                            });
                         })
                         .child(props.project_label.clone()),
                 )

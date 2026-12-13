@@ -10,9 +10,10 @@ use sage_core::limits::COMMAND_RESOURCE_LIMIT;
 
 use super::super::{
     IngressError,
-    support::{content, sanitize, sanitize_tool_text},
+    support::{content, sanitize, sanitize_tool_text, unsupported},
 };
 use super::ItemNormalization;
+use sage_images::admit::ImageAdmitError;
 
 const COMMAND_LABEL_CHARS: usize = 200;
 const COMMAND_LABEL_BYTES: usize = 500;
@@ -351,4 +352,30 @@ fn spawn_text<const N: usize>(
                 && !value.chars().any(char::is_control)
         })
         .and_then(|value| SafeText::new(field, value).ok())
+}
+
+pub(super) fn normalize_image_data_url(raw: &str) -> std::borrow::Cow<'_, str> {
+    let trimmed = raw.trim();
+    if trimmed.starts_with("data:") {
+        return std::borrow::Cow::Borrowed(trimmed);
+    }
+    let mime = if trimmed.starts_with("/9j/") {
+        "image/jpeg"
+    } else if trimmed.starts_with("UklGR") {
+        "image/webp"
+    } else {
+        "image/png"
+    };
+    std::borrow::Cow::Owned(format!("data:{mime};base64,{trimmed}"))
+}
+
+pub(super) fn rejected_image(
+    kind: &str,
+    reason: ImageAdmitError,
+) -> Result<Option<ItemNormalization>, IngressError> {
+    Ok(Some((
+        unsupported(kind, reason.unsupported_summary())?,
+        None,
+        Some(ItemLifecycle::Unsupported),
+    )))
 }

@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use serde::Serialize;
 
-use super::*;
+use super::{AcpService, Database};
 use sage_acp_core::{NativeRpcIntent, NativeRpcRequest};
 use sage_acp_protocol::{
     scheduler::RuntimeOwner,
@@ -106,29 +106,95 @@ fn windows_from_snapshot(snapshot: &UsageSnapshot) -> Vec<QuotaWindowInput> {
     deduped
 }
 
-pub(crate) fn quota_observer(database: Database, harness_id: String) -> UsageObserver {
-    Arc::new(move |snapshot: &UsageSnapshot| {
-        let windows = windows_from_snapshot(snapshot);
-        if windows.is_empty()
-            && !snapshot.limit_reached
-            && snapshot.plan.is_none()
-            && snapshot.remaining_credits.is_none()
-        {
-            return;
-        }
-        let now_ms = current_unix_ms();
+fn persist_quota_snapshot(
+    database: &Database,
+    harness_id: &str,
+    snapshot: &UsageSnapshot,
+    incremental: bool,
+) -> bool {
+    let windows = windows_from_snapshot(snapshot);
+    if windows.is_empty()
+        && !snapshot.limit_reached
+        && snapshot.plan.is_none()
+        && snapshot.remaining_credits.is_none()
+    {
+        return false;
+    }
+    let now_ms = current_unix_ms();
+    let res = if incremental
+        && !windows.is_empty()
+        && snapshot.plan.is_none()
+        && snapshot.remaining_credits.is_none()
+    {
+        windows.iter().try_for_each(|window| {
+            database.provider_usage().merge_quota_window(
+                harness_id,
+                None,
+                snapshot.limit_reached,
+                window,
+                now_ms,
+            )
+        })
+    } else {
         let record = HarnessQuotaRecord {
-            harness_id: harness_id.clone(),
+            harness_id: harness_id.to_owned(),
             plan: snapshot.plan.clone(),
             limit_reached: snapshot.limit_reached,
             remaining_credits: snapshot.remaining_credits,
             updated_at_ms: now_ms,
             windows,
         };
-        if let Err(error) = database.provider_usage().record_harness_quota(&record) {
-            tracing::warn!(%error, harness_id = harness_id.as_str(), "failed to persist harness quota snapshot");
+        database.provider_usage().record_harness_quota(&record)
+    };
+    match res {
+        Ok(()) => true,
+        Err(error) => {
+            tracing::warn!(%error, harness_id, "failed to persist harness quota snapshot");
+            false
+        }
+    }
+}
+
+pub(crate) type QuotaChangedSlot = Arc<std::sync::Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>;
+
+pub(crate) fn quota_observer(
+    database: Database,
+    harness_id: String,
+    quota_changed: QuotaChangedSlot,
+) -> UsageObserver {
+    use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+    let last_notify = Arc::new(AtomicI64::new(0));
+    let trailing_armed = Arc::new(AtomicBool::new(false));
+    Arc::new(move |snapshot: &UsageSnapshot| {
+        if !persist_quota_snapshot(&database, &harness_id, snapshot, true) {
+            return;
+        }
+        let now = current_unix_ms();
+        let prev = last_notify.load(Ordering::Relaxed);
+        if now.saturating_sub(prev) >= 250
+            && last_notify
+                .compare_exchange(prev, now, Ordering::Relaxed, Ordering::Relaxed)
+                .is_ok()
+        {
+            fire_quota_changed(&quota_changed);
+        } else if !trailing_armed.swap(true, Ordering::AcqRel) {
+            let slot = Arc::clone(&quota_changed);
+            let last = Arc::clone(&last_notify);
+            let armed = Arc::clone(&trailing_armed);
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(260));
+                armed.store(false, Ordering::Release);
+                last.store(current_unix_ms(), Ordering::Relaxed);
+                fire_quota_changed(&slot);
+            });
         }
     })
+}
+
+fn fire_quota_changed(slot: &QuotaChangedSlot) {
+    if let Some(cb) = slot.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+        cb();
+    }
 }
 
 fn map_totals(totals: SpendWindowTotals) -> SpendTotalsDto {
@@ -234,29 +300,28 @@ impl AcpService {
         Some(cell.state())
     }
 
+    pub fn set_quota_changed_listener(&self, listener: Arc<dyn Fn() + Send + Sync>) {
+        *self
+            .quota_changed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(listener);
+    }
+
+    pub(super) fn notify_quota_changed(&self) {
+        fire_quota_changed(&self.quota_changed);
+    }
+
     pub fn record_probed_quota(&self, binding_id: &str, snapshot: &UsageSnapshot) -> bool {
-        let windows = windows_from_snapshot(snapshot);
-        if windows.is_empty()
-            && !snapshot.limit_reached
-            && snapshot.plan.is_none()
-            && snapshot.remaining_credits.is_none()
+        persist_quota_snapshot(&self.database, binding_id, snapshot, false)
+    }
+
+    pub fn clear_probed_quota(&self, binding_id: &str) {
+        if let Err(error) = self
+            .database
+            .provider_usage()
+            .clear_harness_quota(binding_id)
         {
-            return false;
-        }
-        let record = HarnessQuotaRecord {
-            harness_id: binding_id.to_owned(),
-            plan: snapshot.plan.clone(),
-            limit_reached: snapshot.limit_reached,
-            remaining_credits: snapshot.remaining_credits,
-            updated_at_ms: current_unix_ms(),
-            windows,
-        };
-        match self.database.provider_usage().record_harness_quota(&record) {
-            Ok(()) => true,
-            Err(error) => {
-                tracing::warn!(%error, binding_id, "failed to persist probed harness quota");
-                false
-            }
+            tracing::warn!(%error, binding_id, "failed to clear stale harness quota");
         }
     }
 

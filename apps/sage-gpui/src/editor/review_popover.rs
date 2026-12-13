@@ -12,7 +12,6 @@ use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use sage_ui_model::EditorChatPopoverMode;
 
 use crate::state::WorkbenchState;
-use crate::theme::SagePalette;
 
 use super::review_bar::scope_resources;
 use super::review_parts::{
@@ -93,7 +92,7 @@ impl Render for ReviewPopover {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (palette, mode, title, summary, file_count, chat_id, chips) = {
             let st = self.state.read(cx);
-            let palette = SagePalette::for_ui_theme(st.theme);
+            let palette = st.palette();
             let Some(session) = st.editor_review.session.as_ref() else {
                 return div().into_any_element();
             };

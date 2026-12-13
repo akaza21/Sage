@@ -43,6 +43,8 @@ impl PiRuntime {
         self.session_file = None;
         self.recent_cancelled_dialogs.clear();
         self.available_thinking.clear();
+        self.refresh_thinking_after_model = true;
+        self.thinking_hydration_failed = false;
         Ok((
             Some(AdapterEvent::SessionReady {
                 id: self.identity(external, None, None),

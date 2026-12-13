@@ -4,6 +4,32 @@ use crate::{ModelSummary, StateSnapshot};
 type ConfigReply = (Option<AdapterEvent>, Option<AdapterEgress>);
 
 impl PiRuntime {
+    pub(in crate::runtime) fn hydrate_thinking_config(&mut self) -> Option<AdapterEgress> {
+        if self.poisoned
+            || !self.initialized
+            || self.external_session.is_none()
+            || !self.refresh_thinking_after_model
+            || self.translator.configuration_refresh_pending()
+            || self.thinking_request_command.is_some()
+            || self.fork.is_some()
+        {
+            return None;
+        }
+        self.begin_one(
+            crate::Operation::GetState,
+            super::super::RequestKind::RefreshState,
+        )
+        .ok()
+    }
+
+    pub(in crate::runtime) fn thinking_config_hydrating(&self) -> bool {
+        self.initialized
+            && self.external_session.is_some()
+            && (self.refresh_thinking_after_model
+                || self.thinking_request_command.is_some()
+                || self.translator.configuration_refresh_pending())
+    }
+
     pub(in crate::runtime) fn refresh_configuration(&mut self) -> Option<AdapterEgress> {
         if self.poisoned
             || !self.initialized
@@ -38,9 +64,11 @@ impl PiRuntime {
             .as_deref()
             .and_then(|file| std::path::Path::new(file).parent())
             .map(std::path::Path::to_path_buf);
-        if (self.refresh_thinking_after_model || self.available_thinking.is_empty())
-            && self.active_turn.is_some()
+        if self.refresh_thinking_after_model
+            && self.initialized
+            && self.external_session.is_some()
             && self.thinking_request_command.is_none()
+            && self.fork.is_none()
         {
             let levels = self.begin_thinking_discovery()?;
             Ok((Some(AdapterEvent::IgnoredDuplicate), Some(levels)))
@@ -83,7 +111,22 @@ impl PiRuntime {
         self.current_thinking = None;
         self.available_thinking.clear();
         self.refresh_thinking_after_model = true;
-        Ok((Some(AdapterEvent::IgnoredDuplicate), None))
+        self.thinking_hydration_failed = false;
+        let state = if self.initialized
+            && self.external_session.is_some()
+            && !self.translator.configuration_refresh_pending()
+            && self.thinking_request_command.is_none()
+            && self.fork.is_none()
+        {
+            self.begin_one(
+                crate::Operation::GetState,
+                super::super::RequestKind::RefreshState,
+            )
+            .ok()
+        } else {
+            None
+        };
+        Ok((Some(AdapterEvent::IgnoredDuplicate), state))
     }
 
     pub(super) fn thinking_levels(&mut self, levels: Vec<String>) -> ConfigReply {
@@ -97,6 +140,7 @@ impl PiRuntime {
         self.clear_thinking_request();
         self.available_thinking = levels;
         self.refresh_thinking_after_model = false;
+        self.thinking_hydration_failed = false;
         (Some(AdapterEvent::IgnoredDuplicate), None)
     }
 

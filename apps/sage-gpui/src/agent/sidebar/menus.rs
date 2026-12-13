@@ -1,19 +1,33 @@
-//! Sidebar popover host and shared popover UI primitives (`#262624`, `12px` radius).
+//! Sidebar popover host (cursor-anchored Chat context menu with cascading `Move` &
+//! `Sidebar enrichment` submenus, Project actions, and Headerless per-provider Usage popovers).
 
 use gpui::{
-    AnyElement, App, ClickEvent, Div, Entity, Hsla, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window,
-    deferred, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, ClickEvent, ClipboardItem, Div, Entity, Hsla, InteractiveElement as _,
+    IntoElement, MouseButton, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
+    Window, deferred, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
+use sage_acp_service::ProviderUsageSummaryDto;
+use sage_domain::harness::{HarnessBrand, HarnessDefinition};
+use sage_workbench_store::SidebarEnrichment;
 
-use crate::state::{SidebarGroupBy, SidebarSortBy, WorkbenchState};
+use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
 use super::AgentSidebar;
-use super::chat_menu::render_chat_menu;
-use super::options_menu::render_options;
+use super::actions::{
+    archive_chat_with_undo, mark_chat_unread_action, open_chat_to_side_in_project, toggle_pin_chat,
+};
+use super::chat_menu::{ChatMenuCtx, render_chat_menu};
 use super::project_menu::render_project_menu;
+use super::usage_popover::{build_provider_quota_view, render_provider_usage_popover};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ChatSubmenu {
+    None,
+    Move,
+    Enrichment,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ChatActionTarget {
@@ -24,92 +38,130 @@ pub(super) struct ChatActionTarget {
     pub(super) done: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(super) enum SidebarPopover {
-    Options {
-        advanced_open: bool,
-    },
     ChatActions {
         target: ChatActionTarget,
-        move_sub: bool,
+        submenu: ChatSubmenu,
+        anchor: (f32, f32),
     },
     ProjectActions {
         project_id: String,
         project_name: String,
         confirm_remove: bool,
     },
+    ProviderUsage {
+        brand: HarnessBrand,
+    },
 }
 
-pub(super) struct OptionsSnapshot {
-    pub(super) group_by: SidebarGroupBy,
-    pub(super) sort_by: SidebarSortBy,
-    pub(super) archived_only: bool,
-    pub(super) show_subtitle: bool,
-    pub(super) show_timestamps: bool,
-    pub(super) show_badges: bool,
-    pub(super) auto_pin: bool,
+pub(super) struct PopoverRenderCtx<'a> {
     pub(super) narrow: bool,
+    pub(super) viewport_h: f32,
+    pub(super) enrichment: SidebarEnrichment,
+    pub(super) harnesses: &'a [HarnessDefinition],
+    pub(super) provider_usage: Option<&'a ProviderUsageSummaryDto>,
+    pub(super) now_ms: i64,
 }
 
 pub(super) fn render_popover(
     popover: &SidebarPopover,
     state: &Entity<WorkbenchState>,
     sidebar: &Entity<AgentSidebar>,
-    options: &OptionsSnapshot,
+    ctx: &PopoverRenderCtx<'_>,
     projects: &[(String, String)],
     palette: SagePalette,
 ) -> AnyElement {
     let close_sb = sidebar.clone();
-    let box_el = match popover {
-        SidebarPopover::Options { advanced_open } => {
-            render_options(state, sidebar, options, *advanced_open, palette).into_any_element()
+    let (box_el, anchor) = match popover {
+        SidebarPopover::ProviderUsage { brand } => {
+            let qv =
+                build_provider_quota_view(*brand, ctx.harnesses, ctx.provider_usage, ctx.now_ms);
+            let bottom_px = match brand {
+                HarnessBrand::Codex => 148.0,
+                HarnessBrand::Claude => 114.0,
+                HarnessBrand::Antigravity => 80.0,
+                _ => 114.0,
+            };
+            (
+                render_provider_usage_popover(&qv, state, Some(sidebar), palette),
+                div().absolute().bottom(px(bottom_px)).left(px(52.0)),
+            )
         }
-        SidebarPopover::ChatActions { target, move_sub } => {
-            render_chat_menu(target, *move_sub, state, sidebar, projects, palette)
-                .into_any_element()
+        SidebarPopover::ChatActions {
+            target,
+            submenu,
+            anchor: (ax, ay),
+        } => {
+            // Sidebar origin sits below the 40px TitleBar; clamp using real menu + submenu height.
+            let sidebar_h = (ctx.viewport_h - 40.0).max(200.0);
+            let menu_h = match submenu {
+                ChatSubmenu::Enrichment if !ctx.narrow => 448.0,
+                ChatSubmenu::Move if !ctx.narrow => 404.0,
+                _ => 348.0,
+            };
+            let max_top = (sidebar_h - menu_h - 8.0).max(8.0);
+            let top_px = (ay - 40.0).clamp(8.0, max_top);
+            let left_px = if ctx.narrow {
+                48.0
+            } else {
+                ax.clamp(54.0, 260.0)
+            };
+            (
+                render_chat_menu(
+                    &ChatMenuCtx {
+                        target,
+                        submenu: *submenu,
+                        anchor: (*ax, *ay),
+                        narrow: ctx.narrow,
+                        enrichment: ctx.enrichment,
+                        projects,
+                    },
+                    state,
+                    sidebar,
+                    palette,
+                )
+                .into_any_element(),
+                div().absolute().top(px(top_px)).left(px(left_px)),
+            )
         }
         SidebarPopover::ProjectActions {
             project_id,
             project_name,
             confirm_remove,
-        } => render_project_menu(
-            project_id,
-            project_name,
-            *confirm_remove,
-            state,
-            sidebar,
-            palette,
-        )
-        .into_any_element(),
+        } => {
+            let top_px = 96.0;
+            let left_px = if ctx.narrow { 48.0 } else { 54.0 };
+            (
+                render_project_menu(
+                    project_id,
+                    project_name,
+                    *confirm_remove,
+                    state,
+                    sidebar,
+                    palette,
+                )
+                .into_any_element(),
+                div().absolute().top(px(top_px)).left(px(left_px)),
+            )
+        }
     };
 
-    let top_px = if options.archived_only { 40.0 } else { 112.0 };
-    let anchor = if options.narrow {
-        div().absolute().top(px(top_px)).left(px(48.0))
-    } else {
-        div().absolute().top(px(top_px)).left(px(52.0))
-    };
-
-    let is_options = matches!(popover, SidebarPopover::Options { .. });
     deferred(
         anchor
             .id("sidebar-popover-anchor")
             .occlude()
             .on_mouse_down_out(move |_, _, cx| {
                 close_sb.update(cx, |this, cx| {
-                    if is_options {
-                        this.suppress_options_press = true;
-                        let weak = cx.weak_entity();
-                        cx.defer(move |cx| {
-                            let _ = weak.update(cx, |this, _| this.suppress_options_press = false);
-                        });
+                    if let Some(SidebarPopover::ProviderUsage { brand }) = this.open_popover {
+                        this.dismissed_usage_by_out = Some(brand);
                     }
                     this.close_popover(cx);
                 });
             })
             .child(box_el),
     )
-    .with_priority(2)
+    .with_priority(3)
     .into_any_element()
 }
 
@@ -145,7 +197,7 @@ pub(super) fn menu_row(
 ) -> impl IntoElement {
     h_flex()
         .id(id)
-        .h(px(30.0))
+        .h(px(29.0))
         .px(px(8.0))
         .gap(px(9.0))
         .rounded(px(6.0))
@@ -164,7 +216,12 @@ pub(super) fn menu_row(
                 .child(label),
         )
         .when(!tail.is_empty(), |d| {
-            d.child(div().text_xs().text_color(palette.text_muted).child(tail))
+            d.child(
+                div()
+                    .text_size(px(11.0))
+                    .text_color(palette.text_dim)
+                    .child(tail),
+            )
         })
 }
 
@@ -176,7 +233,7 @@ pub(super) fn switch_row(
     click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     h_flex()
-        .h(px(30.0))
+        .h(px(28.0))
         .px(px(8.0))
         .justify_between()
         .items_center()
@@ -207,20 +264,97 @@ pub(super) fn switch_row(
         )
 }
 
-pub(super) fn bool_switch_row(
-    id: &'static str,
-    label: &'static str,
-    on: bool,
+#[derive(Clone, Copy)]
+pub(super) enum ChatOp {
+    OpenSide,
+    Pin,
+    Done,
+    Move,
+    Rename,
+    CopyTitle,
+    Unread,
+    Enrichment,
+    Archive,
+}
+
+pub(super) fn run_chat_op(
+    op: ChatOp,
+    target: &ChatActionTarget,
+    anchor: (f32, f32),
     state: &Entity<WorkbenchState>,
-    palette: SagePalette,
-    field: fn(&mut WorkbenchState) -> &mut bool,
-) -> impl IntoElement {
-    let st = state.clone();
-    switch_row(id, label, on, palette, move |_, _, cx| {
-        st.update(cx, |s, cx| {
-            let slot = field(s);
-            *slot = !*slot;
-            cx.notify();
-        });
-    })
+    sidebar: &Entity<AgentSidebar>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let mut close = true;
+    match op {
+        ChatOp::OpenSide => {
+            open_chat_to_side_in_project(state, &target.project_id, &target.chat_id, cx);
+        }
+        ChatOp::Pin => toggle_pin_chat(state, &target.project_id, &target.chat_id, cx),
+        ChatOp::Done => state.update(cx, |s, cx| s.toggle_done_chat(&target.chat_id, cx)),
+        ChatOp::CopyTitle => {
+            cx.write_to_clipboard(ClipboardItem::new_string(target.title.clone()));
+            state.update(cx, |s, cx| {
+                s.push_toast("Copied chat title", false);
+                cx.notify();
+            });
+        }
+        ChatOp::Move => {
+            close = false;
+            sidebar.update(cx, |sb, cx| {
+                sb.set_popover(
+                    Some(SidebarPopover::ChatActions {
+                        target: target.clone(),
+                        submenu: ChatSubmenu::Move,
+                        anchor,
+                    }),
+                    window,
+                    cx,
+                );
+            });
+        }
+        ChatOp::Enrichment => {
+            close = false;
+            sidebar.update(cx, |sb, cx| {
+                sb.set_popover(
+                    Some(SidebarPopover::ChatActions {
+                        target: target.clone(),
+                        submenu: ChatSubmenu::Enrichment,
+                        anchor,
+                    }),
+                    window,
+                    cx,
+                );
+            });
+        }
+        ChatOp::Rename => {
+            close = false;
+            sidebar.update(cx, |sb, cx| {
+                sb.start_rename(
+                    target.project_id.clone(),
+                    target.chat_id.clone(),
+                    target.title.clone(),
+                    window,
+                    cx,
+                );
+            });
+        }
+        ChatOp::Unread => {
+            mark_chat_unread_action(state, &target.chat_id, cx);
+            sidebar.update(cx, |sb, cx| sb.refresh_chat_statuses(cx));
+        }
+        ChatOp::Archive => {
+            archive_chat_with_undo(
+                state,
+                &target.project_id,
+                &target.chat_id,
+                &target.title,
+                cx,
+            );
+        }
+    }
+    if close {
+        sidebar.update(cx, |sb, cx| sb.close_popover(cx));
+    }
 }

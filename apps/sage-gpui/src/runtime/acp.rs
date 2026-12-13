@@ -1,5 +1,6 @@
 //! ACP harness session lifecycle, prompt dispatch, cancel, and permission operations.
 
+use sage_acp_core::{CommandMark, CommandSource, Prompt};
 use sage_acp_protocol::contract::{
     ClientIntentId, ProjectGeneration, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId,
 };
@@ -15,6 +16,7 @@ use sage_domain::harness::ModelOption;
 
 use super::model_discovery::{DirectProjectRoots, SendPromptRequest};
 use super::session_lifecycle::{SessionReusePlan, apply_session_model, plan_session_reuse};
+use super::turn_ops::{build_session_prompt, parse_slash_goal_action};
 use super::{BackendEvent, BackendRuntime};
 
 impl BackendRuntime {
@@ -53,9 +55,10 @@ impl BackendRuntime {
                     %err,
                     "send_prompt_inner failed"
                 );
-                rt.emit(BackendEvent::Toast {
-                    message: format!("Send failed: {err}"),
-                    is_error: true,
+                rt.emit(BackendEvent::SendFailed {
+                    chat_id: req.chat_id,
+                    prompt: req.prompt_text,
+                    error: format!("Send failed: {err}"),
                 });
             } else {
                 rt.emit(BackendEvent::ProjectionChanged {
@@ -277,13 +280,20 @@ impl BackendRuntime {
                 artifact_digest,
                 now_millis: sage_core::time::now_millis(),
             };
-            self.inner
+            let activated = self
+                .inner
                 .acp
                 .activate_session(admitted_act, activate, project_root)
                 .await
                 .map_err(|e| {
                     super::model_discovery::format_activation_error(self, &req.binding_id, e)
-                })?
+                })?;
+            self.spawn_record_live_commands(
+                activated.clone(),
+                req.binding_id.clone(),
+                req.project_id.clone(),
+            );
+            activated
         };
 
         super::model_discovery::apply_session_access_mode(
@@ -314,8 +324,62 @@ impl BackendRuntime {
             .acp
             .load_chat_page(proj_id.clone(), chat_typed.clone(), None)
             .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
-        let prompt =
-            super::model_discovery::build_session_prompt(&self.inner, &owner, &req.prompt_text)?;
+        // Route `/goal <objective>` (or `/goal pause` / `/goal clear`) through native `mutate_goal`
+        // when supported by the live session (Codex RPC or Claude/Antigravity GoalCommand).
+        if let Some(goal_action) = parse_slash_goal_action(&req.prompt_text) {
+            match self.inner.acp.mutate_goal(owner.clone(), goal_action) {
+                Ok(None) => return Ok(()),
+                Ok(Some(goal_cmd)) => {
+                    let cmd_text =
+                        format!("/{} {}", goal_cmd.name.as_str(), goal_cmd.input.as_str());
+                    let mut prompt = Prompt::new("command", cmd_text)
+                        .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
+                    prompt.command_revision = Some(goal_cmd.revision);
+                    prompt.command = Some(CommandMark {
+                        name: goal_cmd.name.as_str().to_owned(),
+                        source: CommandSource::Builtin,
+                    });
+                    let intent = HostPromptIntent {
+                        command: PrepareTurnCommand {
+                            project_id: owner.project_id,
+                            project_generation: generation,
+                            chat_id: owner.chat_id,
+                            session_id: owner.session_id,
+                            runtime_epoch: owner.runtime_epoch,
+                            expected_projection_revision: fresh.projection_revision,
+                            client_intent_id: ClientIntentId::new(),
+                            prompt,
+                            now_millis: sage_core::time::now_millis(),
+                        },
+                        access_mode: req.access_mode,
+                    };
+                    self.inner
+                        .acp
+                        .dispatch_session_turn(&binding, intent)
+                        .map_err(|_| {
+                            AppError::InvalidRequest("dispatch goal turn failed".into())
+                        })?;
+                    return Ok(());
+                }
+                Err(_) => {
+                    // Harness does not admit native goal RPC/command; fall through cleanly.
+                }
+            }
+        }
+        self.wait_and_record_slash_commands(
+            &owner,
+            &req.binding_id,
+            &req.project_id,
+            &req.prompt_text,
+        )
+        .await?;
+        let prompt = build_session_prompt(
+            &self.inner,
+            &owner,
+            &req.binding_id,
+            &req.prompt_text,
+            &req.images,
+        )?;
         let intent = HostPromptIntent {
             command: PrepareTurnCommand {
                 project_id: owner.project_id,

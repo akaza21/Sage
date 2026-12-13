@@ -1,14 +1,14 @@
 //! Agent Mode GPUI seam: sidebar, bounded 1-2 split chat panes, composer, and right pane.
 
-mod chat_pane;
+pub(crate) mod chat_pane;
 mod composer;
 mod right_pane;
 mod sidebar;
 mod widgets;
 
 use gpui::{
-    Context, DragMoveEvent, Entity, Hsla, InteractiveElement as _, IntoElement, ParentElement,
-    Render, Styled, Subscription, Window, div, prelude::*, px,
+    Context, DragMoveEvent, Entity, Focusable, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement, Render, Styled, Subscription, Window, div, prelude::*, px,
 };
 use gpui_component::h_flex;
 use sage_domain::chat::DEFAULT_SPLIT_PERCENT;
@@ -16,19 +16,21 @@ use sage_domain::harness::HarnessBrand;
 
 use crate::shell::splitter::{
     SPLITTER_WIDTH_PX, SplitterDrag, SplitterKind, render_vertical_splitter,
+    render_vertical_splitter_with_click,
 };
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
 use self::chat_pane::ChatPane;
 pub use self::chat_pane::{
-    ApprovalOptionSpec, FollowBottomState, build_approval_options, format as transcript_format,
+    ApprovalOptionSpec, FollowBottomState, build_approval_options, build_user_input_answers,
+    format as transcript_format,
 };
+pub use self::composer::dispatch::resolve_composer_slash_commands;
+pub use self::composer::ranked_slash_entries;
 use self::right_pane::AgentRightPane;
 use self::sidebar::AgentSidebar;
-pub(crate) use self::widgets::{
-    PlanCardProps, render_failure_banner, render_plan_card, render_tool_row,
-};
+pub(crate) use self::widgets::{render_failure_banner, render_tool_row};
 
 const ICON_RAIL_PX: f32 = 48.0;
 const SIDEBAR_NARROW_CAP_PX: f32 = 256.0;
@@ -58,7 +60,7 @@ pub(super) fn resolve_slot_chat_id(state: &WorkbenchState, slot: ChatSlot) -> Op
     }
 }
 
-pub(super) fn brand_color(brand: Option<HarnessBrand>, palette: &SagePalette) -> Hsla {
+pub(crate) fn brand_color(brand: Option<HarnessBrand>, palette: &SagePalette) -> Hsla {
     match brand {
         Some(HarnessBrand::Claude) => palette.brand_claude,
         Some(HarnessBrand::Codex) => palette.brand_codex,
@@ -100,6 +102,38 @@ impl AgentView {
         }
     }
 
+    pub fn composer_snapshot(
+        &self,
+        secondary: bool,
+        cx: &gpui::App,
+    ) -> (gpui::FocusHandle, String, bool, bool) {
+        let pane = if secondary {
+            &self.secondary_chat
+        } else {
+            &self.primary_chat
+        };
+        let c = pane.read(cx).composer.read(cx);
+        let ta = c.textarea.read(cx);
+        (
+            ta.focus_handle(cx),
+            ta.value().to_string(),
+            c.plan_mode,
+            c.active_popover == Some(self::composer::ComposerPopover::Model),
+        )
+    }
+
+    pub fn primary_composer_textarea(
+        &self,
+        cx: &gpui::App,
+    ) -> Entity<gpui_component::input::TextareaState> {
+        self.primary_chat
+            .read(cx)
+            .composer
+            .read(cx)
+            .textarea
+            .clone()
+    }
+
     fn finish_drag(&mut self, cx: &mut Context<Self>) {
         let Some(kind) = self.dragging.take() else {
             return;
@@ -107,7 +141,9 @@ impl AgentView {
         match kind {
             SplitterKind::AgentSidebar => self.state.read(cx).persist_layout(),
             SplitterKind::AgentSplitChats => self.state.read(cx).persist_split_percent(),
-            SplitterKind::AgentRightPane | SplitterKind::EditorToolRail => {}
+            SplitterKind::AgentRightPane
+            | SplitterKind::EditorToolRail
+            | SplitterKind::DoneTray => {}
         }
         cx.notify();
     }
@@ -156,7 +192,7 @@ impl AgentView {
                 let pct = (((local_x - sidebar_total) / chats_w) * 100.0).round() as u8;
                 self.state.update(cx, |s, cx| s.set_split_percent(pct, cx));
             }
-            SplitterKind::EditorToolRail => {}
+            SplitterKind::EditorToolRail | SplitterKind::DoneTray => {}
         }
     }
 }
@@ -176,25 +212,28 @@ impl Render for AgentView {
             has_split,
             right_open,
             right_expanded,
+            right_drawer,
             right_w,
         ) = {
             let s = self.state.read(cx);
             let split = s.split_chats.is_some() && !narrow;
             let expanded = s.right_pane_open && s.right_pane_expanded && !split;
-            let right = s.right_pane_open && !split && (!narrow || expanded);
+            let drawer = s.right_pane_open && !expanded && (narrow || split);
+            let right = s.right_pane_open;
             let pct = s
                 .split_chats
                 .as_ref()
                 .map(|sp| sp.split_percent)
                 .unwrap_or(DEFAULT_SPLIT_PERCENT);
             (
-                SagePalette::for_ui_theme(s.theme),
+                s.palette(),
                 s.sidebar_collapsed,
                 s.agent_sidebar_width,
                 pct,
                 split,
                 right,
                 expanded,
+                drawer,
                 s.resolved_agent_right_pane_width(viewport_w),
             )
         };
@@ -206,7 +245,7 @@ impl Render for AgentView {
         } else {
             ICON_RAIL_PX + panel_w
         };
-        let joined_right = right_open && !right_expanded;
+        let joined_right = right_open && !right_expanded && !right_drawer;
         let max_right =
             (viewport_w - sidebar_w - 8.0 - SPLITTER_WIDTH_PX * 2.0 - AGENT_CENTER_MIN_PX)
                 .max(280.0);
@@ -230,6 +269,7 @@ impl Render for AgentView {
 
         let mut root = h_flex()
             .id("agent-view-root")
+            .relative()
             .size_full()
             .overflow_hidden()
             .bg(palette.window)
@@ -250,14 +290,36 @@ impl Render for AgentView {
                     .child(self.sidebar.clone()),
             );
 
+        let toggle_side_st = self.state.clone();
         if collapsed || viewport_w < 960.0 {
-            root = root.child(div().w(px(SPLITTER_WIDTH_PX)).flex_shrink_0().h_full());
+            root = root.child(render_vertical_splitter_with_click(
+                "splitter-agent-sidebar",
+                SplitterKind::AgentSidebar,
+                false,
+                palette,
+                Some(
+                    move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
+                        toggle_side_st.update(cx, |s, cx| {
+                            s.sidebar_collapsed = !s.sidebar_collapsed;
+                            cx.notify();
+                        });
+                    },
+                ),
+            ));
         } else {
-            root = root.child(render_vertical_splitter(
+            root = root.child(render_vertical_splitter_with_click(
                 "splitter-agent-sidebar",
                 SplitterKind::AgentSidebar,
                 self.dragging == Some(SplitterKind::AgentSidebar),
                 palette,
+                Some(
+                    move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
+                        toggle_side_st.update(cx, |s, cx| {
+                            s.sidebar_collapsed = !s.sidebar_collapsed;
+                            cx.notify();
+                        });
+                    },
+                ),
             ));
         }
 
@@ -290,15 +352,23 @@ impl Render for AgentView {
         }
 
         if joined_right {
-            root = root.child(render_vertical_splitter(
+            let toggle_right_st = self.state.clone();
+            root = root.child(render_vertical_splitter_with_click(
                 "splitter-agent-right-pane",
                 SplitterKind::AgentRightPane,
                 self.dragging == Some(SplitterKind::AgentRightPane),
                 palette,
+                Some(
+                    move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
+                        toggle_right_st.update(cx, |s, cx| {
+                            s.set_right_pane(false, false, cx);
+                        });
+                    },
+                ),
             ));
         }
 
-        if right_open {
+        if right_open && !right_drawer {
             let right_card = div()
                 .h_full()
                 .bg(palette.card)
@@ -315,6 +385,27 @@ impl Render for AgentView {
                     .flex_shrink_0()
             };
             root = root.child(right_card);
+        }
+
+        if right_drawer {
+            let drawer_w = right_w.min((viewport_w - ICON_RAIL_PX - 24.0).max(320.0));
+            root = root.child(
+                div()
+                    .id("agent-right-drawer")
+                    .absolute()
+                    .top_0()
+                    .bottom(px(8.0))
+                    .right(px(8.0))
+                    .w(px(drawer_w))
+                    .rounded(px(12.0))
+                    .bg(palette.card)
+                    .border_1()
+                    .border_color(palette.hairline_strong)
+                    .shadow_lg()
+                    .overflow_hidden()
+                    .occlude()
+                    .child(self.right_pane.clone()),
+            );
         }
 
         root

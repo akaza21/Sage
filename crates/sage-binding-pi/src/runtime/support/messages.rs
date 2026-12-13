@@ -17,13 +17,17 @@ impl PiRuntime {
     ) -> Result<(Option<AdapterEvent>, Option<AdapterEgress>), AdapterRuntimeError> {
         let model = state.model.as_ref().map(identity::model_key).transpose()?;
         self.refresh_thinking_after_model = true;
+        self.thinking_hydration_failed = false;
         self.current_model = model;
         self.current_thinking = state.thinking_level;
         self.auto_compaction = state.auto_compaction;
 
-        let models = self
-            .begin_one(Operation::RefreshModels, super::super::RequestKind::Models)
-            .ok();
+        let models = if self.fork.is_none() {
+            self.begin_one(Operation::RefreshModels, super::super::RequestKind::Models)
+                .ok()
+        } else {
+            None
+        };
         self.configuration_models_pending = models.is_some();
         Ok((Some(AdapterEvent::IgnoredDuplicate), models))
     }
@@ -55,14 +59,20 @@ impl PiRuntime {
         }
         let levels = if configuration
             && self.initialized
-            && self.active_turn.is_some()
+            && self.external_session.is_some()
             && self.refresh_thinking_after_model
             && self.thinking_request_command.is_none()
+            && self.fork.is_none()
         {
             Some(self.begin_thinking_discovery()?)
         } else {
             None
         };
-        Ok((Some(event), levels))
+        let emitted = if configuration {
+            AdapterEvent::IgnoredDuplicate
+        } else {
+            event
+        };
+        Ok((Some(emitted), levels))
     }
 }

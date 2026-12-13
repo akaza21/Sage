@@ -255,8 +255,12 @@ fn draft_commands_version_gates_filtering_and_project_fallback() {
             .collect::<Vec<_>>()
     };
     assert_eq!(
-        names(&cat.draft_commands(&settings, "codex", Some("p1"))),
-        ["skills"]
+        names(&cat.draft_commands(&settings, "claude-code", Some("p1"))),
+        ["fast"]
+    );
+    assert!(
+        cat.draft_commands(&settings, "codex", Some("p1"))
+            .is_empty()
     );
     assert!(cat.draft_builtin_commands("missing").is_empty());
     let c = |n, s, d| AvailableCommand::new(n, "desc", None, s, d).unwrap();

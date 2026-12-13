@@ -145,8 +145,51 @@ pub(super) fn segment_pill(
         })
         .on_click(on_click)
         .when_some(icon, |el, icon_name| {
-            el.child(Icon::new(icon_name).xsmall())
+            el.child(Icon::new(icon_name).size(px(13.0)))
         })
+        .child(label.into())
+}
+
+/// Crisp multi-select toggle chip with explicit checkmark + accent border when active.
+pub(super) fn toggle_chip(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    on: bool,
+    palette: SagePalette,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    h_flex()
+        .id(id.into())
+        .h(px(26.0))
+        .px(px(9.0))
+        .gap(px(5.0))
+        .items_center()
+        .rounded(px(7.0))
+        .border_1()
+        .text_xs()
+        .cursor_pointer()
+        .when(on, |el| {
+            el.bg(palette.row_selected)
+                .border_color(palette.accent)
+                .text_color(palette.text_primary)
+                .font_medium()
+                .child(
+                    Icon::new(IconName::Check)
+                        .size(px(11.5))
+                        .text_color(palette.accent_text),
+                )
+        })
+        .when(!on, |el| {
+            el.bg(palette.composer)
+                .border_color(palette.hairline)
+                .text_color(palette.text_dim)
+                .hover(move |s| {
+                    s.bg(palette.row_hover)
+                        .border_color(palette.hairline_strong)
+                        .text_color(palette.text_secondary)
+                })
+        })
+        .on_click(on_click)
         .child(label.into())
 }
 

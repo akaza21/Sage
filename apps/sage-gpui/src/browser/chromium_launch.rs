@@ -43,17 +43,19 @@ pub(super) fn detect_chromium_binary() -> Option<PathBuf> {
     #[cfg(target_os = "windows")]
     {
         let bases = [
-            std::env::var_os("ProgramFiles(x86)").map(PathBuf::from),
             std::env::var_os("ProgramFiles").map(PathBuf::from),
+            std::env::var_os("ProgramFiles(x86)").map(PathBuf::from),
             std::env::var_os("LOCALAPPDATA").map(PathBuf::from),
         ];
+        // Prefer Chrome/Chromium over Edge on Windows (Edge spawns extra sidebar/hub/shopping
+        // background processes even in headless mode).
         let rels = [
-            r"Microsoft\Edge\Application\msedge.exe",
             r"Google\Chrome\Application\chrome.exe",
             r"Chromium\Application\chrome.exe",
+            r"Microsoft\Edge\Application\msedge.exe",
         ];
-        for base in bases.into_iter().flatten() {
-            for rel in rels {
+        for rel in rels {
+            for base in bases.iter().flatten() {
                 let candidate = base.join(rel);
                 if candidate.is_file() {
                     return Some(candidate);
@@ -196,6 +198,17 @@ pub(super) fn spawn_headless_target(
         "--no-first-run",
         "--no-default-browser-check",
         "--disable-extensions",
+        "--disable-background-networking",
+        "--disable-sync",
+        "--disable-default-apps",
+        "--disable-component-update",
+        "--disable-component-extensions-with-background-pages",
+        "--disable-client-side-phishing-detection",
+        "--metrics-recording-only",
+        "--no-pings",
+        "--mute-audio",
+        "--renderer-process-limit=2",
+        "--disable-features=msEdgeSidebarV2,msUndersideButton,msHubApps,msEdgeShoppingAssist,msEdgeCollections,Translate,OptimizationHints,MediaRouter,SpareRendererForSitePerProcess,BackForwardCache",
         "--remote-debugging-port=0",
     ])
     .arg(format!("--user-data-dir={}", profile_dir.display()))

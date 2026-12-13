@@ -123,12 +123,19 @@ impl AntigravityBindingRegistration {
 
     pub fn known_probed_usage(&self) -> Option<UsageSnapshot> {
         let binding = self.admitted()?;
-        antigravity_probe::known_usage(&binding)
+        super::antigravity_usage::known_usage(&binding)
     }
 
     pub fn probe_usage(&self) -> Option<UsageSnapshot> {
         let binding = self.admitted()?;
-        antigravity_probe::usage(&binding)
+        super::antigravity_usage::usage(&binding)
+    }
+
+    pub fn probe_usage_outcome(&self) -> sage_acp_protocol::usage::UsageProbeOutcome {
+        let Some(binding) = self.admitted() else {
+            return sage_acp_protocol::usage::UsageProbeOutcome::TransientFailure;
+        };
+        super::antigravity_usage::usage_outcome(&binding)
     }
 
     pub fn sign_in_notice(&self) -> Option<String> {

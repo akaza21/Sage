@@ -5,10 +5,16 @@
 //! `"Workbench"` key context so focused inputs/editors/terminals handle keys first.
 
 mod commands;
+mod keybindings;
+mod lightbox;
 mod overlay_parts;
 mod overlays;
 mod overview;
+mod overview_actions;
+mod overview_git;
+mod overview_goal;
 mod overview_sections;
+mod overview_tasks;
 mod quick_open;
 pub(crate) mod splitter;
 mod titlebar;
@@ -16,8 +22,8 @@ mod titlebar_parts;
 
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    KeyBinding, MouseButton, ParentElement as _, Render, Styled as _, Subscription, Window,
-    actions, div, prelude::FluentBuilder as _, px,
+    KeyDownEvent, MouseButton, ParentElement as _, Render, Styled as _, Subscription, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::v_flex;
 use sage_domain::chat::WorkbenchWindowMode;
@@ -26,84 +32,21 @@ use crate::agent::AgentView;
 use crate::editor::EditorView;
 use crate::state::{ActiveOverlay, WorkbenchState};
 use crate::terminal::TerminalDock;
-use crate::theme::{SagePalette, UI_FONT_FAMILY};
+use crate::theme::UI_FONT_FAMILY;
 
+use self::keybindings::WORKBENCH_KEY_CONTEXT;
+pub(crate) use self::keybindings::platform_chord;
+pub use self::keybindings::{
+    DismissOverlay, FindInChat, NavigateBack, NavigateForward, NewChat, OpenChatSearch,
+    OpenCommandPalette, OpenQuickOpen, OpenSettings, SwitchToAgentMode, SwitchToEditorMode,
+    ToggleOverview, ToggleRightPane, ToggleSidebar, ToggleTerminal, ToggleTheme, ToggleWindowMode,
+    register_keybindings,
+};
 use self::overlays::OverlayHost;
+pub(crate) use self::overview::render_overview_popover;
+pub(crate) use self::titlebar_parts::display_chat_title;
 
 const TERMINAL_DOCK_HEIGHT: f32 = 240.0;
-const WORKBENCH_KEY_CONTEXT: &str = "Workbench";
-
-actions!(
-    sage_workbench,
-    [
-        DismissOverlay,
-        ToggleSidebar,
-        ToggleWindowMode,
-        SwitchToAgentMode,
-        SwitchToEditorMode,
-        NewChat,
-        FindInChat,
-        OpenQuickOpen,
-        OpenCommandPalette,
-        OpenChatSearch,
-        ToggleOverview,
-        ToggleTerminal,
-        OpenSettings,
-        ToggleTheme,
-        NavigateBack,
-        NavigateForward,
-    ]
-);
-
-/// Picks the macOS (`cmd-`) or Windows/Linux (`ctrl-`) static keystroke literal
-/// (`gpui::KeyBinding::new` parses without an OS argument, so `"secondary-"` is rejected).
-pub(crate) const fn platform_chord(mac: &'static str, other: &'static str) -> &'static str {
-    if cfg!(target_os = "macos") {
-        mac
-    } else {
-        other
-    }
-}
-
-/// Registers all top-level workbench shortcuts scoped to the `"Workbench"` key context.
-pub fn register_keybindings(cx: &mut App) {
-    let ctx = Some(WORKBENCH_KEY_CONTEXT);
-    cx.bind_keys([
-        KeyBinding::new("escape", DismissOverlay, ctx),
-        KeyBinding::new(platform_chord("cmd-b", "ctrl-b"), ToggleSidebar, ctx),
-        KeyBinding::new(
-            platform_chord("cmd-shift-e", "ctrl-shift-e"),
-            ToggleWindowMode,
-            ctx,
-        ),
-        KeyBinding::new(platform_chord("cmd-1", "ctrl-1"), SwitchToAgentMode, ctx),
-        KeyBinding::new(platform_chord("cmd-2", "ctrl-2"), SwitchToEditorMode, ctx),
-        KeyBinding::new(platform_chord("cmd-n", "ctrl-n"), NewChat, ctx),
-        KeyBinding::new(platform_chord("cmd-f", "ctrl-f"), FindInChat, ctx),
-        KeyBinding::new(platform_chord("cmd-p", "ctrl-p"), OpenQuickOpen, ctx),
-        KeyBinding::new(
-            platform_chord("cmd-shift-p", "ctrl-shift-p"),
-            OpenCommandPalette,
-            ctx,
-        ),
-        KeyBinding::new(platform_chord("cmd-k", "ctrl-k"), OpenChatSearch, ctx),
-        KeyBinding::new(
-            platform_chord("cmd-alt-o", "ctrl-alt-o"),
-            ToggleOverview,
-            ctx,
-        ),
-        KeyBinding::new(platform_chord("cmd-`", "ctrl-`"), ToggleTerminal, ctx),
-        KeyBinding::new(platform_chord("cmd-j", "ctrl-j"), ToggleTerminal, ctx),
-        KeyBinding::new(platform_chord("cmd-,", "ctrl-,"), OpenSettings, ctx),
-        KeyBinding::new(
-            platform_chord("cmd-shift-l", "ctrl-shift-l"),
-            ToggleTheme,
-            ctx,
-        ),
-        KeyBinding::new(platform_chord("cmd-[", "alt-left"), NavigateBack, ctx),
-        KeyBinding::new(platform_chord("cmd-]", "alt-right"), NavigateForward, ctx),
-    ]);
-}
 
 pub struct WorkbenchView {
     state: Entity<WorkbenchState>,
@@ -115,7 +58,9 @@ pub struct WorkbenchView {
     saved_focus: Option<FocusHandle>,
     was_terminal_open: bool,
     was_chat_find_open: bool,
+    was_lightbox_open: bool,
     last_overlay: Option<ActiveOverlay>,
+    last_overview_chat_id: Option<String>,
     last_mode: WorkbenchWindowMode,
     _subscriptions: Vec<Subscription>,
 }
@@ -125,6 +70,7 @@ impl WorkbenchView {
         let initial = state.read(cx);
         let was_terminal_open = initial.terminal_open;
         let was_chat_find_open = initial.chat_find_open;
+        let was_lightbox_open = initial.lightbox.is_some();
         let last_overlay = initial.overlay;
         let last_mode = initial.window_mode;
         let state_sub = cx.observe_in(&state, window, |this, state, window, cx| {
@@ -132,11 +78,13 @@ impl WorkbenchView {
             let overlay = snap.overlay;
             let terminal_open = snap.terminal_open;
             let chat_find_open = snap.chat_find_open;
+            let lightbox_open = snap.lightbox.is_some();
             let mode = snap.window_mode;
 
             let mode_changed = this.last_mode != mode;
             let terminal_closed = this.was_terminal_open && !terminal_open;
             let find_closed = this.was_chat_find_open && !chat_find_open;
+            let lightbox_opened = !this.was_lightbox_open && lightbox_open;
             let overlay_opened = this.last_overlay.is_none() && overlay.is_some();
             let overlay_closed = this.last_overlay.is_some() && overlay.is_none();
             let overlay_swapped =
@@ -146,6 +94,18 @@ impl WorkbenchView {
                 Some(ActiveOverlay::SettingsModal | ActiveOverlay::Overview)
             );
 
+            let overview_chat = (overlay == Some(ActiveOverlay::Overview))
+                .then(|| snap.active_chat_id.clone())
+                .flatten();
+            if overlay == Some(ActiveOverlay::Overview)
+                && (this.last_overlay != Some(ActiveOverlay::Overview)
+                    || this.last_overview_chat_id != overview_chat)
+            {
+                overview_actions::refresh_overview_terminals(&state, cx);
+            }
+            if lightbox_opened {
+                window.focus(&this.focus_handle, cx);
+            }
             if overlay_opened {
                 this.saved_focus = window.focused(cx);
             }
@@ -189,7 +149,9 @@ impl WorkbenchView {
 
             this.was_terminal_open = terminal_open;
             this.was_chat_find_open = chat_find_open;
+            this.was_lightbox_open = lightbox_open;
             this.last_overlay = overlay;
+            this.last_overview_chat_id = overview_chat;
             this.last_mode = mode;
             cx.notify();
         });
@@ -199,6 +161,7 @@ impl WorkbenchView {
         let overlay_host = cx.new(|cx| OverlayHost::new(state.clone(), window, cx));
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
+        state.update(cx, |s, cx| s.refresh_active_repositories_if_needed(cx));
 
         Self {
             state,
@@ -210,7 +173,9 @@ impl WorkbenchView {
             saved_focus: None,
             was_terminal_open,
             was_chat_find_open,
+            was_lightbox_open,
             last_overlay,
+            last_overview_chat_id: None,
             last_mode,
             _subscriptions: vec![state_sub],
         }
@@ -226,22 +191,63 @@ impl WorkbenchView {
         self.terminal_dock.read(cx).focus_handle()
     }
 
+    pub fn composer_snapshot(
+        &self,
+        secondary: bool,
+        cx: &App,
+    ) -> (FocusHandle, String, bool, bool) {
+        self.agent_view.read(cx).composer_snapshot(secondary, cx)
+    }
+
+    pub fn primary_composer_textarea(
+        &self,
+        cx: &App,
+    ) -> Entity<gpui_component::input::TextareaState> {
+        self.agent_view.read(cx).primary_composer_textarea(cx)
+    }
+
     fn on_dismiss(&mut self, _: &DismissOverlay, _window: &mut Window, cx: &mut Context<Self>) {
         let closed = self.state.update(cx, |s, cx| {
-            if s.overlay.is_some() {
-                s.overlay = None;
+            if s.lightbox.take().is_some() {
                 cx.notify();
-                true
-            } else if s.chat_find_open {
+                return true;
+            }
+            if s.overlay == Some(ActiveOverlay::Overview) {
+                s.dismiss_overview_for_active_turn(cx);
+                return true;
+            }
+            if s.overlay.take().is_some() || s.active_subagent.take().is_some() {
+                cx.notify();
+                return true;
+            }
+            if s.chat_find_open {
                 s.chat_find_open = false;
                 cx.notify();
-                true
-            } else {
-                false
+                return true;
             }
+            false
         });
         if !closed {
             cx.propagate();
+        }
+    }
+
+    fn on_workbench_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mods = &event.keystroke.modifiers;
+        let plain = !mods.control && !mods.alt && !mods.platform && !mods.function;
+        if plain && self.state.read(cx).lightbox.is_some() {
+            let delta = match event.keystroke.key.as_str() {
+                "left" => -1,
+                "right" => 1,
+                _ => return,
+            };
+            self.state.update(cx, |s, cx| s.step_lightbox(delta, cx));
+            cx.stop_propagation();
         }
     }
 
@@ -249,6 +255,20 @@ impl WorkbenchView {
         self.state.update(cx, |s, cx| {
             s.sidebar_collapsed = !s.sidebar_collapsed;
             cx.notify();
+        });
+    }
+
+    fn on_toggle_right_pane(
+        &mut self,
+        _: &ToggleRightPane,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.state.update(cx, |s, cx| {
+            if s.window_mode == WorkbenchWindowMode::Agent {
+                let next = !s.right_pane_open;
+                s.set_right_pane(next, false, cx);
+            }
         });
     }
 
@@ -264,7 +284,7 @@ impl WorkbenchView {
 
     fn on_new_chat(&mut self, _: &NewChat, _: &mut Window, cx: &mut Context<Self>) {
         self.state.update(cx, |s, cx| {
-            s.create_chat_in_active_project(cx);
+            s.create_projectless_new_chat(cx);
         });
     }
 
@@ -294,10 +314,11 @@ impl WorkbenchView {
 impl Render for WorkbenchView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let snap = self.state.read(cx);
-        let palette = SagePalette::for_ui_theme(snap.theme);
+        let palette = snap.palette();
         let mode = snap.window_mode;
         let terminal_open = snap.terminal_open;
-        let show_overlay_layer = snap.overlay.is_some() || !snap.toasts.is_empty();
+        let show_overlay_layer =
+            snap.overlay.is_some() || snap.lightbox.is_some() || !snap.toasts.is_empty();
 
         v_flex()
             .size_full()
@@ -315,8 +336,10 @@ impl Render for WorkbenchView {
                     }
                 }),
             )
+            .on_key_down(cx.listener(Self::on_workbench_key_down))
             .on_action(cx.listener(Self::on_dismiss))
             .on_action(cx.listener(Self::on_toggle_sidebar))
+            .on_action(cx.listener(Self::on_toggle_right_pane))
             .on_action(cx.listener(Self::on_toggle_mode))
             .on_action(cx.listener(|this, _: &SwitchToAgentMode, _, cx| {
                 this.state.update(cx, |s, cx| {
@@ -331,22 +354,22 @@ impl Render for WorkbenchView {
             .on_action(cx.listener(Self::on_new_chat))
             .on_action(cx.listener(Self::on_find_in_chat))
             .on_action(cx.listener(|this, _: &OpenQuickOpen, _, cx| {
-                this.open_overlay(ActiveOverlay::QuickOpen, cx);
+                this.open_overlay(ActiveOverlay::QuickOpen, cx)
             }))
             .on_action(cx.listener(|this, _: &OpenCommandPalette, _, cx| {
-                this.open_overlay(ActiveOverlay::CommandPalette, cx);
+                this.open_overlay(ActiveOverlay::CommandPalette, cx)
             }))
             .on_action(cx.listener(|this, _: &OpenChatSearch, _, cx| {
-                this.open_overlay(ActiveOverlay::ChatSearch, cx);
+                this.open_overlay(ActiveOverlay::ChatSearch, cx)
             }))
             .on_action(cx.listener(|this, _: &ToggleOverview, _, cx| {
                 this.state.update(cx, |s, cx| {
                     if s.overlay == Some(ActiveOverlay::Overview) {
-                        s.overlay = None;
+                        s.dismiss_overview_for_active_turn(cx);
                     } else if s.window_mode == WorkbenchWindowMode::Agent {
                         s.overlay = Some(ActiveOverlay::Overview);
+                        cx.notify();
                     }
-                    cx.notify();
                 });
             }))
             .on_action(cx.listener(|this, _: &ToggleTerminal, _, cx| {
@@ -356,16 +379,16 @@ impl Render for WorkbenchView {
                 });
             }))
             .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
-                this.state.update(cx, |s, cx| s.open_settings(cx));
+                this.state.update(cx, |s, cx| s.open_settings(cx))
             }))
             .on_action(cx.listener(|this, _: &ToggleTheme, window, cx| {
-                titlebar::toggle_theme(&this.state, window, cx);
+                titlebar::toggle_theme(&this.state, window, cx)
             }))
             .on_action(cx.listener(|this, _: &NavigateBack, _, cx| {
-                this.state.update(cx, |s, cx| s.navigate_back(cx));
+                this.state.update(cx, |s, cx| s.navigate_back(cx))
             }))
             .on_action(cx.listener(|this, _: &NavigateForward, _, cx| {
-                this.state.update(cx, |s, cx| s.navigate_forward(cx));
+                this.state.update(cx, |s, cx| s.navigate_forward(cx))
             }))
             .child(titlebar::render_titlebar(&self.state, cx))
             .child(

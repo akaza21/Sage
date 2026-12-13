@@ -1,5 +1,6 @@
 //! Public state types and bounded-capacity constants for `WorkbenchState`.
 
+use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_store::AcpChatPage;
 use sage_domain::resource::ResourceRef;
 use sage_ui_model::{ChatViewModel, ChatViewModelCache};
@@ -77,20 +78,46 @@ pub struct ComposerContextChip {
     pub payload: String,
 }
 
-/// Composer attachment tile (`C16`: image, file, or pasted text block).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Composer attachment tile (`C16`: real raster image with thumbnail/bytes, file, or pasted text).
+#[derive(Debug, Clone)]
 pub struct ComposerAttachment {
     pub id: String,
     pub label: String,
     pub kind: String,
     pub content: String,
+    pub byte_len: usize,
+    pub image_media_type: Option<sage_acp_protocol::intent::ImageMediaType>,
+    pub image_bytes: Option<Vec<u8>>,
+    pub image_preview: Option<std::sync::Arc<gpui::Image>>,
 }
 
-/// Stable-ID queued follow-up prompt waiting for the active turn to finish (`C08`).
+impl PartialEq for ComposerAttachment {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.label == other.label
+            && self.kind == other.kind
+            && self.content == other.content
+            && self.byte_len == other.byte_len
+            && self.image_media_type == other.image_media_type
+            && self.image_bytes == other.image_bytes
+    }
+}
+
+impl Eq for ComposerAttachment {}
+
+/// Stable-ID pending follow-up prompt waiting to be read by the active turn (`C08`),
+/// snapshotting the plan/access mode, harness/model/effort, and attached images.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueuedPrompt {
     pub id: u64,
     pub text: String,
+    pub plan_mode: bool,
+    pub access_mode: SessionAccessMode,
+    pub harness_id: Option<String>,
+    pub model_id: Option<String>,
+    pub effort: Option<String>,
+    pub images: Vec<(sage_acp_protocol::intent::ImageMediaType, Vec<u8>)>,
+    pub steering: bool,
 }
 
 /// Undo state for a recently archived chat (`S06`).
@@ -156,4 +183,45 @@ pub struct LoadedChat {
     pub page: AcpChatPage,
     pub cache: ChatViewModelCache,
     pub view: ChatViewModel,
+}
+
+/// Active read-only subagent child transcript view (`< Back` / `Esc` returns to parent).
+#[derive(Debug, Clone)]
+pub struct SubagentTranscriptView {
+    pub parent_chat_id: String,
+    pub child_thread_id: String,
+    pub role_label: String,
+    pub brand: Option<sage_domain::harness::HarnessBrand>,
+    pub model: Option<String>,
+    pub loading: bool,
+    pub error: Option<String>,
+    pub snapshot: Option<sage_acp_protocol::codex_protocol::ChildTranscriptSnapshot>,
+}
+
+/// Item displayed inside the click-to-zoom Image & Diagram Lightbox overlay.
+#[derive(Debug, Clone)]
+pub struct LightboxImageItem {
+    pub label: String,
+    pub caption: String,
+    pub data_url: Option<String>,
+    pub resource: Option<sage_domain::resource::ResourceRef>,
+    pub decoded: Option<std::sync::Arc<gpui::Image>>,
+    pub render_image: Option<std::sync::Arc<gpui::RenderImage>>,
+    pub diagram_source: Option<String>,
+}
+
+/// Active Image Lightbox overlay state (supports Prev/Next, arrow keys, `Esc`, mini-thumb strip).
+#[derive(Debug, Clone)]
+pub struct ImageLightboxState {
+    pub images: Vec<LightboxImageItem>,
+    pub active_index: usize,
+}
+
+/// Return pill target when jumping from Overview's `Referenced Threads` to another chat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReferencedThreadReturn {
+    pub project_id: String,
+    pub chat_id: String,
+    pub target_chat_id: String,
+    pub title: String,
 }

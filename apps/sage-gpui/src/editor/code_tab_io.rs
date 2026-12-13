@@ -6,7 +6,6 @@ use gpui_component::input::{EditorState, Position};
 use sage_domain::editor::EditorDocument;
 
 use crate::state::EditorTabKind;
-use crate::theme::SagePalette;
 
 use super::code_tab::CodeTabView;
 use super::code_tab_bar::{compute_gutter_decorations, file_basename};
@@ -86,7 +85,7 @@ impl CodeTabView {
             self.gutter_decorations.set(Vec::new(), cx);
             return;
         };
-        let palette = SagePalette::for_ui_theme(self.state.read(cx).theme);
+        let palette = self.state.read(cx).palette();
         let content = self.editor.read(cx).value();
         let decs = compute_gutter_decorations(&content, diff, palette);
         self.gutter_decorations.set(decs, cx);

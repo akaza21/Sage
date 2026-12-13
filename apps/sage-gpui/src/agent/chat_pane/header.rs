@@ -19,20 +19,25 @@ pub(super) fn render_header(
     s: &WorkbenchState,
     chat_id: Option<&str>,
     loaded: Option<&LoadedChat>,
+    is_split: bool,
     palette: &SagePalette,
 ) -> impl IntoElement + use<> {
     let slot_tag = slot.tag();
-    let is_focused = chat_id.is_some() && s.active_chat_id.as_deref() == chat_id;
+    let is_focused = is_split && chat_id.is_some() && s.active_chat_id.as_deref() == chat_id;
     let show_new = s.sidebar_collapsed && slot == ChatSlot::Primary;
     let title = resolve_chat_title(s, chat_id, loaded);
-    let (new_st, swap_st, close_st) = (state.clone(), state.clone(), state.clone());
+    let project_name = (!s.is_active_project_private())
+        .then(|| s.active_project.as_ref().map(|p| p.name.clone()))
+        .flatten();
+    let (new_st, swap_st, close_st, find_st) =
+        (state.clone(), state.clone(), state.clone(), state.clone());
     let close_cid = chat_id.map(str::to_owned);
 
     h_flex()
-        .h(px(40.0))
+        .h(px(44.0))
         .flex_shrink_0()
-        .pl(px(14.0))
-        .pr(px(10.0))
+        .pl(px(16.0))
+        .pr(px(12.0))
         .items_center()
         .gap(px(8.0))
         .bg(palette.card)
@@ -52,50 +57,86 @@ pub(super) fn render_header(
                     .tooltip("New chat")
                     .on_click(move |_, _, cx| {
                         new_st.update(cx, |st, cx| {
-                            st.create_chat_in_active_project(cx);
+                            st.create_projectless_new_chat(cx);
                         });
                     }),
             )
         })
-        .child(
-            Icon::new(IconName::Folder)
-                .size(px(15.0))
-                .text_color(palette.text_muted),
-        )
+        .when_some(project_name, |d, pname| {
+            d.child(
+                Icon::new(IconName::Folder)
+                    .size(px(14.0))
+                    .text_color(palette.text_muted),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .max_w(px(140.0))
+                    .truncate()
+                    .text_size(px(12.5))
+                    .text_color(palette.text_muted)
+                    .child(pname),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(12.5))
+                    .text_color(palette.text_dim)
+                    .child("/"),
+            )
+        })
         .child(
             div()
                 .flex_1()
                 .min_w_0()
                 .truncate()
                 .text_size(px(13.0))
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(palette.text_primary)
                 .child(title),
         )
-        .child(
-            Button::new(SharedString::from(format!("swap-split-{slot_tag}")))
-                .icon(IconName::Replace)
-                .ghost()
-                .xsmall()
-                .compact()
-                .tooltip("Swap split chat panes")
-                .on_click(move |_, _, cx| {
-                    swap_st.update(cx, |st, cx| st.swap_split_chats(cx));
-                }),
-        )
-        .child(
-            Button::new(SharedString::from(format!("close-split-{slot_tag}")))
-                .icon(IconName::Close)
-                .ghost()
-                .xsmall()
-                .compact()
-                .tooltip("Close from split")
-                .on_click(move |_, _, cx| {
-                    if let Some(cid) = close_cid.as_deref() {
-                        close_st.update(cx, |st, cx| st.close_split_slot(cid, cx));
-                    }
-                }),
-        )
+        .when(!is_split && slot == ChatSlot::Primary, |d| {
+            d.child(
+                Button::new("hdr-chat-find")
+                    .icon(IconName::Search)
+                    .ghost()
+                    .xsmall()
+                    .compact()
+                    .tooltip("Find in chat (Ctrl+F)")
+                    .on_click(move |_, _, cx| {
+                        find_st.update(cx, |st, cx| {
+                            st.chat_find_open = !st.chat_find_open;
+                            cx.notify();
+                        });
+                    }),
+            )
+        })
+        .when(is_split, |d| {
+            d.child(
+                Button::new(SharedString::from(format!("swap-split-{slot_tag}")))
+                    .icon(IconName::Replace)
+                    .ghost()
+                    .xsmall()
+                    .compact()
+                    .tooltip("Swap split chat panes")
+                    .on_click(move |_, _, cx| {
+                        swap_st.update(cx, |st, cx| st.swap_split_chats(cx));
+                    }),
+            )
+            .child(
+                Button::new(SharedString::from(format!("close-split-{slot_tag}")))
+                    .icon(IconName::Close)
+                    .ghost()
+                    .xsmall()
+                    .compact()
+                    .tooltip("Close from split")
+                    .on_click(move |_, _, cx| {
+                        if let Some(cid) = close_cid.as_deref() {
+                            close_st.update(cx, |st, cx| st.close_split_slot(cid, cx));
+                        }
+                    }),
+            )
+        })
 }
 
 pub(super) fn render_find_bar(
@@ -222,7 +263,7 @@ fn resolve_chat_title(
     chat_id: Option<&str>,
     loaded: Option<&LoadedChat>,
 ) -> String {
-    loaded
+    let raw = loaded
         .map(|l| l.page.title.as_str().to_owned())
         .filter(|t| !t.trim().is_empty())
         .or_else(|| {
@@ -233,7 +274,8 @@ fn resolve_chat_title(
                     .map(|c| c.title.clone())
             })
         })
-        .unwrap_or_else(|| "New chat".into())
+        .unwrap_or_default();
+    crate::shell::display_chat_title(&raw)
 }
 
 /// Sticky follow-bottom state machine for `ChatPane`.

@@ -26,6 +26,10 @@ impl RuntimeFactory for ClaudeSdkRuntimeFactory {
         self.binding
             .revalidate()
             .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
+        let usage = Arc::new(sage_acp_protocol::usage::UsageCell::default());
+        if let Some(snapshot) = super::super::known_usage(&self.binding) {
+            usage.replace(snapshot);
+        }
         Ok(NativeRuntime::new(ClaudeSdkRuntime {
             bridge: None,
             translator: SdkTranslator::default(),
@@ -42,7 +46,7 @@ impl RuntimeFactory for ClaudeSdkRuntimeFactory {
             deferred: Vec::new(),
             delivery_unknown: None,
             native: None,
-            usage: Arc::default(),
+            usage,
             sent: Vec::new(),
             steering: Steering::default(),
             started: None,

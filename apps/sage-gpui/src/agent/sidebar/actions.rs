@@ -35,7 +35,7 @@ pub(super) fn create_chat_in_project(
             s.create_chat_in_project(&pid, cx);
         }
         None => {
-            s.create_chat_in_active_project(cx);
+            s.create_projectless_new_chat(cx);
         }
     });
 }
@@ -172,32 +172,6 @@ pub(super) fn remove_project_with_cleanup(
                 }
             }
             Err(err) => s.push_toast(format!("Remove failed: {err}"), true),
-        }
-        cx.notify();
-    });
-}
-
-pub(super) fn mark_all_chats_read(state: &Entity<WorkbenchState>, cx: &mut App) {
-    state.update(cx, |s, cx| {
-        let now = now_millis();
-        let mut first_err: Option<String> = None;
-        for project in s.projects.iter().chain(s.unscoped_chats.iter()) {
-            for chat in &project.rail_chats {
-                let mark = ChatReadMark {
-                    chat_id: chat.id.clone(),
-                    read_through: now,
-                };
-                if let Err(err) = mark_read(s.runtime.database(), s.runtime.settings(), &mark)
-                    && first_err.is_none()
-                {
-                    first_err = Some(err.to_string());
-                }
-            }
-        }
-        if let Some(err) = first_err {
-            s.push_toast(format!("Mark all read failed: {err}"), true);
-        } else {
-            s.push_toast("Marked all as read", false);
         }
         cx.notify();
     });

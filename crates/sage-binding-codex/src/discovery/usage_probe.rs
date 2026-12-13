@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use serde_json::json;
 
-use crate::incoming::rate_limits::RateLimits;
-use sage_acp_protocol::usage::UsageSnapshot;
+use crate::incoming::{INVALID_REQUEST, rate_limits::RateLimits};
+use sage_acp_protocol::usage::{UsageProbeOutcome, UsageSnapshot};
 
 use super::{
     CodexAccountSnapshot, CodexDiscoveryContent, CodexDiscoveryDeadline, CodexDiscoveryProtocol,
@@ -23,10 +23,14 @@ pub(super) fn run_discovery_protocol_with_usage(
 ) -> Result<(CodexDiscoveryContent, Option<UsageSnapshot>), CodexDiscoveryRunError> {
     let result = execute(protocol, transport, deadline);
     let usage = match &result {
-        Ok(content) if content.account != CodexAccountSnapshot::SignedOut => protocol
-            .next_probe_id()
-            .ok()
-            .and_then(|id| read_rate_limits_on_transport(transport, id, deadline)),
+        Ok(content) if content.account != CodexAccountSnapshot::SignedOut => {
+            protocol.next_probe_id().ok().and_then(|id| {
+                match read_rate_limits_on_transport(transport, id, deadline) {
+                    UsageProbeOutcome::Limits(snap) => Some(snap),
+                    _ => None,
+                }
+            })
+        }
         _ => None,
     };
     transport.close_stdin();
@@ -45,21 +49,47 @@ pub(super) fn read_rate_limits_on_transport(
     transport: &mut dyn DiscoveryTransport,
     request_id: u64,
     deadline: CodexDiscoveryDeadline,
-) -> Option<UsageSnapshot> {
-    let request = json_request(request_id, "account/rateLimits/read", json!({})).ok()?;
-    write_frame(transport, request.into_frame(), deadline).ok()?;
+) -> UsageProbeOutcome {
+    let Ok(request) = json_request(request_id, "account/rateLimits/read", json!({})) else {
+        return UsageProbeOutcome::TransientFailure;
+    };
+    if write_frame(transport, request.into_frame(), deadline).is_err() {
+        return UsageProbeOutcome::TransientFailure;
+    }
     for _ in 0..MAX_SKIPPED_FRAMES {
-        let timeout = deadline
-            .operation_remaining(Duration::from_millis(RATE_LIMITS_READ_TIMEOUT_MS))
-            .ok()?;
-        let frame = transport.read_frame(timeout).ok()??;
+        let Ok(timeout) =
+            deadline.operation_remaining(Duration::from_millis(RATE_LIMITS_READ_TIMEOUT_MS))
+        else {
+            return UsageProbeOutcome::TransientFailure;
+        };
+        let Ok(Some(frame)) = transport.read_frame(timeout) else {
+            return UsageProbeOutcome::TransientFailure;
+        };
         if is_interleaved_notification(&frame) {
             continue;
         }
-        let result = response_result(&frame, request_id).ok()?;
-        return RateLimits::read(&result).map(|limits| limits.snapshot());
+        if let Ok(result) = response_result(&frame, request_id) {
+            return match RateLimits::read(&result) {
+                Some(limits) => UsageProbeOutcome::Limits(limits.snapshot()),
+                None => UsageProbeOutcome::Unavailable,
+            };
+        }
+        if is_invalid_request_error_for(&frame, request_id) {
+            return UsageProbeOutcome::Unavailable;
+        }
+        return UsageProbeOutcome::TransientFailure;
     }
-    None
+    UsageProbeOutcome::TransientFailure
+}
+
+fn is_invalid_request_error_for(frame: &sage_acp_core::Frame, request_id: u64) -> bool {
+    serde_json::from_slice::<serde_json::Value>(frame.as_bytes())
+        .ok()
+        .is_some_and(|v| {
+            v.get("id").and_then(serde_json::Value::as_u64) == Some(request_id)
+                && v.pointer("/error/code").and_then(serde_json::Value::as_i64)
+                    == Some(INVALID_REQUEST)
+        })
 }
 
 pub(super) fn run_usage_only(
@@ -67,13 +97,14 @@ pub(super) fn run_usage_only(
     transport: &mut dyn DiscoveryTransport,
     runtime_epoch: u64,
     deadline: CodexDiscoveryDeadline,
-) -> Option<UsageSnapshot> {
-    let snapshot = execute_usage_only(protocol, transport, deadline);
+) -> UsageProbeOutcome {
+    let outcome = execute_usage_only(protocol, transport, deadline);
     transport.close_stdin();
-    let zero = transport.terminate_zero(snapshot.is_none(), deadline);
+    let failed = matches!(outcome, UsageProbeOutcome::TransientFailure);
+    let zero = transport.terminate_zero(failed, deadline);
     match zero {
-        Ok(zero) if zero.runtime_epoch() == runtime_epoch => snapshot,
-        _ => None,
+        Ok(zero) if zero.runtime_epoch() == runtime_epoch => outcome,
+        _ => UsageProbeOutcome::TransientFailure,
     }
 }
 
@@ -81,15 +112,29 @@ fn execute_usage_only(
     protocol: &mut CodexDiscoveryProtocol,
     transport: &mut dyn DiscoveryTransport,
     deadline: CodexDiscoveryDeadline,
-) -> Option<UsageSnapshot> {
-    deadline.ensure_operation().ok()?;
-    let request = protocol.initialize_request().ok()?;
-    write_frame(transport, request.into_frame(), deadline).ok()?;
+) -> UsageProbeOutcome {
+    if deadline.ensure_operation().is_err() {
+        return UsageProbeOutcome::TransientFailure;
+    }
+    let Ok(request) = protocol.initialize_request() else {
+        return UsageProbeOutcome::TransientFailure;
+    };
+    if write_frame(transport, request.into_frame(), deadline).is_err() {
+        return UsageProbeOutcome::TransientFailure;
+    }
     let init_timeout = Duration::from_millis(sage_core::limits::LIMITS.deadlines_ms.initialize);
-    let init_frame = read_non_notification(transport, deadline, init_timeout)?;
-    let initialized = protocol.accept_initialize(&init_frame).ok()?;
-    write_frame(transport, initialized, deadline).ok()?;
-    let id = protocol.next_probe_id().ok()?;
+    let Some(init_frame) = read_non_notification(transport, deadline, init_timeout) else {
+        return UsageProbeOutcome::TransientFailure;
+    };
+    let Ok(initialized) = protocol.accept_initialize(&init_frame) else {
+        return UsageProbeOutcome::TransientFailure;
+    };
+    if write_frame(transport, initialized, deadline).is_err() {
+        return UsageProbeOutcome::TransientFailure;
+    }
+    let Ok(id) = protocol.next_probe_id() else {
+        return UsageProbeOutcome::TransientFailure;
+    };
     read_rate_limits_on_transport(transport, id, deadline)
 }
 
@@ -107,4 +152,79 @@ fn read_non_notification(
         return Some(frame);
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::discovery::runner::{DiscoveryZeroProcess, RevalidationCheckpoint};
+    use sage_acp_core::{Frame, FrameWriteOutcome, IncrementalFrameDecoder, OutboundFrame};
+
+    struct StubTransport(Option<Result<Option<Frame>, CodexDiscoveryRunError>>);
+
+    impl DiscoveryTransport for StubTransport {
+        fn write(&mut self, _: &OutboundFrame) -> FrameWriteOutcome {
+            FrameWriteOutcome::Complete
+        }
+        fn read_frame(&mut self, _: Duration) -> Result<Option<Frame>, CodexDiscoveryRunError> {
+            self.0.take().unwrap_or(Ok(None))
+        }
+        fn revalidate(&self, _: RevalidationCheckpoint) -> Result<(), CodexDiscoveryRunError> {
+            Ok(())
+        }
+        fn close_stdin(&mut self) {}
+        fn terminate_zero(
+            &mut self,
+            _: bool,
+            _: CodexDiscoveryDeadline,
+        ) -> Result<DiscoveryZeroProcess, CodexDiscoveryRunError> {
+            Ok(DiscoveryZeroProcess::fixture(1))
+        }
+    }
+
+    fn make_frame(v: serde_json::Value) -> Frame {
+        let mut bytes = serde_json::to_vec(&v).unwrap();
+        bytes.push(b'\n');
+        IncrementalFrameDecoder::new()
+            .push_chunk(&bytes)
+            .unwrap()
+            .unwrap()
+    }
+
+    #[test]
+    fn usage_probe_classifies_only_invalid_request_as_unavailable() {
+        let cases = [
+            (
+                "signed-out -32600",
+                Ok(Some(make_frame(json!({
+                    "id": 7,
+                    "error": { "code": -32600, "message": "chatgpt authentication required" }
+                })))),
+                UsageProbeOutcome::Unavailable,
+            ),
+            (
+                "transient backend -32603",
+                Ok(Some(make_frame(json!({
+                    "id": 7,
+                    "error": { "code": -32603, "message": "failed to fetch codex rate limits" }
+                })))),
+                UsageProbeOutcome::TransientFailure,
+            ),
+            (
+                "timeout",
+                Err(CodexDiscoveryRunError::Timeout),
+                UsageProbeOutcome::TransientFailure,
+            ),
+        ];
+        for (label, reply, expected) in cases {
+            let mut transport = StubTransport(Some(reply));
+            let deadline =
+                CodexDiscoveryDeadline::for_test(Duration::from_secs(5), Duration::from_secs(1));
+            assert_eq!(
+                read_rate_limits_on_transport(&mut transport, 7, deadline),
+                expected,
+                "case {label}"
+            );
+        }
+    }
 }

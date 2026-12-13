@@ -55,6 +55,24 @@ pub fn prompt_open_project_folder(state: Entity<WorkbenchState>, cx: &mut App) {
 
 impl WorkbenchState {
     pub fn select_chat(&mut self, chat_id: String, cx: &mut Context<Self>) {
+        if self
+            .active_subagent
+            .as_ref()
+            .is_some_and(|sub| sub.parent_chat_id != chat_id)
+        {
+            self.active_subagent = None;
+        }
+        if self
+            .return_thread
+            .as_ref()
+            .is_some_and(|ret| ret.target_chat_id != chat_id)
+        {
+            self.return_thread = None;
+        }
+        if self.overview_terminals_chat_id.as_deref() != Some(chat_id.as_str()) {
+            self.overview_terminals.clear();
+            self.overview_terminals_chat_id = None;
+        }
         if self.active_chat_id.as_deref() != Some(chat_id.as_str()) {
             if self.nav_cursor + 1 < self.nav_history.len() {
                 self.nav_history.truncate(self.nav_cursor + 1);
@@ -243,13 +261,19 @@ impl WorkbenchState {
     }
 
     pub fn toggle_done_chat(&mut self, chat_id: &str, cx: &mut Context<Self>) {
-        if !self.done_chat_ids.remove(chat_id) {
+        let now_done = if self.done_chat_ids.remove(chat_id) {
+            false
+        } else {
             if self.done_chat_ids.len() >= MAX_DONE_CHATS {
                 self.push_toast("Done list limit reached; archive old chats first.", true);
                 cx.notify();
                 return;
             }
             self.done_chat_ids.insert(chat_id.to_owned());
+            true
+        };
+        if let Err(err) = self.runtime.set_chat_done(chat_id, now_done) {
+            self.push_toast(format!("Persist done state failed: {err}"), true);
         }
         cx.notify();
     }
@@ -258,7 +282,12 @@ impl WorkbenchState {
         self.queued_prompts.remove(chat_id);
         self.composer_attachments.remove(chat_id);
         self.composer_context_chips.remove(chat_id);
-        self.done_chat_ids.remove(chat_id);
+        self.restored_drafts.remove(chat_id);
+        self.composer_drafts.remove(chat_id);
+        self.composer_plan_modes.remove(chat_id);
+        if self.done_chat_ids.remove(chat_id) {
+            let _ = self.runtime.set_chat_done(chat_id, false);
+        }
     }
 
     pub fn restore_last_archived(&mut self, cx: &mut Context<Self>) {
@@ -277,5 +306,56 @@ impl WorkbenchState {
     pub fn peek_file_in_right_pane(&mut self, resource: ResourceRef, cx: &mut Context<Self>) {
         self.right_pane_file = Some(resource);
         self.open_right_pane_lens(RightPaneLens::File, cx);
+    }
+
+    pub(super) fn schedule_rail_refresh(&mut self, cx: &mut Context<Self>) {
+        let elapsed = self
+            .last_rail_refresh
+            .map(|t| t.elapsed())
+            .unwrap_or(super::RAIL_REFRESH_MIN_INTERVAL);
+        if elapsed >= super::RAIL_REFRESH_MIN_INTERVAL {
+            self.rail_refresh_task = None;
+            self.refresh_rail_snapshot();
+        } else if self.rail_refresh_task.is_none() {
+            let wait = super::RAIL_REFRESH_MIN_INTERVAL.saturating_sub(elapsed);
+            self.rail_refresh_task = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                let _ = this.update(cx, |state, cx| {
+                    state.rail_refresh_task = None;
+                    state.refresh_rail_snapshot();
+                    cx.notify();
+                });
+            }));
+        }
+    }
+
+    pub(super) fn refresh_rail_snapshot(&mut self) {
+        if let Ok(snap) = self.runtime.bootstrap() {
+            self.projects = snap.projects;
+            self.unscoped_chats = snap.unscoped_chats;
+            if !snap.turn_changes.is_empty() {
+                self.turn_changes = snap.turn_changes;
+            }
+            self.last_rail_refresh = Some(std::time::Instant::now());
+            self.rail_revision = self.rail_revision.wrapping_add(1);
+        }
+    }
+
+    pub fn push_toast(&mut self, message: impl Into<String>, is_error: bool) {
+        let id = self.next_toast_id;
+        self.next_toast_id += 1;
+        if self.toasts.len() >= super::MAX_TOASTS {
+            self.toasts.remove(0);
+        }
+        self.toasts.push(super::ToastMessage {
+            id,
+            message: message.into(),
+            is_error,
+        });
+    }
+
+    pub fn dismiss_toast(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.toasts.retain(|t| t.id != id);
+        cx.notify();
     }
 }

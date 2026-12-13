@@ -18,10 +18,10 @@ use crate::state::{ActiveOverlay, WorkbenchState};
 use crate::theme::SagePalette;
 
 use super::commands::{CommandId, execute_command, filter_commands};
+use super::lightbox::render_image_lightbox;
 use super::overlay_parts::{
     empty_hint, modal_card, modal_header, palette_row, render_toasts, sync_toast_timers,
 };
-use super::overview::render_overview_dialog;
 use super::quick_open::QuickOpenState;
 
 const MAX_CHAT_SEARCH_RESULTS: usize = 60;
@@ -207,22 +207,17 @@ impl OverlayHost {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         if overlay == ActiveOverlay::Overview {
-            return div()
-                .id("overview-drawer-host")
-                .absolute()
-                .top(px(44.0))
-                .right(px(10.0))
-                .bottom(px(12.0))
-                .w(px(310.0))
-                .max_w(relative(0.92))
-                .occlude()
-                .child(render_overview_dialog(
-                    &self.state,
-                    palette,
-                    cx.listener(|this, _, _, cx| this.close_overlay(cx)),
-                    cx,
-                ))
-                .into_any_element();
+            // In Agent mode, `ChatPane` anchors Overview strictly below its 44px header inside
+            // the active chat pane boundary so it never overlaps the header or right pane.
+            if self.state.read(cx).window_mode == WorkbenchWindowMode::Agent {
+                return div().into_any_element();
+            }
+            return super::overview::render_overview_scrim(
+                &self.state,
+                palette,
+                cx.listener(|this, _, _, cx| this.close_overlay(cx)),
+                cx,
+            );
         }
         let backdrop_state = self.state.clone();
         let card = match overlay {
@@ -396,15 +391,20 @@ impl OverlayHost {
 impl Render for OverlayHost {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let snap = self.state.read(cx);
-        let (overlay, toasts) = (snap.overlay, snap.toasts.clone());
-        let palette = SagePalette::for_ui_theme(snap.theme);
+        let (overlay, lightbox, toasts) =
+            (snap.overlay, snap.lightbox.clone(), snap.toasts.clone());
+        let palette = snap.palette();
 
-        if overlay.is_none() && toasts.is_empty() {
+        if overlay.is_none() && lightbox.is_none() && toasts.is_empty() {
             return div().into_any_element();
         }
         let mut root = div().size_full().relative();
         if let Some(active) = overlay {
             root = root.child(self.render_overlay_modal(active, palette, cx));
+        }
+        if let Some(lb) = lightbox.as_ref() {
+            let snap_ref = self.state.read(cx);
+            root = root.child(render_image_lightbox(lb, snap_ref, &self.state, palette));
         }
         if !toasts.is_empty() {
             root = root.child(render_toasts(&self.state, &toasts, palette));

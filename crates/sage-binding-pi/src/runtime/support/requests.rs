@@ -94,6 +94,12 @@ impl PiRuntime {
             EgressToken::cancel_request(self.next_egress)
         } else if kind == RequestKind::Native && self.fork.is_some() {
             EgressToken::native_rpc_continuation(self.next_egress)
+        } else if matches!(
+            kind,
+            RequestKind::RefreshState | RequestKind::ThinkingLevels
+        ) || (self.initialized && kind == RequestKind::Models)
+        {
+            EgressToken::config_hydration(self.next_egress)
         } else {
             EgressToken::request(self.next_egress)
         };

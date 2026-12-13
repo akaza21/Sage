@@ -133,6 +133,8 @@ pub(crate) struct ModelSummary {
     pub id: String,
     pub name: String,
     pub context_window: Option<u32>,
+    pub reasoning: bool,
+    pub effort_levels: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

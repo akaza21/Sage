@@ -54,6 +54,23 @@ impl BackendRuntime {
         Ok(chat_id)
     }
 
+    /// Attaches an existing projectless (private) chat to a chosen user project (or detaches if `None`).
+    pub fn set_private_chat_project(
+        &self,
+        chat_id: &str,
+        target_project_id: Option<&str>,
+    ) -> AppResult<()> {
+        let active_pid = self.inner.database.active_project_id()?.unwrap_or_default();
+        let current = self.current_layout_for(&active_pid);
+        sage_workbench_store::set_private_chat_project(
+            &self.inner.database,
+            &current,
+            chat_id,
+            target_project_id,
+        )?;
+        Ok(())
+    }
+
     pub fn rename_chat(&self, project_id: &str, chat_id: &str, title: &str) -> AppResult<()> {
         let layout = self.current_layout_for(project_id);
         self.inner.database.rename_chat(&RenameChatRequest {

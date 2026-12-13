@@ -54,13 +54,23 @@ impl BindingRecord {
     }
 
     pub fn probe_usage(&self) -> Option<UsageSnapshot> {
+        match self.probe_usage_outcome() {
+            sage_acp_protocol::usage::UsageProbeOutcome::Limits(snapshot) => Some(snapshot),
+            _ => None,
+        }
+    }
+
+    pub fn probe_usage_outcome(&self) -> sage_acp_protocol::usage::UsageProbeOutcome {
+        use sage_acp_protocol::usage::UsageProbeOutcome;
         match &self.admission {
             Admission::ClaudeSdk(registration) => registration
                 .admitted()
-                .and_then(|binding| sage_binding_claude::sdk::probe_usage(&binding)),
-            Admission::Codex(registration) => registration.probe_usage(),
-            Admission::Antigravity(registration) => registration.probe_usage(),
-            _ => None,
+                .map_or(UsageProbeOutcome::TransientFailure, |binding| {
+                    sage_binding_claude::sdk::probe_usage_outcome(&binding)
+                }),
+            Admission::Codex(registration) => registration.probe_usage_outcome(),
+            Admission::Antigravity(registration) => registration.probe_usage_outcome(),
+            _ => UsageProbeOutcome::TransientFailure,
         }
     }
 

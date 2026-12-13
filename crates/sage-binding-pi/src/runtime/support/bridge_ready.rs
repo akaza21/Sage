@@ -54,8 +54,9 @@ impl PiRuntime {
             "sage.pi.model.v1" => {
                 if let Some(selected) =
                     body::<ModelSelected>(value).filter(|model| model.version == 1)
+                    && let Some(egress) = self.bridge_model(&selected.provider, &selected.id)?
                 {
-                    self.bridge_model(&selected.provider, &selected.id)?;
+                    return AdapterBatch::new(Vec::new(), vec![egress]);
                 }
             }
             "sage.pi.user.v1" => {
@@ -79,17 +80,23 @@ impl PiRuntime {
         AdapterBatch::new(Vec::new(), Vec::new())
     }
 
-    fn bridge_model(&mut self, provider: &str, id: &str) -> Result<(), AdapterRuntimeError> {
+    fn bridge_model(
+        &mut self,
+        provider: &str,
+        id: &str,
+    ) -> Result<Option<sage_acp_core::AdapterEgress>, AdapterRuntimeError> {
         if !self.initialized || self.external_session.is_none() {
-            return Ok(());
+            return Ok(None);
         }
-        if self.translator.set_model_pending()
-            && self
+        if self.translator.set_model_pending() {
+            if self
                 .model_request
                 .as_ref()
                 .is_some_and(|(asked, asked_id)| asked != provider || asked_id != id)
-        {
-            self.model_disagreed = true;
+            {
+                self.model_disagreed = true;
+            }
+            return Ok(None);
         }
         let Some(model) = self
             .available_models
@@ -98,12 +105,13 @@ impl PiRuntime {
             .cloned()
         else {
             self.configuration_dirty = true;
-            return Ok(());
+            return Ok(None);
         };
         if self.current_model.as_deref() != Some(super::identity::model_key(&model)?.as_str()) {
-            self.model_selected(model)?;
+            let (_, egress) = self.model_selected(model)?;
+            return Ok(egress);
         }
-        Ok(())
+        Ok(None)
     }
 
     fn bridge_ready(

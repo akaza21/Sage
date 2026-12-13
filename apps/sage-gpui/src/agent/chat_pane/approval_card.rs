@@ -51,17 +51,11 @@ pub(super) fn render_docked_approval_card(
         summary,
         offered_option_kinds,
         category,
+        user_input,
         ..
     } = &item.content
     else {
         return div().into_any_element();
-    };
-    let offered = offered_option_kinds.as_ref().map(|k| k.as_slice());
-    let specs = build_approval_options(offered);
-    let heading = if label.as_str().trim().is_empty() {
-        "Allow this action?".to_owned()
-    } else {
-        label.as_str().to_owned()
     };
     let target = PermissionTarget {
         project_id: item.project_id.clone(),
@@ -70,6 +64,29 @@ pub(super) fn render_docked_approval_card(
         turn_id: item.turn_id.clone(),
         runtime_epoch: item.runtime_epoch,
         request_id: request_id.clone(),
+    };
+    if let Some(req) = user_input.as_deref().filter(|r| !r.is_confirmation()) {
+        let heading = if label.as_str().trim().is_empty() {
+            "Question from agent".to_owned()
+        } else {
+            label.as_str().to_owned()
+        };
+        return super::question_card::render_docked_question_card(
+            pane_ref,
+            item.id.as_str(),
+            heading,
+            req,
+            target,
+            pane,
+            palette,
+        );
+    }
+    let offered = offered_option_kinds.as_ref().map(|k| k.as_slice());
+    let specs = build_approval_options(offered);
+    let heading = if label.as_str().trim().is_empty() {
+        "Allow this action?".to_owned()
+    } else {
+        label.as_str().to_owned()
     };
 
     let active_idx = selected_idx.min(specs.len() - 1);

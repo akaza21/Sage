@@ -9,17 +9,25 @@ mod chats;
 mod harnesses;
 pub use self::harnesses::VerifiedHarnessBinary;
 pub use self::model_discovery::{
-    EffortSelection, SendPromptRequest, build_command_prompt, select_effort_option,
+    EffortSelection, SendPromptRequest, SteerTurnRequest, select_effort_option,
 };
 pub use self::session_lifecycle::{
     ModelSelection, SessionReusePlan, plan_session_reuse, same_binding, select_model_option,
 };
+pub use self::turn_ops::build_command_prompt;
 mod external_vault;
 mod git;
 mod model_discovery;
 mod passwords;
+mod preferences;
+mod quota_and_activity;
 mod session_lifecycle;
+mod slash_catalog;
+mod turn_ops;
 mod workspace;
+
+pub use self::quota_and_activity::ChildTranscriptRequest;
+pub use self::slash_catalog::SlashCommandEntry;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -37,14 +45,9 @@ use sage_domain::project::BootstrapSnapshot;
 use sage_harness_catalog::HarnessCatalog;
 use sage_resource_monitor::{ResourceMonitor, ResourceSnapshot};
 use sage_terminal::TerminalSessionPort;
-use sage_workbench_store::{
-    PinnedAppIconKind, PinnedAppRecord, PinnedAppScope, PinnedAppStore, ProjectRegistryStore,
-    SettingsStore, SideChatStore, WorkbenchStore, canonical_app_origin, default_access_for_url,
-    sanitize_pinned_app_title,
-};
+use sage_workbench_store::{ProjectRegistryStore, SettingsStore, SideChatStore, WorkbenchStore};
 use sage_workspace::Workspace;
 use tokio::sync::broadcast;
-use uuid::Uuid;
 
 pub use passwords::{
     CredentialSource, ExternalCliStatus, ExternalVaultProvider, OriginCredential,
@@ -57,9 +60,29 @@ pub use workspace::{
 /// Live events pushed from Rust backend services to the GPUI UI layer.
 #[derive(Debug, Clone)]
 pub enum BackendEvent {
-    ProjectionChanged { project_id: String, chat_id: String },
+    ProjectionChanged {
+        project_id: String,
+        chat_id: String,
+    },
     HarnessesUpdated,
-    Toast { message: String, is_error: bool },
+    QuotaUpdated(sage_acp_service::ProviderUsageSummaryDto),
+    SteerAccepted {
+        chat_id: String,
+        queue_id: u64,
+    },
+    SteerFallback {
+        chat_id: String,
+        queue_id: u64,
+    },
+    SendFailed {
+        chat_id: String,
+        prompt: String,
+        error: String,
+    },
+    Toast {
+        message: String,
+        is_error: bool,
+    },
     Resync,
 }
 
@@ -159,22 +182,36 @@ impl BackendRuntime {
         let passwords = sage_browser::PasswordsState::new(&profile_dir.join("passwords"));
         let vault_provider = Mutex::new(passwords::load_vault_provider(&profile_dir));
 
-        Ok(Self {
-            inner: Arc::new(RuntimeInner {
-                profile_dir,
-                tokio,
-                database,
-                settings,
-                acp,
-                harnesses,
-                harness_version_cache: DisplayVersionCache::default(),
-                terminals: TerminalSessionPort::desktop(),
-                passwords,
-                vault_provider,
-                resource_monitor: Mutex::new(ResourceMonitor::new()),
-                events,
-            }),
-        })
+        let inner = Arc::new(RuntimeInner {
+            profile_dir,
+            tokio,
+            database,
+            settings,
+            acp,
+            harnesses,
+            harness_version_cache: DisplayVersionCache::default(),
+            terminals: TerminalSessionPort::desktop(),
+            passwords,
+            vault_provider,
+            resource_monitor: Mutex::new(ResourceMonitor::new()),
+            events,
+        });
+        let weak = Arc::downgrade(&inner);
+        inner.acp.set_quota_changed_listener(Arc::new(move || {
+            if let Some(rt) = weak.upgrade()
+                && let Ok(summary) = rt.acp.provider_usage()
+            {
+                let _ = rt.events.send(BackendEvent::QuotaUpdated(summary));
+            }
+        }));
+        let goal_events = inner.events.clone();
+        inner.acp.set_goal_notice_sink(Arc::new(move |ev| {
+            let _ = goal_events.send(BackendEvent::ProjectionChanged {
+                project_id: ev.sage_project_id.as_str().to_owned(),
+                chat_id: ev.sage_chat_id.as_str().to_owned(),
+            });
+        }));
+        Ok(Self { inner })
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<BackendEvent> {
@@ -270,6 +307,7 @@ impl BackendRuntime {
             .harnesses
             .apply_discovery_with_sources(discovered);
         self.emit(BackendEvent::HarnessesUpdated);
+        self.spawn_quota_probe();
     }
 
     /// Runs non-blocking 2-phase CLI harness discovery on a background thread.
@@ -294,72 +332,6 @@ impl BackendRuntime {
         monitor.sample()
     }
 
-    pub fn pinned_apps(&self, project_id: Option<&str>) -> Vec<PinnedAppRecord> {
-        let path = self
-            .inner
-            .profile_dir
-            .join(sage_workbench_store::PINNED_APPS_FILE_NAME);
-        PinnedAppStore::open(&path)
-            .list_for_project(project_id)
-            .unwrap_or_default()
-    }
-
-    pub fn add_pinned_app(
-        &self,
-        title: &str,
-        raw_url: &str,
-        project_id: Option<&str>,
-    ) -> AppResult<Vec<PinnedAppRecord>> {
-        let (parsed, allowed_origin) =
-            canonical_app_origin(raw_url).map_err(|e| AppError::InvalidRequest(e.to_string()))?;
-        let fallback_host = parsed.host_str().unwrap_or("app");
-        let now = sage_core::time::now_millis();
-        let path = self
-            .inner
-            .profile_dir
-            .join(sage_workbench_store::PINNED_APPS_FILE_NAME);
-        let store = PinnedAppStore::open(&path);
-        let record = PinnedAppRecord {
-            id: format!("app-{}", Uuid::new_v4()),
-            title: sanitize_pinned_app_title(title, fallback_host),
-            url: parsed.to_string(),
-            allowed_origin,
-            icon_kind: PinnedAppIconKind::Monogram,
-            icon_value: title.chars().next().map(|c| c.to_uppercase().to_string()),
-            scope: PinnedAppScope::Global,
-            project_id: None,
-            agent_access: default_access_for_url(&parsed),
-            keep_alive: false,
-            sort_order: 0,
-            last_active_at: now,
-            created_at: now,
-        };
-        store
-            .insert(record)
-            .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
-        store
-            .list_for_project(project_id)
-            .map_err(|e| AppError::InvalidRequest(e.to_string()))
-    }
-
-    pub fn delete_pinned_app(
-        &self,
-        id: &str,
-        project_id: Option<&str>,
-    ) -> AppResult<Vec<PinnedAppRecord>> {
-        let path = self
-            .inner
-            .profile_dir
-            .join(sage_workbench_store::PINNED_APPS_FILE_NAME);
-        let store = PinnedAppStore::open(&path);
-        store
-            .delete(id)
-            .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
-        store
-            .list_for_project(project_id)
-            .map_err(|e| AppError::InvalidRequest(e.to_string()))
-    }
-
     /// Opens a workspace root after verifying that `root_id` belongs to `project_id`.
     pub fn workspace_for_root(&self, project_id: &str, root_id: &str) -> AppResult<Workspace> {
         let roots = self.inner.database.root_records(project_id)?;
@@ -376,44 +348,6 @@ impl BackendRuntime {
             .first()
             .ok_or_else(|| AppError::InvalidRequest("project has no roots".into()))?;
         Workspace::open(project_id, &first.id, Path::new(&first.absolute_path))
-    }
-
-    /// Reads real ACP slash commands advertised by an active session, excluding panel-only entries.
-    pub fn available_slash_commands(
-        &self,
-        project_id: &str,
-        chat_id: &str,
-        session_id: &str,
-        runtime_epoch: sage_acp_protocol::contract::RuntimeEpoch,
-    ) -> Vec<sage_acp_core::AvailableCommand> {
-        use sage_acp_core::CommandDispatch;
-        use sage_acp_protocol::contract::{SageAgentSessionId, SageChatId, SageProjectId};
-        use sage_acp_protocol::scheduler::RuntimeOwner;
-        let (Ok(project_id), Ok(chat_id), Ok(session_id)) = (
-            SageProjectId::parse(project_id),
-            SageChatId::parse(chat_id),
-            SageAgentSessionId::parse(session_id),
-        ) else {
-            return Vec::new();
-        };
-        let owner = RuntimeOwner {
-            project_id,
-            chat_id,
-            session_id,
-            runtime_epoch,
-        };
-        self.inner
-            .acp
-            .available_commands(&owner)
-            .map(|state| {
-                state
-                    .snapshot()
-                    .commands
-                    .into_iter()
-                    .filter(|c| !matches!(c.dispatch, CommandDispatch::Panel(_)))
-                    .collect()
-            })
-            .unwrap_or_default()
     }
 }
 

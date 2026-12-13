@@ -84,6 +84,16 @@ fn bounded_label(value: &str) -> Option<String> {
         .then(|| value.to_owned())
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub enum UsageProbeOutcome {
+    /// Provider returned live rate-limit windows / credits.
+    Limits(UsageSnapshot),
+    /// Provider explicitly reported signed-out or no quota windows (e.g. API billing) — clear stale rows.
+    Unavailable,
+    /// Transient failure or unsupported probe — retain previously persisted rows.
+    TransientFailure,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum UsageState {

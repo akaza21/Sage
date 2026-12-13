@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use serde_json::{Map, Value};
 
@@ -19,6 +19,7 @@ use sage_acp_protocol::contract::RequiredText;
 #[derive(Debug, Default)]
 pub(super) struct CollaborationState {
     pub(super) tracks: BTreeMap<String, CollaborationTrack>,
+    order: VecDeque<String>,
 }
 
 impl CollaborationState {
@@ -28,6 +29,52 @@ impl CollaborationState {
 
     pub(super) fn clear(&mut self) {
         self.tracks.clear();
+        self.order.clear();
+    }
+
+    pub(super) fn insert_track(&mut self, id: String, track: CollaborationTrack) {
+        if !self.tracks.contains_key(&id) {
+            self.order.push_back(id.clone());
+        }
+        self.tracks.insert(id, track);
+    }
+
+    pub(super) fn evict_if_full(&mut self, cap: usize) -> Option<String> {
+        if self.tracks.len() < cap {
+            return None;
+        }
+        let evicted = self
+            .order
+            .iter()
+            .find(|k| self.tracks.get(*k).is_some_and(|t| !t.async_launched))
+            .cloned()
+            .or_else(|| {
+                self.order
+                    .iter()
+                    .find(|k| self.tracks.contains_key(*k))
+                    .cloned()
+            })
+            .or_else(|| self.tracks.keys().next().cloned())?;
+        self.tracks.remove(&evicted);
+        self.order.retain(|k| k != &evicted);
+        Some(evicted)
+    }
+
+    pub(super) fn upsert_async_track(
+        &mut self,
+        id: String,
+        cap: usize,
+        create: impl FnOnce() -> CollaborationTrack,
+    ) -> (&mut CollaborationTrack, Option<String>) {
+        let evicted = if self.tracks.contains_key(&id) {
+            None
+        } else {
+            let ev = self.evict_if_full(cap);
+            self.order.push_back(id.clone());
+            ev
+        };
+        let entry = self.tracks.entry(id).or_insert_with(create);
+        (entry, evicted)
     }
 
     pub(super) fn state(&self, id: &str) -> Option<ToolState> {
@@ -167,8 +214,7 @@ impl StandardAcpTranslator {
         }
         self.structural
             .collaborations
-            .tracks
-            .insert(id.as_str().to_owned(), track);
+            .insert_track(id.as_str().to_owned(), track);
         Ok(Some(events))
     }
 
@@ -266,8 +312,7 @@ impl StandardAcpTranslator {
         }
         self.structural
             .collaborations
-            .tracks
-            .insert(id.as_str().to_owned(), track);
+            .insert_track(id.as_str().to_owned(), track);
         Ok(Some(events))
     }
 }
@@ -283,40 +328,30 @@ fn parse_collaboration_input(
         return Ok(None);
     }
     let input = update.get("rawInput").and_then(Value::as_object);
-    let raw_label = input
-        .and_then(|map| {
-            map.get("Role")
-                .or_else(|| map.get("role"))
-                .or_else(|| map.get("TypeName"))
-                .or_else(|| map.get("subagent_type"))
-                .or_else(|| map.get("description"))
-        })
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|text| !text.is_empty())
-        .or_else(|| {
+    let pick = |keys: &[&str]| -> Option<&str> {
+        let map = input?;
+        keys.iter()
+            .find_map(|k| map.get(*k))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+    };
+    let raw_label =
+        pick(&["Role", "role", "TypeName", "subagent_type", "description"]).or_else(|| {
             update
                 .get("title")
                 .and_then(Value::as_str)
                 .map(str::trim)
-                .filter(|title| {
-                    !title.is_empty()
+                .filter(|t| {
+                    !t.is_empty()
                         && !matches!(
-                            *title,
+                            *t,
                             "Run invoke_subagent" | "Run Task" | "Run Agent" | "invoke_subagent"
                         )
                 })
         });
-    let raw_prompt = input
-        .and_then(|map| map.get("Prompt").or_else(|| map.get("prompt")))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|text| !text.is_empty());
-    let raw_model = input
-        .and_then(|map| map.get("Model").or_else(|| map.get("model")))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|text| !text.is_empty());
+    let raw_prompt = pick(&["Prompt", "prompt"]);
+    let raw_model = pick(&["Model", "model"]);
     Ok(Some(CollaborationInput {
         label: raw_label
             .map(|text| normalized_label_text::<512>("label", &text.replace('\0', "")))

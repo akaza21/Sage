@@ -28,7 +28,14 @@
       "kind": "text",
       "lifecycle": "streaming",
       "updateMode": "append",
-      "chunks": 14
+      "chunks": 13
+    },
+    {
+      "event": "item",
+      "externalItemId": "agent-message:3",
+      "kind": "text",
+      "lifecycle": "completed",
+      "text": "I'll read `README.md` and return only its first heading."
     },
     {
       "event": "item",
@@ -74,7 +81,7 @@
     },
     {
       "event": "item",
-      "externalItemId": "agent-message:3",
+      "externalItemId": "agent-message-1:3",
       "kind": "text",
       "lifecycle": "streaming",
       "updateMode": "append",
@@ -82,10 +89,10 @@
     },
     {
       "event": "item",
-      "externalItemId": "agent-message:3",
+      "externalItemId": "agent-message-1:3",
       "kind": "text",
       "lifecycle": "completed",
-      "text": "I'll read `README.md` and return only its first heading.# Sage"
+      "text": "# Sage"
     },
     { "event": "turn", "state": "completed" }
   ],

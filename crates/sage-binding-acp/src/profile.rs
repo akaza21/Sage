@@ -167,7 +167,7 @@ pub const PROFILES: &[StandardAcpProfile] = &[
         task_tool_lifecycle: true,
         vendor_updates: &[],
         passthrough_env: ANTIGRAVITY_PASSTHROUGH_ENV,
-        remediation: "Run agy acp --login in a terminal, or configure GEMINI_API_KEY / Vertex AI ADC.",
+        remediation: "Run agy login or agy acp --login in a terminal, or configure GEMINI_API_KEY / Vertex AI ADC.",
         agent_label: "Antigravity",
         refusal_label: "Antigravity",
         session_mode: None,

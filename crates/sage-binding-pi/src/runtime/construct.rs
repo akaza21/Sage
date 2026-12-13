@@ -85,6 +85,7 @@ impl PiRuntime {
             thinking_request_owner: None,
             thinking_request_command: None,
             refresh_thinking_after_model: false,
+            thinking_hydration_failed: false,
             initialized: false,
             poisoned: false,
             native_pending: None,

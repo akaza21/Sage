@@ -26,6 +26,7 @@ pub struct EgressToken(EgressIntent);
 enum EgressIntent {
     Request(u64),
     NativeRpcContinuation(u64),
+    ConfigHydration(u64),
     ProtocolNotification,
     Settling,
     CancelRequest(u64),
@@ -54,6 +55,12 @@ impl EgressToken {
         Self(EgressIntent::NativeRpcContinuation(id))
     }
 
+    /// A binding-reserved idle configuration read (e.g. state or thinking-level hydration).
+    /// Idle pumps may write it without requiring an active turn.
+    pub fn config_hydration(id: u64) -> Self {
+        Self(EgressIntent::ConfigHydration(id))
+    }
+
     pub fn protocol_notification() -> Self {
         Self(EgressIntent::ProtocolNotification)
     }
@@ -73,6 +80,7 @@ impl EgressToken {
             EgressIntent::Settling
                 | EgressIntent::HarnessReply(_)
                 | EgressIntent::NativeRpcContinuation(_)
+                | EgressIntent::ConfigHydration(_)
                 | EgressIntent::PermissionCancel { .. }
         )
     }
@@ -135,6 +143,7 @@ impl EgressToken {
         match self.0 {
             EgressIntent::Request(id)
             | EgressIntent::NativeRpcContinuation(id)
+            | EgressIntent::ConfigHydration(id)
             | EgressIntent::CancelRequest(id) => Some(id),
             _ => None,
         }

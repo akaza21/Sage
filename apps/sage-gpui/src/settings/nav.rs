@@ -77,7 +77,10 @@ impl SettingsSection {
 
     const fn keywords(self) -> &'static str {
         match self {
-            Self::Appearance => "appearance theme dark light palette surface colors",
+            Self::Appearance => {
+                "appearance theme dark light warm original palette surface colors device hostname \
+                 laptop name sidebar enrichment hover overview"
+            }
             Self::Editor => {
                 "editor font size tab spaces word wrap line numbers indent guides status bar"
             }
@@ -110,4 +113,86 @@ impl SettingsSection {
             .split_whitespace()
             .all(|token| haystack.contains(token))
     }
+}
+
+pub(super) fn render_settings_nav_rail(
+    search_input: &gpui::Entity<gpui_component::input::InputState>,
+    visible_sections: &[SettingsSection],
+    display_section: Option<SettingsSection>,
+    palette: crate::theme::SagePalette,
+    cx: &mut gpui::Context<super::SettingsView>,
+) -> impl gpui::IntoElement {
+    use gpui::{
+        InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
+        div, prelude::FluentBuilder as _, px,
+    };
+    use gpui_component::input::Input;
+    use gpui_component::scroll::ScrollableElement as _;
+    use gpui_component::{Icon, Sizable as _, StyledExt as _, h_flex, v_flex};
+
+    v_flex()
+        .w(px(200.0))
+        .h_full()
+        .flex_shrink_0()
+        .p_3()
+        .gap_2()
+        .border_r_1()
+        .border_color(palette.hairline)
+        .child(
+            h_flex()
+                .h(px(30.0))
+                .px_2()
+                .gap(px(6.0))
+                .items_center()
+                .rounded(px(8.0))
+                .bg(palette.composer)
+                .border_1()
+                .border_color(palette.hairline_strong)
+                .child(
+                    Icon::new(IconName::Search)
+                        .xsmall()
+                        .text_color(palette.text_muted),
+                )
+                .child(
+                    div().flex_1().min_w_0().child(
+                        Input::new(search_input)
+                            .small()
+                            .appearance(false)
+                            .bordered(false)
+                            .cleanable(true),
+                    ),
+                ),
+        )
+        .child(
+            v_flex()
+                .flex_1()
+                .min_h_0()
+                .gap_1()
+                .overflow_y_scrollbar()
+                .children(visible_sections.iter().copied().map(|section| {
+                    let selected = display_section == Some(section);
+                    h_flex()
+                        .id(section.id())
+                        .items_center()
+                        .gap_2()
+                        .px_2()
+                        .py(px(6.0))
+                        .rounded(px(8.0))
+                        .cursor_pointer()
+                        .when(selected, |el| {
+                            el.bg(palette.row_selected)
+                                .text_color(palette.text_primary)
+                                .font_medium()
+                        })
+                        .when(!selected, |el| {
+                            el.text_color(palette.text_secondary)
+                                .hover(move |s| s.bg(palette.row_hover))
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.select_section(section, cx);
+                        }))
+                        .child(Icon::new(section.icon()).small())
+                        .child(div().text_sm().truncate().child(section.label()))
+                })),
+        )
 }

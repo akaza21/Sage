@@ -9,6 +9,7 @@
 
 pub mod admit;
 pub mod attachment;
+mod bmp;
 mod files;
 mod gc;
 mod normalize;
@@ -18,6 +19,7 @@ mod test_support;
 mod thumbnail;
 mod work;
 
+pub use bmp::bmp_to_png;
 pub use files::remove_image_file;
 pub use gc::{artifact_files_intact, sweep_artifact_directory};
 pub use normalize::{

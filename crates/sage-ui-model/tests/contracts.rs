@@ -358,7 +358,20 @@ fn chat_turn_composer_and_editor_review_contracts() {
 
     let mut p = page(T::Running, vec![asst("txt", 1, L::Streaming, "hi ")]);
     let mut cache = ChatViewModelCache::new();
-    cache.apply_page(&p);
+    let v0 = cache.apply_page(&p);
+    assert!(v0.turns[0].tool_rollups.is_empty());
+    // Live tool-call item appended while `turn.revision` is unchanged must invalidate cache.
+    let p_with_tool = page(
+        T::Running,
+        vec![
+            asst("txt", 1, L::Streaming, "hi "),
+            tool("t-live", 2, L::Started, TS::InProgress, rp()),
+        ],
+    );
+    let v1 = cache.apply_page(&p_with_tool);
+    assert_eq!(v1.turns[0].tool_rollups.len(), 1);
+    assert!(v1.turns[0].tool_rollups[0].live);
+    let _ = cache.apply_page(&p);
     let ok = cache.apply_delta(&mut p, &delta(3, "there", 2)).unwrap();
     assert_eq!(ok.turns[0].revision, rev(2));
     let mut bad = delta(8, "x", 3);

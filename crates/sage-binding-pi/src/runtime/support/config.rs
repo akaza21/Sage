@@ -121,6 +121,7 @@ impl PiRuntime {
             "currentValue":current,
             "options":options
         })];
+        let mut thinking_reported = false;
         if let Some(thinking) = self.current_thinking.as_ref().filter(|thinking| {
             self.available_thinking
                 .iter()
@@ -139,6 +140,7 @@ impl PiRuntime {
                 "currentValue":thinking,
                 "options":options
             }));
+            thinking_reported = true;
         }
 
         if let Some(enabled) = self.auto_compaction {
@@ -150,10 +152,29 @@ impl PiRuntime {
                 "currentValue":enabled
             }));
         }
-        sage_acp_protocol::session_config::SessionConfig::from_wire(
+        let mut config = sage_acp_protocol::session_config::SessionConfig::from_wire(
             &serde_json::json!({"configOptions":config_options}),
             true,
         )
-        .ok()
+        .ok()?;
+        let current_supports_thinking = self.available_models.iter().any(|model| {
+            model_key(model).ok().as_deref() == Some(current.as_str())
+                && model.effort_levels.is_some()
+        });
+        if !thinking_reported
+            && !self.thinking_hydration_failed
+            && (self.refresh_thinking_after_model
+                || self.thinking_request_command.is_some()
+                || current_supports_thinking)
+            && let (Ok(id), Ok(cat)) = (
+                sage_acp_protocol::session_config::ConfigId::new("configId", THINKING),
+                sage_acp_protocol::session_config::ConfigId::new("configId", "effort"),
+            )
+        {
+            config.unreported =
+                sage_acp_protocol::contract::BoundedVec::new("unreported", vec![id, cat])
+                    .unwrap_or_default();
+        }
+        Some(config)
     }
 }

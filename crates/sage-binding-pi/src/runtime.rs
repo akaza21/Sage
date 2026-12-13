@@ -86,6 +86,7 @@ pub struct PiRuntime {
     pub(super) thinking_request_owner: Option<(SageAgentSessionId, RuntimeEpoch)>,
     pub(super) thinking_request_command: Option<String>,
     pub(super) refresh_thinking_after_model: bool,
+    pub(super) thinking_hydration_failed: bool,
     pub(super) initialized: bool,
     poisoned: bool,
     pub(super) native_pending: Option<String>,
@@ -179,6 +180,14 @@ impl HarnessAdapter for PiRuntime {
     }
     fn session_config(&self) -> Option<sage_acp_protocol::session_config::SessionConfig> {
         self.model_session_config()
+    }
+
+    fn model_config_hydration(&mut self) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
+        Ok(self.hydrate_thinking_config())
+    }
+
+    fn config_hydrating(&self) -> bool {
+        self.thinking_config_hydrating()
     }
 
     fn config_pending(&self) -> bool {

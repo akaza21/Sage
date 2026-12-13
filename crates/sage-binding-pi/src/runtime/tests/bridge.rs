@@ -78,6 +78,12 @@ fn pi_bridge_journey_read_only_denies_edits_and_commands_without_side_effects() 
             json!({"command":"touch a.txt"}),
             Refusal::ReadOnly,
         ),
+        (
+            SessionAccessMode::ReadOnly,
+            "powershell",
+            json!({"command":"New-Item a.txt"}),
+            Refusal::ReadOnly,
+        ),
     ] {
         let mut j = Journey::new(mode);
         let batch = j.prepare(tool, args);

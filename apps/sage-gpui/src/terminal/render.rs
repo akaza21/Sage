@@ -27,7 +27,7 @@ pub(super) fn render_dock(
     window: &mut Window,
     cx: &mut Context<TerminalDock>,
 ) -> impl IntoElement {
-    let palette = SagePalette::for_ui_theme(dock.state.read(cx).theme);
+    let palette = dock.state.read(cx).palette();
     let focused = dock.focus_handle.is_focused(window);
     let cell_width = measure_cell_width(window);
 

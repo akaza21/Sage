@@ -34,7 +34,12 @@ pub use admission::{
 pub use antigravity::{
     ANTIGRAVITY_BINDING_ID, AntigravityAdmissionUnavailable, AntigravityBindingRegistration,
 };
-pub use antigravity_probe::{binding_environment, invalidate_models_cache, profile_directory};
+pub use antigravity_probe::{binding_environment, profile_directory};
+
+pub fn invalidate_models_cache(digest: [u8; 32]) {
+    antigravity_probe::invalidate_models_cache(digest);
+    antigravity_usage::invalidate_usage_cache(digest);
+}
 pub use auth_probe::{StandardAcpAuthError, probe_acp_auth_methods, run_acp_authenticate};
 pub use custom::{CUSTOM_ACP_POLICY_ID, CustomAcpRegistration, CustomAcpUnavailable};
 #[cfg(any(test, feature = "test-support"))]

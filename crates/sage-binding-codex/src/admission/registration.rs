@@ -154,6 +154,13 @@ impl CodexBindingRegistration {
         self.authority.models.probe_usage(&binding)
     }
 
+    pub fn probe_usage_outcome(&self) -> sage_acp_protocol::usage::UsageProbeOutcome {
+        match self.admitted() {
+            Some(binding) => self.authority.models.probe_usage_outcome(&binding),
+            None => sage_acp_protocol::usage::UsageProbeOutcome::TransientFailure,
+        }
+    }
+
     pub fn invalidate_drift(&self) {
         *self.lock_state() = CodexRegistrationState::Unavailable(CodexAdmissionUnavailable::Drift);
     }

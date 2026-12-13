@@ -20,6 +20,7 @@ pub(crate) mod chat_goals;
 pub(crate) mod chat_pull_requests;
 pub(crate) mod chat_read_marks;
 pub(crate) mod custom_acp_agents;
+pub(crate) mod device_preferences;
 mod draft_commands;
 pub(crate) mod editor_settings;
 mod harness_model_listings;
@@ -29,6 +30,7 @@ pub(crate) mod new_chat_defaults;
 pub(crate) mod notifications;
 pub(crate) mod overview_section_preferences;
 mod side_chat;
+pub(crate) mod sidebar_enrichment;
 mod starred_models;
 mod terminal_dock;
 mod title_preferences;
@@ -125,6 +127,8 @@ impl SettingsStore {
             overview_section_preferences::migrate(&migration)?;
             chat_goals::migrate(&migration)?;
             chat_pull_requests::migrate(&migration)?;
+            device_preferences::migrate(&migration)?;
+            sidebar_enrichment::migrate(&migration)?;
             migration.commit().db()?;
         }
         Ok(Self(Arc::new(Mutex::new(connection))))

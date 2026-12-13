@@ -202,6 +202,18 @@ pub(in crate::sdk) fn read_request() -> Value {
     json!({"subtype": "get_usage", "skip_behaviors": true})
 }
 
+pub(in crate::sdk) fn parse_usage_probe_outcome(
+    reply: &Value,
+) -> sage_acp_protocol::usage::UsageProbeOutcome {
+    match usage_reply(reply) {
+        Some(UsageReply::Limits(snapshot)) => {
+            sage_acp_protocol::usage::UsageProbeOutcome::Limits(snapshot)
+        }
+        Some(UsageReply::Unsupported) => sage_acp_protocol::usage::UsageProbeOutcome::Unavailable,
+        None => sage_acp_protocol::usage::UsageProbeOutcome::TransientFailure,
+    }
+}
+
 pub(in crate::sdk) fn parse_usage_snapshot(reply: &Value) -> Option<UsageSnapshot> {
     match usage_reply(reply)? {
         UsageReply::Limits(snapshot) => Some(snapshot),
@@ -264,5 +276,110 @@ fn limits(reply: &Value) -> Option<UsageSnapshot> {
             .map(OffsetDateTime::unix_timestamp);
         snapshot.push(label, used.floor() as i64, Some(minutes), resets_at);
     }
-    Some(snapshot)
+    // Claude Code 2.1.346+ also emits structured `rate_limits.limits[]` entries (`session`,
+    // `weekly_all`, `weekly_scoped` with `scope.model.display_name`). Fill any missing windows.
+    for entry in limits
+        .get("limits")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let Some(kind) = entry.get("kind").and_then(Value::as_str) else {
+            continue;
+        };
+        let (label, minutes, plan_wide): (Option<&str>, i64, bool) = match kind {
+            "session" => (None, FIVE_HOURS, true),
+            "weekly_all" => (None, SEVEN_DAYS, true),
+            "weekly_scoped" => {
+                let Some(name) = entry
+                    .pointer("/scope/model/display_name")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                else {
+                    continue;
+                };
+                (Some(name), SEVEN_DAYS, false)
+            }
+            _ => continue,
+        };
+        let already = snapshot.windows.iter().any(|w| {
+            w.window_minutes == u32::try_from(minutes).ok() && w.label.as_deref() == label
+        });
+        if already {
+            continue;
+        }
+        let Some(used) = entry.get("percent").and_then(Value::as_f64) else {
+            continue;
+        };
+        snapshot.limit_reached |= plan_wide && used >= 100.0;
+        let resets_at = entry
+            .get("resets_at")
+            .and_then(Value::as_str)
+            .and_then(|at| OffsetDateTime::parse(at, &Rfc3339).ok())
+            .map(OffsetDateTime::unix_timestamp);
+        snapshot.push(label, used.floor() as i64, Some(minutes), resets_at);
+    }
+    (!snapshot.windows.is_empty() || snapshot.limit_reached || snapshot.plan.is_some())
+        .then_some(snapshot)
+}
+
+#[cfg(test)]
+mod tests {
+    use sage_acp_protocol::usage::UsageProbeOutcome;
+    use serde_json::json;
+
+    use super::{parse_usage_probe_outcome, parse_usage_snapshot};
+
+    #[test]
+    fn parses_claude_2_1_346_limits_array_model_scoped_and_unavailable_cases() {
+        // Real 2.1.346 reply shape: Fable appears in both `model_scoped` and `limits[]`,
+        // legacy `five_hour` matches `session` — must deduplicate cleanly to 3 windows.
+        let reply = json!({
+            "rate_limits_available": true,
+            "subscription_type": "max",
+            "rate_limits": {
+                "five_hour": { "utilization": 14.2, "resets_at": "2026-12-12T22:00:00Z" },
+                "seven_day": { "utilization": 41.8, "resets_at": "2026-12-19T00:00:00Z" },
+                "model_scoped": [
+                    { "display_name": "Fable", "utilization": 65.0, "resets_at": "2026-12-19T00:00:00Z" }
+                ],
+                "limits": [
+                    { "kind": "session", "percent": 14.2, "resets_at": "2026-12-12T22:00:00Z" },
+                    { "kind": "weekly_all", "percent": 41.8, "resets_at": "2026-12-19T00:00:00Z" },
+                    {
+                        "kind": "weekly_scoped",
+                        "percent": 65.0,
+                        "resets_at": "2026-12-19T00:00:00Z",
+                        "scope": { "model": { "display_name": "Fable" } }
+                    }
+                ]
+            }
+        });
+        let snap = parse_usage_snapshot(&reply).expect("parse claude limits");
+        assert_eq!(snap.plan.as_deref(), Some("Max"));
+        assert_eq!(snap.windows.len(), 3);
+        assert_eq!(snap.windows[0].used_percent, 14);
+        assert_eq!(snap.windows[1].used_percent, 41);
+        assert_eq!(snap.windows[2].label.as_deref(), Some("Fable"));
+        assert_eq!(snap.windows[2].used_percent, 65);
+
+        assert_eq!(
+            parse_usage_probe_outcome(&json!({ "rate_limits_available": false })),
+            UsageProbeOutcome::Unavailable
+        );
+        assert_eq!(
+            parse_usage_probe_outcome(
+                &json!({ "rate_limits_available": true, "rate_limits": null })
+            ),
+            UsageProbeOutcome::TransientFailure
+        );
+        assert_eq!(
+            parse_usage_probe_outcome(&json!({
+                "rate_limits_available": true,
+                "rate_limits": { "five_hour": null, "seven_day": null }
+            })),
+            UsageProbeOutcome::TransientFailure
+        );
+    }
 }

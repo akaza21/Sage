@@ -11,7 +11,8 @@ use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::{WorkbenchView, register_keybindings};
 use sage_gpui::state::WorkbenchState;
 use sage_gpui::theme::{
-    apply_sage_theme, list_embedded_harness_svgs, load_embedded_harness_svg, register_bundled_fonts,
+    apply_sage_theme_preset, list_embedded_harness_svgs, load_embedded_harness_svg,
+    register_bundled_fonts,
 };
 use tokio::sync::broadcast::error::RecvError;
 
@@ -19,28 +20,47 @@ gpui_kit_assets::icon_assets!(
     SageExtraIcons,
     [
         Archive,
-        AudioLines,
+        Bot,
+        Brain,
         CircleAlert,
         Columns2,
+        Cpu,
+        Eye,
+        FileDiff,
+        FileText,
+        Folder,
         FolderOpen,
         FolderPlus,
-        Gauge,
         GitBranch,
+        GitPullRequest,
+        Globe,
         Hand,
         House,
+        Images,
         Laptop,
+        Layers,
         LayoutGrid,
         Lightbulb,
+        ListChecks,
         ListTree,
+        Lock,
+        MessageSquare,
         Mic,
         Pencil,
         Pin,
         PinOff,
         RefreshCw,
+        RotateCw,
+        Search,
+        Settings,
         Shield,
+        ShieldAlert,
         ShieldCheck,
-        SlidersHorizontal,
-        SquarePen
+        Slash,
+        Sparkles,
+        SquarePen,
+        Terminal,
+        Wrench
     ]
 );
 
@@ -93,8 +113,11 @@ fn main() {
             register_keybindings(cx);
 
             let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
-            let initial_theme = state.read(cx).theme;
-            apply_sage_theme(initial_theme, None, cx);
+            let (initial_theme, initial_preset) = {
+                let s = state.read(cx);
+                (s.theme, s.dark_preset)
+            };
+            apply_sage_theme_preset(initial_theme, initial_preset, None, cx);
 
             // Bridge live Tokio broadcast events into GPUI's foreground executor
             // BEFORE spawning background discovery so early HarnessesUpdated events
@@ -136,7 +159,7 @@ fn main() {
                 options.window_decorations = Some(WindowDecorations::Client);
             }
             cx.open_window(options, |window, cx| {
-                apply_sage_theme(initial_theme, Some(window), cx);
+                apply_sage_theme_preset(initial_theme, initial_preset, Some(window), cx);
                 let view = cx.new(|cx| WorkbenchView::new(state.clone(), window, cx));
                 cx.new(|cx| Root::new(view, window, cx))
             })

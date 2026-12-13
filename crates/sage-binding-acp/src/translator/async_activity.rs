@@ -1,8 +1,8 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use serde_json::{Map, Value};
 
-use sage_acp_core::{neutralized, normalized_label_text, normalized_text};
+use sage_acp_core::{normalized_label_text, normalized_text};
 use sage_acp_protocol::{
     codex_protocol::ChildTextRole,
     contract::{RequiredText, SafeText},
@@ -10,19 +10,20 @@ use sage_acp_protocol::{
         NormalizedPayload,
         session_event::{
             SESSION_ACTIVITY_COMMAND_LINE_BYTES, SESSION_ACTIVITY_LABEL_BYTES,
-            SESSION_ACTIVITY_PROGRESS_BYTES, SessionActivity, SessionActivityState,
-            SessionScopedEvent,
+            SESSION_ACTIVITY_PROGRESS_BYTES, SessionActivityState,
         },
     },
-    lifecycle::{ItemLifecycle, ToolState, TurnState},
+    lifecycle::ItemLifecycle,
 };
 
 use super::collaboration::{CollaborationTrack, child_key, collaboration_event};
 use super::events::extract_collaboration_output;
+use super::focus::{
+    MAX_TRACKED_ASYNC, activity_event, clipped_required, clipped_safe, first_str, insert_fifo,
+    parse_activity_state, states_for_activity,
+};
 use super::{AdapterEvent, StandardAcpTranslator, TranslationError};
 use crate::surface::SessionUpdateKind;
-
-const MAX_TRACKED_ASYNC: usize = 64;
 
 #[derive(Debug, Clone)]
 struct AsyncTaskRecord {
@@ -33,112 +34,26 @@ struct AsyncTaskRecord {
 #[derive(Debug, Default)]
 pub(super) struct AsyncActivityState {
     tasks: BTreeMap<String, AsyncTaskRecord>,
+    task_order: VecDeque<String>,
     pub(super) focus_tools: BTreeMap<String, String>,
+    pub(super) focus_order: VecDeque<String>,
     subagent_aliases: BTreeMap<String, String>,
-}
-
-pub(super) fn insert_bounded<V>(map: &mut BTreeMap<String, V>, key: String, value: V) {
-    if !map.contains_key(&key)
-        && map.len() >= MAX_TRACKED_ASYNC
-        && let Some(first) = map.keys().next().cloned()
-    {
-        map.remove(&first);
-    }
-    map.insert(key, value);
+    alias_order: VecDeque<String>,
 }
 
 impl AsyncActivityState {
     pub(super) fn clear_turn(&mut self) {
         self.focus_tools.clear();
+        self.focus_order.clear();
     }
 
     pub(super) fn remember_subagent_alias(&mut self, alias: String, track_id: String) {
-        insert_bounded(&mut self.subagent_aliases, alias, track_id);
-    }
-}
-
-pub(super) fn first_str<'a>(map: &'a Map<String, Value>, keys: &[&str]) -> Option<&'a str> {
-    keys.iter().find_map(|k| {
-        map.get(*k)
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
-    })
-}
-
-fn clipped_clean<const N: usize>(raw: &str) -> Option<String> {
-    let clean = neutralized(raw.trim(), true);
-    let trimmed = clean.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let mut end = trimmed.len().min(N);
-    while end > 0 && !trimmed.is_char_boundary(end) {
-        end -= 1;
-    }
-    Some(trimmed[..end].to_owned())
-}
-
-pub(super) fn clipped_required<const N: usize>(
-    field: &'static str,
-    raw: &str,
-) -> Option<RequiredText<N>> {
-    RequiredText::new(field, &clipped_clean::<N>(raw)?).ok()
-}
-
-fn clipped_safe<const N: usize>(field: &'static str, raw: &str) -> Option<SafeText<N>> {
-    SafeText::new(field, &clipped_clean::<N>(raw)?).ok()
-}
-
-pub(super) fn activity_event(
-    id: RequiredText<512>,
-    kind: &'static str,
-    label: RequiredText<SESSION_ACTIVITY_LABEL_BYTES>,
-    state: SessionActivityState,
-    progress: Option<RequiredText<SESSION_ACTIVITY_PROGRESS_BYTES>>,
-    command_line: Option<SafeText<SESSION_ACTIVITY_COMMAND_LINE_BYTES>>,
-) -> Result<AdapterEvent, TranslationError> {
-    Ok(AdapterEvent::Session(SessionScopedEvent::Activity(
-        SessionActivity {
-            id,
-            kind: RequiredText::new("activityKind", kind)?,
-            label,
-            state,
-            progress,
-            command_line,
-            in_previous_turn: false,
-            stoppable: false,
-        },
-    )))
-}
-
-pub(super) fn parse_activity_state(
-    raw: Option<&str>,
-    default: SessionActivityState,
-) -> SessionActivityState {
-    match raw.map(|s| s.to_ascii_lowercase()).as_deref() {
-        Some("running" | "in_progress" | "inprogress" | "pending" | "started" | "active") => {
-            SessionActivityState::Running
-        }
-        Some("completed" | "complete" | "done" | "succeeded" | "success" | "finished") => {
-            SessionActivityState::Completed
-        }
-        Some("failed" | "fail" | "error" | "errored" | "timed_out" | "timeout") => {
-            SessionActivityState::Failed
-        }
-        Some("cancelled" | "canceled" | "stopped" | "killed" | "aborted" | "interrupted") => {
-            SessionActivityState::Cancelled
-        }
-        _ => default,
-    }
-}
-
-fn states_for_activity(state: SessionActivityState) -> (ToolState, TurnState) {
-    match state {
-        SessionActivityState::Running => (ToolState::InProgress, TurnState::Running),
-        SessionActivityState::Completed => (ToolState::Completed, TurnState::Completed),
-        SessionActivityState::Failed => (ToolState::Failed, TurnState::Failed),
-        SessionActivityState::Cancelled => (ToolState::Cancelled, TurnState::Cancelled),
+        insert_fifo(
+            &mut self.subagent_aliases,
+            &mut self.alias_order,
+            alias,
+            track_id,
+        );
     }
 }
 
@@ -203,9 +118,11 @@ impl StandardAcpTranslator {
 
         if state.is_terminal() {
             self.async_activity.tasks.remove(raw_id);
+            self.async_activity.task_order.retain(|k| k != raw_id);
         } else {
-            insert_bounded(
+            insert_fifo(
                 &mut self.async_activity.tasks,
+                &mut self.async_activity.task_order,
                 raw_id.to_owned(),
                 AsyncTaskRecord {
                     label: label.clone(),
@@ -309,41 +226,35 @@ impl StandardAcpTranslator {
         let (next_tool_state, next_turn_state) = states_for_activity(state);
         let message = raw_prompt.and_then(|s| normalized_label_text::<16384>("message", s).ok());
         let model = raw_model.and_then(|s| normalized_label_text::<256>("model", s).ok());
-        let tracks = &mut self.structural.collaborations.tracks;
-        if !tracks.contains_key(&track_key)
-            && tracks.len() >= MAX_TRACKED_ASYNC
-            && let Some(evicted) = tracks
-                .iter()
-                .find(|(_, t)| !t.async_launched)
-                .map(|(k, _)| k.clone())
-                .or_else(|| tracks.keys().next().cloned())
-        {
-            tracks.remove(&evicted);
+        let (track, evicted) = self.structural.collaborations.upsert_async_track(
+            track_key.clone(),
+            MAX_TRACKED_ASYNC,
+            || CollaborationTrack {
+                state: next_tool_state,
+                label: label.clone(),
+                message: message.clone(),
+                model: model.clone(),
+                async_launched: !state.is_terminal(),
+            },
+        );
+        track.state = next_tool_state;
+        track.label = label.clone();
+        if let Some(m) = message {
+            track.message = Some(m);
+        }
+        if let Some(m) = model {
+            track.model = Some(m);
+        }
+        track.async_launched = !state.is_terminal();
+        let track = track.clone();
+        if let Some(evicted) = evicted {
             self.async_activity
                 .subagent_aliases
                 .retain(|_, mapped| mapped != &evicted);
+            self.async_activity
+                .alias_order
+                .retain(|k| self.async_activity.subagent_aliases.contains_key(k));
         }
-        let track = {
-            let entry = tracks
-                .entry(track_key.clone())
-                .or_insert_with(|| CollaborationTrack {
-                    state: next_tool_state,
-                    label: label.clone(),
-                    message: message.clone(),
-                    model: model.clone(),
-                    async_launched: !state.is_terminal(),
-                });
-            entry.state = next_tool_state;
-            entry.label = label.clone();
-            if let Some(m) = message {
-                entry.message = Some(m);
-            }
-            if let Some(m) = model {
-                entry.model = Some(m);
-            }
-            entry.async_launched = !state.is_terminal();
-            entry.clone()
-        };
 
         let mut events = Vec::new();
         if self.turn_scope().is_some() && self.terminal.is_none() {
@@ -393,19 +304,48 @@ impl StandardAcpTranslator {
     }
 }
 
-pub(super) fn is_async_update(frame: &Value) -> bool {
-    frame.get("method").and_then(Value::as_str) == Some("session/update")
-        && matches!(
-            frame
-                .pointer("/params/update/sessionUpdate")
-                .and_then(Value::as_str)
-                .and_then(SessionUpdateKind::parse),
-            Some(
-                SessionUpdateKind::AsyncTaskSpawned
-                    | SessionUpdateKind::AsyncTaskProgress
-                    | SessionUpdateKind::AsyncTaskStateUpdate
-                    | SessionUpdateKind::SubagentSpawned
-                    | SessionUpdateKind::SubagentStateUpdate
-            )
-        )
+#[cfg(test)]
+mod tests {
+    use super::super::collaboration::{CollaborationState, CollaborationTrack};
+    use sage_acp_protocol::{contract::SafeText, lifecycle::ToolState};
+
+    fn dummy_track(async_launched: bool) -> CollaborationTrack {
+        CollaborationTrack {
+            state: if async_launched {
+                ToolState::InProgress
+            } else {
+                ToolState::Completed
+            },
+            label: SafeText::new("label", "Sub").unwrap(),
+            message: None,
+            model: None,
+            async_launched,
+        }
+    }
+
+    #[test]
+    fn collaboration_tracks_evict_oldest_finished_fifo_and_reset_between_turns() {
+        let mut collab = CollaborationState::default();
+        // Turn 1: 63 finished structural tracks ("z-00".."z-62") + 1 running async track ("a-live").
+        for i in 0..63 {
+            collab.insert_track(format!("z-{i:02}"), dummy_track(false));
+        }
+        let (_, ev) = collab.upsert_async_track("a-live".into(), 64, || dummy_track(true));
+        assert!(ev.is_none());
+        // Inserting #65 evicts the oldest finished track ("z-00"), NOT running "a-live".
+        let (_, ev) = collab.upsert_async_track("b-next".into(), 64, || dummy_track(true));
+        assert_eq!(ev.as_deref(), Some("z-00"));
+        assert!(collab.tracks.contains_key("a-live"));
+        assert_eq!(collab.count(), 64);
+
+        // Turn 2: clear resets both tracks and order so cap holds cleanly without stale keys.
+        collab.clear();
+        assert_eq!(collab.count(), 0);
+        for i in 0..64 {
+            collab.insert_track(format!("t2-{i:02}"), dummy_track(false));
+        }
+        let (_, ev) = collab.upsert_async_track("t2-64".into(), 64, || dummy_track(true));
+        assert_eq!(ev.as_deref(), Some("t2-00"));
+        assert_eq!(collab.count(), 64);
+    }
 }

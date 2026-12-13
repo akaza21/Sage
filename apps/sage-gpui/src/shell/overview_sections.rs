@@ -1,338 +1,325 @@
-//! Section renderers for the docked `310px` Overview drawer.
+//! `Subagents` and `Background Tasks` sections for the floating `Overview` popover,
+//! wired to real `session_surface.activities` (Claude/ACP) and `background_terminals` (Codex).
 
 use gpui::{
-    App, ClickEvent, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
-use sage_acp_store::{PlanEntry, PlanEntryState};
+use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::harness::HarnessBrand;
 
-use crate::state::{RightPaneLens, WorkbenchState};
+use super::overview_actions::{BgTaskStopAction, execute_stop_bg_task};
+use super::overview_tasks::count_pill;
+use crate::agent::brand_color;
+use crate::state::WorkbenchState;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette, harness_brand_icon};
 
-pub(super) struct SessionSummary<'a> {
+pub(super) struct OverviewSubagent {
+    pub item_id: String,
+    pub child_thread_id: Option<String>,
+    pub role_label: String,
     pub brand: Option<HarnessBrand>,
-    pub harness: &'a str,
-    pub model: &'a str,
-    pub workspace: &'a str,
-    pub reads: usize,
-    pub edits: usize,
-    pub shells: usize,
+    pub status_tag: String,
+    pub running: bool,
 }
 
-fn section_label(text: &'static str, palette: SagePalette) -> impl IntoElement {
-    div()
-        .text_size(px(11.5))
-        .font_semibold()
-        .text_color(palette.text_muted)
-        .child(text)
+pub(super) struct OverviewBgTask {
+    pub label: String,
+    pub status: String,
+    pub running: bool,
+    pub stop_action: Option<BgTaskStopAction>,
 }
 
-pub(super) fn render_progress(steps: &[PlanEntry], palette: SagePalette) -> impl IntoElement {
-    let done = steps
-        .iter()
-        .filter(|s| s.state == PlanEntryState::Completed)
-        .count();
-    v_flex()
-        .gap_1p5()
-        .child(
-            h_flex()
-                .items_center()
-                .justify_between()
-                .child(section_label("Progress", palette))
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .text_color(palette.text_dim)
-                        .child(format!("{done}/{}", steps.len())),
-                ),
-        )
-        .children(steps.iter().map(|step| {
-            let (icon, color) = match step.state {
-                PlanEntryState::Completed => (IconName::CircleCheck, palette.success),
-                PlanEntryState::InProgress => (IconName::LoaderCircle, palette.accent),
-                PlanEntryState::Failed => (IconName::CircleX, palette.danger),
-                PlanEntryState::Pending | PlanEntryState::Skipped => {
-                    (IconName::Square, palette.text_muted)
-                }
-            };
-            h_flex()
-                .h(px(24.0))
-                .items_center()
-                .gap_2()
-                .child(Icon::new(icon).size(px(13.0)).text_color(color))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_xs()
-                        .text_color(palette.text_body)
-                        .truncate()
-                        .child(step.label.as_str().to_owned()),
-                )
-        }))
-}
-
-pub(super) fn render_workspace_tools(
-    state: &Entity<WorkbenchState>,
-    changed_count: usize,
-    palette: SagePalette,
-) -> impl IntoElement {
-    let changes_st = state.clone();
-    let files_st = state.clone();
-    let term_st = state.clone();
-    let changes_tail = match changed_count {
-        0 => "Open".to_owned(),
-        1 => "1 file".to_owned(),
-        n => format!("{n} files"),
+/// Collects Background Tasks strictly from real session background activities and live
+/// background terminals (never ordinary foreground Execute tool calls).
+pub(super) fn collect_bg_tasks(
+    active_chat: Option<&crate::state::LoadedChat>,
+    terminals: &[sage_acp_core::BackgroundTerminal],
+) -> Vec<OverviewBgTask> {
+    let mut bg_tasks = Vec::new();
+    let Some(chat) = active_chat else {
+        return bg_tasks;
     };
-    v_flex()
-        .gap(px(2.0))
-        .child(
-            div()
-                .pb(px(4.0))
-                .child(section_label("Workspace tools", palette)),
-        )
-        .child(tool_row(
-            "ov-tool-changes",
-            IconName::Replace,
-            "Changes",
-            changes_tail,
-            palette,
-            move |_, _, cx| {
-                changes_st.update(cx, |s, cx| {
-                    s.overlay = None;
-                    s.open_right_pane_lens(RightPaneLens::Changes, cx);
-                });
-            },
+    let live_owner = chat.page.current_session_id.as_ref().and_then(|sid| {
+        let epoch = chat
+            .page
+            .sessions
+            .as_slice()
+            .iter()
+            .find(|s| &s.id == sid)
+            .and_then(|s| s.runtime_epoch)?;
+        Some((
+            chat.view.project_id.as_str().to_owned(),
+            chat.view.chat_id.as_str().to_owned(),
+            sid.as_str().to_owned(),
+            epoch,
         ))
-        .child(tool_row(
-            "ov-tool-files",
-            IconName::File,
-            "Files & preview",
-            "Open".to_owned(),
-            palette,
-            move |_, _, cx| {
-                files_st.update(cx, |s, cx| {
-                    s.overlay = None;
-                    s.open_right_pane_lens(RightPaneLens::NewTab, cx);
+    });
+    if let Some(surface) = chat.page.session_surface.as_ref() {
+        use sage_acp_protocol::intent::session_event::SessionActivityState as S;
+        let mut acts: Vec<_> = surface
+            .activities
+            .iter()
+            .filter(|a| a.kind.as_str() == "backgroundTask")
+            .collect();
+        acts.sort_by_key(|a| {
+            if matches!(a.state, S::Running) {
+                0u8
+            } else {
+                1u8
+            }
+        });
+        for act in acts {
+            if bg_tasks.len() >= 6 {
+                break;
+            }
+            let running = matches!(act.state, S::Running);
+            let status = act
+                .progress
+                .as_ref()
+                .map(|p| p.as_str().to_owned())
+                .unwrap_or_else(|| match act.state {
+                    S::Running => "running".to_owned(),
+                    S::Completed => "done".to_owned(),
+                    S::Failed => "failed".to_owned(),
+                    S::Cancelled => "stopped".to_owned(),
                 });
-            },
-        ))
-        .child(tool_row(
-            "ov-tool-terminal",
-            IconName::SquareTerminal,
-            "Terminal",
-            "Ctrl+J".to_owned(),
-            palette,
-            move |_, _, cx| {
-                term_st.update(cx, |s, cx| {
-                    s.overlay = None;
-                    s.terminal_open = !s.terminal_open;
-                    cx.notify();
-                });
-            },
-        ))
-}
-
-fn tool_row(
-    id: &'static str,
-    icon: IconName,
-    label: &'static str,
-    tail: String,
-    palette: SagePalette,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    h_flex()
-        .id(id)
-        .h(px(28.0))
-        .items_center()
-        .gap_2()
-        .px_2()
-        .rounded(px(7.0))
-        .cursor_pointer()
-        .hover(move |s| s.bg(palette.row_hover))
-        .on_click(on_click)
-        .child(
-            Icon::new(icon)
-                .size(px(14.0))
-                .text_color(palette.text_muted),
-        )
-        .child(
-            div()
-                .flex_1()
-                .text_xs()
-                .text_color(palette.text_body)
-                .child(label),
-        )
-        .child(
-            div()
-                .text_size(px(11.0))
-                .text_color(palette.text_muted)
-                .child(tail),
-        )
-}
-
-pub(super) fn render_session(
-    summary: &SessionSummary<'_>,
-    palette: SagePalette,
-) -> impl IntoElement {
-    let chips: Vec<String> = [
-        (summary.reads, "Read"),
-        (summary.edits, "Edit"),
-        (summary.shells, "Shell"),
-    ]
-    .into_iter()
-    .filter(|(n, _)| *n > 0)
-    .map(|(n, lbl)| format!("{lbl} {n}"))
-    .collect();
-
-    v_flex()
-        .gap_1p5()
-        .child(section_label("Session", palette))
-        .child(
-            h_flex()
-                .gap_2()
-                .items_center()
-                .text_xs()
-                .child(
-                    div()
-                        .w(px(74.0))
-                        .text_color(palette.text_muted)
-                        .child("Harness"),
-                )
-                .child(
-                    h_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .items_center()
-                        .gap(px(6.0))
-                        .when_some(summary.brand, |el, brand| {
-                            el.child(harness_brand_icon(
-                                Some(brand),
-                                13.0,
-                                palette.text_secondary,
-                            ))
+            let stop_action = act
+                .stoppable
+                .then(|| {
+                    live_owner
+                        .as_ref()
+                        .map(|(pid, cid, sid, epoch)| BgTaskStopAction::Activity {
+                            project_id: pid.clone(),
+                            chat_id: cid.clone(),
+                            session_id: sid.clone(),
+                            epoch: *epoch,
+                            key: act.key.clone(),
                         })
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_color(palette.text_body)
-                                .truncate()
-                                .child(summary.harness.to_owned()),
-                        ),
-                ),
-        )
-        .child(meta_row("Model", summary.model, palette))
-        .child(meta_row("Workspace", summary.workspace, palette))
-        .when(!chips.is_empty(), |el| {
-            el.child(
-                h_flex()
-                    .gap_1p5()
-                    .pt_1()
-                    .flex_wrap()
-                    .children(chips.into_iter().map(|lbl| {
-                        div()
-                            .px_2()
-                            .py(px(2.0))
-                            .rounded_full()
-                            .bg(palette.fill_soft)
-                            .text_size(px(11.0))
-                            .text_color(palette.text_secondary)
-                            .child(lbl)
-                    })),
-            )
-        })
+                })
+                .flatten();
+            bg_tasks.push(OverviewBgTask {
+                label: act
+                    .command_line
+                    .as_ref()
+                    .map(|c| c.as_str())
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or(act.label.as_str())
+                    .to_owned(),
+                status,
+                running,
+                stop_action,
+            });
+        }
+    }
+    for term in terminals {
+        if bg_tasks.len() >= 6 {
+            break;
+        }
+        let stop_action =
+            live_owner
+                .as_ref()
+                .map(|(pid, cid, sid, epoch)| BgTaskStopAction::Terminal {
+                    project_id: pid.clone(),
+                    chat_id: cid.clone(),
+                    session_id: sid.clone(),
+                    epoch: *epoch,
+                    handle: term.handle.clone(),
+                });
+        bg_tasks.push(OverviewBgTask {
+            label: term.command.clone(),
+            status: "running".to_owned(),
+            running: true,
+            stop_action,
+        });
+    }
+    bg_tasks
 }
 
-fn meta_row(label: &'static str, value: &str, palette: SagePalette) -> impl IntoElement {
-    h_flex()
-        .gap_2()
-        .text_xs()
-        .child(
-            div()
-                .w(px(74.0))
-                .text_color(palette.text_muted)
-                .child(label),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_color(palette.text_body)
-                .truncate()
-                .child(value.to_owned()),
-        )
-}
-
-pub(super) fn render_changed_files(
+pub(super) fn render_subagents_section(
     state: &Entity<WorkbenchState>,
-    files: &[sage_domain::repository::FileChange],
-    total_count: usize,
+    parent_chat_id: Option<&str>,
+    subagents: &[OverviewSubagent],
     palette: SagePalette,
 ) -> impl IntoElement {
-    v_flex()
+    let hover = palette.row_hover;
+    let mut sec = v_flex()
+        .px(px(6.0))
+        .py(px(5.0))
         .gap(px(2.0))
+        .border_b_1()
+        .border_color(palette.hairline)
         .child(
             h_flex()
-                .pb(px(4.0))
+                .h(px(22.0))
+                .px(px(6.0))
+                .gap(px(7.0))
                 .items_center()
-                .justify_between()
-                .child(section_label("Changed files", palette))
                 .child(
                     div()
-                        .text_size(px(11.0))
-                        .text_color(palette.text_dim)
-                        .child(total_count.to_string()),
-                ),
-        )
-        .children(files.iter().take(12).enumerate().map(|(ix, change)| {
-            let res = change.resource.clone();
-            let click_state = state.clone();
-            let adds = change.additions.unwrap_or(0);
-            let dels = change.deletions.unwrap_or(0);
+                        .text_size(px(12.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(palette.text_muted)
+                        .child("Subagents"),
+                )
+                .child(count_pill(subagents.len().to_string(), palette)),
+        );
+
+    for (idx, sub) in subagents.iter().take(6).enumerate() {
+        let clickable = parent_chat_id.is_some() && sub.child_thread_id.is_some();
+        let st = state.clone();
+        let pid = parent_chat_id.map(str::to_owned);
+        let iid = sub.item_id.clone();
+        let cid = sub.child_thread_id.clone();
+        let role = sub.role_label.clone();
+        let brand = sub.brand;
+        let bcol = brand_color(brand, &palette);
+        sec = sec.child(
             h_flex()
-                .id(("ov-file", ix))
-                .h(px(26.0))
+                .id(SharedString::from(format!("ov-sub-{idx}")))
+                .h(px(27.0))
+                .px(px(8.0))
+                .gap(px(7.0))
                 .items_center()
-                .gap_2()
-                .px_1p5()
-                .rounded(px(6.0))
-                .cursor_pointer()
-                .hover(move |s| s.bg(palette.row_hover))
-                .on_click(move |_, _, cx| {
-                    let r = res.clone();
-                    click_state.update(cx, |s, cx| {
-                        s.overlay = None;
-                        s.enter_editor_review_for_file(r, cx);
-                    });
+                .rounded(px(7.0))
+                .when(clickable, |r| {
+                    r.cursor_pointer()
+                        .hover(move |s| s.bg(hover))
+                        .on_click(move |_, _, cx| {
+                            if let (Some(p), Some(c)) = (pid.clone(), cid.clone()) {
+                                st.update(cx, |s, cx| {
+                                    s.open_subagent_transcript(
+                                        crate::state::SubagentTranscriptRequest {
+                                            parent_chat_id: p,
+                                            item_id: iid.clone(),
+                                            child_thread_id: c,
+                                            role_label: role.clone(),
+                                            brand,
+                                            model: None,
+                                        },
+                                        cx,
+                                    );
+                                });
+                            }
+                        })
                 })
+                .child(harness_brand_icon(brand, 12.5, bcol))
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
-                        .font_family(MONO_FONT_FAMILY)
-                        .text_xs()
-                        .text_color(palette.text_secondary)
                         .truncate()
-                        .child(change.resource.relative_path.clone()),
+                        .text_size(px(12.0))
+                        .text_color(palette.text_body)
+                        .child(sub.role_label.clone()),
                 )
-                .when(adds > 0 || dels > 0, |el| {
-                    el.child(
-                        h_flex()
-                            .flex_shrink_0()
-                            .gap(px(4.0))
-                            .font_family(MONO_FONT_FAMILY)
-                            .text_size(px(10.5))
-                            .when(adds > 0, |s| {
-                                s.child(div().text_color(palette.success).child(format!("+{adds}")))
-                            })
-                            .when(dels > 0, |s| {
-                                s.child(div().text_color(palette.danger).child(format!("-{dels}")))
-                            }),
+                .child(
+                    div()
+                        .text_size(px(10.5))
+                        .text_color(if sub.running {
+                            palette.accent_text
+                        } else {
+                            palette.text_dim
+                        })
+                        .child(sub.status_tag.clone()),
+                )
+                .when(clickable, |r| {
+                    r.child(
+                        Icon::new(IconName::ChevronRight)
+                            .size(px(11.0))
+                            .text_color(palette.text_dim),
                     )
-                })
-        }))
+                }),
+        );
+    }
+    sec
+}
+
+pub(super) fn render_bg_tasks_section(
+    state: &Entity<WorkbenchState>,
+    tasks: &[OverviewBgTask],
+    palette: SagePalette,
+) -> impl IntoElement {
+    let hover = palette.row_hover;
+    let mut sec = v_flex()
+        .px(px(6.0))
+        .py(px(5.0))
+        .gap(px(2.0))
+        .border_b_1()
+        .border_color(palette.hairline)
+        .child(
+            h_flex()
+                .h(px(22.0))
+                .px(px(6.0))
+                .gap(px(7.0))
+                .items_center()
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(palette.text_muted)
+                        .child("Background Tasks"),
+                )
+                .child(count_pill(tasks.len().to_string(), palette)),
+        );
+
+    for (idx, task) in tasks.iter().take(6).enumerate() {
+        let stop_action = task.stop_action.clone();
+        let stop_st = state.clone();
+        sec = sec.child(
+            h_flex()
+                .h(px(26.0))
+                .px(px(8.0))
+                .gap(px(7.0))
+                .items_center()
+                .child(
+                    Icon::new(AssetIcon::Terminal)
+                        .size(px(12.0))
+                        .text_color(palette.text_muted),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .font_family(MONO_FONT_FAMILY)
+                        .text_size(px(11.5))
+                        .text_color(palette.text_body)
+                        .child(task.label.clone()),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(px(10.5))
+                        .text_color(if task.running {
+                            palette.accent_text
+                        } else {
+                            palette.text_dim
+                        })
+                        .child(task.status.clone()),
+                )
+                .when_some(stop_action, |row, action| {
+                    row.child(
+                        div()
+                            .id(SharedString::from(format!("ov-bg-stop-{idx}")))
+                            .px(px(6.0))
+                            .h(px(19.0))
+                            .rounded(px(5.0))
+                            .bg(palette.fill_soft)
+                            .flex()
+                            .items_center()
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hover))
+                            .text_size(px(10.0))
+                            .text_color(palette.danger)
+                            .on_click(move |_, _, cx| {
+                                execute_stop_bg_task(&stop_st, action.clone(), cx);
+                            })
+                            .child("Stop"),
+                    )
+                }),
+        );
+    }
+    sec
 }

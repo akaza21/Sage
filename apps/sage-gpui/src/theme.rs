@@ -1,12 +1,18 @@
-//! Exact Sage Dark & Light design tokens, bundled `Google Sans Flex` font,
-//! embedded harness/chrome SVGs, and `gpui-component` theme synchronization.
+//! Finalized Sage Linear Calm Warm Dark (default), Original Cool Dark, and Light
+//! design tokens, bundled `Google Sans Flex` font, and `gpui-component` theme sync.
 
 use std::borrow::Cow;
 
-use gpui::{App, Hsla, SharedString, Styled as _, Svg, Window, hsla, px, rgb, svg};
+use gpui::{App, Hsla, Window, hsla, px, rgb};
 use gpui_component::{Theme, ThemeMode};
-use sage_domain::harness::HarnessBrand;
 use sage_workbench_store::UiTheme;
+
+pub use crate::theme_icons::{
+    antigravity_logo_image, context_ring_fill_svg_path, context_ring_track_svg_path,
+    harness_brand_icon, harness_brand_svg_path, list_embedded_harness_svgs,
+    load_embedded_harness_svg, sage_mark_icon, split_ring_bot_svg_path, split_ring_top_svg_path,
+    split_ring_track_svg_path,
+};
 
 /// Bundled variable-weight Google Sans Flex (`wght` 1..1000, OFL-1.1).
 pub const UI_FONT_FAMILY: &str = "Google Sans Flex";
@@ -17,6 +23,40 @@ pub const MONO_FONT_FAMILY: &str = "JetBrains Mono";
 
 const GOOGLE_SANS_FLEX_TTF: &[u8] =
     include_bytes!("../assets/fonts/google-sans-flex/google-sans-flex-latin.ttf");
+
+/// Dark palette preset selectable in Settings and TitleBar/Command Palette.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DarkThemePreset {
+    /// Finalized Linear Calm + Warm Charcoal (`#151514` shell / `#1B1B1A` pane / `#222220` input).
+    #[default]
+    Warm,
+    /// Original Cool Dark (`#111114` shell / `#070708` pane / `#15151A` input).
+    Original,
+}
+
+impl DarkThemePreset {
+    pub fn from_preset_str(preset: &str) -> Self {
+        if preset.eq_ignore_ascii_case("original") {
+            Self::Original
+        } else {
+            Self::Warm
+        }
+    }
+
+    pub const fn as_preset_str(self) -> &'static str {
+        match self {
+            Self::Warm => "warm",
+            Self::Original => "original",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Warm => "Warm Dark (Linear Calm)",
+            Self::Original => "Original Dark",
+        }
+    }
+}
 
 /// Raw TTF bytes for the bundled `Google Sans Flex` UI font.
 pub fn bundled_ui_font_bytes() -> &'static [u8] {
@@ -30,7 +70,7 @@ pub fn register_bundled_fonts(cx: &App) -> bool {
         .is_ok()
 }
 
-/// Semantic palette extracted verbatim from `global.css` (Dark and Light).
+/// Semantic palette matching our finalized Linear Calm Warm Dark, Original Dark, and Light themes.
 #[derive(Debug, Clone, Copy)]
 pub struct SagePalette {
     pub is_dark: bool,
@@ -78,7 +118,59 @@ pub struct SagePalette {
 }
 
 impl SagePalette {
+    /// Default dark theme: finalized Linear Calm + Warm Charcoal.
     pub fn dark() -> Self {
+        Self::warm_dark()
+    }
+
+    pub fn warm_dark() -> Self {
+        Self {
+            is_dark: true,
+            window: rgb(0x151514).into(),
+            card: rgb(0x1b1b1a).into(),
+            subcard: rgb(0x181817).into(),
+            composer: rgb(0x222220).into(),
+            composer_frame: rgb(0x1b1b1a).into(),
+            raised: rgb(0x20201e).into(),
+            popover: rgb(0x20201e).into(),
+            submenu: rgb(0x262624).into(),
+            row_selected: rgb(0x2e2e2c).into(),
+            row_hover: rgb(0x262624).into(),
+            fill_soft: hsla(0.0, 0.0, 1.0, 0.068),
+            fill_active: hsla(0.0, 0.0, 1.0, 0.095),
+            seg_active: rgb(0x2e2e2c).into(),
+            card_edge: rgb(0x272725).into(),
+            hairline: rgb(0x272725).into(),
+            hairline_strong: rgb(0x363633).into(),
+            text_primary: rgb(0xf4f3ef).into(),
+            text_body: rgb(0xdcdbd6).into(),
+            text_secondary: rgb(0xbcbab2).into(),
+            text_muted: rgb(0x9b9a94).into(),
+            text_placeholder: rgb(0x8c8b85).into(),
+            text_dim: rgb(0x8b8a84).into(),
+            text_disabled: rgb(0x6e6d68).into(),
+            text_inverse: rgb(0x141413).into(),
+            accent: rgb(0x3898ec).into(),
+            accent_hover: rgb(0x5aaef6).into(),
+            accent_muted: rgb(0x244663).into(),
+            accent_surface: hsla(208.0 / 360.0, 0.82, 0.57, 0.14),
+            accent_text: rgb(0x8bc5f7).into(),
+            success: rgb(0x7aae66).into(),
+            warning: rgb(0xf59e0b).into(),
+            danger: rgb(0xde5555).into(),
+            danger_surface: rgb(0x2c1515).into(),
+            brand_claude: rgb(0xeb8a60).into(),
+            brand_codex: rgb(0xf4f3ef).into(),
+            brand_antigravity: rgb(0xa78bfa).into(),
+            brand_pi: rgb(0xd4d4dc).into(),
+            diff_add: rgb(0x68d983).into(),
+            diff_delete: rgb(0xef6d67).into(),
+            diff_add_bg: hsla(133.0 / 360.0, 0.40, 0.46, 0.14),
+            diff_del_bg: hsla(3.0 / 360.0, 0.78, 0.60, 0.14),
+        }
+    }
+
+    pub fn original_dark() -> Self {
         Self {
             is_dark: true,
             window: rgb(0x111114).into(),
@@ -90,20 +182,20 @@ impl SagePalette {
             popover: rgb(0x131317).into(),
             submenu: rgb(0x1a1a1f).into(),
             row_selected: rgb(0x1f1f24).into(),
-            row_hover: hsla(0.0, 0.0, 1.0, 0.042),
+            row_hover: hsla(0.0, 0.0, 1.0, 0.045),
             fill_soft: hsla(0.0, 0.0, 1.0, 0.075),
-            fill_active: hsla(0.0, 0.0, 1.0, 0.09),
+            fill_active: hsla(0.0, 0.0, 1.0, 0.095),
             seg_active: hsla(0.0, 0.0, 1.0, 0.12),
-            card_edge: hsla(0.0, 0.0, 1.0, 0.10),
+            card_edge: hsla(0.0, 0.0, 1.0, 0.09),
             hairline: hsla(0.0, 0.0, 1.0, 0.06),
-            hairline_strong: hsla(0.0, 0.0, 1.0, 0.08),
+            hairline_strong: hsla(0.0, 0.0, 1.0, 0.10),
             text_primary: rgb(0xffffff).into(),
             text_body: rgb(0xe4e5ec).into(),
             text_secondary: rgb(0xbcbdc6).into(),
             text_muted: rgb(0x87888f).into(),
-            text_placeholder: rgb(0x80818a).into(),
-            text_dim: rgb(0x636470).into(),
-            text_disabled: rgb(0x636470).into(),
+            text_placeholder: rgb(0x84858f).into(),
+            text_dim: rgb(0x83848f).into(),
+            text_disabled: rgb(0x6b6c78).into(),
             text_inverse: rgb(0x07111c).into(),
             accent: rgb(0x4c9df3).into(),
             accent_hover: rgb(0x75b4f7).into(),
@@ -111,13 +203,13 @@ impl SagePalette {
             accent_surface: hsla(211.0 / 360.0, 0.87, 0.63, 0.14),
             accent_text: rgb(0xa6cff9).into(),
             success: rgb(0x7aae66).into(),
-            warning: rgb(0xf3c949).into(),
+            warning: rgb(0xf59e0b).into(),
             danger: rgb(0xde5555).into(),
             danger_surface: rgb(0x280b0a).into(),
             brand_claude: rgb(0xeb8a60).into(),
-            brand_codex: rgb(0x75b4f7).into(),
+            brand_codex: rgb(0xf4f3ef).into(),
             brand_antigravity: rgb(0xa78bfa).into(),
-            brand_pi: rgb(0xbcbdc6).into(),
+            brand_pi: rgb(0xd4d4dc).into(),
             diff_add: rgb(0x68d983).into(),
             diff_delete: rgb(0xef6d67).into(),
             diff_add_bg: hsla(103.0 / 360.0, 0.31, 0.54, 0.13),
@@ -128,29 +220,29 @@ impl SagePalette {
     pub fn light() -> Self {
         Self {
             is_dark: false,
-            window: rgb(0xf4f4f6).into(),
+            window: rgb(0xf4f4f5).into(),
             card: rgb(0xffffff).into(),
-            subcard: rgb(0xf7f7f9).into(),
-            composer: rgb(0xffffff).into(),
+            subcard: rgb(0xf9f9fa).into(),
+            composer: rgb(0xf9f9fa).into(),
             composer_frame: rgb(0xecedf0).into(),
             raised: rgb(0xffffff).into(),
             popover: rgb(0xffffff).into(),
-            submenu: rgb(0xf4f4f6).into(),
-            row_selected: rgb(0xe6e8ee).into(),
-            row_hover: hsla(240.0 / 360.0, 0.10, 0.08, 0.045),
-            fill_soft: hsla(240.0 / 360.0, 0.10, 0.08, 0.08),
-            fill_active: hsla(240.0 / 360.0, 0.10, 0.08, 0.11),
+            submenu: rgb(0xf4f4f5).into(),
+            row_selected: rgb(0xe5e5e8).into(),
+            row_hover: rgb(0xeeeef0).into(),
+            fill_soft: hsla(240.0 / 360.0, 0.08, 0.12, 0.07),
+            fill_active: hsla(240.0 / 360.0, 0.08, 0.12, 0.11),
             seg_active: rgb(0xffffff).into(),
-            card_edge: hsla(240.0 / 360.0, 0.10, 0.08, 0.10),
-            hairline: hsla(240.0 / 360.0, 0.10, 0.08, 0.08),
-            hairline_strong: hsla(240.0 / 360.0, 0.10, 0.08, 0.14),
+            card_edge: rgb(0xe6e6ea).into(),
+            hairline: rgb(0xe6e6ea).into(),
+            hairline_strong: rgb(0xd4d4da).into(),
             text_primary: rgb(0x111114).into(),
-            text_body: rgb(0x22242a).into(),
-            text_secondary: rgb(0x3f424a).into(),
-            text_muted: rgb(0x5c606a).into(),
-            text_placeholder: rgb(0x666a75).into(),
-            text_dim: rgb(0x8e939e).into(),
-            text_disabled: rgb(0xa1a5af).into(),
+            text_body: rgb(0x27272a).into(),
+            text_secondary: rgb(0x3f3f46).into(),
+            text_muted: rgb(0x52525b).into(),
+            text_placeholder: rgb(0x686870).into(),
+            text_dim: rgb(0x6c6c75).into(),
+            text_disabled: rgb(0x8a8a94).into(),
             text_inverse: rgb(0xffffff).into(),
             accent: rgb(0x2563eb).into(),
             accent_hover: rgb(0x1d4ed8).into(),
@@ -158,11 +250,11 @@ impl SagePalette {
             accent_surface: rgb(0xdbeafe).into(),
             accent_text: rgb(0x1d4ed8).into(),
             success: rgb(0x256d34).into(),
-            warning: rgb(0x855900).into(),
+            warning: rgb(0xb45309).into(),
             danger: rgb(0xb82e2b).into(),
             danger_surface: rgb(0xfdf1f0).into(),
             brand_claude: rgb(0xc25124).into(),
-            brand_codex: rgb(0x1d5fb8).into(),
+            brand_codex: rgb(0x18181b).into(),
             brand_antigravity: rgb(0x6441c4).into(),
             brand_pi: rgb(0x256d34).into(),
             diff_add: rgb(0x1e7e34).into(),
@@ -173,16 +265,32 @@ impl SagePalette {
     }
 
     pub fn for_ui_theme(theme: UiTheme) -> Self {
+        Self::for_theme_and_preset(theme, DarkThemePreset::Warm)
+    }
+
+    pub fn for_theme_and_preset(theme: UiTheme, preset: DarkThemePreset) -> Self {
         match theme {
             UiTheme::Light => Self::light(),
-            UiTheme::Dark | UiTheme::System => Self::dark(),
+            UiTheme::Dark | UiTheme::System => match preset {
+                DarkThemePreset::Warm => Self::warm_dark(),
+                DarkThemePreset::Original => Self::original_dark(),
+            },
         }
     }
 }
 
 /// Synchronizes `gpui_component::Theme` colors, fonts, and radii with Sage's active palette.
 pub fn apply_sage_theme(theme: UiTheme, window: Option<&mut Window>, cx: &mut App) {
-    let palette = SagePalette::for_ui_theme(theme);
+    apply_sage_theme_preset(theme, DarkThemePreset::Warm, window, cx);
+}
+
+pub fn apply_sage_theme_preset(
+    theme: UiTheme,
+    preset: DarkThemePreset,
+    window: Option<&mut Window>,
+    cx: &mut App,
+) {
+    let palette = SagePalette::for_theme_and_preset(theme, preset);
     let mode = if palette.is_dark {
         ThemeMode::Dark
     } else {
@@ -234,102 +342,4 @@ pub fn apply_sage_theme(theme: UiTheme, window: Option<&mut Window>, cx: &mut Ap
     global.colors.warning = palette.warning;
     global.colors.link = palette.accent_text;
     global.colors.link_hover = palette.accent_hover;
-}
-
-const EMBEDDED_SVG_ASSETS: [(&str, &[u8]); 12] = [
-    (
-        "harnesses/claude.svg",
-        include_bytes!("../assets/harnesses/harness-claude.svg"),
-    ),
-    (
-        "harnesses/codex.svg",
-        include_bytes!("../assets/harnesses/harness-codex.svg"),
-    ),
-    (
-        "harnesses/antigravity.svg",
-        include_bytes!("../assets/harnesses/harness-antigravity.svg"),
-    ),
-    (
-        "harnesses/pi.svg",
-        include_bytes!("../assets/harnesses/harness-pi.svg"),
-    ),
-    (
-        "harnesses/opencode.svg",
-        include_bytes!("../assets/harnesses/harness-opencode.svg"),
-    ),
-    (
-        "harnesses/generic.svg",
-        include_bytes!("../assets/harnesses/harness-generic.svg"),
-    ),
-    (
-        "harnesses/sage-mark.svg",
-        include_bytes!("../assets/harnesses/sage-mark.svg"),
-    ),
-    (
-        "chrome/chat-resources.svg",
-        include_bytes!("../assets/chrome/chat-resources.svg"),
-    ),
-    (
-        "chrome/history.svg",
-        include_bytes!("../assets/chrome/history.svg"),
-    ),
-    (
-        "chrome/panel-right-close.svg",
-        include_bytes!("../assets/chrome/panel-right-close.svg"),
-    ),
-    (
-        "chrome/panel-right-open-filled.svg",
-        include_bytes!("../assets/chrome/panel-right-open-filled.svg"),
-    ),
-    (
-        "chrome/panel-bottom.svg",
-        include_bytes!("../assets/chrome/panel-bottom.svg"),
-    ),
-];
-
-/// Resolves embedded Sage SVG asset bytes (harnesses + chrome) for GPUI's `AssetSource`.
-pub fn load_embedded_harness_svg(path: &str) -> Option<Cow<'static, [u8]>> {
-    EMBEDDED_SVG_ASSETS
-        .iter()
-        .find(|(asset_path, _)| *asset_path == path)
-        .map(|(_, bytes)| Cow::Borrowed(*bytes))
-}
-
-/// Lists all embedded Sage SVG asset paths under `prefix`.
-pub fn list_embedded_harness_svgs(prefix: &str) -> Vec<SharedString> {
-    EMBEDDED_SVG_ASSETS
-        .iter()
-        .filter(|(asset_path, _)| asset_path.starts_with(prefix))
-        .map(|(asset_path, _)| SharedString::from(*asset_path))
-        .collect()
-}
-
-/// Canonical asset path for a harness brand mark.
-pub fn harness_brand_svg_path(brand: Option<HarnessBrand>) -> &'static str {
-    match brand {
-        Some(HarnessBrand::Claude) => "harnesses/claude.svg",
-        Some(HarnessBrand::Codex) => "harnesses/codex.svg",
-        Some(HarnessBrand::Antigravity) => "harnesses/antigravity.svg",
-        Some(HarnessBrand::Pi) => "harnesses/pi.svg",
-        Some(HarnessBrand::OpenCode) => "harnesses/opencode.svg",
-        None => "harnesses/generic.svg",
-    }
-}
-
-/// Renders a crisp brand-colored harness SVG icon at `size_px`.
-pub fn harness_brand_icon(brand: Option<HarnessBrand>, size_px: f32, color: Hsla) -> Svg {
-    svg()
-        .path(harness_brand_svg_path(brand))
-        .size(px(size_px))
-        .text_color(color)
-        .flex_shrink_0()
-}
-
-/// Renders the Sage brand mark SVG at `size_px`.
-pub fn sage_mark_icon(size_px: f32, color: Hsla) -> Svg {
-    svg()
-        .path("harnesses/sage-mark.svg")
-        .size(px(size_px))
-        .text_color(color)
-        .flex_shrink_0()
 }

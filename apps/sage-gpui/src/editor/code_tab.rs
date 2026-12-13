@@ -17,7 +17,6 @@ use sage_domain::editor::{DocumentVersion, FileDiff};
 use sage_domain::resource::ResourceRef;
 
 use crate::state::WorkbenchState;
-use crate::theme::SagePalette;
 
 use super::code_tab_bar::{
     infer_language, read_editor_prefs, render_code_body, render_conflict_banner, render_toolbar,
@@ -350,7 +349,7 @@ impl Render for CodeTabView {
             self.goto_input.update(cx, |inp, cx| inp.focus(window, cx));
         }
 
-        let palette = SagePalette::for_ui_theme(self.state.read(cx).theme);
+        let palette = self.state.read(cx).palette();
         let toolbar = render_toolbar(self, palette, cx);
         let conflict = self
             .conflict_message
