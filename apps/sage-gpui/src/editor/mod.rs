@@ -15,6 +15,7 @@ mod diff_tab;
 pub mod git_rules;
 pub mod image_tab;
 mod rail;
+mod rail_activity;
 mod rail_explorer;
 mod rail_explorer_crud;
 mod rail_explorer_view;
@@ -30,12 +31,16 @@ pub mod rail_git_tree;
 mod rail_outline;
 mod rail_rows;
 mod rail_search;
+pub mod rail_search_model;
+mod rail_search_rows;
 mod review_bar;
 mod review_parts;
 mod review_popover;
 mod status_bar;
 mod tab_strip;
 mod view_tabs;
+#[cfg(test)]
+mod w8_editor_tests;
 
 use std::collections::{HashMap, HashSet};
 
@@ -58,9 +63,11 @@ use self::diff_tab::DiffTabView;
 use self::image_tab::ImageTabView;
 use self::rail::{EditorRail, EditorRailEvent};
 pub use self::rail_explorer::{select_visible_refresh_dirs, select_visible_refresh_subtree};
+use self::rail_search_model::SearchJumpTarget;
 use self::review_bar::render_review_bar;
 use self::review_popover::ReviewPopover;
 use self::status_bar::render_status_bar;
+pub use self::status_bar::welcome_modified_files;
 use self::tab_strip::{render_close_confirm_banner, render_tab_strip};
 
 pub type EditorMode = EditorView;
@@ -85,7 +92,7 @@ pub struct EditorView {
     settings_view: Option<Entity<SettingsView>>,
     pub(super) confirm_close_tab: Option<String>,
     pub(super) hovered_tab: Option<String>,
-    pending_jump_line: Option<usize>,
+    pending_jump: Option<SearchJumpTarget>,
     pending_diff_scope: Option<(String, Option<GitDiffScope>)>,
     active_line_col: (usize, usize),
     drag_rail_width: Option<f32>,
@@ -102,7 +109,14 @@ impl EditorView {
         });
         let rail_sub = cx.subscribe(&rail, |this, _, ev: &EditorRailEvent, cx| match ev {
             EditorRailEvent::JumpToLine(line) => {
-                this.pending_jump_line = Some(*line);
+                this.pending_jump = Some(SearchJumpTarget {
+                    line: *line,
+                    query: None,
+                });
+                cx.notify();
+            }
+            EditorRailEvent::JumpToMatch(target) => {
+                this.pending_jump = Some(target.clone());
                 cx.notify();
             }
             EditorRailEvent::OpenScopedDiff(resource, scope) => {
@@ -135,7 +149,7 @@ impl EditorView {
             settings_view: None,
             confirm_close_tab: None,
             hovered_tab: None,
-            pending_jump_line: None,
+            pending_jump: None,
             pending_diff_scope: None,
             active_line_col: (1, 1),
             drag_rail_width: None,

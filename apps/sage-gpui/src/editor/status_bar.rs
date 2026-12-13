@@ -4,12 +4,25 @@ use gpui::{AnyElement, Context, Entity, SharedString, div, prelude::*, px, svg};
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::chat::WorkbenchWindowMode;
+use sage_domain::repository::{FileChange, RootRepositoryStatus};
 use sage_workbench_store::EditorValue;
 
 use crate::state::{ActiveOverlay, EditorRailTab, WorkbenchState, prompt_open_project_folder};
 use crate::theme::SagePalette;
 
 use super::EditorView;
+use super::git_rules::{is_conflicted, is_staged, is_unstaged_tracked};
+
+/// Returns at most `limit` tracked modified, staged, or conflicted files for the
+/// Editor Welcome `"Modified files"` list — strictly excluding untracked files.
+pub fn welcome_modified_files(roots: &[RootRepositoryStatus], limit: usize) -> Vec<&FileChange> {
+    roots
+        .iter()
+        .flat_map(|r| r.changes.iter())
+        .filter(|c| is_conflicted(c) || is_staged(c) || is_unstaged_tracked(c))
+        .take(limit)
+        .collect()
+}
 
 #[derive(Default, Clone, Copy)]
 pub(super) struct ActiveTabMeta {
@@ -175,11 +188,8 @@ pub(super) fn render_empty_state(
         let st = state.read(cx);
         let has_proj = st.active_project.is_some() && !st.is_active_project_private();
         let files: Vec<_> = if has_proj {
-            st.repositories
-                .roots
-                .iter()
-                .flat_map(|r| r.changes.iter())
-                .take(5)
+            welcome_modified_files(&st.repositories.roots, 5)
+                .into_iter()
                 .map(|c| (c.resource.clone(), c.resource.relative_path.clone()))
                 .collect()
         } else {

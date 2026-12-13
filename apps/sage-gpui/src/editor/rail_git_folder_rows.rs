@@ -13,7 +13,18 @@ use super::git_rules::is_safe_discard;
 use super::rail::EditorRail;
 use super::rail_git::GitRailState;
 use super::rail_git_rows::{ChangeGroupKind, render_change_row};
-use super::rail_git_tree::{ScmFolderGroup, build_folder_groups, effective_folder_collapsed};
+use super::rail_git_tree::{ScmFolderNode, build_nested_folder_tree, effective_folder_collapsed};
+
+struct FolderTreeCtx<'a> {
+    git: &'a GitRailState,
+    root_idx: usize,
+    root_id: &'a str,
+    group_key: &'static str,
+    kind: ChangeGroupKind,
+    filter_active: bool,
+    active_res: Option<&'a ResourceRef>,
+    p: SagePalette,
+}
 
 #[expect(
     clippy::too_many_arguments,
@@ -31,66 +42,117 @@ pub(super) fn render_tree_group_body(
     p: SagePalette,
     cx: &mut Context<EditorRail>,
 ) -> Vec<AnyElement> {
-    let partition = build_folder_groups(entries);
+    let tree = build_nested_folder_tree(entries);
+    let ctx = FolderTreeCtx {
+        git,
+        root_idx,
+        root_id,
+        group_key,
+        kind,
+        filter_active,
+        active_res,
+        p,
+    };
     let mut rows = Vec::new();
-    let mut file_idx = 0usize;
+    let (mut folder_idx, mut file_idx) = (0usize, 0usize);
 
-    for (folder_idx, folder) in partition.folders.iter().enumerate() {
-        let override_state = git
-            .folder_collapse_overrides
-            .get(&(root_id.to_owned(), group_key, folder.dir.clone()))
-            .copied();
-        let collapsed =
-            effective_folder_collapsed(folder.default_collapsed, override_state, filter_active);
-        rows.push(render_folder_row(
-            git, root_idx, root_id, group_key, folder_idx, folder, kind, collapsed, p, cx,
-        ));
-        if !collapsed {
-            for ch in &folder.files {
-                rows.push(render_change_row(
-                    git, root_idx, group_key, file_idx, ch, kind, true, active_res, p, cx,
-                ));
-                file_idx += 1;
-            }
-        }
+    for folder in &tree.folders {
+        render_folder_subtree(
+            &ctx,
+            folder,
+            0,
+            &mut folder_idx,
+            &mut file_idx,
+            &mut rows,
+            cx,
+        );
     }
-
-    for ch in &partition.root_files {
+    for ch in &tree.root_files {
         rows.push(render_change_row(
-            git, root_idx, group_key, file_idx, ch, kind, false, active_res, p, cx,
+            git, root_idx, group_key, file_idx, ch, kind, 0, active_res, p, cx,
         ));
         file_idx += 1;
     }
-
     rows
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Collapsible SCM folder row with batch actions"
-)]
+fn render_folder_subtree(
+    ctx: &FolderTreeCtx<'_>,
+    folder: &ScmFolderNode<'_>,
+    depth: usize,
+    folder_idx: &mut usize,
+    file_idx: &mut usize,
+    rows: &mut Vec<AnyElement>,
+    cx: &mut Context<EditorRail>,
+) {
+    let cur_folder_idx = *folder_idx;
+    *folder_idx += 1;
+    let override_state = ctx
+        .git
+        .folder_collapse_overrides
+        .get(&(ctx.root_id.to_owned(), ctx.group_key, folder.dir.clone()))
+        .copied();
+    let collapsed =
+        effective_folder_collapsed(folder.default_collapsed, override_state, ctx.filter_active);
+    rows.push(render_folder_row(
+        ctx,
+        cur_folder_idx,
+        folder,
+        depth,
+        collapsed,
+        cx,
+    ));
+    if !collapsed {
+        for sub in &folder.subfolders {
+            render_folder_subtree(ctx, sub, depth + 1, folder_idx, file_idx, rows, cx);
+        }
+        for ch in &folder.files {
+            rows.push(render_change_row(
+                ctx.git,
+                ctx.root_idx,
+                ctx.group_key,
+                *file_idx,
+                ch,
+                ctx.kind,
+                depth + 1,
+                ctx.active_res,
+                ctx.p,
+                cx,
+            ));
+            *file_idx += 1;
+        }
+    }
+}
+
 fn render_folder_row(
-    git: &GitRailState,
-    root_idx: usize,
-    root_id: &str,
-    group_key: &'static str,
+    ctx: &FolderTreeCtx<'_>,
     folder_idx: usize,
-    folder: &ScmFolderGroup<'_>,
-    kind: ChangeGroupKind,
+    folder: &ScmFolderNode<'_>,
+    depth: usize,
     collapsed: bool,
-    p: SagePalette,
     cx: &mut Context<EditorRail>,
 ) -> AnyElement {
+    let FolderTreeCtx {
+        git,
+        root_idx,
+        root_id,
+        group_key,
+        kind,
+        p,
+        ..
+    } = *ctx;
     let folder_key = format!("{root_id}:{group_key}:{}", folder.dir);
     let confirming = git.confirm_discard_folder.as_deref() == Some(folder_key.as_str());
     let id_prefix = format!("scm-dir-{root_idx}-{group_key}-{folder_idx}");
-    let all_resources: Vec<ResourceRef> = folder.files.iter().map(|c| c.resource.clone()).collect();
-    let safe_discard_resources: Vec<ResourceRef> = folder
-        .files
+    let recursive_files = folder.all_files();
+    let all_resources: Vec<ResourceRef> =
+        recursive_files.iter().map(|c| c.resource.clone()).collect();
+    let safe_discard_resources: Vec<ResourceRef> = recursive_files
         .iter()
         .filter(|c| is_safe_discard(c))
         .map(|c| c.resource.clone())
         .collect();
+    let indent_px = 4.0 + depth as f32 * 14.0;
 
     let (rid_tog, dir_tog) = (root_id.to_owned(), folder.dir.clone());
     let label = h_flex()
@@ -137,7 +199,7 @@ fn render_folder_row(
                 .text_size(px(10.5))
                 .text_color(p.text_muted)
                 .flex_shrink_0()
-                .child(format!("({})", folder.files.len())),
+                .child(format!("({})", folder.total_files)),
         );
 
     if confirming {
@@ -318,7 +380,8 @@ fn render_folder_row(
     }
 
     h_flex()
-        .mx_1()
+        .mr_1()
+        .ml(px(indent_px))
         .px_2()
         .h(px(26.0))
         .gap_1()

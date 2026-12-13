@@ -2,13 +2,14 @@
 //! background Git gutter diff lookup for `CodeTabView`.
 
 use gpui::{Context, Entity, Window};
-use gpui_component::input::{EditorState, Position};
+use gpui_component::input::{EditorState, Position, RangeDecoration, RangeDecorationStyle};
 use sage_domain::editor::{EditorDocument, EditorSaveResult};
 
 use crate::state::EditorTabKind;
 
 use super::code_tab::{CodeTabEvent, CodeTabView};
 use super::code_tab_bar::{compute_gutter_decorations, file_basename};
+use super::rail_search_model::{SearchJumpTarget, resolve_jump_in_document};
 
 const CONFLICT_OPEN_MSG: &str =
     "File changed on disk while local edits were buffered. Overwrite or Reload from disk.";
@@ -70,7 +71,7 @@ impl CodeTabView {
                     }
                     Err(err) => {
                         view.load_error = Some(err);
-                        view.pending_jump_line = None;
+                        view.pending_jump = None;
                     }
                 }
                 cx.notify();
@@ -314,25 +315,52 @@ impl CodeTabView {
     }
 
     pub(super) fn go_to_line(&mut self, line: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if self.loading || self.pending_editor_content.is_some() {
-            self.pending_jump_line = Some(line);
-            cx.notify();
-            return;
-        }
-        self.apply_jump_to_line(line, window, cx);
+        self.go_to_match(SearchJumpTarget { line, query: None }, window, cx);
     }
 
-    pub(super) fn apply_jump_to_line(
+    pub(super) fn go_to_match(
         &mut self,
-        line: usize,
+        target: SearchJumpTarget,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let pos = Position::new(line.saturating_sub(1) as u32, 0);
+        if self.loading || self.pending_editor_content.is_some() {
+            self.pending_jump = Some(target);
+            cx.notify();
+            return;
+        }
+        self.apply_jump_to_match(target, window, cx);
+    }
+
+    pub(super) fn apply_jump_to_match(
+        &mut self,
+        target: SearchJumpTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let content = self.editor.read(cx).value().to_string();
+        let (line_idx, col, highlight_range) = resolve_jump_in_document(&content, &target);
+        let pos = Position::new(line_idx as u32, col as u32);
         self.editor.update(cx, |ed, cx| {
             ed.set_cursor_position(pos, window, cx);
         });
-        let next = (line.max(1), 1);
+        if !self.find_open {
+            let palette = self.state.read(cx).palette();
+            let decs = highlight_range
+                .map(|range| {
+                    vec![
+                        RangeDecoration::new(range.clone())
+                            .with_style(RangeDecorationStyle::Fill)
+                            .with_color(palette.accent_surface),
+                        RangeDecoration::new(range)
+                            .with_style(RangeDecorationStyle::Frame)
+                            .with_color(palette.accent),
+                    ]
+                })
+                .unwrap_or_default();
+            self.match_decorations.set(decs, cx);
+        }
+        let next = (line_idx + 1, col + 1);
         self.last_cursor = next;
         cx.emit(CodeTabEvent::CursorChanged(next.0, next.1));
         cx.notify();

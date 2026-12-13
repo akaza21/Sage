@@ -18,7 +18,7 @@ use super::git_rules::{
 use super::rail::{EditorRail, active_tab_resource};
 use super::rail_git::GitRailState;
 use super::rail_git_chrome::{
-    render_discard_all_confirm, render_scm_filter_bar, render_scm_header, render_summary_strip,
+    render_discard_all_confirm, render_scm_filter_bar, render_scm_header,
     render_truncated_cap_strip,
 };
 use super::rail_git_menus::{render_branch_drawer, render_more_drawer};
@@ -284,18 +284,6 @@ fn render_root_section(
     let f_unstaged = filter_change_refs(&part.unstaged_tracked, filter_query);
     let f_untracked = filter_change_refs(&part.untracked, filter_query);
 
-    if !root.changes.is_empty() {
-        sec = sec.child(render_summary_strip(
-            git,
-            root_idx,
-            &rid,
-            &part,
-            trunc_flags,
-            root_truncated,
-            p,
-            cx,
-        ));
-    }
     if root_truncated {
         sec = sec.child(render_truncated_cap_strip(p));
     }

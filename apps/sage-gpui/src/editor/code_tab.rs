@@ -24,6 +24,7 @@ use super::code_tab_bar::{
     render_revert_confirm_banner, render_toolbar,
 };
 use super::code_tab_find::render_floating_find;
+use super::rail_search_model::SearchJumpTarget;
 use super::tab_strip::open_tab_for_project;
 
 const CODE_EDITOR_KEY_CONTEXT: &str = "CodeEditor";
@@ -108,7 +109,7 @@ pub(super) struct CodeTabView {
     pub(super) applied_settings_rev: u64,
     pub(super) editor_font_size: f32,
     pub(super) pending_editor_content: Option<String>,
-    pub(super) pending_jump_line: Option<usize>,
+    pub(super) pending_jump: Option<SearchJumpTarget>,
     pub(super) focus_find_pending: bool,
     pub(super) focus_goto_pending: bool,
     pub(super) load_task: Option<Task<()>>,
@@ -172,6 +173,8 @@ impl CodeTabView {
                 }
                 if this.find_open {
                     this.schedule_recompute_matches(cx);
+                } else {
+                    this.match_decorations.set(Vec::new(), cx);
                 }
                 cx.notify();
             }
@@ -247,7 +250,7 @@ impl CodeTabView {
             applied_settings_rev: settings_rev,
             editor_font_size: font_size,
             pending_editor_content: None,
-            pending_jump_line: None,
+            pending_jump: None,
             focus_find_pending: false,
             focus_goto_pending: false,
             load_task: None,
@@ -365,9 +368,9 @@ impl Render for CodeTabView {
         }
         if !self.loading
             && self.load_error.is_none()
-            && let Some(line) = self.pending_jump_line.take()
+            && let Some(target) = self.pending_jump.take()
         {
-            self.apply_jump_to_line(line, window, cx);
+            self.apply_jump_to_match(target, window, cx);
         }
         if self.focus_find_pending {
             self.focus_find_pending = false;

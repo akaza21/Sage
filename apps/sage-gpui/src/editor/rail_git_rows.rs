@@ -33,11 +33,12 @@ pub(super) fn render_change_row(
     idx: usize,
     ch: &FileChange,
     kind: ChangeGroupKind,
-    nested_in_folder: bool,
+    indent_depth: usize,
     active_res: Option<&ResourceRef>,
     p: SagePalette,
     cx: &mut Context<EditorRail>,
 ) -> AnyElement {
+    let nested_in_folder = indent_depth > 0;
     let key = format!("{group_key}:{}", discard_key(&ch.resource));
     let confirming = git.confirm_discard.as_deref() == Some(key.as_str());
     let is_active = active_res == Some(&ch.resource);
@@ -179,9 +180,10 @@ pub(super) fn render_change_row(
     }
 
     let actions = render_row_actions(git, ch, kind, &id_prefix, &key, res_act, res_file, cx);
+    let indent_px = 4.0 + indent_depth as f32 * 14.0;
     h_flex()
-        .mx_1()
-        .when(nested_in_folder, |d| d.ml(px(18.0)))
+        .mr_1()
+        .ml(px(indent_px))
         .px_2()
         .py_0p5()
         .gap_1()

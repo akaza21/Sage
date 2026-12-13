@@ -30,6 +30,39 @@ pub struct ScmTreePartition<'a> {
     pub root_files: Vec<&'a FileChange>,
 }
 
+/// Recursive folder tree node where child directories (e.g. `dist/assets/`) nest strictly
+/// inside their parent directory (`dist/`) instead of rendering as flat siblings.
+#[derive(Debug, Clone)]
+pub struct ScmFolderNode<'a> {
+    pub dir: String,
+    pub display_label: String,
+    pub subfolders: Vec<ScmFolderNode<'a>>,
+    pub files: Vec<&'a FileChange>,
+    pub total_files: usize,
+    pub default_collapsed: bool,
+}
+
+impl<'a> ScmFolderNode<'a> {
+    pub fn all_files(&self) -> Vec<&'a FileChange> {
+        let mut out = Vec::with_capacity(self.total_files);
+        self.collect_files(&mut out);
+        out
+    }
+
+    fn collect_files(&self, out: &mut Vec<&'a FileChange>) {
+        for sub in &self.subfolders {
+            sub.collect_files(out);
+        }
+        out.extend(self.files.iter().copied());
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ScmNestedTree<'a> {
+    pub folders: Vec<ScmFolderNode<'a>>,
+    pub root_files: Vec<&'a FileChange>,
+}
+
 /// Parent directory of a repo-relative path without trailing slash (empty for root files).
 pub fn parent_dir_of(relative_path: &str) -> &str {
     relative_path.rsplit_once('/').map_or("", |(dir, _)| dir)
@@ -115,6 +148,83 @@ pub fn build_folder_groups<'a>(entries: &[&'a FileChange]) -> ScmTreePartition<'
         })
         .collect();
     ScmTreePartition {
+        folders,
+        root_files,
+    }
+}
+
+#[derive(Default)]
+struct FolderTrie<'a> {
+    children: BTreeMap<String, FolderTrie<'a>>,
+    files: Vec<&'a FileChange>,
+}
+
+impl<'a> FolderTrie<'a> {
+    fn insert(&mut self, dir_segments: &[&str], change: &'a FileChange) {
+        if let Some((first, rest)) = dir_segments.split_first() {
+            self.children
+                .entry((*first).to_owned())
+                .or_default()
+                .insert(rest, change);
+        } else {
+            self.files.push(change);
+        }
+    }
+
+    fn into_node(mut self, full_dir: String, mut label_segment: String) -> ScmFolderNode<'a> {
+        // Compact pure single-child directory chains with no direct files (e.g. `src/editor/`).
+        let mut dir = full_dir;
+        while self.files.is_empty() && self.children.len() == 1 {
+            let (child_name, child_trie) = self.children.into_iter().next().expect("len == 1");
+            dir = format!("{dir}/{child_name}");
+            label_segment = format!("{label_segment}/{child_name}");
+            self = child_trie;
+        }
+        let subfolders: Vec<ScmFolderNode<'a>> = self
+            .children
+            .into_iter()
+            .map(|(name, child)| {
+                let child_dir = format!("{dir}/{name}");
+                child.into_node(child_dir, name)
+            })
+            .collect();
+        let sub_total: usize = subfolders.iter().map(|s| s.total_files).sum();
+        let total_files = self.files.len() + sub_total;
+        ScmFolderNode {
+            dir,
+            display_label: format!("{label_segment}/"),
+            subfolders,
+            files: self.files,
+            total_files,
+            default_collapsed: total_files >= AUTO_COLLAPSE_FOLDER_THRESHOLD,
+        }
+    }
+}
+
+/// Builds a strictly nested recursive folder tree so subfolders like `dist/assets/`
+/// always live inside their parent `dist/` folder rather than appearing as siblings.
+pub fn build_nested_folder_tree<'a>(entries: &[&'a FileChange]) -> ScmNestedTree<'a> {
+    let mut trie = FolderTrie::default();
+    let mut root_files = Vec::new();
+    for &ch in entries {
+        let dir = parent_dir_of(&ch.resource.relative_path);
+        if dir.is_empty() {
+            root_files.push(ch);
+        } else {
+            let segments: Vec<&str> = dir.split('/').filter(|s| !s.is_empty()).collect();
+            if segments.is_empty() {
+                root_files.push(ch);
+            } else {
+                trie.insert(&segments, ch);
+            }
+        }
+    }
+    let folders = trie
+        .children
+        .into_iter()
+        .map(|(name, child)| child.into_node(name.clone(), name))
+        .collect();
+    ScmNestedTree {
         folders,
         root_files,
     }

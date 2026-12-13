@@ -17,6 +17,7 @@ use crate::theme::SagePalette;
 pub(super) fn render_harness_drawer(
     view: &SettingsView,
     harness: &HarnessDefinition,
+    signed_in: bool,
     palette: SagePalette,
     mono: &SharedString,
     cx: &mut Context<SettingsView>,
@@ -258,7 +259,11 @@ pub(super) fn render_harness_drawer(
                             )))
                             .child(action_button(
                                 format!("hc-drawer-signin-{hid}"),
-                                "Run in terminal",
+                                if signed_in {
+                                    "Switch account"
+                                } else {
+                                    "Run in terminal"
+                                },
                                 IconName::SquareTerminal,
                                 false,
                                 palette,

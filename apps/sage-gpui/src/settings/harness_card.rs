@@ -7,21 +7,26 @@ use gpui::{
     div, prelude::FluentBuilder, px,
 };
 use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
+use sage_acp_service::ProviderUsageSummaryDto;
 use sage_domain::harness::{HarnessBinarySource, HarnessBrand, HarnessDefinition};
 
 use super::SettingsView;
 use super::harness_drawer::render_harness_drawer;
 use super::harness_readiness::{
-    HarnessCardState, card_status_summary, classify_harness_readiness, format_unavailable_reason,
+    HarnessAuthDisplay, HarnessCardState, card_status_summary, classify_harness_auth,
+    classify_harness_readiness, format_unavailable_reason,
 };
 use super::harness_strip::{InlineStripProps, render_inline_strip};
-use super::ui::{action_button, card_row, chevron_button, status_badge, switch_control};
+use super::ui::{
+    action_button, card_row, chevron_button, status_badge, subtle_action_button, switch_control,
+};
 use crate::theme::{SagePalette, harness_brand_icon};
 
 pub(super) fn render_harness_row(
     view: &SettingsView,
     harness: &HarnessDefinition,
     is_default: bool,
+    provider_usage: Option<&ProviderUsageSummaryDto>,
     palette: SagePalette,
     mono: &SharedString,
     cx: &mut Context<SettingsView>,
@@ -38,6 +43,13 @@ pub(super) fn render_harness_row(
         || saved_ov.and_then(|o| o.binary_path.as_ref()).is_some();
     let has_custom_cfg = saved_ov.and_then(|o| o.config_dir.as_ref()).is_some();
     let card_state = classify_harness_readiness(harness);
+    let auth_display = classify_harness_auth(harness, card_state, provider_usage);
+    let show_default_badge = is_default
+        && enabled
+        && matches!(
+            card_state,
+            HarnessCardState::Ready | HarnessCardState::Detecting | HarnessCardState::NeedsSignIn
+        );
     let summary = card_status_summary(harness, card_state);
 
     let version_text = if harness.version_checking {
@@ -84,9 +96,9 @@ pub(super) fn render_harness_row(
     let copy_install_cmd = (card_state == HarnessCardState::NotInstalled)
         .then(|| harness.install_command.clone())
         .flatten();
-    let can_set_default = card_state == HarnessCardState::Ready && enabled && !is_default;
-    let can_sign_in =
-        !matches!(card_state, HarnessCardState::NotInstalled) && harness.sign_in.is_some();
+    let can_set_default = card_state == HarnessCardState::Ready && enabled && !show_default_badge;
+    let show_signed_in_pill = auth_display == HarnessAuthDisplay::SignedIn;
+    let can_sign_in = auth_display == HarnessAuthDisplay::NeedsSignIn && harness.sign_in.is_some();
     let inline_issue = (card_state == HarnessCardState::NeedsSetup)
         .then(|| harness.unavailable_reason.map(format_unavailable_reason))
         .flatten();
@@ -160,11 +172,18 @@ pub(super) fn render_harness_row(
                                                             .child(ver),
                                                     )
                                                 })
-                                                .when(is_default, |el| {
+                                                .when(show_default_badge, |el| {
                                                     el.child(status_badge(
                                                         "Default",
                                                         palette.accent_surface,
                                                         palette.accent_text,
+                                                    ))
+                                                })
+                                                .when(show_signed_in_pill, |el| {
+                                                    el.child(status_badge(
+                                                        "Signed in",
+                                                        palette.diff_add_bg,
+                                                        palette.success,
                                                     ))
                                                 })
                                                 .when(show_status_pill, |el| {
@@ -199,11 +218,9 @@ pub(super) fn render_harness_row(
                                 .flex_shrink_0()
                                 .max_w_full()
                                 .when(can_set_default, |row| {
-                                    row.child(action_button(
+                                    row.child(subtle_action_button(
                                         format!("hc-set-default-{}", harness.id),
-                                        "Default",
-                                        IconName::Check,
-                                        false,
+                                        "Make default",
                                         palette,
                                         cx.listener(move |this, _, _, cx| {
                                             this.select_default_harness(
@@ -292,7 +309,14 @@ pub(super) fn render_harness_row(
                 }),
         )
         .when(expanded, |el| {
-            el.child(render_harness_drawer(view, harness, palette, mono, cx))
+            el.child(render_harness_drawer(
+                view,
+                harness,
+                show_signed_in_pill,
+                palette,
+                mono,
+                cx,
+            ))
         })
         .into_any_element()
 }

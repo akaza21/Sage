@@ -1,7 +1,51 @@
 //! Four-state harness readiness classification, filtering, and plain-language summaries
 //! shared by `settings/harnesses.rs`, `settings/harness_card.rs`, and `settings/harness_drawer.rs`.
 
+use sage_acp_service::ProviderUsageSummaryDto;
 use sage_domain::harness::{HarnessCharacterisation, HarnessDefinition, HarnessUnavailableReason};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HarnessAuthDisplay {
+    SignedIn,
+    NeedsSignIn,
+    None,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HarnessSummaryCounts {
+    pub ready: usize,
+    pub detecting: usize,
+    pub needs_attention: usize,
+    pub not_installed: usize,
+}
+
+impl HarnessSummaryCounts {
+    pub fn format_summary(&self) -> String {
+        let mut parts = Vec::new();
+        if self.ready > 0 {
+            parts.push(format!("{} ready locally", self.ready));
+        }
+        if self.detecting > 0 {
+            parts.push(format!("{} detecting", self.detecting));
+        }
+        if self.needs_attention > 0 {
+            let verb = if self.needs_attention == 1 {
+                "needs"
+            } else {
+                "need"
+            };
+            parts.push(format!("{} {verb} setup or sign-in", self.needs_attention));
+        }
+        if self.not_installed > 0 {
+            parts.push(format!("{} not installed", self.not_installed));
+        }
+        if parts.is_empty() {
+            "No local agents detected yet".to_owned()
+        } else {
+            parts.join(" · ")
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HarnessCardState {
@@ -56,6 +100,105 @@ pub fn is_harness_visible_in_settings(harness: &HarnessDefinition) -> bool {
         && harness.source != "development"
 }
 
+pub fn harness_has_live_quota(
+    harness: &HarnessDefinition,
+    usage: Option<&ProviderUsageSummaryDto>,
+) -> bool {
+    usage.is_some_and(|u| {
+        u.quotas.iter().any(|q| {
+            q.harness_id == harness.id
+                || harness.binding_id.as_deref() == Some(q.harness_id.as_str())
+        })
+    })
+}
+
+pub fn classify_harness_auth(
+    harness: &HarnessDefinition,
+    card_state: HarnessCardState,
+    usage: Option<&ProviderUsageSummaryDto>,
+) -> HarnessAuthDisplay {
+    match card_state {
+        HarnessCardState::NeedsSignIn => HarnessAuthDisplay::NeedsSignIn,
+        HarnessCardState::Ready => {
+            if harness_has_live_quota(harness, usage) || harness.sign_in.is_some() {
+                HarnessAuthDisplay::SignedIn
+            } else {
+                HarnessAuthDisplay::None
+            }
+        }
+        HarnessCardState::Detecting
+        | HarnessCardState::NeedsSetup
+        | HarnessCardState::NotInstalled => HarnessAuthDisplay::None,
+    }
+}
+
+pub fn is_default_eligible(harness: &HarnessDefinition, disabled_harnesses: &[String]) -> bool {
+    if !is_harness_visible_in_settings(harness)
+        || disabled_harnesses.iter().any(|id| id == &harness.id)
+    {
+        return false;
+    }
+    let state = classify_harness_readiness(harness);
+    let usable = matches!(
+        state,
+        HarnessCardState::Ready | HarnessCardState::Detecting | HarnessCardState::NeedsSignIn
+    );
+    usable && (harness.brand.is_some() || harness.source == "custom")
+}
+
+/// Resolves the single displayed Default harness ID for Settings > Harnesses.
+///
+/// Honors the user's explicit configured default whenever it is eligible (installed/usable &
+/// enabled), falling back to the active selected harness or the first eligible installed harness.
+/// Never returns an uninstalled, setup-incomplete, or disabled harness.
+pub fn resolve_displayed_default_harness_id<'a>(
+    harnesses: &'a [HarnessDefinition],
+    disabled_harnesses: &[String],
+    configured_default_id: Option<&str>,
+    selected_harness_id: Option<&str>,
+) -> Option<&'a str> {
+    let eligible = default_selector_harnesses(harnesses, disabled_harnesses);
+    if let Some(cfg) = configured_default_id
+        && let Some(found) = eligible.iter().find(|h| h.id == cfg)
+    {
+        return Some(found.id.as_str());
+    }
+    if let Some(sel) = selected_harness_id
+        && let Some(found) = eligible.iter().find(|h| h.id == sel)
+    {
+        return Some(found.id.as_str());
+    }
+    eligible.first().map(|h| h.id.as_str())
+}
+
+pub fn summarize_harnesses(
+    harnesses: &[HarnessDefinition],
+    disabled_harnesses: &[String],
+) -> HarnessSummaryCounts {
+    let mut counts = HarnessSummaryCounts {
+        ready: 0,
+        detecting: 0,
+        needs_attention: 0,
+        not_installed: 0,
+    };
+    for harness in harnesses
+        .iter()
+        .filter(|h| is_harness_visible_in_settings(h))
+    {
+        let enabled = !disabled_harnesses.iter().any(|id| id == &harness.id);
+        match classify_harness_readiness(harness) {
+            HarnessCardState::Ready if enabled => counts.ready += 1,
+            HarnessCardState::Ready => {}
+            HarnessCardState::Detecting => counts.detecting += 1,
+            HarnessCardState::NeedsSignIn | HarnessCardState::NeedsSetup => {
+                counts.needs_attention += 1;
+            }
+            HarnessCardState::NotInstalled => counts.not_installed += 1,
+        }
+    }
+    counts
+}
+
 /// Returns harnesses eligible for the `Default Harness` quick-selector pill bar:
 /// only visible, enabled, usable/installed/configured harnesses with real brand icons
 /// (or explicitly user-added custom ACP agents). Never surfaces uninstalled or
@@ -66,18 +209,7 @@ pub fn default_selector_harnesses<'a>(
 ) -> Vec<&'a HarnessDefinition> {
     let mut items: Vec<&HarnessDefinition> = harnesses
         .iter()
-        .filter(|h| is_harness_visible_in_settings(h))
-        .filter(|h| !disabled_harnesses.iter().any(|id| id == &h.id))
-        .filter(|h| {
-            let state = classify_harness_readiness(h);
-            let usable = matches!(
-                state,
-                HarnessCardState::Ready
-                    | HarnessCardState::Detecting
-                    | HarnessCardState::NeedsSignIn
-            );
-            usable && (h.brand.is_some() || h.source == "custom")
-        })
+        .filter(|h| is_default_eligible(h, disabled_harnesses))
         .collect();
     items.sort_by(|a, b| {
         a.name

@@ -98,6 +98,11 @@ impl SettingsView {
                 if section == SettingsSection::Harnesses {
                     self.harness_overrides = rt.harness_overrides();
                     self.custom_acp_agents = rt.custom_acp_agents();
+                    self.configured_default_harness_id = rt
+                        .settings()
+                        .new_chat_defaults()
+                        .ok()
+                        .and_then(|d| d.harness_id);
                     self.harness_update_check =
                         rt.settings().harness_update_check().unwrap_or(true);
                     if let Ok(app) = rt.settings().ui_appearance() {
@@ -214,6 +219,11 @@ impl SettingsView {
                 if self.active_section == SettingsSection::Harnesses {
                     self.harness_overrides = rt.harness_overrides();
                     self.custom_acp_agents = rt.custom_acp_agents();
+                    self.configured_default_harness_id = rt
+                        .settings()
+                        .new_chat_defaults()
+                        .ok()
+                        .and_then(|d| d.harness_id);
                 }
                 if (!self.harness_models_loaded
                     || self.harness_models_for != current_harness
@@ -312,6 +322,9 @@ impl SettingsView {
             model_id: None,
             effort: effort.clone(),
         });
+        if save_res.is_ok() {
+            self.configured_default_harness_id = Some(harness_id.clone());
+        }
         self.harness_models.clear();
         self.harness_models_for = Some(harness_id.clone());
         self.harness_signature = sig;

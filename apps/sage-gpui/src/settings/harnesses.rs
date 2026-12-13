@@ -8,12 +8,16 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 use gpui_component::{ActiveTheme as _, Icon, IconName, StyledExt as _, h_flex, v_flex};
+use sage_acp_service::ProviderUsageSummaryDto;
 use sage_domain::harness::HarnessDefinition;
 
 use super::SettingsView;
 use super::custom_acp::render_custom_acp_section;
 use super::harness_card::{brand_dot_color, render_harness_row};
-use super::harness_readiness::{default_selector_harnesses, visible_harnesses_grouped};
+use super::harness_readiness::{
+    default_selector_harnesses, resolve_displayed_default_harness_id, summarize_harnesses,
+    visible_harnesses_grouped,
+};
 use super::ui::{
     action_button, card_row, card_section, divider, icon_action_button, linear_card,
     section_header, setting_row, switch_control,
@@ -25,12 +29,25 @@ pub(super) fn render_harnesses(
     palette: SagePalette,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
-    let (harnesses, selected_harness_id) = {
+    let (harnesses, selected_harness_id, provider_usage) = {
         let s = view.state.read(cx);
-        (s.harnesses.clone(), s.selected_harness_id.clone())
+        (
+            s.harnesses.clone(),
+            s.selected_harness_id.clone(),
+            s.provider_usage.clone(),
+        )
     };
     let mono = cx.theme().mono_font_family.clone();
     let (ready, needs_attention, not_installed) = visible_harnesses_grouped(&harnesses);
+    let summary_sub =
+        summarize_harnesses(&harnesses, &view.ui_appearance.disabled_harnesses).format_summary();
+    let effective_default_id = resolve_displayed_default_harness_id(
+        &harnesses,
+        &view.ui_appearance.disabled_harnesses,
+        view.configured_default_harness_id.as_deref(),
+        selected_harness_id.as_deref(),
+    )
+    .map(str::to_owned);
     let update_check_on = view.harness_update_check;
 
     v_flex()
@@ -44,9 +61,8 @@ pub(super) fn render_harnesses(
             view,
             SummaryCardProps {
                 harnesses: &harnesses,
-                ready_count: ready.len(),
-                needs_attention_count: needs_attention.len(),
-                selected_harness_id: selected_harness_id.as_deref(),
+                summary_sub,
+                default_harness_id: effective_default_id.as_deref(),
                 update_check_on,
             },
             palette,
@@ -59,7 +75,8 @@ pub(super) fn render_harnesses(
                     heading: "Installed Agents",
                     subtitle: "Ready locally for new Agent chats and background runs.",
                     items: &ready,
-                    selected_id: selected_harness_id.as_deref(),
+                    default_id: effective_default_id.as_deref(),
+                    provider_usage: provider_usage.as_ref(),
                 },
                 palette,
                 &mono,
@@ -74,7 +91,8 @@ pub(super) fn render_harnesses(
                     subtitle:
                         "Complete authentication or resolve binary issues to enable these agents.",
                     items: &needs_attention,
-                    selected_id: selected_harness_id.as_deref(),
+                    default_id: effective_default_id.as_deref(),
+                    provider_usage: provider_usage.as_ref(),
                 },
                 palette,
                 &mono,
@@ -88,7 +106,8 @@ pub(super) fn render_harnesses(
                     heading: "Not Installed",
                     subtitle: "Install on your PATH or point Sage to a local executable.",
                     items: &not_installed,
-                    selected_id: selected_harness_id.as_deref(),
+                    default_id: None,
+                    provider_usage: provider_usage.as_ref(),
                 },
                 palette,
                 &mono,
@@ -101,9 +120,8 @@ pub(super) fn render_harnesses(
 
 struct SummaryCardProps<'a> {
     harnesses: &'a [HarnessDefinition],
-    ready_count: usize,
-    needs_attention_count: usize,
-    selected_harness_id: Option<&'a str>,
+    summary_sub: String,
+    default_harness_id: Option<&'a str>,
     update_check_on: bool,
 }
 
@@ -115,20 +133,12 @@ fn render_local_agents_summary_card(
 ) -> AnyElement {
     let SummaryCardProps {
         harnesses,
-        ready_count,
-        needs_attention_count,
-        selected_harness_id,
+        summary_sub,
+        default_harness_id,
         update_check_on,
     } = props;
     let toolbar_harnesses =
         default_selector_harnesses(harnesses, &view.ui_appearance.disabled_harnesses);
-    let summary_sub = if ready_count == 0 && needs_attention_count == 0 {
-        "No local agents detected yet".to_owned()
-    } else if needs_attention_count == 0 {
-        format!("{ready_count} ready locally")
-    } else {
-        format!("{ready_count} ready locally · {needs_attention_count} need setup or sign-in")
-    };
 
     let summary_row = h_flex()
         .w_full()
@@ -232,7 +242,7 @@ fn render_local_agents_summary_card(
                     )
                     .child(h_flex().flex_wrap().gap(px(6.0)).children(
                         toolbar_harnesses.iter().map(|harness| {
-                            let active = selected_harness_id == Some(harness.id.as_str());
+                            let active = default_harness_id == Some(harness.id.as_str());
                             render_harness_pill(harness, active, palette, cx)
                         }),
                     )),
@@ -259,7 +269,8 @@ struct StatusGroupProps<'a> {
     heading: &'static str,
     subtitle: &'static str,
     items: &'a [&'a HarnessDefinition],
-    selected_id: Option<&'a str>,
+    default_id: Option<&'a str>,
+    provider_usage: Option<&'a ProviderUsageSummaryDto>,
 }
 
 fn render_status_group(
@@ -273,16 +284,23 @@ fn render_status_group(
         heading,
         subtitle,
         items,
-        selected_id,
+        default_id,
+        provider_usage,
     } = props;
     let mut card = linear_card(palette);
     for (idx, harness) in items.iter().enumerate() {
         if idx > 0 {
             card = card.child(divider(palette));
         }
-        let is_default = selected_id == Some(harness.id.as_str());
+        let is_default = default_id == Some(harness.id.as_str());
         card = card.child(render_harness_row(
-            view, harness, is_default, palette, mono, cx,
+            view,
+            harness,
+            is_default,
+            provider_usage,
+            palette,
+            mono,
+            cx,
         ));
     }
 
