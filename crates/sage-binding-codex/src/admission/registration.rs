@@ -165,6 +165,14 @@ impl CodexBindingRegistration {
         *self.lock_state() = CodexRegistrationState::Unavailable(CodexAdmissionUnavailable::Drift);
     }
 
+    pub(crate) fn clear_absent(&self) {
+        if self.is_fixture_only() {
+            return;
+        }
+        *self.lock_state() =
+            CodexRegistrationState::Unavailable(CodexAdmissionUnavailable::IndependentAdmission);
+    }
+
     pub(super) fn lock_state(&self) -> MutexGuard<'_, CodexRegistrationState> {
         match self.authority.state.lock() {
             Ok(state) => state,

@@ -19,22 +19,61 @@ pub(super) fn set_textarea_value_at_end(
     cx: &mut gpui::App,
 ) {
     let end = text.len();
+    set_textarea_value_at_cursor(ta, text, end, window, cx);
+}
+
+pub(super) fn set_textarea_value_at_cursor(
+    ta: &Entity<gpui_component::input::TextareaState>,
+    text: String,
+    cursor_byte: usize,
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
+) {
+    let mut pos = cursor_byte.min(text.len());
+    while pos > 0 && !text.is_char_boundary(pos) {
+        pos -= 1;
+    }
     ta.update(cx, |state, cx| {
         state.set_value(text, window, cx);
-        state.set_selected_range(end..end, cx);
+        state.set_selected_range(pos..pos, cx);
     });
 }
 
-pub(super) fn replace_mention_in_draft(cur: &str, rel_path: &str) -> String {
+pub(super) fn replace_mention_at_cursor(
+    cur: &str,
+    cursor_byte: usize,
+    rel_path: &str,
+) -> (String, usize) {
     let token = if rel_path.chars().any(char::is_whitespace) {
         format!("@\"{rel_path}\" ")
     } else {
         format!("@{rel_path} ")
     };
-    match cur.rfind('@') {
-        Some(pos) => format!("{}{token}", &cur[..pos]),
-        None => format!("{cur}{token}"),
+    if let Some((start, end, _)) = super::dispatch::extract_mention_at_cursor(cur, cursor_byte) {
+        let mut out = String::with_capacity(cur.len() - (end - start) + token.len());
+        out.push_str(&cur[..start]);
+        out.push_str(&token);
+        let tail = &cur[end..];
+        let trimmed_tail = tail.strip_prefix(' ').unwrap_or(tail);
+        out.push_str(trimmed_tail);
+        return (out, start + token.len());
     }
+    match cur.rfind('@') {
+        Some(pos) => {
+            let out = format!("{}{token}", &cur[..pos]);
+            let next_cursor = pos + token.len();
+            (out, next_cursor)
+        }
+        None => {
+            let out = format!("{cur}{token}");
+            let next_cursor = out.len();
+            (out, next_cursor)
+        }
+    }
+}
+
+pub(super) fn replace_mention_in_draft(cur: &str, rel_path: &str) -> String {
+    replace_mention_at_cursor(cur, cur.len(), rel_path).0
 }
 
 pub(super) fn resolve_location_labels(s: &WorkbenchState) -> (bool, String, Option<String>) {

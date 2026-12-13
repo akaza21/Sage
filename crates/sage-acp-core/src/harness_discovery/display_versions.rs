@@ -168,16 +168,17 @@ pub(crate) fn enrich_installed_harness_versions_each(
     cache: &DisplayVersionCache,
     on_each: impl Fn(&InstalledHarness) + Sync,
 ) -> Vec<InstalledHarness> {
-    let identities = present
-        .iter()
-        .filter_map(|harness| display_file_identity(&harness.executable))
-        .collect::<HashSet<_>>();
-    cache.retain(&identities);
-    each_probed(
+    let probed = each_probed(
         present,
         |harness| display_version(harness, cache, false),
         on_each,
-    )
+    );
+    let mut identities = HashSet::new();
+    for harness in &probed {
+        collect_harness_identities(harness, false, &mut identities);
+    }
+    cache.retain(&identities);
+    probed
 }
 
 pub fn enrich_installed_harness_versions_each_with_sources(
@@ -185,52 +186,143 @@ pub fn enrich_installed_harness_versions_each_with_sources(
     cache: &DisplayVersionCache,
     on_each: impl Fn(&(InstalledHarness, DiscoverySource)) + Sync,
 ) -> Vec<(InstalledHarness, DiscoverySource)> {
-    let identities = present
-        .iter()
-        .filter_map(|(harness, source)| {
-            let is_override = *source == DiscoverySource::Override;
-            let target = known_harness_spec(harness.id).and_then(|spec| {
-                probe_target_for_source(spec.executable, &harness.executable, is_override)
-            });
-            target
-                .as_deref()
-                .and_then(display_file_identity)
-                .or_else(|| display_file_identity(&harness.executable))
-        })
-        .collect::<HashSet<_>>();
+    let probed = each_probed_with_sources(
+        present,
+        |(harness, source)| resolve_harness_version_with_fallback(harness, *source, cache),
+        on_each,
+    );
+    let mut identities = HashSet::new();
+    for (harness, source) in &probed {
+        let is_override = *source == DiscoverySource::Override;
+        collect_harness_identities(harness, is_override, &mut identities);
+    }
     cache.retain(&identities);
-    let source_by_id: HashMap<&'static str, DiscoverySource> = present
-        .iter()
-        .map(|(harness, source)| (harness.id, *source))
-        .collect();
-    let items: Vec<InstalledHarness> = present.iter().map(|(h, _)| h.clone()).collect();
-    each_probed(
-        &items,
-        |harness| {
-            let is_override = source_by_id.get(harness.id) == Some(&DiscoverySource::Override);
-            display_version(harness, cache, is_override)
-        },
-        |probed| {
-            let source = source_by_id
-                .get(probed.id)
-                .copied()
-                .unwrap_or(DiscoverySource::Path);
-            on_each(&(probed.clone(), source));
-        },
-    )
-    .into_iter()
-    .map(|probed| {
-        let source = source_by_id
-            .get(probed.id)
-            .copied()
-            .unwrap_or(DiscoverySource::Path);
-        (probed, source)
-    })
-    .collect()
+    probed
 }
 
-const MAX_CONCURRENT_VERSION_PROBES: usize = 2;
+fn collect_harness_identities(
+    harness: &InstalledHarness,
+    is_override: bool,
+    identities: &mut HashSet<DisplayFileIdentity>,
+) {
+    if let Some(target) = known_harness_spec(harness.id)
+        .and_then(|spec| probe_target_for_source(spec.executable, &harness.executable, is_override))
+        && let Some(id) = display_file_identity(&target)
+    {
+        identities.insert(id);
+    }
+    if let Some(id) = display_file_identity(&harness.executable) {
+        identities.insert(id);
+    }
+}
 
+fn resolve_harness_version_with_fallback(
+    harness: &InstalledHarness,
+    source: DiscoverySource,
+    cache: &DisplayVersionCache,
+) -> (InstalledHarness, DiscoverySource) {
+    let is_override = source == DiscoverySource::Override;
+    if let Some(version) = display_version(harness, cache, is_override) {
+        return (
+            InstalledHarness {
+                version: Some(version),
+                ..harness.clone()
+            },
+            source,
+        );
+    }
+    if !is_override && let Some(spec) = known_harness_spec(harness.id) {
+        let initial_canonical = harness.executable.canonicalize().ok();
+        let env_candidates = candidates::production_candidates_for_spec(spec);
+        let came_from_env = env_candidates.iter().any(|c| {
+            c.executable == harness.executable
+                || initial_canonical
+                    .as_ref()
+                    .is_some_and(|init| c.executable.canonicalize().ok().as_ref() == Some(init))
+        });
+        if came_from_env {
+            for candidate in env_candidates {
+                if candidate.executable == harness.executable {
+                    continue;
+                }
+                if let (Some(init), Ok(cand_canon)) =
+                    (&initial_canonical, candidate.executable.canonicalize())
+                    && *init == cand_canon
+                {
+                    continue;
+                }
+                let alt = InstalledHarness {
+                    id: harness.id,
+                    executable: candidate.executable,
+                    version: None,
+                };
+                if let Some(version) = display_version(&alt, cache, false) {
+                    return (
+                        InstalledHarness {
+                            version: Some(version),
+                            ..alt
+                        },
+                        candidate.source,
+                    );
+                }
+            }
+        }
+    }
+    (
+        InstalledHarness {
+            version: None,
+            ..harness.clone()
+        },
+        source,
+    )
+}
+
+const MAX_CONCURRENT_VERSION_PROBES: usize = 4;
+
+fn each_probed_with_sources(
+    present: &[(InstalledHarness, DiscoverySource)],
+    probe: impl Fn(&(InstalledHarness, DiscoverySource)) -> (InstalledHarness, DiscoverySource) + Sync,
+    on_each: impl Fn(&(InstalledHarness, DiscoverySource)) + Sync,
+) -> Vec<(InstalledHarness, DiscoverySource)> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    if present.is_empty() {
+        return Vec::new();
+    }
+    let (probe, on_each) = (&probe, &on_each);
+    let next = AtomicUsize::new(0);
+    let results: Vec<Mutex<Option<(InstalledHarness, DiscoverySource)>>> =
+        (0..present.len()).map(|_| Mutex::new(None)).collect();
+    let workers = present.len().min(MAX_CONCURRENT_VERSION_PROBES);
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            let next = &next;
+            let results = &results;
+            scope.spawn(move || {
+                loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    if index >= present.len() {
+                        break;
+                    }
+                    let probed = probe(&present[index]);
+                    on_each(&probed);
+                    *results[index]
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(probed);
+                }
+            });
+        }
+    });
+    results
+        .into_iter()
+        .filter_map(|slot| {
+            slot.into_inner()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        })
+        .collect()
+}
+
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn each_probed(
     present: &[InstalledHarness],
     probe: impl Fn(&InstalledHarness) -> Option<String> + Sync,

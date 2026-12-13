@@ -68,12 +68,23 @@ pub(super) fn resolve_launch_effort_choice(
     let Some(effort) = effort.map(str::trim).filter(|e| !e.is_empty()) else {
         return Ok(None);
     };
-    let model = inner
-        .acp
-        .launch_model(admitted, project_root, parsed_model)
-        .ok_or_else(|| {
-            AppError::InvalidRequest("Model metadata unavailable to apply thinking effort.".into())
-        })?;
+    let mut model = inner.acp.launch_model(admitted, project_root, parsed_model);
+    if model.is_none() {
+        let _ = if tokio::runtime::Handle::try_current().is_ok() {
+            tokio::task::block_in_place(|| admitted.launch_models(true))
+        } else {
+            admitted.launch_models(true)
+        };
+        model = inner.acp.launch_model(admitted, project_root, parsed_model);
+    }
+    let Some(model) = model else {
+        tracing::warn!(
+            binding_id = admitted.binding_id(),
+            effort,
+            "model metadata unavailable on cold start; proceeding with default session effort"
+        );
+        return Ok(None);
+    };
     let choice = admitted
         .launch_effort_choice(&model, effort)
         .ok_or_else(|| {
@@ -194,19 +205,21 @@ pub(super) async fn resolve_launch_model_for_session(
     let project_id = &roots.project_id;
     let project_generation = roots.generation;
     if !admitted.has_model_discovery().unwrap_or(false) {
-        if (requested.is_some() || effort_requested) && admitted.launch_models(false).is_none() {
+        let cold_models = admitted
+            .launch_models(false)
+            .is_none_or(|models| models.is_empty());
+        if (requested.is_some() || effort_requested) && cold_models {
             let probed = tokio::task::block_in_place(|| admitted.launch_models(true));
             let resolved = match (&requested, probed.as_deref()) {
-                (Some(req), Some(models))
-                    if sage_domain::harness::ModelOption::launched(models, Some(req.as_str()))
-                        .is_some() =>
-                {
-                    requested
+                (Some(req), Some(models)) if !models.is_empty() => {
+                    sage_domain::harness::ModelOption::launched(models, Some(req.as_str()))
+                        .and(requested)
                 }
-                (Some(_), _) => None,
+                (Some(_), _) => requested,
                 (None, _) => None,
             };
-            return Ok((resolved, probed.is_some()));
+            let refreshed = probed.as_ref().is_some_and(|m| !m.is_empty());
+            return Ok((resolved, refreshed));
         }
         return Ok((requested, false));
     }

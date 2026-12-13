@@ -1,0 +1,368 @@
+//! Archived chats card and off-UI-thread stale/archived cleanup actions for `settings/data_page.rs`.
+
+use gpui::{
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, div,
+    prelude::FluentBuilder, px,
+};
+use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
+
+use super::SettingsView;
+use super::ui::{action_button, divider, segment_pill, status_badge, subcard};
+use crate::theme::SagePalette;
+
+const ARCHIVED_PAGE_SIZE: usize = 50;
+
+struct ArchivedRow {
+    project_id: String,
+    project_name: String,
+    chat_id: String,
+    title: String,
+}
+
+pub(super) fn render_archived_chats_card(
+    view: &SettingsView,
+    palette: SagePalette,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    let (scopes, all_rows) = {
+        let s = view.state.read(cx);
+        let mut scopes: Vec<(Option<String>, String)> = vec![(None, "All".to_owned())];
+        let mut rows = Vec::new();
+        for p in &s.projects {
+            if !p.rail_archived.is_empty() {
+                scopes.push((Some(p.id.clone()), p.name.clone()));
+                for chat in &p.rail_archived {
+                    rows.push(ArchivedRow {
+                        project_id: p.id.clone(),
+                        project_name: p.name.clone(),
+                        chat_id: chat.id.clone(),
+                        title: chat.title.clone(),
+                    });
+                }
+            }
+        }
+        let mut has_unscoped = false;
+        for u in &s.unscoped_chats {
+            for chat in &u.rail_archived {
+                has_unscoped = true;
+                rows.push(ArchivedRow {
+                    project_id: u.id.clone(),
+                    project_name: "Chats without a project".to_owned(),
+                    chat_id: chat.id.clone(),
+                    title: chat.title.clone(),
+                });
+            }
+        }
+        if has_unscoped {
+            scopes.push((
+                Some("__unscoped__".to_owned()),
+                "Chats without a project".to_owned(),
+            ));
+        }
+        (scopes, rows)
+    };
+
+    let filtered: Vec<ArchivedRow> = all_rows
+        .into_iter()
+        .filter(|row| match view.archived_scope.as_deref() {
+            None => true,
+            Some("__unscoped__") => row.project_name == "Chats without a project",
+            Some(pid) => row.project_id == pid,
+        })
+        .collect();
+    let total = filtered.len();
+    let total_pages = total.div_ceil(ARCHIVED_PAGE_SIZE).max(1);
+    let page = view.archived_page.min(total_pages - 1);
+    let start = page * ARCHIVED_PAGE_SIZE;
+    let slice: Vec<ArchivedRow> = filtered
+        .into_iter()
+        .skip(start)
+        .take(ARCHIVED_PAGE_SIZE)
+        .collect();
+    let busy = view.archived_busy;
+
+    subcard(palette)
+        .gap_2p5()
+        .child(
+            h_flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_semibold()
+                        .text_color(palette.text_primary)
+                        .child("Archived Chats"),
+                )
+                .child(status_badge(
+                    format!("{total} archived"),
+                    palette.row_selected,
+                    palette.text_secondary,
+                )),
+        )
+        .when(scopes.len() > 1, |card| {
+            card.child(h_flex().flex_wrap().gap(px(4.0)).children(
+                scopes.into_iter().enumerate().map(|(idx, (id, label))| {
+                    let active = view.archived_scope == id;
+                    segment_pill(
+                        format!("arch-scope-{idx}"),
+                        label,
+                        None,
+                        active,
+                        palette,
+                        cx.listener(move |this, _, _, cx| {
+                            this.archived_scope = id.clone();
+                            this.archived_page = 0;
+                            this.confirm_delete_archived = None;
+                            cx.notify();
+                        }),
+                    )
+                }),
+            ))
+        })
+        .child(divider(palette))
+        .when(slice.is_empty(), |card| {
+            card.child(
+                div()
+                    .py_2()
+                    .text_xs()
+                    .text_color(palette.text_muted)
+                    .child("No archived chats in this scope."),
+            )
+        })
+        .children(
+            slice
+                .into_iter()
+                .enumerate()
+                .map(|(idx, row)| render_archived_row(row, page, idx, view, busy, palette, cx)),
+        )
+        .when(total_pages > 1, |card| {
+            card.child(divider(palette)).child(
+                h_flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(palette.text_muted)
+                            .child(format!("Page {} of {total_pages}", page + 1)),
+                    )
+                    .child(
+                        h_flex()
+                            .gap(px(6.0))
+                            .child(action_button(
+                                "arch-prev",
+                                "Previous",
+                                IconName::ChevronLeft,
+                                page == 0,
+                                palette,
+                                cx.listener(|this, _, _, cx| {
+                                    this.archived_page = this.archived_page.saturating_sub(1);
+                                    cx.notify();
+                                }),
+                            ))
+                            .child(action_button(
+                                "arch-next",
+                                "Next",
+                                IconName::ChevronRight,
+                                page + 1 >= total_pages,
+                                palette,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.archived_page =
+                                        (this.archived_page + 1).min(total_pages - 1);
+                                    cx.notify();
+                                }),
+                            )),
+                    ),
+            )
+        })
+        .into_any_element()
+}
+
+fn render_archived_row(
+    row: ArchivedRow,
+    page: usize,
+    idx: usize,
+    view: &SettingsView,
+    busy: bool,
+    palette: SagePalette,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    let pid_restore = row.project_id.clone();
+    let cid_restore = row.chat_id.clone();
+    let pid_del = row.project_id.clone();
+    let cid_del = row.chat_id.clone();
+    let confirming = view.confirm_delete_archived.as_ref()
+        == Some(&(row.project_id.clone(), row.chat_id.clone()));
+
+    h_flex()
+        .id(SharedString::from(format!("arch-row-{page}-{idx}")))
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .when(idx > 0, |el| {
+            el.pt_2().border_t_1().border_color(palette.hairline)
+        })
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap(px(1.0))
+                .child(
+                    div()
+                        .text_xs()
+                        .font_medium()
+                        .text_color(palette.text_primary)
+                        .truncate()
+                        .child(if row.title.trim().is_empty() {
+                            "Untitled chat".to_owned()
+                        } else {
+                            row.title
+                        }),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(palette.text_muted)
+                        .truncate()
+                        .child(row.project_name),
+                ),
+        )
+        .child(
+            h_flex()
+                .items_center()
+                .gap(px(6.0))
+                .flex_shrink_0()
+                .child(action_button(
+                    format!("arch-unarchive-{page}-{idx}"),
+                    "Unarchive",
+                    IconName::Undo2,
+                    busy,
+                    palette,
+                    cx.listener(move |this, _, _, cx| {
+                        this.unarchive_chat_from_settings(
+                            pid_restore.clone(),
+                            cid_restore.clone(),
+                            cx,
+                        );
+                    }),
+                ))
+                .when(!confirming, |r| {
+                    let pid_ask = pid_del.clone();
+                    let cid_ask = cid_del.clone();
+                    r.child(action_button(
+                        format!("arch-del-{page}-{idx}"),
+                        "Delete",
+                        IconName::Delete,
+                        busy,
+                        palette,
+                        cx.listener(move |this, _, _, cx| {
+                            this.confirm_delete_archived = Some((pid_ask.clone(), cid_ask.clone()));
+                            cx.notify();
+                        }),
+                    ))
+                })
+                .when(confirming, |r| {
+                    r.child(action_button(
+                        format!("arch-del-ok-{page}-{idx}"),
+                        "Confirm delete",
+                        IconName::Delete,
+                        busy,
+                        palette,
+                        cx.listener(move |this, _, _, cx| {
+                            this.delete_archived_chat_from_settings(
+                                pid_del.clone(),
+                                cid_del.clone(),
+                                cx,
+                            );
+                        }),
+                    ))
+                    .child(action_button(
+                        format!("arch-del-no-{page}-{idx}"),
+                        "Cancel",
+                        IconName::Close,
+                        busy,
+                        palette,
+                        cx.listener(|this, _, _, cx| {
+                            this.confirm_delete_archived = None;
+                            cx.notify();
+                        }),
+                    ))
+                }),
+        )
+        .into_any_element()
+}
+
+impl SettingsView {
+    pub(super) fn unarchive_chat_from_settings(
+        &mut self,
+        project_id: String,
+        chat_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.run_archived_op(
+            move |rt| {
+                rt.restore_chat(&project_id, &chat_id)
+                    .map_err(|e| e.to_string())
+            },
+            "Chat unarchived.",
+            "Unarchive failed",
+            cx,
+        );
+    }
+
+    pub(super) fn delete_archived_chat_from_settings(
+        &mut self,
+        project_id: String,
+        chat_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.run_archived_op(
+            move |rt| {
+                rt.delete_archived_chat(&project_id, &chat_id)
+                    .map_err(|e| e.to_string())
+            },
+            "Archived chat deleted permanently.",
+            "Delete failed",
+            cx,
+        );
+    }
+
+    fn run_archived_op(
+        &mut self,
+        work: impl FnOnce(crate::runtime::BackendRuntime) -> Result<(), String> + Send + 'static,
+        ok_msg: &'static str,
+        err_prefix: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        if self.archived_busy {
+            return;
+        }
+        let runtime = self.state.read(cx).runtime.clone();
+        self.archived_busy = true;
+        self.confirm_delete_archived = None;
+        cx.notify();
+        self.archived_task = Some(cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move { work(runtime) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.archived_busy = false;
+                this.archived_task = None;
+                match res {
+                    Ok(()) => {
+                        this.state.update(cx, |s, cx| {
+                            s.reload_bootstrap();
+                            cx.notify();
+                        });
+                        this.push_pw_toast(ok_msg, false, cx);
+                    }
+                    Err(err) => this.push_pw_toast(format!("{err_prefix}: {err}"), true, cx),
+                }
+                cx.notify();
+            });
+        }));
+    }
+}

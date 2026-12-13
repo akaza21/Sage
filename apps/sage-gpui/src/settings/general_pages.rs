@@ -1,17 +1,16 @@
-//! Editor, Chats, and Data pages for the 10-page unified `SettingsView`.
+//! Editor page and shared Editor/Title/Layout persistence actions for `SettingsView`.
 
 use std::collections::BTreeMap;
 
-use gpui::{AnyElement, ClipboardItem, Context, IntoElement, ParentElement, Styled, div};
-use gpui_component::{ActiveTheme as _, IconName, StyledExt as _, h_flex, v_flex};
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled};
+use gpui_component::v_flex;
 use sage_domain::chat::{AGENT_SIDEBAR_BOUNDS, EDITOR_TOOL_RAIL_BOUNDS, WorkbenchWindowMode};
 use sage_workbench_store::EditorValue;
 use serde_json::json;
 
 use super::SettingsView;
 use super::ui::{
-    action_button, divider, meta_kv, section_header, segment_pill, segmented_bar, setting_row,
-    subcard, switch_control,
+    divider, section_header, segment_pill, segmented_bar, setting_row, subcard, switch_control,
 };
 use crate::theme::SagePalette;
 
@@ -160,168 +159,6 @@ fn editor_bool_row(
             }),
         ),
     )
-}
-
-pub(super) fn render_chats(
-    view: &SettingsView,
-    palette: SagePalette,
-    cx: &mut Context<SettingsView>,
-) -> AnyElement {
-    let (show_timestamps, show_badges, auto_pin) = {
-        let s = view.state.read(cx);
-        (
-            s.sidebar_show_timestamps,
-            s.sidebar_show_badges,
-            s.sidebar_auto_pin,
-        )
-    };
-    let titles_on = view.title_prefs.enabled;
-
-    v_flex()
-        .gap_4()
-        .child(section_header(
-            "Chats",
-            "Automatic chat titles and Agent sidebar display behavior.",
-            palette,
-        ))
-        .child(subcard(palette).child(setting_row(
-            "Auto-Generate Chat Titles",
-            "Summarize new conversations into concise sidebar titles automatically.",
-            palette,
-            switch_control(
-                "chats-auto-titles",
-                titles_on,
-                palette,
-                cx.listener(move |this, _, _, cx| {
-                    this.set_title_enabled(!titles_on, cx);
-                }),
-            ),
-        )))
-        .child(
-            subcard(palette)
-                .gap_3()
-                .child(setting_row(
-                    "Sidebar Timestamps",
-                    "Show relative last-updated timestamps on Agent sidebar chat rows.",
-                    palette,
-                    switch_control(
-                        "chats-sidebar-timestamps",
-                        show_timestamps,
-                        palette,
-                        cx.listener(|this, _, _, cx| {
-                            this.state.update(cx, |s, cx| {
-                                s.sidebar_show_timestamps = !s.sidebar_show_timestamps;
-                                s.persist_agent_rail_view();
-                                cx.notify();
-                            });
-                        }),
-                    ),
-                ))
-                .child(divider(palette))
-                .child(setting_row(
-                    "Sidebar Status Badges",
-                    "Show running, approval, and unread status indicators on chat rows.",
-                    palette,
-                    switch_control(
-                        "chats-sidebar-badges",
-                        show_badges,
-                        palette,
-                        cx.listener(|this, _, _, cx| {
-                            this.state.update(cx, |s, cx| {
-                                s.sidebar_show_badges = !s.sidebar_show_badges;
-                                s.persist_agent_rail_view();
-                                cx.notify();
-                            });
-                        }),
-                    ),
-                ))
-                .child(divider(palette))
-                .child(setting_row(
-                    "Auto-Pin Active Chats",
-                    "Automatically pin chats to the top of the sidebar when you send a message.",
-                    palette,
-                    switch_control(
-                        "chats-sidebar-auto-pin",
-                        auto_pin,
-                        palette,
-                        cx.listener(|this, _, _, cx| {
-                            this.state.update(cx, |s, cx| {
-                                s.sidebar_auto_pin = !s.sidebar_auto_pin;
-                                s.persist_agent_rail_view();
-                                cx.notify();
-                            });
-                        }),
-                    ),
-                )),
-        )
-        .into_any_element()
-}
-
-pub(super) fn render_data(
-    view: &SettingsView,
-    palette: SagePalette,
-    cx: &mut Context<SettingsView>,
-) -> AnyElement {
-    let mono = cx.theme().mono_font_family.clone();
-    let profile_dir = view.profile_dir.clone();
-    let copy_dir = profile_dir.clone();
-    let profile_path = std::path::Path::new(&profile_dir);
-    let db_path = profile_path.join("sage.db").display().to_string();
-    let settings_db = profile_path.join("settings.db").display().to_string();
-
-    v_flex()
-        .gap_4()
-        .child(section_header(
-            "Data",
-            "Local SQLite durable truth storage and persisted workbench layout.",
-            palette,
-        ))
-        .child(
-            subcard(palette)
-                .gap_2p5()
-                .child(
-                    h_flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_semibold()
-                                .text_color(palette.text_primary)
-                                .child("Profile Storage"),
-                        )
-                        .child(action_button(
-                            "data-copy-profile",
-                            "Copy path",
-                            IconName::Copy,
-                            false,
-                            palette,
-                            cx.listener(move |this, _, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(copy_dir.clone()));
-                                this.push_pw_toast("Copied profile directory path.", false, cx);
-                            }),
-                        )),
-                )
-                .child(divider(palette))
-                .child(meta_kv("Profile Directory", profile_dir, palette, &mono))
-                .child(meta_kv("Workbench DB", db_path, palette, &mono))
-                .child(meta_kv("Settings DB", settings_db, palette, &mono)),
-        )
-        .child(subcard(palette).child(setting_row(
-            "Reset Workbench Layout",
-            "Restore default sidebar widths, right pane state, and Agent view mode.",
-            palette,
-            action_button(
-                "data-reset-layout",
-                "Reset layout",
-                IconName::Undo2,
-                false,
-                palette,
-                cx.listener(|this, _, _, cx| this.reset_workbench_layout(cx)),
-            ),
-        )))
-        .into_any_element()
 }
 
 impl SettingsView {

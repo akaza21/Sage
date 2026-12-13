@@ -1,49 +1,70 @@
 use super::version_probe::StreamOutput;
 use super::{HarnessExecutable, HarnessVersion};
 
+const MAX_VERSION_SCAN_LINES: usize = 16;
+const MAX_VERSION_LINE_BYTES: usize = 256;
+
 pub(crate) fn parse_harness_display_version(
     harness: HarnessExecutable,
     output: &StreamOutput,
 ) -> Option<String> {
-    let version = parse_harness_version_text(harness, output)?;
-    if harness == HarnessExecutable::Codex && valid_codex_prerelease(&version) {
-        return Some(version);
-    }
-    if harness == HarnessExecutable::CursorAgent {
-        return parse_date_build(&version).map(|version| version.to_string());
-    }
-    parse_version(&version).map(|version| version.to_string())
+    let text = std::str::from_utf8(&output.bytes).ok()?;
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .take(MAX_VERSION_SCAN_LINES)
+        .find_map(|line| parse_harness_version_line(harness, line))
 }
 
-fn parse_harness_version_text(harness: HarnessExecutable, output: &StreamOutput) -> Option<String> {
-    let output = std::str::from_utf8(&output.bytes).ok()?.trim();
-    if output.is_empty() || output.len() > 256 || output.lines().count() != 1 {
+fn parse_harness_version_line(harness: HarnessExecutable, line: &str) -> Option<String> {
+    if line.is_empty() || line.len() > MAX_VERSION_LINE_BYTES {
         return None;
     }
     let version = match harness {
-        HarnessExecutable::Antigravity => output
-            .strip_prefix("agy ")
-            .or_else(|| output.strip_prefix("antigravity "))
-            .unwrap_or(output),
-        HarnessExecutable::Codex => output.strip_prefix("codex-cli ")?,
-        HarnessExecutable::Claude => output.strip_suffix(" (Claude Code)")?,
-        HarnessExecutable::Pi | HarnessExecutable::Gemini | HarnessExecutable::OpenCode => output,
-        HarnessExecutable::OhMyPi => output.strip_prefix("omp ")?,
-        HarnessExecutable::CursorAgent => output,
-    };
-    Some(version.to_owned())
+        HarnessExecutable::Antigravity => strip_prefix_ascii_ci(line, "agy ")
+            .or_else(|| strip_prefix_ascii_ci(line, "antigravity "))
+            .unwrap_or(line),
+        HarnessExecutable::Codex => strip_prefix_ascii_ci(line, "codex-cli ")?,
+        HarnessExecutable::Claude => strip_suffix_ascii_ci(line, " (Claude Code)")?,
+        HarnessExecutable::Pi | HarnessExecutable::Gemini | HarnessExecutable::OpenCode => line,
+        HarnessExecutable::OhMyPi => strip_prefix_ascii_ci(line, "omp ")?,
+        HarnessExecutable::CursorAgent => line,
+    }
+    .trim();
+    if harness == HarnessExecutable::CursorAgent
+        && let Some(date_build) = parse_date_build(version)
+    {
+        return Some(date_build.to_string());
+    }
+    parse_semver_with_optional_prerelease(version)
 }
 
-fn valid_codex_prerelease(value: &str) -> bool {
-    let Some((base, suffix)) = value.split_once('-') else {
-        return false;
-    };
-    parse_version(base).is_some()
-        && !suffix.is_empty()
-        && suffix.len() <= 64
-        && suffix
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'.' || byte == b'-')
+fn strip_prefix_ascii_ci<'a>(value: &'a str, prefix: &str) -> Option<&'a str> {
+    let head = value.get(..prefix.len())?;
+    head.eq_ignore_ascii_case(prefix)
+        .then(|| &value[prefix.len()..])
+}
+
+fn strip_suffix_ascii_ci<'a>(value: &'a str, suffix: &str) -> Option<&'a str> {
+    let split = value.len().checked_sub(suffix.len())?;
+    let tail = value.get(split..)?;
+    tail.eq_ignore_ascii_case(suffix).then(|| &value[..split])
+}
+
+fn parse_semver_with_optional_prerelease(value: &str) -> Option<String> {
+    if let Some((base, suffix)) = value.split_once('-') {
+        let parsed = parse_version(base)?;
+        if !suffix.is_empty()
+            && suffix.len() <= 64
+            && suffix
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'.' || byte == b'-')
+        {
+            return Some(format!("{parsed}-{suffix}"));
+        }
+        return None;
+    }
+    parse_version(value).map(|version| version.to_string())
 }
 
 fn parse_date_build(value: &str) -> Option<HarnessVersion> {

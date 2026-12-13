@@ -411,3 +411,40 @@ fn phase_one_presence_stays_detecting_and_version_cache_persists_valid_entries()
     );
     assert_ne!(after_mutate[0].0.version.as_deref(), Some("1.5.30"));
 }
+
+#[test]
+fn claude_npm_js_shim_and_opencode_native_binary_admission_contracts() {
+    let dir = TestTempDir::new("sage-cat-shims");
+
+    #[cfg(windows)]
+    {
+        let pkg = dir.join("node_modules/@anthropic-ai/claude-code");
+        write_file(
+            &pkg.join("package.json"),
+            br#"{"name":"@anthropic-ai/claude-code","version":"2.1.320","bin":{"claude":"./cli.js"}}"#,
+        );
+        write_file(
+            &pkg.join("cli.js"),
+            b"console.log('2.1.320 (Claude Code)');",
+        );
+        let shim = dir.join("CLAUDE.CMD");
+        write_file(&shim, b"@echo off\r\n");
+        assert_eq!(
+            sage_harness_catalog::native_claude_executable(&shim),
+            Some(shim)
+        );
+    }
+
+    let opencode_bin = dir.join(if cfg!(windows) {
+        "opencode.exe"
+    } else {
+        "opencode"
+    });
+    write_file(&opencode_bin, b"native-opencode-binary");
+    let reg = sage_binding_acp::OpenCodeBindingRegistration::startup();
+    reg.apply_discovery(Some(&item("opencode", opencode_bin, Some("1.18.21"))));
+    assert!(
+        reg.is_available(),
+        "OpenCode must admit native opencode executable directly"
+    );
+}

@@ -1,10 +1,15 @@
-//! `Your ACP agents` section inside Settings -> Harnesses (up to 4 custom stdio ACP agents).
+//! `Your ACP agents` section inside Settings -> Harnesses (up to 4 custom stdio ACP agents)
+//! with Edit support, multiline one-argument-per-line editing, and secret/platform guidance.
 
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, div,
     prelude::FluentBuilder, px,
 };
-use gpui_component::{IconName, Sizable as _, StyledExt as _, h_flex, input::Input, v_flex};
+use gpui_component::{
+    IconName, Sizable as _, StyledExt as _, h_flex,
+    input::{Input, Textarea},
+    v_flex,
+};
 use sage_acp_core::MAX_CUSTOM_ACP_AGENTS;
 
 use super::SettingsView;
@@ -37,7 +42,7 @@ pub(super) fn render_custom_acp_section(
                                 .font_semibold()
                                 .text_color(palette.text_secondary)
                                 .child(format!(
-                                    "Your ACP Agents ({}/{MAX_CUSTOM_ACP_AGENTS})",
+                                    "YOUR ACP AGENTS ({}/{MAX_CUSTOM_ACP_AGENTS})",
                                     agents.len()
                                 )),
                         )
@@ -54,10 +59,8 @@ pub(super) fn render_custom_acp_section(
                         IconName::Plus,
                         busy,
                         palette,
-                        cx.listener(|this, _, _, cx| {
-                            this.editing_custom_acp_id = None;
-                            this.custom_acp_form_open = true;
-                            cx.notify();
+                        cx.listener(|this, _, window, cx| {
+                            this.open_new_custom_acp_form(window, cx);
                         }),
                     ))
                 }),
@@ -152,7 +155,11 @@ pub(super) fn render_custom_acp_section(
                                 div()
                                     .text_xs()
                                     .text_color(palette.text_muted)
-                                    .child("Executable Path (absolute)"),
+                                    .child(if cfg!(windows) {
+                                        "Executable Path (absolute local .exe)"
+                                    } else {
+                                        "Executable Path (absolute local executable)"
+                                    }),
                             )
                             .child(
                                 h_flex()
@@ -187,11 +194,35 @@ pub(super) fn render_custom_acp_section(
                                     )),
                             ),
                     )
-                    .child(field_box(
-                        "Arguments (optional, space-separated)",
-                        &view.custom_acp_args_input,
-                        palette,
-                    ))
+                    .child(
+                        v_flex()
+                            .gap(px(4.0))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(palette.text_muted)
+                                    .child("Arguments (optional, one argument per line)"),
+                            )
+                            .child(
+                                div()
+                                    .px_2()
+                                    .py(px(4.0))
+                                    .rounded(px(7.0))
+                                    .bg(palette.composer)
+                                    .border_1()
+                                    .border_color(palette.hairline_strong)
+                                    .child(
+                                        Textarea::new(&view.custom_acp_args_input)
+                                            .appearance(false)
+                                            .bordered(false),
+                                    ),
+                            )
+                            .child(
+                                div().text_xs().text_color(palette.text_dim).child(
+                                    "Do not put API keys or tokens here; pass environment variable names below.",
+                                ),
+                            ),
+                    )
                     .child(field_box(
                         "Pass-through Env Var Names (optional, comma-separated)",
                         &view.custom_acp_env_input,

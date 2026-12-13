@@ -37,15 +37,29 @@ fn admit_discovered_codex_with_inputs(
     candidate: Option<sage_acp_core::InstalledHarness>,
     inputs: Arc<dyn ObservedLaunchInputs>,
 ) -> bool {
-    candidate.is_some_and(|candidate| {
-        sage_acp_core::revalidate_harness_version(candidate.id, &candidate.executable).is_some_and(
-            |version| {
-                registration
-                    .authenticate_observed_with_inputs(candidate.executable, version, inputs)
-                    .is_ok()
-            },
-        )
-    })
+    let Some(candidate) = candidate else {
+        registration.clear_absent();
+        return false;
+    };
+    if let Some(existing) = registration.admitted()
+        && existing.is_observed()
+        && existing.revalidate().is_ok()
+        && candidate.executable.canonicalize().ok().as_deref()
+            == Some(existing.entrypoint().path.as_path())
+        && candidate.version.as_deref() == Some(existing.harness_version())
+    {
+        return true;
+    }
+    let admitted = sage_acp_core::revalidate_harness_version(candidate.id, &candidate.executable)
+        .is_some_and(|version| {
+            registration
+                .authenticate_observed_with_inputs(candidate.executable, version, inputs)
+                .is_ok()
+        });
+    if !admitted {
+        registration.clear_absent();
+    }
+    admitted
 }
 
 #[cfg(test)]
@@ -226,6 +240,60 @@ mod tests {
             Arc::new(environment_tests::TestLaunchInputs::default()),
         ));
         assert!(!registration.is_available());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn absent_candidate_clears_admitted_state_and_shim_without_sibling_node_modules_admits() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!("sage-codex-clear-{nonce}"));
+        fs::create_dir_all(&directory).unwrap();
+        #[cfg(windows)]
+        let executable = directory.join("codex.cmd");
+        #[cfg(not(windows))]
+        let executable = directory.join("codex");
+        #[cfg(windows)]
+        sage_test_support::test_executable::write(
+            &executable,
+            format!("@echo off\r\necho {}\r\n", version_line("codex-cli")),
+        )
+        .unwrap();
+        #[cfg(not(windows))]
+        {
+            sage_test_support::test_executable::write(
+                &executable,
+                format!("#!/bin/sh\necho {}\n", version_line("codex-cli")),
+            )
+            .unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            let mut permissions = fs::metadata(&executable).unwrap().permissions();
+            permissions.set_mode(0o700);
+            fs::set_permissions(&executable, permissions).unwrap();
+        }
+        let registration = CodexBindingRegistration::unavailable_for_test();
+        assert!(admit_discovered_codex_with_inputs(
+            &registration,
+            Some(sage_acp_core::InstalledHarness {
+                id: "codex",
+                executable,
+                version: Some(PINNED_CODEX_VERSION.into()),
+            }),
+            Arc::new(environment_tests::TestLaunchInputs::default()),
+        ));
+        assert!(registration.is_available());
+
+        assert!(!admit_discovered_codex_with_inputs(
+            &registration,
+            None,
+            Arc::new(environment_tests::TestLaunchInputs::default()),
+        ));
+        assert!(
+            !registration.is_available(),
+            "uninstalling Codex or removing override must clear Admitted state"
+        );
         fs::remove_dir_all(directory).unwrap();
     }
 }
