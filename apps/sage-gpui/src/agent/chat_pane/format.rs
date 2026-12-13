@@ -138,6 +138,56 @@ impl ToolFamily {
     }
 }
 
+pub use super::tool_detail::{extract_file_target_hint, format_file_tool_display};
+
+/// Returns `true` when a tool label denotes an MCP tool call (including legacy `Execute`
+/// projections whose title starts with `MCP Tool `, `mcp:`, or `mcp/`).
+pub fn is_mcp_tool_label(label: &str) -> bool {
+    let trimmed = label.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    lower.starts_with("mcp tool ")
+        || lower.starts_with("mcp:")
+        || lower.starts_with("mcp/")
+        || lower == "mcp tool"
+}
+
+/// Strips a redundant leading `"MCP Tool "` prefix (case-insensitive) from an MCP tool label.
+pub fn strip_mcp_prefix(label: &str) -> &str {
+    let trimmed = label.trim();
+    if trimmed.len() >= 9 && trimmed[..9].eq_ignore_ascii_case("mcp tool ") {
+        let rest = trimmed[9..].trim();
+        if !rest.is_empty() {
+            return rest;
+        }
+    }
+    trimmed
+}
+
+/// Formats a single-line header for a shell or MCP-classified `Execute` tool call.
+/// Returns `(display_line, is_multiline)`. Never prepends `$ ` for MCP tools.
+pub fn format_shell_header_line(label: &str, is_mcp: bool) -> (String, bool) {
+    let mut lines = label.lines().map(str::trim).filter(|l| !l.is_empty());
+    if is_mcp {
+        match (lines.next(), lines.next()) {
+            (Some(first), Some(_)) => (format!("{} …", strip_mcp_prefix(first)), true),
+            (Some(first), None) => (strip_mcp_prefix(first).to_owned(), false),
+            (None, _) => ("MCP tool".to_owned(), false),
+        }
+    } else {
+        match (lines.next(), lines.next()) {
+            (Some(first), Some(_)) => {
+                let cmd = first.strip_prefix("$ ").unwrap_or(first);
+                (format!("$ {cmd} …"), true)
+            }
+            (Some(first), None) => {
+                let cmd = first.strip_prefix("$ ").unwrap_or(first);
+                (format!("$ {cmd}"), false)
+            }
+            (None, _) => ("$ (command)".to_owned(), false),
+        }
+    }
+}
+
 pub fn tool_family(p: &ToolPresentation) -> ToolFamily {
     match p {
         ToolPresentation::Edit { .. }
@@ -147,9 +197,15 @@ pub fn tool_family(p: &ToolPresentation) -> ToolFamily {
         | ToolPresentation::Search { .. }
         | ToolPresentation::ImageView { .. } => ToolFamily::Explored,
         ToolPresentation::WebSearch { .. } | ToolPresentation::Fetch { .. } => ToolFamily::Web,
+        ToolPresentation::Execute { label, .. } if is_mcp_tool_label(label.as_str()) => {
+            ToolFamily::Mcp
+        }
         ToolPresentation::Execute { .. } => ToolFamily::Shell,
         ToolPresentation::Subagent { .. } => ToolFamily::Subagents,
         ToolPresentation::Mcp { .. } => ToolFamily::Mcp,
+        ToolPresentation::Other { label, .. } if is_mcp_tool_label(label.as_str()) => {
+            ToolFamily::Mcp
+        }
         ToolPresentation::Think { .. }
         | ToolPresentation::SwitchMode { .. }
         | ToolPresentation::Other { .. } => ToolFamily::Other,

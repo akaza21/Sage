@@ -60,7 +60,7 @@ pub(super) fn access_mode_icon(mode: SessionAccessMode) -> AssetIcon {
         SessionAccessMode::WorkspaceWrite | SessionAccessMode::AcceptEdits => AssetIcon::Pencil,
         SessionAccessMode::Plan => AssetIcon::Lightbulb,
         SessionAccessMode::Auto => AssetIcon::ShieldCheck,
-        SessionAccessMode::FullAccess => AssetIcon::CircleAlert,
+        SessionAccessMode::FullAccess => AssetIcon::ShieldAlert,
     }
 }
 

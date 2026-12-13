@@ -1,14 +1,21 @@
-//! Black-box contract tests for Transcript approvals & native Goal command dispatch.
+//! Black-box contract tests for Transcript approvals, tool-call presentation formatting, and Goal dispatch.
 //!
 //! Contracts locked in:
-//! 1. `build_approval_options(None)` offers `AllowOnce`, `ALLOW_ALWAYS`, and `DENY` (Browser / unspecified option kinds), while `Some(&[])` offers `DENY` only and `Some(&[AllowOnce])` offers `AllowOnce` + `DENY`.
+//! 1. `build_approval_options(None)` offers `AllowOnce`, `ALLOW_ALWAYS`, and `DENY`, while `Some(&[])` offers `DENY` only and `Some(&[AllowOnce])` offers `AllowOnce` + `DENY`.
 //! 2. `BackendRuntime::build_goal_command_prompt` translates a `GoalCommand` into a protocol `Prompt` preserving `command_revision` and builtin `CommandMark`.
+//! 3. MCP-labeled tool calls classify into `ToolFamily::Mcp` without `$ ` shell prefixes, and generic `"Read file"` rows resolve concise targets from unavailable locations or `input_summary`.
 
 use sage_acp_core::{CommandSource, GoalCommand};
-use sage_acp_protocol::contract::RequiredText;
-use sage_acp_protocol::intent::PermissionOptionKind;
+use sage_acp_protocol::contract::{BoundedVec, RequiredText, SafeText};
+use sage_acp_protocol::intent::{
+    PermissionOptionKind, SafeResourceLocation, UnavailableResourceReason,
+};
 use sage_acp_protocol::permissions::PermissionDecision;
+use sage_acp_store::ToolPresentation;
 use sage_gpui::agent::build_approval_options;
+use sage_gpui::agent::transcript_format::{
+    ToolFamily, format_file_tool_display, format_shell_header_line, is_mcp_tool_label, tool_family,
+};
 use sage_gpui::runtime::BackendRuntime;
 
 #[test]
@@ -54,4 +61,61 @@ fn goal_command_prompt_dispatch_contract() {
     let mark = prompt.command.expect("builtin command mark required");
     assert_eq!(mark.name, "goal");
     assert_eq!(mark.source, CommandSource::Builtin);
+}
+
+#[test]
+fn mcp_and_file_tool_display_contracts() {
+    let mcp_exec = ToolPresentation::Execute {
+        label: SafeText::new("label", "MCP Tool sage_list_artifacts").unwrap(),
+        summary: None,
+        cwd: None,
+        exit_code: None,
+        output_tail: None,
+        output_truncated: false,
+        output_head: None,
+        output_total_bytes: None,
+        output_omitted_bytes: None,
+        output_omitted_lines: None,
+        output_spill: None,
+        resources: BoundedVec::new("resources", vec![]).unwrap(),
+        activity: Default::default(),
+    };
+    assert!(is_mcp_tool_label("MCP Tool sage_list_artifacts"));
+    assert_eq!(tool_family(&mcp_exec), ToolFamily::Mcp);
+    assert_eq!(
+        format_shell_header_line("MCP Tool desktop_version", true),
+        ("desktop_version".to_owned(), false)
+    );
+    assert_eq!(
+        format_shell_header_line("$ git status", false),
+        ("$ git status".to_owned(), false)
+    );
+
+    let unavailable = vec![SafeResourceLocation::Unavailable {
+        reason: UnavailableResourceReason::Foreign,
+        label: SafeText::new("label", r"C:\Users\Pragyash\notes\plan.md").unwrap(),
+        display_resource: None,
+    }];
+    assert_eq!(
+        format_file_tool_display("Read file", "Read", &unavailable, None),
+        "Read …/Pragyash/notes/plan.md"
+    );
+    assert_eq!(
+        format_file_tool_display(
+            "Read file",
+            "Read",
+            &[],
+            Some(r#"{"path":"apps/sage-gpui/src/main.rs"}"#),
+        ),
+        "Read apps/sage-gpui/src/main.rs"
+    );
+    assert_eq!(
+        format_file_tool_display(
+            "Read file",
+            "Reading",
+            &[],
+            Some("TargetFile=src/lib.rs, limit=50"),
+        ),
+        "Reading src/lib.rs"
+    );
 }

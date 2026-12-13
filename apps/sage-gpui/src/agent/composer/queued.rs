@@ -2,9 +2,10 @@
 
 use gpui::{
     AnyElement, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, deferred, div, prelude::*, px,
+    StatefulInteractiveElement, Styled, deferred, div, hsla, prelude::*, px,
 };
-use gpui_component::h_flex;
+use gpui_component::{Icon, h_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::access_mode::SessionAccessMode;
 
 use super::popovers::popover_shell;
@@ -148,44 +149,74 @@ pub(super) fn render_full_access_confirm(
         composer.clone(),
         chat_key.to_owned(),
     );
+    let hover_bg = palette.row_hover;
+    let hover_border = palette.hairline_strong;
+    let hover_text = palette.text_primary;
+    let warn_hover = palette.warning.opacity(0.9);
+    let sheen = if palette.is_dark {
+        hsla(0.0, 0.0, 1.0, 0.14)
+    } else {
+        hsla(0.0, 0.0, 0.0, 0.12)
+    };
     popover_shell(palette)
         .w(px(360.0))
         .max_w_full()
         .p(px(12.0))
         .gap(px(8.0))
         .child(
-            div()
-                .text_size(px(13.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(palette.warning)
-                .child("Allow full unrestricted access?"),
+            h_flex()
+                .gap(px(7.0))
+                .items_center()
+                .child(
+                    Icon::new(AssetIcon::ShieldAlert)
+                        .size(px(15.0))
+                        .text_color(palette.warning),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .text_size(px(13.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(palette.warning)
+                        .child("Allow full unrestricted access?"),
+                ),
         )
         .child(
             div()
                 .text_size(px(12.0))
+                .line_height(px(17.0))
                 .text_color(palette.text_secondary)
                 .whitespace_normal()
                 .child(format!(
-                    "{harness_name} will run shell commands and edit files without asking for approval."
+                    "{harness_name} will run shell commands, edit files, and call MCP tools without asking for approval."
                 )),
         )
         .child(
             h_flex()
                 .justify_end()
-                .gap(px(6.0))
+                .gap(px(8.0))
                 .pt(px(4.0))
                 .child(
                     div()
                         .id(SharedString::from(format!("acc-full-no-{slot_tag}")))
                         .h(px(28.0))
-                        .px(px(12.0))
-                        .rounded(px(7.0))
-                        .bg(palette.fill_soft)
+                        .px(px(11.0))
+                        .rounded(px(6.0))
+                        .border_1()
+                        .border_color(palette.hairline)
                         .flex()
                         .items_center()
                         .cursor_pointer()
                         .text_size(px(12.0))
-                        .text_color(palette.text_primary)
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(palette.text_secondary)
+                        .hover(move |s| {
+                            s.bg(hover_bg)
+                                .border_color(hover_border)
+                                .text_color(hover_text)
+                        })
                         .on_click(move |_, _, cx| {
                             cancel_c.update(cx, |c, cx| {
                                 c.confirm_full_access = false;
@@ -199,14 +230,17 @@ pub(super) fn render_full_access_confirm(
                         .id(SharedString::from(format!("acc-full-yes-{slot_tag}")))
                         .h(px(28.0))
                         .px(px(12.0))
-                        .rounded(px(7.0))
+                        .rounded(px(6.0))
                         .bg(palette.warning)
+                        .border_1()
+                        .border_color(sheen)
                         .flex()
                         .items_center()
                         .cursor_pointer()
                         .text_size(px(12.0))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(palette.text_inverse)
+                        .hover(move |s| s.bg(warn_hover))
                         .on_click(move |_, win, cx| {
                             ok_st.update(cx, |s, cx| {
                                 s.select_access_mode_for_chat(

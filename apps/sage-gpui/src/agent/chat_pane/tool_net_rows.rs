@@ -1,12 +1,16 @@
-//! Structured MCP and Web/Fetch tool row renderers with live shimmer and failure output.
+//! Structured MCP, Web/Fetch, and generic Tool row renderers with expandable Input/Output drawers.
 
-use gpui::{AnyElement, FontWeight, IntoElement, ParentElement, Styled, div, prelude::*, px};
-use gpui_component::{Icon, h_flex, v_flex};
+use gpui::{
+    AnyElement, FontWeight, InteractiveElement, ParentElement, SharedString, Styled, div,
+    prelude::*, px,
+};
+use gpui_component::{Icon, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::lifecycle::ToolState;
 
+use super::format::{is_mcp_tool_label, strip_mcp_prefix};
 use super::shimmer::render_shimmer_text;
-use super::tool_extra::render_tool_output_summary;
+use super::tool_detail::{attach_io_toggle, wrap_with_io_drawer};
 use super::tool_rows::{ToolRowEnv, is_tool_live, shimmer_glow};
 use crate::theme::MONO_FONT_FAMILY;
 
@@ -19,41 +23,67 @@ pub(super) fn render_mcp_row(
     env: &ToolRowEnv<'_>,
 ) -> AnyElement {
     let (state, shimmer_phase, palette) = (env.tool_state, env.shimmer_phase, env.palette);
-    let name = if server.trim().is_empty()
-        || (server.eq_ignore_ascii_case("MCP") && (tool.contains(": ") || tool.contains('/')))
-    {
-        tool.to_owned()
+    let clean_tool = strip_mcp_prefix(tool);
+    let name = if server.trim().is_empty() || server.eq_ignore_ascii_case("MCP") {
+        clean_tool.to_owned()
     } else {
-        format!("{server}/{tool}")
+        format!("{server}/{clean_tool}")
     };
     let live = is_tool_live(state);
     let failed = state == Some(ToolState::Failed);
+    let effective_input = args
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| env.input_summary.map(str::trim).filter(|s| !s.is_empty()));
     let effective_result = result
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| env.output_summary.filter(|s| !s.trim().is_empty()));
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| env.output_summary.map(str::trim).filter(|s| !s.is_empty()));
+    let expandable = effective_input.is_some() || effective_result.is_some();
     let tail = if live {
         progress
-            .filter(|s| !s.trim().is_empty())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
             .or(Some("running"))
     } else {
-        effective_result.or(match state {
+        match state {
             Some(ToolState::Completed) => Some("ok"),
             Some(ToolState::Failed) => Some("failed"),
+            Some(ToolState::WaitingForApproval) => Some("approval"),
+            Some(ToolState::Declined | ToolState::Cancelled) => Some("stopped"),
             _ => None,
-        })
+        }
+    };
+    let inline_arg = effective_input
+        .and_then(|s| s.lines().next())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let name_color = if failed {
+        palette.danger
+    } else if live {
+        palette.text_muted
+    } else {
+        palette.text_primary
     };
     let row = h_flex()
+        .id(SharedString::from(format!(
+            "mcp-{}-{}",
+            env.slot_tag, env.item_id
+        )))
         .min_h(px(24.0))
         .px(px(6.0))
         .gap(px(7.0))
         .items_center()
+        .rounded(px(6.0))
         .child(
-            Icon::new(AssetIcon::Wrench)
-                .size(px(12.0))
+            Icon::new(AssetIcon::Plug)
+                .size(px(12.5))
                 .text_color(if failed {
                     palette.danger
                 } else if live {
                     palette.accent
+                } else if state == Some(ToolState::WaitingForApproval) {
+                    palette.warning
                 } else {
                     palette.text_muted
                 }),
@@ -64,30 +94,23 @@ pub(super) fn render_mcp_row(
                 .font_family(MONO_FONT_FAMILY)
                 .text_size(px(11.5))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(if live {
-                    palette.text_muted
-                } else {
-                    palette.text_primary
-                })
+                .text_color(name_color)
                 .child(render_shimmer_text(
                     &name,
                     live,
                     shimmer_phase,
-                    if live {
-                        palette.text_muted
-                    } else {
-                        palette.text_primary
-                    },
+                    name_color,
                     shimmer_glow(palette),
                 )),
         )
-        .when_some(args.filter(|s| !s.trim().is_empty()), |r, a| {
+        .when_some(inline_arg, |r, a| {
             r.child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(11.5))
+                    .font_family(MONO_FONT_FAMILY)
+                    .text_size(px(11.0))
                     .text_color(palette.text_muted)
                     .child(render_shimmer_text(
                         a,
@@ -98,14 +121,11 @@ pub(super) fn render_mcp_row(
                     )),
             )
         })
-        .when(args.is_none_or(|s| s.trim().is_empty()), |r| {
-            r.child(div().flex_1())
-        })
+        .when(inline_arg.is_none(), |r| r.child(div().flex_1()))
         .when_some(tail, |r, t| {
             r.child(
                 div()
-                    .max_w(px(160.0))
-                    .truncate()
+                    .flex_shrink_0()
                     .text_size(px(10.5))
                     .text_color(if failed {
                         palette.danger
@@ -113,20 +133,16 @@ pub(super) fn render_mcp_row(
                         palette.success
                     } else if live {
                         palette.accent
+                    } else if state == Some(ToolState::WaitingForApproval) {
+                        palette.warning
                     } else {
                         palette.text_dim
                     })
                     .child(t.to_owned()),
             )
         });
-    if failed && let Some(sum) = effective_result {
-        return v_flex()
-            .gap(px(3.0))
-            .child(row)
-            .child(render_tool_output_summary(sum, true, palette))
-            .into_any_element();
-    }
-    row.into_any_element()
+    let row = attach_io_toggle(row, expandable, env);
+    wrap_with_io_drawer(row, effective_input, effective_result, failed, env)
 }
 
 pub(super) fn render_web_row(
@@ -137,6 +153,15 @@ pub(super) fn render_web_row(
     let (state, shimmer_phase, palette) = (env.tool_state, env.shimmer_phase, env.palette);
     let live = is_tool_live(state);
     let failed = state == Some(ToolState::Failed);
+    let effective_input = env
+        .input_summary
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != label.trim());
+    let effective_output = summary
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| env.output_summary.map(str::trim).filter(|s| !s.is_empty()));
+    let expandable = effective_input.is_some() || effective_output.is_some();
     let base_color = if failed {
         palette.danger
     } else if live {
@@ -145,10 +170,15 @@ pub(super) fn render_web_row(
         palette.text_body
     };
     let row = h_flex()
+        .id(SharedString::from(format!(
+            "web-{}-{}",
+            env.slot_tag, env.item_id
+        )))
         .min_h(px(24.0))
         .px(px(6.0))
         .gap(px(7.0))
         .items_center()
+        .rounded(px(6.0))
         .child(
             Icon::new(AssetIcon::Globe)
                 .size(px(12.0))
@@ -175,39 +205,17 @@ pub(super) fn render_web_row(
                     shimmer_glow(palette),
                 )),
         )
-        .when_some(summary.filter(|s| !s.trim().is_empty()), |r, s| {
-            r.child(
-                div()
-                    .max_w(px(150.0))
-                    .truncate()
-                    .text_size(px(10.5))
-                    .text_color(palette.text_dim)
-                    .child(s.to_owned()),
-            )
-        })
         .when(live, |r| {
             r.child(
                 div()
+                    .flex_shrink_0()
                     .text_size(px(10.5))
                     .text_color(palette.accent)
                     .child("running"),
             )
         });
-    let err_sum = failed
-        .then_some(
-            summary
-                .filter(|s| !s.trim().is_empty())
-                .or_else(|| env.output_summary.filter(|s| !s.trim().is_empty())),
-        )
-        .flatten();
-    if let Some(sum) = err_sum {
-        return v_flex()
-            .gap(px(3.0))
-            .child(row)
-            .child(render_tool_output_summary(sum, true, palette))
-            .into_any_element();
-    }
-    row.into_any_element()
+    let row = attach_io_toggle(row, expandable, env);
+    wrap_with_io_drawer(row, effective_input, effective_output, failed, env)
 }
 
 pub(super) fn render_other_row(
@@ -220,60 +228,91 @@ pub(super) fn render_other_row(
     let (state, shimmer_phase, palette) = (env.tool_state, env.shimmer_phase, env.palette);
     let live = is_tool_live(state);
     let failed = state == Some(ToolState::Failed);
-    let badge = if raw_kind.is_some_and(|k| k.eq_ignore_ascii_case("extension")) {
+    let is_mcp =
+        is_mcp_tool_label(label) || raw_kind.is_some_and(|k| k.eq_ignore_ascii_case("mcp"));
+    let badge = if is_mcp {
+        "MCP"
+    } else if raw_kind.is_some_and(|k| k.eq_ignore_ascii_case("extension")) {
         "Extension"
     } else {
         "Tool"
     };
-    let title = label.lines().next().unwrap_or(label).trim();
-    let title = if title.is_empty() { badge } else { title };
-    let inline_input = input_summary
+    let raw_title = label.lines().next().unwrap_or(label).trim();
+    let stripped = if is_mcp {
+        strip_mcp_prefix(raw_title)
+    } else {
+        raw_title
+    };
+    let title = if stripped.is_empty() { badge } else { stripped };
+    let effective_input = input_summary
         .map(str::trim)
-        .filter(|s| !s.is_empty() && *s != title);
+        .filter(|s| !s.is_empty() && *s != title && *s != raw_title);
+    let effective_output = output_summary.map(str::trim).filter(|s| !s.is_empty());
+    let expandable = effective_input.is_some() || effective_output.is_some();
     let status_tail = match state {
         Some(ToolState::InProgress | ToolState::Pending) => Some("running"),
         Some(ToolState::Failed) => Some("failed"),
         Some(ToolState::WaitingForApproval) => Some("approval"),
         Some(ToolState::Declined | ToolState::Cancelled) => Some("stopped"),
+        Some(ToolState::Completed) if is_mcp => Some("ok"),
         _ => None,
     };
     let title_color = if failed {
         palette.danger
     } else if live {
         palette.text_muted
+    } else if is_mcp {
+        palette.text_primary
     } else {
         palette.text_secondary
     };
     let row = h_flex()
+        .id(SharedString::from(format!(
+            "oth-{}-{}",
+            env.slot_tag, env.item_id
+        )))
         .min_h(px(24.0))
         .px(px(6.0))
         .gap(px(7.0))
         .items_center()
+        .rounded(px(6.0))
         .child(
-            Icon::new(AssetIcon::Wrench)
-                .size(px(12.0))
-                .text_color(if failed {
-                    palette.danger
-                } else if live {
-                    palette.accent
-                } else {
-                    palette.text_muted
-                }),
+            Icon::new(if is_mcp {
+                AssetIcon::Plug
+            } else {
+                AssetIcon::Wrench
+            })
+            .size(px(12.0))
+            .text_color(if failed {
+                palette.danger
+            } else if live {
+                palette.accent
+            } else if state == Some(ToolState::WaitingForApproval) {
+                palette.warning
+            } else {
+                palette.text_muted
+            }),
         )
-        .child(
-            div()
-                .flex_shrink_0()
-                .text_size(px(11.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(palette.text_dim)
-                .child(badge),
-        )
+        .when(!is_mcp, |r| {
+            r.child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(11.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(palette.text_dim)
+                    .child(badge),
+            )
+        })
         .child(
             div()
                 .flex_shrink_0()
                 .max_w(px(260.0))
                 .truncate()
-                .text_size(px(12.0))
+                .when(is_mcp, |d| {
+                    d.font_family(MONO_FONT_FAMILY)
+                        .font_weight(FontWeight::MEDIUM)
+                })
+                .text_size(px(if is_mcp { 11.5 } else { 12.0 }))
                 .text_color(title_color)
                 .child(render_shimmer_text(
                     title,
@@ -283,7 +322,7 @@ pub(super) fn render_other_row(
                     shimmer_glow(palette),
                 )),
         )
-        .when_some(inline_input, |r, arg| {
+        .when_some(effective_input, |r, arg| {
             let line = arg.lines().next().unwrap_or(arg).trim().to_owned();
             r.child(
                 div()
@@ -296,7 +335,7 @@ pub(super) fn render_other_row(
                     .child(line),
             )
         })
-        .when(inline_input.is_none(), |r| r.child(div().flex_1()))
+        .when(effective_input.is_none(), |r| r.child(div().flex_1()))
         .when_some(status_tail, |r, tail| {
             r.child(
                 div()
@@ -304,22 +343,18 @@ pub(super) fn render_other_row(
                     .text_size(px(10.5))
                     .text_color(if failed {
                         palette.danger
+                    } else if state == Some(ToolState::Completed) {
+                        palette.success
                     } else if live {
                         palette.accent
+                    } else if state == Some(ToolState::WaitingForApproval) {
+                        palette.warning
                     } else {
                         palette.text_dim
                     })
                     .child(tail),
             )
         });
-    if let Some(sum) = output_summary.filter(|s| !s.trim().is_empty())
-        && (failed || inline_input.is_none())
-    {
-        return v_flex()
-            .gap(px(3.0))
-            .child(row)
-            .child(render_tool_output_summary(sum, failed, palette))
-            .into_any_element();
-    }
-    row.into_any_element()
+    let row = attach_io_toggle(row, expandable, env);
+    wrap_with_io_drawer(row, effective_input, effective_output, failed, env)
 }

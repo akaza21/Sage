@@ -10,7 +10,9 @@ use sage_acp_protocol::lifecycle::ToolState;
 
 use super::ChatPane;
 use super::display_prefs::toggle_disclosure;
+use super::format::{format_shell_header_line, is_mcp_tool_label, strip_mcp_prefix};
 use super::shimmer::render_shimmer_text;
+use super::tool_detail::render_tool_io_drawer;
 use super::tool_rows::is_tool_live;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 
@@ -20,6 +22,7 @@ pub(super) struct ShellRowProps<'a> {
     pub slot_tag: &'a str,
     pub item_id: &'a str,
     pub label: &'a str,
+    pub input_summary: Option<&'a str>,
     pub summary: Option<&'a str>,
     pub output_summary: Option<&'a str>,
     pub exit_code: Option<i32>,
@@ -41,6 +44,7 @@ pub(super) fn render_shell_row(
         slot_tag,
         item_id,
         label,
+        input_summary,
         summary,
         output_summary,
         exit_code,
@@ -59,16 +63,17 @@ pub(super) fn render_shell_row(
         output_omitted_lines,
     );
     let has_body = !body.is_empty();
-    let (first_cmd_line, is_multiline) = {
-        let mut lines = label.lines().map(str::trim).filter(|l| !l.is_empty());
-        match (lines.next(), lines.next()) {
-            (Some(first), Some(_)) => (format!("$ {first} …"), true),
-            (Some(first), None) => (format!("$ {first}"), false),
-            (None, _) => ("$ (command)".to_owned(), false),
-        }
-    };
-    let expandable = has_body || is_multiline;
+    let is_mcp = is_mcp_tool_label(label);
+    let (first_cmd_line, is_multiline) = format_shell_header_line(label, is_mcp);
+    let distinct_input = input_summary.map(str::trim).filter(|s| {
+        !s.is_empty()
+            && !s.eq_ignore_ascii_case(label.trim())
+            && !s.eq_ignore_ascii_case(strip_mcp_prefix(label))
+    });
+    let drawer_input = distinct_input.or_else(|| is_multiline.then_some(label.trim()));
+    let expandable = has_body || drawer_input.is_some();
     let live = is_tool_live(tool_state);
+    let failed = exit_code.is_some_and(|c| c != 0) || tool_state == Some(ToolState::Failed);
     let (dot_color, status_label) = shell_status(exit_code, tool_state, palette);
     let hover = palette.row_hover;
     let key = format!("{slot_tag}-sh-{item_id}");
@@ -78,10 +83,19 @@ pub(super) fn render_shell_row(
     } else {
         palette.accent
     };
-    let cmd_base = if live {
+    let cmd_base = if failed {
+        palette.danger
+    } else if live {
         palette.text_muted
+    } else if is_mcp {
+        palette.text_primary
     } else {
         palette.text_secondary
+    };
+    let mcp_inline_arg = if is_mcp {
+        distinct_input.and_then(|s| s.lines().next().map(str::trim).filter(|l| !l.is_empty()))
+    } else {
+        None
     };
 
     let header = h_flex()
@@ -107,13 +121,18 @@ pub(super) fn render_shell_row(
                 })
         })
         .child(
-            Icon::new(AssetIcon::Terminal)
-                .size(px(12.5))
-                .text_color(dot_color),
+            Icon::new(if is_mcp {
+                AssetIcon::Plug
+            } else {
+                AssetIcon::Terminal
+            })
+            .size(px(12.5))
+            .text_color(dot_color),
         )
         .child(
             div()
-                .flex_1()
+                .when(mcp_inline_arg.is_none(), |d| d.flex_1())
+                .when(mcp_inline_arg.is_some(), |d| d.flex_shrink_0())
                 .min_w_0()
                 .truncate()
                 .font_family(MONO_FONT_FAMILY)
@@ -127,6 +146,18 @@ pub(super) fn render_shell_row(
                     glow,
                 )),
         )
+        .when_some(mcp_inline_arg, |row, arg| {
+            row.child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_family(MONO_FONT_FAMILY)
+                    .text_size(px(11.0))
+                    .text_color(palette.text_muted)
+                    .child(arg.to_owned()),
+            )
+        })
         .when(!status_label.is_empty(), |d| {
             d.child(
                 div()
@@ -160,35 +191,12 @@ pub(super) fn render_shell_row(
         .gap(px(3.0))
         .child(header)
         .when(expandable && shell_expanded, |d| {
-            let mut drawer = v_flex()
-                .ml(px(14.0))
-                .px(px(10.0))
-                .py(px(7.0))
-                .gap(px(6.0))
-                .rounded(px(8.0))
-                .bg(palette.window)
-                .border_1()
-                .border_color(palette.hairline)
-                .font_family(MONO_FONT_FAMILY)
-                .text_size(px(11.5))
-                .line_height(px(17.0));
-            if is_multiline {
-                drawer = drawer.child(
-                    div()
-                        .whitespace_normal()
-                        .text_color(palette.text_secondary)
-                        .child(label.trim().to_owned()),
-                );
-            }
-            if has_body {
-                drawer = drawer.child(
-                    div()
-                        .whitespace_normal()
-                        .text_color(palette.text_muted)
-                        .child(body),
-                );
-            }
-            d.child(drawer)
+            d.child(render_tool_io_drawer(
+                drawer_input,
+                has_body.then_some(body.as_str()),
+                failed,
+                palette,
+            ))
         })
         .into_any_element()
 }

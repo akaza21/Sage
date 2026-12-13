@@ -279,7 +279,8 @@ pub(super) fn family_icon(family: ToolFamily) -> AssetIcon {
         ToolFamily::Explored => AssetIcon::Eye,
         ToolFamily::Edited => AssetIcon::FileDiff,
         ToolFamily::Web => AssetIcon::Globe,
-        ToolFamily::Mcp | ToolFamily::Other => AssetIcon::Wrench,
+        ToolFamily::Mcp => AssetIcon::Plug,
+        ToolFamily::Other => AssetIcon::Wrench,
         ToolFamily::Subagents => AssetIcon::Bot,
     }
 }

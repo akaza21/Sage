@@ -17,7 +17,7 @@ use sage_workbench_store::TranscriptDisplayPrefs;
 use super::ChatPane;
 use super::approval_ui::render_resolved_permission_pill;
 use super::cards::{ToolItemProps, render_tool_item};
-use super::display_prefs::{default_shell_expanded, resolve_disclosure};
+use super::display_prefs::resolve_disclosure;
 use super::format::format_work_duration;
 use super::images_strip::CollectedImage;
 use super::items::{
@@ -27,6 +27,7 @@ use super::items::{
 use super::rollup::{ThoughtRenderProps, render_thought};
 use super::selectable_md::{ChatScopeSlot, SelectionScope};
 use super::subagent_view::{SubagentRowProps, render_subagent_row};
+use super::tool_detail::default_tool_expanded;
 use super::tool_extra::{render_compaction_notice, render_unsupported_pill};
 use super::user_bubble::{UserBubbleProps, render_user_bubble};
 use crate::mermaid::{has_mermaid_blocks, render_markdown_with_mermaid, split_mermaid_blocks};
@@ -167,7 +168,8 @@ pub(super) fn render_working_item(
             output_summary,
         } => {
             let sh_key = format!("{slot_tag}-sh-{}", item.id.as_str());
-            let sh_default = default_shell_expanded(ctx.transcript_display);
+            let sh_default =
+                default_tool_expanded(presentation, item.tool_state, ctx.transcript_display);
             let sh_open = resolve_disclosure(&pane_ref.shell_overrides, &sh_key, sh_default);
             render_tool_item(
                 &ToolItemProps {
