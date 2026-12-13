@@ -5,6 +5,7 @@ mod changes;
 pub mod clipboard;
 pub mod composer;
 mod dispatch;
+mod draft_ops;
 mod editor_tabs;
 mod events;
 mod layout;
@@ -47,6 +48,8 @@ pub use composer::{
     DRAFT_CHAT_KEY, MAX_ATTACHMENTS, access_mode_label, access_mode_to_key,
     resolve_harness_access_mode,
 };
+pub use draft_ops::{is_reusable_empty_rail_draft, resolve_default_agent_harness};
+pub use layout::{AgentRightPaneMode, resolve_agent_right_pane_mode};
 pub use navigation::prompt_open_project_folder;
 pub use overview_ops::extract_pending_github_pr_urls;
 pub use pending_send::{

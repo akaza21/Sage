@@ -161,7 +161,7 @@ pub(super) fn render_done_footer(
                 let reopen_cid = row.chat_id.clone();
                 let reopen_sb = sidebar.clone();
                 let brand_col = brand_color(row.harness_brand, &palette);
-                let grp: SharedString = format!("done-grp-{}", row.chat_id).into();
+                let is_hovered = sb_ref.hovered_chat_id.as_deref() == Some(row.chat_id.as_str());
                 let ctx_target = ChatActionTarget {
                     project_id: row.project_id.clone(),
                     chat_id: row.chat_id.clone(),
@@ -189,7 +189,6 @@ pub(super) fn render_done_footer(
                 list = list.child(
                     h_flex()
                         .id(SharedString::from(format!("done-row-{}", row.chat_id)))
-                        .group(grp.clone())
                         .min_h(px(36.0))
                         .pl(px(10.0))
                         .pr(px(4.0))
@@ -320,17 +319,16 @@ pub(super) fn render_done_footer(
                                     },
                                 ),
                         )
-                        .when(!row.age.is_empty(), |r| {
+                        .when(!is_hovered && !row.age.is_empty(), |r| {
                             r.child(
                                 div()
                                     .text_size(px(10.5))
                                     .text_color(palette.text_dim)
-                                    .group_hover(grp.clone(), |s| s.hidden())
                                     .child(row.age.clone()),
                             )
                         })
-                        .child(
-                            div().hidden().group_hover(grp, |s| s.flex()).child(
+                        .when(is_hovered, |r| {
+                            r.child(
                                 Button::new(SharedString::from(format!("reopen-{}", row.chat_id)))
                                     .ghost()
                                     .xsmall()
@@ -345,8 +343,8 @@ pub(super) fn render_done_footer(
                                             s.toggle_done_chat(&reopen_cid, cx);
                                         });
                                     }),
-                            ),
-                        ),
+                            )
+                        }),
                 );
             }
         }

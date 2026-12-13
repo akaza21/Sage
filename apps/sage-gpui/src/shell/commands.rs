@@ -4,48 +4,146 @@ use gpui::{App, Context, Entity, Window};
 use gpui_component::IconName;
 use sage_domain::chat::WorkbenchWindowMode;
 
-use crate::state::WorkbenchState;
+use crate::state::{ActiveOverlay, WorkbenchState};
 
 use super::overlays::OverlayHost;
 use super::titlebar;
 
-#[derive(Clone, Copy)]
-pub(super) enum CommandId {
+#[cfg(target_os = "macos")]
+const SHORTCUT_TOGGLE_MODE: &str = "Cmd+Shift+E";
+#[cfg(not(target_os = "macos"))]
+const SHORTCUT_TOGGLE_MODE: &str = "Ctrl+Shift+E";
+
+#[cfg(target_os = "macos")]
+const SHORTCUT_NEW_CHAT: &str = "Cmd+N";
+#[cfg(not(target_os = "macos"))]
+const SHORTCUT_NEW_CHAT: &str = "Ctrl+N";
+
+#[cfg(target_os = "macos")]
+const SHORTCUT_SEARCH_CHATS: &str = "Cmd+K";
+#[cfg(not(target_os = "macos"))]
+const SHORTCUT_SEARCH_CHATS: &str = "Ctrl+K";
+
+#[cfg(target_os = "macos")]
+const SHORTCUT_QUICK_OPEN: &str = "Cmd+P";
+#[cfg(not(target_os = "macos"))]
+const SHORTCUT_QUICK_OPEN: &str = "Ctrl+P";
+
+#[cfg(target_os = "macos")]
+const SHORTCUT_SIDEBAR: &str = "Cmd+B";
+#[cfg(not(target_os = "macos"))]
+const SHORTCUT_SIDEBAR: &str = "Ctrl+B";
+
+#[cfg(target_os = "macos")]
+const SHORTCUT_OVERVIEW: &str = "Cmd+Alt+O";
+#[cfg(not(target_os = "macos"))]
+const SHORTCUT_OVERVIEW: &str = "Ctrl+Alt+O";
+
+#[cfg(target_os = "macos")]
+const SHORTCUT_TERMINAL: &str = "Cmd+`";
+#[cfg(not(target_os = "macos"))]
+const SHORTCUT_TERMINAL: &str = "Ctrl+`";
+
+#[cfg(target_os = "macos")]
+const SHORTCUT_FIND_CHAT: &str = "Cmd+F";
+#[cfg(not(target_os = "macos"))]
+const SHORTCUT_FIND_CHAT: &str = "Ctrl+F";
+
+#[cfg(target_os = "macos")]
+const SHORTCUT_THEME: &str = "Cmd+Shift+L";
+#[cfg(not(target_os = "macos"))]
+const SHORTCUT_THEME: &str = "Ctrl+Shift+L";
+
+#[cfg(target_os = "macos")]
+const SHORTCUT_SETTINGS: &str = "Cmd+,";
+#[cfg(not(target_os = "macos"))]
+const SHORTCUT_SETTINGS: &str = "Ctrl+,";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandId {
+    NewChat,
+    SearchChats,
+    QuickOpen,
     SwitchToAgent,
     SwitchToEditor,
-    NewChat,
+    ToggleSidebar,
+    ToggleRightPane,
+    ToggleOverview,
+    ToggleTerminal,
+    FindInChat,
     OpenProjectFolder,
     ToggleTheme,
-    ToggleTerminal,
     OpenSettings,
     RediscoverHarnesses,
 }
 
-pub(super) struct CommandSpec {
-    pub(super) id: CommandId,
-    pub(super) label: &'static str,
-    pub(super) shortcut: &'static str,
-    pub(super) icon: IconName,
+pub struct CommandSpec {
+    pub id: CommandId,
+    pub label: &'static str,
+    pub shortcut: &'static str,
+    pub icon: IconName,
 }
 
-pub(super) const COMMANDS: &[CommandSpec] = &[
+pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
-        id: CommandId::SwitchToAgent,
-        label: "Switch to Agent Mode",
-        shortcut: "Ctrl+1",
-        icon: IconName::Bot,
+        id: CommandId::NewChat,
+        label: "New Chat",
+        shortcut: SHORTCUT_NEW_CHAT,
+        icon: IconName::Plus,
+    },
+    CommandSpec {
+        id: CommandId::SearchChats,
+        label: "Search Chats",
+        shortcut: SHORTCUT_SEARCH_CHATS,
+        icon: IconName::Search,
+    },
+    CommandSpec {
+        id: CommandId::QuickOpen,
+        label: "Quick Open File",
+        shortcut: SHORTCUT_QUICK_OPEN,
+        icon: IconName::FileText,
     },
     CommandSpec {
         id: CommandId::SwitchToEditor,
         label: "Switch to Editor Mode",
-        shortcut: "Ctrl+2",
+        shortcut: SHORTCUT_TOGGLE_MODE,
         icon: IconName::FileText,
     },
     CommandSpec {
-        id: CommandId::NewChat,
-        label: "New Chat",
-        shortcut: "",
-        icon: IconName::Plus,
+        id: CommandId::SwitchToAgent,
+        label: "Switch to Agent Mode",
+        shortcut: SHORTCUT_TOGGLE_MODE,
+        icon: IconName::Bot,
+    },
+    CommandSpec {
+        id: CommandId::ToggleSidebar,
+        label: "Toggle Sidebar",
+        shortcut: SHORTCUT_SIDEBAR,
+        icon: IconName::PanelLeft,
+    },
+    CommandSpec {
+        id: CommandId::ToggleRightPane,
+        label: "Toggle Right Pane",
+        shortcut: "]",
+        icon: IconName::PanelRight,
+    },
+    CommandSpec {
+        id: CommandId::ToggleOverview,
+        label: "Toggle Chat Overview",
+        shortcut: SHORTCUT_OVERVIEW,
+        icon: IconName::Inbox,
+    },
+    CommandSpec {
+        id: CommandId::ToggleTerminal,
+        label: "Toggle Terminal Dock",
+        shortcut: SHORTCUT_TERMINAL,
+        icon: IconName::SquareTerminal,
+    },
+    CommandSpec {
+        id: CommandId::FindInChat,
+        label: "Find in Chat",
+        shortcut: SHORTCUT_FIND_CHAT,
+        icon: IconName::Search,
     },
     CommandSpec {
         id: CommandId::OpenProjectFolder,
@@ -56,19 +154,13 @@ pub(super) const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         id: CommandId::ToggleTheme,
         label: "Toggle Theme Dark/Light",
-        shortcut: "",
+        shortcut: SHORTCUT_THEME,
         icon: IconName::Palette,
-    },
-    CommandSpec {
-        id: CommandId::ToggleTerminal,
-        label: "Toggle Terminal Dock",
-        shortcut: "Ctrl+`",
-        icon: IconName::SquareTerminal,
     },
     CommandSpec {
         id: CommandId::OpenSettings,
         label: "Open Settings",
-        shortcut: "Ctrl+,",
+        shortcut: SHORTCUT_SETTINGS,
         icon: IconName::Settings,
     },
     CommandSpec {
@@ -79,11 +171,15 @@ pub(super) const COMMANDS: &[CommandSpec] = &[
     },
 ];
 
-pub(super) fn filter_commands(query: &str) -> Vec<&'static CommandSpec> {
+pub fn filter_commands(query: &str) -> Vec<&'static CommandSpec> {
     let needle = query.trim().to_lowercase();
     COMMANDS
         .iter()
-        .filter(|spec| needle.is_empty() || spec.label.to_lowercase().contains(&needle))
+        .filter(|spec| {
+            needle.is_empty()
+                || spec.label.to_lowercase().contains(&needle)
+                || spec.shortcut.to_lowercase().contains(&needle)
+        })
         .collect()
 }
 
@@ -94,6 +190,19 @@ pub(super) fn execute_command(
     cx: &mut Context<OverlayHost>,
 ) {
     match cmd {
+        CommandId::NewChat => create_new_chat(state, cx),
+        CommandId::SearchChats => {
+            state.update(cx, |s, cx| {
+                s.overlay = Some(ActiveOverlay::ChatSearch);
+                cx.notify();
+            });
+        }
+        CommandId::QuickOpen => {
+            state.update(cx, |s, cx| {
+                s.overlay = Some(ActiveOverlay::QuickOpen);
+                cx.notify();
+            });
+        }
         CommandId::SwitchToAgent => {
             state.update(cx, |s, cx| {
                 s.set_window_mode(WorkbenchWindowMode::Agent, cx)
@@ -104,15 +213,46 @@ pub(super) fn execute_command(
                 s.set_window_mode(WorkbenchWindowMode::Editor, cx)
             });
         }
-        CommandId::NewChat => create_new_chat(state, cx),
-        CommandId::OpenProjectFolder => pick_project_folder(state, cx),
-        CommandId::ToggleTheme => titlebar::toggle_theme(state, window, cx),
+        CommandId::ToggleSidebar => {
+            state.update(cx, |s, cx| {
+                s.sidebar_collapsed = !s.sidebar_collapsed;
+                cx.notify();
+            });
+        }
+        CommandId::ToggleRightPane => {
+            state.update(cx, |s, cx| {
+                if s.window_mode == WorkbenchWindowMode::Agent {
+                    let next = !s.right_pane_open;
+                    s.set_right_pane(next, false, cx);
+                }
+            });
+        }
+        CommandId::ToggleOverview => {
+            state.update(cx, |s, cx| {
+                if s.overlay == Some(ActiveOverlay::Overview) {
+                    s.dismiss_overview_for_active_turn(cx);
+                } else if s.window_mode == WorkbenchWindowMode::Agent {
+                    s.overlay = Some(ActiveOverlay::Overview);
+                    cx.notify();
+                }
+            });
+        }
         CommandId::ToggleTerminal => {
             state.update(cx, |s, cx| {
                 s.terminal_open = !s.terminal_open;
                 cx.notify();
             });
         }
+        CommandId::FindInChat => {
+            state.update(cx, |s, cx| {
+                if s.window_mode == WorkbenchWindowMode::Agent {
+                    s.chat_find_open = !s.chat_find_open;
+                    cx.notify();
+                }
+            });
+        }
+        CommandId::OpenProjectFolder => pick_project_folder(state, cx),
+        CommandId::ToggleTheme => titlebar::toggle_theme(state, window, cx),
         CommandId::OpenSettings => {
             state.update(cx, |s, cx| s.open_settings(cx));
         }

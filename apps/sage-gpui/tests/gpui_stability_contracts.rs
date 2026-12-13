@@ -1,0 +1,291 @@
+//! Black-box contract tests for Wave 8 GPUI stability, sidebar, search, layout, and draft bugs.
+//!
+//! Contracts locked in:
+//! 1. `display_chat_title` strips `"Chat: "` / `"chat: "` prefixes and normalizes empty drafts,
+//!    and `search_chats_full_text` queries `chat-search.db` FTS5 transcript content with clean titles
+//!    and snippets (S-43, S-44).
+//! 2. Empty unsent drafts are excluded from `Ready to review` and reused on `Ctrl+N` while honoring
+//!    Settings Default Agent, failed chats stay in `Needs attention` after opening, and attaching a
+//!    project to a draft keeps that draft selected (S-05, S-16, S-17, S-50).
+//! 3. `resolve_agent_right_pane_mode` uses a readable `OverlaySheet` below narrow breakpoints and
+//!    Command Palette uses the canonical `Ctrl+Shift+E` / `Cmd+Shift+E` mode toggle shortcut (S-09, S-24).
+
+use std::fs;
+use std::path::PathBuf;
+
+use gpui::{AppContext as _, TestAppContext};
+use sage_db::chat_search_index::IndexedChatItem;
+use sage_domain::harness::{HarnessBrand, HarnessDefinition, HarnessTransport};
+use sage_domain::project::{AgentRailChat, ProjectListItem};
+use sage_gpui::agent::{
+    AgentRightPaneMode, InboxStatusBucket, classify_chat_bucket, is_empty_unsent_draft,
+    resolve_agent_right_pane_mode,
+};
+use sage_gpui::runtime::BackendRuntime;
+use sage_gpui::shell::{CommandId, display_chat_title, filter_commands, search_chats_full_text};
+use sage_gpui::state::{WorkbenchState, resolve_default_agent_harness};
+use sage_ui_model::{ChatRailStatusViewModel, RailAttention, RailSessionStatus};
+use sage_workbench_store::NewChatDefaults;
+use uuid::Uuid;
+
+fn temp_dir(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("sage-w8-stab-{tag}-{}", Uuid::new_v4()));
+    fs::create_dir_all(&dir).expect("create temp dir");
+    dir
+}
+
+fn rail_chat(
+    id: &str,
+    title: &str,
+    finished_at: Option<i64>,
+    binding: Option<&str>,
+) -> AgentRailChat {
+    AgentRailChat {
+        id: id.into(),
+        title: title.into(),
+        pinned: false,
+        position: 0,
+        status: None,
+        updated_at: Some(1_000),
+        finished_at,
+        last_binding_id: binding.map(str::to_owned),
+    }
+}
+
+fn harness(id: &str, state: &str, brand: HarnessBrand) -> HarnessDefinition {
+    HarnessDefinition {
+        id: id.into(),
+        name: id.into(),
+        description: String::new(),
+        install_state: state.into(),
+        source: "curated".into(),
+        transport: HarnessTransport::Acp,
+        binding_id: Some(id.into()),
+        account_model_discovery: false,
+        access_modes: Vec::new(),
+        version: None,
+        version_checking: false,
+        bound_version: None,
+        characterisation: None,
+        unavailable_reason: None,
+        sign_in: None,
+        brand: Some(brand),
+        update: None,
+        latest_version: None,
+        requires_project_root: false,
+        resolved_path: None,
+        binary_source: None,
+        install_command: None,
+        config_dir_env_var: None,
+    }
+}
+
+#[test]
+fn display_title_inbox_buckets_layout_and_palette_contracts() {
+    for (raw, expected) in [
+        (
+            "Chat: Architecture Diagram (renamed)",
+            "Architecture Diagram (renamed)",
+        ),
+        ("chat:   Trimmed title ", "Trimmed title"),
+        ("Chat: Chat", "New chat"),
+        ("Chat:", "New chat"),
+        ("", "New chat"),
+        ("Regular title", "Regular title"),
+    ] {
+        assert_eq!(display_chat_title(raw), expected);
+    }
+
+    // S-16: only untouched placeholder drafts are excluded from Ready to review.
+    let empty_draft = rail_chat("c1", "Chat: Chat", None, None);
+    let sent_chat = rail_chat(
+        "c2",
+        "Chat: Real chat",
+        Some(2_000),
+        Some("codex-app-server"),
+    );
+    assert!(is_empty_unsent_draft(&empty_draft, None));
+    assert!(!is_empty_unsent_draft(&sent_chat, None));
+
+    // S-17: failed chats remain in NeedsAttention even when already opened (unread = false).
+    let failed_vm = ChatRailStatusViewModel {
+        status: RailSessionStatus::Failed,
+        label: "Failed",
+        attention: None,
+        live: false,
+    };
+    let approval_vm = ChatRailStatusViewModel {
+        status: RailSessionStatus::Waiting,
+        label: "Waiting",
+        attention: Some(RailAttention::Approval),
+        live: true,
+    };
+    assert_eq!(
+        classify_chat_bucket(Some(failed_vm), false),
+        InboxStatusBucket::NeedsAttention
+    );
+    assert_eq!(
+        classify_chat_bucket(Some(approval_vm), false),
+        InboxStatusBucket::NeedsAttention
+    );
+
+    // S-09: narrow 820px viewport opens right pane as a readable OverlaySheet, wide uses Inline.
+    match resolve_agent_right_pane_mode(820.0, 290.0, 6.0, true, false, false, 440.0) {
+        AgentRightPaneMode::OverlaySheet { width } => {
+            assert!(
+                (420.0..=560.0).contains(&width),
+                "unexpected sheet width {width}"
+            );
+        }
+        other => panic!("expected OverlaySheet at 820px, got {other:?}"),
+    }
+    assert!(matches!(
+        resolve_agent_right_pane_mode(1440.0, 290.0, 6.0, true, false, false, 480.0),
+        AgentRightPaneMode::Inline { width } if width >= 360.0
+    ));
+
+    // S-24: Command Palette uses canonical mode shortcut and covers core actions.
+    let expected_mode_chord = if cfg!(target_os = "macos") {
+        "Cmd+Shift+E"
+    } else {
+        "Ctrl+Shift+E"
+    };
+    let all_cmds = filter_commands("");
+    assert!(all_cmds.len() >= 12);
+    for id in [CommandId::SwitchToAgent, CommandId::SwitchToEditor] {
+        let spec = all_cmds.iter().find(|c| c.id == id).expect("mode cmd");
+        assert_eq!(spec.shortcut, expected_mode_chord);
+    }
+    let new_chat = all_cmds
+        .iter()
+        .find(|c| c.id == CommandId::NewChat)
+        .expect("new chat cmd");
+    assert!(!new_chat.shortcut.is_empty());
+
+    // S-50: default agent resolver respects available defaults and skips uninstalled/disabled ones.
+    let harnesses = vec![
+        harness("codex", "available", HarnessBrand::Codex),
+        harness("claude", "notInstalled", HarnessBrand::Claude),
+        harness("antigravity", "available", HarnessBrand::Antigravity),
+    ];
+    assert_eq!(
+        resolve_default_agent_harness(Some("antigravity"), &harnesses, &[]).map(|h| h.id.as_str()),
+        Some("antigravity")
+    );
+    assert!(resolve_default_agent_harness(Some("claude"), &harnesses, &[]).is_none());
+    assert!(resolve_default_agent_harness(Some("codex"), &harnesses, &["codex".into()]).is_none());
+}
+
+#[test]
+fn full_text_chat_search_finds_transcript_body_and_strips_prefix() {
+    let profile = temp_dir("fts");
+    let repo = temp_dir("fts-repo");
+    let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let snap = runtime.create_project(&repo).expect("create project");
+    let proj = snap.project.expect("project");
+    let chat_id = runtime.create_chat(&proj.id).expect("create chat");
+    runtime
+        .rename_chat(&proj.id, &chat_id, "Chat: Architecture Diagram")
+        .expect("rename chat");
+
+    runtime
+        .database()
+        .chat_search_index()
+        .upsert_item(&IndexedChatItem {
+            item_id: "item-1".into(),
+            project_id: proj.id.clone(),
+            chat_id: chat_id.clone(),
+            session_id: "sess-1".into(),
+            turn_id: "turn-1".into(),
+            created_at: 5_000,
+            ordinal: 1,
+            content: "Durable adapter journal rejected the Mermaid Flowchart batch.".into(),
+        })
+        .expect("index transcript item");
+
+    let containers = vec![ProjectListItem {
+        id: proj.id.clone(),
+        name: proj.name.clone(),
+        parent_path: None,
+        root_count: 1,
+        last_opened_at: 5_000,
+        rail_chats: vec![rail_chat(
+            &chat_id,
+            "Chat: Architecture Diagram",
+            Some(5_000),
+            None,
+        )],
+        rail_archived: Vec::new(),
+        rail_chats_truncated: false,
+    }];
+
+    let hits = search_chats_full_text(runtime.database(), &containers, "mermaid flowchart", 20);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].chat_id, chat_id);
+    assert_eq!(hits[0].title, "Architecture Diagram");
+    assert!(
+        hits[0]
+            .snippet
+            .as_deref()
+            .is_some_and(|s| s.to_lowercase().contains("mermaid flowchart")),
+        "expected snippet with matched body text, got {:?}",
+        hits[0].snippet
+    );
+
+    let _ = fs::remove_dir_all(profile);
+    let _ = fs::remove_dir_all(repo);
+}
+
+#[gpui::test]
+fn draft_reuse_project_attach_and_default_agent_contracts(cx: &mut TestAppContext) {
+    let profile = temp_dir("drafts");
+    let repo = temp_dir("drafts-repo");
+    let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let snap = runtime.create_project(&repo).expect("create project");
+    let proj = snap.project.expect("project");
+    let existing_chat = runtime.create_chat(&proj.id).expect("existing chat");
+    runtime
+        .rename_chat(&proj.id, &existing_chat, "Existing Architecture Chat")
+        .expect("rename existing");
+
+    let state = cx.new(|_| WorkbenchState::new(runtime));
+
+    state.update(cx, |s, cx| {
+        s.harnesses = vec![
+            harness("codex", "available", HarnessBrand::Codex),
+            harness("antigravity", "available", HarnessBrand::Antigravity),
+        ];
+        s.selected_harness_id = Some("antigravity".into());
+        let _ = s.runtime.settings().set_new_chat_defaults(NewChatDefaults {
+            harness_id: Some("codex".into()),
+            model_id: Some("gpt-5.3-codex".into()),
+            effort: Some("high".into()),
+        });
+
+        // S-50: Ctrl+N honors Settings Default Agent ("codex"), not last-used ("antigravity").
+        s.create_projectless_new_chat(cx);
+        let first_draft_id = s.active_chat_id.clone().expect("draft created");
+        assert_eq!(s.selected_harness_id.as_deref(), Some("codex"));
+        assert_eq!(s.selected_model_id.as_deref(), Some("gpt-5.3-codex"));
+
+        // S-16: switching away and pressing Ctrl+N reuses the existing empty private draft.
+        assert!(s.select_chat_in_project(&proj.id, existing_chat.clone(), cx));
+        let before_unscoped: usize = s.unscoped_chats.iter().map(|u| u.rail_chats.len()).sum();
+        s.create_projectless_new_chat(cx);
+        let after_unscoped: usize = s.unscoped_chats.iter().map(|u| u.rail_chats.len()).sum();
+        assert_eq!(s.active_chat_id.as_deref(), Some(first_draft_id.as_str()));
+        assert_eq!(after_unscoped, before_unscoped);
+
+        // S-05: attaching a project to the draft keeps the draft active (never jumps to existing_chat).
+        s.attach_active_chat_to_project(&proj.id, cx);
+        assert_eq!(
+            s.active_project.as_ref().map(|p| p.id.as_str()),
+            Some(proj.id.as_str())
+        );
+        assert_eq!(s.active_chat_id.as_deref(), Some(first_draft_id.as_str()));
+        assert_ne!(s.active_chat_id.as_deref(), Some(existing_chat.as_str()));
+    });
+
+    let _ = fs::remove_dir_all(profile);
+    let _ = fs::remove_dir_all(repo);
+}

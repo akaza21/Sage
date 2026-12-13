@@ -21,8 +21,8 @@ use crate::theme::SagePalette;
 use super::header::section_label;
 use super::inbox_projection::{
     InboxFilter, InboxGroupBy, InboxSortBy, InboxStatusBucket, classify_chat_bucket,
-    group_entries_by_project, matches_inbox_filter, resolve_chat_branch, resolve_chat_brand,
-    sort_inbox_entries, sorted_chats,
+    group_entries_by_project, is_empty_unsent_draft, matches_inbox_filter, resolve_chat_branch,
+    resolve_chat_brand, sort_inbox_entries, sorted_chats,
 };
 use super::rows::RowCtx;
 use super::{AgentSidebar, MAX_RAIL_CHATS, PROJECT_PREVIEW_LIMIT};
@@ -175,29 +175,33 @@ impl AgentSidebar {
         let sort_by = InboxSortBy::from_key(params.inbox_prefs.1);
         let filter = InboxFilter::from_key(params.inbox_prefs.2);
 
-        let mut entries: Vec<(&ProjectListItem, &AgentRailChat)> = params
-            .projects
-            .iter()
-            .chain(params.unscoped_chats.iter())
-            .flat_map(|p| p.rail_chats.iter().map(move |c| (p, c)))
-            .filter(|(_, chat)| {
+        let mut active_draft: Option<(&ProjectListItem, &AgentRailChat)> = None;
+        let mut entries: Vec<(&ProjectListItem, &AgentRailChat)> = Vec::new();
+        for project in params.projects.iter().chain(params.unscoped_chats.iter()) {
+            for chat in &project.rail_chats {
                 if params.done_ids.contains(&chat.id) {
-                    return false;
+                    continue;
                 }
                 let vm = self.rail_statuses.get(&chat.id).copied();
-                let unread = self.is_unread(chat, params.active_cid);
-                let bucket = classify_chat_bucket(vm, unread);
+                if is_empty_unsent_draft(chat, vm) {
+                    if filter == InboxFilter::All && params.active_cid == Some(chat.id.as_str()) {
+                        active_draft = Some((project, chat));
+                    }
+                    continue;
+                }
+                let bucket = classify_chat_bucket(vm, self.is_unread(chat, params.active_cid));
                 let has_pr = params
                     .pull_requests
                     .get(&chat.id)
                     .is_some_and(|v| !v.is_empty());
-                matches_inbox_filter(filter, bucket, has_pr)
-            })
-            .collect();
+                if matches_inbox_filter(filter, bucket, has_pr) {
+                    entries.push((project, chat));
+                }
+            }
+        }
         sort_inbox_entries(&mut entries, sort_by, &self.chat_created_at);
         entries.truncate(MAX_RAIL_CHATS);
-
-        if entries.is_empty() {
+        if entries.is_empty() && active_draft.is_none() {
             if filter != InboxFilter::All {
                 let reset_st = self.state.clone();
                 return list.child(
@@ -278,9 +282,17 @@ impl AgentSidebar {
                 }
             }
             InboxGroupBy::Project => {
+                if let Some((project, chat)) = active_draft {
+                    list = list.child(make_row("iprj-draft", false, project, chat, cx));
+                }
                 for group in group_entries_by_project(entries) {
                     let pid = group.project_id.to_owned();
                     let folded = self.collapsed_inbox_projects.contains(group.project_id);
+                    let (chev, folder) = if folded {
+                        (IconName::ChevronRight, AssetIcon::Folder)
+                    } else {
+                        (IconName::ChevronDown, AssetIcon::FolderOpen)
+                    };
                     list = list.child(
                         h_flex()
                             .id(SharedString::from(format!(
@@ -301,23 +313,11 @@ impl AgentSidebar {
                                 }
                                 cx.notify();
                             }))
+                            .child(Icon::new(chev).size(px(10.0)).text_color(palette.text_dim))
                             .child(
-                                Icon::new(if folded {
-                                    IconName::ChevronRight
-                                } else {
-                                    IconName::ChevronDown
-                                })
-                                .size(px(10.0))
-                                .text_color(palette.text_dim),
-                            )
-                            .child(
-                                Icon::new(if folded {
-                                    AssetIcon::Folder
-                                } else {
-                                    AssetIcon::FolderOpen
-                                })
-                                .size(px(12.0))
-                                .text_color(palette.text_muted),
+                                Icon::new(folder)
+                                    .size(px(12.0))
+                                    .text_color(palette.text_muted),
                             )
                             .child(
                                 div()
@@ -347,13 +347,14 @@ impl AgentSidebar {
                 }
             }
             InboxGroupBy::Status => {
-                let mut needs_attention = Vec::new();
-                let mut working = Vec::new();
-                let mut ready_to_review = Vec::new();
+                if let Some((project, chat)) = active_draft {
+                    list = list.child(make_row("urg-draft", false, project, chat, cx));
+                }
+                let (mut needs_attention, mut working, mut ready_to_review) =
+                    (Vec::new(), Vec::new(), Vec::new());
                 for (project, chat) in entries {
                     let vm = self.rail_statuses.get(&chat.id).copied();
-                    let unread = self.is_unread(chat, params.active_cid);
-                    match classify_chat_bucket(vm, unread) {
+                    match classify_chat_bucket(vm, self.is_unread(chat, params.active_cid)) {
                         InboxStatusBucket::NeedsAttention => needs_attention.push((project, chat)),
                         InboxStatusBucket::Working => working.push((project, chat)),
                         InboxStatusBucket::ReadyToReview => ready_to_review.push((project, chat)),

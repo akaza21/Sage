@@ -9,8 +9,8 @@ mod sidebar;
 mod widgets;
 
 use gpui::{
-    Context, Entity, Focusable, Hsla, InteractiveElement as _, IntoElement, ParentElement, Render,
-    Styled, Subscription, Window, div, prelude::*, px,
+    Context, Entity, Focusable, Hsla, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement, Render, Styled, Subscription, Window, div, hsla, prelude::*, px,
 };
 use gpui_component::h_flex;
 use sage_domain::chat::{DEFAULT_SPLIT_PERCENT, WorkbenchWindowMode};
@@ -21,6 +21,7 @@ use crate::shell::splitter::{
     render_vertical_splitter_with_click,
 };
 use crate::state::WorkbenchState;
+pub use crate::state::{AgentRightPaneMode, resolve_agent_right_pane_mode};
 use crate::theme::SagePalette;
 
 use self::chat_pane::ChatPane;
@@ -39,7 +40,9 @@ use self::right_pane::AgentRightPane;
 pub use self::right_pane::artifact_model as artifact_surface;
 pub(crate) use self::right_pane::collect_chat_artifacts;
 use self::sidebar::AgentSidebar;
-pub use self::sidebar::equalizer_bar_frames;
+pub use self::sidebar::{
+    InboxStatusBucket, classify_chat_bucket, equalizer_bar_frames, is_empty_unsent_draft,
+};
 pub(crate) use self::widgets::{render_calm_banner_strip, render_calm_error_card, render_tool_row};
 
 const ICON_RAIL_PX: f32 = 48.0;
@@ -177,14 +180,11 @@ impl Render for AgentView {
             has_split,
             right_open,
             right_expanded,
-            right_drawer,
             right_w,
         ) = {
             let s = self.state.read(cx);
             let split = s.split_chats.is_some() && !narrow;
             let expanded = s.right_pane_open && s.right_pane_expanded && !split;
-            let drawer = s.right_pane_open && !expanded && (narrow || split);
-            let right = s.right_pane_open;
             let pct = s
                 .split_chats
                 .as_ref()
@@ -196,9 +196,8 @@ impl Render for AgentView {
                 self.drag_sidebar_width.unwrap_or(s.agent_sidebar_width),
                 self.drag_split_percent.unwrap_or(pct),
                 split,
-                right,
+                s.right_pane_open,
                 expanded,
-                drawer,
                 self.drag_right_pane_width
                     .unwrap_or_else(|| s.resolved_agent_right_pane_width(viewport_w)),
             )
@@ -211,11 +210,16 @@ impl Render for AgentView {
         } else {
             ICON_RAIL_PX + panel_w
         };
-        let joined_right = right_open && !right_expanded && !right_drawer;
-        let max_right =
-            (viewport_w - sidebar_w - 8.0 - SPLITTER_WIDTH_PX * 2.0 - AGENT_CENTER_MIN_PX)
-                .max(280.0);
-        let effective_right_w = right_w.min(max_right);
+        let right_mode = resolve_agent_right_pane_mode(
+            viewport_w,
+            sidebar_w,
+            SPLITTER_WIDTH_PX,
+            right_open,
+            right_expanded,
+            has_split,
+            right_w,
+        );
+        let joined_right = matches!(right_mode, AgentRightPaneMode::Inline { .. });
 
         let chat_card = |child: gpui::AnyElement| {
             div()
@@ -328,7 +332,10 @@ impl Render for AgentView {
             ));
         }
 
-        if right_open && !right_drawer {
+        if matches!(
+            right_mode,
+            AgentRightPaneMode::Expanded | AgentRightPaneMode::Inline { .. }
+        ) {
             let right_card = div()
                 .h_full()
                 .rounded(px(10.0))
@@ -337,32 +344,45 @@ impl Render for AgentView {
                 .border_color(palette.hairline)
                 .overflow_hidden()
                 .child(self.right_pane.clone());
-            let right_card = if right_expanded {
-                right_card.flex_1().min_w_0()
-            } else {
-                right_card.w(px(effective_right_w)).flex_shrink_0()
+            let right_card = match right_mode {
+                AgentRightPaneMode::Expanded => right_card.flex_1().min_w_0(),
+                AgentRightPaneMode::Inline { width } => right_card.w(px(width)).flex_shrink_0(),
+                _ => unreachable!(),
             };
             root = root.child(right_card);
         }
 
-        if right_drawer {
-            let drawer_w = right_w.min((viewport_w - ICON_RAIL_PX - 24.0).max(320.0));
+        if let AgentRightPaneMode::OverlaySheet { width } = right_mode {
+            let dismiss_st = self.state.clone();
+            let scrim_alpha = if palette.is_dark { 0.48 } else { 0.24 };
             root = root.child(
                 div()
-                    .id("agent-right-drawer")
+                    .id("agent-right-drawer-scrim")
                     .absolute()
-                    .top_0()
-                    .bottom(px(8.0))
-                    .right(px(8.0))
-                    .w(px(drawer_w))
-                    .rounded(px(10.0))
-                    .bg(palette.card)
-                    .border_1()
-                    .border_color(palette.hairline_strong)
-                    .shadow_lg()
-                    .overflow_hidden()
+                    .inset_0()
+                    .bg(hsla(0.0, 0.0, 0.0, scrim_alpha))
                     .occlude()
-                    .child(self.right_pane.clone()),
+                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                        dismiss_st.update(cx, |s, cx| s.set_right_pane(false, false, cx));
+                    })
+                    .child(
+                        div()
+                            .id("agent-right-drawer")
+                            .absolute()
+                            .top_0()
+                            .bottom(px(8.0))
+                            .right(px(8.0))
+                            .w(px(width))
+                            .rounded(px(10.0))
+                            .bg(palette.card)
+                            .border_1()
+                            .border_color(palette.hairline_strong)
+                            .shadow_lg()
+                            .overflow_hidden()
+                            .occlude()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .child(self.right_pane.clone()),
+                    ),
             );
         }
 

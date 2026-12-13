@@ -19,8 +19,8 @@ use super::menus::SidebarPopover;
 use super::{AgentSidebar, MAX_RAIL_CHATS};
 use crate::shell::splitter::{SplitterDrag, SplitterKind};
 use crate::state::{
-    ArchivedUndo, DONE_TRAY_MAX_HEIGHT, DONE_TRAY_MIN_HEIGHT, SidebarRailTab, SidebarSortBy,
-    WorkbenchState, prompt_open_project_folder,
+    DONE_TRAY_MAX_HEIGHT, DONE_TRAY_MIN_HEIGHT, SidebarRailTab, SidebarSortBy, WorkbenchState,
+    prompt_open_project_folder,
 };
 use crate::theme::SagePalette;
 
@@ -49,7 +49,7 @@ pub(super) struct SidebarSnapshot {
     pub(super) active_cid: Option<String>,
     pub(super) split_pair: Option<AgentChatSplit>,
     pub(super) done_ids: HashSet<String>,
-    pub(super) undo_archive: Option<ArchivedUndo>,
+    pub(super) has_overlay: bool,
 }
 
 impl SidebarSnapshot {
@@ -123,7 +123,7 @@ impl SidebarSnapshot {
             active_cid: state.active_chat_id.clone(),
             split_pair: state.split_chats.clone(),
             done_ids: state.done_chat_ids.clone(),
-            undo_archive: state.undo_archive.clone(),
+            has_overlay: state.overlay.is_some(),
         }
     }
 }
@@ -295,12 +295,18 @@ impl AgentSidebar {
         cx.notify();
     }
 
+    pub(super) fn clear_hover_state(&mut self) -> bool {
+        self.hovered_chat_id.take().is_some()
+            | self.hovered_pr_chat_id.take().is_some()
+            | self.hovered_project_id.take().is_some()
+    }
+
     pub(super) fn clear_transient(&mut self, cx: &mut Context<Self>) {
         let changed = self.open_popover.take().is_some()
             | self.confirm_delete_chat.take().is_some()
             | self.renaming_chat.take().is_some()
-            | self.hovered_chat_id.take().is_some()
-            | self.hovered_pr_chat_id.take().is_some();
+            | self.hovered_usage_brand.take().is_some()
+            | self.clear_hover_state();
         if changed {
             cx.notify();
         }

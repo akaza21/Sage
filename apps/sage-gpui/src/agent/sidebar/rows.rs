@@ -11,7 +11,7 @@ use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::harness::HarnessBrand;
 use sage_domain::project::AgentRailChat;
-use sage_ui_model::{RailAttention, RailSessionStatus};
+use sage_ui_model::RailSessionStatus;
 use sage_workbench_store::{ChatPullRequest, SidebarEnrichment};
 
 use crate::agent::brand_color;
@@ -68,19 +68,23 @@ impl AgentSidebar {
             .split_ids
             .is_some_and(|(a, b)| a == chat.id || b == chat.id);
         let vm = self.rail_statuses.get(&chat.id).copied();
-        let approval =
-            row.show_badges && vm.and_then(|v| v.attention) == Some(RailAttention::Approval);
+        let failed = vm.is_some_and(|v| v.status == RailSessionStatus::Failed);
+        let attention = row.show_badges && vm.and_then(|v| v.attention).is_some();
         let working = row.show_badges
-            && !approval
+            && !attention
+            && !failed
             && vm.is_some_and(|v| v.status == RailSessionStatus::Working);
-        let unread =
-            row.show_badges && !working && !approval && self.is_unread(chat, row.active_cid);
-        let age = if row.show_timestamps && !working && !approval {
+        let unread = row.show_badges
+            && !working
+            && !attention
+            && !failed
+            && self.is_unread(chat, row.active_cid);
+        let age = if row.show_timestamps && !working && !attention {
             format_relative_age(chat.updated_at, row.now_ms)
         } else {
             String::new()
         };
-        let strong = !is_done && (is_active || unread || approval);
+        let strong = !is_done && (is_active || unread || attention || failed);
         let sel_p = row.project_id.to_owned();
         let sel_c = chat.id.clone();
         let is_hovered = self.hovered_chat_id.as_deref() == Some(chat.id.as_str());
@@ -109,7 +113,12 @@ impl AgentSidebar {
             || diff_stats.is_some()
             || (row.enrichment.show_harness && row.harness_brand.is_some());
 
-        let status_mark: AnyElement = if approval {
+        let status_mark: AnyElement = if failed {
+            Icon::new(IconName::CircleAlert)
+                .size(px(14.0))
+                .text_color(palette.danger)
+                .into_any_element()
+        } else if attention {
             Icon::new(AssetIcon::ShieldAlert)
                 .size(px(14.0))
                 .text_color(palette.warning)
@@ -313,6 +322,14 @@ impl AgentSidebar {
                     .gap(px(8.0))
                     .items_center()
                     .cursor_pointer()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            if this.clear_hover_state() {
+                                cx.notify();
+                            }
+                        }),
+                    )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.open_chat(sel_p.clone(), sel_c.clone(), cx);
                     }))

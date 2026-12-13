@@ -272,7 +272,13 @@ impl WorkbenchState {
             }
             BackendEvent::HarnessesUpdated => {
                 self.harnesses = self.runtime.harness_definitions();
-                self.sync_selected_harness_and_model(None);
+                let preferred = self
+                    .runtime
+                    .settings()
+                    .new_chat_defaults()
+                    .ok()
+                    .and_then(|d| d.harness_id.map(|h| (h, d.model_id, d.effort)));
+                self.sync_selected_harness_and_model(preferred);
                 if let Some(hid) = self.selected_harness_id.clone()
                     && self.cached_models_for_harness(&hid).is_empty()
                 {

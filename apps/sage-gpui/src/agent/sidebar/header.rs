@@ -2,12 +2,11 @@
 //! plus crisp section labels and project rows for Inbox project groups and `Projects` tab.
 
 use gpui::{
-    App, ClickEvent, Context, Div, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    App, ClickEvent, Context, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::project::ProjectListItem;
@@ -82,19 +81,15 @@ fn hdr_icon_btn(
     icon: Icon,
     color: Hsla,
     tip: &'static str,
-    palette: SagePalette,
-) -> Stateful<Div> {
-    h_flex()
-        .id(id)
+    _palette: SagePalette,
+) -> Button {
+    Button::new(id)
+        .ghost()
+        .compact()
+        .p_0()
         .size(px(28.0))
         .rounded(px(7.0))
-        .items_center()
-        .justify_center()
-        .flex_shrink_0()
-        .cursor_pointer()
-        .hover(move |s| s.bg(palette.row_hover))
-        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-        .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
+        .tooltip(tip)
         .child(icon.text_color(color))
 }
 
@@ -141,44 +136,58 @@ impl AgentSidebar {
             )
             .when(tab == SidebarRailTab::Home, |row| {
                 row.child(
-                    hdr_icon_btn(
-                        "sb-inbox-filter-btn",
-                        Icon::new(IconName::Settings2).size(px(16.0)),
-                        if filter_open || filter_active {
-                            palette.text_primary
-                        } else {
-                            palette.text_muted
-                        },
-                        "Filter & display options",
-                        palette,
-                    )
-                    .relative()
-                    .when(filter_open, |b| b.bg(palette.row_selected))
-                    .on_mouse_down(MouseButton::Left, |_, window, cx| {
-                        window.prevent_default();
-                        cx.stop_propagation();
-                    })
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        let just_closed = std::mem::take(&mut this.dismissed_filter_by_out);
-                        if just_closed
-                            || matches!(this.open_popover, Some(SidebarPopover::InboxFilter))
-                        {
-                            this.set_popover(None, window, cx);
-                        } else {
-                            this.set_popover(Some(SidebarPopover::InboxFilter), window, cx);
-                        }
-                    }))
-                    .when(filter_active, |b| {
-                        b.child(
-                            div()
-                                .absolute()
-                                .top(px(4.0))
-                                .right(px(4.0))
-                                .size(px(5.5))
-                                .rounded_full()
-                                .bg(palette.accent),
+                    div()
+                        .relative()
+                        .flex_shrink_0()
+                        .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        })
+                        .child(
+                            hdr_icon_btn(
+                                "sb-inbox-filter-btn",
+                                Icon::new(IconName::Settings2).size(px(16.0)),
+                                if filter_open || filter_active {
+                                    palette.text_primary
+                                } else {
+                                    palette.text_muted
+                                },
+                                "Filter & display options",
+                                palette,
+                            )
+                            .when(filter_open, |b| b.bg(palette.row_selected))
+                            .on_click(cx.listener(
+                                |this, _, window, cx| {
+                                    let just_closed =
+                                        std::mem::take(&mut this.dismissed_filter_by_out);
+                                    if just_closed
+                                        || matches!(
+                                            this.open_popover,
+                                            Some(SidebarPopover::InboxFilter)
+                                        )
+                                    {
+                                        this.set_popover(None, window, cx);
+                                    } else {
+                                        this.set_popover(
+                                            Some(SidebarPopover::InboxFilter),
+                                            window,
+                                            cx,
+                                        );
+                                    }
+                                },
+                            )),
                         )
-                    }),
+                        .when(filter_active, |b| {
+                            b.child(
+                                div()
+                                    .absolute()
+                                    .top(px(4.0))
+                                    .right(px(4.0))
+                                    .size(px(5.5))
+                                    .rounded_full()
+                                    .bg(palette.accent),
+                            )
+                        }),
                 )
             })
             .child(
@@ -237,11 +246,11 @@ impl AgentSidebar {
         let pid_menu = project.id.clone();
         let pname_menu = project.name.clone();
         let pid_new = project.id.clone();
-        let grp: SharedString = format!("sb-proj-grp-{}", project.id).into();
+        let pid_hover = project.id.clone();
+        let is_hovered = self.hovered_project_id.as_deref() == Some(project.id.as_str());
 
         h_flex()
             .id(SharedString::from(format!("sb-proj-{}", project.id)))
-            .group(grp.clone())
             .h(px(32.0))
             .pl(px(10.0))
             .pr(px(4.0))
@@ -249,6 +258,24 @@ impl AgentSidebar {
             .rounded(px(8.0))
             .items_center()
             .hover(move |s| s.bg(palette.row_hover))
+            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                let changed = if *hovered {
+                    if this.hovered_project_id.as_deref() != Some(pid_hover.as_str()) {
+                        this.hovered_project_id = Some(pid_hover.clone());
+                        true
+                    } else {
+                        false
+                    }
+                } else if this.hovered_project_id.as_deref() == Some(pid_hover.as_str()) {
+                    this.hovered_project_id = None;
+                    true
+                } else {
+                    false
+                };
+                if changed {
+                    cx.notify();
+                }
+            }))
             .child(
                 h_flex()
                     .id(SharedString::from(format!("sb-ptog-{}", project.id)))
@@ -296,102 +323,47 @@ impl AgentSidebar {
                         .mr(px(2.0)),
                 )
             })
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap(px(1.0))
-                    .hidden()
-                    .group_hover(grp, |s| s.flex())
-                    .child(
-                        Button::new(SharedString::from(format!("sb-pmenu-{}", project.id)))
-                            .ghost()
-                            .xsmall()
-                            .compact()
-                            .size(px(22.0))
-                            .icon(Icon::new(IconName::Ellipsis).size(px(13.0)))
-                            .tooltip("Project actions")
-                            .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
-                                let pos = (f32::from(ev.position().x), f32::from(ev.position().y));
-                                this.set_popover(
-                                    Some(SidebarPopover::ProjectActions {
-                                        project_id: pid_menu.clone(),
-                                        project_name: pname_menu.clone(),
-                                        confirm_remove: false,
-                                        anchor: pos,
-                                    }),
-                                    window,
-                                    cx,
-                                );
-                            })),
-                    )
-                    .child(
-                        Button::new(SharedString::from(format!("sb-pnew-{}", project.id)))
-                            .ghost()
-                            .xsmall()
-                            .compact()
-                            .size(px(22.0))
-                            .icon(Icon::new(IconName::Plus).size(px(13.0)))
-                            .tooltip("New chat in project")
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.new_chat_in_project(Some(pid_new.clone()), cx);
-                            })),
-                    ),
-            )
+            .when(is_hovered, |d| {
+                d.child(
+                    h_flex()
+                        .items_center()
+                        .gap(px(1.0))
+                        .child(
+                            Button::new(SharedString::from(format!("sb-pmenu-{}", project.id)))
+                                .ghost()
+                                .xsmall()
+                                .compact()
+                                .size(px(22.0))
+                                .icon(Icon::new(IconName::Ellipsis).size(px(13.0)))
+                                .tooltip("Project actions")
+                                .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
+                                    let pos =
+                                        (f32::from(ev.position().x), f32::from(ev.position().y));
+                                    this.set_popover(
+                                        Some(SidebarPopover::ProjectActions {
+                                            project_id: pid_menu.clone(),
+                                            project_name: pname_menu.clone(),
+                                            confirm_remove: false,
+                                            anchor: pos,
+                                        }),
+                                        window,
+                                        cx,
+                                    );
+                                })),
+                        )
+                        .child(
+                            Button::new(SharedString::from(format!("sb-pnew-{}", project.id)))
+                                .ghost()
+                                .xsmall()
+                                .compact()
+                                .size(px(22.0))
+                                .icon(Icon::new(IconName::Plus).size(px(13.0)))
+                                .tooltip("New chat in project")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.new_chat_in_project(Some(pid_new.clone()), cx);
+                                })),
+                        ),
+                )
+            })
     }
-}
-
-pub(super) fn render_undo_archive_banner(
-    state: &gpui::Entity<crate::state::WorkbenchState>,
-    undo: &crate::state::ArchivedUndo,
-    palette: SagePalette,
-) -> impl IntoElement {
-    let (restore_st, dismiss_st) = (state.clone(), state.clone());
-    h_flex()
-        .flex_shrink_0()
-        .items_center()
-        .gap(px(8.0))
-        .mx(px(2.0))
-        .mb(px(8.0))
-        .mt(px(4.0))
-        .pl(px(12.0))
-        .pr(px(6.0))
-        .py(px(6.0))
-        .rounded(px(10.0))
-        .bg(palette.row_selected)
-        .border_1()
-        .border_color(palette.hairline_strong)
-        .shadow_md()
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_xs()
-                .text_color(palette.text_body)
-                .child(format!("Archived {}", undo.title)),
-        )
-        .child(
-            Button::new("sidebar-undo-archive")
-                .ghost()
-                .xsmall()
-                .label("Undo")
-                .bg(palette.fill_soft)
-                .on_click(move |_, _, cx| {
-                    restore_st.update(cx, |s, cx| s.restore_last_archived(cx));
-                }),
-        )
-        .child(
-            Button::new("sidebar-dismiss-undo")
-                .ghost()
-                .xsmall()
-                .compact()
-                .icon(IconName::Close)
-                .tooltip("Dismiss")
-                .on_click(move |_, _, cx| {
-                    dismiss_st.update(cx, |s, cx| {
-                        s.undo_archive = None;
-                        cx.notify();
-                    });
-                }),
-        )
 }

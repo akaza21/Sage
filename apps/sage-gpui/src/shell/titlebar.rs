@@ -1,10 +1,10 @@
 //! Exact `40px` workbench TitleBar matching Sage's Agent & Editor chrome.
 
 use gpui::{
-    App, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
+    App, Entity, FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+    Styled as _, Window, WindowControlArea, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, IconName, TitleBar, h_flex};
+use gpui_component::{Icon, IconName, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::chat::WorkbenchWindowMode;
 
@@ -14,7 +14,7 @@ use crate::theme::SagePalette;
 pub(crate) use super::titlebar_parts::toggle_theme;
 use super::titlebar_parts::{
     MOD_KEY, active_title, chrome_icon_btn, editor_command_center_label, overview_count,
-    render_editor_center, render_mode_toggle, svg_chrome_btn,
+    render_editor_center, render_mode_toggle, render_window_controls, svg_chrome_btn,
 };
 
 fn render_left(
@@ -293,22 +293,55 @@ fn render_right(
         .child(controls)
 }
 
-/// Renders the `40px` TitleBar matching Sage's Agent and Editor chrome.
-pub(crate) fn render_titlebar(state: &Entity<WorkbenchState>, cx: &App) -> impl IntoElement {
+/// Renders the `40px` TitleBar matching Sage's Agent and Editor chrome with first-click
+/// responsive Windows/Linux window controls even when the window starts unfocused.
+pub(crate) fn render_titlebar(
+    state: &Entity<WorkbenchState>,
+    window: &Window,
+    cx: &App,
+) -> impl IntoElement {
     let snap = state.read(cx);
     let palette = snap.palette();
     let is_agent = snap.window_mode == WorkbenchWindowMode::Agent;
     let editor_center = (!is_agent)
         .then(|| render_editor_center(state, editor_command_center_label(snap), palette));
+    let is_macos = cfg!(target_os = "macos");
 
-    TitleBar::new()
+    h_flex()
+        .id("sage-title-bar")
+        .flex_shrink_0()
+        .w_full()
         .h(px(40.0))
+        .items_center()
         .bg(palette.window)
+        .when(is_macos, |bar| bar.pl(px(72.0)))
         .when(is_agent, |bar| bar.border_b_0())
         .when(!is_agent, |bar| {
             bar.border_b_1().border_color(palette.hairline)
         })
-        .child(render_left(state, snap, palette))
-        .when_some(editor_center, |bar, center| bar.child(center))
-        .child(render_right(state, snap, palette))
+        .child(
+            h_flex()
+                .id("sage-title-drag-area")
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .items_center()
+                .justify_between()
+                .window_control_area(WindowControlArea::Drag)
+                .on_mouse_down(MouseButton::Left, |ev, window, _| {
+                    if !window.default_prevented() && ev.click_count == 2 {
+                        if cfg!(target_os = "macos") {
+                            window.titlebar_double_click();
+                        } else {
+                            window.zoom_window();
+                        }
+                    }
+                })
+                .child(render_left(state, snap, palette))
+                .when_some(editor_center, |bar, center| bar.child(center))
+                .child(render_right(state, snap, palette)),
+        )
+        .when(!is_macos, |bar| {
+            bar.child(render_window_controls(state, window, palette))
+        })
 }
