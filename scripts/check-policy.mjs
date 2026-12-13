@@ -48,6 +48,10 @@ const REVIEWED_SPAWN_MODULES = new Map([
     "apps/sage-gpui/src/runtime/external_vault.rs",
     "Opt-in external password manager CLI lookup (`op`, `bw`, `rbw`) with 5s timeout, 2 MiB stdout cap, flag rejection, and drop-zeroing",
   ],
+  [
+    "apps/sage-gpui/src/runtime/voice.rs",
+    "Out-of-process offline Parakeet voice dictation worker (`--voice-worker`) with CREATE_NO_WINDOW and drop/shutdown cleanup",
+  ],
   ["crates/sage-git/src/process.rs", "Git CLI execution boundary"],
   [
     "crates/sage-acp-core/src/process/unix/spawn.rs",

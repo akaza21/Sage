@@ -309,6 +309,12 @@ impl PiBindingRegistration {
         }
     }
 
+    pub fn invalidate_models_cache(&self) {
+        if let Some(binding) = self.admitted() {
+            super::probe::invalidate_models_cache(binding.binding_digest());
+        }
+    }
+
     pub fn unavailable(&self) -> Option<PiAdmissionUnavailable> {
         match *self.lock_state() {
             RegistrationState::Pending => Some(PiAdmissionUnavailable::DiscoveryPending),

@@ -6,6 +6,7 @@ use gpui::{
     AnyElement, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, hsla, prelude::*, px,
 };
+use gpui_component::text::TextView;
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_store::ItemProjection;
@@ -57,31 +58,40 @@ pub(super) fn render_thought(
             }
         },
     );
+    let normalized_summary = normalize_thought_summary(summary);
     let preview_line = live
         .then(|| {
-            summary
+            normalized_summary
                 .lines()
                 .rev()
                 .find(|l| !l.trim().is_empty())
                 .map(|l| l.trim().to_owned())
         })
         .flatten();
+    let md_id = SharedString::from(format!(
+        "thought-md-{}-{}",
+        pane_ref.slot.tag(),
+        item.id.as_str()
+    ));
     v_flex()
+        .w_full()
+        .min_w_0()
         .gap(px(4.0))
         .child(header)
-        .when(open, |d| {
+        .when(open && !normalized_summary.is_empty(), |d| {
             d.child(
-                div()
-                    .ml(px(9.0))
-                    .pl(px(14.0))
-                    .py(px(3.0))
-                    .border_l_1()
-                    .border_color(palette.hairline_strong)
-                    .whitespace_normal()
-                    .text_size(px(12.5))
-                    .line_height(px(19.0))
-                    .text_color(palette.text_muted)
-                    .child(summary.to_owned()),
+                h_flex().w_full().min_w_0().pl(px(10.5)).child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .pl(px(13.5))
+                        .border_l_1()
+                        .border_color(palette.hairline_strong)
+                        .text_size(px(12.5))
+                        .line_height(px(18.5))
+                        .text_color(palette.text_muted)
+                        .child(TextView::markdown(md_id, normalized_summary).selectable(true)),
+                ),
             )
         })
         .when(!open, |d| {
@@ -226,4 +236,22 @@ fn disclosure_header(
         )
         .child(Icon::new(chev).size(px(11.0)).text_color(palette.text_dim))
         .into_any_element()
+}
+
+fn normalize_thought_summary(raw: &str) -> String {
+    let mut out = Vec::new();
+    let mut prev_blank = false;
+    for line in raw.trim().lines() {
+        let trimmed = line.trim_end();
+        if trimmed.trim().is_empty() {
+            if !prev_blank {
+                out.push("");
+                prev_blank = true;
+            }
+        } else {
+            out.push(trimmed);
+            prev_blank = false;
+        }
+    }
+    out.join("\n")
 }

@@ -1,10 +1,10 @@
-//! Default active-turn steering, queued prompt draining, and active turn cancellation.
+//! Default active-turn steering, queued prompt draining, and non-blocking turn cancellation.
 
 use gpui::Context;
-use sage_acp_protocol::lifecycle::ServerRequestState;
+use sage_acp_protocol::lifecycle::{ServerRequestState, TurnState};
 use sage_acp_store::ItemContent;
 
-use super::{QueuedPrompt, WorkbenchState};
+use super::{PendingSendSnapshot, QueuedPrompt, WorkbenchState};
 
 impl WorkbenchState {
     pub(super) fn try_steer_queued_entry(&mut self, chat_id: &str, queue_id: u64) {
@@ -28,23 +28,54 @@ impl WorkbenchState {
             if !session.capabilities.active_turn_steer {
                 return None;
             }
+            let session_model = session.model_id.as_ref().map(|m| m.as_str().to_owned());
             Some((
                 sid.as_str().to_owned(),
                 turn_id,
                 session.binding_id.as_str().to_owned(),
+                session_model,
             ))
         });
-        let Some((session_id, turn_id, binding_id)) = steer_meta else {
+        let Some((session_id, turn_id, binding_id, session_model)) = steer_meta else {
             return;
         };
-        let Some(item) = self
+        let item_snapshot = self
+            .queued_prompts
+            .get(chat_id)
+            .and_then(|list| list.iter().find(|q| q.id == queue_id))
+            .cloned();
+        let Some(item) = item_snapshot else {
+            return;
+        };
+        // Only steer directly into the running turn if the queued entry did not override
+        // harness, model, or Plan mode; otherwise keep it queued for turn-end dispatch.
+        if item.plan_mode {
+            return;
+        }
+        if let Some(req_hid) = item.harness_id.as_deref() {
+            let req_bid = self
+                .harnesses
+                .iter()
+                .find(|h| h.id == req_hid)
+                .and_then(|h| h.binding_id.as_deref());
+            if let Some(rb) = req_bid
+                && !crate::runtime::same_binding(rb, &binding_id)
+            {
+                return;
+            }
+        }
+        if let (Some(req_mid), Some(cur_mid)) = (item.model_id.as_deref(), session_model.as_deref())
+            && req_mid != cur_mid
+        {
+            return;
+        }
+        if let Some(entry) = self
             .queued_prompts
             .get_mut(chat_id)
             .and_then(|list| list.iter_mut().find(|q| q.id == queue_id))
-        else {
-            return;
-        };
-        item.steering = true;
+        {
+            entry.steering = true;
+        }
         self.runtime
             .steer_turn_async(crate::runtime::SteerTurnRequest {
                 project_id,
@@ -53,8 +84,8 @@ impl WorkbenchState {
                 turn_id,
                 binding_id,
                 queue_id,
-                prompt_text: item.text.clone(),
-                images: item.images.clone(),
+                prompt_text: item.text,
+                images: item.images,
             });
     }
 
@@ -71,8 +102,15 @@ impl WorkbenchState {
             cx.notify();
             return Err(msg);
         };
-        let access_mode = queued.access_mode;
         self.apply_auto_pin_if_enabled(&project_id, &chat_id);
+        self.pending_sends.insert(
+            chat_id.clone(),
+            PendingSendSnapshot {
+                raw_draft: queued.text.clone(),
+                attachments: Vec::new(),
+                chips: Vec::new(),
+            },
+        );
         self.runtime
             .send_prompt_async(crate::runtime::SendPromptRequest {
                 project_id,
@@ -80,7 +118,7 @@ impl WorkbenchState {
                 binding_id,
                 model_id: queued.model_id.clone(),
                 effort: queued.effort.clone(),
-                access_mode,
+                access_mode: queued.access_mode,
                 prompt_text: queued.text.clone(),
                 images: queued.images.clone(),
             });
@@ -94,11 +132,7 @@ impl WorkbenchState {
         queue_id: u64,
         cx: &mut Context<Self>,
     ) -> bool {
-        let is_running = self
-            .chat_pages
-            .get(chat_id)
-            .is_some_and(|l| l.view.cancellable_turn_id.is_some());
-        if is_running {
+        if self.is_chat_busy(chat_id) {
             self.push_toast(
                 "Stop or wait for the current turn before sending now.",
                 true,
@@ -126,20 +160,28 @@ impl WorkbenchState {
     }
 
     pub(super) fn drain_queued_prompt_if_idle(&mut self, chat_id: &str, cx: &mut Context<Self>) {
-        let idle = self.chat_pages.get(chat_id).is_some_and(|l| {
-            let has_pending_approval = l.page.turns.as_slice().iter().any(|turn| {
-                turn.items.as_slice().iter().any(|item| {
-                    matches!(
-                        item.content,
-                        ItemContent::PermissionRequest {
-                            state: ServerRequestState::Received | ServerRequestState::Asked,
-                            ..
-                        }
-                    )
-                })
+        if self.pending_sends.contains_key(chat_id) {
+            return;
+        }
+        let idle =
+            self.chat_pages.get(chat_id).is_some_and(|l| {
+                let has_pending_approval = l.page.turns.as_slice().iter().any(|turn| {
+                    turn.items.as_slice().iter().any(|item| {
+                        matches!(
+                            item.content,
+                            ItemContent::PermissionRequest {
+                                state: ServerRequestState::Received | ServerRequestState::Asked,
+                                ..
+                            }
+                        )
+                    })
+                });
+                let stopped_or_failed =
+                    l.page.turns.as_slice().first().is_some_and(|t| {
+                        matches!(t.state, TurnState::Cancelled | TurnState::Failed)
+                    });
+                l.view.cancellable_turn_id.is_none() && !has_pending_approval && !stopped_or_failed
             });
-            l.view.cancellable_turn_id.is_none() && !has_pending_approval
-        });
         if !idle {
             return;
         }
@@ -155,6 +197,36 @@ impl WorkbenchState {
         if self
             .dispatch_queued_entry(chat_id.to_owned(), &front, cx)
             .is_ok()
+        {
+            self.remove_queued_prompt(chat_id, front.id, cx);
+        }
+    }
+
+    /// Drains queued prompts for a non-visible chat whose background turn just completed.
+    pub(super) fn drain_background_queued_chat(
+        &mut self,
+        project_id: &str,
+        chat_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(front) = self
+            .queued_prompts
+            .get(chat_id)
+            .and_then(|list| list.first())
+            .filter(|q| !q.steering)
+            .cloned()
+        else {
+            return;
+        };
+        let Ok(page) = self.runtime.load_chat_page(project_id, chat_id) else {
+            return;
+        };
+        let latest = page.turns.as_slice().first();
+        let completed_ok = latest.is_some_and(|t| t.state == TurnState::Completed);
+        if completed_ok
+            && self
+                .dispatch_queued_entry(chat_id.to_owned(), &front, cx)
+                .is_ok()
         {
             self.remove_queued_prompt(chat_id, front.id, cx);
         }
@@ -180,21 +252,22 @@ impl WorkbenchState {
             .iter()
             .find(|se| se.id == *session_id)
             .map(|se| se.binding_id.as_str().to_owned())
-            .or_else(|| self.selected_harness().and_then(|h| h.binding_id.clone()));
+            .or_else(|| {
+                self.harness_for_chat(chat_id)
+                    .and_then(|h| h.binding_id.clone())
+            });
         let Some(binding_id) = binding_id else {
             self.push_toast("Cannot cancel turn: missing runtime binding.", true);
             cx.notify();
             return;
         };
-        if let Err(err) = self.runtime.cancel_turn(
-            &project_id,
-            chat_id,
-            session_id.as_str(),
-            turn_id.as_str(),
-            &binding_id,
-        ) {
-            self.push_toast(format!("Cancel failed: {err}"), true);
-        }
+        self.runtime.cancel_turn_async(
+            project_id,
+            chat_id.to_owned(),
+            session_id.as_str().to_owned(),
+            turn_id.as_str().to_owned(),
+            binding_id,
+        );
         cx.notify();
     }
 
@@ -204,18 +277,35 @@ impl WorkbenchState {
         prompt: String,
         error: String,
     ) {
+        let restore_text = if let Some(snap) = self.pending_sends.remove(&chat_id) {
+            if !snap.attachments.is_empty() {
+                self.composer_attachments
+                    .entry(chat_id.clone())
+                    .or_default()
+                    .extend(snap.attachments);
+            }
+            if !snap.chips.is_empty() {
+                self.composer_context_chips
+                    .entry(chat_id.clone())
+                    .or_default()
+                    .extend(snap.chips);
+            }
+            snap.raw_draft
+        } else {
+            prompt
+        };
         if let Some(existing) = self.restored_drafts.get_mut(&chat_id) {
-            if !existing.trim().is_empty() && !prompt.trim().is_empty() {
+            if !existing.trim().is_empty() && !restore_text.trim().is_empty() {
                 existing.push_str("\n\n");
             }
-            existing.push_str(&prompt);
+            existing.push_str(&restore_text);
         } else {
             if self.restored_drafts.len() >= 16
                 && let Some(evict) = self.restored_drafts.keys().next().cloned()
             {
                 self.restored_drafts.remove(&evict);
             }
-            self.restored_drafts.insert(chat_id, prompt);
+            self.restored_drafts.insert(chat_id, restore_text);
         }
         self.push_toast(error, true);
     }

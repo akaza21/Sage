@@ -273,6 +273,7 @@ pub(super) fn render_turn(
         } else {
             palette.accent
         };
+        let pulse = 0.4 + 0.6 * ((ctx.shimmer_phase * std::f32::consts::TAU).sin() * 0.5 + 0.5);
         col = col.child(
             h_flex()
                 .gap(px(6.0))
@@ -282,7 +283,7 @@ pub(super) fn render_turn(
                 .child(
                     Icon::new(IconName::LoaderCircle)
                         .size(px(13.0))
-                        .text_color(palette.accent),
+                        .text_color(palette.accent.opacity(pulse)),
                 )
                 .child(render_shimmer_text(
                     &working_text,

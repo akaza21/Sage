@@ -1,0 +1,365 @@
+//! Offline Voice settings page: Parakeet ONNX download/cancel/delete, input device selector,
+//! and idle unload preferences.
+
+use std::path::Path;
+
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder};
+use gpui_component::{ActiveTheme as _, IconName, StyledExt as _, h_flex, v_flex};
+use sage_voice::{
+    PARAKEET_TDT_V3_DISPLAY_NAME, VoicePaths, current_ort_runtime_spec, total_disk_bytes,
+};
+
+use super::SettingsView;
+use super::ui::{
+    action_button, divider, format_mb, meta_kv, section_header, segment_pill, segmented_bar,
+    setting_row, status_badge, subcard, utilization_bar,
+};
+use crate::theme::SagePalette;
+
+const IDLE_UNLOAD_OPTIONS: &[(Option<u32>, &str)] = &[
+    (Some(0), "Immediate"),
+    (Some(60), "1 min"),
+    (Some(300), "5 min"),
+    (Some(900), "15 min"),
+    (None, "Never"),
+];
+
+#[derive(Debug, Clone)]
+pub(super) struct VoiceRuntimeStatus {
+    pub(super) ort_platform: Option<&'static str>,
+    pub(super) ort_library: Option<&'static str>,
+    pub(super) ready: bool,
+    pub(super) installed_bytes: u64,
+    pub(super) expected_bytes: u64,
+}
+
+impl VoiceRuntimeStatus {
+    pub(super) fn probe(profile_dir: &Path) -> Self {
+        let ort = current_ort_runtime_spec();
+        let paths = VoicePaths::new(profile_dir.join("voice"));
+        let (ready, installed_bytes) = match ort {
+            Some(spec) => (paths.is_ready_fast(spec), paths.installed_bytes(spec)),
+            None => (false, 0),
+        };
+        Self {
+            ort_platform: ort.map(|spec| spec.platform_id),
+            ort_library: ort.map(|spec| spec.library_filename),
+            ready,
+            installed_bytes,
+            expected_bytes: total_disk_bytes(ort),
+        }
+    }
+}
+
+pub(super) fn render_voice(
+    view: &SettingsView,
+    palette: SagePalette,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    let mono = cx.theme().mono_font_family.clone();
+    let prefs = &view.voice_prefs;
+    let voice_ui = view.state.read(cx).voice_state.clone();
+    let supported = view
+        .voice_probe
+        .as_ref()
+        .is_some_and(|s| s.ort_platform.is_some());
+    let ready = view.voice_probe.as_ref().is_some_and(|s| s.ready);
+    let expected_mb = view
+        .voice_probe
+        .as_ref()
+        .map(|s| format_mb(s.expected_bytes))
+        .unwrap_or_else(|| "653 MB".to_owned());
+
+    let (badge_label, badge_bg, badge_fg) = if voice_ui.downloading {
+        ("Downloading…", palette.accent_surface, palette.accent_text)
+    } else if view.voice_loading {
+        ("Checking…", palette.row_selected, palette.text_muted)
+    } else if ready {
+        ("Models ready", palette.diff_add_bg, palette.success)
+    } else if view.voice_probe.is_some() && !supported {
+        (
+            "Unsupported platform",
+            palette.danger_surface,
+            palette.danger,
+        )
+    } else {
+        (
+            "Not downloaded",
+            palette.row_selected,
+            palette.text_secondary,
+        )
+    };
+
+    let ort_text = match view
+        .voice_probe
+        .as_ref()
+        .and_then(|s| s.ort_platform.zip(s.ort_library))
+    {
+        Some((platform, lib)) => format!("{platform} ({lib})"),
+        None if view.voice_loading => "Checking platform support…".to_owned(),
+        None => "No prebuilt ONNX runtime for this target".to_owned(),
+    };
+    let files_text = match view.voice_probe.as_ref() {
+        Some(status) if status.ready => {
+            format!("Installed ({})", format_mb(status.installed_bytes))
+        }
+        Some(status) => format!(
+            "{} / {} on disk",
+            format_mb(status.installed_bytes),
+            format_mb(status.expected_bytes)
+        ),
+        None => "Checking local voice cache…".to_owned(),
+    };
+
+    let progress_block = voice_ui.downloading.then(|| {
+        let (ratio, label) = match &voice_ui.progress {
+            Some(p) if p.total_bytes > 0 => {
+                let r = (p.bytes_downloaded as f64 / p.total_bytes as f64).clamp(0.0, 1.0) as f32;
+                let file = p.current_file.as_deref().unwrap_or("voice model");
+                (
+                    r,
+                    format!(
+                        "{file} · {} / {} ({:.0}%)",
+                        format_mb(p.bytes_downloaded),
+                        format_mb(p.total_bytes),
+                        r * 100.0
+                    ),
+                )
+            }
+            Some(p) => (
+                0.05,
+                format!(
+                    "Downloading {}…",
+                    p.current_file.as_deref().unwrap_or("voice model")
+                ),
+            ),
+            None => (0.02, "Preparing verified HTTPS download…".to_owned()),
+        };
+        v_flex()
+            .gap_1()
+            .pt_1()
+            .child(
+                div()
+                    .text_xs()
+                    .font_family(mono.clone())
+                    .text_color(palette.text_secondary)
+                    .truncate()
+                    .child(label),
+            )
+            .child(utilization_bar(ratio, palette.accent, palette))
+    });
+
+    v_flex()
+        .gap_4()
+        .child(section_header(
+            "Voice",
+            "Offline Parakeet ONNX speech-to-text models, microphone selection, and worker unload.",
+            palette,
+        ))
+        .child(
+            subcard(palette)
+                .gap_2()
+                .child(
+                    h_flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_semibold()
+                                .text_color(palette.text_primary)
+                                .child("sage-voice Worker"),
+                        )
+                        .child(status_badge(badge_label, badge_bg, badge_fg)),
+                )
+                .child(divider(palette))
+                .child(meta_kv(
+                    "Model",
+                    format!("{PARAKEET_TDT_V3_DISPLAY_NAME} ({})", prefs.selected_model),
+                    palette,
+                    &mono,
+                ))
+                .child(meta_kv("ONNX Runtime", ort_text, palette, &mono))
+                .child(meta_kv("Local Cache", files_text, palette, &mono))
+                .when_some(progress_block, |el, block| el.child(block))
+                .when_some(voice_ui.error.clone(), |el, err| {
+                    el.child(div().text_xs().text_color(palette.danger).child(err))
+                })
+                .child(
+                    h_flex()
+                        .pt_1()
+                        .items_center()
+                        .flex_wrap()
+                        .gap_2()
+                        .when(!ready && !voice_ui.downloading && supported, |row| {
+                            row.child(action_button(
+                                "voice-download",
+                                format!("Download models ({expected_mb})"),
+                                IconName::ArrowDown,
+                                view.voice_loading,
+                                palette,
+                                cx.listener(|this, _, _, cx| this.start_voice_download(cx)),
+                            ))
+                        })
+                        .when(voice_ui.downloading, |row| {
+                            row.child(action_button(
+                                "voice-cancel-download",
+                                "Cancel download",
+                                IconName::Close,
+                                false,
+                                palette,
+                                cx.listener(|this, _, _, cx| this.cancel_voice_download(cx)),
+                            ))
+                        })
+                        .when(ready && !voice_ui.downloading, |row| {
+                            row.child(action_button(
+                                "voice-delete-models",
+                                "Delete models",
+                                IconName::Delete,
+                                false,
+                                palette,
+                                cx.listener(|this, _, _, cx| this.delete_voice_models(cx)),
+                            ))
+                        })
+                        .child(action_button(
+                            "voice-refresh",
+                            "Refresh",
+                            IconName::RefreshCw,
+                            view.voice_loading,
+                            palette,
+                            cx.listener(|this, _, _, cx| this.refresh_voice_status(cx)),
+                        )),
+                )
+                .child(div().pt_1().text_xs().text_color(palette.text_muted).child(
+                    "SHA-256 verified downloads from Hugging Face & NuGet. Runs out-of-process with zero idle RAM until dictation starts.",
+                )),
+        )
+        .child(
+            subcard(palette).child(setting_row(
+                "Input Device",
+                "Microphone used when clicking the composer Mic button.",
+                palette,
+                segmented_bar(palette)
+                    .child(segment_pill(
+                        "voice-dev-default",
+                        "System Default",
+                        None,
+                        prefs.input_device_id.is_none(),
+                        palette,
+                        cx.listener(|this, _, _, cx| this.select_voice_input_device(None, cx)),
+                    ))
+                    .children(view.voice_devices.iter().take(6).enumerate().map(|(i, dev)| {
+                        let id = dev.id.clone();
+                        let active = prefs.input_device_id.as_deref() == Some(dev.id.as_str());
+                        let label = if dev.is_default {
+                            format!("{} (default)", dev.name)
+                        } else {
+                            dev.name.clone()
+                        };
+                        segment_pill(
+                            format!("voice-dev-{i}"),
+                            label,
+                            None,
+                            active,
+                            palette,
+                            cx.listener(move |this, _, _, cx| {
+                                this.select_voice_input_device(Some(id.clone()), cx);
+                            }),
+                        )
+                    })),
+            )),
+        )
+        .child(
+            subcard(palette).child(setting_row(
+                "Idle Model Unload",
+                "Release ONNX runtime RAM after inactivity (persisted in SQLite).",
+                palette,
+                segmented_bar(palette).children(IDLE_UNLOAD_OPTIONS.iter().enumerate().map(
+                    |(idx, (secs, label))| {
+                        let target = *secs;
+                        segment_pill(
+                            format!("voice-idle-{idx}"),
+                            *label,
+                            None,
+                            prefs.idle_unload_secs == target,
+                            palette,
+                            cx.listener(move |this, _, _, cx| {
+                                this.set_voice_idle_unload(target, cx);
+                            }),
+                        )
+                    },
+                )),
+            )),
+        )
+        .into_any_element()
+}
+
+impl SettingsView {
+    pub(super) fn set_voice_idle_unload(
+        &mut self,
+        idle_unload_secs: Option<u32>,
+        cx: &mut Context<Self>,
+    ) {
+        let runtime = self.state.read(cx).runtime.clone();
+        let mut next = self.voice_prefs.clone();
+        next.idle_unload_secs = idle_unload_secs;
+        match runtime.settings().set_voice_preferences(next) {
+            Ok(saved) => {
+                self.voice_prefs = saved;
+                cx.notify();
+            }
+            Err(err) => {
+                self.push_pw_toast(format!("Failed to save voice settings: {err}"), true, cx);
+            }
+        }
+    }
+
+    pub(super) fn select_voice_input_device(
+        &mut self,
+        device_id: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let runtime = self.state.read(cx).runtime.clone();
+        let mut next = self.voice_prefs.clone();
+        next.input_device_id = device_id;
+        match runtime.settings().set_voice_preferences(next) {
+            Ok(saved) => {
+                self.voice_prefs = saved;
+                cx.notify();
+            }
+            Err(err) => self.push_pw_toast(format!("Failed to save microphone: {err}"), true, cx),
+        }
+    }
+
+    pub(super) fn start_voice_download(&mut self, cx: &mut Context<Self>) {
+        let res = self.state.update(cx, |s, cx| {
+            s.voice_state.error = None;
+            let r = s.runtime.start_voice_download();
+            if r.is_ok() {
+                s.voice_state.downloading = true;
+            }
+            cx.notify();
+            r
+        });
+        if let Err(err) = res {
+            self.push_pw_toast(err, true, cx);
+        }
+    }
+
+    pub(super) fn cancel_voice_download(&mut self, cx: &mut Context<Self>) {
+        self.state.read(cx).runtime.cancel_voice_download();
+        self.push_pw_toast("Cancelling voice model download…", false, cx);
+    }
+
+    pub(super) fn delete_voice_models(&mut self, cx: &mut Context<Self>) {
+        let rt = self.state.read(cx).runtime.clone();
+        match rt.delete_voice_models() {
+            Ok(()) => {
+                self.push_pw_toast("Deleted local voice models.", false, cx);
+                self.refresh_voice_status(cx);
+            }
+            Err(err) => self.push_pw_toast(err, true, cx),
+        }
+    }
+}

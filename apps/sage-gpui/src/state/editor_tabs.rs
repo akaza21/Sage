@@ -160,17 +160,25 @@ impl WorkbenchState {
     }
 
     pub fn enter_editor_review_for_file(&mut self, resource: ResourceRef, cx: &mut Context<Self>) {
-        if let (Some(project), Some(chat_id)) = (&self.active_project, &self.active_chat_id) {
-            let files: Vec<EditorReviewFile> = self
-                .turn_changes
-                .iter()
-                .map(|c| EditorReviewFile::from(c.resource.clone()))
+        if let (Some(project), Some(chat_id)) =
+            (self.active_project.clone(), self.active_chat_id.clone())
+        {
+            let mut edited = self.active_chat_edited_files(false);
+            if edited.is_empty() {
+                edited = self.flattened_repo_changes();
+            }
+            let mut files: Vec<EditorReviewFile> = edited
+                .into_iter()
+                .map(|c| EditorReviewFile::from(c.resource))
                 .collect();
+            if !files.iter().any(|f| f.resource == resource) {
+                files.insert(0, EditorReviewFile::from(resource.clone()));
+            }
             self.editor_review = reduce_editor_review(
                 &self.editor_review,
                 EditorReviewIntent::Enter(Box::new(EnterEditorReviewPayload {
-                    project_id: project.id.clone(),
-                    chat_id: chat_id.clone(),
+                    project_id: project.id,
+                    chat_id,
                     origin: Some(EditorReviewOrigin::Changes),
                     files,
                     active_resource: Some(resource.clone()),
@@ -180,6 +188,40 @@ impl WorkbenchState {
             );
         }
         self.open_diff_tab(resource, cx);
+    }
+
+    pub fn prune_project_editor_state(&mut self, project_id: &str) {
+        self.editor_tabs.retain(|tab| match &tab.kind {
+            EditorTabKind::File { project_id: p, .. }
+            | EditorTabKind::Diff { project_id: p, .. } => p != project_id,
+            EditorTabKind::Settings => true,
+        });
+        if self
+            .active_editor_tab_id
+            .as_deref()
+            .is_some_and(|aid| !self.editor_tabs.iter().any(|t| t.id == aid))
+        {
+            self.active_editor_tab_id = self.editor_tabs.first().map(|t| t.id.clone());
+        }
+        if self
+            .editor_review
+            .session
+            .as_ref()
+            .is_some_and(|s| s.project_id == project_id)
+        {
+            self.editor_review.session = None;
+        }
+    }
+
+    pub fn clear_review_if_chat(&mut self, chat_id: &str) {
+        if self
+            .editor_review
+            .session
+            .as_ref()
+            .is_some_and(|s| s.chat_id == chat_id)
+        {
+            self.editor_review.session = None;
+        }
     }
 
     pub fn dispatch_review_intent(&mut self, intent: EditorReviewIntent, cx: &mut Context<Self>) {

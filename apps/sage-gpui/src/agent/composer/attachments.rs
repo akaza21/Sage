@@ -1,8 +1,5 @@
 //! Main-thread attachment file picker (`cx.prompt_for_paths`), bounded reader, and chip rows.
 
-use std::fs::File;
-use std::io::Read as _;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::{
@@ -16,10 +13,9 @@ use sage_acp_protocol::intent::ImageMediaType;
 use sage_core::limits::IMAGE_UPLOAD_BYTES;
 
 use super::ComposerView;
+use super::attachment_io::read_bounded_attachment;
 use crate::state::{ComposerAttachment, ComposerContextChip, LightboxImageItem, WorkbenchState};
 use crate::theme::SagePalette;
-
-pub(super) const MAX_ATTACHMENT_BYTES: usize = 32 * 1024;
 
 pub(super) fn prompt_and_load_attachment(
     state: Entity<WorkbenchState>,
@@ -83,39 +79,69 @@ pub(super) fn clipboard_image_on_paste(ks: &Keystroke, cx: &App) -> Option<Image
 pub(super) fn attachment_from_clipboard_image(
     attach_id: String,
     clip_img: &Image,
-) -> Option<ComposerAttachment> {
+) -> Result<ComposerAttachment, String> {
     let bytes = clip_img.bytes();
     if bytes.is_empty() {
-        return None;
+        return Err("Clipboard image is empty.".into());
     }
     let (format, media_type, ext, raw) = match clip_img.format() {
-        ImageFormat::Png if bytes.len() <= IMAGE_UPLOAD_BYTES => {
+        ImageFormat::Png => {
+            if bytes.len() > IMAGE_UPLOAD_BYTES {
+                return Err(format!(
+                    "Clipboard image exceeds the {} MB limit.",
+                    IMAGE_UPLOAD_BYTES / (1024 * 1024)
+                ));
+            }
             (ImageFormat::Png, ImageMediaType::Png, "png", bytes.to_vec())
         }
-        ImageFormat::Jpeg if bytes.len() <= IMAGE_UPLOAD_BYTES => (
-            ImageFormat::Jpeg,
-            ImageMediaType::Jpeg,
-            "jpg",
-            bytes.to_vec(),
-        ),
-        ImageFormat::Webp if bytes.len() <= IMAGE_UPLOAD_BYTES => (
-            ImageFormat::Webp,
-            ImageMediaType::Webp,
-            "webp",
-            bytes.to_vec(),
-        ),
+        ImageFormat::Jpeg => {
+            if bytes.len() > IMAGE_UPLOAD_BYTES {
+                return Err(format!(
+                    "Clipboard image exceeds the {} MB limit.",
+                    IMAGE_UPLOAD_BYTES / (1024 * 1024)
+                ));
+            }
+            (
+                ImageFormat::Jpeg,
+                ImageMediaType::Jpeg,
+                "jpg",
+                bytes.to_vec(),
+            )
+        }
+        ImageFormat::Webp => {
+            if bytes.len() > IMAGE_UPLOAD_BYTES {
+                return Err(format!(
+                    "Clipboard image exceeds the {} MB limit.",
+                    IMAGE_UPLOAD_BYTES / (1024 * 1024)
+                ));
+            }
+            (
+                ImageFormat::Webp,
+                ImageMediaType::Webp,
+                "webp",
+                bytes.to_vec(),
+            )
+        }
         ImageFormat::Bmp => {
-            let png = sage_acp_service::transcode_clipboard_bmp_to_png(bytes).ok()?;
+            let png = sage_acp_service::transcode_clipboard_bmp_to_png(bytes)
+                .map_err(|err| format!("Could not decode clipboard BMP image: {err}"))?;
             if png.is_empty() || png.len() > IMAGE_UPLOAD_BYTES {
-                return None;
+                return Err(format!(
+                    "Clipboard image exceeds the {} MB limit.",
+                    IMAGE_UPLOAD_BYTES / (1024 * 1024)
+                ));
             }
             (ImageFormat::Png, ImageMediaType::Png, "png", png)
         }
-        _ => return None,
+        other => {
+            return Err(format!(
+                "Unsupported clipboard image format ({other:?}). Copy as PNG, JPEG, WebP, or BMP."
+            ));
+        }
     };
     let preview = Arc::new(Image::from_bytes(format, raw.clone()));
     let byte_len = raw.len();
-    Some(ComposerAttachment {
+    Ok(ComposerAttachment {
         id: attach_id,
         label: format!("pasted-image.{ext}"),
         kind: "image".into(),
@@ -296,103 +322,4 @@ pub(super) fn render_chips_row(
         );
     }
     row
-}
-
-fn read_bounded_attachment(attach_id: String, path: PathBuf) -> Result<ComposerAttachment, String> {
-    let label = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .filter(|n| !n.is_empty())
-        .unwrap_or_else(|| "file".into());
-    let ext = path
-        .extension()
-        .map(|e| e.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
-    let raster = match ext.as_str() {
-        "png" => Some((ImageMediaType::Png, ImageFormat::Png)),
-        "jpg" | "jpeg" => Some((ImageMediaType::Jpeg, ImageFormat::Jpeg)),
-        "webp" => Some((ImageMediaType::Webp, ImageFormat::Webp)),
-        _ => None,
-    };
-    if let Some((media_type, img_fmt)) = raster {
-        let file = File::open(&path).map_err(|err| format!("Could not read {label}: {err}"))?;
-        let mut buf = Vec::new();
-        file.take((IMAGE_UPLOAD_BYTES + 1) as u64)
-            .read_to_end(&mut buf)
-            .map_err(|err| format!("Could not read {label}: {err}"))?;
-        if buf.is_empty() {
-            return Err(format!("Image {label} is empty."));
-        }
-        if buf.len() > IMAGE_UPLOAD_BYTES {
-            return Err(format!(
-                "Image {label} exceeds the {} MB attachment limit.",
-                IMAGE_UPLOAD_BYTES / (1024 * 1024)
-            ));
-        }
-        let byte_len = buf.len();
-        let preview = Arc::new(Image::from_bytes(img_fmt, buf.clone()));
-        return Ok(ComposerAttachment {
-            id: attach_id,
-            label,
-            kind: "image".into(),
-            content: String::new(),
-            byte_len,
-            image_media_type: Some(media_type),
-            image_bytes: Some(buf),
-            image_preview: Some(preview),
-        });
-    }
-
-    let kind = match ext.as_str() {
-        "svg" => "image",
-        "rs" | "ts" | "tsx" | "js" | "py" | "go" | "json" | "toml" | "md" => "code",
-        _ => "file",
-    };
-
-    let file = File::open(&path).map_err(|err| format!("Could not read {label}: {err}"))?;
-    let mut buf = Vec::with_capacity(MAX_ATTACHMENT_BYTES.min(4096));
-    file.take((MAX_ATTACHMENT_BYTES + 1) as u64)
-        .read_to_end(&mut buf)
-        .map_err(|err| format!("Could not read {label}: {err}"))?;
-
-    let truncated = buf.len() > MAX_ATTACHMENT_BYTES;
-    let slice = &buf[..buf.len().min(MAX_ATTACHMENT_BYTES)];
-    let content = decode_bounded_content(slice, truncated, kind, &label);
-
-    Ok(ComposerAttachment {
-        id: attach_id,
-        label,
-        kind: kind.into(),
-        content,
-        byte_len: slice.len(),
-        image_media_type: None,
-        image_bytes: None,
-        image_preview: None,
-    })
-}
-
-fn decode_bounded_content(slice: &[u8], truncated: bool, kind: &str, label: &str) -> String {
-    match std::str::from_utf8(slice) {
-        Ok(text) => format_text(text, truncated),
-        Err(err) => {
-            let valid = err.valid_up_to();
-            let trailing = slice.len().saturating_sub(valid);
-            if truncated
-                && err.error_len().is_none()
-                && trailing <= 3
-                && let Ok(text) = std::str::from_utf8(&slice[..valid])
-            {
-                return format_text(text, true);
-            }
-            format!("Binary file ({kind}): {label}")
-        }
-    }
-}
-
-fn format_text(text: &str, truncated: bool) -> String {
-    if truncated {
-        format!("{text}\n… (truncated at 32 KiB)")
-    } else {
-        text.to_owned()
-    }
 }

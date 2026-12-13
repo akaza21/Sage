@@ -11,6 +11,7 @@ impl ClaudeSdkBindingRegistration {
         let binding = AdmittedClaudeSdkBinding::admit_fixture(selection)?;
         Ok(Self {
             state: Mutex::new(RegistrationState::Admitted(Arc::new(binding))),
+            config_dir: Mutex::new(None),
             fixture_only: true,
         })
     }
@@ -20,6 +21,7 @@ impl ClaudeSdkBindingRegistration {
             state: Mutex::new(RegistrationState::Unavailable(
                 ClaudeSdkAdmissionUnavailable::Absent,
             )),
+            config_dir: Mutex::new(None),
             fixture_only: true,
         }
     }
@@ -50,6 +52,7 @@ impl AdmittedClaudeSdkBinding {
             byte_len: selection.artifact_bytes,
             binding_digest_hex: hex(&binding_digest),
             binding_digest,
+            config_dir: None,
             fixture: Some(selection),
         })
     }

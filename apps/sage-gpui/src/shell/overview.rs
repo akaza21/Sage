@@ -46,10 +46,7 @@ pub(super) fn render_overview_scrim(
         .absolute()
         .inset_0()
         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-            dismiss_st.update(cx, |s, cx| {
-                s.overlay = None;
-                cx.notify();
-            });
+            dismiss_st.update(cx, |s, cx| s.dismiss_overview_for_active_turn(cx));
         })
         .child(
             div()
@@ -74,6 +71,7 @@ pub(crate) fn render_overview_popover(
     let active_chat = active_cid.and_then(|id| snap.chat_pages.get(id));
     let device_name = snap.local_device_name().to_owned();
 
+    let chat_key = active_cid.unwrap_or(crate::state::DRAFT_CHAT_KEY);
     let harness_brand: Option<HarnessBrand> = active_chat
         .and_then(|c| c.page.sessions.as_slice().last())
         .and_then(|sess| {
@@ -85,11 +83,10 @@ pub(crate) fn render_overview_popover(
                 })
                 .and_then(|h| h.brand)
         })
-        .or_else(|| snap.selected_harness().and_then(|h| h.brand));
+        .or_else(|| snap.harness_for_chat(chat_key).and_then(|h| h.brand));
 
     let mut plan_steps = Vec::new();
     let mut subagents: Vec<OverviewSubagent> = Vec::new();
-    let mut artifact_labels: Vec<String> = Vec::new();
     let mut touched_files = 0usize;
 
     if let Some(chat) = active_chat {
@@ -167,17 +164,19 @@ pub(crate) fn render_overview_popover(
                         }
                         _ => {}
                     },
-                    ItemContent::Plan { .. } if artifact_labels.len() < 4 => {
-                        artifact_labels.push("Execution Plan".to_owned());
-                    }
-                    ItemContent::Image { .. } if artifact_labels.len() < 4 => {
-                        artifact_labels.push("Viewed Image".to_owned());
-                    }
                     _ => {}
                 }
             }
         }
     }
+
+    let mut artifact_labels: Vec<String> = active_chat
+        .map(crate::agent::collect_chat_artifacts)
+        .unwrap_or_default()
+        .into_iter()
+        .take(5)
+        .map(|a| format!("{} · {}", a.kind, a.title))
+        .collect();
 
     let active_terminals =
         if snap.overview_terminals_chat_id.as_deref() == snap.active_chat_id.as_deref() {
@@ -187,20 +186,12 @@ pub(crate) fn render_overview_popover(
         };
     let bg_tasks = collect_bg_tasks(active_chat, active_terminals);
 
-    let chat_files = match (
-        snap.active_project.as_ref().map(|p| p.id.as_str()),
-        active_chat,
-    ) {
-        (Some(pid), Some(chat)) => {
-            crate::state::chat_edited_files(pid, chat, false, &snap.turn_changes)
-        }
-        _ => Vec::new(),
-    };
+    let chat_files = snap.active_chat_edited_files(false);
     let total_add: u64 = chat_files.iter().filter_map(|f| f.additions).sum();
     let total_del: u64 = chat_files.iter().filter_map(|f| f.deletions).sum();
     let changed_count = chat_files.len();
     touched_files += changed_count;
-    if changed_count > 0 && artifact_labels.len() < 4 {
+    if changed_count > 0 && artifact_labels.is_empty() {
         artifact_labels.push(format!("{changed_count} Changed Files"));
     }
 

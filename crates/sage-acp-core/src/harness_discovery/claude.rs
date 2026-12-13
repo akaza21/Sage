@@ -249,6 +249,9 @@ fn digest_cache_path() -> Option<PathBuf> {
                 .join("claude-digest-cache-v1.json"),
         );
     }
+    if let Some(root) = std::env::var_os("SAGE_PROFILE_DIR") {
+        return Some(PathBuf::from(root).join("claude-digest-cache-v1.json"));
+    }
     std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .or_else(|| Some(std::env::temp_dir()))

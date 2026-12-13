@@ -140,9 +140,7 @@ fn back_btn(
         })
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
-        .on_click(move |_, _, cx| {
-            state.update(cx, |s, cx| s.close_subagent_transcript(cx));
-        })
+        .on_click(move |_, _, cx| state.update(cx, |s, cx| s.close_subagent_transcript(cx)))
         .child(
             Icon::new(IconName::ArrowLeft)
                 .size(px(12.5))
@@ -200,6 +198,7 @@ pub(super) fn render_subagent_transcript_view(
                 .child(harness_brand_icon(view.brand, 13.0, brand_col))
                 .child(
                     div()
+                        .min_w_0()
                         .text_size(px(12.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(palette.text_primary)
@@ -210,6 +209,7 @@ pub(super) fn render_subagent_transcript_view(
                 .when_some(view.model.as_deref(), |r, m| {
                     r.child(
                         div()
+                            .flex_shrink_0()
                             .text_size(px(11.0))
                             .text_color(palette.text_dim)
                             .child(m.to_owned()),
@@ -341,6 +341,7 @@ fn child_meta_row(icon: AssetIcon, text: String, mono: bool, palette: &SagePalet
     row.child(
         Icon::new(icon)
             .size(px(12.5))
+            .flex_shrink_0()
             .text_color(palette.text_muted),
     )
     .child(label.child(text))

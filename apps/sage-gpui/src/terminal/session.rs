@@ -9,7 +9,9 @@ use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId};
 use sage_terminal::TerminalScope;
 
 use super::ansi::{SCROLLBACK_HISTORY, TermDimensions};
-use super::pty::{PtyChunk, PtyClient, SpawnedSession, spawn_output_reader, spawn_pty};
+use super::pty::{
+    HOME_TERMINAL_PROJECT_ID, PtyChunk, PtyClient, SpawnedSession, spawn_output_reader, spawn_pty,
+};
 use super::{MAX_TERMINAL_TABS, TerminalDock};
 
 pub(super) struct TerminalTab {
@@ -29,17 +31,15 @@ impl TerminalDock {
         if self.spawning || self.sessions.len() >= MAX_TERMINAL_TABS {
             return;
         }
-        let (project_id_opt, runtime) = {
+        let (project_id_str, runtime) = {
             let snap = self.state.read(cx);
-            (
-                snap.active_project.as_ref().map(|p| p.id.clone()),
-                snap.runtime.clone(),
-            )
-        };
-        let Some(project_id_str) = project_id_opt else {
-            self.status_note = Some("Open a project folder to launch a terminal session.".into());
-            cx.notify();
-            return;
+            let pid = snap
+                .active_project
+                .as_ref()
+                .filter(|p| !p.roots.is_empty())
+                .map(|p| p.id.clone())
+                .unwrap_or_else(|| HOME_TERMINAL_PROJECT_ID.to_owned());
+            (pid, snap.runtime.clone())
         };
         let Ok(project) = SageProjectId::parse(project_id_str) else {
             self.status_note = Some("Invalid active project identifier.".into());
@@ -134,6 +134,26 @@ impl TerminalDock {
         });
         self.active_tab_id = Some(tab_id);
         self.pending_focus = true;
+        if let Some(cmd) = self.queued_command.take() {
+            cx.spawn(async move |weak, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(350))
+                    .await;
+                let _ = weak.update(cx, |this, cx| {
+                    if let Some(tab) = this
+                        .sessions
+                        .iter_mut()
+                        .find(|t| t.id == tab_id && !t.ended)
+                    {
+                        let mut payload = cmd.into_bytes();
+                        payload.push(b'\r');
+                        let _ = tab.pty.write_bytes(payload);
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
     }
 
     pub(super) fn close_tab(&mut self, tab_id: usize, cx: &mut Context<Self>) {

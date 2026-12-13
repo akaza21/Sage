@@ -45,13 +45,12 @@ pub(super) fn render_tasks_stepper(steps: &[PlanEntry], palette: SagePalette) ->
     let mut block = v_flex()
         .px(px(10.0))
         .py(px(8.0))
-        .gap(px(2.0))
         .border_b_1()
         .border_color(palette.hairline)
         .child(
             h_flex()
                 .gap(px(6.0))
-                .mb(px(3.0))
+                .mb(px(5.0))
                 .items_center()
                 .child(
                     Icon::new(AssetIcon::ListChecks)
@@ -76,9 +75,13 @@ pub(super) fn render_tasks_stepper(steps: &[PlanEntry], palette: SagePalette) ->
             PlanEntryState::Failed => palette.danger,
             PlanEntryState::Pending | PlanEntryState::Skipped => palette.text_dim,
         };
-        let bot_col = match step.state {
-            PlanEntryState::Completed => palette.success,
-            PlanEntryState::Failed => palette.danger,
+        let bot_col = match (step.state, steps.get(idx + 1).map(|n| n.state)) {
+            (
+                PlanEntryState::Completed,
+                Some(PlanEntryState::Completed | PlanEntryState::InProgress),
+            )
+            | (PlanEntryState::Completed, _) => palette.success,
+            (PlanEntryState::Failed, _) => palette.danger,
             _ => palette.text_dim,
         };
 
@@ -125,7 +128,7 @@ pub(super) fn render_tasks_stepper(steps: &[PlanEntry], palette: SagePalette) ->
                 )
                 .into_any_element(),
             PlanEntryState::Pending | PlanEntryState::Skipped => div()
-                .size(px(11.0))
+                .size(px(13.0))
                 .rounded_full()
                 .bg(palette.popover)
                 .border_1()
@@ -135,21 +138,21 @@ pub(super) fn render_tasks_stepper(steps: &[PlanEntry], palette: SagePalette) ->
 
         let gutter = v_flex()
             .w(px(16.0))
-            .h(px(24.0))
+            .h(px(26.0))
             .items_center()
             .flex_shrink_0()
             .child(
                 div()
-                    .w(px(1.5))
+                    .w(px(2.0))
                     .flex_1()
-                    .when(!is_first, |d| d.bg(top_col.opacity(0.5))),
+                    .when(!is_first, |d| d.bg(top_col.opacity(0.55))),
             )
             .child(node)
             .child(
                 div()
-                    .w(px(1.5))
+                    .w(px(2.0))
                     .flex_1()
-                    .when(!is_last, |d| d.bg(bot_col.opacity(0.5))),
+                    .when(!is_last, |d| d.bg(bot_col.opacity(0.55))),
             );
 
         let is_active = step.state == PlanEntryState::InProgress;
@@ -162,7 +165,7 @@ pub(super) fn render_tasks_stepper(steps: &[PlanEntry], palette: SagePalette) ->
 
         block = block.child(
             h_flex()
-                .h(px(24.0))
+                .h(px(26.0))
                 .gap(px(8.0))
                 .items_center()
                 .child(gutter)
@@ -220,7 +223,7 @@ pub(super) fn render_surfaces_and_host(
                 .hover(move |s| s.bg(hover))
                 .on_click(move |_, _, cx| {
                     chg_st.update(cx, |s, cx| {
-                        s.overlay = None;
+                        s.dismiss_overview_for_active_turn(cx);
                         s.open_right_pane_lens(RightPaneLens::Changes, cx);
                     });
                 })
@@ -280,7 +283,7 @@ pub(super) fn render_surfaces_and_host(
                 .hover(move |s| s.bg(hover))
                 .on_click(move |_, _, cx| {
                     files_st.update(cx, |s, cx| {
-                        s.overlay = None;
+                        s.dismiss_overview_for_active_turn(cx);
                         s.open_right_pane_lens(RightPaneLens::NewTab, cx);
                     });
                 })
@@ -319,7 +322,7 @@ pub(super) fn render_surfaces_and_host(
                 .hover(move |s| s.bg(hover))
                 .on_click(move |_, _, cx| {
                     term_st.update(cx, |s, cx| {
-                        s.overlay = None;
+                        s.dismiss_overview_for_active_turn(cx);
                         s.terminal_open = !s.terminal_open;
                         cx.notify();
                     });

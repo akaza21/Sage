@@ -37,6 +37,7 @@ pub mod summary;
 pub mod test_fixture;
 mod workspace;
 
+pub use crate::branches::{LocalBranchList, list_local_branches};
 #[cfg(feature = "test-support")]
 pub use crate::cli::run_git_with_policy;
 pub(crate) use crate::cli::{

@@ -118,8 +118,8 @@ pub(super) fn execute_command(
         }
         CommandId::RediscoverHarnesses => {
             state.update(cx, |s, cx| {
-                s.runtime.spawn_harness_discovery();
-                s.push_toast("Rediscovering installed harnesses...", false);
+                s.runtime.spawn_refresh_harnesses_and_caches();
+                s.push_toast("Refreshing harness discovery and caches…", false);
                 cx.notify();
             });
         }
@@ -128,7 +128,7 @@ pub(super) fn execute_command(
 
 fn create_new_chat(state: &Entity<WorkbenchState>, cx: &mut App) {
     state.update(cx, |s, cx| {
-        s.create_chat_in_active_project(cx);
+        s.create_projectless_new_chat(cx);
     });
 }
 

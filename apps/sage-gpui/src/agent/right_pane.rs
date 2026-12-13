@@ -20,8 +20,8 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Context, Div, ElementId, Entity, Hsla, ImageFormat, InteractiveElement,
-    IntoElement, ParentElement, Render, RenderImage, Stateful, Styled, Subscription, Task, Window,
-    div, prelude::*, px,
+    IntoElement, KeyDownEvent, MouseButton, ParentElement, Render, RenderImage, Stateful, Styled,
+    Subscription, Task, Window, div, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{Icon, IconName, v_flex};
@@ -31,12 +31,13 @@ use crate::browser::BrowserPane;
 use crate::state::{RightPaneLens, WorkbenchState};
 use crate::theme::SagePalette;
 
+pub(crate) use self::artifacts::collect_artifacts as collect_chat_artifacts;
 use self::changes::ChangeScope;
 use self::popovers::RightPopover;
 
 pub(super) const MAX_DIFF_LINES: usize = 800;
 
-/// Cache key incorporating `projection_revision` so edits auto-invalidate diffs and previews.
+/// Cache key incorporating `git_revision` / save revision so streaming tokens don't spam `git diff`.
 pub(super) type CacheKey = (String, String, String, u64);
 
 pub(super) struct LoadedImagePeek {
@@ -343,14 +344,36 @@ impl Render for AgentRightPane {
             ),
         };
 
+        let dismiss_ent = cx.entity();
         v_flex()
             .size_full()
             .relative()
             .bg(palette.card)
             .text_color(palette.text_primary)
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
+                if ev.keystroke.key == "escape" && this.open_popover.take().is_some() {
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
             .child(tab_strip)
             .child(body)
-            .when_some(popover, |d, pop| d.child(pop))
+            .when_some(popover, |d, pop| {
+                d.child(
+                    div()
+                        .id("rp-popover-scrim")
+                        .absolute()
+                        .inset_0()
+                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                            cx.stop_propagation();
+                            dismiss_ent.update(cx, |t, cx| {
+                                t.open_popover = None;
+                                cx.notify();
+                            });
+                        })
+                        .child(pop),
+                )
+            })
             .when_some(floating_ask, |d, pill| d.child(pill))
     }
 }

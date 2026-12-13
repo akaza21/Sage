@@ -1,10 +1,10 @@
-//! Canonical chat creation, prompt dispatch, auto-pin, queued prompt draining, and turn cancel.
+//! Canonical chat creation, prompt dispatch, auto-pin, and per-chat send snapshot tracking.
 
 use gpui::Context;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 
-use super::WorkbenchState;
+use super::{DRAFT_CHAT_KEY, PendingSendSnapshot, WorkbenchState};
 
 impl WorkbenchState {
     pub fn project_id_for_chat(&self, chat_id: &str) -> Option<String> {
@@ -21,16 +21,24 @@ impl WorkbenchState {
             .or_else(|| self.harnesses.first())
     }
 
-    /// Reconciles `selected_harness_id` and `selected_model_id` without dropping a persisted
-    /// or user-selected harness while startup discovery/version probes are still pending,
-    /// and never pairs a model from one harness with a different selected harness.
+    /// True while a chat either has a live turn OR an in-flight cold-start dispatch.
+    pub fn is_chat_busy(&self, chat_id: &str) -> bool {
+        self.pending_sends.contains_key(chat_id)
+            || self
+                .chat_pages
+                .get(chat_id)
+                .is_some_and(|l| l.view.cancellable_turn_id.is_some())
+    }
+
+    /// Reconciles `selected_harness_id`, `selected_model_id`, and `selected_effort` without
+    /// dropping a persisted or user-selected harness while startup discovery/version probes run.
     pub(super) fn sync_selected_harness_and_model(
         &mut self,
-        preferred: Option<(String, Option<String>)>,
+        preferred: Option<(String, Option<String>, Option<String>)>,
     ) {
-        let (pref_harness, pref_model) = match preferred {
-            Some((h, m)) => (Some(h), m),
-            None => (None, None),
+        let (pref_harness, pref_model, pref_effort) = match preferred {
+            Some((h, m, e)) => (Some(h), m, e),
+            None => (None, None, None),
         };
         let any_available = self
             .harnesses
@@ -98,6 +106,9 @@ impl WorkbenchState {
                 && pref_model.is_some()
             {
                 self.selected_model_id = pref_model;
+                if self.selected_effort.is_none() {
+                    self.selected_effort = pref_effort;
+                }
             } else if let Some(h) = self
                 .selected_harness_id
                 .as_deref()
@@ -121,21 +132,38 @@ impl WorkbenchState {
         }
     }
 
-    fn finish_created_chat(
+    pub(super) fn finish_created_chat(
         &mut self,
         from_draft: bool,
         chat_id: String,
         cx: &mut Context<Self>,
     ) -> String {
-        if from_draft
-            && self
-                .composer_plan_modes
-                .remove(super::DRAFT_CHAT_KEY)
-                .unwrap_or(false)
-        {
-            self.composer_plan_modes.insert(chat_id.clone(), true);
+        if from_draft {
+            if let Some(plan) = self.composer_plan_modes.remove(DRAFT_CHAT_KEY)
+                && plan
+            {
+                self.composer_plan_modes.insert(chat_id.clone(), true);
+            }
+            if let Some(draft) = self.composer_drafts.remove(DRAFT_CHAT_KEY)
+                && !draft.is_empty()
+            {
+                self.composer_drafts.insert(chat_id.clone(), draft);
+            }
+            if let Some(atts) = self.composer_attachments.remove(DRAFT_CHAT_KEY)
+                && !atts.is_empty()
+            {
+                self.composer_attachments.insert(chat_id.clone(), atts);
+            }
+            if let Some(chips) = self.composer_context_chips.remove(DRAFT_CHAT_KEY)
+                && !chips.is_empty()
+            {
+                self.composer_context_chips.insert(chat_id.clone(), chips);
+            }
+            if let Some(sel) = self.chat_selections.remove(DRAFT_CHAT_KEY) {
+                self.insert_chat_selection(chat_id.clone(), sel);
+            }
         }
-        self.reload_bootstrap();
+        self.reload_bootstrap_selecting(Some(chat_id.clone()));
         self.set_window_mode(WorkbenchWindowMode::Agent, cx);
         self.select_chat(chat_id.clone(), cx);
         chat_id
@@ -242,7 +270,14 @@ impl WorkbenchState {
         plan_mode: bool,
         cx: &mut Context<Self>,
     ) -> Result<String, String> {
-        self.dispatch_prompt_with_images(target_chat_id, prompt, plan_mode, Vec::new(), cx)
+        self.dispatch_prompt_with_snapshot(
+            target_chat_id,
+            prompt.clone(),
+            plan_mode,
+            Vec::new(),
+            None,
+            cx,
+        )
     }
 
     pub fn dispatch_prompt_with_images(
@@ -253,7 +288,34 @@ impl WorkbenchState {
         images: Vec<(sage_acp_protocol::intent::ImageMediaType, Vec<u8>)>,
         cx: &mut Context<Self>,
     ) -> Result<String, String> {
-        let binding_id = self.resolve_dispatch_binding(None, cx)?;
+        self.dispatch_prompt_with_snapshot(target_chat_id, prompt, plan_mode, images, None, cx)
+    }
+
+    /// Dispatches a prompt using the target chat's own per-chat harness/model/effort/access
+    /// selection and retains `snapshot` so async `SendFailed` restores raw draft & images intact.
+    pub fn dispatch_prompt_with_snapshot(
+        &mut self,
+        target_chat_id: Option<String>,
+        prompt: String,
+        plan_mode: bool,
+        images: Vec<(sage_acp_protocol::intent::ImageMediaType, Vec<u8>)>,
+        snapshot: Option<PendingSendSnapshot>,
+        cx: &mut Context<Self>,
+    ) -> Result<String, String> {
+        let lookup_key = target_chat_id
+            .as_deref()
+            .unwrap_or(DRAFT_CHAT_KEY)
+            .to_owned();
+        if let Some(cid) = target_chat_id.as_deref()
+            && self.pending_sends.contains_key(cid)
+        {
+            let msg = "Starting session; wait a moment before sending again.".to_owned();
+            self.push_toast(msg.clone(), false);
+            cx.notify();
+            return Err(msg);
+        }
+        let sel = self.selection_for_chat(&lookup_key);
+        let binding_id = self.resolve_dispatch_binding(sel.harness_id.as_deref(), cx)?;
         let (project_id, chat_id) = match target_chat_id {
             Some(cid) => {
                 let Some(pid) = self.project_id_for_chat(&cid) else {
@@ -274,15 +336,28 @@ impl WorkbenchState {
                 (pid, cid)
             }
         };
-        let access_mode = self.effective_access_mode(plan_mode);
+        let access_mode = self.effective_access_mode_for(&chat_id, plan_mode);
         self.apply_auto_pin_if_enabled(&project_id, &chat_id);
+        let snap = snapshot.unwrap_or_else(|| PendingSendSnapshot {
+            raw_draft: prompt.clone(),
+            attachments: Vec::new(),
+            chips: Vec::new(),
+        });
+        if self.pending_sends.len() >= 16
+            && let Some(evict) = self.pending_sends.keys().next().cloned()
+        {
+            self.pending_sends.remove(&evict);
+        }
+        self.composer_drafts.remove(DRAFT_CHAT_KEY);
+        self.composer_drafts.remove(&chat_id);
+        self.pending_sends.insert(chat_id.clone(), snap);
         self.runtime
             .send_prompt_async(crate::runtime::SendPromptRequest {
                 project_id,
                 chat_id: chat_id.clone(),
                 binding_id,
-                model_id: self.selected_model_id.clone(),
-                effort: self.selected_effort.clone(),
+                model_id: sel.model_id,
+                effort: sel.effort,
                 access_mode,
                 prompt_text: prompt,
                 images,

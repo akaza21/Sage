@@ -3,7 +3,6 @@
 
 use gpui::{App, Context, Entity, PathPromptOptions};
 use sage_domain::resource::ResourceRef;
-use sage_ui_model::{AgentChatSplitIntent, reduce_agent_chat_split};
 
 use super::{MAX_DONE_CHATS, RightPaneLens, WorkbenchState};
 
@@ -24,10 +23,30 @@ pub fn prompt_open_project_folder(state: Entity<WorkbenchState>, cx: &mut App) {
                 if let Some(folder) = paths.into_iter().next() {
                     cx.update(|cx| {
                         state.update(cx, |s, cx| {
+                            let attach_private = s
+                                .is_active_project_private()
+                                .then(|| s.active_chat_id.clone())
+                                .flatten()
+                                .filter(|cid| {
+                                    s.chat_pages
+                                        .get(cid)
+                                        .is_none_or(|l| l.page.sessions.as_slice().is_empty())
+                                });
                             match s.runtime.create_project(&folder) {
-                                Ok(_) => {
-                                    s.active_chat_id = None;
-                                    s.reload_bootstrap();
+                                Ok(snap) => {
+                                    let new_pid = snap.project.as_ref().map(|p| p.id.clone());
+                                    if let (Some(cid), Some(pid)) =
+                                        (attach_private, new_pid.as_deref())
+                                    {
+                                        let _ = s.runtime.set_private_chat_project(&cid, Some(pid));
+                                        s.reload_bootstrap_selecting(Some(cid));
+                                    } else {
+                                        s.active_chat_id = None;
+                                        s.reload_bootstrap();
+                                    }
+                                    if let Some(pid) = new_pid {
+                                        s.refresh_active_repositories_async(pid, cx);
+                                    }
                                     s.push_toast(format!("Opened {}", folder.display()), false);
                                 }
                                 Err(err) => {
@@ -54,25 +73,29 @@ pub fn prompt_open_project_folder(state: Entity<WorkbenchState>, cx: &mut App) {
 }
 
 impl WorkbenchState {
-    pub fn select_chat(&mut self, chat_id: String, cx: &mut Context<Self>) {
+    pub(super) fn reset_per_chat_transients(&mut self, next_chat_id: &str) {
         if self
             .active_subagent
             .as_ref()
-            .is_some_and(|sub| sub.parent_chat_id != chat_id)
+            .is_some_and(|sub| sub.parent_chat_id != next_chat_id)
         {
             self.active_subagent = None;
         }
         if self
             .return_thread
             .as_ref()
-            .is_some_and(|ret| ret.target_chat_id != chat_id)
+            .is_some_and(|ret| ret.target_chat_id != next_chat_id)
         {
             self.return_thread = None;
         }
-        if self.overview_terminals_chat_id.as_deref() != Some(chat_id.as_str()) {
+        if self.overview_terminals_chat_id.as_deref() != Some(next_chat_id) {
             self.overview_terminals.clear();
             self.overview_terminals_chat_id = None;
         }
+    }
+
+    pub fn select_chat(&mut self, chat_id: String, cx: &mut Context<Self>) {
+        self.reset_per_chat_transients(&chat_id);
         if self.active_chat_id.as_deref() != Some(chat_id.as_str()) {
             if self.nav_cursor + 1 < self.nav_history.len() {
                 self.nav_history.truncate(self.nav_cursor + 1);
@@ -84,13 +107,41 @@ impl WorkbenchState {
             self.nav_cursor = self.nav_history.len().saturating_sub(1);
         }
         self.apply_chat_focus(chat_id.clone());
+        if let Some(pid) = self.active_project.as_ref().map(|p| p.id.clone()) {
+            self.mark_chat_read(&pid, &chat_id);
+        }
         self.drain_queued_prompt_if_idle(&chat_id, cx);
+        cx.notify();
+    }
+
+    pub fn focus_visible_chat(&mut self, chat_id: String, cx: &mut Context<Self>) {
+        if !self.visible_chat_ids().iter().any(|id| id == &chat_id) {
+            return;
+        }
+        if self.active_chat_id.as_deref() == Some(chat_id.as_str()) {
+            return;
+        }
+        self.reset_per_chat_transients(&chat_id);
+        self.active_chat_id = Some(chat_id.clone());
+        self.sync_active_selection_fields();
+        if let Some(pid) = self.active_project.as_ref().map(|p| p.id.clone()) {
+            self.mark_chat_read(&pid, &chat_id);
+        }
         cx.notify();
     }
 
     pub(super) fn ensure_project_active(
         &mut self,
         project_id: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.ensure_project_active_selecting(project_id, None, cx)
+    }
+
+    pub(super) fn ensure_project_active_selecting(
+        &mut self,
+        project_id: &str,
+        preferred_chat_id: Option<String>,
         cx: &mut Context<Self>,
     ) -> bool {
         if self
@@ -102,7 +153,10 @@ impl WorkbenchState {
         }
         match self.runtime.switch_project(project_id) {
             Ok(_) => {
-                self.reload_bootstrap();
+                self.reload_bootstrap_selecting(preferred_chat_id);
+                if !self.is_active_project_private() {
+                    self.refresh_active_repositories_async(project_id.to_owned(), cx);
+                }
                 true
             }
             Err(err) => {
@@ -113,65 +167,81 @@ impl WorkbenchState {
         }
     }
 
-    /// Switches to `project_id` first if needed; bails out without opening if switching fails.
+    /// Switches to `project_id` first if needed without fabricating a ghost `nav_history[0]`.
     pub fn select_chat_in_project(
         &mut self,
         project_id: &str,
         chat_id: String,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.ensure_project_active(project_id, cx) {
+        let switched = self
+            .active_project
+            .as_ref()
+            .is_none_or(|p| p.id != project_id);
+        if !self.ensure_project_active_selecting(project_id, Some(chat_id.clone()), cx) {
             return false;
         }
-        self.select_chat(chat_id, cx);
+        if switched {
+            self.mark_chat_read(project_id, &chat_id);
+            self.drain_queued_prompt_if_idle(&chat_id, cx);
+            cx.notify();
+        } else {
+            self.select_chat(chat_id, cx);
+        }
         true
     }
 
-    /// Switches to `project_id` first if needed; bails out if switching fails.
-    pub fn open_chat_to_side_in_project(
-        &mut self,
-        project_id: &str,
-        chat_id: String,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if !self.ensure_project_active(project_id, cx) {
-            return false;
-        }
-        self.open_chat_to_side(chat_id, cx);
-        true
-    }
-
-    fn apply_chat_focus(&mut self, chat_id: String) {
-        if let (Some(project), Some(split)) = (&self.active_project, &self.split_chats) {
-            let next = reduce_agent_chat_split(
-                &project.id,
-                Some(split),
-                AgentChatSplitIntent::ReplaceFocused {
-                    focused_chat_id: self.active_chat_id.clone(),
-                    next_chat_id: chat_id.clone(),
-                },
-            );
-            if next.changed {
-                self.split_chats = next.pair;
+    pub fn prune_chat_from_history(&mut self, chat_id: &str) {
+        if let Some(pos) = self.nav_history.iter().position(|id| id == chat_id) {
+            self.nav_history.retain(|id| id != chat_id);
+            if self.nav_history.is_empty() {
+                self.nav_cursor = 0;
+            } else if pos <= self.nav_cursor {
+                self.nav_cursor = self
+                    .nav_cursor
+                    .saturating_sub(1)
+                    .min(self.nav_history.len() - 1);
+            } else {
+                self.nav_cursor = self.nav_cursor.min(self.nav_history.len() - 1);
             }
         }
-        self.active_chat_id = Some(chat_id);
-        self.reload_visible_chats();
+        if self
+            .active_subagent
+            .as_ref()
+            .is_some_and(|sub| sub.parent_chat_id == chat_id)
+        {
+            self.active_subagent = None;
+        }
+        if self
+            .return_thread
+            .as_ref()
+            .is_some_and(|ret| ret.chat_id == chat_id || ret.target_chat_id == chat_id)
+        {
+            self.return_thread = None;
+        }
+        self.clear_review_if_chat(chat_id);
     }
 
     pub fn can_navigate_back(&self) -> bool {
-        self.nav_cursor > 0 && !self.nav_history.is_empty()
+        self.window_mode == sage_domain::chat::WorkbenchWindowMode::Agent
+            && self.nav_cursor > 0
+            && !self.nav_history.is_empty()
     }
 
     pub fn can_navigate_forward(&self) -> bool {
-        self.nav_cursor + 1 < self.nav_history.len()
+        self.window_mode == sage_domain::chat::WorkbenchWindowMode::Agent
+            && self.nav_cursor + 1 < self.nav_history.len()
     }
 
     pub fn navigate_back(&mut self, cx: &mut Context<Self>) {
         if self.can_navigate_back() {
             self.nav_cursor -= 1;
             if let Some(target) = self.nav_history.get(self.nav_cursor).cloned() {
-                self.apply_chat_focus(target);
+                self.reset_per_chat_transients(&target);
+                self.apply_chat_focus(target.clone());
+                if let Some(pid) = self.active_project.as_ref().map(|p| p.id.clone()) {
+                    self.mark_chat_read(&pid, &target);
+                }
             }
             cx.notify();
         }
@@ -181,81 +251,12 @@ impl WorkbenchState {
         if self.can_navigate_forward() {
             self.nav_cursor += 1;
             if let Some(target) = self.nav_history.get(self.nav_cursor).cloned() {
-                self.apply_chat_focus(target);
+                self.reset_per_chat_transients(&target);
+                self.apply_chat_focus(target.clone());
+                if let Some(pid) = self.active_project.as_ref().map(|p| p.id.clone()) {
+                    self.mark_chat_read(&pid, &target);
+                }
             }
-            cx.notify();
-        }
-    }
-
-    pub fn open_chat_to_side(&mut self, target_chat_id: String, cx: &mut Context<Self>) {
-        let Some(project) = &self.active_project else {
-            return;
-        };
-        let Some(focused) = self.active_chat_id.clone() else {
-            self.select_chat(target_chat_id, cx);
-            return;
-        };
-        let transition = reduce_agent_chat_split(
-            &project.id,
-            self.split_chats.as_ref(),
-            AgentChatSplitIntent::OpenToSide {
-                focused_chat_id: focused,
-                target_chat_id,
-            },
-        );
-        if transition.changed {
-            self.split_chats = transition.pair.clone();
-            if let Some(pair) = transition.pair
-                && let Err(err) = self.runtime.settings().set_agent_chat_split(pair)
-            {
-                self.push_toast(format!("Failed to persist split: {err}"), true);
-            }
-            self.set_right_pane(self.right_pane_open, false, cx);
-            self.reload_visible_chats();
-            cx.notify();
-        }
-    }
-
-    pub fn swap_split_chats(&mut self, cx: &mut Context<Self>) {
-        let Some(project) = &self.active_project else {
-            return;
-        };
-        let transition = reduce_agent_chat_split(
-            &project.id,
-            self.split_chats.as_ref(),
-            AgentChatSplitIntent::SwapPanes,
-        );
-        if transition.changed {
-            self.split_chats = transition.pair.clone();
-            if let Some(pair) = transition.pair
-                && let Err(err) = self.runtime.settings().set_agent_chat_split(pair)
-            {
-                self.push_toast(format!("Failed to persist split: {err}"), true);
-            }
-            cx.notify();
-        }
-    }
-
-    pub fn close_split_slot(&mut self, closing_chat_id: &str, cx: &mut Context<Self>) {
-        let Some(project) = &self.active_project else {
-            return;
-        };
-        let transition = reduce_agent_chat_split(
-            &project.id,
-            self.split_chats.as_ref(),
-            AgentChatSplitIntent::CloseSlot {
-                closing_chat_id: closing_chat_id.to_owned(),
-            },
-        );
-        if transition.changed {
-            self.split_chats = transition.pair;
-            if let Err(err) = self.runtime.settings().clear_agent_chat_split(&project.id) {
-                self.push_toast(format!("Failed to clear split: {err}"), true);
-            }
-            if let Some(survivor) = transition.survivor {
-                self.active_chat_id = Some(survivor);
-            }
-            self.reload_visible_chats();
             cx.notify();
         }
     }
@@ -280,11 +281,14 @@ impl WorkbenchState {
 
     pub fn purge_chat_ephemeral_state(&mut self, chat_id: &str) {
         self.queued_prompts.remove(chat_id);
+        self.pending_sends.remove(chat_id);
+        self.chat_selections.remove(chat_id);
         self.composer_attachments.remove(chat_id);
         self.composer_context_chips.remove(chat_id);
         self.restored_drafts.remove(chat_id);
         self.composer_drafts.remove(chat_id);
         self.composer_plan_modes.remove(chat_id);
+        self.prune_chat_from_history(chat_id);
         if self.done_chat_ids.remove(chat_id) {
             let _ = self.runtime.set_chat_done(chat_id, false);
         }
@@ -333,9 +337,6 @@ impl WorkbenchState {
         if let Ok(snap) = self.runtime.bootstrap() {
             self.projects = snap.projects;
             self.unscoped_chats = snap.unscoped_chats;
-            if !snap.turn_changes.is_empty() {
-                self.turn_changes = snap.turn_changes;
-            }
             self.last_rail_refresh = Some(std::time::Instant::now());
             self.rail_revision = self.rail_revision.wrapping_add(1);
         }

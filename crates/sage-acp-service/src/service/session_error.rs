@@ -46,6 +46,7 @@ impl CodexSessionError {
     }
 }
 
+#[derive(Debug)]
 pub enum SessionDispatchError {
     Binding,
     Operation(CodexSessionError),

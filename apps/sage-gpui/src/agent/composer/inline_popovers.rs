@@ -4,7 +4,7 @@
 
 use gpui::{
     AnyElement, Context, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, Task, div, prelude::*, px,
+    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Task, div, prelude::*, px,
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, h_flex, v_flex};
@@ -126,6 +126,7 @@ pub(super) fn render_slash_popover(
     query: &str,
     commands: &[SlashCommandEntry],
     selected_idx: usize,
+    scroll_handle: &ScrollHandle,
     slot_tag: &str,
     palette: &SagePalette,
     composer: &Entity<ComposerView>,
@@ -133,6 +134,7 @@ pub(super) fn render_slash_popover(
     let hover = palette.row_hover;
     let mut scroll = v_flex()
         .id(SharedString::from(format!("slash-scroll-{slot_tag}")))
+        .track_scroll(scroll_handle)
         .max_h(px(280.0))
         .gap(px(1.0))
         .overflow_y_scrollbar();
@@ -382,24 +384,27 @@ fn empty_hint(text: &'static str, palette: &SagePalette) -> impl IntoElement {
 pub(super) fn spawn_mention_walk(
     state: &Entity<WorkbenchState>,
     mention_project_id: &mut Option<String>,
+    mention_walked_project_id: &mut Option<String>,
     mention_loading: &mut bool,
     mention_files: &mut Vec<WorkspaceEntry>,
     cx: &mut Context<ComposerView>,
 ) -> Option<Task<()>> {
     let (pid, rt) = {
         let s = state.read(cx);
-        (
-            s.active_project.as_ref().map(|p| p.id.clone()),
-            s.runtime.clone(),
-        )
+        let pid = (!s.is_active_project_private())
+            .then(|| s.active_project.as_ref().map(|p| p.id.clone()))
+            .flatten();
+        (pid, s.runtime.clone())
     };
     let pid = pid?;
     let same_project = mention_project_id.as_deref() == Some(pid.as_str());
-    if same_project && (*mention_loading || !mention_files.is_empty()) {
+    let already_walked = mention_walked_project_id.as_deref() == Some(pid.as_str());
+    if same_project && (*mention_loading || already_walked || !mention_files.is_empty()) {
         return None;
     }
     if !same_project {
         mention_files.clear();
+        *mention_walked_project_id = None;
     }
     *mention_project_id = Some(pid.clone());
     *mention_loading = true;

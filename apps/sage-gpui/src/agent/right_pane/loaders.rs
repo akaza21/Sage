@@ -27,7 +27,7 @@ impl AgentRightPane {
             (
                 s.right_pane_follow_latest,
                 s.active_project.as_ref().map(|p| p.id.clone()),
-                s.projection_revision,
+                s.git_revision,
                 s.runtime.clone(),
             )
         };
@@ -89,7 +89,7 @@ impl AgentRightPane {
             (
                 s.right_pane_file.clone(),
                 s.active_project.as_ref().map(|p| p.id.clone()),
-                s.projection_revision,
+                s.git_revision.wrapping_add(s.editor_save_revision),
                 s.runtime.clone(),
             )
         };
@@ -192,6 +192,7 @@ impl AgentRightPane {
                     match result {
                         Ok(status) => {
                             s.repositories = status;
+                            s.git_revision = s.git_revision.wrapping_add(1);
                             s.projection_revision = s.projection_revision.wrapping_add(1);
                         }
                         Err(err) => {

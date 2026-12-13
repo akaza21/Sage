@@ -73,9 +73,10 @@ impl BackendRuntime {
             if existing.as_ref().and_then(|o| o.binary_path.as_deref()) == Some(bin) {
                 Some(bin.to_owned())
             } else {
-                let canonical = validate_override_file(Path::new(bin))
-                    .map_err(|msg| AppError::InvalidRequest(msg.to_owned()))?;
-                Some(clean_display_path(&canonical))
+                let verified = self
+                    .verify_harness_binary_path(bin)
+                    .map_err(AppError::InvalidRequest)?;
+                Some(verified.resolved_path)
             }
         } else {
             None

@@ -19,6 +19,7 @@ use crate::theme::SagePalette;
 
 use super::commands::{CommandId, execute_command, filter_commands};
 use super::lightbox::render_image_lightbox;
+use super::onboarding::OnboardingView;
 use super::overlay_parts::{
     empty_hint, modal_card, modal_header, palette_row, render_toasts, sync_toast_timers,
 };
@@ -37,6 +38,7 @@ pub(crate) struct OverlayHost {
     state: Entity<WorkbenchState>,
     query_input: Entity<InputState>,
     settings_view: Entity<SettingsView>,
+    onboarding_view: Entity<OnboardingView>,
     last_overlay: Option<ActiveOverlay>,
     quick_open: QuickOpenState,
     toast_timers: HashMap<u64, Task<()>>,
@@ -51,6 +53,7 @@ impl OverlayHost {
     ) -> Self {
         let query_input = cx.new(|cx| InputState::new(window, cx).placeholder("Type to search..."));
         let settings_view = cx.new(|cx| SettingsView::new(state.clone(), window, cx));
+        let onboarding_view = cx.new(|cx| OnboardingView::new(state.clone(), window, cx));
         let state_sub = cx.observe_in(&state, window, |this, _, window, cx| {
             this.sync_overlay(window, cx);
         });
@@ -68,6 +71,7 @@ impl OverlayHost {
             state,
             query_input,
             settings_view,
+            onboarding_view,
             last_overlay: None,
             quick_open: QuickOpenState::new(),
             toast_timers: HashMap::new(),
@@ -104,6 +108,11 @@ impl OverlayHost {
                     } else {
                         self.quick_open.clear();
                     }
+                }
+                Some(ActiveOverlay::Onboarding) => {
+                    self.quick_open.clear();
+                    self.onboarding_view
+                        .update(cx, |v, cx| v.reset_to_step_zero(window, cx));
                 }
                 Some(ActiveOverlay::SettingsModal | ActiveOverlay::Overview) | None => {
                     self.quick_open.clear();
@@ -237,6 +246,7 @@ impl OverlayHost {
             ActiveOverlay::SettingsModal => {
                 self.render_settings_modal(palette, cx).into_any_element()
             }
+            ActiveOverlay::Onboarding => self.onboarding_view.clone().into_any_element(),
             ActiveOverlay::Overview => unreachable!(),
         };
 
@@ -257,8 +267,12 @@ impl OverlayHost {
             ))
             .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                 backdrop_state.update(cx, |s, cx| {
-                    s.overlay = None;
-                    cx.notify();
+                    if s.overlay == Some(ActiveOverlay::Onboarding) {
+                        s.complete_onboarding(cx);
+                    } else {
+                        s.overlay = None;
+                        cx.notify();
+                    }
                 });
             })
             .child(card)

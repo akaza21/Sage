@@ -39,8 +39,8 @@ fn render_left(
     } else {
         "chrome/panel-left-open-filled.svg"
     };
-    let can_back = snap.can_navigate_back();
-    let can_fwd = snap.can_navigate_forward();
+    let can_back = is_agent && snap.can_navigate_back();
+    let can_fwd = is_agent && snap.can_navigate_forward();
     h_flex()
         .flex_1()
         .min_w_0()
@@ -165,7 +165,7 @@ fn render_right(
     let ov_open = snap.overlay == Some(ActiveOverlay::Overview);
     let ov_count = overview_count(snap);
     let right_open = snap.right_pane_open;
-    let has_res = !snap.turn_changes.is_empty();
+    let has_res = !snap.active_chat_edited_files(false).is_empty();
     let terminal_open = snap.terminal_open;
     let (ov_st, pane_st, term_st) = (state.clone(), state.clone(), state.clone());
 

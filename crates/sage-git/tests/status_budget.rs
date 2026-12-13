@@ -112,3 +112,57 @@ fn git_status_refresh_p95_stays_within_budget() {
         "gitStatusP95Ms budget exceeded: p95={p95_ms:.2}ms > budget={budget_ms:.2}ms (samples={samples_ms:?})"
     );
 }
+
+#[test]
+fn local_branch_list_create_and_checkout_contract() {
+    let fixture = TempDir::new("sage-git-branches");
+    let root = fixture.path();
+    init_fixture_git_repo(root);
+    fs::write(root.join("README.md"), "seed\n").expect("write seed");
+    run_fixture_git(root, &["add", "."]);
+    run_fixture_git(root, &["commit", "-q", "-m", "seed"]);
+
+    let workspace = Workspace::open("proj-br", "root-br", root).expect("open workspace");
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+
+    let initial = runtime
+        .block_on(sage_git::list_local_branches(&workspace))
+        .expect("list initial branches");
+    let default_branch = runtime
+        .block_on(status(&workspace))
+        .expect("initial status")
+        .branch
+        .expect("default current branch");
+    assert!(initial.names.contains(&default_branch));
+    assert!(!initial.truncated);
+
+    runtime
+        .block_on(sage_git::branch_create::create_unlisted_local_branch(
+            &workspace,
+            "feat/branch-switcher",
+        ))
+        .expect("create feature branch");
+    runtime
+        .block_on(sage_git::checkout::checkout_listed_local_branch(
+            &workspace,
+            "feat/branch-switcher",
+        ))
+        .expect("checkout feature branch");
+    let after = runtime
+        .block_on(sage_git::list_local_branches(&workspace))
+        .expect("list after checkout");
+    let after_status = runtime.block_on(status(&workspace)).expect("after status");
+    assert_eq!(after_status.branch.as_deref(), Some("feat/branch-switcher"));
+    assert!(after.names.iter().any(|n| n == &default_branch));
+    assert!(after.names.iter().any(|n| n == "feat/branch-switcher"));
+
+    // Invalid ref name must fail closed without mutating HEAD.
+    assert!(
+        runtime
+            .block_on(sage_git::branch_create::create_unlisted_local_branch(
+                &workspace,
+                "bad..branch",
+            ))
+            .is_err()
+    );
+}

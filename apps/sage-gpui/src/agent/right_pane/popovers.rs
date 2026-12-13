@@ -1,13 +1,13 @@
 //! Scope and diff view-options popovers for the Agent right-pane `Changes` view (`R02`, `R03`).
 
 use gpui::{
-    AnyElement, Context, Div, ElementId, FontWeight, InteractiveElement, IntoElement,
+    AnyElement, Context, Div, ElementId, FontWeight, InteractiveElement, IntoElement, MouseButton,
     ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 
 use crate::runtime::MAX_GIT_CHANGES;
-use crate::state::{WorkbenchState, chat_edited_files};
+use crate::state::{WorkbenchState, git_status_is_staged, git_status_is_unstaged};
 use crate::theme::SagePalette;
 
 use super::AgentRightPane;
@@ -115,6 +115,7 @@ fn render_view_opts_popover(
             check_row("rp-vo-unified", "Unified", !split, p).on_click(move |_, _, cx| {
                 e_uni.update(cx, |t, cx| {
                     t.split_diff_override = Some(false);
+                    t.comment_line = None;
                     t.open_popover = None;
                     cx.notify();
                 });
@@ -124,6 +125,7 @@ fn render_view_opts_popover(
             check_row("rp-vo-split", "Split", split, p).on_click(move |_, _, cx| {
                 e_spl.update(cx, |t, cx| {
                     t.split_diff_override = Some(true);
+                    t.comment_line = None;
                     t.open_popover = None;
                     cx.notify();
                 });
@@ -189,25 +191,15 @@ fn scope_counts(
     let mut unstaged = 0usize;
     let mut staged = 0usize;
     for change in s.repositories.roots.iter().flat_map(|r| r.changes.iter()) {
-        if !change.worktree_status.trim().is_empty() {
+        if git_status_is_unstaged(&change.worktree_status) {
             unstaged += 1;
         }
-        if !matches!(change.index_status.trim(), "" | "?") {
+        if git_status_is_staged(&change.index_status) {
             staged += 1;
         }
     }
     let chat_count = |last_turn_only: bool| {
-        let Some(pid) = s.active_project.as_ref().map(|p| p.id.as_str()) else {
-            return 0;
-        };
-        let Some(loaded) = s
-            .active_chat_id
-            .as_deref()
-            .and_then(|id| s.chat_pages.get(id))
-        else {
-            return 0;
-        };
-        chat_edited_files(pid, loaded, last_turn_only, &[])
+        s.active_chat_edited_files(last_turn_only)
             .len()
             .min(MAX_GIT_CHANGES)
     };
@@ -233,6 +225,7 @@ fn popover_card(id: &'static str, w: f32, p: &SagePalette) -> Stateful<Div> {
     v_flex()
         .id(id)
         .occlude()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .absolute()
         .top(px(82.0))
         .w(px(w))

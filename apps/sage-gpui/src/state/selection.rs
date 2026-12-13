@@ -1,0 +1,295 @@
+//! Per-chat harness/model/effort/access selection, session seeding, read marks,
+//! and persisted `AgentRailView` / `EditorSettings` helpers.
+
+use gpui::Context;
+use sage_acp_protocol::access_mode::SessionAccessMode;
+use sage_acp_protocol::session_config::ConfigKind;
+use sage_domain::harness::{HarnessDefinition, ModelOption};
+use sage_workbench_store::{AgentRailOrdering, AgentRailOrganize, AgentRailView};
+
+use super::{
+    ChatComposerSelection, DRAFT_CHAT_KEY, LoadedChat, MAX_CHAT_SELECTIONS, SidebarGroupBy,
+    SidebarSortBy, WorkbenchState,
+};
+
+impl WorkbenchState {
+    pub fn active_chat_key(&self) -> String {
+        self.active_chat_id
+            .clone()
+            .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned())
+    }
+
+    /// Returns the effective composer selection for `chat_key`, falling back to global defaults.
+    pub fn selection_for_chat(&self, chat_key: &str) -> ChatComposerSelection {
+        if let Some(sel) = self.chat_selections.get(chat_key) {
+            return sel.clone();
+        }
+        if chat_key != DRAFT_CHAT_KEY
+            && let Some(loaded) = self.chat_pages.get(chat_key)
+            && let Some(seeded) = self.selection_from_loaded_chat(loaded)
+        {
+            return seeded;
+        }
+        ChatComposerSelection {
+            harness_id: self.selected_harness_id.clone(),
+            model_id: self.selected_model_id.clone(),
+            effort: self.selected_effort.clone(),
+            access_mode: self.selected_access_mode,
+        }
+    }
+
+    pub fn harness_for_chat(&self, chat_key: &str) -> Option<&HarnessDefinition> {
+        let sel = self.selection_for_chat(chat_key);
+        sel.harness_id
+            .as_deref()
+            .and_then(|id| self.harnesses.iter().find(|h| h.id == id))
+            .or_else(|| self.selected_harness())
+    }
+
+    pub(super) fn seed_chat_selection_from_page(&mut self, chat_id: &str) {
+        if self.chat_selections.contains_key(chat_id) {
+            return;
+        }
+        let Some(loaded) = self.chat_pages.get(chat_id) else {
+            return;
+        };
+        if let Some(seeded) = self.selection_from_loaded_chat(loaded) {
+            self.insert_chat_selection(chat_id.to_owned(), seeded);
+        }
+    }
+
+    fn selection_from_loaded_chat(&self, loaded: &LoadedChat) -> Option<ChatComposerSelection> {
+        let sid = loaded.page.current_session_id.as_ref()?;
+        let session = loaded
+            .page
+            .sessions
+            .as_slice()
+            .iter()
+            .find(|s| &s.id == sid)?;
+        let bid = session.binding_id.as_str();
+        let harness_id = self
+            .harnesses
+            .iter()
+            .find(|h| {
+                h.binding_id
+                    .as_deref()
+                    .is_some_and(|hb| crate::runtime::same_binding(hb, bid))
+                    || h.id == bid
+            })
+            .map(|h| h.id.clone());
+        let mut model_id = session.model_id.as_ref().map(|m| m.as_str().to_owned());
+        let mut effort: Option<String> = None;
+        if let Some(opts) = loaded
+            .page
+            .session_config
+            .as_ref()
+            .map(|c| c.config.config_options.as_slice())
+            .or_else(|| {
+                loaded
+                    .page
+                    .restored_session_config
+                    .as_ref()
+                    .map(|c| c.config.config_options.as_slice())
+            })
+        {
+            for opt in opts {
+                let is_effort = opt
+                    .category
+                    .as_ref()
+                    .is_some_and(|c| matches!(c.as_str(), "effort" | "thought_level"))
+                    || matches!(opt.id.as_str(), "effort" | "thought_level");
+                let is_model = opt.category.as_ref().is_some_and(|c| c.as_str() == "model")
+                    || opt.id.as_str() == "model";
+                if let ConfigKind::Select { current_value, .. } = &opt.kind {
+                    if is_effort && !current_value.as_str().eq_ignore_ascii_case("default") {
+                        effort = Some(current_value.as_str().to_owned());
+                    } else if is_model && model_id.is_none() {
+                        model_id = Some(current_value.as_str().to_owned());
+                    }
+                }
+            }
+        }
+        Some(ChatComposerSelection {
+            harness_id,
+            model_id,
+            effort,
+            access_mode: None,
+        })
+    }
+
+    pub(super) fn insert_chat_selection(&mut self, chat_key: String, sel: ChatComposerSelection) {
+        if !self.chat_selections.contains_key(&chat_key)
+            && self.chat_selections.len() >= MAX_CHAT_SELECTIONS
+            && let Some(evict) = self
+                .chat_selections
+                .keys()
+                .find(|k| {
+                    self.active_chat_id.as_deref() != Some(k.as_str())
+                        && !self.visible_chat_ids().iter().any(|v| v == *k)
+                })
+                .cloned()
+        {
+            self.chat_selections.remove(&evict);
+        }
+        self.chat_selections.insert(chat_key, sel);
+    }
+
+    /// Mirrors the focused chat's per-chat selection back onto the top-level fields.
+    pub(super) fn sync_active_selection_fields(&mut self) {
+        let Some(cid) = self.active_chat_id.clone() else {
+            return;
+        };
+        self.seed_chat_selection_from_page(&cid);
+        if let Some(sel) = self.chat_selections.get(&cid).cloned()
+            && let Some(hid) = sel.harness_id
+        {
+            self.selected_harness_id = Some(hid);
+            self.selected_model_id = sel.model_id;
+            self.selected_effort = sel.effort;
+            self.selected_access_mode = sel.access_mode;
+        }
+    }
+
+    pub fn select_harness_for_chat(
+        &mut self,
+        chat_key: &str,
+        harness_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        let cached_default =
+            ModelOption::launched(self.cached_models_for_harness(&harness_id), None)
+                .map(|m| m.id.clone());
+        let prev_access = self.selection_for_chat(chat_key).access_mode;
+        let next_access = if prev_access == Some(SessionAccessMode::FullAccess) {
+            None
+        } else {
+            prev_access
+        };
+        let sel = ChatComposerSelection {
+            harness_id: Some(harness_id.clone()),
+            model_id: cached_default.clone(),
+            effort: None,
+            access_mode: next_access,
+        };
+        self.insert_chat_selection(chat_key.to_owned(), sel);
+        if self.active_chat_id.as_deref().unwrap_or(DRAFT_CHAT_KEY) == chat_key {
+            self.selected_harness_id = Some(harness_id.clone());
+            self.selected_model_id = cached_default;
+            self.selected_effort = None;
+            self.selected_access_mode = next_access;
+        }
+        cx.notify();
+        self.request_harness_models_async(harness_id, cx);
+    }
+
+    pub fn select_model_for_chat(
+        &mut self,
+        chat_key: &str,
+        model_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        let mut sel = self.selection_for_chat(chat_key);
+        let keep_effort = sel.effort.as_deref().filter(|eff| {
+            let Some(hid) = sel.harness_id.as_deref() else {
+                return false;
+            };
+            let cached = self.cached_models_for_harness(hid);
+            if !cached.is_empty() {
+                cached
+                    .iter()
+                    .find(|m| m.id == model_id)
+                    .is_some_and(|m| m.lists_effort(eff))
+            } else {
+                self.runtime
+                    .known_models_for_harness(hid)
+                    .iter()
+                    .find(|m| m.id == model_id)
+                    .is_some_and(|m| m.lists_effort(eff))
+            }
+        });
+        sel.effort = keep_effort.map(str::to_owned);
+        sel.model_id = Some(model_id);
+        let is_active = self.active_chat_id.as_deref().unwrap_or(DRAFT_CHAT_KEY) == chat_key;
+        if is_active {
+            self.selected_model_id = sel.model_id.clone();
+            self.selected_effort = sel.effort.clone();
+        }
+        self.insert_chat_selection(chat_key.to_owned(), sel);
+        cx.notify();
+    }
+
+    pub fn select_effort_for_chat(
+        &mut self,
+        chat_key: &str,
+        effort: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let mut sel = self.selection_for_chat(chat_key);
+        sel.effort = effort.clone();
+        if self.active_chat_id.as_deref().unwrap_or(DRAFT_CHAT_KEY) == chat_key {
+            self.selected_effort = effort;
+        }
+        self.insert_chat_selection(chat_key.to_owned(), sel);
+        cx.notify();
+    }
+
+    pub fn select_access_mode_for_chat(
+        &mut self,
+        chat_key: &str,
+        mode: Option<SessionAccessMode>,
+        cx: &mut Context<Self>,
+    ) {
+        let mut sel = self.selection_for_chat(chat_key);
+        sel.access_mode = mode;
+        if self.active_chat_id.as_deref().unwrap_or(DRAFT_CHAT_KEY) == chat_key {
+            self.selected_access_mode = mode;
+        }
+        self.insert_chat_selection(chat_key.to_owned(), sel);
+        cx.notify();
+    }
+
+    /// Marks `chat_id` as read in SQLite so switching away from a viewed chat never leaves an unread dot.
+    pub fn mark_chat_read(&mut self, _project_id: &str, chat_id: &str) {
+        let mark = sage_workbench_store::ChatReadMark {
+            chat_id: chat_id.to_owned(),
+            read_through: sage_core::time::now_millis(),
+        };
+        let _ = sage_workbench_store::mark_read(
+            self.runtime.database(),
+            self.runtime.settings(),
+            &mark,
+        );
+        self.rail_revision = self.rail_revision.wrapping_add(1);
+    }
+
+    /// Persists sidebar grouping, sorting, and display toggles (`Settings -> Chats`) to `settings.db`.
+    pub fn persist_agent_rail_view(&self) {
+        let view = AgentRailView {
+            organize: match self.sidebar_group_by {
+                SidebarGroupBy::Project => AgentRailOrganize::Project,
+                SidebarGroupBy::Status => AgentRailOrganize::Status,
+                SidebarGroupBy::None => AgentRailOrganize::List,
+            },
+            ordering: match self.sidebar_sort_by {
+                SidebarSortBy::LastUpdated => AgentRailOrdering::Recency,
+                SidebarSortBy::Manual => AgentRailOrdering::Manual,
+            },
+            show_subtitle: self.sidebar_show_subtitle,
+            show_timestamps: self.sidebar_show_timestamps,
+            show_status_badges: self.sidebar_show_badges,
+            auto_pin: self.sidebar_auto_pin,
+        };
+        let _ = self.runtime.settings().set_agent_rail_view(view);
+    }
+
+    pub fn set_show_editor_status_bar(&mut self, show: bool, cx: &mut Context<Self>) {
+        self.show_editor_status_bar = show;
+        let mut map = std::collections::BTreeMap::new();
+        map.insert("editor.statusBar".to_owned(), serde_json::Value::Bool(show));
+        if let Ok(updated) = self.runtime.settings().set_editor_settings(&map) {
+            self.editor_settings = updated;
+            self.editor_settings_revision = self.editor_settings_revision.wrapping_add(1);
+        }
+        cx.notify();
+    }
+}

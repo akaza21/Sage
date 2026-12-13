@@ -44,6 +44,14 @@ pub(super) fn render_harness_card(
         harness.version.as_ref().map(|v| format!("v{v}"))
     };
     let hid = harness.id.clone();
+    let sign_in_hid = harness.id.clone();
+    let can_sign_in = harness.install_state != "notInstalled" && harness.sign_in.is_some();
+    let copy_install_cmd = (harness.install_state == "notInstalled")
+        .then(|| harness.install_command.clone())
+        .flatten();
+    let standalone_cfg_badge = (harness.resolved_path.is_none() && has_custom_cfg)
+        .then(|| harness.config_dir_env_var.clone())
+        .flatten();
 
     subcard(palette)
         .gap_2()
@@ -89,6 +97,33 @@ pub(super) fn render_harness_card(
                             ))
                         })
                         .child(status_badge(badge_label, badge_bg, badge_fg))
+                        .when(can_sign_in, |row| {
+                            row.child(action_button(
+                                format!("hc-sign-in-{}", harness.id),
+                                "Sign in",
+                                IconName::SquareTerminal,
+                                false,
+                                palette,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.state.update(cx, |s, cx| {
+                                        s.start_harness_sign_in_async(sign_in_hid.clone(), cx);
+                                    });
+                                }),
+                            ))
+                        })
+                        .when_some(copy_install_cmd, |row, cmd| {
+                            row.child(action_button(
+                                format!("hc-card-install-{}", harness.id),
+                                "Copy install",
+                                IconName::Copy,
+                                false,
+                                palette,
+                                cx.listener(move |this, _, _, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(cmd.clone()));
+                                    this.push_pw_toast("Copied install command.", false, cx);
+                                }),
+                            ))
+                        })
                         .when(configurable, |row| {
                             row.child(action_button(
                                 format!("hc-cfg-toggle-{}", harness.id),
@@ -168,6 +203,13 @@ pub(super) fn render_harness_card(
                         }),
                     )),
             )
+        })
+        .when_some(standalone_cfg_badge, |el, env| {
+            el.child(h_flex().items_center().gap(px(6.0)).child(status_badge(
+                env,
+                palette.row_selected,
+                palette.text_secondary,
+            )))
         })
         .when(expanded, |el| {
             el.child(render_harness_drawer(view, harness, palette, mono, cx))

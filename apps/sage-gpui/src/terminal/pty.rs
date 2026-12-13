@@ -15,6 +15,25 @@ use crate::runtime::{BackendEvent, BackendRuntime};
 
 const OUTPUT_CHANNEL_CAP: usize = 64;
 const COMMAND_CHANNEL_CAP: usize = 64;
+pub(super) const HOME_TERMINAL_PROJECT_ID: &str = "sage-home-terminal";
+const HOME_TERMINAL_ROOT_ID: &str = "sage-home-root";
+
+fn resolve_home_dir(fallback: &std::path::Path) -> std::path::PathBuf {
+    #[cfg(windows)]
+    if let Some(dir) = std::env::var_os("USERPROFILE") {
+        let path = std::path::PathBuf::from(dir);
+        if path.is_dir() {
+            return path;
+        }
+    }
+    if let Some(dir) = std::env::var_os("HOME") {
+        let path = std::path::PathBuf::from(dir);
+        if path.is_dir() {
+            return path;
+        }
+    }
+    fallback.to_path_buf()
+}
 
 pub(super) enum PtyChunk {
     Bytes(Vec<u8>),
@@ -148,9 +167,24 @@ impl TerminalAuthority for GpuiTerminalAuthority {
         let project_id = scope.project.clone();
         let generation = scope.generation;
         Box::pin(async move {
-            let workspace = runtime
-                .primary_workspace(project_id.as_str())
-                .map_err(|_| TerminalError::InvalidScope)?;
+            let workspace = if project_id.as_str() == HOME_TERMINAL_PROJECT_ID {
+                let home = resolve_home_dir(runtime.profile_dir());
+                sage_workspace::Workspace::open(project_id.as_str(), HOME_TERMINAL_ROOT_ID, &home)
+                    .map_err(|_| TerminalError::InvalidScope)?
+            } else {
+                match runtime.primary_workspace(project_id.as_str()) {
+                    Ok(ws) => ws,
+                    Err(_) => {
+                        let home = resolve_home_dir(runtime.profile_dir());
+                        sage_workspace::Workspace::open(
+                            project_id.as_str(),
+                            HOME_TERMINAL_ROOT_ID,
+                            &home,
+                        )
+                        .map_err(|_| TerminalError::InvalidScope)?
+                    }
+                }
+            };
             let root_id =
                 SageRootId::parse(workspace.root_id()).map_err(|_| TerminalError::InvalidScope)?;
             let authority =

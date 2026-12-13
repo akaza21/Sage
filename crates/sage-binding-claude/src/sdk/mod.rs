@@ -17,8 +17,8 @@ pub use admission::{
     ClaudeSdkBindingRegistration, launch_environment,
 };
 pub use probe::{
-    known_commands as probed_commands, known_models, known_start_mode, known_usage,
-    launch_effort_option, listing_failed, models as probed_models, probe_usage,
+    invalidate_probe_cache, known_commands as probed_commands, known_models, known_start_mode,
+    known_usage, launch_effort_option, listing_failed, models as probed_models, probe_usage,
     probe_usage_outcome,
 };
 pub use runtime::ClaudeSdkRuntimeFactory;

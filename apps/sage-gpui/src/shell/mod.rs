@@ -7,6 +7,8 @@
 mod commands;
 mod keybindings;
 mod lightbox;
+mod onboarding;
+mod onboarding_cards;
 mod overlay_parts;
 mod overlays;
 mod overview;
@@ -19,10 +21,11 @@ mod quick_open;
 pub(crate) mod splitter;
 mod titlebar;
 mod titlebar_parts;
+mod workbench_actions;
 
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    KeyDownEvent, MouseButton, ParentElement as _, Render, Styled as _, Subscription, Window, div,
+    MouseButton, ParentElement as _, Render, Styled as _, Subscription, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::v_flex;
@@ -61,6 +64,8 @@ pub struct WorkbenchView {
     was_lightbox_open: bool,
     last_overlay: Option<ActiveOverlay>,
     last_overview_chat_id: Option<String>,
+    last_overview_proj_rev: u64,
+    last_active_project_id: Option<String>,
     last_mode: WorkbenchWindowMode,
     _subscriptions: Vec<Subscription>,
 }
@@ -72,14 +77,51 @@ impl WorkbenchView {
         let was_chat_find_open = initial.chat_find_open;
         let was_lightbox_open = initial.lightbox.is_some();
         let last_overlay = initial.overlay;
+        let last_active_project_id = initial.active_project.as_ref().map(|p| p.id.clone());
         let last_mode = initial.window_mode;
+        let activation_sub = cx.observe_window_activation(window, |_, window, _| {
+            sage_acp_core::visibility::set_window_minimized(!window.is_window_active());
+        });
+        let appearance_sub = cx.observe_window_appearance(window, |this, window, cx| {
+            crate::theme::sync_system_appearance(window);
+            let (theme, preset) = {
+                let s = this.state.read(cx);
+                (s.theme, s.dark_preset)
+            };
+            if theme == sage_workbench_store::UiTheme::System {
+                crate::theme::apply_sage_theme_preset(theme, preset, Some(window), cx);
+                cx.notify();
+            }
+        });
         let state_sub = cx.observe_in(&state, window, |this, state, window, cx| {
-            let snap = state.read(cx);
-            let overlay = snap.overlay;
-            let terminal_open = snap.terminal_open;
-            let chat_find_open = snap.chat_find_open;
-            let lightbox_open = snap.lightbox.is_some();
-            let mode = snap.window_mode;
+            let (
+                overlay,
+                terminal_open,
+                chat_find_open,
+                lightbox_open,
+                mode,
+                active_proj_id,
+                overview_chat,
+                proj_rev,
+            ) = {
+                let snap = state.read(cx);
+                (
+                    snap.overlay,
+                    snap.terminal_open,
+                    snap.chat_find_open,
+                    snap.lightbox.is_some(),
+                    snap.window_mode,
+                    snap.active_project.as_ref().map(|p| p.id.clone()),
+                    (snap.overlay == Some(ActiveOverlay::Overview))
+                        .then(|| snap.active_chat_id.clone())
+                        .flatten(),
+                    snap.projection_revision,
+                )
+            };
+            if this.last_active_project_id != active_proj_id {
+                this.last_active_project_id = active_proj_id;
+                state.update(cx, |s, cx| s.refresh_active_repositories_if_needed(cx));
+            }
 
             let mode_changed = this.last_mode != mode;
             let terminal_closed = this.was_terminal_open && !terminal_open;
@@ -93,15 +135,14 @@ impl WorkbenchView {
                 overlay,
                 Some(ActiveOverlay::SettingsModal | ActiveOverlay::Overview)
             );
-
-            let overview_chat = (overlay == Some(ActiveOverlay::Overview))
-                .then(|| snap.active_chat_id.clone())
-                .flatten();
             if overlay == Some(ActiveOverlay::Overview)
                 && (this.last_overlay != Some(ActiveOverlay::Overview)
-                    || this.last_overview_chat_id != overview_chat)
+                    || this.last_overview_chat_id != overview_chat
+                    || this.last_overview_proj_rev != proj_rev)
             {
                 overview_actions::refresh_overview_terminals(&state, cx);
+                state.update(cx, |s, cx| s.refresh_active_repositories_if_needed(cx));
+                this.last_overview_proj_rev = proj_rev;
             }
             if lightbox_opened {
                 window.focus(&this.focus_handle, cx);
@@ -112,7 +153,6 @@ impl WorkbenchView {
             if find_closed && overlay.is_some() {
                 this.saved_focus = None;
             }
-
             if mode_changed {
                 this.saved_focus = None;
                 if overlay.is_none() || non_input_overlay {
@@ -176,8 +216,10 @@ impl WorkbenchView {
             was_lightbox_open,
             last_overlay,
             last_overview_chat_id: None,
+            last_overview_proj_rev: 0,
+            last_active_project_id,
             last_mode,
-            _subscriptions: vec![state_sub],
+            _subscriptions: vec![activation_sub, appearance_sub, state_sub],
         }
     }
 
@@ -204,110 +246,6 @@ impl WorkbenchView {
         cx: &App,
     ) -> Entity<gpui_component::input::TextareaState> {
         self.agent_view.read(cx).primary_composer_textarea(cx)
-    }
-
-    fn on_dismiss(&mut self, _: &DismissOverlay, _window: &mut Window, cx: &mut Context<Self>) {
-        let closed = self.state.update(cx, |s, cx| {
-            if s.lightbox.take().is_some() {
-                cx.notify();
-                return true;
-            }
-            if s.overlay == Some(ActiveOverlay::Overview) {
-                s.dismiss_overview_for_active_turn(cx);
-                return true;
-            }
-            if s.overlay.take().is_some() || s.active_subagent.take().is_some() {
-                cx.notify();
-                return true;
-            }
-            if s.chat_find_open {
-                s.chat_find_open = false;
-                cx.notify();
-                return true;
-            }
-            false
-        });
-        if !closed {
-            cx.propagate();
-        }
-    }
-
-    fn on_workbench_key_down(
-        &mut self,
-        event: &KeyDownEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let mods = &event.keystroke.modifiers;
-        let plain = !mods.control && !mods.alt && !mods.platform && !mods.function;
-        if plain && self.state.read(cx).lightbox.is_some() {
-            let delta = match event.keystroke.key.as_str() {
-                "left" => -1,
-                "right" => 1,
-                _ => return,
-            };
-            self.state.update(cx, |s, cx| s.step_lightbox(delta, cx));
-            cx.stop_propagation();
-        }
-    }
-
-    fn on_toggle_sidebar(&mut self, _: &ToggleSidebar, _: &mut Window, cx: &mut Context<Self>) {
-        self.state.update(cx, |s, cx| {
-            s.sidebar_collapsed = !s.sidebar_collapsed;
-            cx.notify();
-        });
-    }
-
-    fn on_toggle_right_pane(
-        &mut self,
-        _: &ToggleRightPane,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.state.update(cx, |s, cx| {
-            if s.window_mode == WorkbenchWindowMode::Agent {
-                let next = !s.right_pane_open;
-                s.set_right_pane(next, false, cx);
-            }
-        });
-    }
-
-    fn on_toggle_mode(&mut self, _: &ToggleWindowMode, _: &mut Window, cx: &mut Context<Self>) {
-        self.state.update(cx, |s, cx| {
-            let next = match s.window_mode {
-                WorkbenchWindowMode::Agent => WorkbenchWindowMode::Editor,
-                WorkbenchWindowMode::Editor => WorkbenchWindowMode::Agent,
-            };
-            s.set_window_mode(next, cx);
-        });
-    }
-
-    fn on_new_chat(&mut self, _: &NewChat, _: &mut Window, cx: &mut Context<Self>) {
-        self.state.update(cx, |s, cx| {
-            s.create_projectless_new_chat(cx);
-        });
-    }
-
-    fn on_find_in_chat(&mut self, _: &FindInChat, _: &mut Window, cx: &mut Context<Self>) {
-        let handled = self.state.update(cx, |s, cx| {
-            if s.window_mode == WorkbenchWindowMode::Agent {
-                s.chat_find_open = !s.chat_find_open;
-                cx.notify();
-                true
-            } else {
-                false
-            }
-        });
-        if !handled {
-            cx.propagate();
-        }
-    }
-
-    fn open_overlay(&mut self, target: ActiveOverlay, cx: &mut Context<Self>) {
-        self.state.update(cx, |s, cx| {
-            s.overlay = Some(target);
-            cx.notify();
-        });
     }
 }
 

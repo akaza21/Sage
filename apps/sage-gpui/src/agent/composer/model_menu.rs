@@ -10,12 +10,14 @@ use gpui::{
     px,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
-use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 
 use super::model_flyouts::{
-    MoreModelsProps, cap_effort, render_effort_card, render_harness_bar, render_model_row,
+    ModelRowProps, MoreModelsProps, cap_effort, render_harness_bar, render_model_row,
     render_more_models_card, render_older_models_card,
+};
+use super::model_menu_parts::{
+    render_effort_bar, render_effort_card, render_manage_bar, render_model_empty_state,
 };
 use super::{ComposerView, ModelFlyout};
 use crate::state::WorkbenchState;
@@ -33,7 +35,9 @@ pub(super) struct ModelMenuProps<'a> {
     pub selected_effort: Option<&'a str>,
     pub starred_models: &'a HashSet<String>,
     pub flyout: ModelFlyout,
+    pub flyout_from_hover: bool,
     pub narrow: bool,
+    pub chat_key: &'a str,
     pub slot_tag: &'a str,
 }
 
@@ -49,6 +53,7 @@ pub(super) fn render_model_popover(
     let harness_bar = render_harness_bar(
         props.harnesses,
         props.selected_harness_id,
+        props.chat_key,
         slot_tag,
         palette,
         state,
@@ -60,6 +65,10 @@ pub(super) fn render_model_popover(
     let harness_full = selected_harness
         .map(|h| h.name.as_str())
         .unwrap_or("Harness");
+    let effective_model_id = ModelOption::launched(props.models, props.selected_model_id)
+        .map(|m| m.id.as_str())
+        .or(props.selected_model_id);
+    let close_flyout_on_hover = !props.narrow && props.flyout_from_hover;
 
     let mut ranked: Vec<&ModelOption> = props.models.iter().collect();
     ranked.sort_by_key(|m| {
@@ -79,10 +88,10 @@ pub(super) fn render_model_popover(
     let in_more = more_models
         .iter()
         .chain(older_models.iter())
-        .any(|m| props.selected_model_id == Some(m.id.as_str()));
+        .any(|m| effective_model_id == Some(m.id.as_str()));
     let in_older = older_models
         .iter()
-        .any(|m| props.selected_model_id == Some(m.id.as_str()));
+        .any(|m| effective_model_id == Some(m.id.as_str()));
     let more_open =
         matches!(props.flyout, ModelFlyout::More | ModelFlyout::Older) && !more_models.is_empty();
     let older_open = props.flyout == ModelFlyout::Older && !older_models.is_empty();
@@ -96,35 +105,24 @@ pub(super) fn render_model_popover(
             .child(format!("{harness_full} · most used")),
     );
     if most_used.is_empty() {
-        let empty_msg = if props.models_loading {
-            "Loading models…".to_owned()
-        } else {
-            selected_harness
-                .and_then(|h| h.sign_in.as_ref())
-                .map(|si| match (si.command.trim(), si.hint.trim()) {
-                    ("", "") => "Harness uses its default model.".to_owned(),
-                    (cmd, "") => format!("Run `{cmd}` to sign in."),
-                    ("", hint) => hint.to_owned(),
-                    (cmd, hint) => format!("Run `{cmd}`. {hint}"),
-                })
-                .unwrap_or_else(|| "Harness uses its default model.".to_owned())
-        };
-        models_sec = models_sec.child(
-            div()
-                .px(px(8.0))
-                .py(px(6.0))
-                .text_size(px(12.0))
-                .whitespace_normal()
-                .text_color(palette.text_muted)
-                .child(empty_msg),
-        );
+        models_sec = models_sec.child(render_model_empty_state(
+            selected_harness,
+            props.models_loading,
+            slot_tag,
+            palette,
+            state,
+            composer,
+        ));
     } else {
         for (idx, m) in most_used.iter().enumerate() {
             models_sec = models_sec.child(render_model_row(
-                format!("m-most-{slot_tag}-{idx}"),
-                m,
-                props.selected_model_id == Some(m.id.as_str()),
-                true,
+                ModelRowProps {
+                    id: format!("m-most-{slot_tag}-{idx}"),
+                    model: m,
+                    selected: effective_model_id == Some(m.id.as_str()),
+                    close_flyout_on_hover,
+                    chat_key: props.chat_key,
+                },
                 palette,
                 state,
                 composer,
@@ -209,136 +207,22 @@ pub(super) fn render_model_popover(
         "Auto".to_owned()
     };
 
-    let (eff_hover_c, eff_click_c) = (composer.clone(), composer.clone());
-    let effort_sec = div()
-        .p(px(6.0))
-        .border_t_1()
-        .border_color(palette.hairline)
-        .child(
-            h_flex()
-                .id(SharedString::from(format!("m-effort-row-{slot_tag}")))
-                .h(px(30.0))
-                .px(px(8.0))
-                .gap(px(8.0))
-                .items_center()
-                .rounded(px(8.0))
-                .when(effort_open, |d| d.bg(palette.row_selected))
-                .when(supports_effort, |d| {
-                    d.cursor_pointer()
-                        .hover(move |s| s.bg(hover))
-                        .on_hover(move |&entered, _, cx| {
-                            if entered {
-                                eff_hover_c.update(cx, |c, cx| {
-                                    c.set_model_flyout(ModelFlyout::Effort, true, cx)
-                                });
-                            }
-                        })
-                        .on_click(move |_, _, cx| {
-                            eff_click_c.update(cx, |c, cx| {
-                                let next = if !c.flyout_from_hover
-                                    && c.model_flyout == ModelFlyout::Effort
-                                {
-                                    ModelFlyout::None
-                                } else {
-                                    ModelFlyout::Effort
-                                };
-                                c.set_model_flyout(next, false, cx);
-                            });
-                        })
-                })
-                .child(div().w(px(14.0)).flex_shrink_0())
-                .child(
-                    div()
-                        .flex_1()
-                        .text_size(px(12.5))
-                        .text_color(if supports_effort {
-                            palette.text_primary
-                        } else {
-                            palette.text_dim
-                        })
-                        .child("Effort"),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .text_color(palette.text_muted)
-                        .child(effort_label),
-                )
-                .when(supports_effort, |d| {
-                    d.child(
-                        Icon::new(IconName::ChevronRight)
-                            .size(px(12.0))
-                            .text_color(palette.text_dim),
-                    )
-                }),
-        );
-
-    let (manage_st, manage_c, refresh_st, close_fly_c) = (
-        state.clone(),
-        composer.clone(),
-        state.clone(),
-        composer.clone(),
+    let effort_sec = render_effort_bar(
+        supports_effort,
+        effort_open,
+        effort_label,
+        slot_tag,
+        palette,
+        composer,
     );
-    let manage_sec = h_flex()
-        .id(SharedString::from(format!("m-manage-bar-{slot_tag}")))
-        .p(px(6.0))
-        .gap(px(4.0))
-        .items_center()
-        .border_t_1()
-        .border_color(palette.hairline)
-        .on_hover(move |&entered, _, cx| {
-            if entered {
-                close_fly_c.update(cx, |c, cx| c.set_model_flyout(ModelFlyout::None, false, cx));
-            }
-        })
-        .child(
-            h_flex()
-                .id(SharedString::from(format!("m-manage-{slot_tag}")))
-                .flex_1()
-                .h(px(28.0))
-                .px(px(8.0))
-                .gap(px(8.0))
-                .items_center()
-                .rounded(px(7.0))
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .on_click(move |_, _, cx| {
-                    manage_c.update(cx, |c, cx| c.close_popover_silent(cx));
-                    manage_st.update(cx, |s, cx| s.open_settings(cx));
-                })
-                .child(div().w(px(14.0)).flex_shrink_0())
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .text_color(palette.text_muted)
-                        .child("Manage harnesses…"),
-                ),
-        )
-        .child(
-            h_flex()
-                .id(SharedString::from(format!("m-refresh-{slot_tag}")))
-                .size(px(26.0))
-                .rounded(px(7.0))
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .on_click(move |_, _, cx| {
-                    refresh_st.update(cx, |s, cx| {
-                        s.runtime.spawn_harness_discovery();
-                        if let Some(hid) = s.selected_harness_id.clone() {
-                            s.request_harness_models_async(hid, cx);
-                        }
-                        s.push_toast("Refreshing harnesses…", false);
-                        cx.notify();
-                    });
-                })
-                .child(
-                    Icon::new(AssetIcon::RefreshCw)
-                        .size(px(12.0))
-                        .text_color(palette.text_muted),
-                ),
-        );
+    let manage_sec = render_manage_bar(
+        hid_cur,
+        close_flyout_on_hover,
+        slot_tag,
+        palette,
+        state,
+        composer,
+    );
 
     let main_card = v_flex()
         .w(px(276.0))
@@ -360,9 +244,10 @@ pub(super) fn render_model_popover(
             &MoreModelsProps {
                 more_models,
                 older_models,
-                selected_model_id: props.selected_model_id,
+                selected_model_id: effective_model_id,
                 older_open,
                 in_older,
+                chat_key: props.chat_key,
                 slot_tag,
             },
             palette,
@@ -373,7 +258,8 @@ pub(super) fn render_model_popover(
     let older_card = older_open.then(|| {
         render_older_models_card(
             older_models,
-            props.selected_model_id,
+            effective_model_id,
+            props.chat_key,
             slot_tag,
             palette,
             state,
@@ -384,6 +270,7 @@ pub(super) fn render_model_popover(
         render_effort_card(
             &effort_levels,
             props.selected_effort,
+            props.chat_key,
             slot_tag,
             palette,
             state,

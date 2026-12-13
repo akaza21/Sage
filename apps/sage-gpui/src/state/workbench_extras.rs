@@ -9,7 +9,9 @@ use sage_workbench_store::{SidebarEnrichment, UiTheme};
 
 use crate::theme::{DarkThemePreset, SagePalette, apply_sage_theme_preset};
 
-use super::{SubagentTranscriptView, WorkbenchState};
+use super::{
+    ActiveOverlay, PendingTerminalCommand, SettingsSection, SubagentTranscriptView, WorkbenchState,
+};
 
 pub const DONE_TRAY_MIN_HEIGHT: f32 = 96.0;
 pub const DONE_TRAY_DEFAULT_HEIGHT: f32 = 148.0;
@@ -108,6 +110,107 @@ impl WorkbenchState {
         self.persist_done_tray_height();
     }
 
+    /// Opens Settings directly on `section` (e.g. `Harnesses`, `Voice`, `Appearance`).
+    pub fn open_settings_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
+        self.requested_settings_section = Some(section);
+        self.settings_section_rev = self.settings_section_rev.wrapping_add(1);
+        self.open_settings(cx);
+    }
+
+    pub fn open_onboarding(&mut self, cx: &mut Context<Self>) {
+        self.overlay = Some(ActiveOverlay::Onboarding);
+        cx.notify();
+    }
+
+    pub fn complete_onboarding(&mut self, cx: &mut Context<Self>) {
+        self.onboarding_completed = true;
+        let _ = self.runtime.settings().set_onboarding_completed(true);
+        if self.overlay == Some(ActiveOverlay::Onboarding) {
+            self.overlay = None;
+        }
+        cx.notify();
+    }
+
+    /// Opens Sage's integrated Terminal dock and queues a command (e.g. `agy login` / `codex login`).
+    pub fn run_command_in_terminal(
+        &mut self,
+        command: String,
+        hint: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.terminal_open = true;
+        self.pending_terminal_command = Some(PendingTerminalCommand {
+            command: command.clone(),
+            hint: hint.clone(),
+        });
+        if matches!(
+            self.overlay,
+            Some(ActiveOverlay::SettingsModal | ActiveOverlay::Onboarding)
+        ) {
+            self.overlay = None;
+        }
+        let msg = if hint.trim().is_empty() {
+            format!("Running `{command}` in Terminal…")
+        } else {
+            format!("Running `{command}` in Terminal. {hint}")
+        };
+        self.push_toast(msg, false);
+        cx.notify();
+    }
+
+    /// Initiates interactive sign-in for `harness_id` (native ACP auth or integrated terminal login).
+    pub fn start_harness_sign_in_async(&mut self, harness_id: String, cx: &mut Context<Self>) {
+        let rt = self.runtime.clone();
+        cx.spawn(async move |this, cx| {
+            let outcome = cx
+                .background_executor()
+                .spawn(async move { rt.start_harness_sign_in(&harness_id) })
+                .await;
+            let _ = this.update(cx, |s, cx| match outcome {
+                Ok(crate::runtime::HarnessSignInAction::Authenticated) => {
+                    s.push_toast("Signed in successfully.", false);
+                    cx.notify();
+                }
+                Ok(crate::runtime::HarnessSignInAction::RunInTerminal { command, hint }) => {
+                    s.run_command_in_terminal(command, hint, cx);
+                }
+                Err(err) => {
+                    s.push_toast(err, true);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Starts or stops offline voice dictation for `chat_key`, deep-linking to Settings -> Voice
+    /// if the Parakeet ONNX models are not downloaded yet.
+    pub fn toggle_voice_dictation(&mut self, chat_key: String, cx: &mut Context<Self>) {
+        if self.voice_state.dictating_chat_id.is_some() {
+            self.runtime.stop_voice_dictation(true);
+            self.voice_state.dictating_chat_id = None;
+            self.voice_state.partial_text.clear();
+            cx.notify();
+            return;
+        }
+        if !self.runtime.voice_is_ready() {
+            self.push_toast("Download offline voice models to enable dictation.", false);
+            self.open_settings_section(SettingsSection::Voice, cx);
+            return;
+        }
+        match self.runtime.start_voice_dictation(chat_key.clone()) {
+            Ok(()) => {
+                self.voice_state.dictating_chat_id = Some(chat_key);
+                self.voice_state.partial_text.clear();
+                cx.notify();
+            }
+            Err(err) => {
+                self.push_toast(err, true);
+                cx.notify();
+            }
+        }
+    }
+
     /// Creates a projectless-by-default `New chat` (switching to Agent mode and reusing
     /// an already-empty untouched private draft when present).
     pub fn create_projectless_new_chat(&mut self, cx: &mut Context<Self>) {
@@ -126,12 +229,12 @@ impl WorkbenchState {
             cx.notify();
             return;
         }
+        let from_draft = self.active_chat_id.is_none();
         match self.runtime.create_private_chat() {
             Ok(chat_id) => {
                 self.active_subagent = None;
                 self.return_thread = None;
-                self.reload_bootstrap();
-                self.select_chat(chat_id, cx);
+                self.finish_created_chat(from_draft, chat_id, cx);
             }
             Err(err) => {
                 self.push_toast(format!("New chat failed: {err}"), true);
@@ -140,25 +243,30 @@ impl WorkbenchState {
         }
     }
 
-    /// Attaches the active projectless draft chat to `target_project_id` (or switches to it)
-    /// and immediately refreshes Git repository status so branch & Overview populate at once.
+    /// Attaches an unstarted private chat to `target_project_id` (or switches to `target_project_id`
+    /// if the private chat already has a session) and immediately refreshes Git repository status.
     pub fn attach_active_chat_to_project(
         &mut self,
         target_project_id: &str,
         cx: &mut Context<Self>,
     ) {
         let target = target_project_id.to_owned();
-        if self.is_active_project_private()
-            && let Some(cid) = self.active_chat_id.clone()
-        {
+        let can_reattach_private = self.is_active_project_private()
+            && self.active_chat_id.as_deref().is_some_and(|cid| {
+                self.chat_pages
+                    .get(cid)
+                    .is_none_or(|l| l.page.sessions.as_slice().is_empty())
+            });
+        if can_reattach_private && let Some(cid) = self.active_chat_id.clone() {
             match self
                 .runtime
                 .set_private_chat_project(&cid, Some(target_project_id))
             {
                 Ok(()) => {
-                    self.reload_bootstrap();
-                    self.select_chat(cid, cx);
+                    self.reload_bootstrap_selecting(Some(cid.clone()));
+                    self.mark_chat_read(&target, &cid);
                     self.refresh_active_repositories_async(target, cx);
+                    cx.notify();
                     return;
                 }
                 Err(err) => {
@@ -260,29 +368,32 @@ impl WorkbenchState {
                 })
                 .await;
             let _ = this.update(cx, |state, cx| {
-                if let Some(view) = state.active_subagent.as_mut()
-                    && view.child_thread_id == target_child
-                {
-                    view.loading = false;
-                    match result {
-                        Ok(
-                            ChildTranscriptRead::Current(snap)
-                            | ChildTranscriptRead::FromEarlierSession(snap),
-                        ) => {
-                            view.snapshot = Some(snap);
-                            view.error = None;
-                        }
-                        Ok(ChildTranscriptRead::TooLarge) => {
-                            view.error = Some(
-                                "Subagent transcript exceeded Sage's bounded retention cap.".into(),
-                            );
-                        }
-                        Err(err) => {
-                            view.error = Some(format!("Subagent transcript unavailable: {err}"));
-                        }
+                let Some(view) = state
+                    .active_subagent
+                    .as_mut()
+                    .filter(|v| v.child_thread_id == target_child)
+                else {
+                    return;
+                };
+                view.loading = false;
+                match result {
+                    Ok(
+                        ChildTranscriptRead::Current(s)
+                        | ChildTranscriptRead::FromEarlierSession(s),
+                    ) => {
+                        view.snapshot = Some(s);
+                        view.error = None;
                     }
-                    cx.notify();
+                    Ok(ChildTranscriptRead::TooLarge) => {
+                        view.error = Some(
+                            "Subagent transcript exceeded Sage's bounded retention cap.".into(),
+                        );
+                    }
+                    Err(err) => {
+                        view.error = Some(format!("Subagent transcript unavailable: {err}"));
+                    }
                 }
+                cx.notify();
             });
         })
         .detach();
@@ -291,55 +402,6 @@ impl WorkbenchState {
     pub fn close_subagent_transcript(&mut self, cx: &mut Context<Self>) {
         if self.active_subagent.take().is_some() {
             cx.notify();
-        }
-    }
-
-    /// Refreshes cached PRs for all visible rail chats (fast local SQLite lookup).
-    pub fn refresh_chat_pull_requests_cache(&mut self) {
-        self.chat_pull_requests.clear();
-        for container in self.projects.iter().chain(self.unscoped_chats.iter()) {
-            for chat in &container.rail_chats {
-                let prs = self.runtime.chat_pull_requests(&chat.id);
-                if !prs.is_empty() {
-                    self.chat_pull_requests.insert(chat.id.clone(), prs);
-                }
-            }
-        }
-    }
-
-    /// Scans a loaded chat's turns for newly mentioned GitHub PR URLs and resolves them off-thread.
-    pub(super) fn scan_chat_pull_requests(
-        &self,
-        chat_id: &str,
-        page: &sage_acp_store::AcpChatPage,
-    ) {
-        let existing = self.chat_pull_requests.get(chat_id);
-        let mut urls: Vec<String> = Vec::new();
-        for turn in page.turns.as_slice() {
-            for item in turn.items.as_slice() {
-                let text = match &item.content {
-                    sage_acp_store::ItemContent::Text { text, .. }
-                    | sage_acp_store::ItemContent::UserPrompt { text } => text.as_str(),
-                    _ => continue,
-                };
-                for token in text.split_whitespace() {
-                    let clean = token.trim_matches(|c: char| "()[]<>\"'.,;".contains(c));
-                    if clean.starts_with("https://github.com/")
-                        && clean.contains("/pull/")
-                        && !urls.iter().any(|u| u == clean)
-                        && !existing.is_some_and(|list| list.iter().any(|p| p.url == clean))
-                    {
-                        urls.push(clean.to_owned());
-                        if urls.len() >= 8 {
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-        if !urls.is_empty() {
-            self.runtime
-                .sync_chat_pull_requests_async(chat_id.to_owned(), urls);
         }
     }
 }

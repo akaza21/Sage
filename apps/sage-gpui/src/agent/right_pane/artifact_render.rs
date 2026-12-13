@@ -38,7 +38,7 @@ pub(super) fn render_artifacts(
         .selected_artifact_id
         .as_deref()
         .and_then(|id| artifacts.iter().find(|a| a.id == id))
-        .or_else(|| artifacts.last())
+        .or_else(|| artifacts.first())
     else {
         return empty_state(
             IconName::LayoutDashboard,

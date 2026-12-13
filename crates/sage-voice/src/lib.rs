@@ -1,5 +1,7 @@
 mod capture;
 mod decoder;
+mod download;
+mod download_http;
 mod error;
 mod manifest;
 mod protocol;
@@ -9,6 +11,7 @@ mod segmenter;
 mod worker;
 
 pub use capture::list_input_devices;
+pub use download::{VoiceDownloadProgress, delete_all_artifacts, download_all_artifacts};
 pub use error::VoiceError;
 pub use manifest::{
     ModelFileSpec, OrtRuntimeSpec, PARAKEET_TDT_V3_DISPLAY_NAME, PARAKEET_TDT_V3_MODEL_ID,

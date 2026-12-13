@@ -126,6 +126,7 @@ impl GitRailState {
                                 .is_some_and(|p| p.id == meta.expected_pid);
                             if same {
                                 st.repositories = status;
+                                st.git_revision = st.git_revision.wrapping_add(1);
                             }
                             if let Some(msg) = meta.success_toast {
                                 st.push_toast(msg, false);
@@ -282,7 +283,9 @@ impl GitRailState {
             cx.listener(|this, _, _, cx| this.git.refresh_status(&this.state, cx)),
         );
         let has_commit_msg = !self.commit_input.read(cx).value().trim().is_empty();
-        let has_staged = changes.iter().any(|c| !c.index_status.trim().is_empty());
+        let has_staged = changes
+            .iter()
+            .any(|c| crate::state::git_status_is_staged(&c.index_status));
         let commit_ready = !self.busy && has_commit_msg && has_staged;
         let commit_box = v_flex()
             .p_2()

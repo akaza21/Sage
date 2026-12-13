@@ -7,12 +7,10 @@ use gpui::{
 use gpui_component::v_flex;
 
 use super::context_popover::compute_context_usage;
-use super::dispatch::{
-    ActivePopoverCtx, can_dispatch_composer, compose_prompt, format_model_parts,
-    render_active_popover,
-};
+use super::dispatch::{can_dispatch_composer, compose_prompt, format_model_parts};
 use super::footer::{FooterProps, render_composer_footer};
 use super::pill::{PillProps, render_composer_pill};
+use super::popover_router::{ActivePopoverCtx, render_active_popover};
 use super::queued::{render_popover_anchor, resolve_location_labels};
 use super::{ComposerPopover, ComposerView};
 use crate::agent::{brand_color, resolve_slot_chat_id};
@@ -29,6 +27,7 @@ impl Render for ComposerView {
 
         let draft = self.textarea.read(cx).value().to_string();
         let project_filter = self.project_filter_input.read(cx).value().to_string();
+        let branch_filter = self.branch_filter_input.read(cx).value().to_string();
         let s = self.state.read(cx);
         let vp_w = f32::from(window.viewport_size().width);
         let sidebar_w = if !s.sidebar_collapsed {
@@ -36,13 +35,14 @@ impl Render for ComposerView {
         } else {
             48.0
         };
-        let right_w = if s.right_pane_open && s.split_chats.is_none() && vp_w >= 1080.0 {
+        let effective_split = s.split_chats.as_ref().filter(|_| vp_w >= 1080.0);
+        let right_w = if s.right_pane_open && effective_split.is_none() && vp_w >= 1080.0 {
             s.resolved_agent_right_pane_width(vp_w)
         } else {
             0.0
         };
         let center_w = (vp_w - sidebar_w - right_w).max(320.0);
-        let pane_w = if let Some(split) = &s.split_chats {
+        let pane_w = if let Some(split) = effective_split {
             let pct = f32::from(split.split_percent).clamp(25.0, 75.0) / 100.0;
             if self.slot == crate::agent::ChatSlot::Primary {
                 center_w * pct
@@ -58,16 +58,22 @@ impl Render for ComposerView {
         let chat_id = resolve_slot_chat_id(s, self.slot);
         let chat_key = chat_id.as_deref().unwrap_or(DRAFT_CHAT_KEY).to_owned();
         let loaded = chat_id.as_deref().and_then(|id| s.chat_pages.get(id));
-        let active_turn = loaded.is_some_and(|l| l.view.cancellable_turn_id.is_some());
+        let active_turn = chat_id.as_deref().is_some_and(|cid| s.is_chat_busy(cid));
         let attachments = s.attachments_for(&chat_key).to_vec();
         let chips = s.context_chips_for(&chat_key).to_vec();
-        let cur_h = s.selected_harness().cloned();
+        let sel = s.selection_for_chat(&chat_key);
+        let cur_h = sel
+            .harness_id
+            .as_deref()
+            .and_then(|hid| s.harnesses.iter().find(|h| h.id == hid))
+            .or_else(|| s.selected_harness())
+            .cloned();
         let models = cur_h
             .as_ref()
             .map_or(&[][..], |h| s.cached_models_for_harness(&h.id));
-        let (sel_model, sel_effort) = (s.selected_model_id.clone(), s.selected_effort.as_deref());
-        let (access_mode, access_label) =
-            (s.effective_access_mode(false), s.effective_access_label());
+        let (sel_model, sel_effort) = (sel.model_id.clone(), sel.effort.as_deref());
+        let access_mode = s.effective_access_mode_for(&chat_key, false);
+        let access_label = s.effective_access_label_for(&chat_key, self.plan_mode);
         let access_modes = cur_h
             .as_ref()
             .map_or(&[][..], |h| h.access_modes.as_slice());
@@ -77,21 +83,26 @@ impl Render for ComposerView {
             .as_deref()
             .and_then(|cid| s.chat_pull_requests.get(cid))
             .map_or(&[][..], Vec::as_slice);
-        let usage = compute_context_usage(loaded, &attachments, &chips);
+        let model_window =
+            sage_domain::harness::ModelOption::launched(models, sel_model.as_deref())
+                .and_then(|m| m.context_window);
+        let usage = compute_context_usage(loaded, &attachments, &chips, model_window);
         let has_images = attachments.iter().any(|a| a.image_bytes.is_some());
         let composed = compose_prompt(draft.trim(), &attachments, &chips);
-        let (_, send_ok) = can_dispatch_composer(s, loaded, &composed, has_images);
+        let (vm, send_ok) = can_dispatch_composer(s, &chat_key, loaded, &composed, has_images);
         let h_name = cur_h.as_ref().map_or("Harness", |h| h.name.as_str());
         let h_brand = cur_h.as_ref().and_then(|h| h.brand);
         let h_dot = brand_color(h_brand, &palette);
         let (model_name, effort_label) =
             format_model_parts(models, sel_model.as_deref(), sel_effort);
+        let dictating = s.voice_state.dictating_chat_id.as_deref() == Some(chat_key.as_str());
 
         let popover_el = self.active_popover.map(|kind| {
             render_active_popover(
                 &ActivePopoverCtx {
                     kind,
                     draft: &draft,
+                    chat_key: &chat_key,
                     slot_tag,
                     narrow,
                     harness_name: h_name,
@@ -110,20 +121,29 @@ impl Render for ComposerView {
                     selected_effort: sel_effort,
                     starred_models: &s.starred_models,
                     model_flyout: self.model_flyout,
+                    flyout_from_hover: self.flyout_from_hover,
                     slash_commands: &self.cached_slash_commands,
+                    slash_scroll: &self.slash_scroll,
                     mention_files: &self.mention_files,
                     mention_loading: self.mention_loading,
                     inline_selected_idx: self.inline_selected_idx,
                     usage: &usage,
                     device_prefs: &s.device_prefs,
                     projects: &s.projects,
+                    active_project: s.active_project.as_ref(),
                     active_project_id: s.active_project.as_ref().map(|p| p.id.as_str()),
                     is_projectless: !has_project,
                     project_filter: &project_filter,
+                    branch_filter: &branch_filter,
+                    branch_list: self.branch_list.as_ref(),
+                    branch_loading: self.branch_loading,
+                    creating_branch: self.creating_branch,
                     repositories: &s.repositories,
                     chat_prs,
                 },
                 &self.project_filter_input,
+                &self.branch_filter_input,
+                &self.new_branch_input,
                 &palette,
                 &self.state,
                 &this_ent,
@@ -138,8 +158,10 @@ impl Render for ComposerView {
                 focused: self.focused,
                 plan_mode: self.plan_mode,
                 active_turn,
+                dictating,
                 has_content: !composed.trim().is_empty() || has_images,
                 send_ok,
+                disabled_reason: vm.disabled_reason,
                 harness_brand: h_brand,
                 harness_dot: h_dot,
                 model_name,
@@ -219,7 +241,7 @@ impl Render for ComposerView {
                     .child(pill)
                     .when_some(pill_pop, |d, pop| {
                         d.child(render_popover_anchor(
-                            slot_tag, pop_kind, 6.0, pop, &this_ent,
+                            slot_tag, pop_kind, 6.0, narrow, pop, &this_ent,
                         ))
                     }),
             )
@@ -230,7 +252,7 @@ impl Render for ComposerView {
                     .child(footer)
                     .when_some(footer_pop, |d, pop| {
                         d.child(render_popover_anchor(
-                            slot_tag, pop_kind, 4.0, pop, &this_ent,
+                            slot_tag, pop_kind, 4.0, narrow, pop, &this_ent,
                         ))
                     }),
             )

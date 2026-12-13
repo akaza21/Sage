@@ -10,7 +10,7 @@ use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::repository::FileChange;
 
 use crate::runtime::MAX_GIT_CHANGES;
-use crate::state::{WorkbenchState, chat_edited_files};
+use crate::state::{WorkbenchState, git_status_is_staged, git_status_is_unstaged};
 use crate::theme::SagePalette;
 
 use super::diff_view::render_diff_panel;
@@ -55,29 +55,17 @@ pub(super) fn collect_changes(s: &WorkbenchState, scope: ChangeScope) -> Vec<Fil
     let repo_iter = s.repositories.roots.iter().flat_map(|r| r.changes.iter());
     match scope {
         ChangeScope::ThisTurn | ChangeScope::ThisChat => {
-            let Some(pid) = s.active_project.as_ref().map(|p| p.id.as_str()) else {
-                return Vec::new();
-            };
-            let Some(loaded) = s
-                .active_chat_id
-                .as_deref()
-                .and_then(|id| s.chat_pages.get(id))
-            else {
-                return Vec::new();
-            };
-            let repo_changes: Vec<FileChange> = repo_iter.cloned().collect();
-            let last_turn_only = scope == ChangeScope::ThisTurn;
-            let mut edited = chat_edited_files(pid, loaded, last_turn_only, &repo_changes);
+            let mut edited = s.active_chat_edited_files(scope == ChangeScope::ThisTurn);
             edited.truncate(MAX_GIT_CHANGES);
             edited
         }
         ChangeScope::Unstaged => repo_iter
-            .filter(|c| !c.worktree_status.trim().is_empty())
+            .filter(|c| git_status_is_unstaged(&c.worktree_status))
             .take(MAX_GIT_CHANGES)
             .cloned()
             .collect(),
         ChangeScope::Staged => repo_iter
-            .filter(|c| !matches!(c.index_status.trim(), "" | "?"))
+            .filter(|c| git_status_is_staged(&c.index_status))
             .take(MAX_GIT_CHANGES)
             .cloned()
             .collect(),

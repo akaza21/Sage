@@ -1,7 +1,7 @@
 //! Zero-exposure exact-origin Autofill popover and CDP injection flow for `BrowserPane`.
 
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
+    AnyElement, Context, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
@@ -166,6 +166,7 @@ pub(super) fn render_autofill_popover(
     v_flex()
         .id("browser-autofill-popover")
         .occlude()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .absolute()
         .top(px(44.0))
         .right(px(36.0))

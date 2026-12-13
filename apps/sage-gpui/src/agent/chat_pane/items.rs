@@ -103,8 +103,7 @@ pub(super) struct AssistantMdProps<'a> {
     pub hl: FindHighlight,
 }
 
-/// Renders unboxed `14px` (`lh 22.75px`) assistant prose with Copy / Retry / timestamp.
-pub(super) fn render_assistant_markdown(
+pub(super) fn render_assistant_footer(
     props: &AssistantMdProps<'_>,
     st: Entity<WorkbenchState>,
     palette: &SagePalette,
@@ -125,6 +124,31 @@ pub(super) fn render_assistant_markdown(
             st,
         )
     });
+    h_flex()
+        .gap(px(6.0))
+        .items_center()
+        .child(copy)
+        .when_some(retry, |d, btn| d.child(btn))
+        .when(!time_label.is_empty(), |d| {
+            d.child(
+                div()
+                    .text_size(px(11.0))
+                    .text_color(palette.text_muted)
+                    .child(time_label),
+            )
+        })
+        .when(props.hl.is_match, |d| {
+            d.child(match_pill(props.hl.is_active, palette))
+        })
+        .into_any_element()
+}
+
+/// Renders unboxed `14px` (`lh 22.75px`) assistant prose with Copy / Retry / timestamp.
+pub(super) fn render_assistant_markdown(
+    props: &AssistantMdProps<'_>,
+    st: Entity<WorkbenchState>,
+    palette: &SagePalette,
+) -> AnyElement {
     let body = div()
         .w_full()
         .text_size(px(14.0))
@@ -150,24 +174,7 @@ pub(super) fn render_assistant_markdown(
         .w_full()
         .gap(px(6.0))
         .child(body)
-        .child(
-            h_flex()
-                .gap(px(6.0))
-                .items_center()
-                .child(copy)
-                .when_some(retry, |d, btn| d.child(btn))
-                .when(!time_label.is_empty(), |d| {
-                    d.child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(palette.text_muted)
-                            .child(time_label),
-                    )
-                })
-                .when(props.hl.is_match, |d| {
-                    d.child(match_pill(props.hl.is_active, palette))
-                }),
-        )
+        .child(render_assistant_footer(props, st, palette))
         .into_any_element()
 }
 

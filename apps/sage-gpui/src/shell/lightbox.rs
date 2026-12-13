@@ -40,31 +40,33 @@ pub(super) fn render_image_lightbox(
     }
     let cur = lb.active_index % len;
     let current = &lb.images[cur];
-    let decoded_all: Vec<Option<Arc<Image>>> = lb
-        .images
-        .iter()
-        .map(|it| decode_lightbox_item(it, snap))
-        .collect();
+    let current_decoded = if current.render_image.is_some() {
+        None
+    } else {
+        decode_lightbox_item(current, snap)
+    };
 
     let full_el: AnyElement = if let Some(ref ri) = current.render_image {
         img(ImageSource::Render(ri.clone()))
             .w(px(1020.0))
             .max_w_full()
-            .h(px(580.0))
+            .h(px(540.0))
+            .max_h(relative(1.0))
             .object_fit(ObjectFit::Contain)
             .into_any_element()
-    } else if let Some(ref image) = decoded_all[cur] {
+    } else if let Some(ref image) = current_decoded {
         img(ImageSource::Image(image.clone()))
             .w(px(940.0))
             .max_w_full()
-            .h(px(540.0))
+            .h(px(520.0))
+            .max_h(relative(1.0))
             .object_fit(ObjectFit::Contain)
             .into_any_element()
     } else {
         v_flex()
             .w(px(860.0))
             .max_w_full()
-            .h(px(420.0))
+            .h(px(380.0))
             .items_center()
             .justify_center()
             .gap(px(8.0))
@@ -85,13 +87,23 @@ pub(super) fn render_image_lightbox(
     let mut thumbs = h_flex()
         .id("lb-thumbs-strip")
         .w_full()
+        .flex_shrink_0()
         .gap(px(6.0))
         .pt(px(4.0))
         .overflow_x_scroll();
-    for (i, decoded) in decoded_all.iter().enumerate() {
+    for (i, item) in lb.images.iter().enumerate() {
         let on = i == cur;
         let st = state.clone();
-        let mini: AnyElement = if let Some(image) = decoded {
+        let mini: AnyElement = if let Some(ri) = item.render_image.as_ref() {
+            img(ImageSource::Render(ri.clone()))
+                .size_full()
+                .object_fit(ObjectFit::Contain)
+                .into_any_element()
+        } else if let Some(image) = item
+            .decoded
+            .as_ref()
+            .or_else(|| (i == cur).then_some(current_decoded.as_ref()).flatten())
+        {
             img(ImageSource::Image(image.clone()))
                 .size_full()
                 .object_fit(ObjectFit::Cover)
@@ -138,6 +150,7 @@ pub(super) fn render_image_lightbox(
     let modal = v_flex()
         .w(px(1060.0))
         .max_w(relative(0.94))
+        .max_h(relative(0.88))
         .p(px(14.0))
         .gap(px(10.0))
         .rounded(px(14.0))
@@ -149,15 +162,19 @@ pub(super) fn render_image_lightbox(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
             h_flex()
+                .flex_shrink_0()
                 .gap(px(8.0))
                 .items_center()
                 .child(
                     Icon::new(AssetIcon::Images)
                         .size(px(15.0))
+                        .flex_shrink_0()
                         .text_color(palette.text_muted),
                 )
                 .child(
                     div()
+                        .max_w(px(260.0))
+                        .truncate()
                         .text_size(px(13.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(palette.text_primary)
@@ -309,6 +326,8 @@ pub(super) fn render_image_lightbox(
         .child(
             div()
                 .w_full()
+                .flex_1()
+                .min_h_0()
                 .rounded(px(9.0))
                 .overflow_hidden()
                 .bg(palette.window)

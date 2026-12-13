@@ -186,7 +186,7 @@ pub(super) fn run_probe_with_stderr(
         .recv_timeout(deadline.saturating_duration_since(Instant::now()))
         .ok();
     match (status.success(), out, err) {
-        (true, Some((bytes, false)), Some((_, false))) => ProbeOutput::Success(bytes),
+        (true, Some((bytes, false)), _) => ProbeOutput::Success(bytes),
         (false, Some((stdout, _)), Some((stderr, _))) => ProbeOutput::NonZero { stdout, stderr },
         _ => ProbeOutput::Failed,
     }

@@ -204,10 +204,29 @@ impl BindingRegistry {
     }
 
     pub fn set_config_dirs(&self, dirs: std::collections::BTreeMap<String, String>) {
-        *self
+        let mut guard = self
             .config_dirs
             .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = dirs;
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let codex_changed = guard.get("codex") != dirs.get("codex");
+        let claude_dir = dirs.get("claude-code").cloned();
+        *guard = dirs;
+        drop(guard);
+        self.claude_sdk_admission().set_config_dir(claude_dir);
+        if codex_changed {
+            self.codex_admission().model_catalog().forget();
+        }
+    }
+
+    pub fn invalidate_all_probe_caches(&self) {
+        self.codex_admission().model_catalog().forget();
+        if let Some(binding) = self.claude_sdk_admission().admitted() {
+            sage_binding_claude::sdk::invalidate_probe_cache(binding.binding_digest());
+        }
+        if let Some(binding) = self.antigravity_admission().admitted() {
+            sage_binding_acp::invalidate_models_cache(binding.binding_digest());
+        }
+        self.pi_admission().invalidate_models_cache();
     }
 
     pub fn config_dir(&self, harness_id: &str) -> Option<String> {
@@ -274,33 +293,34 @@ impl BindingRegistry {
         .then_some("claude-code")
     }
 
+    fn builtin_records(&self) -> [&BindingRecord; 5] {
+        [
+            &self.codex,
+            &self.claude_sdk,
+            &self.opencode,
+            &self.antigravity,
+            &self.pi_native,
+        ]
+    }
+
     pub fn for_harness(&self, id: &str) -> Option<&BindingRecord> {
         #[cfg(all(windows, feature = "fixture", debug_assertions))]
         if let Some(record) = self.pi.as_ref().filter(|record| record.harness_id() == id) {
             return Some(record);
         }
-        [
-            self.codex(),
-            &self.claude_sdk,
-            self.opencode(),
-            &self.antigravity,
-            &self.pi_native,
-        ]
-        .into_iter()
-        .chain(self.custom.iter())
-        .find(|record| record.serves_harness(id))
-        .or({
-            #[cfg(any(test, feature = "test-support"))]
-            {
-                self.test_binding
-                    .as_ref()
-                    .filter(|record| record.harness_id() == id)
-            }
-            #[cfg(not(any(test, feature = "test-support")))]
-            {
-                None
-            }
-        })
+        if let Some(r) = self
+            .builtin_records()
+            .into_iter()
+            .chain(self.custom.iter())
+            .find(|r| r.serves_harness(id))
+        {
+            return Some(r);
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(r) = self.test_binding.as_ref().filter(|r| r.harness_id() == id) {
+            return Some(r);
+        }
+        None
     }
 
     pub fn resolve(
@@ -314,36 +334,26 @@ impl BindingRegistry {
 
     pub fn route(&self, binding_id: &str) -> Result<&BindingRecord, RegistryUnavailable> {
         #[cfg(all(windows, feature = "fixture", debug_assertions))]
-        if let Some(record) = self
-            .pi
-            .as_ref()
-            .filter(|record| record.binding_id() == binding_id)
-        {
-            return Ok(record);
+        if let Some(r) = self.pi.as_ref().filter(|r| r.binding_id() == binding_id) {
+            return Ok(r);
         }
-        [
-            &self.codex,
-            &self.claude_sdk,
-            &self.opencode,
-            &self.antigravity,
-            &self.pi_native,
-        ]
-        .into_iter()
-        .chain(self.custom.iter())
-        .find(|record| record.serves_binding(binding_id))
-        .or({
-            #[cfg(any(test, feature = "test-support"))]
-            {
-                self.test_binding
-                    .as_ref()
-                    .filter(|record| record.binding_id() == binding_id)
-            }
-            #[cfg(not(any(test, feature = "test-support")))]
-            {
-                None
-            }
-        })
-        .ok_or(RegistryUnavailable::UnknownBinding)
+        if let Some(r) = self
+            .builtin_records()
+            .into_iter()
+            .chain(self.custom.iter())
+            .find(|r| r.serves_binding(binding_id))
+        {
+            return Ok(r);
+        }
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(r) = self
+            .test_binding
+            .as_ref()
+            .filter(|r| r.binding_id() == binding_id)
+        {
+            return Ok(r);
+        }
+        Err(RegistryUnavailable::UnknownBinding)
     }
 }
 

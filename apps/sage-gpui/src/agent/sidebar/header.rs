@@ -250,8 +250,8 @@ impl AgentSidebar {
                 h_flex()
                     .items_center()
                     .gap(px(1.0))
-                    .invisible()
-                    .group_hover(grp, |s| s.visible())
+                    .hidden()
+                    .group_hover(grp, |s| s.flex())
                     .child(
                         Button::new(SharedString::from(format!("sb-pmenu-{}", project.id)))
                             .ghost()
@@ -260,12 +260,14 @@ impl AgentSidebar {
                             .size(px(22.0))
                             .icon(Icon::new(IconName::Ellipsis).size(px(13.0)))
                             .tooltip("Project actions")
-                            .on_click(cx.listener(move |this, _, window, cx| {
+                            .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
+                                let pos = (f32::from(ev.position().x), f32::from(ev.position().y));
                                 this.set_popover(
                                     Some(SidebarPopover::ProjectActions {
                                         project_id: pid_menu.clone(),
                                         project_name: pname_menu.clone(),
                                         confirm_remove: false,
+                                        anchor: pos,
                                     }),
                                     window,
                                     cx,
@@ -286,4 +288,60 @@ impl AgentSidebar {
                     ),
             )
     }
+}
+
+pub(super) fn render_undo_archive_banner(
+    state: &gpui::Entity<crate::state::WorkbenchState>,
+    undo: &crate::state::ArchivedUndo,
+    palette: SagePalette,
+) -> impl IntoElement {
+    let (restore_st, dismiss_st) = (state.clone(), state.clone());
+    h_flex()
+        .flex_shrink_0()
+        .items_center()
+        .gap(px(8.0))
+        .mx(px(2.0))
+        .mb(px(8.0))
+        .mt(px(4.0))
+        .pl(px(12.0))
+        .pr(px(6.0))
+        .py(px(6.0))
+        .rounded(px(10.0))
+        .bg(palette.row_selected)
+        .border_1()
+        .border_color(palette.hairline_strong)
+        .shadow_md()
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_xs()
+                .text_color(palette.text_body)
+                .child(format!("Archived {}", undo.title)),
+        )
+        .child(
+            Button::new("sidebar-undo-archive")
+                .ghost()
+                .xsmall()
+                .label("Undo")
+                .bg(palette.fill_soft)
+                .on_click(move |_, _, cx| {
+                    restore_st.update(cx, |s, cx| s.restore_last_archived(cx));
+                }),
+        )
+        .child(
+            Button::new("sidebar-dismiss-undo")
+                .ghost()
+                .xsmall()
+                .compact()
+                .icon(IconName::Close)
+                .tooltip("Dismiss")
+                .on_click(move |_, _, cx| {
+                    dismiss_st.update(cx, |s, cx| {
+                        s.undo_archive = None;
+                        cx.notify();
+                    });
+                }),
+        )
 }

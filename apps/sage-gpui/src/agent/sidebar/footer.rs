@@ -3,9 +3,9 @@
 //! plus Undo Archive banner.
 
 use gpui::{
-    Entity, FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
-    px,
+    Context, Entity, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::scroll::ScrollableElement as _;
@@ -15,7 +15,7 @@ use sage_workbench_store::{ChatPullRequest, SidebarEnrichment};
 
 use crate::agent::brand_color;
 use crate::shell::splitter::{SplitterKind, render_horizontal_splitter};
-use crate::state::{ArchivedUndo, WorkbenchState};
+use crate::state::WorkbenchState;
 use crate::theme::{SagePalette, harness_brand_icon};
 
 use super::AgentSidebar;
@@ -44,6 +44,9 @@ pub(super) struct DoneTrayProps<'a> {
     pub dragging_handle: bool,
     pub device_name: &'a str,
     pub enrichment: SidebarEnrichment,
+    pub active_cid: Option<&'a str>,
+    pub split_ids: Option<(&'a str, &'a str)>,
+    pub renaming_chat: Option<&'a (String, String)>,
 }
 
 pub(super) fn render_done_footer(
@@ -51,15 +54,18 @@ pub(super) fn render_done_footer(
     sidebar: &Entity<AgentSidebar>,
     props: &DoneTrayProps<'_>,
     palette: SagePalette,
+    sb_ref: &AgentSidebar,
+    cx: &mut Context<AgentSidebar>,
 ) -> impl IntoElement {
     let toggle_sb = sidebar.clone();
     let more_sb = sidebar.clone();
     let count = props.rows.len();
     let extra = count.saturating_sub(DONE_PREVIEW_LIMIT);
+    let scrollable_tray = props.expanded && props.show_all && extra > 0;
 
     let mut wrap = v_flex()
         .flex_shrink_0()
-        .when(props.expanded && props.show_all, |d| {
+        .when(scrollable_tray, |d| {
             d.child(render_horizontal_splitter(
                 "splitter-done-tray",
                 SplitterKind::DoneTray,
@@ -67,7 +73,7 @@ pub(super) fn render_done_footer(
                 palette,
             ))
         })
-        .when(!(props.expanded && props.show_all), |d| {
+        .when(!scrollable_tray, |d| {
             d.border_t_1().border_color(palette.hairline)
         })
         .pt(px(4.0))
@@ -134,6 +140,17 @@ pub(super) fn render_done_footer(
             );
         } else {
             for row in visible_rows {
+                if props
+                    .renaming_chat
+                    .is_some_and(|(p, c)| p == &row.project_id && c == &row.chat_id)
+                {
+                    list = list.child(sb_ref.render_rename_row(px(10.0), palette, cx));
+                    continue;
+                }
+                let is_active = props.active_cid == Some(row.chat_id.as_str());
+                let paired = props
+                    .split_ids
+                    .is_some_and(|(a, b)| a == row.chat_id || b == row.chat_id);
                 let open_sb = sidebar.clone();
                 let ctx_sb = sidebar.clone();
                 let hov_sb = sidebar.clone();
@@ -181,6 +198,8 @@ pub(super) fn render_done_footer(
                         .rounded(px(8.0))
                         .items_center()
                         .cursor_pointer()
+                        .when(is_active, |d| d.bg(palette.row_selected))
+                        .when(!is_active && paired, |d| d.bg(palette.row_hover))
                         .hover(move |s| s.bg(palette.row_hover))
                         .on_hover(move |hovered: &bool, _, cx| {
                             hov_sb.update(cx, |this, cx| {
@@ -239,16 +258,20 @@ pub(super) fn render_done_footer(
                                 .when(
                                     !meta_line.is_empty()
                                         || pr_badge.is_some()
-                                        || props.enrichment.show_harness,
+                                        || (props.enrichment.show_harness
+                                            && row.harness_brand.is_some()),
                                     |col| {
                                         col.child(
                                             h_flex()
                                                 .w_full()
+                                                .min_w_0()
+                                                .overflow_hidden()
                                                 .gap(px(5.0))
                                                 .items_center()
                                                 .when(!meta_line.is_empty(), |r| {
                                                     r.child(
                                                         div()
+                                                            .min_w_0()
                                                             .truncate()
                                                             .text_size(px(10.5))
                                                             .text_color(palette.text_dim)
@@ -260,6 +283,7 @@ pub(super) fn render_done_footer(
                                                     let (_, pr_col) =
                                                         pr_state_style(pr.state, palette);
                                                     let badge = h_flex()
+                                                        .flex_shrink_0()
                                                         .px(px(4.0))
                                                         .gap(px(3.0))
                                                         .rounded(px(4.0))
@@ -279,13 +303,19 @@ pub(super) fn render_done_footer(
                                                         );
                                                     r.child(badge)
                                                 })
-                                                .when(props.enrichment.show_harness, |r| {
-                                                    r.child(harness_brand_icon(
-                                                        row.harness_brand,
-                                                        12.0,
-                                                        brand_col,
-                                                    ))
-                                                }),
+                                                .when(
+                                                    props.enrichment.show_harness
+                                                        && row.harness_brand.is_some(),
+                                                    |r| {
+                                                        r.child(div().flex_shrink_0().child(
+                                                            harness_brand_icon(
+                                                                row.harness_brand,
+                                                                12.0,
+                                                                brand_col,
+                                                            ),
+                                                        ))
+                                                    },
+                                                ),
                                         )
                                     },
                                 ),
@@ -321,7 +351,7 @@ pub(super) fn render_done_footer(
             }
         }
 
-        if props.show_all {
+        if scrollable_tray {
             wrap = wrap.child(list.h(px(props.tray_height)).overflow_y_scrollbar());
         } else {
             wrap = wrap.child(list);
@@ -356,61 +386,4 @@ pub(super) fn render_done_footer(
     }
 
     wrap
-}
-
-pub(super) fn render_undo_archive_banner(
-    state: &Entity<WorkbenchState>,
-    undo: &ArchivedUndo,
-    palette: SagePalette,
-) -> impl IntoElement {
-    let restore_st = state.clone();
-    let dismiss_st = state.clone();
-    h_flex()
-        .flex_shrink_0()
-        .items_center()
-        .gap(px(8.0))
-        .mx(px(2.0))
-        .mb(px(8.0))
-        .mt(px(4.0))
-        .pl(px(12.0))
-        .pr(px(6.0))
-        .py(px(6.0))
-        .rounded(px(10.0))
-        .bg(palette.row_selected)
-        .border_1()
-        .border_color(palette.hairline_strong)
-        .shadow_md()
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_xs()
-                .text_color(palette.text_body)
-                .child(format!("Archived {}", undo.title)),
-        )
-        .child(
-            Button::new("sidebar-undo-archive")
-                .ghost()
-                .xsmall()
-                .label("Undo")
-                .bg(palette.fill_soft)
-                .on_click(move |_, _, cx| {
-                    restore_st.update(cx, |s, cx| s.restore_last_archived(cx));
-                }),
-        )
-        .child(
-            Button::new("sidebar-dismiss-undo")
-                .ghost()
-                .xsmall()
-                .compact()
-                .icon(IconName::Close)
-                .tooltip("Dismiss")
-                .on_click(move |_, _, cx| {
-                    dismiss_st.update(cx, |s, cx| {
-                        s.undo_archive = None;
-                        cx.notify();
-                    });
-                }),
-        )
 }

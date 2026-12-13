@@ -2192,7 +2192,11 @@ async fn finalized_ui_projectless_chat_device_enrichment_slash_and_lightbox_cont
             q[0].access_mode,
             sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly
         );
-        let cmds = sage_gpui::agent::resolve_composer_slash_commands(s, None);
+        let cmds = sage_gpui::agent::resolve_composer_slash_commands(
+            s,
+            sage_gpui::state::DRAFT_CHAT_KEY,
+            None,
+        );
         assert!(
             cmds.iter()
                 .any(|c| c.name == "review" && !c.is_sage_builtin)
@@ -2527,6 +2531,187 @@ async fn finalized_ui_projectless_chat_device_enrichment_slash_and_lightbox_cont
         assert!(!s.right_pane_open);
         assert_eq!(s.right_pane_lens, RightPaneLens::Changes);
     });
+
+    let _ = fs::remove_dir_all(&repo);
+    let _ = fs::remove_dir_all(&profile);
+}
+
+#[test]
+fn multi_project_switch_syncs_acp_notifier_and_shown_chat_visibility() {
+    let profile = temp_dir("multi-proj-profile");
+    let repo_a = temp_dir("multi-proj-a");
+    let repo_b = temp_dir("multi-proj-b");
+    let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+
+    let snap_a = runtime.create_project(&repo_a).expect("create project a");
+    let proj_a = snap_a.project.expect("project a").id;
+    let chat_a = runtime.create_chat(&proj_a).expect("chat a");
+
+    let snap_b = runtime.create_project(&repo_b).expect("create project b");
+    let proj_b = snap_b.project.expect("project b").id;
+    let chat_b = runtime.create_chat(&proj_b).expect("chat b");
+    assert_ne!(proj_a, proj_b);
+
+    // Switching back and forth updates ACP's active project without error and tracks shown chats.
+    let switched = runtime.switch_project(&proj_a).expect("switch to a");
+    assert_eq!(
+        switched.project.as_ref().map(|p| p.id.as_str()),
+        Some(proj_a.as_str())
+    );
+    runtime.set_shown_chats([chat_a.clone()]);
+    assert!(sage_acp_core::visibility::is_chat_visible(&chat_a));
+    assert!(!sage_acp_core::visibility::is_chat_visible(&chat_b));
+
+    let switched_b = runtime.switch_project(&proj_b).expect("switch to b");
+    assert_eq!(
+        switched_b.project.as_ref().map(|p| p.id.as_str()),
+        Some(proj_b.as_str())
+    );
+    runtime.set_shown_chats([chat_b.clone()]);
+    assert!(sage_acp_core::visibility::is_chat_visible(&chat_b));
+    assert!(!sage_acp_core::visibility::is_chat_visible(&chat_a));
+
+    let _ = fs::remove_dir_all(&repo_a);
+    let _ = fs::remove_dir_all(&repo_b);
+    let _ = fs::remove_dir_all(&profile);
+}
+
+#[gpui::test]
+fn step_0_to_100_selections_git_status_and_persisted_prefs_contract(cx: &mut TestAppContext) {
+    use sage_acp_protocol::access_mode::SessionAccessMode;
+    use sage_gpui::state::{git_status_is_staged, git_status_is_unstaged, git_status_letter};
+    use sage_workbench_store::{
+        AgentRailOrdering, AgentRailOrganize, AgentRailView, NewChatDefaults,
+    };
+
+    // Contract 1: `sage-git` word-status classification maps staged/unstaged/badge consistently.
+    for (worktree, index, want_staged, want_unstaged, want_letter) in [
+        ("unchanged", "added", true, false, "A"),
+        ("modified", "unchanged", false, true, "M"),
+        ("untracked", "untracked", false, true, "A"),
+        ("modified", "modified", true, true, "M"),
+        ("deleted", "unchanged", false, true, "D"),
+        ("unchanged", "renamed", true, false, "R"),
+        ("conflicted", "conflicted", true, true, "U"),
+    ] {
+        assert_eq!(git_status_is_staged(index), want_staged, "staged {index}");
+        assert_eq!(
+            git_status_is_unstaged(worktree),
+            want_unstaged,
+            "unstaged {worktree}"
+        );
+        assert_eq!(
+            git_status_letter(worktree, index),
+            want_letter,
+            "letter {worktree}/{index}"
+        );
+    }
+
+    // Contract 2: Per-chat harness/model/effort/access selections stay isolated across split chats,
+    // and split cleanup persists when a split chat is removed.
+    let profile = temp_dir("step100-profile");
+    let repo = temp_dir("step100-repo");
+    fs::write(repo.join("README.md"), "hello\n").unwrap();
+    let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let proj = runtime
+        .create_project(&repo)
+        .expect("create project")
+        .project
+        .expect("project");
+    let chat_a = runtime.create_chat(&proj.id).expect("chat a");
+    let chat_b = runtime.create_chat(&proj.id).expect("chat b");
+
+    let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
+    state.update(cx, |s, cx| {
+        s.select_chat(chat_a.clone(), cx);
+        s.open_chat_to_side(chat_b.clone(), cx);
+        s.select_harness_for_chat(&chat_a, "codex".into(), cx);
+        s.select_model_for_chat(&chat_a, "gpt-6.3-astra".into(), cx);
+        s.select_effort_for_chat(&chat_a, Some("high".into()), cx);
+        s.select_access_mode_for_chat(&chat_a, Some(SessionAccessMode::FullAccess), cx);
+
+        s.select_harness_for_chat(&chat_b, "antigravity".into(), cx);
+        s.select_model_for_chat(&chat_b, "gemini-4-neon".into(), cx);
+        s.select_effort_for_chat(&chat_b, Some("low".into()), cx);
+        s.select_access_mode_for_chat(&chat_b, Some(SessionAccessMode::ReadOnly), cx);
+    });
+    state.read_with(cx, |s, _| {
+        let sel_a = s.selection_for_chat(&chat_a);
+        let sel_b = s.selection_for_chat(&chat_b);
+        assert_eq!(sel_a.harness_id.as_deref(), Some("codex"));
+        assert_eq!(sel_a.model_id.as_deref(), Some("gpt-6.3-astra"));
+        assert_eq!(sel_a.effort.as_deref(), Some("high"));
+        assert_eq!(sel_a.access_mode, Some(SessionAccessMode::FullAccess));
+
+        assert_eq!(sel_b.harness_id.as_deref(), Some("antigravity"));
+        assert_eq!(sel_b.model_id.as_deref(), Some("gemini-4-neon"));
+        assert_eq!(sel_b.effort.as_deref(), Some("low"));
+        assert_eq!(sel_b.access_mode, Some(SessionAccessMode::ReadOnly));
+    });
+
+    // Clearing split when chat_b is archived/removed clears both live and SQLite split state.
+    state.update(cx, |s, cx| {
+        s.clear_project_split_if_contains(&proj.id, &chat_b);
+        s.complete_onboarding(cx);
+    });
+    state.read_with(cx, |s, _| {
+        assert!(s.split_chats.is_none());
+        assert_eq!(s.active_chat_id.as_deref(), Some(chat_a.as_str()));
+        assert!(
+            s.runtime
+                .settings()
+                .agent_chat_split(&proj.id)
+                .unwrap()
+                .is_none()
+        );
+        assert!(s.onboarding_completed);
+    });
+
+    // Contract 3: Onboarding, AgentRailView, starred_models, and NewChatDefaults.effort survive restart.
+    runtime
+        .settings()
+        .set_agent_rail_view(AgentRailView {
+            organize: AgentRailOrganize::Status,
+            ordering: AgentRailOrdering::Manual,
+            show_subtitle: false,
+            show_timestamps: false,
+            show_status_badges: false,
+            auto_pin: true,
+        })
+        .expect("save rail view");
+    runtime
+        .settings()
+        .set_model_starred("codex", "gpt-6.3-astra", true, 1_700_000_000_000)
+        .expect("save starred models");
+    runtime
+        .settings()
+        .set_new_chat_defaults(NewChatDefaults {
+            harness_id: Some("codex".into()),
+            model_id: Some("gpt-6.3-astra".into()),
+            effort: Some("high".into()),
+        })
+        .expect("save defaults");
+
+    let reopened = BackendRuntime::open_in(profile.clone()).expect("reopen runtime");
+    assert!(reopened.settings().onboarding_completed().unwrap());
+    let view = reopened.settings().agent_rail_view().unwrap();
+    assert_eq!(view.organize, AgentRailOrganize::Status);
+    assert!(view.auto_pin);
+    assert!(!view.show_timestamps);
+    assert_eq!(
+        reopened
+            .settings()
+            .new_chat_defaults()
+            .unwrap()
+            .effort
+            .as_deref(),
+        Some("high")
+    );
+    let starred = reopened.settings().starred_models().unwrap();
+    assert_eq!(
+        starred.get("codex").map(Vec::as_slice),
+        Some(&["gpt-6.3-astra".to_owned()][..])
+    );
 
     let _ = fs::remove_dir_all(&repo);
     let _ = fs::remove_dir_all(&profile);

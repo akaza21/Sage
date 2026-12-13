@@ -77,6 +77,12 @@ impl HarnessCatalog {
         self.registry.set_config_dirs(config_dirs);
     }
 
+    /// Drops cached model/usage probe entries across every curated binding so a user-triggered
+    /// Refresh immediately re-probes installed CLIs instead of serving stale negative results.
+    pub fn invalidate_probe_caches(&self) {
+        self.registry.invalidate_all_probe_caches();
+    }
+
     /// Held while one discovery runs, so a refresh and the startup discovery
     /// never interleave and an earlier result never overwrites a later one.
     pub fn lock_rediscovery(&self) -> std::sync::MutexGuard<'_, ()> {

@@ -1,27 +1,22 @@
-//! Hover quick-action cluster (`Done`, `Split`, `Pin`, `Archive`, `More`) for sidebar chat rows.
+//! Hover `More` menu trigger, inline rename row, and hover overlays for sidebar chat rows.
 
 use gpui::{
-    AnyElement, Context, Entity, IntoElement, ParentElement as _, Pixels, SharedString,
-    Styled as _, deferred, div, px,
+    AnyElement, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
+    SharedString, StatefulInteractiveElement as _, Styled as _, deferred, div, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex};
-use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::harness::HarnessBrand;
-use sage_domain::project::AgentRailChat;
 use sage_ui_model::{RailAttention, RailSessionStatus};
 
 use super::AgentSidebar;
 use super::SidebarSnapshot;
-use super::actions::{
-    archive_chat_with_undo, format_relative_age, open_chat_to_side_in_project, toggle_pin_chat,
-};
+use super::actions::format_relative_age;
 use super::hover_popover::{ThreadHoverInfo, render_thread_hover_popover};
 use super::list::resolve_chat_brand;
 use super::menus::{ChatActionTarget, ChatSubmenu, SidebarPopover};
 use super::usage_popover::{build_provider_quota_view, render_provider_usage_popover};
-use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
 pub(super) fn render_equalizer(palette: SagePalette) -> impl IntoElement {
@@ -99,19 +94,47 @@ impl AgentSidebar {
         &self,
         brand: HarnessBrand,
         snap: &SidebarSnapshot,
+        viewport_h: f32,
         now_ms: i64,
+        sidebar: &Entity<AgentSidebar>,
     ) -> AnyElement {
         let qv =
             build_provider_quota_view(brand, &snap.harnesses, snap.provider_usage.as_ref(), now_ms);
+        let max_bottom = (viewport_h - 240.0).max(16.0);
         let bottom_px = match brand {
-            HarnessBrand::Codex => 148.0,
-            HarnessBrand::Claude => 114.0,
-            HarnessBrand::Antigravity => 80.0,
-            _ => 114.0,
-        };
-        deferred(div().absolute().bottom(px(bottom_px)).left(px(52.0)).child(
-            render_provider_usage_popover(&qv, &self.state, None, snap.palette),
-        ))
+            HarnessBrand::Codex => 148.0_f32,
+            HarnessBrand::Claude => 114.0_f32,
+            HarnessBrand::Antigravity => 80.0_f32,
+            _ => 114.0_f32,
+        }
+        .min(max_bottom);
+        let hov_sb = sidebar.clone();
+        deferred(
+            div()
+                .id("usage-hover-card-wrap")
+                .absolute()
+                .bottom(px(bottom_px))
+                .left(px(52.0))
+                .on_hover(move |hov: &bool, _, cx| {
+                    hov_sb.update(cx, |this, cx| {
+                        if *hov {
+                            if this.hovered_usage_brand != Some(brand) {
+                                this.hovered_usage_brand = Some(brand);
+                                cx.notify();
+                            }
+                        } else if this.hovered_usage_brand == Some(brand) {
+                            this.hovered_usage_brand = None;
+                            cx.notify();
+                        }
+                    });
+                })
+                .child(render_provider_usage_popover(
+                    &qv,
+                    &self.state,
+                    None,
+                    snap.palette,
+                )),
+        )
         .with_priority(3)
         .into_any_element()
     }
@@ -164,132 +187,32 @@ impl AgentSidebar {
     }
 }
 
-pub(super) struct RowQuickActionsProps<'a> {
-    pub scope: &'static str,
-    pub project_id: &'a str,
-    pub chat: &'a AgentRailChat,
-    pub is_done: bool,
-    pub menu_target: ChatActionTarget,
-}
-
-pub(super) fn render_row_quick_actions(
-    props: RowQuickActionsProps<'_>,
-    state: &Entity<WorkbenchState>,
+pub(super) fn render_row_more_button(
+    scope: &'static str,
+    chat_id: &str,
+    menu_target: ChatActionTarget,
     palette: SagePalette,
     cx: &mut Context<AgentSidebar>,
 ) -> impl IntoElement {
-    let RowQuickActionsProps {
-        scope,
-        project_id,
-        chat,
-        is_done,
-        menu_target,
-    } = props;
-    let (st_done, st_side, st_pin, st_arc) =
-        (state.clone(), state.clone(), state.clone(), state.clone());
-    let (p_side, p_pin, p_arc) = (
-        project_id.to_owned(),
-        project_id.to_owned(),
-        project_id.to_owned(),
-    );
-    let (c_done, c_side, c_pin, c_arc) = (
-        chat.id.clone(),
-        chat.id.clone(),
-        chat.id.clone(),
-        chat.id.clone(),
-    );
-    let t_arc = chat.title.clone();
-
-    h_flex()
-        .flex_shrink_0()
-        .gap(px(1.0))
-        .items_center()
-        .child(
-            Button::new(SharedString::from(format!("qa-done-{scope}-{}", chat.id)))
-                .ghost()
-                .xsmall()
-                .compact()
-                .size(px(22.0))
-                .icon(Icon::new(IconName::CircleCheck).size(px(12.5)))
-                .text_color(palette.text_muted)
-                .tooltip(if is_done { "Reopen" } else { "Mark done" })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.hovered_chat_id = None;
-                    st_done.update(cx, |s, cx| s.toggle_done_chat(&c_done, cx));
-                })),
-        )
-        .child(
-            Button::new(SharedString::from(format!("qa-side-{scope}-{}", chat.id)))
-                .ghost()
-                .xsmall()
-                .compact()
-                .size(px(22.0))
-                .icon(Icon::new(AssetIcon::Columns2).size(px(12.5)))
-                .text_color(palette.text_muted)
-                .tooltip("Open to the side")
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    open_chat_to_side_in_project(&st_side, &p_side, &c_side, cx);
+    Button::new(SharedString::from(format!("act-{scope}-{chat_id}")))
+        .ghost()
+        .xsmall()
+        .compact()
+        .size(px(22.0))
+        .icon(Icon::new(IconName::Ellipsis).size(px(12.5)))
+        .text_color(palette.text_muted)
+        .tooltip("More actions")
+        .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
+            cx.stop_propagation();
+            let pos = (f32::from(ev.position().x), f32::from(ev.position().y));
+            this.set_popover(
+                Some(SidebarPopover::ChatActions {
+                    target: menu_target.clone(),
+                    submenu: ChatSubmenu::None,
+                    anchor: pos,
                 }),
-        )
-        .child(
-            Button::new(SharedString::from(format!("qa-pin-{scope}-{}", chat.id)))
-                .ghost()
-                .xsmall()
-                .compact()
-                .size(px(22.0))
-                .icon(
-                    Icon::new(if chat.pinned {
-                        AssetIcon::PinOff
-                    } else {
-                        AssetIcon::Pin
-                    })
-                    .size(px(12.5)),
-                )
-                .text_color(palette.text_muted)
-                .tooltip(if chat.pinned { "Unpin" } else { "Pin" })
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    toggle_pin_chat(&st_pin, &p_pin, &c_pin, cx);
-                }),
-        )
-        .child(
-            Button::new(SharedString::from(format!("qa-arc-{scope}-{}", chat.id)))
-                .ghost()
-                .xsmall()
-                .compact()
-                .size(px(22.0))
-                .icon(Icon::new(AssetIcon::Archive).size(px(12.5)))
-                .text_color(palette.text_muted)
-                .tooltip("Archive")
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.hovered_chat_id = None;
-                    archive_chat_with_undo(&st_arc, &p_arc, &c_arc, &t_arc, cx);
-                })),
-        )
-        .child(
-            Button::new(SharedString::from(format!("act-{scope}-{}", chat.id)))
-                .ghost()
-                .xsmall()
-                .compact()
-                .size(px(22.0))
-                .icon(Icon::new(IconName::Ellipsis).size(px(12.5)))
-                .text_color(palette.text_muted)
-                .tooltip("More actions")
-                .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
-                    cx.stop_propagation();
-                    let pos = (f32::from(ev.position().x), f32::from(ev.position().y));
-                    this.set_popover(
-                        Some(SidebarPopover::ChatActions {
-                            target: menu_target.clone(),
-                            submenu: ChatSubmenu::None,
-                            anchor: pos,
-                        }),
-                        window,
-                        cx,
-                    );
-                })),
-        )
+                window,
+                cx,
+            );
+        }))
 }

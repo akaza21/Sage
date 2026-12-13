@@ -74,4 +74,48 @@ impl BackendRuntime {
             .tokio
             .block_on(sage_git::commit::commit_staged(&workspace, message))
     }
+
+    pub fn git_branches(
+        &self,
+        project_id: &str,
+        root_id: &str,
+    ) -> AppResult<sage_git::LocalBranchList> {
+        let workspace = self.workspace_for_root(project_id, root_id)?;
+        self.inner
+            .tokio
+            .block_on(sage_git::list_local_branches(&workspace))
+    }
+
+    pub fn git_checkout_branch(
+        &self,
+        project_id: &str,
+        root_id: &str,
+        branch: &str,
+    ) -> AppResult<()> {
+        let workspace = self.workspace_for_root(project_id, root_id)?;
+        self.inner
+            .tokio
+            .block_on(sage_git::checkout::checkout_listed_local_branch(
+                &workspace, branch,
+            ))
+    }
+
+    pub fn git_create_branch(
+        &self,
+        project_id: &str,
+        root_id: &str,
+        branch: &str,
+    ) -> AppResult<()> {
+        let workspace = self.workspace_for_root(project_id, root_id)?;
+        self.inner
+            .tokio
+            .block_on(sage_git::branch_create::create_unlisted_local_branch(
+                &workspace, branch,
+            ))?;
+        self.inner
+            .tokio
+            .block_on(sage_git::checkout::checkout_listed_local_branch(
+                &workspace, branch,
+            ))
+    }
 }

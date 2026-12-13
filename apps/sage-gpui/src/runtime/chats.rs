@@ -16,8 +16,39 @@ use sage_workbench_store::{
 use super::BackendRuntime;
 
 impl BackendRuntime {
+    /// Synchronizes `AcpService` (including `ProjectionNotifier.active_project`) whenever the
+    /// active project in SQLite changes, so live projection events are never suppressed or
+    /// tripped into `TupleContention` across multi-project switches.
+    pub fn sync_active_project_to_acp(&self) {
+        let Some(active) = self.inner.database.active_project_id().ok().flatten() else {
+            return;
+        };
+        let mut guard = self
+            .inner
+            .last_acp_project_id
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if guard.as_deref() == Some(active.as_str()) {
+            return;
+        }
+        if let Ok(pid) = sage_acp_protocol::contract::SageProjectId::parse(&active)
+            && self.inner.acp.project_switched(&pid).is_ok()
+        {
+            self.inner.acp.acknowledge_projection_bootstrap();
+            *guard = Some(active);
+        }
+    }
+
+    pub fn set_shown_chats(&self, chat_ids: impl IntoIterator<Item = String>) {
+        let parsed = chat_ids
+            .into_iter()
+            .filter_map(|id| sage_acp_protocol::contract::SageChatId::parse(id).ok());
+        self.inner.acp.set_shown_chats(parsed);
+    }
+
     pub fn create_project(&self, folder: &Path) -> AppResult<BootstrapSnapshot> {
         let _summary = self.inner.database.create_project_from_root(folder)?;
+        self.sync_active_project_to_acp();
         self.bootstrap()
     }
 
@@ -28,6 +59,7 @@ impl BackendRuntime {
             target_project_id: target_project_id.to_owned(),
             current_layout,
         })?;
+        self.sync_active_project_to_acp();
         self.bootstrap()
     }
 
@@ -51,6 +83,7 @@ impl BackendRuntime {
             current.as_ref(),
             &chat_id,
         )?;
+        self.sync_active_project_to_acp();
         Ok(chat_id)
     }
 
@@ -68,6 +101,7 @@ impl BackendRuntime {
             chat_id,
             target_project_id,
         )?;
+        self.sync_active_project_to_acp();
         Ok(())
     }
 
@@ -129,7 +163,10 @@ impl BackendRuntime {
             target_project_id: target_project_id.to_owned(),
             chat_id: chat_id.to_owned(),
             current_layout: layout,
-        })
+        })?;
+        sage_workbench_store::cleanup_empty_private_chats(&self.inner.database);
+        self.sync_active_project_to_acp();
+        Ok(())
     }
 
     pub fn delete_archived_chat(&self, project_id: &str, chat_id: &str) -> AppResult<()> {

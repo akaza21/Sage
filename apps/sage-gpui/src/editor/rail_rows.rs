@@ -303,23 +303,14 @@ fn git_discard_btn(idx: usize, key: String, busy: bool, cx: &mut Context<EditorR
 }
 
 fn git_badge(change: &FileChange) -> &'static str {
-    if change.worktree_status == "untracked" {
+    let wt = change.worktree_status.trim();
+    if wt.eq_ignore_ascii_case("untracked") || wt == "?" || wt == "??" {
         return "?";
     }
-    for s in [
-        change.index_status.as_str(),
-        change.worktree_status.as_str(),
-    ] {
-        match s {
-            "conflicted" => return "!",
-            "added" => return "A",
-            "deleted" => return "D",
-            "renamed" => return "R",
-            "modified" | "typeChanged" => return "M",
-            _ => {}
-        }
+    match crate::state::git_status_letter(&change.worktree_status, &change.index_status) {
+        "U" => "!",
+        other => other,
     }
-    "M"
 }
 
 fn git_badge_color(badge: &str, palette: SagePalette) -> Hsla {

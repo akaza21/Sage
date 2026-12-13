@@ -2,10 +2,22 @@
 //! design tokens, bundled `Google Sans Flex` font, and `gpui-component` theme sync.
 
 use std::borrow::Cow;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use gpui::{App, Hsla, Window, hsla, px, rgb};
+use gpui::{App, Hsla, Window, WindowAppearance, hsla, px, rgb};
 use gpui_component::{Theme, ThemeMode};
 use sage_workbench_store::UiTheme;
+
+static SYSTEM_LIGHT_THEME: AtomicBool = AtomicBool::new(false);
+
+/// Updates cached OS light/dark appearance so `UiTheme::System` follows the host window.
+pub fn sync_system_appearance(window: &Window) {
+    let is_light = matches!(
+        window.appearance(),
+        WindowAppearance::Light | WindowAppearance::VibrantLight
+    );
+    SYSTEM_LIGHT_THEME.store(is_light, Ordering::Relaxed);
+}
 
 pub use crate::theme_icons::{
     antigravity_logo_image, context_ring_fill_svg_path, context_ring_track_svg_path,
@@ -271,6 +283,7 @@ impl SagePalette {
     pub fn for_theme_and_preset(theme: UiTheme, preset: DarkThemePreset) -> Self {
         match theme {
             UiTheme::Light => Self::light(),
+            UiTheme::System if SYSTEM_LIGHT_THEME.load(Ordering::Relaxed) => Self::light(),
             UiTheme::Dark | UiTheme::System => match preset {
                 DarkThemePreset::Warm => Self::warm_dark(),
                 DarkThemePreset::Original => Self::original_dark(),
@@ -290,6 +303,9 @@ pub fn apply_sage_theme_preset(
     window: Option<&mut Window>,
     cx: &mut App,
 ) {
+    if let Some(win) = window.as_deref() {
+        sync_system_appearance(win);
+    }
     let palette = SagePalette::for_theme_and_preset(theme, preset);
     let mode = if palette.is_dark {
         ThemeMode::Dark

@@ -5,7 +5,7 @@ use sage_domain::harness::HarnessInstallState;
 
 impl HarnessCatalog {
     pub(crate) fn codex_install_state(&self) -> HarnessInstallState {
-        if self.discovered.is_pending() {
+        if self.discovered.is_pending() || self.discovered.is_version_checking("codex") {
             return HarnessInstallState::Detecting;
         }
         if self.registry.codex_admission().is_available() {
@@ -18,7 +18,7 @@ impl HarnessCatalog {
     }
 
     pub(crate) fn install_state(&self, harness_id: &str) -> HarnessInstallState {
-        if self.discovered.is_pending() {
+        if self.discovered.is_pending() || self.discovered.is_version_checking(harness_id) {
             return HarnessInstallState::Detecting;
         }
         if self

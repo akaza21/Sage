@@ -10,7 +10,7 @@ use sage_workbench_store::DevicePreferences;
 
 use super::ComposerView;
 use super::popovers::popover_shell;
-use crate::state::WorkbenchState;
+use crate::state::{SettingsSection, WorkbenchState};
 use crate::theme::SagePalette;
 
 fn os_platform_label() -> &'static str {
@@ -224,7 +224,9 @@ pub(super) fn render_device_popover(
             .hover(move |s| s.bg(hover))
             .on_click(move |_, _, cx| {
                 rename_c.update(cx, |c, cx| c.close_popover_silent(cx));
-                rename_st.update(cx, |s, cx| s.open_settings(cx));
+                rename_st.update(cx, |s, cx| {
+                    s.open_settings_section(SettingsSection::Appearance, cx);
+                });
             })
             .child(
                 Icon::new(AssetIcon::Pencil)

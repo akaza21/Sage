@@ -8,7 +8,7 @@ use std::{
 
 use serde_json::{Value, json};
 
-use super::admission::{AdmittedClaudeSdkBinding, SDK_ARGS, launch_environment};
+use super::admission::{AdmittedClaudeSdkBinding, SDK_ARGS};
 use sage_acp_protocol::usage::{UsageProbeOutcome, UsageSnapshot};
 use sage_core::limits::LIMITS;
 use sage_domain::harness::ModelOption;
@@ -44,6 +44,17 @@ static PROBED: Mutex<Option<([u8; 32], Probed)>> = Mutex::new(None);
 static PROBED_USAGE: Mutex<Option<([u8; 32], Instant, UsageSnapshot)>> = Mutex::new(None);
 static PROBING: Mutex<()> = Mutex::new(());
 
+pub fn invalidate_probe_cache(digest: [u8; 32]) {
+    let mut probed = lock(&PROBED);
+    if probed.as_ref().is_some_and(|(key, _)| *key == digest) {
+        *probed = None;
+    }
+    let mut usage = lock(&PROBED_USAGE);
+    if usage.as_ref().is_some_and(|(key, ..)| *key == digest) {
+        *usage = None;
+    }
+}
+
 pub fn models(binding: &AdmittedClaudeSdkBinding) -> Option<Vec<ModelOption>> {
     let digest = binding.binding_digest();
     let ready = || match lock(&PROBED).as_ref() {
@@ -64,7 +75,7 @@ pub fn models(binding: &AdmittedClaudeSdkBinding) -> Option<Vec<ModelOption>> {
         .revalidate()
         .ok()
         .and(binding.probe_executable())
-        .and_then(|executable| run(executable, &launch_environment()));
+        .and_then(|executable| run(executable, &binding.effective_launch_environment()));
     let unanswered = matches!(started, Some(None));
     let raw = started.flatten();
     if let Some(snapshot) = raw
@@ -131,7 +142,7 @@ pub fn probe_usage_outcome(binding: &AdmittedClaudeSdkBinding) -> UsageProbeOutc
         .revalidate()
         .ok()
         .and(binding.probe_executable())
-        .and_then(|executable| run(executable, &launch_environment()))
+        .and_then(|executable| run(executable, &binding.effective_launch_environment()))
         .flatten();
     let Some(usage_val) = reply.as_ref().and_then(|(_, _, usage)| usage.as_ref()) else {
         return UsageProbeOutcome::TransientFailure;

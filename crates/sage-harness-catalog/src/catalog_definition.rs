@@ -17,13 +17,14 @@ pub(crate) fn annotate_binding(
                 bound.start_mode,
             );
         }
-        None => {
+        None if definition.install_state != "detecting" => {
             definition.unavailable_reason = record.unavailable_reason();
             if let Some(minimum) = record.refused_below() {
                 definition.description =
                     format!("{} Requires {minimum} or newer.", definition.description);
             }
         }
+        None => {}
     }
 }
 

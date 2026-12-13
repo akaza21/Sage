@@ -168,7 +168,9 @@ impl CodeTabView {
                                     .is_some_and(|p| p.id == expected_pid)
                             {
                                 st.repositories = repo;
+                                st.git_revision = st.git_revision.wrapping_add(1);
                             }
+                            st.editor_save_revision = st.editor_save_revision.wrapping_add(1);
                             st.push_toast(format!("Saved {name}"), false);
                             if close_after {
                                 st.close_editor_tab(&tab_id, cx);

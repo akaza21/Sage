@@ -54,10 +54,10 @@ impl WorkbenchState {
         }
         self.persist_layout();
         if mode == WorkbenchWindowMode::Editor
+            && !self.is_active_project_private()
             && let Some(project_id) = self.active_project.as_ref().map(|p| p.id.clone())
-            && let Ok(status) = self.runtime.git_status(&project_id)
         {
-            self.repositories = status;
+            self.refresh_active_repositories_async(project_id, cx);
         }
         cx.notify();
     }

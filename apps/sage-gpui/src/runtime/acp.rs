@@ -1,13 +1,10 @@
 //! ACP harness session lifecycle, prompt dispatch, cancel, and permission operations.
 
 use sage_acp_core::{CommandMark, CommandSource, Prompt};
-use sage_acp_protocol::contract::{
-    ClientIntentId, ProjectGeneration, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId,
-};
+use sage_acp_protocol::contract::{ClientIntentId, ProjectGeneration, SageChatId, SageProjectId};
 use sage_acp_protocol::intent::{BindingId, ModelId};
 use sage_acp_protocol::scheduler::RuntimeOwner;
-use sage_acp_runtime::{HostCancelIntent, HostPromptIntent};
-use sage_acp_service::PermissionDecisionIntent;
+use sage_acp_runtime::HostPromptIntent;
 use sage_acp_store::{
     AcpChatPage, ActivateSessionCommand, PrepareTurnCommand, StartSessionCommand,
 };
@@ -69,65 +66,8 @@ impl BackendRuntime {
         });
     }
 
-    pub fn cancel_turn(
-        &self,
-        project_id: &str,
-        chat_id: &str,
-        session_id: &str,
-        turn_id: &str,
-        binding_id: &str,
-    ) -> AppResult<()> {
-        let project_id = SageProjectId::parse(project_id)
-            .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
-        let chat_id =
-            SageChatId::parse(chat_id).map_err(|e| AppError::InvalidRequest(e.to_string()))?;
-        let session_id = SageAgentSessionId::parse(session_id)
-            .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
-        let page = self
-            .inner
-            .acp
-            .load_chat_page(project_id.clone(), chat_id.clone(), None)
-            .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
-        let runtime_epoch = page
-            .sessions
-            .as_slice()
-            .iter()
-            .find(|s| s.id == session_id)
-            .and_then(|s| s.runtime_epoch)
-            .ok_or_else(|| {
-                AppError::InvalidRequest("Session has no active runtime epoch to cancel.".into())
-            })?;
-        let owner = RuntimeOwner {
-            project_id,
-            chat_id,
-            session_id,
-            runtime_epoch,
-        };
-        let intent = HostCancelIntent {
-            owner,
-            turn_id: SageTurnId::parse(turn_id)
-                .map_err(|e| AppError::InvalidRequest(e.to_string()))?,
-            client_intent_id: ClientIntentId::new(),
-            now_millis: sage_core::time::now_millis(),
-        };
-        let binding = BindingId::new("bindingId", binding_id)
-            .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
-        self.inner
-            .acp
-            .dispatch_session_cancel(&binding, intent)
-            .map(|_| ())
-            .map_err(|_| AppError::InvalidRequest("cancel failed".into()))
-    }
-
-    pub fn resolve_permission(&self, intent: PermissionDecisionIntent) -> AppResult<()> {
-        self.inner
-            .acp
-            .resolve_permission_decision(intent)
-            .map(|_| ())
-            .map_err(|e| AppError::InvalidRequest(format!("permission failed: {e:?}")))
-    }
-
     async fn send_prompt_inner(&self, req: &SendPromptRequest) -> AppResult<()> {
+        self.sync_active_project_to_acp();
         let proj_id = SageProjectId::parse(&req.project_id)
             .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
         let chat_typed =
@@ -181,19 +121,35 @@ impl BackendRuntime {
                     .as_deref()
                     .filter(|m| !m.trim().is_empty())
                     .and_then(|m| ModelId::new("modelId", m).ok());
+                let effort_requested = req.effort.as_deref().is_some_and(|e| !e.trim().is_empty());
                 let (parsed_model, discovered) =
                     super::model_discovery::resolve_launch_model_for_session(
                         &self.inner,
                         &roots,
                         &admitted,
-                        generation,
                         &binding,
                         &project_root,
                         requested_model,
+                        effort_requested,
                     )
                     .await?;
-                if discovered {
-                    self.emit(BackendEvent::HarnessesUpdated);
+                if discovered
+                    && let Some(models) = admitted.launch_models(false)
+                    && let Some(hid) = self
+                        .harness_definitions()
+                        .into_iter()
+                        .find(|h| h.binding_id.as_deref() == Some(admitted.binding_id()))
+                        .map(|h| h.id)
+                {
+                    let _ = self.inner.settings.remember_harness_models(
+                        &hid,
+                        &models,
+                        sage_core::time::now_millis(),
+                    );
+                    self.emit(BackendEvent::HarnessModelsReady {
+                        harness_id: hid,
+                        models,
+                    });
                 }
                 let effort_choice = super::model_discovery::resolve_launch_effort_choice(
                     &self.inner,
@@ -356,8 +312,8 @@ impl BackendRuntime {
                     self.inner
                         .acp
                         .dispatch_session_turn(&binding, intent)
-                        .map_err(|_| {
-                            AppError::InvalidRequest("dispatch goal turn failed".into())
+                        .map_err(|e| {
+                            AppError::InvalidRequest(format!("dispatch goal turn failed: {e:?}"))
                         })?;
                     return Ok(());
                 }
@@ -397,7 +353,7 @@ impl BackendRuntime {
         self.inner
             .acp
             .dispatch_session_turn(&binding, intent)
-            .map_err(|_| AppError::InvalidRequest("dispatch turn failed".into()))?;
+            .map_err(|e| AppError::InvalidRequest(format!("dispatch turn failed: {e:?}")))?;
         Ok(())
     }
 

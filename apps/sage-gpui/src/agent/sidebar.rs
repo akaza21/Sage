@@ -16,6 +16,7 @@ mod rail;
 mod row_actions;
 mod rows;
 mod state_ops;
+mod usage_bars;
 mod usage_popover;
 
 use std::collections::{HashMap, HashSet};
@@ -39,7 +40,8 @@ use crate::state::{ArchivedUndo, SidebarRailTab, SidebarSortBy, WorkbenchState};
 use crate::theme::SagePalette;
 
 use self::archived::render_archived_view;
-use self::footer::{DoneTrayProps, render_done_footer, render_undo_archive_banner};
+use self::footer::{DoneTrayProps, render_done_footer};
+use self::header::render_undo_archive_banner;
 use self::list::{ListViewParams, collect_done_rows};
 use self::menus::{PopoverRenderCtx, SidebarPopover, render_popover};
 use self::rail::{RailProps, render_icon_rail};
@@ -70,57 +72,6 @@ pub(super) struct SidebarSnapshot {
     pub(super) split_pair: Option<AgentChatSplit>,
     pub(super) done_ids: HashSet<String>,
     pub(super) undo_archive: Option<ArchivedUndo>,
-}
-
-impl SidebarSnapshot {
-    fn capture(state: &WorkbenchState) -> Self {
-        Self {
-            palette: state.palette(),
-            collapsed: state.sidebar_collapsed,
-            sidebar_width: state.agent_sidebar_width,
-            rail_tab: state.sidebar_rail_tab,
-            sort_by: state.sidebar_sort_by,
-            show_timestamps: state.sidebar_show_timestamps,
-            show_badges: state.sidebar_show_badges,
-            enrichment: state.sidebar_enrichment,
-            device_name: state.local_device_name().to_owned(),
-            done_tray_height: state.done_tray_height,
-            projects: state.projects.clone(),
-            unscoped_chats: state.unscoped_chats.clone(),
-            harnesses: state.harnesses.clone(),
-            chat_brands: state
-                .chat_pages
-                .iter()
-                .filter_map(|(cid, loaded)| {
-                    let bid = loaded.page.sessions.as_slice().last()?.binding_id.as_str();
-                    let brand = state
-                        .harnesses
-                        .iter()
-                        .find(|h| h.binding_id.as_deref() == Some(bid) || h.id == bid)
-                        .and_then(|h| h.brand)?;
-                    Some((cid.clone(), brand))
-                })
-                .collect(),
-            chat_diff_stats: state
-                .chat_pages
-                .iter()
-                .filter_map(|(cid, loaded)| {
-                    let pid = loaded.view.project_id.as_str();
-                    let files =
-                        crate::state::chat_edited_files(pid, loaded, false, &state.turn_changes);
-                    let add: u64 = files.iter().filter_map(|f| f.additions).sum();
-                    let del: u64 = files.iter().filter_map(|f| f.deletions).sum();
-                    (add > 0 || del > 0).then(|| (cid.clone(), (add, del)))
-                })
-                .collect(),
-            provider_usage: state.provider_usage.clone(),
-            pull_requests: state.chat_pull_requests.clone(),
-            active_cid: state.active_chat_id.clone(),
-            split_pair: state.split_chats.clone(),
-            done_ids: state.done_chat_ids.clone(),
-            undo_archive: state.undo_archive.clone(),
-        }
-    }
 }
 
 pub(super) struct AgentSidebar {
@@ -255,6 +206,10 @@ impl Render for AgentSidebar {
             .on_drag_move::<SplitterDrag>(cx.listener(|this, ev, _, cx| {
                 this.handle_done_tray_drag(ev, cx);
             }))
+            .can_drop(|d, _, _| {
+                d.downcast_ref::<SplitterDrag>()
+                    .is_some_and(|s| s.kind == SplitterKind::DoneTray)
+            })
             .on_drop::<SplitterDrag>(cx.listener(|this, _, _, cx| {
                 this.dragging_done_tray = false;
                 this.state.read(cx).persist_done_tray_height();
@@ -344,8 +299,13 @@ impl Render for AgentSidebar {
                                 dragging_handle: self.dragging_done_tray,
                                 device_name: &snap.device_name,
                                 enrichment: snap.enrichment,
+                                active_cid: snap.active_cid.as_deref(),
+                                split_ids,
+                                renaming_chat: self.renaming_chat.as_ref(),
                             },
                             snap.palette,
+                            self,
+                            cx,
                         ));
                     }
                 }
@@ -365,12 +325,18 @@ impl Render for AgentSidebar {
                 .iter()
                 .map(|p| (p.id.clone(), p.name.clone()))
                 .collect();
+            let proj_chat_counts: HashMap<String, usize> = snap
+                .projects
+                .iter()
+                .map(|p| (p.id.clone(), p.rail_chats.len()))
+                .collect();
             let ctx = PopoverRenderCtx {
                 narrow,
                 viewport_h: f32::from(window.viewport_size().height),
                 enrichment: snap.enrichment,
                 harnesses: &snap.harnesses,
                 provider_usage: snap.provider_usage.as_ref(),
+                proj_chat_counts: &proj_chat_counts,
                 now_ms,
             };
             root = root.child(render_popover(
@@ -382,9 +348,16 @@ impl Render for AgentSidebar {
                 snap.palette,
             ));
         } else if let Some(brand) = effective_hover_brand {
-            root = root.child(self.render_usage_hover_overlay(brand, &snap, now_ms));
+            root = root.child(self.render_usage_hover_overlay(
+                brand,
+                &snap,
+                f32::from(window.viewport_size().height),
+                now_ms,
+                &this_entity,
+            ));
         } else if !snap.collapsed
             && !narrow
+            && snap.rail_tab != SidebarRailTab::Archived
             && snap.enrichment.show_hover_overview
             && let Some(el) = self.render_thread_hover_overlay(&snap, now_ms)
         {

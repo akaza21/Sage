@@ -7,7 +7,7 @@ use gpui::{
     AnyElement, Entity, FontWeight, Image, InteractiveElement as _, IntoElement, ParentElement,
     SharedString, StatefulInteractiveElement as _, Styled, div, px,
 };
-use gpui_component::{Icon, h_flex};
+use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::lifecycle::ServerRequestState;
 use sage_acp_store::{ItemContent, ItemProjection};
@@ -19,8 +19,8 @@ use super::cards::{ToolItemProps, render_tool_item};
 use super::format::format_work_duration;
 use super::images_strip::CollectedImage;
 use super::items::{
-    AssistantMdProps, FindHighlight, render_assistant_markdown, render_info_pill,
-    render_working_markdown,
+    AssistantMdProps, FindHighlight, render_assistant_footer, render_assistant_markdown,
+    render_info_pill, render_working_markdown,
 };
 use super::rollup::render_thought;
 use super::subagent_view::{SubagentRowProps, render_subagent_row};
@@ -234,14 +234,19 @@ pub(super) fn render_final_md(
         if has_mermaid_blocks(&segs) {
             let id_pre = format!("md-{}-{}", props.slot_tag, props.item_id);
             let h = (props.hl.is_match, props.hl.is_active);
-            return render_markdown_with_mermaid(
-                &id_pre,
-                segs,
-                Some(props.text.to_owned()),
-                h,
-                pane.state.clone(),
-                p,
-            );
+            return v_flex()
+                .w_full()
+                .gap(px(6.0))
+                .child(render_markdown_with_mermaid(
+                    &id_pre,
+                    segs,
+                    None,
+                    h,
+                    pane.state.clone(),
+                    p,
+                ))
+                .child(render_assistant_footer(props, pane.state.clone(), p))
+                .into_any_element();
         }
     }
     render_assistant_markdown(props, pane.state.clone(), p)

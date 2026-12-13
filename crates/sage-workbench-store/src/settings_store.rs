@@ -28,6 +28,7 @@ pub(crate) mod harness_overrides;
 mod harness_update_check;
 pub(crate) mod new_chat_defaults;
 pub(crate) mod notifications;
+mod onboarding;
 pub(crate) mod overview_section_preferences;
 mod side_chat;
 pub(crate) mod sidebar_enrichment;
@@ -129,6 +130,7 @@ impl SettingsStore {
             chat_pull_requests::migrate(&migration)?;
             device_preferences::migrate(&migration)?;
             sidebar_enrichment::migrate(&migration)?;
+            onboarding::migrate(&migration)?;
             migration.commit().db()?;
         }
         Ok(Self(Arc::new(Mutex::new(connection))))

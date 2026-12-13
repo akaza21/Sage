@@ -119,7 +119,10 @@ pub(crate) fn project_turn(
         .collect();
     let terminal = turn.state.is_terminal();
     let stopped = matches!(turn.state, TurnState::Cancelled | TurnState::Interrupted);
-    let running = matches!(turn.state, TurnState::Running | TurnState::WaitingModel);
+    let running = matches!(
+        turn.state,
+        TurnState::Sending | TurnState::Running | TurnState::WaitingModel | TurnState::WaitingTool
+    );
     let failed = turn.state == TurnState::Failed;
 
     let prompt_item_ids: Vec<SageItemId> = primary

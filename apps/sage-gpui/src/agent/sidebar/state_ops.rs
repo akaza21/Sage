@@ -1,16 +1,87 @@
 //! Stateful sidebar controller methods: status refresh, popovers, inline rename,
 //! Escape dismissal, and cross-platform folder picking via GPUI's native prompt.
 
+use std::collections::HashMap;
+
 use gpui::{App, Context, Window};
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 use sage_acp_store::load_chat_statuses;
+use sage_domain::harness::HarnessBrand;
 use sage_domain::project::AgentRailChat;
 use sage_ui_model::project_chat_status;
 
 use super::actions::{create_chat_in_project, select_chat_in_project};
 use super::menus::SidebarPopover;
-use super::{AgentSidebar, MAX_RAIL_CHATS};
-use crate::state::prompt_open_project_folder;
+use super::{AgentSidebar, MAX_RAIL_CHATS, SidebarSnapshot};
+use crate::state::{WorkbenchState, prompt_open_project_folder};
+
+impl SidebarSnapshot {
+    pub(super) fn capture(state: &WorkbenchState) -> Self {
+        let flat_changes = state.flattened_repo_changes();
+        let brand_for_harness = |hid: &str| {
+            state
+                .harnesses
+                .iter()
+                .find(|h| h.id == hid || h.binding_id.as_deref() == Some(hid))
+                .and_then(|h| h.brand)
+        };
+        let mut chat_brands: HashMap<String, HarnessBrand> = state
+            .chat_pages
+            .iter()
+            .filter_map(|(cid, loaded)| {
+                let bid = loaded.page.sessions.as_slice().last()?.binding_id.as_str();
+                Some((cid.clone(), brand_for_harness(bid)?))
+            })
+            .collect();
+        for (cid, sel) in &state.chat_selections {
+            if !chat_brands.contains_key(cid)
+                && let Some(hid) = sel.harness_id.as_deref()
+                && let Some(brand) = brand_for_harness(hid)
+            {
+                chat_brands.insert(cid.clone(), brand);
+            }
+        }
+        if let Some(active_cid) = state.active_chat_id.as_deref()
+            && !chat_brands.contains_key(active_cid)
+            && let Some(brand) = state.harness_for_chat(active_cid).and_then(|h| h.brand)
+        {
+            chat_brands.insert(active_cid.to_owned(), brand);
+        }
+        Self {
+            palette: state.palette(),
+            collapsed: state.sidebar_collapsed,
+            sidebar_width: state.agent_sidebar_width,
+            rail_tab: state.sidebar_rail_tab,
+            sort_by: state.sidebar_sort_by,
+            show_timestamps: state.sidebar_show_timestamps,
+            show_badges: state.sidebar_show_badges,
+            enrichment: state.sidebar_enrichment,
+            device_name: state.local_device_name().to_owned(),
+            done_tray_height: state.done_tray_height,
+            projects: state.projects.clone(),
+            unscoped_chats: state.unscoped_chats.clone(),
+            harnesses: state.harnesses.clone(),
+            chat_brands,
+            chat_diff_stats: state
+                .chat_pages
+                .iter()
+                .filter_map(|(cid, loaded)| {
+                    let pid = loaded.view.project_id.as_str();
+                    let files = crate::state::chat_edited_files(pid, loaded, false, &flat_changes);
+                    let add: u64 = files.iter().filter_map(|f| f.additions).sum();
+                    let del: u64 = files.iter().filter_map(|f| f.deletions).sum();
+                    (add > 0 || del > 0).then(|| (cid.clone(), (add, del)))
+                })
+                .collect(),
+            provider_usage: state.provider_usage.clone(),
+            pull_requests: state.chat_pull_requests.clone(),
+            active_cid: state.active_chat_id.clone(),
+            split_pair: state.split_chats.clone(),
+            done_ids: state.done_chat_ids.clone(),
+            undo_archive: state.undo_archive.clone(),
+        }
+    }
+}
 
 impl AgentSidebar {
     pub(super) fn refresh_chat_statuses(&mut self, cx: &App) {
@@ -54,6 +125,8 @@ impl AgentSidebar {
     }
 
     pub(super) fn close_popover(&mut self, cx: &mut Context<Self>) {
+        self.hovered_chat_id = None;
+        self.hovered_pr_chat_id = None;
         if self.open_popover.take().is_some() {
             cx.notify();
         }
@@ -66,6 +139,8 @@ impl AgentSidebar {
         cx: &mut Context<Self>,
     ) {
         let opening = next.is_some();
+        self.hovered_chat_id = None;
+        self.hovered_pr_chat_id = None;
         self.open_popover = next;
         if opening {
             window.focus(&self.focus_handle, cx);
@@ -90,7 +165,9 @@ impl AgentSidebar {
     pub(super) fn clear_transient(&mut self, cx: &mut Context<Self>) {
         let changed = self.open_popover.take().is_some()
             | self.confirm_delete_chat.take().is_some()
-            | self.renaming_chat.take().is_some();
+            | self.renaming_chat.take().is_some()
+            | self.hovered_chat_id.take().is_some()
+            | self.hovered_pr_chat_id.take().is_some();
         if changed {
             cx.notify();
         }
@@ -126,6 +203,8 @@ impl AgentSidebar {
         cx: &mut Context<Self>,
     ) {
         self.open_popover = None;
+        self.hovered_chat_id = None;
+        self.hovered_pr_chat_id = None;
         self.renaming_chat = Some((pid, cid));
         self.rename_input.update(cx, |inp, cx| {
             inp.set_value(title, window, cx);
@@ -162,6 +241,9 @@ impl AgentSidebar {
     pub(super) fn open_chat(&mut self, pid: String, cid: String, cx: &mut Context<Self>) {
         self.open_popover = None;
         self.confirm_delete_chat = None;
+        self.renaming_chat = None;
+        self.hovered_chat_id = None;
+        self.hovered_pr_chat_id = None;
         select_chat_in_project(&self.state, &pid, cid, cx);
         self.refresh_chat_statuses(cx);
         cx.notify();

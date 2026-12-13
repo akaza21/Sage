@@ -6,14 +6,28 @@ use sage_workbench_store::{NewChatDefaults, UiTheme};
 
 use super::SettingsView;
 use super::nav::SettingsSection;
-use crate::runtime::{BackendRuntime, ExternalVaultProvider, probe_external_vault_clis};
-use crate::state::WorkbenchState;
 use crate::theme::DarkThemePreset;
 
-pub(super) fn harness_signature(harnesses: &[HarnessDefinition]) -> Vec<(String, String)> {
+pub(super) type HarnessSignatureKey = (
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
+pub(super) fn harness_signature(harnesses: &[HarnessDefinition]) -> Vec<HarnessSignatureKey> {
     harnesses
         .iter()
-        .map(|h| (h.id.clone(), h.install_state.clone()))
+        .map(|h| {
+            (
+                h.id.clone(),
+                h.install_state.clone(),
+                h.version.clone(),
+                h.resolved_path.clone(),
+                h.sign_in.as_ref().map(|s| s.command.clone()),
+            )
+        })
         .collect()
 }
 
@@ -25,13 +39,16 @@ impl SettingsView {
         self.confirm_delete_all_passwords = false;
         match section {
             SettingsSection::Harnesses => {
-                let (current_harness, sig) = {
+                let (rt, current_harness, sig) = {
                     let s = self.state.read(cx);
                     (
+                        s.runtime.clone(),
                         s.selected_harness_id.clone(),
                         harness_signature(&s.harnesses),
                     )
                 };
+                self.harness_overrides = rt.harness_overrides();
+                self.custom_acp_agents = rt.custom_acp_agents();
                 if (!self.harness_models_loaded
                     || self.harness_models_for != current_harness
                     || self.harness_signature != sig)
@@ -87,15 +104,39 @@ impl SettingsView {
     }
 
     pub(super) fn sync_for_state_change(&mut self, cx: &mut Context<Self>) {
+        let (sec_rev, req_sec, pinned_rev, voice_rev, editor_settings) = {
+            let s = self.state.read(cx);
+            (
+                s.settings_section_rev,
+                s.requested_settings_section,
+                s.pinned_apps_rev,
+                s.voice_state.status_rev,
+                s.editor_settings.clone(),
+            )
+        };
+        self.editor_settings = editor_settings;
+        if sec_rev != self.last_settings_section_rev {
+            self.last_settings_section_rev = sec_rev;
+            if let Some(target) = req_sec {
+                self.select_section(target, cx);
+                return;
+            }
+        }
         match self.active_section {
             SettingsSection::Harnesses => {
-                let (current_harness, sig) = {
+                let (rt, current_harness, sig) = {
                     let s = self.state.read(cx);
                     (
+                        s.runtime.clone(),
                         s.selected_harness_id.clone(),
                         harness_signature(&s.harnesses),
                     )
                 };
+                if self.harness_signature != sig {
+                    self.rediscovering_harnesses = false;
+                }
+                self.harness_overrides = rt.harness_overrides();
+                self.custom_acp_agents = rt.custom_acp_agents();
                 if (!self.harness_models_loaded
                     || self.harness_models_for != current_harness
                     || self.harness_signature != sig)
@@ -112,10 +153,19 @@ impl SettingsView {
                     .active_project
                     .as_ref()
                     .map(|p| p.id.clone());
-                if self.pinned_project_id != current_project && !self.pinned_apps_loading {
+                let rev_changed = pinned_rev != self.last_pinned_apps_rev;
+                self.last_pinned_apps_rev = pinned_rev;
+                if (self.pinned_project_id != current_project || rev_changed)
+                    && !self.pinned_apps_loading
+                {
                     self.refresh_pinned_apps(cx);
                     return;
                 }
+            }
+            SettingsSection::Voice if voice_rev != self.last_voice_status_rev => {
+                self.last_voice_status_rev = voice_rev;
+                self.refresh_voice_status(cx);
+                return;
             }
             _ => {}
         }
@@ -154,34 +204,49 @@ impl SettingsView {
         }
     }
 
-    pub(super) fn toggle_state_bool(
-        &mut self,
-        field: fn(&mut WorkbenchState) -> &mut bool,
-        cx: &mut Context<Self>,
-    ) {
-        self.state.update(cx, |s, cx| {
-            let slot = field(s);
-            *slot = !*slot;
-            cx.notify();
-        });
-    }
-
     pub(super) fn rediscover_harnesses(&mut self, cx: &mut Context<Self>) {
-        self.state.read(cx).runtime.spawn_harness_discovery();
-        self.push_pw_toast("Rediscovering installed harnesses...", false, cx);
+        if self.rediscovering_harnesses {
+            return;
+        }
+        self.rediscovering_harnesses = true;
+        self.state
+            .read(cx)
+            .runtime
+            .spawn_refresh_harnesses_and_caches();
+        self.push_pw_toast("Refreshing harness discovery and caches…", false, cx);
+        cx.notify();
     }
 
     pub(super) fn select_default_harness(&mut self, harness_id: String, cx: &mut Context<Self>) {
-        let (runtime, sig) = {
+        let (runtime, sig, state_str, effort) = {
             let s = self.state.read(cx);
-            (s.runtime.clone(), harness_signature(&s.harnesses))
+            let h_state = s
+                .harnesses
+                .iter()
+                .find(|h| h.id == harness_id)
+                .map(|h| h.install_state.clone())
+                .unwrap_or_default();
+            (
+                s.runtime.clone(),
+                harness_signature(&s.harnesses),
+                h_state,
+                s.selected_effort.clone(),
+            )
         };
+        if matches!(state_str.as_str(), "notInstalled" | "unavailable") {
+            self.push_pw_toast(
+                "Install or configure this harness before setting it as default.",
+                true,
+                cx,
+            );
+            return;
+        }
         self.models_seq = self.models_seq.wrapping_add(1);
         let seq = self.models_seq;
         let save_res = runtime.settings().set_new_chat_defaults(NewChatDefaults {
             harness_id: Some(harness_id.clone()),
             model_id: None,
-            effort: None,
+            effort: effort.clone(),
         });
         self.harness_models.clear();
         self.harness_models_for = Some(harness_id.clone());
@@ -189,14 +254,8 @@ impl SettingsView {
         self.harness_models_loaded = false;
         self.harness_models_loading = true;
         self.state.update(cx, |s, cx| {
-            s.selected_harness_id = Some(harness_id.clone());
-            s.selected_model_id = None;
-            s.selected_effort = None;
-            if s.selected_access_mode
-                == Some(sage_acp_protocol::access_mode::SessionAccessMode::FullAccess)
-            {
-                s.selected_access_mode = None;
-            }
+            let chat_key = s.active_chat_key();
+            s.select_harness_for_chat(&chat_key, harness_id.clone(), cx);
             if let Err(err) = save_res {
                 s.push_toast(format!("Failed to save default harness: {err}"), true);
             }
@@ -216,12 +275,16 @@ impl SettingsView {
                     return;
                 }
                 let default_model = ModelOption::launched(&models, None).map(|m| m.id.clone());
+                let cached = models.clone();
                 this.harness_models = models;
                 this.harness_models_loaded = true;
                 this.harness_models_loading = false;
                 this.models_task = None;
                 let mut persist_model = None;
                 this.state.update(cx, |s, cx| {
+                    if !cached.is_empty() {
+                        s.cache_harness_models(harness_id.clone(), cached);
+                    }
                     if s.selected_harness_id.as_deref() == Some(harness_id.as_str())
                         && s.selected_model_id.is_none()
                     {
@@ -234,13 +297,14 @@ impl SettingsView {
                     let res = runtime.settings().set_new_chat_defaults(NewChatDefaults {
                         harness_id: Some(harness_id),
                         model_id: Some(model_id),
-                        effort: None,
+                        effort,
                     });
                     if let Err(err) = res {
-                        this.state.update(cx, |s, cx| {
-                            s.push_toast(format!("Failed to save default model: {err}"), true);
-                            cx.notify();
-                        });
+                        this.push_pw_toast(
+                            format!("Failed to save default model: {err}"),
+                            true,
+                            cx,
+                        );
                     }
                 }
                 cx.notify();
@@ -249,172 +313,27 @@ impl SettingsView {
     }
 
     pub(super) fn select_default_model(&mut self, model_id: String, cx: &mut Context<Self>) {
-        let (runtime, harness_id) = {
+        let (runtime, harness_id, effort) = {
             let s = self.state.read(cx);
-            (s.runtime.clone(), s.selected_harness_id.clone())
+            (
+                s.runtime.clone(),
+                s.selected_harness_id.clone(),
+                s.selected_effort.clone(),
+            )
         };
         self.state.update(cx, |s, cx| {
-            s.select_model(model_id.clone(), cx);
+            let chat_key = s.active_chat_key();
+            s.select_model_for_chat(&chat_key, model_id.clone(), cx);
         });
         if let Some(harness_id) = harness_id {
             let res = runtime.settings().set_new_chat_defaults(NewChatDefaults {
                 harness_id: Some(harness_id),
                 model_id: Some(model_id),
-                effort: None,
+                effort,
             });
             if let Err(err) = res {
                 self.push_pw_toast(format!("Failed to save default model: {err}"), true, cx);
             }
         }
-    }
-
-    pub(super) fn set_voice_idle_unload(
-        &mut self,
-        idle_unload_secs: Option<u32>,
-        cx: &mut Context<Self>,
-    ) {
-        let runtime = self.state.read(cx).runtime.clone();
-        let mut next = self.voice_prefs.clone();
-        next.idle_unload_secs = idle_unload_secs;
-        match runtime.settings().set_voice_preferences(next) {
-            Ok(saved) => {
-                self.voice_prefs = saved;
-                cx.notify();
-            }
-            Err(err) => {
-                self.push_pw_toast(format!("Failed to save voice settings: {err}"), true, cx);
-            }
-        }
-    }
-
-    pub(super) fn refresh_passwords_section(&mut self, cx: &mut Context<Self>) {
-        self.load_passwords(true, cx);
-    }
-
-    pub(super) fn refresh_passwords_overview(&mut self, cx: &mut Context<Self>) {
-        self.load_passwords(false, cx);
-    }
-
-    fn load_passwords(&mut self, probe_clis: bool, cx: &mut Context<Self>) {
-        let runtime = self.state.read(cx).runtime.clone();
-        let query = self.password_search_input.read(cx).value().to_string();
-        self.passwords_seq = self.passwords_seq.wrapping_add(1);
-        let seq = self.passwords_seq;
-        self.passwords_loading = true;
-        if probe_clis {
-            self.confirm_delete_credential = None;
-            self.confirm_delete_all_passwords = false;
-        }
-        cx.notify();
-        self.passwords_load_task = Some(cx.spawn(async move |this, cx| {
-            let (provider, statuses, overview) = cx
-                .background_executor()
-                .spawn(async move {
-                    let provider = probe_clis.then(|| runtime.vault_provider());
-                    let statuses = probe_clis.then(probe_external_vault_clis);
-                    let overview = runtime
-                        .passwords()
-                        .overview(&query)
-                        .map_err(|e| e.to_string());
-                    (provider, statuses, overview)
-                })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                if this.passwords_seq != seq {
-                    return;
-                }
-                if let Some(p) = provider {
-                    this.vault_provider = p;
-                }
-                if let Some(s) = statuses {
-                    this.cli_statuses = s;
-                }
-                match overview {
-                    Ok(ov) => {
-                        this.passwords_overview = Some(ov);
-                        this.passwords_error = None;
-                    }
-                    Err(err) => this.passwords_error = Some(err),
-                }
-                this.passwords_loading = false;
-                this.passwords_load_task = None;
-                cx.notify();
-            });
-        }));
-    }
-
-    pub(super) fn select_vault_provider(
-        &mut self,
-        provider: ExternalVaultProvider,
-        cx: &mut Context<Self>,
-    ) {
-        self.vault_provider = provider;
-        match self.state.read(cx).runtime.set_vault_provider(provider) {
-            Ok(()) => self.push_pw_toast(
-                format!("Autofill provider: {}", provider.label()),
-                false,
-                cx,
-            ),
-            Err(err) => self.push_pw_toast(err, true, cx),
-        }
-        cx.notify();
-    }
-
-    pub(super) fn run_vault_op(
-        &mut self,
-        work: impl FnOnce(BackendRuntime) -> Result<(), String> + Send + 'static,
-        ok_msg: &'static str,
-        clear_csv: bool,
-        refresh: bool,
-        cx: &mut Context<Self>,
-    ) {
-        if self.passwords_op_busy {
-            return;
-        }
-        let runtime = self.state.read(cx).runtime.clone();
-        self.confirm_delete_credential = None;
-        self.confirm_delete_all_passwords = false;
-        self.passwords_op_busy = true;
-        cx.notify();
-        self.passwords_op_task = Some(cx.spawn(async move |this, cx| {
-            let res = cx
-                .background_executor()
-                .spawn(async move { work(runtime) })
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                this.passwords_op_busy = false;
-                this.passwords_op_task = None;
-                match res {
-                    Ok(()) => {
-                        if clear_csv {
-                            this.passwords_can_delete_csv = false;
-                        }
-                        this.push_pw_toast(ok_msg, false, cx);
-                        if refresh {
-                            this.refresh_passwords_overview(cx);
-                        } else {
-                            cx.notify();
-                        }
-                    }
-                    Err(err) => {
-                        this.push_pw_toast(err, true, cx);
-                        cx.notify();
-                    }
-                }
-            });
-        }));
-    }
-
-    pub(super) fn push_pw_toast(
-        &self,
-        msg: impl Into<String>,
-        is_error: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let text = msg.into();
-        self.state.update(cx, |s, cx| {
-            s.push_toast(text, is_error);
-            cx.notify();
-        });
     }
 }

@@ -7,7 +7,6 @@
 use gpui::{
     Entity, Focusable, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton,
     ParentElement, SharedString, StatefulInteractiveElement, Styled, div, hsla, prelude::*, px,
-    svg,
 };
 use gpui_component::input::{Textarea, TextareaState};
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
@@ -16,11 +15,10 @@ use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_domain::harness::HarnessBrand;
 
 use super::attachments::{render_attachments_row, render_chips_row};
+use super::context_popover::render_context_ring;
 use super::{ComposerPopover, ComposerView};
 use crate::state::{ComposerAttachment, ComposerContextChip, WorkbenchState};
-use crate::theme::{
-    SagePalette, context_ring_fill_svg_path, context_ring_track_svg_path, harness_brand_icon,
-};
+use crate::theme::{SagePalette, harness_brand_icon};
 
 pub(super) struct PillProps<'a> {
     pub slot_tag: &'a str,
@@ -30,8 +28,10 @@ pub(super) struct PillProps<'a> {
     pub focused: bool,
     pub plan_mode: bool,
     pub active_turn: bool,
+    pub dictating: bool,
     pub has_content: bool,
     pub send_ok: bool,
+    pub disabled_reason: Option<String>,
     pub harness_brand: Option<HarnessBrand>,
     pub harness_dot: Hsla,
     pub model_name: String,
@@ -68,13 +68,17 @@ pub(super) fn render_composer_pill(
         composer.clone(),
         composer.clone(),
     );
-    let (send_c, queue_c, stop_c, mic_st) = (
+    let (send_c, queue_c, stop_c, mic_st, reason_st) = (
         composer.clone(),
         composer.clone(),
         composer.clone(),
         state.clone(),
+        state.clone(),
     );
+    let mic_chat_key = props.chat_key.to_owned();
+    let dictating = props.dictating;
     let send_ok = props.send_ok;
+    let disabled_reason = props.disabled_reason.clone();
     let active_turn = props.active_turn;
     let ctx_pct = props.context_pct.unwrap_or(0).min(100) as u8;
 
@@ -175,6 +179,8 @@ pub(super) fn render_composer_pill(
                     h_flex()
                         .id(SharedString::from(format!("comp-model-{slot_tag}")))
                         .h(px(28.0))
+                        .min_w_0()
+                        .flex_shrink(1.0)
                         .max_w(px(290.0))
                         .px(px(9.0))
                         .gap(px(6.0))
@@ -280,39 +286,60 @@ pub(super) fn render_composer_pill(
                 })
                 .child(div().flex_1())
                 .when(!props.narrow || !active_turn, |row| {
+                    let mic_key = mic_chat_key.clone();
                     row.child(
                         h_flex()
                             .id(SharedString::from(format!("comp-mic-{slot_tag}")))
                             .size(px(26.0))
+                            .flex_shrink_0()
                             .rounded_full()
+                            .when(dictating, |d| {
+                                d.bg(palette.danger_surface)
+                                    .border_1()
+                                    .border_color(palette.danger)
+                            })
                             .items_center()
                             .justify_center()
                             .cursor_pointer()
                             .hover(move |d| d.bg(hover))
                             .on_click(move |_, _, cx| {
-                                mic_st.update(cx, |st, cx| st.open_settings(cx));
+                                mic_st.update(cx, |st, cx| {
+                                    st.toggle_voice_dictation(mic_key.clone(), cx);
+                                });
                             })
-                            .child(
-                                Icon::new(AssetIcon::Mic)
-                                    .size(px(14.0))
-                                    .text_color(palette.text_muted),
-                            ),
+                            .child(Icon::new(AssetIcon::Mic).size(px(14.0)).text_color(
+                                if dictating {
+                                    palette.danger
+                                } else {
+                                    palette.text_muted
+                                },
+                            )),
                     )
                 })
                 .when(active_turn && props.has_content, |d| {
+                    let reason_clone = disabled_reason.clone();
+                    let r_st = reason_st.clone();
                     d.child(
                         h_flex()
                             .id(SharedString::from(format!("comp-queue-{slot_tag}")))
                             .h(px(26.0))
                             .px(px(9.0))
+                            .flex_shrink_0()
                             .rounded_full()
                             .bg(palette.row_selected)
                             .items_center()
+                            .when(!send_ok, |b| b.opacity(0.45))
                             .cursor_pointer()
                             .hover(move |s| s.bg(hover))
                             .on_click(move |_, win, cx| {
                                 if send_ok {
                                     queue_c.update(cx, |c, cx| c.send_or_queue(win, cx));
+                                } else if let Some(reason) = reason_clone.as_deref() {
+                                    let msg = reason.to_owned();
+                                    r_st.update(cx, |s, cx| {
+                                        s.push_toast(msg, true);
+                                        cx.notify();
+                                    });
                                 }
                             })
                             .child(
@@ -373,40 +400,4 @@ pub(super) fn render_composer_pill(
                     )
                 }),
         )
-}
-
-fn render_context_ring(pct: u8, palette: SagePalette) -> impl IntoElement {
-    let track = if palette.is_dark {
-        hsla(0.0, 0.0, 1.0, 0.22)
-    } else {
-        hsla(240.0 / 360.0, 0.05, 0.15, 0.20)
-    };
-    let fill = if pct >= 85 {
-        palette.danger
-    } else if pct >= 65 {
-        palette.warning
-    } else if palette.is_dark {
-        palette.text_body
-    } else {
-        palette.text_secondary
-    };
-    div()
-        .relative()
-        .size(px(14.0))
-        .child(
-            svg()
-                .path(context_ring_track_svg_path())
-                .size(px(14.0))
-                .text_color(track),
-        )
-        .when(pct > 0, |d| {
-            d.child(
-                div().absolute().inset_0().child(
-                    svg()
-                        .path(context_ring_fill_svg_path(pct))
-                        .size(px(14.0))
-                        .text_color(fill),
-                ),
-            )
-        })
 }

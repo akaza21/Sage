@@ -11,7 +11,7 @@ use sage_domain::harness::HarnessBrand;
 
 use super::ComposerView;
 use super::pill::access_mode_icon;
-use crate::state::{RightPaneLens, WorkbenchState, access_mode_to_key};
+use crate::state::{RightPaneLens, SettingsSection, WorkbenchState, access_mode_to_key};
 use crate::theme::{SagePalette, harness_brand_icon};
 
 pub(super) fn popover_shell(palette: &SagePalette) -> Div {
@@ -22,6 +22,7 @@ pub(super) fn popover_shell(palette: &SagePalette) -> Div {
         .border_1()
         .border_color(palette.hairline_strong)
         .shadow_lg()
+        .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
@@ -167,7 +168,9 @@ pub(super) fn render_plus_popover(
             )
             .on_click(move |_, _, cx| {
                 set_c.update(cx, |c, cx| c.close_popover_silent(cx));
-                set_st.update(cx, |s, cx| s.open_settings(cx));
+                set_st.update(cx, |s, cx| {
+                    s.open_settings_section(SettingsSection::Harnesses, cx);
+                });
             }),
         )
         .child(
@@ -203,6 +206,7 @@ pub(super) struct AccessPopoverProps<'a> {
     pub current_mode: SessionAccessMode,
     pub admitted: &'a [AccessModeCapability],
     pub confirm_full_access: bool,
+    pub chat_key: &'a str,
     pub slot_tag: &'a str,
 }
 
@@ -217,12 +221,14 @@ pub(super) fn render_access_popover(
         current_mode,
         admitted,
         confirm_full_access,
+        chat_key,
         slot_tag,
     } = *props;
     let hover = palette.row_hover;
     if confirm_full_access {
         return super::queued::render_full_access_confirm(
             harness_name,
+            chat_key,
             slot_tag,
             palette,
             state,
@@ -259,6 +265,7 @@ pub(super) fn render_access_popover(
         let key = access_mode_to_key(cap_id);
         let st = state.clone();
         let comp = composer.clone();
+        let ckey = chat_key.to_owned();
         pop = pop.child(
             h_flex()
                 .id(SharedString::from(format!("acc-{slot_tag}-{key}")))
@@ -279,8 +286,7 @@ pub(super) fn render_access_popover(
                         return;
                     }
                     st.update(cx, |s, cx| {
-                        s.selected_access_mode = Some(cap_id);
-                        cx.notify();
+                        s.select_access_mode_for_chat(&ckey, Some(cap_id), cx);
                     });
                     comp.update(cx, |c, cx| c.close_popover(win, cx));
                 })

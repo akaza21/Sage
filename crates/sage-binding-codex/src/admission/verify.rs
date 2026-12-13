@@ -69,12 +69,19 @@ pub(super) fn observed_entrypoint_identity(
     })
 }
 
-pub(super) fn observed_binding_digest(entrypoint: &EntrypointIdentity) -> [u8; 32] {
+pub(super) fn observed_binding_digest(
+    entrypoint: &EntrypointIdentity,
+    environment: &[(String, String)],
+) -> [u8; 32] {
     let mut digest = Sha256::new();
     digest.update(b"sage:observed-codex-app-server:v1:");
     digest.update(entrypoint.path.as_os_str().as_encoded_bytes());
     digest.update(entrypoint.sha256);
     digest.update(entrypoint.byte_len.to_le_bytes());
+    if let Some((_, codex_home)) = environment.iter().find(|(k, _)| k == "CODEX_HOME") {
+        digest.update(b":codex_home:");
+        digest.update(codex_home.as_bytes());
+    }
     digest.finalize().into()
 }
 

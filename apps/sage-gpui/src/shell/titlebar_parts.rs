@@ -13,7 +13,7 @@ use sage_acp_store::ItemContent;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_workbench_store::UiTheme;
 
-use crate::state::{ActiveOverlay, WorkbenchState, chat_edited_files};
+use crate::state::{ActiveOverlay, WorkbenchState};
 use crate::theme::SagePalette;
 
 pub(super) const MOD_KEY: &str = if cfg!(target_os = "macos") {
@@ -87,11 +87,6 @@ pub(super) fn overview_count(snap: &WorkbenchState) -> usize {
     else {
         return 0;
     };
-    let pid = snap
-        .active_project
-        .as_ref()
-        .map(|p| p.id.as_str())
-        .unwrap_or(loaded.view.project_id.as_str());
     let pending = usize::from(loaded.page.turns.as_slice().iter().any(|turn| {
         turn.items.as_slice().iter().any(|item| {
             matches!(
@@ -103,7 +98,7 @@ pub(super) fn overview_count(snap: &WorkbenchState) -> usize {
             )
         })
     }));
-    chat_edited_files(pid, loaded, false, &snap.turn_changes).len()
+    snap.active_chat_edited_files(false).len()
         + pending
         + usize::from(loaded.view.cancellable_turn_id.is_some())
 }

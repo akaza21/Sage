@@ -5,11 +5,12 @@ use sage_acp_core::{
     AvailableCommand, CommandDispatch, CommandMark, GoalAction, Prompt, SessionAction,
 };
 use sage_acp_protocol::contract::{
-    RequiredText, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId,
+    ClientIntentId, RequiredText, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId,
 };
 use sage_acp_protocol::intent::{BindingId, ImageMediaType};
 use sage_acp_protocol::scheduler::RuntimeOwner;
-use sage_acp_runtime::HostSteerIntent;
+use sage_acp_runtime::{HostCancelIntent, HostSteerIntent};
+use sage_acp_service::PermissionDecisionIntent;
 use sage_core::error::{AppError, AppResult};
 use sage_workbench_store::ProjectRegistryStore as _;
 
@@ -144,6 +145,101 @@ pub fn build_command_prompt(
 }
 
 impl BackendRuntime {
+    pub fn cancel_turn(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+        session_id: &str,
+        turn_id: &str,
+        binding_id: &str,
+    ) -> AppResult<()> {
+        let project_id = SageProjectId::parse(project_id)
+            .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
+        let chat_id =
+            SageChatId::parse(chat_id).map_err(|e| AppError::InvalidRequest(e.to_string()))?;
+        let session_id = SageAgentSessionId::parse(session_id)
+            .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
+        let page = self
+            .inner
+            .acp
+            .load_chat_page(project_id.clone(), chat_id.clone(), None)
+            .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
+        let runtime_epoch = page
+            .sessions
+            .as_slice()
+            .iter()
+            .find(|s| s.id == session_id)
+            .and_then(|s| s.runtime_epoch)
+            .ok_or_else(|| {
+                AppError::InvalidRequest("Session has no active runtime epoch to cancel.".into())
+            })?;
+        let owner = RuntimeOwner {
+            project_id,
+            chat_id,
+            session_id,
+            runtime_epoch,
+        };
+        let intent = HostCancelIntent {
+            owner,
+            turn_id: SageTurnId::parse(turn_id)
+                .map_err(|e| AppError::InvalidRequest(e.to_string()))?,
+            client_intent_id: ClientIntentId::new(),
+            now_millis: sage_core::time::now_millis(),
+        };
+        let binding = BindingId::new("bindingId", binding_id)
+            .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
+        self.inner
+            .acp
+            .dispatch_session_cancel(&binding, intent)
+            .map(|_| ())
+            .map_err(|e| AppError::InvalidRequest(format!("cancel failed: {e:?}")))
+    }
+
+    /// Cancels an active turn off the GPUI UI thread and notifies projection/toast listeners.
+    pub fn cancel_turn_async(
+        &self,
+        project_id: String,
+        chat_id: String,
+        session_id: String,
+        turn_id: String,
+        binding_id: String,
+    ) {
+        let rt = self.clone();
+        let emit_rt = self.clone();
+        self.inner.tokio.spawn(async move {
+            let pid = project_id.clone();
+            let cid = chat_id.clone();
+            let res = tokio::task::spawn_blocking(move || {
+                rt.cancel_turn(&pid, &cid, &session_id, &turn_id, &binding_id)
+            })
+            .await;
+            emit_rt.emit(BackendEvent::ProjectionChanged {
+                project_id,
+                chat_id,
+            });
+            match res {
+                Ok(Ok(())) => {}
+                Ok(Err(err)) => {
+                    tracing::warn!(%err, "cancel_turn_async returned error");
+                }
+                Err(err) => {
+                    emit_rt.emit(BackendEvent::Toast {
+                        message: format!("Stop failed: {err}"),
+                        is_error: true,
+                    });
+                }
+            }
+        });
+    }
+
+    pub fn resolve_permission(&self, intent: PermissionDecisionIntent) -> AppResult<()> {
+        self.inner
+            .acp
+            .resolve_permission_decision(intent)
+            .map(|_| ())
+            .map_err(|e| AppError::InvalidRequest(format!("permission failed: {e:?}")))
+    }
+
     /// Dispatches a continuous mid-turn follow-up via native `dispatch_session_steer` when the
     /// active harness supports `active_turn_steer`; emits `SteerAccepted` (removing the
     /// `↳ Waiting to be read` badge) or `SteerFallback` (letting turn-end drain deliver it).

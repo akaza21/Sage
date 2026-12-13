@@ -144,7 +144,7 @@ fn render_categories(
         ("App & Agents", &snapshot.app_and_agents, palette.accent),
         ("Harnesses", &snapshot.harnesses, palette.brand_claude),
         (
-            "WebView / Preview",
+            "Browser Preview",
             &snapshot.webview,
             palette.brand_antigravity,
         ),

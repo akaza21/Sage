@@ -83,6 +83,10 @@ impl ComposerView {
             self.active_chat_key = chat_key.to_owned();
             self.last_synced_draft = next_draft.clone();
             self.active_popover = None;
+            self.model_flyout = ModelFlyout::None;
+            self.flyout_from_hover = false;
+            self.confirm_full_access = false;
+            self.creating_branch = false;
             self.inline_selected_idx = 0;
             self.inline_navigated = false;
             set_textarea_value_at_end(&self.textarea, next_draft, window, cx);
@@ -114,6 +118,28 @@ impl ComposerView {
             set_textarea_value_at_end(&self.textarea, combined, window, cx);
             self.persist_current_draft(cx);
         }
+        let voice_text = self.state.update(cx, |s, _| {
+            if s.voice_dictation_insert
+                .as_ref()
+                .is_some_and(|(cid, _)| cid == chat_key)
+            {
+                s.voice_dictation_insert.take().map(|(_, text)| text)
+            } else {
+                None
+            }
+        });
+        if let Some(spoken) = voice_text {
+            let current = self.textarea.read(cx).value().to_string();
+            let combined = if current.trim().is_empty() {
+                spoken
+            } else if current.ends_with(char::is_whitespace) {
+                format!("{current}{spoken}")
+            } else {
+                format!("{current} {spoken}")
+            };
+            set_textarea_value_at_end(&self.textarea, combined, window, cx);
+            self.persist_current_draft(cx);
+        }
     }
 
     /// Refreshes cached slash commands only when chat, project, session, harness, live rev,
@@ -124,11 +150,16 @@ impl ComposerView {
         }
         let s = self.state.read(cx);
         let chat_id = resolve_slot_chat_id(s, self.slot);
+        let chat_key = chat_id
+            .as_deref()
+            .unwrap_or(crate::state::DRAFT_CHAT_KEY)
+            .to_owned();
         let project_id = s.active_project.as_ref().map(|p| p.id.clone());
         let loaded = chat_id.as_deref().and_then(|id| s.chat_pages.get(id));
         let harness_id = s
-            .selected_harness()
+            .harness_for_chat(&chat_key)
             .map(|h| h.id.clone())
+            .or_else(|| s.selected_harness().map(|h| h.id.clone()))
             .or_else(|| s.selected_harness_id.clone())
             .unwrap_or_default();
         let (sid, live_rev) = match loaded {
@@ -161,7 +192,7 @@ impl ComposerView {
             s.draft_commands_rev,
         );
         if self.cached_slash_key.as_ref() != Some(&key) {
-            self.cached_slash_commands = resolve_composer_slash_commands(s, loaded);
+            self.cached_slash_commands = resolve_composer_slash_commands(s, &chat_key, loaded);
             self.cached_slash_key = Some(key);
         }
     }
@@ -190,18 +221,20 @@ impl ComposerView {
         }
         let count = self.inline_item_count(cx);
         if count == 0 {
-            return false;
+            return ks.key.as_str() == "tab" && !ks.modifiers.shift;
         }
         match ks.key.as_str() {
             "up" => {
                 self.inline_selected_idx = self.inline_selected_idx.saturating_sub(1);
                 self.inline_navigated = true;
+                self.slash_scroll.scroll_to_item(self.inline_selected_idx);
                 cx.notify();
                 true
             }
             "down" => {
                 self.inline_selected_idx = (self.inline_selected_idx + 1).min(count - 1);
                 self.inline_navigated = true;
+                self.slash_scroll.scroll_to_item(self.inline_selected_idx);
                 cx.notify();
                 true
             }
@@ -236,23 +269,17 @@ impl ComposerView {
         let draft = self.textarea.read(cx).value().to_string();
         match self.active_popover {
             Some(ComposerPopover::Slash) => {
-                let trimmed = draft.trim().trim_start_matches('/').to_lowercase();
                 let picked = ranked_slash_entries(&draft, &self.cached_slash_commands)
                     .get(self.inline_selected_idx)
                     .copied()
-                    .filter(|entry| {
-                        !from_enter
-                            || self.inline_navigated
-                            || trimmed.is_empty()
-                            || entry
-                                .name
-                                .trim_start_matches('/')
-                                .to_lowercase()
-                                .contains(&trimmed)
-                    })
                     .cloned();
                 if let Some(entry) = picked {
-                    self.activate_slash_entry(&entry, win, cx);
+                    if !from_enter && !entry.is_sage_builtin && entry.hint.is_some() {
+                        let cmd = format!("/{} ", entry.name.trim_start_matches('/'));
+                        self.set_draft(&cmd, win, cx);
+                    } else {
+                        self.activate_slash_entry(&entry, win, cx);
+                    }
                 } else {
                     self.send_or_queue(win, cx);
                 }
@@ -307,6 +334,22 @@ impl ComposerView {
                     return;
                 }
                 NativeControl::AccessMenu => {
+                    let active_turn = {
+                        let s = self.state.read(cx);
+                        resolve_slot_chat_id(s, self.slot).is_some_and(|cid| s.is_chat_busy(&cid))
+                    };
+                    if active_turn {
+                        self.state.update(cx, |s, cx| {
+                            s.push_toast(
+                                "Wait for the current turn to finish before changing access mode.",
+                                false,
+                            );
+                            cx.notify();
+                        });
+                        self.replace_draft("", win, cx);
+                        self.close_popover(win, cx);
+                        return;
+                    }
                     self.replace_draft("", win, cx);
                     self.active_popover = Some(ComposerPopover::Access);
                     cx.notify();
@@ -346,6 +389,7 @@ impl ComposerView {
             self.mention_task = spawn_mention_walk(
                 &self.state,
                 &mut self.mention_project_id,
+                &mut self.mention_walked_project_id,
                 &mut self.mention_loading,
                 &mut self.mention_files,
                 cx,
@@ -370,6 +414,7 @@ impl ComposerView {
             if let Some(files) = entries {
                 self.mention_files = files;
             }
+            self.mention_walked_project_id = Some(req_pid.to_owned());
             self.mention_loading = false;
             self.mention_task = None;
             cx.notify();

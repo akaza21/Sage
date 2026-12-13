@@ -1,202 +1,60 @@
-//! Composer availability gating, prompt composition, context usage, slash dispatch,
-//! and active popover router.
+//! Composer availability gating, prompt composition, and slash/send dispatch.
 
-use std::collections::HashSet;
-
-use gpui::{AnyElement, App, Entity, Hsla, IntoElement, ParentElement, Styled};
-use gpui_component::h_flex;
-use gpui_component::input::InputState;
-use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode};
+use gpui::{App, Entity};
 use sage_domain::chat::WorkbenchWindowMode;
-use sage_domain::harness::{HarnessBrand, HarnessDefinition, HarnessTransport, ModelOption};
-use sage_domain::project::{ProjectListItem, WorkspaceEntry};
-use sage_domain::repository::ProjectRepositoryStatus;
+use sage_domain::harness::{HarnessTransport, ModelOption};
 use sage_ui_model::{
     ComposerAvailabilityInput, ComposerHarnessDiscoveryPhase, ComposerViewModel,
     project_composer_view,
 };
-use sage_workbench_store::{ChatPullRequest, DevicePreferences};
 
-use super::context_popover::{ContextUsage, render_context_popover};
-use super::inline_popovers::{
-    SlashAction, parse_sage_builtin_slash, render_mention_popover, render_slash_popover,
-};
-use super::location_menus::render_device_popover;
-use super::model_menu::{ModelMenuProps, render_model_popover};
-use super::popovers::{
-    AccessPopoverProps, PlusMenuProps, render_access_popover, render_plus_popover,
-};
-use super::project_menu::{ProjectPopoverProps, render_branch_popover, render_project_popover};
-use super::{ComposerPopover, ComposerView, ModelFlyout};
+use super::inline_popovers::{SlashAction, parse_sage_builtin_slash};
+use super::model_flyouts::cap_effort;
 use crate::agent::{ChatSlot, resolve_slot_chat_id};
 use crate::runtime::SlashCommandEntry;
 use crate::state::{
     ActiveOverlay, ComposerAttachment, ComposerContextChip, DRAFT_CHAT_KEY, LoadedChat,
-    RightPaneLens, WorkbenchState,
+    PendingSendSnapshot, RightPaneLens, WorkbenchState,
 };
-use crate::theme::SagePalette;
-
-pub(super) struct ActivePopoverCtx<'a> {
-    pub kind: ComposerPopover,
-    pub draft: &'a str,
-    pub slot_tag: &'a str,
-    pub narrow: bool,
-    pub harness_name: &'a str,
-    pub harness_brand: Option<HarnessBrand>,
-    pub harness_dot: Hsla,
-    pub access_mode: SessionAccessMode,
-    pub access_label: &'a str,
-    pub access_modes: &'a [AccessModeCapability],
-    pub confirm_full_access: bool,
-    pub plan_mode: bool,
-    pub harnesses: &'a [HarnessDefinition],
-    pub selected_harness_id: Option<&'a str>,
-    pub models: &'a [ModelOption],
-    pub models_loading: bool,
-    pub selected_model_id: Option<&'a str>,
-    pub selected_effort: Option<&'a str>,
-    pub starred_models: &'a HashSet<String>,
-    pub model_flyout: ModelFlyout,
-    pub slash_commands: &'a [SlashCommandEntry],
-    pub mention_files: &'a [WorkspaceEntry],
-    pub mention_loading: bool,
-    pub inline_selected_idx: usize,
-    pub usage: &'a ContextUsage,
-    pub device_prefs: &'a DevicePreferences,
-    pub projects: &'a [ProjectListItem],
-    pub active_project_id: Option<&'a str>,
-    pub is_projectless: bool,
-    pub project_filter: &'a str,
-    pub repositories: &'a ProjectRepositoryStatus,
-    pub chat_prs: &'a [ChatPullRequest],
-}
-
-pub(super) fn render_active_popover(
-    ctx: &ActivePopoverCtx<'_>,
-    project_filter_input: &Entity<InputState>,
-    palette: &SagePalette,
-    state: &Entity<WorkbenchState>,
-    composer: &Entity<ComposerView>,
-) -> AnyElement {
-    match ctx.kind {
-        ComposerPopover::Plus => render_plus_popover(
-            &PlusMenuProps {
-                harness_name: ctx.harness_name,
-                harness_brand: ctx.harness_brand,
-                harness_dot: ctx.harness_dot,
-                access_label: ctx.access_label,
-                plan_mode: ctx.plan_mode,
-                slot_tag: ctx.slot_tag,
-            },
-            palette,
-            state,
-            composer,
-        ),
-        ComposerPopover::Slash => render_slash_popover(
-            ctx.draft,
-            ctx.slash_commands,
-            ctx.inline_selected_idx,
-            ctx.slot_tag,
-            palette,
-            composer,
-        ),
-        ComposerPopover::Mention => render_mention_popover(
-            extract_mention_query(ctx.draft).unwrap_or(""),
-            ctx.mention_files,
-            ctx.mention_loading,
-            ctx.inline_selected_idx,
-            ctx.slot_tag,
-            palette,
-            composer,
-        ),
-        ComposerPopover::Model => render_model_popover(
-            &ModelMenuProps {
-                harnesses: ctx.harnesses,
-                selected_harness_id: ctx.selected_harness_id,
-                models: ctx.models,
-                models_loading: ctx.models_loading,
-                selected_model_id: ctx.selected_model_id,
-                selected_effort: ctx.selected_effort,
-                starred_models: ctx.starred_models,
-                flyout: ctx.model_flyout,
-                narrow: ctx.narrow,
-                slot_tag: ctx.slot_tag,
-            },
-            palette,
-            state,
-            composer,
-        ),
-        ComposerPopover::Context => render_context_popover(ctx.usage, palette),
-        ComposerPopover::Device => {
-            render_device_popover(ctx.device_prefs, ctx.slot_tag, palette, state, composer)
-        }
-        ComposerPopover::Project => render_project_popover(
-            &ProjectPopoverProps {
-                projects: ctx.projects,
-                active_project_id: ctx.active_project_id,
-                is_projectless: ctx.is_projectless,
-                filter_query: ctx.project_filter,
-                slot_tag: ctx.slot_tag,
-            },
-            project_filter_input,
-            palette,
-            state,
-            composer,
-        ),
-        ComposerPopover::Branch => render_branch_popover(
-            ctx.repositories,
-            ctx.chat_prs,
-            ctx.slot_tag,
-            palette,
-            state,
-            composer,
-        ),
-        ComposerPopover::Access => h_flex()
-            .w_full()
-            .justify_end()
-            .child(render_access_popover(
-                &AccessPopoverProps {
-                    harness_name: ctx.harness_name,
-                    current_mode: ctx.access_mode,
-                    admitted: ctx.access_modes,
-                    confirm_full_access: ctx.confirm_full_access,
-                    slot_tag: ctx.slot_tag,
-                },
-                palette,
-                state,
-                composer,
-            ))
-            .into_any_element(),
-    }
-}
 
 pub fn resolve_composer_slash_commands(
     s: &WorkbenchState,
+    chat_key: &str,
     loaded: Option<&LoadedChat>,
 ) -> Vec<SlashCommandEntry> {
     let harness_id = s
-        .selected_harness()
+        .harness_for_chat(chat_key)
         .map(|h| h.id.as_str())
+        .or_else(|| s.selected_harness().map(|h| h.id.as_str()))
         .or(s.selected_harness_id.as_deref())
         .unwrap_or("");
+    let selected_binding = s
+        .harnesses
+        .iter()
+        .find(|h| h.id == harness_id)
+        .and_then(|h| h.binding_id.as_deref());
     let (pid, cid, sid, epoch) = match loaded {
         Some(l) => {
             let sid = l.page.current_session_id.as_ref();
-            let epoch = sid.and_then(|cur| {
-                l.page
-                    .sessions
-                    .as_slice()
-                    .iter()
-                    .find(|se| &se.id == cur)
-                    .and_then(|se| se.runtime_epoch)
-                    .or_else(|| sage_acp_protocol::contract::RuntimeEpoch::new(1).ok())
+            let session =
+                sid.and_then(|cur| l.page.sessions.as_slice().iter().find(|se| &se.id == cur));
+            let same_harness = session.is_some_and(|se| {
+                selected_binding.is_none_or(|b| se.binding_id.as_str() == b)
+                    || se.binding_id.as_str() == harness_id
             });
-            (
-                Some(l.view.project_id.as_str()),
-                Some(l.view.chat_id.as_str()),
-                sid.map(|s| s.as_str()),
-                epoch,
-            )
+            if same_harness {
+                let epoch = session
+                    .and_then(|se| se.runtime_epoch)
+                    .or_else(|| sage_acp_protocol::contract::RuntimeEpoch::new(1).ok());
+                (
+                    Some(l.view.project_id.as_str()),
+                    Some(l.view.chat_id.as_str()),
+                    sid.map(|s| s.as_str()),
+                    epoch,
+                )
+            } else {
+                (None, None, None, None)
+            }
         }
         None => (None, None, None, None),
     };
@@ -218,12 +76,7 @@ pub(super) fn format_model_parts(
         .and_then(|m| m.effort_levels.as_ref())
         .is_some_and(|v| !v.is_empty());
     let eff = if has_efforts {
-        sel_effort.filter(|e| !e.is_empty()).map(|effort| {
-            let mut ch = effort.chars();
-            ch.next()
-                .map(|c| format!("{}{}", c.to_uppercase(), ch.as_str()))
-                .unwrap_or_default()
-        })
+        sel_effort.filter(|e| !e.is_empty()).map(cap_effort)
     } else {
         None
     };
@@ -232,12 +85,15 @@ pub(super) fn format_model_parts(
 
 pub(super) fn compute_composer_view_model(
     s: &WorkbenchState,
+    chat_key: &str,
     loaded: Option<&LoadedChat>,
     composed: &str,
     has_images: bool,
 ) -> ComposerViewModel {
-    let active_turn = loaded.is_some_and(|l| l.view.cancellable_turn_id.is_some());
-    let cur_h = s.selected_harness();
+    let active_turn = s.is_chat_busy(chat_key);
+    let cur_h = s
+        .harness_for_chat(chat_key)
+        .or_else(|| s.selected_harness());
     let session_state = loaded.and_then(|l| {
         let sid = l.page.current_session_id.as_ref()?;
         l.page
@@ -247,11 +103,12 @@ pub(super) fn compute_composer_view_model(
             .find(|se| se.id == *sid)
             .map(|se| se.state)
     });
-    let discovery_phase = if cur_h.is_some_and(|h| h.install_state == "detecting") {
-        ComposerHarnessDiscoveryPhase::Checking
-    } else {
-        ComposerHarnessDiscoveryPhase::Ready
-    };
+    let discovery_phase =
+        if cur_h.is_some_and(|h| h.install_state == "detecting" || h.version_checking) {
+            ComposerHarnessDiscoveryPhase::Checking
+        } else {
+            ComposerHarnessDiscoveryPhase::Ready
+        };
     project_composer_view(&ComposerAvailabilityInput {
         active_turn,
         available_binding: cur_h.is_some_and(|h| h.binding_id.is_some()),
@@ -269,11 +126,12 @@ pub(super) fn compute_composer_view_model(
 
 pub(super) fn can_dispatch_composer(
     s: &WorkbenchState,
+    chat_key: &str,
     loaded: Option<&LoadedChat>,
     composed: &str,
     has_images: bool,
 ) -> (ComposerViewModel, bool) {
-    let vm = compute_composer_view_model(s, loaded, composed, has_images);
+    let vm = compute_composer_view_model(s, chat_key, loaded, composed, has_images);
     let allowed = vm.can_send || vm.can_queue;
     (vm, allowed)
 }
@@ -283,8 +141,17 @@ pub(super) fn compose_prompt(
     attachments: &[ComposerAttachment],
     chips: &[ComposerContextChip],
 ) -> String {
+    let trimmed = body.trim_start();
+    let lower_cmd = trimmed
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if matches!(lower_cmd.as_str(), "/compact" | "/clear") {
+        return body.to_owned();
+    }
     let mut parts: Vec<String> = Vec::with_capacity(attachments.len() + chips.len() + 1);
-    let slash_first = body.trim_start().starts_with('/');
+    let slash_first = trimmed.starts_with('/');
     if slash_first && !body.is_empty() {
         parts.push(body.to_owned());
     }
@@ -376,13 +243,14 @@ pub(super) fn execute_send_or_queue(
     state.update(cx, |s, cx| {
         let chat_id = resolve_slot_chat_id(s, slot);
         let chat_key = chat_id.as_deref().unwrap_or(DRAFT_CHAT_KEY).to_owned();
-        let attachments = s.attachments_for(&chat_key);
+        let attachments = s.attachments_for(&chat_key).to_vec();
+        let chips = s.context_chips_for(&chat_key).to_vec();
         let images: Vec<_> = attachments
             .iter()
             .filter_map(|a| Some((a.image_media_type?, a.image_bytes.clone()?)))
             .collect();
         let has_images = !images.is_empty();
-        let mut composed = compose_prompt(raw, attachments, s.context_chips_for(&chat_key));
+        let mut composed = compose_prompt(raw, &attachments, &chips);
         if composed.trim().is_empty() && !has_images {
             return false;
         }
@@ -390,7 +258,7 @@ pub(super) fn execute_send_or_queue(
             composed = "Inspect the attached image.".to_owned();
         }
         let loaded = chat_id.as_deref().and_then(|id| s.chat_pages.get(id));
-        let (vm, allowed) = can_dispatch_composer(s, loaded, &composed, has_images);
+        let (vm, allowed) = can_dispatch_composer(s, &chat_key, loaded, &composed, has_images);
         if !allowed {
             if let Some(reason) = vm.disabled_reason {
                 s.push_toast(reason, true);
@@ -403,8 +271,20 @@ pub(super) fn execute_send_or_queue(
                 s.queue_prompt_with_plan_and_images(cid, composed, current_plan_mode, images, cx)
             })
         } else {
-            s.dispatch_prompt_with_images(chat_id, composed, current_plan_mode, images, cx)
-                .is_ok()
+            let snapshot = PendingSendSnapshot {
+                raw_draft: raw.to_owned(),
+                attachments,
+                chips,
+            };
+            s.dispatch_prompt_with_snapshot(
+                chat_id,
+                composed,
+                current_plan_mode,
+                images,
+                Some(snapshot),
+                cx,
+            )
+            .is_ok()
         };
         if ok {
             s.clear_composer_extras(&chat_key, cx);

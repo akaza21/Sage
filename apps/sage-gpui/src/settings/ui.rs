@@ -50,13 +50,14 @@ pub(super) fn setting_row(
     control: impl IntoElement,
 ) -> Div {
     h_flex()
+        .flex_wrap()
         .items_center()
         .justify_between()
         .gap_3()
         .child(
             v_flex()
                 .flex_1()
-                .min_w_0()
+                .min_w(px(200.0))
                 .gap(px(2.0))
                 .child(
                     div()
@@ -72,7 +73,7 @@ pub(super) fn setting_row(
                         .child(description),
                 ),
         )
-        .child(div().flex_shrink_0().child(control))
+        .child(div().flex_shrink_0().max_w_full().child(control))
 }
 
 pub(super) fn switch_control(

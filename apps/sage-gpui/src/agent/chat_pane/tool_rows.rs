@@ -287,7 +287,11 @@ pub(super) fn render_mcp_row(
                     &name,
                     live,
                     shimmer_phase,
-                    palette.text_muted,
+                    if live {
+                        palette.text_muted
+                    } else {
+                        palette.text_primary
+                    },
                     shimmer_glow(palette),
                 )),
         )

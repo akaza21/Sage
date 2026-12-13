@@ -246,17 +246,28 @@ pub(super) fn render_user_bubble(
 }
 
 /// Renders an inline pending follow-up message directly in the transcript with a quiet
-/// `↳ Waiting to be read` caption above the bubble; disappears the instant the LLM reads it.
+/// `↳ Waiting to be read` caption while running (or `↳ Queued · not sent` + `Send now` when idle).
 pub(super) fn render_pending_followup_bubble(
     queued: &QueuedPrompt,
     chat_id: &str,
     slot_tag: &str,
+    chat_running: bool,
     st: Entity<WorkbenchState>,
     palette: &SagePalette,
 ) -> AnyElement {
     let qid = queued.id;
     let cid = chat_id.to_owned();
+    let send_cid = chat_id.to_owned();
+    let send_st = st.clone();
     let hover_bg = palette.row_hover;
+    let status_caption = if !chat_running {
+        "↳ Queued · not sent"
+    } else if queued.steering {
+        "↳ Sending follow-up…"
+    } else {
+        "↳ Waiting to be read"
+    };
+    let image_count = queued.images.len();
 
     v_flex()
         .w_full()
@@ -264,45 +275,93 @@ pub(super) fn render_pending_followup_bubble(
         .gap(px(4.0))
         .child(
             h_flex()
-                .gap(px(5.0))
+                .gap(px(6.0))
                 .pr(px(4.0))
                 .items_center()
                 .text_size(px(11.5))
                 .text_color(palette.text_muted)
-                .child("↳ Waiting to be read")
-                .child(
-                    h_flex()
-                        .id(SharedString::from(format!("q-del-{slot_tag}-{qid}")))
-                        .size(px(18.0))
-                        .rounded(px(4.0))
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover_bg))
-                        .on_click(move |_, _, cx| {
-                            st.update(cx, |s, cx| s.remove_queued_prompt(&cid, qid, cx));
-                        })
-                        .child(
-                            Icon::new(IconName::Close)
-                                .size(px(10.0))
-                                .text_color(palette.text_dim),
-                        ),
-                ),
+                .child(status_caption)
+                .when(!chat_running, |row| {
+                    row.child(
+                        div()
+                            .id(SharedString::from(format!("q-send-{slot_tag}-{qid}")))
+                            .px(px(7.0))
+                            .py(px(1.5))
+                            .rounded(px(5.0))
+                            .bg(palette.accent_surface)
+                            .cursor_pointer()
+                            .text_size(px(11.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(palette.accent_text)
+                            .hover(move |s| s.opacity(0.88))
+                            .on_click(move |_, _, cx| {
+                                send_st.update(cx, |s, cx| {
+                                    s.send_queued_now(&send_cid, qid, cx);
+                                });
+                            })
+                            .child("Send now"),
+                    )
+                })
+                .when(!queued.steering, |row| {
+                    row.child(
+                        h_flex()
+                            .id(SharedString::from(format!("q-del-{slot_tag}-{qid}")))
+                            .size(px(18.0))
+                            .rounded(px(4.0))
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hover_bg))
+                            .on_click(move |_, _, cx| {
+                                st.update(cx, |s, cx| s.remove_queued_prompt(&cid, qid, cx));
+                            })
+                            .child(
+                                Icon::new(IconName::Close)
+                                    .size(px(10.0))
+                                    .text_color(palette.text_dim),
+                            ),
+                    )
+                }),
         )
         .child(
-            div()
+            v_flex()
                 .max_w(relative(0.80))
                 .px(px(16.0))
                 .py(px(10.0))
+                .gap(px(6.0))
                 .rounded(px(20.0))
                 .bg(palette.composer)
                 .border_1()
                 .border_color(palette.hairline_strong)
-                .whitespace_normal()
-                .text_size(px(14.0))
-                .line_height(px(20.0))
-                .text_color(palette.text_primary)
-                .child(queued.text.clone()),
+                .child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .text_size(px(14.0))
+                        .line_height(px(20.0))
+                        .text_color(palette.text_primary)
+                        .child(queued.text.clone()),
+                )
+                .when(image_count > 0, |b| {
+                    b.child(
+                        h_flex()
+                            .gap(px(5.0))
+                            .items_center()
+                            .text_size(px(11.0))
+                            .text_color(palette.text_muted)
+                            .child(
+                                Icon::new(AssetIcon::Images)
+                                    .size(px(12.0))
+                                    .text_color(palette.accent_text),
+                            )
+                            .child(if image_count == 1 {
+                                "1 image attached".to_owned()
+                            } else {
+                                format!("{image_count} images attached")
+                            }),
+                    )
+                }),
         )
         .into_any_element()
 }

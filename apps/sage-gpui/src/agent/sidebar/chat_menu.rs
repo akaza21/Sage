@@ -9,7 +9,7 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use sage_workbench_store::SidebarEnrichment;
 
-use crate::state::WorkbenchState;
+use crate::state::{SettingsSection, WorkbenchState};
 use crate::theme::SagePalette;
 
 use super::AgentSidebar;
@@ -23,6 +23,7 @@ pub(super) struct ChatMenuCtx<'a> {
     pub(super) submenu: ChatSubmenu,
     pub(super) anchor: (f32, f32),
     pub(super) narrow: bool,
+    pub(super) can_split: bool,
     pub(super) enrichment: SidebarEnrichment,
     pub(super) projects: &'a [(String, String)],
 }
@@ -142,6 +143,9 @@ pub(super) fn render_chat_menu(
     ];
 
     for (id, icon, label, tail, op, has_sep) in rows {
+        if matches!(op, ChatOp::OpenSide) && !menu.can_split {
+            continue;
+        }
         if has_sep {
             box_el = box_el.child(sep(palette));
         }
@@ -286,7 +290,9 @@ fn render_enrichment_submenu(
         palette,
         move |_, _, cx| {
             settings_sb.update(cx, |this, cx| this.close_popover(cx));
-            settings_st.update(cx, |s, cx| s.open_settings(cx));
+            settings_st.update(cx, |s, cx| {
+                s.open_settings_section(SettingsSection::Appearance, cx);
+            });
         },
     ))
 }
@@ -305,6 +311,33 @@ fn render_move_submenu(
         .max_h(px(260.0))
         .gap(px(2.0))
         .overflow_y_scrollbar();
+
+    if projects.is_empty() {
+        let open_sb = sidebar.clone();
+        scroll = scroll
+            .child(
+                div()
+                    .px(px(8.0))
+                    .py(px(6.0))
+                    .text_xs()
+                    .text_color(palette.text_muted)
+                    .child("No projects configured yet."),
+            )
+            .child(menu_row(
+                "mv-open-folder",
+                IconName::FolderOpen,
+                "Open project folder…",
+                "",
+                palette.text_body,
+                palette,
+                move |_, _, cx| {
+                    open_sb.update(cx, |this, cx| {
+                        this.close_popover(cx);
+                        this.open_project_folder(cx);
+                    });
+                },
+            ));
+    }
 
     for (dst_id, dst_name) in projects.iter().take(64) {
         let is_cur = *dst_id == target.project_id;
@@ -327,9 +360,14 @@ fn render_move_submenu(
                         .hover(move |s| s.bg(palette.row_hover))
                         .on_click(move |_, _, cx| {
                             st.update(cx, |s, cx| {
+                                let was_active = s.active_chat_id.as_deref() == Some(cid.as_str());
                                 match s.runtime.move_chat(&src, &dst, &cid) {
                                     Ok(()) => {
+                                        s.clear_project_split_if_contains(&src, &cid);
                                         s.reload_bootstrap();
+                                        if was_active {
+                                            s.select_chat_in_project(&dst, cid.clone(), cx);
+                                        }
                                         s.push_toast(format!("Moved chat to {name}"), false);
                                     }
                                     Err(err) => {

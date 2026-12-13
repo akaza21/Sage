@@ -7,9 +7,9 @@ pub(crate) const MAX_BRANCH_NAME_BYTES: usize = 255;
 const MAX_BRANCH_LIST_BYTES: usize = 128 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct LocalBranchList {
-    pub(crate) names: Vec<String>,
-    pub(crate) truncated: bool,
+pub struct LocalBranchList {
+    pub names: Vec<String>,
+    pub truncated: bool,
 }
 
 pub(crate) fn parse_local_branches(
@@ -66,7 +66,7 @@ pub(crate) fn named_branch(current: Option<&str>) -> Option<&str> {
     current.filter(|value| !value.ends_with(" (detached)"))
 }
 
-pub(crate) async fn list_local_branches(workspace: &Workspace) -> AppResult<LocalBranchList> {
+pub async fn list_local_branches(workspace: &Workspace) -> AppResult<LocalBranchList> {
     let output = crate::workspace::run_git(
         workspace,
         &[

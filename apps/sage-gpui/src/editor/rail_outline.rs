@@ -22,7 +22,7 @@ struct OutlineSymbol {
 }
 
 pub(super) struct OutlineState {
-    outline_key: Option<(String, String, String)>,
+    outline_key: Option<(String, String, String, u64)>,
     symbols: Vec<OutlineSymbol>,
     loading: bool,
     outline_task: Option<Task<()>>,
@@ -51,13 +51,22 @@ impl OutlineState {
         force: bool,
         cx: &mut Context<EditorRail>,
     ) {
-        let (active_tab, runtime) = {
+        let (active_tab, save_rev, runtime) = {
             let st = state.read(cx);
-            (active_tab_project_resource(st), st.runtime.clone())
+            (
+                active_tab_project_resource(st),
+                st.editor_save_revision,
+                st.runtime.clone(),
+            )
         };
-        let next_key = active_tab
-            .as_ref()
-            .map(|(pid, r)| (pid.clone(), r.root_id.clone(), r.relative_path.clone()));
+        let next_key = active_tab.as_ref().map(|(pid, r)| {
+            (
+                pid.clone(),
+                r.root_id.clone(),
+                r.relative_path.clone(),
+                save_rev,
+            )
+        });
         if !force && next_key == self.outline_key {
             return;
         }

@@ -18,17 +18,22 @@ use super::artifact_editor::{
 const MAX_ARTIFACTS: usize = 40;
 
 #[derive(Debug, Clone)]
-pub(super) struct ChatArtifact {
+pub(crate) struct ChatArtifact {
     pub(super) id: String,
-    pub(super) title: String,
-    pub(super) kind: &'static str,
+    pub(crate) title: String,
+    pub(crate) kind: &'static str,
     pub(super) lang: &'static str,
     pub(super) markdown: String,
 }
 
-pub(super) fn collect_artifacts(loaded: &LoadedChat) -> Vec<ChatArtifact> {
+/// Collects the newest `MAX_ARTIFACTS` chat artifacts ordered newest-first (`page.turns` is
+/// newest-first; `turn_num` counts chronologically from 1 for the oldest turn).
+pub(crate) fn collect_artifacts(loaded: &LoadedChat) -> Vec<ChatArtifact> {
     let mut out = Vec::new();
-    'turns: for (t_idx, turn) in loaded.page.turns.as_slice().iter().enumerate().rev() {
+    let turns = loaded.page.turns.as_slice();
+    let total_turns = turns.len();
+    'turns: for (t_idx, turn) in turns.iter().enumerate() {
+        let turn_num = total_turns.saturating_sub(t_idx);
         for item in turn.items.as_slice().iter().rev() {
             if out.len() >= MAX_ARTIFACTS {
                 break 'turns;
@@ -47,11 +52,7 @@ pub(super) fn collect_artifacts(loaded: &LoadedChat) -> Vec<ChatArtifact> {
                     }
                     out.push(ChatArtifact {
                         id: item.id.as_str().to_owned(),
-                        title: format!(
-                            "Turn {} Plan ({} steps)",
-                            t_idx + 1,
-                            entries.as_slice().len()
-                        ),
+                        title: format!("Turn {turn_num} Plan ({} steps)", entries.as_slice().len()),
                         kind: "Plan",
                         lang: "markdown",
                         markdown: md,
@@ -78,11 +79,34 @@ pub(super) fn collect_artifacts(loaded: &LoadedChat) -> Vec<ChatArtifact> {
                     } else {
                         has_prose = !raw.trim().is_empty();
                     }
+                    for (idx, (lang, src)) in diagrams.iter().enumerate().rev() {
+                        if out.len() >= MAX_ARTIFACTS {
+                            break 'turns;
+                        }
+                        let (id, title) = if *lang == "svg" {
+                            (
+                                format!("{}-svg-{idx}", item.id.as_str()),
+                                format!("Turn {turn_num} SVG"),
+                            )
+                        } else {
+                            (
+                                format!("{}-mmd-{idx}", item.id.as_str()),
+                                mermaid_artifact_title(src, turn_num),
+                            )
+                        };
+                        out.push(ChatArtifact {
+                            id,
+                            title,
+                            kind: "Diagram",
+                            lang,
+                            markdown: src.clone(),
+                        });
+                    }
                     let is_doc = raw.contains("```")
                         || raw.starts_with('#')
                         || raw.contains("\n#")
                         || raw.len() >= 180;
-                    if is_doc && (diagrams.is_empty() || has_prose) {
+                    if is_doc && (diagrams.is_empty() || has_prose) && out.len() < MAX_ARTIFACTS {
                         let title = raw
                             .lines()
                             .find(|l| !l.trim().is_empty())
@@ -98,29 +122,6 @@ pub(super) fn collect_artifacts(loaded: &LoadedChat) -> Vec<ChatArtifact> {
                             kind: "Doc",
                             lang: "markdown",
                             markdown: raw.to_owned(),
-                        });
-                    }
-                    for (idx, (lang, src)) in diagrams.into_iter().enumerate().rev() {
-                        if out.len() >= MAX_ARTIFACTS {
-                            break 'turns;
-                        }
-                        let (id, title) = if lang == "svg" {
-                            (
-                                format!("{}-svg-{idx}", item.id.as_str()),
-                                format!("Turn {} SVG", t_idx + 1),
-                            )
-                        } else {
-                            (
-                                format!("{}-mmd-{idx}", item.id.as_str()),
-                                mermaid_artifact_title(&src, t_idx + 1),
-                            )
-                        };
-                        out.push(ChatArtifact {
-                            id,
-                            title,
-                            kind: "Diagram",
-                            lang,
-                            markdown: src,
                         });
                     }
                 }
@@ -145,7 +146,6 @@ pub(super) fn collect_artifacts(loaded: &LoadedChat) -> Vec<ChatArtifact> {
             }
         }
     }
-    out.reverse();
     out
 }
 
@@ -234,7 +234,7 @@ impl AgentRightPane {
             .selected_artifact_id
             .as_deref()
             .and_then(|id| artifacts.iter().find(|a| a.id == id))
-            .or_else(|| artifacts.last())?
+            .or_else(|| artifacts.first())?
             .clone();
         Some((chat_id.to_owned(), art))
     }
@@ -360,6 +360,7 @@ impl AgentRightPane {
                                     .is_some_and(|p| p.id == expected_pid)
                             {
                                 st.repositories = repo;
+                                st.git_revision = st.git_revision.wrapping_add(1);
                             }
                             st.push_toast(format!("Saved artifact to {rel_display}"), false);
                             cx.notify();

@@ -5,12 +5,67 @@ use sage_acp_store::AcpChatPage;
 use sage_domain::resource::ResourceRef;
 use sage_ui_model::{ChatViewModel, ChatViewModelCache};
 
+use crate::runtime::VoiceProgressDto;
+
 pub const MAX_TOASTS: usize = 5;
 pub const MAX_EDITOR_TABS: usize = 32;
 pub const MAX_QUEUED_PROMPTS: usize = 16;
 pub const MAX_QUEUED_CHATS: usize = 32;
 pub const MAX_CONTEXT_CHIPS: usize = 8;
 pub const MAX_DONE_CHATS: usize = 200;
+pub const MAX_CHAT_SELECTIONS: usize = 64;
+
+/// Grouped Settings pages (`General` / `Agent` / `Editor`) shared across Settings, Composer, and Sidebar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsSection {
+    Appearance,
+    Shortcuts,
+    Resources,
+    Data,
+    Harnesses,
+    Chats,
+    Voice,
+    Browser,
+    Passwords,
+    Editor,
+}
+
+/// Per-chat harness, model, thinking effort, and access mode selection (prevents split-pane
+/// and chat-switch clobbering across concurrent chats).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ChatComposerSelection {
+    pub harness_id: Option<String>,
+    pub model_id: Option<String>,
+    pub effort: Option<String>,
+    pub access_mode: Option<SessionAccessMode>,
+}
+
+/// Original raw draft + attachments held while an async prompt send is in flight so
+/// `SendFailed` restores the user's exact draft and images intact.
+#[derive(Debug, Clone)]
+pub struct PendingSendSnapshot {
+    pub raw_draft: String,
+    pub attachments: Vec<ComposerAttachment>,
+    pub chips: Vec<ComposerContextChip>,
+}
+
+/// Reactive offline voice download and live dictation status projected into Settings and Composer.
+#[derive(Debug, Clone, Default)]
+pub struct VoiceUiState {
+    pub downloading: bool,
+    pub progress: Option<VoiceProgressDto>,
+    pub error: Option<String>,
+    pub dictating_chat_id: Option<String>,
+    pub partial_text: String,
+    pub status_rev: u64,
+}
+
+/// Command queued by interactive harness sign-in for Sage's integrated Terminal dock.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingTerminalCommand {
+    pub command: String,
+    pub hint: String,
+}
 
 /// Left 48px icon rail active destination (`Sidebar.dc.html`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -169,6 +224,7 @@ pub enum ActiveOverlay {
     ChatSearch,
     SettingsModal,
     Overview,
+    Onboarding,
 }
 
 #[derive(Debug, Clone)]

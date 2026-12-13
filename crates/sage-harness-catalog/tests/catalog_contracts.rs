@@ -360,3 +360,54 @@ fn native_claude_executable_resolution() {
         assert_eq!(cat.claude_cli_path(), Some(binary));
     }
 }
+
+#[test]
+fn phase_one_presence_stays_detecting_and_version_cache_persists_valid_entries() {
+    let dir = TestTempDir::new("sage-cat-phase1");
+    let bin = dir.join(if cfg!(windows) { "agy.exe" } else { "agy" });
+    write_file(&bin, b"agy-binary-v1");
+    let (_, cat) = new_catalog();
+    // Phase 1 presence with unprobed version must stay "detecting" rather than flashing "unavailable".
+    cat.apply_presence(vec![item("antigravity", bin.clone(), None)]);
+    let agy = by_id(&cat.definitions(), "antigravity");
+    assert_eq!(agy.install_state, "detecting");
+    assert!(agy.version_checking);
+    assert!(agy.unavailable_reason.is_none());
+
+    // Persisted DisplayVersionCache serves unchanged (path, len, mtime) without spawning binary
+    // and invalidates when file length/mtime changes.
+    let cache_path = dir.join("harness-versions.json");
+    let meta = fs::metadata(&bin).unwrap();
+    let modified_ms = meta
+        .modified()
+        .unwrap()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    let canonical = fs::canonicalize(&bin).unwrap();
+    let payload = serde_json::json!([{
+        "canonical_path": canonical.to_string_lossy(),
+        "byte_len": meta.len(),
+        "modified_ms": modified_ms,
+        "version": "1.5.30",
+    }]);
+    fs::write(&cache_path, payload.to_string()).unwrap();
+
+    let cache = sage_acp_core::DisplayVersionCache::open_persisted(cache_path.clone());
+    let enriched = sage_acp_core::enrich_installed_harness_versions_each_with_sources(
+        &[(item("antigravity", bin.clone(), None), Ds::Path)],
+        &cache,
+        |_| {},
+    );
+    assert_eq!(enriched[0].0.version.as_deref(), Some("1.5.30"));
+
+    // Mutate binary bytes -> persisted entry must be invalidated rather than returning stale version.
+    write_file(&bin, b"agy-binary-v2-longer-payload");
+    let reloaded = sage_acp_core::DisplayVersionCache::open_persisted(cache_path);
+    let after_mutate = sage_acp_core::enrich_installed_harness_versions_each_with_sources(
+        &[(item("antigravity", bin, None), Ds::Path)],
+        &reloaded,
+        |_| {},
+    );
+    assert_ne!(after_mutate[0].0.version.as_deref(), Some("1.5.30"));
+}

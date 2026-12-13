@@ -151,6 +151,15 @@ pub(super) async fn apply_session_model(
     let Some(target) = requested_model.map(str::trim).filter(|m| !m.is_empty()) else {
         return Ok(());
     };
+    if existing_model_id == Some(target)
+        && inner.acp.live_session_config(owner).is_none_or(|o| {
+            o.removed
+                || select_model_option(&o.config, Some(target), existing_model_id)
+                    == ModelSelection::Current
+        })
+    {
+        return Ok(());
+    }
     let mut overlay = None;
     for _ in 0..80 {
         let cur = inner.acp.live_session_config(owner).filter(|o| !o.removed);

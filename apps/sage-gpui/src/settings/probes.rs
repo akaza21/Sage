@@ -4,7 +4,8 @@ use gpui::Context;
 
 use super::SettingsView;
 use super::actions::harness_signature;
-use super::sections::VoiceRuntimeStatus;
+use super::voice::VoiceRuntimeStatus;
+use crate::runtime::{BackendRuntime, ExternalVaultProvider, probe_external_vault_clis};
 
 impl SettingsView {
     pub(super) fn refresh_harness_models(&mut self, cx: &mut Context<Self>) {
@@ -33,6 +34,7 @@ impl SettingsView {
         self.harness_models_loading = true;
         cx.notify();
 
+        let hid_for_cache = harness_id.clone();
         self.models_task = Some(cx.spawn(async move |this, cx| {
             let models = cx
                 .background_executor()
@@ -41,6 +43,14 @@ impl SettingsView {
             let _ = this.update(cx, |this, cx| {
                 if this.models_seq != seq {
                     return;
+                }
+                if !models.is_empty() {
+                    let cached = models.clone();
+                    let hid = hid_for_cache.clone();
+                    this.state.update(cx, |s, cx| {
+                        s.cache_harness_models(hid, cached);
+                        cx.notify();
+                    });
                 }
                 this.harness_models = models;
                 this.harness_models_loaded = true;
@@ -156,21 +166,172 @@ impl SettingsView {
         cx.notify();
 
         self.voice_task = Some(cx.spawn(async move |this, cx| {
-            let (prefs, probe) = cx
+            let (prefs, probe, devices) = cx
                 .background_executor()
                 .spawn(async move {
                     let prefs = runtime.settings().voice_preferences().unwrap_or_default();
                     let probe = VoiceRuntimeStatus::probe(runtime.profile_dir());
-                    (prefs, probe)
+                    let devices = runtime.voice_input_devices();
+                    (prefs, probe, devices)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.voice_prefs = prefs;
                 this.voice_probe = Some(probe);
+                this.voice_devices = devices;
                 this.voice_loading = false;
                 this.voice_task = None;
                 cx.notify();
             });
         }));
+    }
+
+    pub(super) fn refresh_passwords_section(&mut self, cx: &mut Context<Self>) {
+        self.load_passwords(true, cx);
+    }
+
+    pub(super) fn refresh_passwords_overview(&mut self, cx: &mut Context<Self>) {
+        self.load_passwords(false, cx);
+    }
+
+    fn load_passwords(&mut self, probe_clis: bool, cx: &mut Context<Self>) {
+        let runtime = self.state.read(cx).runtime.clone();
+        let query = self.password_search_input.read(cx).value().to_string();
+        self.passwords_seq = self.passwords_seq.wrapping_add(1);
+        let seq = self.passwords_seq;
+        self.passwords_loading = true;
+        if probe_clis {
+            self.confirm_delete_credential = None;
+            self.confirm_delete_all_passwords = false;
+        }
+        cx.notify();
+        self.passwords_load_task = Some(cx.spawn(async move |this, cx| {
+            let (provider, statuses, overview) = cx
+                .background_executor()
+                .spawn(async move {
+                    let provider = probe_clis.then(|| runtime.vault_provider());
+                    let statuses = probe_clis.then(probe_external_vault_clis);
+                    let overview = runtime
+                        .passwords()
+                        .overview(&query)
+                        .map_err(|e| e.to_string());
+                    (provider, statuses, overview)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.passwords_seq != seq {
+                    return;
+                }
+                if let Some(p) = provider {
+                    this.vault_provider = p;
+                }
+                if let Some(s) = statuses {
+                    this.cli_statuses = s;
+                }
+                match overview {
+                    Ok(ov) => {
+                        this.passwords_overview = Some(ov);
+                        this.passwords_error = None;
+                    }
+                    Err(err) => this.passwords_error = Some(err),
+                }
+                this.passwords_loading = false;
+                this.passwords_load_task = None;
+                cx.notify();
+            });
+        }));
+    }
+
+    pub(super) fn select_vault_provider(
+        &mut self,
+        provider: ExternalVaultProvider,
+        cx: &mut Context<Self>,
+    ) {
+        if provider != ExternalVaultProvider::LocalOnly
+            && !self
+                .cli_statuses
+                .iter()
+                .any(|s| s.provider == provider && s.available)
+        {
+            self.push_pw_toast(
+                format!(
+                    "{} CLI was not detected on PATH. Install it before relying on external autofill.",
+                    provider.label()
+                ),
+                true,
+                cx,
+            );
+        }
+        self.vault_provider = provider;
+        match self.state.read(cx).runtime.set_vault_provider(provider) {
+            Ok(()) => self.push_pw_toast(
+                format!("Autofill provider: {}", provider.label()),
+                false,
+                cx,
+            ),
+            Err(err) => self.push_pw_toast(err, true, cx),
+        }
+        cx.notify();
+    }
+
+    pub(super) fn run_vault_op(
+        &mut self,
+        work: impl FnOnce(BackendRuntime) -> Result<(), String> + Send + 'static,
+        ok_msg: &'static str,
+        clear_csv: bool,
+        refresh: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.passwords_op_busy {
+            return;
+        }
+        let runtime = self.state.read(cx).runtime.clone();
+        self.confirm_delete_credential = None;
+        self.confirm_delete_all_passwords = false;
+        self.passwords_op_busy = true;
+        cx.notify();
+        self.passwords_op_task = Some(cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move { work(runtime) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.passwords_op_busy = false;
+                this.passwords_op_task = None;
+                match res {
+                    Ok(()) => {
+                        if clear_csv {
+                            this.passwords_can_delete_csv = false;
+                        }
+                        this.push_pw_toast(ok_msg, false, cx);
+                        if refresh {
+                            this.refresh_passwords_overview(cx);
+                        } else {
+                            cx.notify();
+                        }
+                    }
+                    Err(err) => {
+                        if clear_csv {
+                            this.passwords_can_delete_csv = false;
+                        }
+                        this.push_pw_toast(err, true, cx);
+                        cx.notify();
+                    }
+                }
+            });
+        }));
+    }
+
+    pub(super) fn push_pw_toast(
+        &self,
+        msg: impl Into<String>,
+        is_error: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let text = msg.into();
+        self.state.update(cx, |s, cx| {
+            s.push_toast(text, is_error);
+            cx.notify();
+        });
     }
 }

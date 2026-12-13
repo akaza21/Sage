@@ -187,7 +187,16 @@ pub fn enrich_installed_harness_versions_each_with_sources(
 ) -> Vec<(InstalledHarness, DiscoverySource)> {
     let identities = present
         .iter()
-        .filter_map(|(harness, _)| display_file_identity(&harness.executable))
+        .filter_map(|(harness, source)| {
+            let is_override = *source == DiscoverySource::Override;
+            let target = known_harness_spec(harness.id).and_then(|spec| {
+                probe_target_for_source(spec.executable, &harness.executable, is_override)
+            });
+            target
+                .as_deref()
+                .and_then(display_file_identity)
+                .or_else(|| display_file_identity(&harness.executable))
+        })
         .collect::<HashSet<_>>();
     cache.retain(&identities);
     let source_by_id: HashMap<&'static str, DiscoverySource> = present

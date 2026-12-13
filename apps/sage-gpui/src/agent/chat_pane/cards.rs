@@ -260,10 +260,12 @@ pub(super) fn render_tool_group(
         return render_one(group.items[0]);
     }
     let group_live = ctx.live || group.items.iter().any(|it| is_tool_live(it.tool_state));
-    // Auto-show the active running rows in real time while a group is live so users always see
-    // the exact file being read/written or command running without needing to click expand.
-    let user_toggled = pane_ref.expanded_tool_groups.contains(&group_key);
-    let open = user_toggled || group_live;
+    // Auto-show active running rows in real time while still letting the user collapse them.
+    let open = if group_live {
+        !pane_ref.collapsed_live_tool_groups.contains(&group_key)
+    } else {
+        pane_ref.expanded_tool_groups.contains(&group_key)
+    };
     let label = group_summary_label(group, group_live);
     let hover = palette.row_hover;
     let (toggle_pane, toggle_key) = (pane.clone(), group_key.clone());
@@ -278,11 +280,11 @@ pub(super) fn render_tool_group(
         palette.text_secondary
     };
 
-    let mut box_el = v_flex().gap(px(2.0)).child(
+    let mut box_el = v_flex().w_full().min_w_0().gap(px(2.0)).child(
         h_flex()
             .id(SharedString::from(group_key))
             .h(px(26.0))
-            .px(px(6.0))
+            .px(px(4.0))
             .gap(px(7.0))
             .items_center()
             .rounded(px(6.0))
@@ -290,7 +292,11 @@ pub(super) fn render_tool_group(
             .hover(move |s| s.bg(hover))
             .on_click(move |_, _, cx| {
                 toggle_pane.update(cx, |this, cx| {
-                    if !this.expanded_tool_groups.remove(&toggle_key) {
+                    if group_live {
+                        if !this.collapsed_live_tool_groups.remove(&toggle_key) {
+                            this.collapsed_live_tool_groups.insert(toggle_key.clone());
+                        }
+                    } else if !this.expanded_tool_groups.remove(&toggle_key) {
                         this.expanded_tool_groups.insert(toggle_key.clone());
                     }
                     cx.notify();
@@ -298,7 +304,7 @@ pub(super) fn render_tool_group(
             })
             .child(
                 Icon::new(family_icon(group.family))
-                    .size(px(13.5))
+                    .size(px(14.0))
                     .text_color(if group_live {
                         palette.accent
                     } else {
@@ -329,15 +335,16 @@ pub(super) fn render_tool_group(
     );
     if open {
         let mut inner = v_flex()
-            .ml(px(8.0))
-            .pl(px(12.0))
+            .flex_1()
+            .min_w_0()
+            .pl(px(13.5))
             .border_l_1()
             .border_color(palette.hairline)
             .gap(px(3.0));
         for item in &group.items {
             inner = inner.child(render_one(item));
         }
-        box_el = box_el.child(inner);
+        box_el = box_el.child(h_flex().w_full().min_w_0().pl(px(10.5)).child(inner));
     }
     box_el.into_any_element()
 }

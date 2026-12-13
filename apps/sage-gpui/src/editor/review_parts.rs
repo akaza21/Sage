@@ -3,7 +3,7 @@
 use gpui::{AnyElement, App, Entity, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Icon, IconName, Sizable as _, h_flex};
-use sage_acp_store::ItemContent;
+use sage_acp_store::{ItemContent, TextRole};
 use sage_ui_model::{EditorChatPopoverMode, EditorReviewIntent};
 
 use crate::state::{ComposerContextChip, WorkbenchState};
@@ -162,7 +162,7 @@ pub(super) fn resolve_latest_turn_summary(st: &WorkbenchState, chat_id: &str) ->
             reply: "No loaded turn summary yet.".into(),
         };
     };
-    let Some(turn) = loaded.page.turns.as_slice().last() else {
+    let Some(turn) = loaded.page.turns.as_slice().first() else {
         return TurnSummary {
             prompt: None,
             reply: "Chat has no turns yet.".into(),
@@ -171,8 +171,15 @@ pub(super) fn resolve_latest_turn_summary(st: &WorkbenchState, chat_id: &str) ->
     let (mut prompt, mut reply) = (None, None);
     for item in turn.items.as_slice() {
         match &item.content {
-            ItemContent::UserPrompt { text } => prompt = Some(truncate_chars(text.as_str(), 180)),
-            ItemContent::Text { text, .. } => reply = Some(truncate_chars(text.as_str(), 420)),
+            ItemContent::UserPrompt { text }
+            | ItemContent::Text {
+                role: TextRole::User,
+                text,
+            } => prompt = Some(truncate_chars(text.as_str(), 180)),
+            ItemContent::Text {
+                role: TextRole::Assistant,
+                text,
+            } => reply = Some(truncate_chars(text.as_str(), 420)),
             ItemContent::Error { message, .. } if reply.is_none() => {
                 reply = Some(format!("Error: {}", truncate_chars(message.as_str(), 240)));
             }
@@ -180,7 +187,7 @@ pub(super) fn resolve_latest_turn_summary(st: &WorkbenchState, chat_id: &str) ->
         }
     }
     let reply = reply.unwrap_or_else(|| {
-        if loaded.view.turns.last().is_some_and(|t| t.running) {
+        if loaded.view.turns.first().is_some_and(|t| t.running) {
             "Agent is working on this turn…".into()
         } else {
             "Latest turn completed with file changes.".into()

@@ -83,6 +83,7 @@ pub struct AdmittedClaudeSdkBinding {
     byte_len: u64,
     binding_digest: [u8; 32],
     binding_digest_hex: String,
+    config_dir: Option<String>,
     #[cfg(all(windows, feature = "fixture", debug_assertions))]
     fixture: Option<sage_acp_core::FixtureSelection>,
 }
@@ -104,7 +105,10 @@ fn version_characterisation(version: &str) -> HarnessCharacterisation {
 }
 
 impl AdmittedClaudeSdkBinding {
-    fn admit(installed: &InstalledHarness) -> Result<Self, ClaudeSdkAdmissionUnavailable> {
+    fn admit(
+        installed: &InstalledHarness,
+        config_dir: Option<String>,
+    ) -> Result<Self, ClaudeSdkAdmissionUnavailable> {
         let version = installed
             .version
             .clone()
@@ -133,12 +137,15 @@ impl AdmittedClaudeSdkBinding {
         let byte_len = std::fs::metadata(&executable)
             .map_err(|_| ClaudeSdkAdmissionUnavailable::Unreadable)?
             .len();
-        let binding_digest: [u8; 32] = Sha256::new()
-            .chain_update(BINDING_DIGEST_DOMAIN)
-            .chain_update(version.as_bytes())
-            .chain_update(sha256)
-            .finalize()
-            .into();
+        let mut digest = Sha256::new();
+        digest.update(BINDING_DIGEST_DOMAIN);
+        digest.update(version.as_bytes());
+        digest.update(sha256);
+        if let Some(dir) = config_dir.as_deref() {
+            digest.update(b":cfg:");
+            digest.update(dir.as_bytes());
+        }
+        let binding_digest: [u8; 32] = digest.finalize().into();
         Ok(Self {
             launcher: installed.executable.clone(),
             executable,
@@ -148,6 +155,7 @@ impl AdmittedClaudeSdkBinding {
             byte_len,
             binding_digest_hex: hex(&binding_digest),
             binding_digest,
+            config_dir,
             #[cfg(all(windows, feature = "fixture", debug_assertions))]
             fixture: None,
         })
@@ -164,6 +172,7 @@ impl AdmittedClaudeSdkBinding {
             byte_len: 1,
             binding_digest: [7; 32],
             binding_digest_hex: hex(&[7; 32]),
+            config_dir: None,
             #[cfg(all(windows, feature = "fixture", debug_assertions))]
             fixture: None,
         }
@@ -226,7 +235,7 @@ impl AdmittedClaudeSdkBinding {
             self.sha256,
             self.byte_len,
         );
-        let mut environment = launch_environment();
+        let mut environment = self.effective_launch_environment();
         let config = super::fork::config_directory(&environment);
         environment.extend(SESSION_ENVIRONMENT.map(|(key, value)| (key.into(), value.into())));
         let mut args = session.args(config.as_deref())?;
@@ -251,12 +260,21 @@ impl AdmittedClaudeSdkBinding {
 }
 
 impl AdmittedClaudeSdkBinding {
+    pub fn effective_launch_environment(&self) -> Vec<(OsString, OsString)> {
+        let mut env = launch_environment();
+        if let Some(dir) = self.config_dir.as_deref().filter(|s| !s.is_empty()) {
+            env.retain(|(key, _)| key != "CLAUDE_CONFIG_DIR");
+            env.push((OsString::from("CLAUDE_CONFIG_DIR"), OsString::from(dir)));
+        }
+        env
+    }
+
     pub fn config_directory(&self) -> Option<PathBuf> {
         #[cfg(all(windows, feature = "fixture", debug_assertions))]
         if let Some(selection) = &self.fixture {
             return Some(selection.durable_dir.clone());
         }
-        super::fork::config_directory(&launch_environment())
+        super::fork::config_directory(&self.effective_launch_environment())
     }
 }
 
@@ -284,6 +302,7 @@ enum RegistrationState {
 #[derive(Debug)]
 pub struct ClaudeSdkBindingRegistration {
     state: Mutex<RegistrationState>,
+    config_dir: Mutex<Option<String>>,
     fixture_only: bool,
 }
 
@@ -291,15 +310,31 @@ impl ClaudeSdkBindingRegistration {
     pub fn startup() -> Self {
         Self {
             state: Mutex::new(RegistrationState::Pending),
+            config_dir: Mutex::new(None),
             fixture_only: false,
         }
+    }
+
+    pub fn set_config_dir(&self, dir: Option<String>) {
+        *self
+            .config_dir
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = dir;
+    }
+
+    fn current_config_dir(&self) -> Option<String> {
+        self.config_dir
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     pub fn apply_discovery(&self, installed: Option<&InstalledHarness>) {
         if self.fixture_only {
             return;
         }
-        *self.lock_state() = match installed.map(AdmittedClaudeSdkBinding::admit) {
+        let cfg = self.current_config_dir();
+        *self.lock_state() = match installed.map(|h| AdmittedClaudeSdkBinding::admit(h, cfg)) {
             None => RegistrationState::Unavailable(ClaudeSdkAdmissionUnavailable::Absent),
             Some(Ok(binding)) => RegistrationState::Admitted(Arc::new(binding)),
             Some(Err(reason)) => RegistrationState::Unavailable(reason),
@@ -321,11 +356,14 @@ impl ClaudeSdkBindingRegistration {
             return Err(drift);
         }
         let version = sage_acp_core::revalidate_harness_version("claude-code", &binding.launcher);
-        let readmitted = AdmittedClaudeSdkBinding::admit(&InstalledHarness {
-            id: "claude-code",
-            executable: binding.launcher.clone(),
-            version,
-        })
+        let readmitted = AdmittedClaudeSdkBinding::admit(
+            &InstalledHarness {
+                id: "claude-code",
+                executable: binding.launcher.clone(),
+                version,
+            },
+            self.current_config_dir(),
+        )
         .map(Arc::new)?;
         let mut state = self.lock_state();
         match &*state {

@@ -203,6 +203,7 @@ impl DiffTabView {
                                     .is_some_and(|p| p.id == expected_pid)
                             {
                                 st.repositories = repo;
+                                st.git_revision = st.git_revision.wrapping_add(1);
                             }
                             st.push_toast(format!("{action} {rel}"), false);
                             cx.notify();

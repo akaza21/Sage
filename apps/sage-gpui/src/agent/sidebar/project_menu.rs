@@ -15,6 +15,7 @@ pub(super) fn render_project_menu(
     pid: &str,
     name: &str,
     confirm: bool,
+    anchor: (f32, f32),
     state: &Entity<WorkbenchState>,
     sidebar: &Entity<AgentSidebar>,
     palette: SagePalette,
@@ -78,6 +79,7 @@ pub(super) fn render_project_menu(
         project_id: pid.to_owned(),
         project_name: name.to_owned(),
         confirm_remove: true,
+        anchor,
     };
 
     box_el

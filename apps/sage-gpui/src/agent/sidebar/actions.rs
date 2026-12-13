@@ -99,7 +99,9 @@ pub(super) fn archive_chat_with_undo(
             if s.active_chat_id.as_deref() == Some(cid) {
                 s.active_chat_id = None;
             }
-            s.close_split_slot(cid, cx);
+            s.clear_project_split_if_contains(pid, cid);
+            s.prune_chat_from_history(cid);
+            s.clear_review_if_chat(cid);
             s.purge_chat_ephemeral_state(cid);
             s.undo_archive = Some(ArchivedUndo {
                 project_id: pid.to_owned(),
@@ -121,6 +123,9 @@ pub(super) fn restore_archived_chat(
     state.update(cx, |s, cx| {
         match s.runtime.restore_chat(pid, cid) {
             Ok(()) => {
+                if s.undo_archive.as_ref().is_some_and(|u| u.chat_id == cid) {
+                    s.undo_archive = None;
+                }
                 s.reload_bootstrap();
                 s.push_toast("Chat restored", false);
             }
@@ -140,6 +145,8 @@ pub(super) fn delete_archived_chat_confirmed(
         match s.runtime.delete_archived_chat(pid, cid) {
             Ok(()) => {
                 s.purge_chat_ephemeral_state(cid);
+                s.prune_chat_from_history(cid);
+                s.clear_review_if_chat(cid);
                 if s.undo_archive.as_ref().is_some_and(|u| u.chat_id == cid) {
                     s.undo_archive = None;
                 }
@@ -159,13 +166,36 @@ pub(super) fn remove_project_with_cleanup(
     cx: &mut App,
 ) {
     state.update(cx, |s, cx| {
+        let chat_ids: Vec<String> = s
+            .projects
+            .iter()
+            .find(|p| p.id == pid)
+            .map(|p| {
+                p.rail_chats
+                    .iter()
+                    .map(|c| c.id.clone())
+                    .chain(p.rail_archived.iter().map(|c| c.id.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
         match s.runtime.database().clean_up(pid, CleanupScope::Project) {
             Ok(out) => {
                 if let Some(reason) = out.refusal {
                     s.push_toast(format!("Remove incomplete: {reason}"), true);
                 } else {
+                    for cid in &chat_ids {
+                        s.purge_chat_ephemeral_state(cid);
+                        s.prune_chat_from_history(cid);
+                        s.clear_review_if_chat(cid);
+                    }
+                    s.prune_project_editor_state(pid);
+                    let _ = s.runtime.settings().clear_agent_chat_split(pid);
+                    if s.undo_archive.as_ref().is_some_and(|u| u.project_id == pid) {
+                        s.undo_archive = None;
+                    }
                     if s.active_project.as_ref().map(|p| p.id.as_str()) == Some(pid) {
                         s.active_chat_id = None;
+                        s.split_chats = None;
                     }
                     s.reload_bootstrap();
                     s.push_toast(format!("Removed {name}"), false);

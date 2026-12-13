@@ -55,6 +55,7 @@ pub(super) fn render_custom_acp_section(
                         busy,
                         palette,
                         cx.listener(|this, _, _, cx| {
+                            this.editing_custom_acp_id = None;
                             this.custom_acp_form_open = true;
                             cx.notify();
                         }),
@@ -63,11 +64,9 @@ pub(super) fn render_custom_acp_section(
         )
         .children(agents.iter().map(|agent| {
             let agent_id = agent.id.clone();
-            let args_text = if agent.args.is_empty() {
-                None
-            } else {
-                Some(agent.args.join(" "))
-            };
+            let agent_for_edit = agent.clone();
+            let args_text = (!agent.args.is_empty()).then(|| agent.args.join(" "));
+            let env_text = (!agent.env.is_empty()).then(|| agent.env.join(", "));
             subcard(palette)
                 .gap_1p5()
                 .child(
@@ -82,16 +81,35 @@ pub(super) fn render_custom_acp_section(
                                 .text_color(palette.text_primary)
                                 .child(agent.name.clone()),
                         )
-                        .child(action_button(
-                            format!("custom-acp-del-{}", agent.id),
-                            if busy { "Working…" } else { "Remove" },
-                            IconName::Delete,
-                            busy,
-                            palette,
-                            cx.listener(move |this, _, _, cx| {
-                                this.remove_custom_acp_agent(agent_id.clone(), cx);
-                            }),
-                        )),
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .child(action_button(
+                                    format!("custom-acp-edit-{}", agent.id),
+                                    "Edit",
+                                    IconName::Settings2,
+                                    busy,
+                                    palette,
+                                    cx.listener(move |this, _, window, cx| {
+                                        this.edit_custom_acp_agent(
+                                            agent_for_edit.clone(),
+                                            window,
+                                            cx,
+                                        );
+                                    }),
+                                ))
+                                .child(action_button(
+                                    format!("custom-acp-del-{}", agent.id),
+                                    if busy { "Working…" } else { "Remove" },
+                                    IconName::Delete,
+                                    busy,
+                                    palette,
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.remove_custom_acp_agent(agent_id.clone(), cx);
+                                    }),
+                                )),
+                        ),
                 )
                 .child(meta_kv(
                     "Executable",
@@ -101,6 +119,9 @@ pub(super) fn render_custom_acp_section(
                 ))
                 .when_some(args_text, |el, args| {
                     el.child(meta_kv("Arguments", args, palette, mono))
+                })
+                .when_some(env_text, |el, env| {
+                    el.child(meta_kv("Env Vars", env, palette, mono))
                 })
         }))
         .when(view.custom_acp_form_open, |col| {
@@ -112,7 +133,11 @@ pub(super) fn render_custom_acp_section(
                             .text_xs()
                             .font_semibold()
                             .text_color(palette.text_primary)
-                            .child("New Custom ACP Agent"),
+                            .child(if view.editing_custom_acp_id.is_some() {
+                                "Edit Custom ACP Agent"
+                            } else {
+                                "New Custom ACP Agent"
+                            }),
                     )
                     .child(divider(palette))
                     .child(field_box(
@@ -193,6 +218,7 @@ pub(super) fn render_custom_acp_section(
                                 false,
                                 palette,
                                 cx.listener(|this, _, _, cx| {
+                                    this.editing_custom_acp_id = None;
                                     this.custom_acp_form_open = false;
                                     cx.notify();
                                 }),

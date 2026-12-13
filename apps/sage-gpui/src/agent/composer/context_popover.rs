@@ -1,6 +1,9 @@
 //! Context window (`% left`) usage model and `300px` breakdown popover.
 
-use gpui::{AnyElement, FontWeight, IntoElement, ParentElement, Styled, div, px, relative};
+use gpui::{
+    AnyElement, FontWeight, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder as _,
+    px, relative,
+};
 use gpui_component::h_flex;
 
 use super::popovers::popover_shell;
@@ -31,6 +34,7 @@ pub(super) fn compute_context_usage(
     loaded: Option<&LoadedChat>,
     attachments: &[ComposerAttachment],
     chips: &[ComposerContextChip],
+    fallback_window: Option<u32>,
 ) -> ContextUsage {
     // `turns` is newest-first; take the most recent turn with usage data.
     let usage = loaded.and_then(|c| {
@@ -46,7 +50,10 @@ pub(super) fn compute_context_usage(
         input_tokens: usage.map(|u| u.input_tokens).unwrap_or(0),
         output_tokens: usage.map(|u| u.output_tokens).unwrap_or(0),
         attached_tokens: (bytes / 4) as u64,
-        window_tokens: usage.and_then(|u| u.context_window).map(u64::from),
+        window_tokens: usage
+            .and_then(|u| u.context_window)
+            .or(fallback_window)
+            .map(u64::from),
     }
 }
 
@@ -105,6 +112,7 @@ pub(super) fn render_context_popover(usage: &ContextUsage, palette: &SagePalette
         );
 
     if let Some(cap) = usage.window_tokens.filter(|&w| w > 0) {
+        let denom = cap.max(used).max(1) as f32;
         let mut bar = h_flex()
             .h(px(7.0))
             .rounded_full()
@@ -113,7 +121,7 @@ pub(super) fn render_context_popover(usage: &ContextUsage, palette: &SagePalette
             .my(px(8.0));
         for (_, count, color) in &rows[..3] {
             if *count > 0 {
-                let frac = (*count).min(cap) as f32 / cap as f32;
+                let frac = (*count as f32 / denom).clamp(0.0, 1.0);
                 bar = bar.child(div().h_full().w(relative(frac)).bg(*color));
             }
         }
@@ -156,4 +164,40 @@ fn fmt_tokens(tokens: u64) -> String {
     } else {
         tokens.to_string()
     }
+}
+
+pub(super) fn render_context_ring(pct: u8, palette: SagePalette) -> impl IntoElement {
+    let track = if palette.is_dark {
+        gpui::hsla(0.0, 0.0, 1.0, 0.22)
+    } else {
+        gpui::hsla(240.0 / 360.0, 0.05, 0.15, 0.20)
+    };
+    let fill = if pct >= 85 {
+        palette.danger
+    } else if pct >= 65 {
+        palette.warning
+    } else if palette.is_dark {
+        palette.text_body
+    } else {
+        palette.text_secondary
+    };
+    div()
+        .relative()
+        .size(px(14.0))
+        .child(
+            gpui::svg()
+                .path(crate::theme::context_ring_track_svg_path())
+                .size(px(14.0))
+                .text_color(track),
+        )
+        .when(pct > 0, |d| {
+            d.child(
+                div().absolute().inset_0().child(
+                    gpui::svg()
+                        .path(crate::theme::context_ring_fill_svg_path(pct))
+                        .size(px(14.0))
+                        .text_color(fill),
+                ),
+            )
+        })
 }

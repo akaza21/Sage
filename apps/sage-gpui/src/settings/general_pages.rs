@@ -1,8 +1,12 @@
 //! Editor, Chats, and Data pages for the 10-page unified `SettingsView`.
 
+use std::collections::BTreeMap;
+
 use gpui::{AnyElement, ClipboardItem, Context, IntoElement, ParentElement, Styled, div};
 use gpui_component::{ActiveTheme as _, IconName, StyledExt as _, h_flex, v_flex};
+use sage_domain::chat::{AGENT_SIDEBAR_BOUNDS, EDITOR_TOOL_RAIL_BOUNDS, WorkbenchWindowMode};
 use sage_workbench_store::EditorValue;
+use serde_json::json;
 
 use super::SettingsView;
 use super::ui::{
@@ -124,8 +128,10 @@ pub(super) fn render_editor(
                         "editor-status-bar-switch",
                         show_status_bar,
                         palette,
-                        cx.listener(|this, _, _, cx| {
-                            this.toggle_state_bool(|s| &mut s.show_editor_status_bar, cx);
+                        cx.listener(move |this, _, _, cx| {
+                            this.state.update(cx, |s, cx| {
+                                s.set_show_editor_status_bar(!show_status_bar, cx);
+                            });
                         }),
                     ),
                 )),
@@ -203,7 +209,11 @@ pub(super) fn render_chats(
                         show_timestamps,
                         palette,
                         cx.listener(|this, _, _, cx| {
-                            this.toggle_state_bool(|s| &mut s.sidebar_show_timestamps, cx);
+                            this.state.update(cx, |s, cx| {
+                                s.sidebar_show_timestamps = !s.sidebar_show_timestamps;
+                                s.persist_agent_rail_view();
+                                cx.notify();
+                            });
                         }),
                     ),
                 ))
@@ -217,7 +227,11 @@ pub(super) fn render_chats(
                         show_badges,
                         palette,
                         cx.listener(|this, _, _, cx| {
-                            this.toggle_state_bool(|s| &mut s.sidebar_show_badges, cx);
+                            this.state.update(cx, |s, cx| {
+                                s.sidebar_show_badges = !s.sidebar_show_badges;
+                                s.persist_agent_rail_view();
+                                cx.notify();
+                            });
                         }),
                     ),
                 ))
@@ -231,7 +245,11 @@ pub(super) fn render_chats(
                         auto_pin,
                         palette,
                         cx.listener(|this, _, _, cx| {
-                            this.toggle_state_bool(|s| &mut s.sidebar_auto_pin, cx);
+                            this.state.update(cx, |s, cx| {
+                                s.sidebar_auto_pin = !s.sidebar_auto_pin;
+                                s.persist_agent_rail_view();
+                                cx.notify();
+                            });
                         }),
                     ),
                 )),
@@ -247,8 +265,9 @@ pub(super) fn render_data(
     let mono = cx.theme().mono_font_family.clone();
     let profile_dir = view.profile_dir.clone();
     let copy_dir = profile_dir.clone();
-    let db_path = format!("{profile_dir}\\sage.db");
-    let settings_db = format!("{profile_dir}\\settings.db");
+    let profile_path = std::path::Path::new(&profile_dir);
+    let db_path = profile_path.join("sage.db").display().to_string();
+    let settings_db = profile_path.join("settings.db").display().to_string();
 
     v_flex()
         .gap_4()
@@ -303,4 +322,66 @@ pub(super) fn render_data(
             ),
         )))
         .into_any_element()
+}
+
+impl SettingsView {
+    pub(super) fn set_editor_int(&mut self, key: &str, value: i64, cx: &mut Context<Self>) {
+        let mut patch = BTreeMap::new();
+        patch.insert(key.to_owned(), json!(value));
+        self.apply_editor_patch(patch, cx);
+    }
+
+    pub(super) fn set_editor_bool(&mut self, key: &str, value: bool, cx: &mut Context<Self>) {
+        let mut patch = BTreeMap::new();
+        patch.insert(key.to_owned(), json!(value));
+        self.apply_editor_patch(patch, cx);
+    }
+
+    fn apply_editor_patch(
+        &mut self,
+        patch: BTreeMap<String, serde_json::Value>,
+        cx: &mut Context<Self>,
+    ) {
+        let runtime = self.state.read(cx).runtime.clone();
+        match runtime.settings().set_editor_settings(&patch) {
+            Ok(updated) => {
+                self.editor_settings = updated.clone();
+                self.state.update(cx, |s, cx| {
+                    s.editor_settings = updated;
+                    s.editor_settings_revision = s.editor_settings_revision.wrapping_add(1);
+                    cx.notify();
+                });
+                cx.notify();
+            }
+            Err(err) => self.push_pw_toast(format!("Editor setting failed: {err}"), true, cx),
+        }
+    }
+
+    pub(super) fn set_title_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        let mut next = self.title_prefs.clone();
+        next.enabled = enabled;
+        let runtime = self.state.read(cx).runtime.clone();
+        match runtime.settings().set_title_preferences(next) {
+            Ok(saved) => {
+                self.title_prefs = saved;
+                cx.notify();
+            }
+            Err(err) => {
+                self.push_pw_toast(format!("Failed to save title setting: {err}"), true, cx)
+            }
+        }
+    }
+
+    pub(super) fn reset_workbench_layout(&mut self, cx: &mut Context<Self>) {
+        self.state.update(cx, |s, cx| {
+            s.agent_sidebar_width = f32::from(AGENT_SIDEBAR_BOUNDS.1);
+            s.editor_tool_rail_width = f32::from(EDITOR_TOOL_RAIL_BOUNDS.1);
+            s.agent_right_pane_width = None;
+            s.set_right_pane(false, false, cx);
+            s.set_window_mode(WorkbenchWindowMode::Agent, cx);
+            s.persist_layout();
+            cx.notify();
+        });
+        self.push_pw_toast("Workbench layout reset to defaults.", false, cx);
+    }
 }

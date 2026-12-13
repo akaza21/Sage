@@ -299,7 +299,7 @@ fn render_vault_card(
                     "passwords-import-csv",
                     if view.passwords_importing { "Importing..." } else { "Import CSV" },
                     IconName::FolderOpen,
-                    !local_supported || view.passwords_importing,
+                    !local_supported || view.passwords_importing || view.passwords_op_busy,
                     palette,
                     cx.listener(|this, _, _, cx| this.import_passwords_csv(cx)),
                 ))
@@ -324,9 +324,12 @@ fn render_vault_card(
             ))
         })
         .when(local_supported && entries.is_empty() && !view.passwords_loading, |el| {
-            el.child(div().py_2().text_xs().text_color(palette.text_muted).child(
-                "No saved passwords match. Import a browser CSV to populate the encrypted vault.",
-            ))
+            let empty_msg = if total == 0 {
+                "Your local encrypted vault is empty. Import a browser CSV to add saved passwords."
+            } else {
+                "No saved passwords match your filter."
+            };
+            el.child(div().py_2().text_xs().text_color(palette.text_muted).child(empty_msg))
         })
         .children(entries.iter().enumerate().map(|(idx, entry)| {
             let confirming = view.confirm_delete_credential.as_deref() == Some(entry.id.as_str());

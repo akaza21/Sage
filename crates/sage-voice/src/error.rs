@@ -58,4 +58,8 @@ pub enum VoiceError {
     StartStdinThread(#[source] io::Error),
     #[error("voice worker stdout write failed: {0}")]
     WriteStdoutFrame(#[source] io::Error),
+    #[error("Download cancelled.")]
+    DownloadCancelled,
+    #[error("{0}")]
+    DownloadFailed(String),
 }

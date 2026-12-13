@@ -108,6 +108,10 @@ impl BackendRuntime {
             .profile_dir
             .join(sage_workbench_store::PINNED_APPS_FILE_NAME);
         let store = PinnedAppStore::open(&path);
+        let (scope, scoped_pid) = match project_id.filter(|s| !s.is_empty()) {
+            Some(pid) => (PinnedAppScope::Project, Some(pid.to_owned())),
+            None => (PinnedAppScope::Global, None),
+        };
         let record = PinnedAppRecord {
             id: format!("app-{}", Uuid::new_v4()),
             title: sanitize_pinned_app_title(title, fallback_host),
@@ -115,8 +119,8 @@ impl BackendRuntime {
             allowed_origin,
             icon_kind: PinnedAppIconKind::Monogram,
             icon_value: title.chars().next().map(|c| c.to_uppercase().to_string()),
-            scope: PinnedAppScope::Global,
-            project_id: None,
+            scope,
+            project_id: scoped_pid,
             agent_access: default_access_for_url(&parsed),
             keep_alive: false,
             sort_order: 0,
@@ -126,6 +130,7 @@ impl BackendRuntime {
         store
             .insert(record)
             .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
+        self.emit(BackendEvent::PinnedAppsChanged);
         store
             .list_for_project(project_id)
             .map_err(|e| AppError::InvalidRequest(e.to_string()))
@@ -144,6 +149,7 @@ impl BackendRuntime {
         store
             .delete(id)
             .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
+        self.emit(BackendEvent::PinnedAppsChanged);
         store
             .list_for_project(project_id)
             .map_err(|e| AppError::InvalidRequest(e.to_string()))

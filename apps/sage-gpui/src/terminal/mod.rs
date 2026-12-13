@@ -42,6 +42,7 @@ pub struct TerminalDock {
     pub(super) viewport_rows: u16,
     pub(super) next_tab_id: usize,
     pub(super) pending_focus: bool,
+    pub(super) queued_command: Option<String>,
     was_open: bool,
     _subscriptions: Vec<Subscription>,
 }
@@ -67,16 +68,21 @@ impl TerminalDock {
         let focus_sub = cx.on_focus(&focus_handle, window, |_, _, cx| cx.notify());
         let blur_sub = cx.on_blur(&focus_handle, window, |_, _, cx| cx.notify());
         let state_sub = cx.observe(&state, |this, state, cx| {
-            let snap = state.read(cx);
-            if snap.terminal_open && !this.was_open {
+            let (terminal_open, has_pending_cmd) = {
+                let snap = state.read(cx);
+                (snap.terminal_open, snap.pending_terminal_command.is_some())
+            };
+            if has_pending_cmd {
+                let taken = state.update(cx, |s, _| s.pending_terminal_command.take());
+                if let Some(pending) = taken {
+                    this.run_command(pending.command, cx);
+                }
+            }
+            if terminal_open && !this.was_open {
                 this.pending_focus = true;
             }
-            this.was_open = snap.terminal_open;
-            if snap.terminal_open
-                && this.sessions.is_empty()
-                && !this.spawning
-                && snap.active_project.is_some()
-            {
+            this.was_open = terminal_open;
+            if terminal_open && this.sessions.is_empty() && !this.spawning {
                 this.spawn_session(cx);
             }
             cx.notify();
@@ -94,6 +100,7 @@ impl TerminalDock {
             viewport_rows: DEFAULT_ROWS,
             next_tab_id: 1,
             pending_focus: was_open,
+            queued_command: None,
             was_open,
             _subscriptions: vec![key_sub, focus_sub, blur_sub, state_sub],
         }
@@ -266,6 +273,30 @@ impl TerminalDock {
         if let Some(tab) = self.active_tab_mut() {
             tab.term.scroll_display(Scroll::Bottom);
             cx.notify();
+        }
+    }
+
+    pub(super) fn run_command(&mut self, command: String, cx: &mut Context<Self>) {
+        let trimmed = command.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        self.pending_focus = true;
+        if let Some(tab) = self.active_tab_mut().filter(|t| !t.ended) {
+            let mut payload = trimmed.as_bytes().to_vec();
+            payload.push(b'\r');
+            if tab.term.grid().display_offset() > 0 {
+                tab.term.scroll_display(Scroll::Bottom);
+            }
+            if !tab.pty.write_bytes(payload) {
+                self.notify_input_buffer_full(cx);
+            }
+            cx.notify();
+            return;
+        }
+        self.queued_command = Some(trimmed.to_owned());
+        if !self.spawning {
+            self.spawn_session(cx);
         }
     }
 }

@@ -77,8 +77,7 @@ pub(super) fn render_active_chats(
     p: &SagePalette,
 ) -> Option<Div> {
     let chats: Vec<(String, String, String)> = s
-        .projects
-        .iter()
+        .all_chat_containers()
         .flat_map(|proj| {
             proj.rail_chats.iter().map(move |c| {
                 (

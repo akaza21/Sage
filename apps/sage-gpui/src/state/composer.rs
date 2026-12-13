@@ -40,10 +40,6 @@ pub fn access_mode_label(mode: SessionAccessMode) -> &'static str {
 }
 
 /// Resolves the effective ACP access mode against a harness's admitted modes.
-///
-/// When `requested` is `None`, selects the harness's native fallback default.
-/// When `requested` is `Some(mode)` (or `plan_mode` is enabled), never silently
-/// widens a restrictive choice into a broader mode such as `Auto` or `FullAccess`.
 pub fn resolve_harness_access_mode(
     admitted: &[AccessModeCapability],
     requested: Option<SessionAccessMode>,
@@ -91,21 +87,39 @@ pub fn resolve_harness_access_mode(
 }
 
 impl WorkbenchState {
+    pub fn next_attachment_id(&mut self) -> String {
+        let id = self.next_attach_id;
+        self.next_attach_id += 1;
+        format!("att-{id}")
+    }
+
     pub fn effective_access_mode(&self, plan_mode: bool) -> SessionAccessMode {
+        let key = self.active_chat_id.as_deref().unwrap_or(DRAFT_CHAT_KEY);
+        self.effective_access_mode_for(key, plan_mode)
+    }
+
+    pub fn effective_access_mode_for(&self, chat_key: &str, plan_mode: bool) -> SessionAccessMode {
+        let sel = self.selection_for_chat(chat_key);
         let admitted = self
-            .selected_harness()
+            .harness_for_chat(chat_key)
             .map(|h| h.access_modes.as_slice())
             .unwrap_or(&[]);
-        resolve_harness_access_mode(admitted, self.selected_access_mode, plan_mode)
+        resolve_harness_access_mode(admitted, sel.access_mode, plan_mode)
     }
 
     pub fn effective_access_label(&self) -> String {
-        let mode = self.effective_access_mode(false);
-        self.selected_harness()
+        let key = self.active_chat_id.as_deref().unwrap_or(DRAFT_CHAT_KEY);
+        self.effective_access_label_for(key, false)
+    }
+
+    pub fn effective_access_label_for(&self, chat_key: &str, plan_mode: bool) -> String {
+        let mode = self.effective_access_mode_for(chat_key, plan_mode);
+        self.harness_for_chat(chat_key)
             .and_then(|h| h.access_modes.iter().find(|m| m.id == mode))
             .map(|m| m.label.clone())
             .unwrap_or_else(|| access_mode_label(mode).to_owned())
     }
+
     pub fn attachments_for(&self, chat_key: &str) -> &[ComposerAttachment] {
         self.composer_attachments
             .get(chat_key)
@@ -241,10 +255,8 @@ impl WorkbenchState {
             cx.notify();
             return false;
         }
-        let access_mode = self.effective_access_mode(plan_mode);
-        let harness_id = self.selected_harness_id.clone();
-        let model_id = self.selected_model_id.clone();
-        let effort = self.selected_effort.clone();
+        let sel = self.selection_for_chat(chat_id);
+        let access_mode = self.effective_access_mode_for(chat_id, plan_mode);
         let entry = self.queued_prompts.entry(chat_id.to_owned()).or_default();
         if entry.len() >= MAX_QUEUED_PROMPTS {
             self.push_toast("Message queue is full (max 16 per chat).", true);
@@ -259,15 +271,12 @@ impl WorkbenchState {
             text: text.clone(),
             plan_mode,
             access_mode,
-            harness_id,
-            model_id,
-            effort,
-            images: images.clone(),
+            harness_id: sel.harness_id,
+            model_id: sel.model_id,
+            effort: sel.effort,
+            images,
             steering: false,
         });
-        // Continuous default steering: if the live session supports `active_turn_steer` and this
-        // is a normal follow-up (not a `/slash` command), dispatch it straight to the running turn;
-        // the `↳ Waiting to be read` caption disappears the instant the harness accepts it.
         if is_first && !text.trim_start().starts_with('/') {
             self.try_steer_queued_entry(chat_id, id);
         }

@@ -17,13 +17,23 @@ use crate::theme::{SagePalette, harness_brand_icon};
 pub(super) fn render_harness_bar(
     harnesses: &[HarnessDefinition],
     selected_harness_id: Option<&str>,
+    chat_key: &str,
     slot_tag: &str,
     palette: &SagePalette,
     state: &Entity<WorkbenchState>,
     composer: &Entity<ComposerView>,
 ) -> Div {
     let hover = palette.row_hover;
-    let mut ordered: Vec<&HarnessDefinition> = harnesses.iter().collect();
+    let mut ordered: Vec<&HarnessDefinition> = harnesses
+        .iter()
+        .filter(|h| {
+            matches!(
+                h.id.as_str(),
+                "claude-code" | "codex" | "antigravity" | "pi"
+            ) || h.install_state == "available"
+                || selected_harness_id == Some(h.id.as_str())
+        })
+        .collect();
     ordered.sort_by_key(|h| match h.brand {
         Some(HarnessBrand::Claude) => 0,
         Some(HarnessBrand::Codex) => 1,
@@ -33,30 +43,32 @@ pub(super) fn render_harness_bar(
         None => 5,
     });
 
-    let mut visible: Vec<&HarnessDefinition> = ordered.iter().take(4).copied().collect();
-    if let Some(sel_id) = selected_harness_id
-        && !visible.iter().any(|h| h.id == sel_id)
-        && let Some(sel_h) = ordered.iter().find(|h| h.id == sel_id).copied()
-    {
-        if visible.len() == 4 {
-            visible[3] = sel_h;
-        } else {
-            visible.push(sel_h);
-        }
-    }
-
-    let mut bar = h_flex().px(px(6.0)).pt(px(6.0)).pb(px(6.0)).gap(px(3.0));
-    for h in visible {
+    let mut bar = h_flex()
+        .flex_wrap()
+        .px(px(6.0))
+        .pt(px(6.0))
+        .pb(px(6.0))
+        .gap(px(3.0));
+    for h in ordered {
         let is_sel = selected_harness_id == Some(h.id.as_str());
         let is_avail = h.install_state == "available";
-        let short = match h.brand {
-            Some(HarnessBrand::Claude) => "Claude",
-            Some(HarnessBrand::Codex) => "Codex",
-            Some(HarnessBrand::Antigravity) => "Antigravity",
-            Some(HarnessBrand::Pi) => "Pi",
+        let short = match h.id.as_str() {
+            "claude-code" => "Claude",
+            "codex" => "Codex",
+            "antigravity" => "Antigravity",
+            "pi" => "Pi",
+            "opencode" => "OpenCode",
+            "oh-my-pi" => "Oh My Pi",
+            "cursor-agent" => "Cursor",
+            "gemini-cli" => "Gemini",
             _ => h.name.split_whitespace().next().unwrap_or(&h.name),
         };
-        let (st, comp, hid) = (state.clone(), composer.clone(), h.id.clone());
+        let (st, comp, hid, ckey) = (
+            state.clone(),
+            composer.clone(),
+            h.id.clone(),
+            chat_key.to_owned(),
+        );
         let dot = if is_avail {
             brand_color(h.brand, palette)
         } else {
@@ -66,7 +78,7 @@ pub(super) fn render_harness_bar(
             v_flex()
                 .id(SharedString::from(format!("h-tab-{slot_tag}-{}", h.id)))
                 .flex_1()
-                .min_w_0()
+                .min_w(px(60.0))
                 .h(px(46.0))
                 .px(px(3.0))
                 .gap(px(3.0))
@@ -79,7 +91,9 @@ pub(super) fn render_harness_bar(
                 .hover(move |s| s.bg(hover))
                 .on_click(move |_, _, cx| {
                     comp.update(cx, |c, cx| c.set_model_flyout(ModelFlyout::None, false, cx));
-                    st.update(cx, |s, cx| s.select_harness_optimistic(hid.clone(), cx));
+                    st.update(cx, |s, cx| {
+                        s.select_harness_for_chat(&ckey, hid.clone(), cx);
+                    });
                 })
                 .child(harness_brand_icon(h.brand, 15.0, dot))
                 .child(
@@ -101,6 +115,9 @@ pub(super) fn render_harness_bar(
 }
 
 pub(super) fn cap_effort(raw: &str) -> String {
+    if raw.eq_ignore_ascii_case("xhigh") {
+        return "Extra".to_owned();
+    }
     let mut ch = raw.chars();
     ch.next()
         .map(|c| format!("{}{}", c.to_uppercase(), ch.as_str()))
@@ -131,23 +148,32 @@ pub(super) fn card_shell(width: f32, palette: &SagePalette) -> Div {
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
+pub(super) struct ModelRowProps<'a> {
+    pub id: String,
+    pub model: &'a ModelOption,
+    pub selected: bool,
+    pub close_flyout_on_hover: bool,
+    pub chat_key: &'a str,
+}
+
 pub(super) fn render_model_row(
-    id: String,
-    model: &ModelOption,
-    selected: bool,
-    close_flyout_on_hover: bool,
+    props: ModelRowProps<'_>,
     palette: &SagePalette,
     state: &Entity<WorkbenchState>,
     composer: &Entity<ComposerView>,
 ) -> impl IntoElement {
     let hover = palette.row_hover;
-    let mid = model.id.clone();
+    let mid = props.model.id.clone();
+    let ckey = props.chat_key.to_owned();
+    let selected = props.selected;
+    let close_flyout_on_hover = props.close_flyout_on_hover;
+    let model = props.model;
     let st = state.clone();
     let comp = composer.clone();
     let hover_c = composer.clone();
 
     h_flex()
-        .id(SharedString::from(id))
+        .id(SharedString::from(props.id))
         .h(px(30.0))
         .px(px(8.0))
         .gap(px(8.0))
@@ -163,7 +189,7 @@ pub(super) fn render_model_row(
             })
         })
         .on_click(move |_, win, cx| {
-            st.update(cx, |s, cx| s.select_model(mid.clone(), cx));
+            st.update(cx, |s, cx| s.select_model_for_chat(&ckey, mid.clone(), cx));
             comp.update(cx, |c, cx| c.close_popover(win, cx));
         })
         .child(
@@ -210,6 +236,7 @@ pub(super) struct MoreModelsProps<'a> {
     pub selected_model_id: Option<&'a str>,
     pub older_open: bool,
     pub in_older: bool,
+    pub chat_key: &'a str,
     pub slot_tag: &'a str,
 }
 
@@ -239,10 +266,13 @@ pub(super) fn render_more_models_card(
                     }
                 })
                 .child(render_model_row(
-                    format!("m-more-{}-{j}", props.slot_tag),
-                    m,
-                    props.selected_model_id == Some(m.id.as_str()),
-                    false,
+                    ModelRowProps {
+                        id: format!("m-more-{}-{j}", props.slot_tag),
+                        model: m,
+                        selected: props.selected_model_id == Some(m.id.as_str()),
+                        close_flyout_on_hover: false,
+                        chat_key: props.chat_key,
+                    },
                     palette,
                     state,
                     composer,
@@ -315,6 +345,7 @@ pub(super) fn render_more_models_card(
 pub(super) fn render_older_models_card(
     older_models: &[&ModelOption],
     selected_model_id: Option<&str>,
+    chat_key: &str,
     slot_tag: &str,
     palette: &SagePalette,
     state: &Entity<WorkbenchState>,
@@ -327,86 +358,17 @@ pub(super) fn render_older_models_card(
         .overflow_y_scrollbar();
     for (j, m) in older_models.iter().enumerate() {
         inner = inner.child(render_model_row(
-            format!("m-older-{slot_tag}-{j}"),
-            m,
-            selected_model_id == Some(m.id.as_str()),
-            false,
+            ModelRowProps {
+                id: format!("m-older-{slot_tag}-{j}"),
+                model: m,
+                selected: selected_model_id == Some(m.id.as_str()),
+                close_flyout_on_hover: false,
+                chat_key,
+            },
             palette,
             state,
             composer,
         ));
     }
     card_shell(192.0, palette).child(inner)
-}
-
-pub(super) fn render_effort_card(
-    effort_levels: &[String],
-    selected_effort: Option<&str>,
-    slot_tag: &str,
-    palette: &SagePalette,
-    state: &Entity<WorkbenchState>,
-    composer: &Entity<ComposerView>,
-) -> Div {
-    let mut card = card_shell(148.0, palette);
-    for opt in std::iter::once(None).chain(effort_levels.iter().map(Some)) {
-        let on = selected_effort == opt.map(String::as_str);
-        let id = match opt {
-            Some(lv) => format!("m-eff-{slot_tag}-{lv}"),
-            None => format!("m-eff-def-{slot_tag}"),
-        };
-        let label = opt.map_or_else(|| "Default".to_owned(), |lv| cap_effort(lv));
-        let (st, comp, next_eff) = (state.clone(), composer.clone(), opt.cloned());
-        card = card.child(effort_row(id, label, on, palette, move |_, _, cx| {
-            st.update(cx, |s, cx| {
-                s.selected_effort = next_eff.clone();
-                cx.notify();
-            });
-            comp.update(cx, |c, cx| c.set_model_flyout(ModelFlyout::None, false, cx));
-        }));
-    }
-    card
-}
-
-fn effort_row(
-    id: String,
-    label: String,
-    selected: bool,
-    palette: &SagePalette,
-    on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
-) -> impl IntoElement {
-    let hover = palette.row_hover;
-    h_flex()
-        .id(SharedString::from(id))
-        .h(px(28.0))
-        .px(px(8.0))
-        .gap(px(8.0))
-        .items_center()
-        .rounded(px(7.0))
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .on_click(on_click)
-        .child(
-            h_flex()
-                .w(px(14.0))
-                .justify_center()
-                .flex_shrink_0()
-                .when(selected, |d| {
-                    d.child(
-                        Icon::new(IconName::Check)
-                            .size(px(13.0))
-                            .text_color(palette.text_primary),
-                    )
-                }),
-        )
-        .child(
-            div()
-                .text_size(px(12.5))
-                .when(selected, |d| d.font_weight(FontWeight::MEDIUM))
-                .text_color(if selected {
-                    palette.text_primary
-                } else {
-                    palette.text_body
-                })
-                .child(label),
-        )
 }

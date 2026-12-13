@@ -243,7 +243,37 @@ pub(super) fn render_harness_drawer(
                                     }),
                                 ))
                             }),
-                    ),
+                    )
+                    .when_some(view.harness_cfg_error.clone(), |col, err| {
+                        col.child(div().text_xs().text_color(palette.danger).child(err))
+                    }),
+            )
+        })
+        .when_some(harness.sign_in.clone(), |col, sign_in| {
+            let sign_hid = hid.clone();
+            col.child(divider(palette)).child(
+                h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(div().flex_1().min_w_0().child(meta_kv(
+                        "Sign-in",
+                        sign_in.command,
+                        palette,
+                        mono,
+                    )))
+                    .child(action_button(
+                        format!("hc-drawer-signin-{hid}"),
+                        "Run in Terminal",
+                        IconName::SquareTerminal,
+                        false,
+                        palette,
+                        cx.listener(move |this, _, _, cx| {
+                            this.state.update(cx, |s, cx| {
+                                s.start_harness_sign_in_async(sign_hid.clone(), cx);
+                            });
+                        }),
+                    )),
             )
         })
         .when_some(harness.install_command.clone(), |col, cmd| {

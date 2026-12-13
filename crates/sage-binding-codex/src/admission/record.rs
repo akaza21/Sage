@@ -17,10 +17,10 @@ impl AdmittedCodexBinding {
         #[cfg(windows)]
         let manifest = npm_manifest_expectation(&entrypoint.path)
             .map_err(|_| CodexAdmissionUnavailable::IndependentAdmission)?;
-        let binding_digest = observed_binding_digest(&entrypoint);
+        let environment = observed_environment(&entrypoint.path, inputs.as_ref())?;
+        let binding_digest = observed_binding_digest(&entrypoint, &environment);
         let artifact_digest = sha256_hex(entrypoint.sha256);
         let binding_digest_hex = sha256_hex(binding_digest);
-        let environment = observed_environment(&entrypoint.path, inputs.as_ref())?;
         let characterisation = sage_acp_core::codex_characterisation(&version);
         Ok(Self {
             entrypoint,

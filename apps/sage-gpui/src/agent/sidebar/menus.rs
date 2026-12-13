@@ -49,6 +49,7 @@ pub(super) enum SidebarPopover {
         project_id: String,
         project_name: String,
         confirm_remove: bool,
+        anchor: (f32, f32),
     },
     ProviderUsage {
         brand: HarnessBrand,
@@ -61,6 +62,7 @@ pub(super) struct PopoverRenderCtx<'a> {
     pub(super) enrichment: SidebarEnrichment,
     pub(super) harnesses: &'a [HarnessDefinition],
     pub(super) provider_usage: Option<&'a ProviderUsageSummaryDto>,
+    pub(super) proj_chat_counts: &'a std::collections::HashMap<String, usize>,
     pub(super) now_ms: i64,
 }
 
@@ -77,12 +79,14 @@ pub(super) fn render_popover(
         SidebarPopover::ProviderUsage { brand } => {
             let qv =
                 build_provider_quota_view(*brand, ctx.harnesses, ctx.provider_usage, ctx.now_ms);
+            let max_bottom = (ctx.viewport_h - 240.0).max(16.0);
             let bottom_px = match brand {
-                HarnessBrand::Codex => 148.0,
-                HarnessBrand::Claude => 114.0,
-                HarnessBrand::Antigravity => 80.0,
-                _ => 114.0,
-            };
+                HarnessBrand::Codex => 148.0_f32,
+                HarnessBrand::Claude => 114.0_f32,
+                HarnessBrand::Antigravity => 80.0_f32,
+                _ => 114.0_f32,
+            }
+            .min(max_bottom);
             (
                 render_provider_usage_popover(&qv, state, Some(sidebar), palette),
                 div().absolute().bottom(px(bottom_px)).left(px(52.0)),
@@ -107,6 +111,12 @@ pub(super) fn render_popover(
             } else {
                 ax.clamp(54.0, 260.0)
             };
+            let can_split = ctx
+                .proj_chat_counts
+                .get(&target.project_id)
+                .copied()
+                .unwrap_or(0)
+                >= 2;
             (
                 render_chat_menu(
                     &ChatMenuCtx {
@@ -114,6 +124,7 @@ pub(super) fn render_popover(
                         submenu: *submenu,
                         anchor: (*ax, *ay),
                         narrow: ctx.narrow,
+                        can_split,
                         enrichment: ctx.enrichment,
                         projects,
                     },
@@ -129,14 +140,22 @@ pub(super) fn render_popover(
             project_id,
             project_name,
             confirm_remove,
+            anchor: (ax, ay),
         } => {
-            let top_px = 96.0;
-            let left_px = if ctx.narrow { 48.0 } else { 54.0 };
+            let sidebar_h = (ctx.viewport_h - 40.0).max(200.0);
+            let max_top = (sidebar_h - 180.0).max(8.0);
+            let top_px = (ay - 40.0).clamp(8.0, max_top);
+            let left_px = if ctx.narrow {
+                48.0
+            } else {
+                ax.clamp(54.0, 240.0)
+            };
             (
                 render_project_menu(
                     project_id,
                     project_name,
                     *confirm_remove,
+                    (*ax, *ay),
                     state,
                     sidebar,
                     palette,

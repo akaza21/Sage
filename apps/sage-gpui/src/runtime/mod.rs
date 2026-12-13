@@ -6,7 +6,9 @@
 
 mod acp;
 mod chats;
+mod discovery;
 mod harnesses;
+pub use self::discovery::HarnessSignInAction;
 pub use self::harnesses::VerifiedHarnessBinary;
 pub use self::model_discovery::{
     EffortSelection, SendPromptRequest, SteerTurnRequest, select_effort_option,
@@ -24,12 +26,13 @@ mod quota_and_activity;
 mod session_lifecycle;
 mod slash_catalog;
 mod turn_ops;
+mod voice;
 mod workspace;
 
 pub use self::quota_and_activity::ChildTranscriptRequest;
 pub use self::slash_catalog::SlashCommandEntry;
+pub use self::voice::VoiceProgressDto;
 
-use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -40,7 +43,7 @@ use sage_acp_store::open_migrated_database;
 use sage_core::error::{AppError, AppResult};
 use sage_db::database::{Database, DatabaseOptions};
 use sage_db::physical_storage::StorageLimits;
-use sage_domain::harness::HarnessDefinition;
+use sage_domain::harness::{HarnessDefinition, ModelOption};
 use sage_domain::project::BootstrapSnapshot;
 use sage_harness_catalog::HarnessCatalog;
 use sage_resource_monitor::{ResourceMonitor, ResourceSnapshot};
@@ -65,7 +68,23 @@ pub enum BackendEvent {
         chat_id: String,
     },
     HarnessesUpdated,
+    HarnessModelsReady {
+        harness_id: String,
+        models: Vec<ModelOption>,
+    },
+    CommandsChanged,
+    PinnedAppsChanged,
     QuotaUpdated(sage_acp_service::ProviderUsageSummaryDto),
+    VoiceProgress(VoiceProgressDto),
+    VoiceDownloadFinished(Result<(), String>),
+    VoiceDictationEvent {
+        target_chat_id: String,
+        text: String,
+        is_final: bool,
+    },
+    VoiceDictationEnded {
+        error: Option<String>,
+    },
     SteerAccepted {
         chat_id: String,
         queue_id: u64,
@@ -91,6 +110,13 @@ struct GpuiProjectionSink {
 }
 
 impl NotificationSink for GpuiProjectionSink {
+    fn observe_turn_notice(&self, event: &ProjectionChangedV1) {
+        let _ = self.tx.send(BackendEvent::ProjectionChanged {
+            project_id: event.project_id.as_str().to_owned(),
+            chat_id: event.chat_id.as_str().to_owned(),
+        });
+    }
+
     fn publish<'a>(&'a self, event: ProjectionChangedV1) -> NotificationSinkFuture<'a> {
         let tx = self.tx.clone();
         Box::pin(async move {
@@ -121,6 +147,8 @@ pub(super) struct RuntimeInner {
     pub passwords: sage_browser::PasswordsState,
     pub vault_provider: Mutex<ExternalVaultProvider>,
     pub resource_monitor: Mutex<ResourceMonitor>,
+    pub last_acp_project_id: Mutex<Option<String>>,
+    pub(in crate::runtime) voice: Arc<voice::VoiceManager>,
     pub events: broadcast::Sender<BackendEvent>,
 }
 
@@ -182,6 +210,10 @@ impl BackendRuntime {
         let passwords = sage_browser::PasswordsState::new(&profile_dir.join("passwords"));
         let vault_provider = Mutex::new(passwords::load_vault_provider(&profile_dir));
 
+        let initial_active_project = database.active_project_id().ok().flatten();
+        let harness_version_cache =
+            DisplayVersionCache::open_persisted(profile_dir.join("harness-versions.json"));
+        let voice = Arc::new(voice::VoiceManager::new(&profile_dir, events.clone()));
         let inner = Arc::new(RuntimeInner {
             profile_dir,
             tokio,
@@ -189,11 +221,13 @@ impl BackendRuntime {
             settings,
             acp,
             harnesses,
-            harness_version_cache: DisplayVersionCache::default(),
+            harness_version_cache,
             terminals: TerminalSessionPort::desktop(),
             passwords,
             vault_provider,
             resource_monitor: Mutex::new(ResourceMonitor::new()),
+            last_acp_project_id: Mutex::new(initial_active_project),
+            voice,
             events,
         });
         let weak = Arc::downgrade(&inner);
@@ -210,6 +244,10 @@ impl BackendRuntime {
                 project_id: ev.sage_project_id.as_str().to_owned(),
                 chat_id: ev.sage_chat_id.as_str().to_owned(),
             });
+        }));
+        let cmd_events = inner.events.clone();
+        inner.acp.set_commands_notice_sink(Arc::new(move |_ev| {
+            let _ = cmd_events.send(BackendEvent::CommandsChanged);
         }));
         Ok(Self { inner })
     }
@@ -258,65 +296,6 @@ impl BackendRuntime {
         self.inner
             .database
             .bootstrap_snapshot_with_catalog(&self.inner.harnesses)
-    }
-
-    /// Runs 2-phase CLI harness presence + version discovery synchronously.
-    ///
-    /// Phase 1 finds executables and marks them detecting; Phase 2 probes versions per binary
-    /// so bindings that require version verification (Claude Code, Antigravity, Pi, OpenCode)
-    /// are admitted into `BindingRegistry` as soon as each probe completes.
-    pub fn rediscover_harnesses_blocking(&self) {
-        let _lock = self.inner.harnesses.lock_rediscovery();
-        let saved = self.inner.settings.harness_overrides().unwrap_or_default();
-        let mut config_dirs = BTreeMap::new();
-        let mut overrides: HashMap<String, PathBuf> = HashMap::new();
-        for ov in saved {
-            if let Some(dir) = ov.config_dir {
-                config_dirs.insert(ov.harness_id.clone(), dir);
-            }
-            if let Some(path) = ov.binary_path {
-                overrides.insert(ov.harness_id, PathBuf::from(path));
-            }
-        }
-        self.inner.harnesses.apply_overrides(config_dirs);
-        if let Ok(custom) = self.inner.settings.custom_acp_agents() {
-            self.inner
-                .harnesses
-                .binding_registry()
-                .apply_custom_acp_agents(&custom);
-        }
-
-        let presence =
-            sage_acp_core::discover_installed_harness_presence_with_overrides(&overrides);
-        self.inner
-            .harnesses
-            .apply_presence_with_sources(presence.clone());
-        self.emit(BackendEvent::HarnessesUpdated);
-
-        let discovered = sage_acp_core::enrich_installed_harness_versions_each_with_sources(
-            &presence,
-            &self.inner.harness_version_cache,
-            |(probed, source)| {
-                self.inner
-                    .harnesses
-                    .apply_probed_with_source(probed, *source);
-                self.emit(BackendEvent::HarnessesUpdated);
-            },
-        );
-        self.inner
-            .harnesses
-            .apply_discovery_with_sources(discovered);
-        self.emit(BackendEvent::HarnessesUpdated);
-        self.spawn_quota_probe();
-    }
-
-    /// Runs non-blocking 2-phase CLI harness discovery on a background thread.
-    pub fn spawn_harness_discovery(&self) {
-        let rt = self.clone();
-        std::thread::Builder::new()
-            .name("sage-harness-discovery".into())
-            .spawn(move || rt.rediscover_harnesses_blocking())
-            .ok();
     }
 
     pub fn harness_definitions(&self) -> Vec<HarnessDefinition> {

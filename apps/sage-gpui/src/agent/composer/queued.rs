@@ -26,9 +26,14 @@ pub(super) fn set_textarea_value_at_end(
 }
 
 pub(super) fn replace_mention_in_draft(cur: &str, rel_path: &str) -> String {
+    let token = if rel_path.chars().any(char::is_whitespace) {
+        format!("@\"{rel_path}\" ")
+    } else {
+        format!("@{rel_path} ")
+    };
     match cur.rfind('@') {
-        Some(pos) => format!("{}@{rel_path} ", &cur[..pos]),
-        None => format!("{cur}@{rel_path} "),
+        Some(pos) => format!("{}{token}", &cur[..pos]),
+        None => format!("{cur}{token}"),
     }
 }
 
@@ -47,6 +52,7 @@ pub(super) fn render_popover_anchor(
     slot_tag: &str,
     pop_kind: Option<ComposerPopover>,
     gap_px: f32,
+    narrow: bool,
     pop: AnyElement,
     composer: &Entity<ComposerView>,
 ) -> impl IntoElement {
@@ -55,13 +61,17 @@ pub(super) fn render_popover_anchor(
         pop_kind,
         Some(ComposerPopover::Slash | ComposerPopover::Mention)
     );
-    let left_offset = match pop_kind {
-        Some(ComposerPopover::Model) => 16.0,
-        Some(ComposerPopover::Device) => 6.0,
-        Some(ComposerPopover::Project) => 76.0,
-        Some(ComposerPopover::Branch) => 140.0,
-        Some(ComposerPopover::Context) => 140.0,
-        _ => 0.0,
+    let left_offset = if narrow {
+        0.0
+    } else {
+        match pop_kind {
+            Some(ComposerPopover::Model) => 16.0,
+            Some(ComposerPopover::Device) => 6.0,
+            Some(ComposerPopover::Project) => 76.0,
+            Some(ComposerPopover::Branch) => 140.0,
+            Some(ComposerPopover::Context) => 140.0,
+            _ => 0.0,
+        }
     };
     let comp = composer.clone();
     deferred(
@@ -87,12 +97,18 @@ pub(super) fn render_popover_anchor(
 
 pub(super) fn render_full_access_confirm(
     harness_name: &str,
+    chat_key: &str,
     slot_tag: &str,
     palette: &SagePalette,
     state: &Entity<WorkbenchState>,
     composer: &Entity<ComposerView>,
 ) -> AnyElement {
-    let (cancel_c, ok_st, ok_c) = (composer.clone(), state.clone(), composer.clone());
+    let (cancel_c, ok_st, ok_c, ckey) = (
+        composer.clone(),
+        state.clone(),
+        composer.clone(),
+        chat_key.to_owned(),
+    );
     popover_shell(palette)
         .w(px(360.0))
         .max_w_full()
@@ -154,8 +170,11 @@ pub(super) fn render_full_access_confirm(
                         .text_color(palette.text_inverse)
                         .on_click(move |_, win, cx| {
                             ok_st.update(cx, |s, cx| {
-                                s.selected_access_mode = Some(SessionAccessMode::FullAccess);
-                                cx.notify();
+                                s.select_access_mode_for_chat(
+                                    &ckey,
+                                    Some(SessionAccessMode::FullAccess),
+                                    cx,
+                                );
                             });
                             ok_c.update(cx, |c, cx| c.close_popover(win, cx));
                         })

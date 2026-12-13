@@ -271,7 +271,7 @@ impl BackendRuntime {
                             Some(&project_id),
                             &list.commands,
                         );
-                        rt.emit(super::BackendEvent::HarnessesUpdated);
+                        rt.emit(super::BackendEvent::CommandsChanged);
                         return;
                     }
                 }
@@ -350,11 +350,12 @@ impl BackendRuntime {
 }
 
 fn draft_dispatch_is_panel(value: &serde_json::Value) -> bool {
-    value
-        .pointer("/dispatch/kind")
-        .or_else(|| value.get("dispatch"))
-        .and_then(serde_json::Value::as_str)
-        == Some("panel")
+    value.get("panel").is_some()
+        || value
+            .pointer("/dispatch/kind")
+            .or_else(|| value.get("dispatch"))
+            .and_then(serde_json::Value::as_str)
+            == Some("panel")
         || value.pointer("/dispatch/panel").is_some()
 }
 
@@ -375,13 +376,7 @@ fn cold_native_control_meta(ctrl: NativeControl) -> Option<(&'static str, Option
         NativeControl::ModelPicker => Some(("Choose harness model", None)),
         NativeControl::EffortPicker => Some(("Choose thinking effort", None)),
         NativeControl::AccessMenu => Some(("Choose access permissions", None)),
-        NativeControl::Review => Some((
-            "Review uncommitted changes or a diff",
-            Some("[instructions]"),
-        )),
-        NativeControl::Compact => Some(("Compact conversation context", None)),
         NativeControl::NewChat => Some(("Start a fresh chat session", None)),
-        NativeControl::ReloadAddOns => Some(("Reload plugins and skills", None)),
         _ => None,
     }
 }

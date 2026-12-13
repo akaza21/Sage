@@ -91,27 +91,33 @@ pub(super) fn format_activation_error(
     err: impl std::fmt::Debug,
 ) -> AppError {
     rt.emit(super::BackendEvent::HarnessesUpdated);
+    let err_dbg = format!("{err:?}");
+    let looks_like_auth = err_dbg.to_ascii_lowercase().contains("auth")
+        || err_dbg.to_ascii_lowercase().contains("sign")
+        || err_dbg.to_ascii_lowercase().contains("login")
+        || err_dbg.to_ascii_lowercase().contains("unauthorized");
     if let Some(sign_in) = rt
         .harness_definitions()
         .into_iter()
         .find(|h| h.binding_id.as_deref() == Some(binding_id))
         .and_then(|h| h.sign_in)
-        && sign_in
-            .offered_methods
-            .as_ref()
-            .is_some_and(|m| !m.is_empty())
+        && (looks_like_auth
+            || sign_in
+                .offered_methods
+                .as_ref()
+                .is_some_and(|m| !m.is_empty()))
     {
         let cmd = sign_in.command.trim();
         let hint = sign_in.hint.trim();
         let detail = match (cmd.is_empty(), hint.is_empty()) {
-            (false, false) => format!("Sign-in required — run `{cmd}` ({hint})"),
-            (false, true) => format!("Sign-in required — run `{cmd}`"),
-            (true, false) => format!("Sign-in required — {hint}"),
-            (true, true) => "Sign-in required in Settings → Harnesses.".to_owned(),
+            (false, false) => format!("Sign-in required: run `{cmd}` ({hint})"),
+            (false, true) => format!("Sign-in required: run `{cmd}`"),
+            (true, false) => format!("Sign-in required: {hint}"),
+            (true, true) => "Sign-in required in Settings -> Harnesses.".to_owned(),
         };
         return AppError::InvalidRequest(detail);
     }
-    AppError::InvalidRequest(format!("activate session failed: {err:?}"))
+    AppError::InvalidRequest(format!("activate session failed: {err_dbg}"))
 }
 
 async fn wait_live_session_config(
@@ -176,17 +182,32 @@ pub(super) async fn apply_session_access_mode(
 
 pub(super) async fn resolve_launch_model_for_session(
     inner: &super::RuntimeInner,
-    roots: &(dyn ProjectRoots + Sync),
+    roots: &DirectProjectRoots,
     admitted: &AdmittedBindingRecord<'_>,
-    project_generation: ProjectGeneration,
     binding_id: &BindingId,
     project_root: &BindingProjectRoot,
     requested: Option<ModelId>,
+    effort_requested: bool,
 ) -> AppResult<(Option<ModelId>, bool)> {
     let acp = &inner.acp;
     let database = &inner.database;
-    let project_id = roots.project_id();
+    let project_id = &roots.project_id;
+    let project_generation = roots.generation;
     if !admitted.has_model_discovery().unwrap_or(false) {
+        if (requested.is_some() || effort_requested) && admitted.launch_models(false).is_none() {
+            let probed = tokio::task::block_in_place(|| admitted.launch_models(true));
+            let resolved = match (&requested, probed.as_deref()) {
+                (Some(req), Some(models))
+                    if sage_domain::harness::ModelOption::launched(models, Some(req.as_str()))
+                        .is_some() =>
+                {
+                    requested
+                }
+                (Some(_), _) => None,
+                (None, _) => None,
+            };
+            return Ok((resolved, probed.is_some()));
+        }
         return Ok((requested, false));
     }
     if acp

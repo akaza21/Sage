@@ -22,7 +22,7 @@ use super::AgentSidebar;
 use super::actions::format_relative_age;
 use super::hover_popover::pr_state_style;
 use super::menus::{ChatActionTarget, ChatSubmenu, SidebarPopover};
-use super::row_actions::{RowQuickActionsProps, render_equalizer, render_row_quick_actions};
+use super::row_actions::{render_equalizer, render_row_more_button};
 
 pub(super) struct RowCtx<'a> {
     pub(super) scope: &'static str,
@@ -92,7 +92,6 @@ impl AgentSidebar {
             done: is_done,
         };
         let menu_target = ctx_target.clone();
-        let st_dev = self.state.clone();
         let brand_tint = brand_color(row.harness_brand, &palette);
 
         let diff_stats = row
@@ -104,7 +103,7 @@ impl AgentSidebar {
             || (row.enrichment.show_device && !row.device_name.is_empty())
             || (row.enrichment.show_pr && row.linked_pr.is_some())
             || diff_stats.is_some()
-            || row.enrichment.show_harness;
+            || (row.enrichment.show_harness && row.harness_brand.is_some());
 
         let status_mark: AnyElement = if approval {
             Icon::new(AssetIcon::ShieldAlert)
@@ -138,7 +137,6 @@ impl AgentSidebar {
 
         let meta_row = show_meta.then(|| {
             let dev_label = row.device_name.to_owned();
-            let dev_toast = format!("{} · Running locally", row.device_name);
             let pr_url = row.linked_pr.map(|p| p.url.clone());
             let pr_st = self.state.clone();
             let meta_fg = if is_active || is_hovered || paired {
@@ -151,6 +149,7 @@ impl AgentSidebar {
                 .gap(px(5.0))
                 .items_center()
                 .min_w_0()
+                .overflow_hidden()
                 .text_size(px(11.0))
                 .text_color(meta_fg)
                 .when(row.enrichment.show_project, |m| {
@@ -165,20 +164,9 @@ impl AgentSidebar {
                     )
                     .child(
                         h_flex()
-                            .id(SharedString::from(format!("dev-{}-{}", row.scope, chat.id)))
                             .gap(px(3.0))
                             .items_center()
                             .min_w_0()
-                            .cursor_pointer()
-                            .hover(move |s| s.text_color(palette.text_secondary))
-                            .on_click(move |_, _, cx| {
-                                cx.stop_propagation();
-                                let msg = dev_toast.clone();
-                                st_dev.update(cx, |s, cx| {
-                                    s.push_toast(msg, false);
-                                    cx.notify();
-                                });
-                            })
                             .child(
                                 Icon::new(AssetIcon::Laptop)
                                     .size(px(10.5))
@@ -219,9 +207,17 @@ impl AgentSidebar {
                                 .flex_shrink_0()
                                 .cursor_pointer()
                                 .on_hover(cx.listener(move |this, hov: &bool, _, cx| {
-                                    let next = hov.then(|| cid_hover.clone());
-                                    if this.hovered_pr_chat_id != next {
-                                        this.hovered_pr_chat_id = next;
+                                    if *hov {
+                                        if this.hovered_pr_chat_id.as_deref()
+                                            != Some(cid_hover.as_str())
+                                        {
+                                            this.hovered_pr_chat_id = Some(cid_hover.clone());
+                                            cx.notify();
+                                        }
+                                    } else if this.hovered_pr_chat_id.as_deref()
+                                        == Some(cid_hover.as_str())
+                                    {
+                                        this.hovered_pr_chat_id = None;
                                         cx.notify();
                                     }
                                 }))
@@ -241,9 +237,16 @@ impl AgentSidebar {
                         )
                     })
                 })
-                .when(row.enrichment.show_harness, |m| {
-                    m.child(harness_brand_icon(row.harness_brand, 12.0, brand_tint))
-                })
+                .when(
+                    row.enrichment.show_harness && row.harness_brand.is_some(),
+                    |m| {
+                        m.child(div().flex_shrink_0().child(harness_brand_icon(
+                            row.harness_brand,
+                            12.0,
+                            brand_tint,
+                        )))
+                    },
+                )
         });
 
         h_flex()
@@ -374,15 +377,10 @@ impl AgentSidebar {
                     ),
             )
             .when(is_hovered, |d| {
-                d.child(render_row_quick_actions(
-                    RowQuickActionsProps {
-                        scope: row.scope,
-                        project_id: row.project_id,
-                        chat,
-                        is_done,
-                        menu_target: menu_target.clone(),
-                    },
-                    &self.state,
+                d.child(render_row_more_button(
+                    row.scope,
+                    &chat.id,
+                    menu_target.clone(),
                     palette,
                     cx,
                 ))

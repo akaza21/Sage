@@ -182,7 +182,7 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
         executable: HarnessExecutable::Antigravity,
         install_layout: InstallLayout::Antigravity,
         sign_in: Some(KnownHarnessSignIn {
-            command: "agy acp --login",
+            command: "agy login",
             hint: "Sign in to your Google Antigravity account, or configure GEMINI_API_KEY / Vertex ADC.",
             status_check: None,
         }),

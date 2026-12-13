@@ -8,7 +8,7 @@ use gpui_component::input::Input;
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 
-use crate::state::{ActiveOverlay, RightPaneLens, WorkbenchState};
+use crate::state::{ActiveOverlay, EditorTabKind, RightPaneLens, WorkbenchState};
 use crate::theme::SagePalette;
 
 use super::AgentRightPane;
@@ -73,6 +73,11 @@ pub(super) fn render_new_tab(
 
     let st_files = pane.state.clone();
     let st_term = pane.state.clone();
+    let open_files_count = s
+        .editor_tabs
+        .iter()
+        .filter(|t| matches!(t.kind, EditorTabKind::File { .. }))
+        .count();
     let row1 = h_flex()
         .gap(px(8.0))
         .child(lens_tile(
@@ -88,7 +93,7 @@ pub(super) fn render_new_tab(
                 "rp-nt-files",
                 IconName::File,
                 "Files",
-                format!("{} open", s.editor_tabs.len()),
+                format!("{open_files_count} open"),
                 p,
             )
             .on_click(move |_, _, cx| {

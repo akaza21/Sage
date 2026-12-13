@@ -1,17 +1,17 @@
 //! Viewed-images horizontal scrollable filmstrip (`Viewed N images`) with subtle right-edge fade
 //! and bounded raster image decoding (zero SVG script execution, workspace-contained reads).
 
-use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 use base64::Engine as _;
 use gpui::{
-    AnyElement, Entity, Image, ImageFormat, ImageSource, InteractiveElement as _, IntoElement,
-    ObjectFit, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
-    StyledImage as _, div, img, linear_color_stop, linear_gradient, px,
+    AnyElement, Context, Entity, Image, ImageFormat, ImageSource, InteractiveElement as _,
+    IntoElement, ObjectFit, ParentElement as _, SharedString, StatefulInteractiveElement as _,
+    Styled as _, StyledImage as _, div, img, linear_color_stop, linear_gradient, px,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
+use sage_acp_protocol::contract::SageItemId;
 use sage_acp_protocol::intent::SafeResourceLocation;
 use sage_acp_store::{ItemContent, ItemProjection, ToolPresentation};
 use sage_domain::resource::ResourceRef;
@@ -87,8 +87,12 @@ pub(crate) fn decode_workspace_image(
     Some(Arc::new(Image::from_bytes(fmt, bytes)))
 }
 
-/// Collects all viewed/attached raster images referenced in a turn (bounded to `MAX_VIEWED_IMAGES`).
-pub(super) fn collect_turn_images(items: &[ItemProjection]) -> Vec<CollectedImage> {
+/// Collects viewed raster images referenced in a turn (excluding user-attached images already
+/// rendered as chips inside the user bubble, bounded to `MAX_VIEWED_IMAGES`).
+pub(super) fn collect_turn_images(
+    items: &[ItemProjection],
+    attachment_ids: &[SageItemId],
+) -> Vec<CollectedImage> {
     let mut out: Vec<CollectedImage> = Vec::new();
     for item in items {
         if out.len() >= MAX_VIEWED_IMAGES {
@@ -100,12 +104,15 @@ pub(super) fn collect_turn_images(items: &[ItemProjection]) -> Vec<CollectedImag
                 data_url,
                 ..
             } => {
+                if attachment_ids.iter().any(|aid| aid == &item.id) {
+                    continue;
+                }
                 let ext = media_type.as_str().rsplit('/').next().unwrap_or("img");
                 let key = format!("img-item-{}", item.id.as_str());
                 out.push(CollectedImage {
                     cache_key: key,
                     label: format!("image-{}.{ext}", out.len() + 1),
-                    caption: "Attached / viewed image".to_owned(),
+                    caption: "Viewed image".to_owned(),
                     data_url: Some(data_url.as_str().to_owned()),
                     resource: None,
                 });
@@ -172,32 +179,63 @@ pub(super) fn collect_turn_images(items: &[ItemProjection]) -> Vec<CollectedImag
 }
 
 pub(super) fn resolve_cached_image(
-    cache: &mut HashMap<String, Option<Arc<Image>>>,
-    order: &mut VecDeque<String>,
+    pane: &mut ChatPane,
     item: &CollectedImage,
-    state: &WorkbenchState,
     project_id: Option<&str>,
+    cx: &mut Context<ChatPane>,
 ) -> Option<Arc<Image>> {
-    if let Some(hit) = cache.get(&item.cache_key) {
+    if let Some(hit) = pane.image_cache.get(&item.cache_key) {
         return hit.clone();
     }
-    while cache.len() >= MAX_IMAGE_CACHE {
-        if let Some(oldest) = order.pop_front() {
-            cache.remove(&oldest);
+    while pane.image_cache.len() >= MAX_IMAGE_CACHE {
+        if let Some(oldest) = pane.image_cache_order.pop_front() {
+            pane.image_cache.remove(&oldest);
         } else {
             break;
         }
     }
-    let decoded = if let Some(url) = item.data_url.as_deref() {
-        decode_data_url_image(url)
-    } else if let (Some(pid), Some(res)) = (project_id, item.resource.as_ref()) {
-        decode_workspace_image(state, pid, res)
-    } else {
-        None
-    };
-    cache.insert(item.cache_key.clone(), decoded.clone());
-    order.push_back(item.cache_key.clone());
-    decoded
+    if let Some(url) = item.data_url.as_deref() {
+        let decoded = decode_data_url_image(url);
+        pane.image_cache
+            .insert(item.cache_key.clone(), decoded.clone());
+        pane.image_cache_order.push_back(item.cache_key.clone());
+        return decoded;
+    }
+    if let (Some(pid), Some(res)) = (project_id, item.resource.as_ref())
+        && let Some(fmt) = raster_format_for_ext(&res.relative_path)
+    {
+        let key = item.cache_key.clone();
+        pane.image_cache.insert(key.clone(), None);
+        pane.image_cache_order.push_back(key.clone());
+        let runtime = pane.state.read(cx).runtime.clone();
+        let pid = pid.to_owned();
+        let res = res.clone();
+        cx.spawn(async move |this, cx| {
+            let decoded = cx
+                .background_executor()
+                .spawn(async move {
+                    let bytes = runtime.read_image_file(&pid, &res).ok()?;
+                    if bytes.is_empty() || bytes.len() > MAX_IMAGE_BYTES {
+                        return None;
+                    }
+                    Some(Arc::new(Image::from_bytes(fmt, bytes)))
+                })
+                .await;
+            let _ = this.update(cx, |pane, cx| {
+                if let std::collections::hash_map::Entry::Occupied(mut entry) =
+                    pane.image_cache.entry(key)
+                {
+                    entry.insert(decoded);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        return None;
+    }
+    pane.image_cache.insert(item.cache_key.clone(), None);
+    pane.image_cache_order.push_back(item.cache_key.clone());
+    None
 }
 
 pub(super) struct ViewedImagesProps<'a> {
@@ -352,8 +390,8 @@ pub(super) fn render_viewed_images_section(
         out = out.child(
             div()
                 .relative()
-                .ml(px(9.0))
-                .pl(px(14.0))
+                .ml(px(10.5))
+                .pl(px(13.5))
                 .border_l_1()
                 .border_color(palette.hairline)
                 .child(strip)

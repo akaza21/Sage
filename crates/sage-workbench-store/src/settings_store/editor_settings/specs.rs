@@ -148,6 +148,11 @@ pub(crate) const EDITOR_SETTINGS: &[SettingSpec] = &[
         default: SettingValue::Bool(true),
     },
     SettingSpec {
+        key: "editor.statusBar",
+        kind: SettingKind::Bool,
+        default: SettingValue::Bool(true),
+    },
+    SettingSpec {
         key: "terminal.fontSize",
         kind: SettingKind::Int {
             min: 11,

@@ -56,6 +56,7 @@ pub(super) fn render_header(
                     .compact()
                     .tooltip("New chat")
                     .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
                         new_st.update(cx, |st, cx| {
                             st.create_projectless_new_chat(cx);
                         });
@@ -95,15 +96,16 @@ pub(super) fn render_header(
                 .text_color(palette.text_primary)
                 .child(title),
         )
-        .when(!is_split && slot == ChatSlot::Primary, |d| {
+        .when(!is_split || is_focused, |d| {
             d.child(
-                Button::new("hdr-chat-find")
+                Button::new(SharedString::from(format!("hdr-chat-find-{slot_tag}")))
                     .icon(IconName::Search)
                     .ghost()
                     .xsmall()
                     .compact()
                     .tooltip("Find in chat (Ctrl+F)")
                     .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
                         find_st.update(cx, |st, cx| {
                             st.chat_find_open = !st.chat_find_open;
                             cx.notify();
@@ -120,6 +122,7 @@ pub(super) fn render_header(
                     .compact()
                     .tooltip("Swap split chat panes")
                     .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
                         swap_st.update(cx, |st, cx| st.swap_split_chats(cx));
                     }),
             )
@@ -131,6 +134,7 @@ pub(super) fn render_header(
                     .compact()
                     .tooltip("Close from split")
                     .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
                         if let Some(cid) = close_cid.as_deref() {
                             close_st.update(cx, |st, cx| st.close_split_slot(cid, cx));
                         }
@@ -340,7 +344,7 @@ impl FollowBottomState {
         } else if new_turn {
             self.following = true;
         } else if self.following {
-            if max_y > 1.0 && (max_y - cur_y) > 0.5 {
+            if max_y > 1.0 && cur_y + 0.5 < self.last_scroll_y && (max_y - cur_y) > 0.5 {
                 self.following = false;
             }
         } else if max_y > 1.0 && cur_y > self.last_scroll_y + 0.5 && (max_y - cur_y) <= 8.0 {

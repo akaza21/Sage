@@ -10,6 +10,7 @@ use gpui::{
     Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::intent::user_input::UserInputRequest;
@@ -137,7 +138,11 @@ pub(super) fn render_docked_question_card(
     let wb = &pane_ref.state;
     let hover_bg = palette.row_hover;
 
-    let mut body = v_flex().gap(px(10.0));
+    let mut body = v_flex()
+        .id(SharedString::from(format!("q-body-{slot_tag}-{item_id}")))
+        .max_h(px(360.0))
+        .overflow_y_scrollbar()
+        .gap(px(10.0));
     if let Some(url) = &req.url {
         let url_open = url.url.as_str().to_owned();
         body = body.child(
@@ -316,7 +321,7 @@ pub(super) fn render_docked_question_card(
         .questions
         .as_slice()
         .iter()
-        .any(|q| q.options.is_none() || q.allows_other);
+        .any(|q| q.options.is_none() || q.allows_other || q.secret);
     let submit_label = if req.url.is_some() && req.questions.as_slice().is_empty() {
         "Open link"
     } else if has_text_input {

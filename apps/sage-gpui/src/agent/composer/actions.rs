@@ -1,0 +1,159 @@
+//! Draft submission, attachment loading, slash-command routing, and cancel actions for `ComposerView`.
+
+use gpui::{Context, Window};
+
+use super::attachments::{attachment_from_clipboard_image, prompt_and_load_attachment};
+use super::dispatch::{execute_send_or_queue, execute_slash_action};
+use super::inline_popovers::SlashAction;
+use super::queued::replace_mention_in_draft;
+use super::{ComposerPopover, ComposerView, ModelFlyout};
+use crate::agent::resolve_slot_chat_id;
+use crate::state::DRAFT_CHAT_KEY;
+
+impl ComposerView {
+    pub(super) fn toggle_plan_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.plan_mode = !self.plan_mode;
+        let on = self.plan_mode;
+        let slot = self.slot;
+        self.state.update(cx, |s, _| {
+            let key = resolve_slot_chat_id(s, slot).unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
+            if on {
+                s.composer_plan_modes.insert(key, true);
+            } else {
+                s.composer_plan_modes.remove(&key);
+            }
+        });
+        self.close_popover(window, cx);
+    }
+
+    pub(super) fn pick_attachment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_popover(window, cx);
+        let (chat_key, attach_id) = self.state.update(cx, |s, _| {
+            let key =
+                resolve_slot_chat_id(s, self.slot).unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
+            (key, s.next_attachment_id())
+        });
+        prompt_and_load_attachment(self.state.clone(), chat_key, attach_id, cx);
+    }
+
+    pub(super) fn attach_clipboard_image(
+        &mut self,
+        clip_img: gpui::Image,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let (chat_key, attach_id) = self.state.update(cx, |s, _| {
+            let key =
+                resolve_slot_chat_id(s, self.slot).unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
+            (key, s.next_attachment_id())
+        });
+        let st = self.state.clone();
+        cx.spawn(async move |_, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move { attachment_from_clipboard_image(attach_id, &clip_img) })
+                .await;
+            cx.update(|cx| {
+                st.update(cx, |s, cx| match res {
+                    Ok(att) => {
+                        s.push_attachment(&chat_key, att, cx);
+                    }
+                    Err(err) => {
+                        s.push_toast(err, true);
+                        cx.notify();
+                    }
+                });
+            });
+        })
+        .detach();
+        true
+    }
+
+    pub(super) fn apply_slash(
+        &mut self,
+        action: SlashAction,
+        win: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        execute_slash_action(&self.state, self.slot, &mut self.plan_mode, action, cx);
+        self.replace_draft("", win, cx);
+        self.close_popover(win, cx);
+    }
+
+    pub(super) fn submit_slash_command(
+        &mut self,
+        cmd: &str,
+        win: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if execute_send_or_queue(&self.state, self.slot, cmd, &mut self.plan_mode, cx) {
+            self.replace_draft("", win, cx);
+            self.close_popover(win, cx);
+        } else {
+            self.set_draft(&format!("{cmd} "), win, cx);
+        }
+    }
+
+    pub(super) fn insert_mention(
+        &mut self,
+        rel_path: &str,
+        win: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let next = replace_mention_in_draft(&self.textarea.read(cx).value(), rel_path);
+        self.replace_draft(&next, win, cx);
+        self.close_popover(win, cx);
+    }
+
+    pub(super) fn send_or_queue(&mut self, win: &mut Window, cx: &mut Context<Self>) {
+        let raw = self.textarea.read(cx).value().trim().to_owned();
+        if raw.starts_with('/') && !raw.contains(char::is_whitespace) {
+            let cmd = raw.trim_start_matches('/').to_ascii_lowercase();
+            match cmd.as_str() {
+                "model" | "models" => {
+                    self.replace_draft("", win, cx);
+                    self.toggle_popover(ComposerPopover::Model, win, cx);
+                    return;
+                }
+                "effort" => {
+                    self.replace_draft("", win, cx);
+                    self.active_popover = Some(ComposerPopover::Model);
+                    self.model_flyout = ModelFlyout::Effort;
+                    cx.notify();
+                    return;
+                }
+                "access" | "permissions" => {
+                    let active_turn = {
+                        let s = self.state.read(cx);
+                        resolve_slot_chat_id(s, self.slot).is_some_and(|cid| s.is_chat_busy(&cid))
+                    };
+                    if active_turn {
+                        self.state.update(cx, |s, cx| {
+                            s.push_toast(
+                                "Wait for the current turn to finish before changing access mode.",
+                                false,
+                            );
+                            cx.notify();
+                        });
+                    } else {
+                        self.replace_draft("", win, cx);
+                        self.toggle_popover(ComposerPopover::Access, win, cx);
+                    }
+                    return;
+                }
+                _ => {}
+            }
+        }
+        if execute_send_or_queue(&self.state, self.slot, &raw, &mut self.plan_mode, cx) {
+            self.replace_draft("", win, cx);
+            self.close_popover(win, cx);
+        }
+    }
+
+    pub(super) fn cancel_active_turn(&mut self, cx: &mut Context<Self>) {
+        self.state.update(cx, |s, cx| {
+            if let Some(cid) = resolve_slot_chat_id(s, self.slot) {
+                s.cancel_turn_for_chat(&cid, cx);
+            }
+        });
+    }
+}

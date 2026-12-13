@@ -1,11 +1,10 @@
 //! Bounded LRU cache and off-UI-thread async refresh for harness model catalogs,
-//! starred models, and thinking effort selection (0ms optimistic harness switching).
+//! persisted starred models, and thinking effort selection (`0ms` optimistic switching).
 
 use gpui::Context;
-use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_domain::harness::ModelOption;
 
-use super::WorkbenchState;
+use super::{DRAFT_CHAT_KEY, WorkbenchState};
 
 const MAX_CACHED_HARNESS_MODELS: usize = 16;
 const MAX_STARRED_MODELS: usize = 32;
@@ -36,50 +35,68 @@ impl WorkbenchState {
         self.harness_models_cache.push((harness_id, models));
     }
 
-    /// Immediately switches harness on the UI thread using cached models (0ms stall)
+    /// Applies freshly probed models to the cache and reconciles active/retired model IDs.
+    pub(super) fn apply_probed_models_for_harness(
+        &mut self,
+        harness_id: String,
+        models: Vec<ModelOption>,
+    ) {
+        if models.is_empty() {
+            return;
+        }
+        self.cache_harness_models(harness_id.clone(), models.clone());
+        let active_key = self
+            .active_chat_id
+            .clone()
+            .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
+        if self.selected_harness_id.as_deref() == Some(harness_id.as_str()) {
+            let launched = ModelOption::launched(&models, self.selected_model_id.as_deref())
+                .or_else(|| ModelOption::launched(&models, None))
+                .or_else(|| models.first())
+                .map(|m| m.id.clone());
+            let valid_effort = launched.as_deref().and_then(|mid| {
+                let eff = self.selected_effort.as_deref()?;
+                models
+                    .iter()
+                    .find(|m| m.id == mid)
+                    .filter(|m| m.lists_effort(eff))
+                    .map(|_| eff.to_string())
+            });
+            self.selected_model_id = launched.clone();
+            self.selected_effort = valid_effort.clone();
+            if let Some(sel) = self.chat_selections.get_mut(&active_key)
+                && sel.harness_id.as_deref() == Some(harness_id.as_str())
+            {
+                sel.model_id = launched;
+                sel.effort = valid_effort;
+            }
+        }
+    }
+
+    /// Immediately switches harness on the UI thread using cached models (`0ms` stall)
     /// and schedules an off-UI-thread refresh with a generation guard.
     pub fn select_harness_optimistic(&mut self, harness_id: String, cx: &mut Context<Self>) {
-        let cached_default =
-            ModelOption::launched(self.cached_models_for_harness(&harness_id), None)
-                .map(|m| m.id.clone());
-        self.selected_harness_id = Some(harness_id.clone());
-        self.selected_model_id = cached_default;
-        self.selected_effort = None;
-        if self.selected_access_mode == Some(SessionAccessMode::FullAccess) {
-            self.selected_access_mode = None;
-        }
-        cx.notify();
-        self.request_harness_models_async(harness_id, cx);
+        let key = self
+            .active_chat_id
+            .clone()
+            .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
+        self.select_harness_for_chat(&key, harness_id, cx);
     }
 
-    /// Canonical model selector: preserves `selected_effort` only if the newly chosen
-    /// model offers it (`ModelOption::lists_effort`), otherwise resets to Default (`None`).
+    /// Canonical model selector for the active chat.
     pub fn select_model(&mut self, model_id: String, cx: &mut Context<Self>) {
-        let keep_effort = self.selected_effort.as_deref().filter(|eff| {
-            let Some(hid) = self.selected_harness_id.as_deref() else {
-                return false;
-            };
-            let cached = self.cached_models_for_harness(hid);
-            if !cached.is_empty() {
-                cached
-                    .iter()
-                    .find(|m| m.id == model_id)
-                    .is_some_and(|m| m.lists_effort(eff))
-            } else {
-                self.runtime
-                    .known_models_for_harness(hid)
-                    .iter()
-                    .find(|m| m.id == model_id)
-                    .is_some_and(|m| m.lists_effort(eff))
-            }
-        });
-        self.selected_effort = keep_effort.map(str::to_owned);
-        self.selected_model_id = Some(model_id);
-        cx.notify();
+        let key = self
+            .active_chat_id
+            .clone()
+            .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
+        if let Some(sel) = self.chat_selections.get_mut(&key) {
+            sel.effort = self.selected_effort.clone();
+        }
+        self.select_model_for_chat(&key, model_id, cx);
     }
 
-    /// Refreshes `models_for_harness` off the UI thread; stale completions are ignored
-    /// via `models_fetch_gen`.
+    /// Refreshes `models_for_harness` off the UI thread; always caches non-empty results
+    /// even if the user switched tabs while the probe was running.
     pub fn request_harness_models_async(&mut self, harness_id: String, cx: &mut Context<Self>) {
         self.models_fetch_gen = self.models_fetch_gen.wrapping_add(1);
         let fetch_gen = self.models_fetch_gen;
@@ -91,33 +108,24 @@ impl WorkbenchState {
                 .background_executor()
                 .spawn(async move {
                     let models = rt.models_for_harness(&hid);
+                    if !models.is_empty() {
+                        let _ = rt.settings().remember_harness_models(
+                            &hid,
+                            &models,
+                            sage_core::time::now_millis(),
+                        );
+                    }
                     rt.record_probed_commands(&hid);
                     models
                 })
                 .await;
             let _ = this.update(cx, |s, cx| {
                 s.draft_commands_rev = s.draft_commands_rev.wrapping_add(1);
-                if s.models_fetch_gen != fetch_gen {
-                    cx.notify();
-                    return;
+                if s.models_fetch_gen == fetch_gen {
+                    s.models_fetch_task = None;
                 }
-                s.models_fetch_task = None;
-                let launched = ModelOption::launched(&models, s.selected_model_id.as_deref())
-                    .map(|m| m.id.clone());
-                let valid_effort = launched.as_deref().and_then(|mid| {
-                    let eff = s.selected_effort.as_deref()?;
-                    models
-                        .iter()
-                        .find(|m| m.id == mid)
-                        .filter(|m| m.lists_effort(eff))
-                        .map(|_| eff.to_string())
-                });
-                s.cache_harness_models(req_id.clone(), models);
-                if s.selected_harness_id.as_deref() == Some(req_id.as_str())
-                    && (s.selected_model_id.is_none() || launched.is_some())
-                {
-                    s.selected_model_id = launched;
-                    s.selected_effort = valid_effort;
+                if !models.is_empty() {
+                    s.apply_probed_models_for_harness(req_id.clone(), models);
                 }
                 cx.notify();
             });
@@ -142,14 +150,23 @@ impl WorkbenchState {
 
     pub fn toggle_star_model(&mut self, harness_id: &str, model_id: &str, cx: &mut Context<Self>) {
         let key = format!("{harness_id}:{model_id}");
-        if !self.starred_models.remove(&key) {
+        let starred = if self.starred_models.remove(&key) {
+            false
+        } else {
             if self.starred_models.len() >= MAX_STARRED_MODELS {
                 self.push_toast("Starred model limit reached (32).", true);
                 cx.notify();
                 return;
             }
             self.starred_models.insert(key);
-        }
+            true
+        };
+        let _ = self.runtime.settings().set_model_starred(
+            harness_id,
+            model_id,
+            starred,
+            sage_core::time::now_millis(),
+        );
         cx.notify();
     }
 }

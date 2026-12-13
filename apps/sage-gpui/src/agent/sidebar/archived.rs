@@ -10,7 +10,7 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use sage_domain::project::ProjectListItem;
 
-use crate::state::WorkbenchState;
+use crate::state::{SettingsSection, WorkbenchState};
 use crate::theme::SagePalette;
 
 use super::actions::{delete_archived_chat_confirmed, restore_archived_chat};
@@ -106,7 +106,9 @@ pub(super) fn render_archived_view(
                 .text_xs()
                 .text_color(palette.accent_text)
                 .on_click(move |_, _, cx| {
-                    settings_st.update(cx, |s, cx| s.open_settings(cx));
+                    settings_st.update(cx, |s, cx| {
+                        s.open_settings_section(SettingsSection::Data, cx);
+                    });
                 })
                 .child("Bulk cleanup in Settings…"),
         )

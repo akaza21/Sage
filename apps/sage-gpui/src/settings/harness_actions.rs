@@ -1,11 +1,7 @@
-//! Harness override, custom ACP agent, Editor, Chats, and Data mutations for `SettingsView`.
-
-use std::collections::BTreeMap;
+//! Harness override and custom ACP agent mutations for `SettingsView`.
 
 use gpui::{Context, PathPromptOptions, Window};
-use sage_domain::chat::{AGENT_SIDEBAR_BOUNDS, EDITOR_TOOL_RAIL_BOUNDS, WorkbenchWindowMode};
 use sage_workbench_store::CustomAcpAgentDraft;
-use serde_json::json;
 
 use super::SettingsView;
 
@@ -132,6 +128,7 @@ impl SettingsView {
         self.verify_seq = self.verify_seq.wrapping_add(1);
         self.harness_verifying = false;
         self.harness_verify_result = None;
+        self.harness_cfg_error = None;
         self.verify_task = None;
     }
 
@@ -146,6 +143,7 @@ impl SettingsView {
             &harness_id,
             (!bin.is_empty()).then_some(bin.as_str()),
             saved_cfg.as_deref(),
+            false,
             cx,
         );
     }
@@ -161,6 +159,7 @@ impl SettingsView {
             &harness_id,
             saved_bin.as_deref(),
             (!cfg.is_empty()).then_some(cfg.as_str()),
+            true,
             cx,
         );
     }
@@ -178,7 +177,7 @@ impl SettingsView {
             .iter()
             .find(|ov| ov.harness_id == harness_id)
             .and_then(|ov| ov.config_dir.clone());
-        self.persist_harness_override(&harness_id, None, saved_cfg.as_deref(), cx);
+        self.persist_harness_override(&harness_id, None, saved_cfg.as_deref(), false, cx);
     }
 
     pub(super) fn reset_harness_config_dir(
@@ -194,7 +193,7 @@ impl SettingsView {
             .iter()
             .find(|ov| ov.harness_id == harness_id)
             .and_then(|ov| ov.binary_path.clone());
-        self.persist_harness_override(&harness_id, saved_bin.as_deref(), None, cx);
+        self.persist_harness_override(&harness_id, saved_bin.as_deref(), None, true, cx);
     }
 
     fn persist_harness_override(
@@ -202,9 +201,14 @@ impl SettingsView {
         harness_id: &str,
         binary_path: Option<&str>,
         config_dir: Option<&str>,
+        is_config_dir: bool,
         cx: &mut Context<Self>,
     ) {
-        self.clear_harness_verify_state();
+        if is_config_dir {
+            self.harness_cfg_error = None;
+        } else {
+            self.clear_harness_verify_state();
+        }
         let runtime = self.state.read(cx).runtime.clone();
         match runtime.save_harness_override(harness_id, binary_path, config_dir) {
             Ok(saved) => {
@@ -212,7 +216,11 @@ impl SettingsView {
                 self.push_pw_toast("Saved harness override; re-running discovery…", false, cx);
             }
             Err(err) => {
-                self.harness_verify_result = Some(Err(err.to_string()));
+                if is_config_dir {
+                    self.harness_cfg_error = Some(err.to_string());
+                } else {
+                    self.harness_verify_result = Some(Err(err.to_string()));
+                }
                 self.push_pw_toast(format!("Failed to save override: {err}"), true, cx);
             }
         }
@@ -241,6 +249,26 @@ impl SettingsView {
         .detach();
     }
 
+    pub(super) fn edit_custom_acp_agent(
+        &mut self,
+        agent: sage_acp_core::CustomAcpAgent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.editing_custom_acp_id = Some(agent.id);
+        self.custom_acp_form_open = true;
+        self.custom_acp_name_input
+            .update(cx, |i, cx| i.set_value(agent.name, window, cx));
+        self.custom_acp_exe_input
+            .update(cx, |i, cx| i.set_value(agent.executable, window, cx));
+        self.custom_acp_args_input.update(cx, |i, cx| {
+            i.set_value(join_cli_args(&agent.args), window, cx)
+        });
+        self.custom_acp_env_input
+            .update(cx, |i, cx| i.set_value(agent.env.join(", "), window, cx));
+        cx.notify();
+    }
+
     pub(super) fn save_custom_acp_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.custom_acp_busy {
             return;
@@ -252,13 +280,7 @@ impl SettingsView {
             .trim()
             .to_owned();
         let executable = self.custom_acp_exe_input.read(cx).value().trim().to_owned();
-        let args: Vec<String> = self
-            .custom_acp_args_input
-            .read(cx)
-            .value()
-            .split_whitespace()
-            .map(str::to_owned)
-            .collect();
+        let args = parse_cli_args(&self.custom_acp_args_input.read(cx).value());
         let env: Vec<String> = self
             .custom_acp_env_input
             .read(cx)
@@ -270,7 +292,7 @@ impl SettingsView {
             .collect();
         let runtime = self.state.read(cx).runtime.clone();
         let draft = CustomAcpAgentDraft {
-            id: None,
+            id: self.editing_custom_acp_id.clone(),
             name,
             executable,
             args,
@@ -290,6 +312,7 @@ impl SettingsView {
                     Ok(agents) => {
                         view.custom_acp_agents = agents;
                         view.custom_acp_form_open = false;
+                        view.editing_custom_acp_id = None;
                         for inp in [
                             &view.custom_acp_name_input,
                             &view.custom_acp_exe_input,
@@ -337,64 +360,46 @@ impl SettingsView {
         });
         self.custom_acp_task = Some(task);
     }
+}
 
-    pub(super) fn set_editor_int(&mut self, key: &str, value: i64, cx: &mut Context<Self>) {
-        let mut patch = BTreeMap::new();
-        patch.insert(key.to_owned(), json!(value));
-        self.apply_editor_patch(patch, cx);
-    }
-
-    pub(super) fn set_editor_bool(&mut self, key: &str, value: bool, cx: &mut Context<Self>) {
-        let mut patch = BTreeMap::new();
-        patch.insert(key.to_owned(), json!(value));
-        self.apply_editor_patch(patch, cx);
-    }
-
-    fn apply_editor_patch(
-        &mut self,
-        patch: BTreeMap<String, serde_json::Value>,
-        cx: &mut Context<Self>,
-    ) {
-        let runtime = self.state.read(cx).runtime.clone();
-        match runtime.settings().set_editor_settings(&patch) {
-            Ok(updated) => {
-                self.editor_settings = updated.clone();
-                self.state.update(cx, |s, cx| {
-                    s.editor_settings = updated;
-                    s.editor_settings_revision = s.editor_settings_revision.wrapping_add(1);
-                    cx.notify();
-                });
-                cx.notify();
+fn parse_cli_args(raw: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    let mut chars = raw.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match quote {
+            Some(q) if ch == q => quote = None,
+            Some('"') if ch == '\\' && chars.peek() == Some(&'"') => {
+                if let Some(escaped) = chars.next() {
+                    current.push(escaped);
+                }
             }
-            Err(err) => self.push_pw_toast(format!("Editor setting failed: {err}"), true, cx),
+            Some(_) => current.push(ch),
+            None if ch == '"' || ch == '\'' => quote = Some(ch),
+            None if ch.is_whitespace() => {
+                if !current.is_empty() {
+                    args.push(std::mem::take(&mut current));
+                }
+            }
+            None => current.push(ch),
         }
     }
-
-    pub(super) fn set_title_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        let mut next = self.title_prefs.clone();
-        next.enabled = enabled;
-        let runtime = self.state.read(cx).runtime.clone();
-        match runtime.settings().set_title_preferences(next) {
-            Ok(saved) => {
-                self.title_prefs = saved;
-                cx.notify();
-            }
-            Err(err) => {
-                self.push_pw_toast(format!("Failed to save title setting: {err}"), true, cx)
-            }
-        }
+    if !current.is_empty() {
+        args.push(current);
     }
+    args
+}
 
-    pub(super) fn reset_workbench_layout(&mut self, cx: &mut Context<Self>) {
-        self.state.update(cx, |s, cx| {
-            s.agent_sidebar_width = f32::from(AGENT_SIDEBAR_BOUNDS.1);
-            s.editor_tool_rail_width = f32::from(EDITOR_TOOL_RAIL_BOUNDS.1);
-            s.agent_right_pane_width = None;
-            s.set_right_pane(false, false, cx);
-            s.set_window_mode(WorkbenchWindowMode::Agent, cx);
-            s.persist_layout();
-            cx.notify();
-        });
-        self.push_pw_toast("Workbench layout reset to defaults.", false, cx);
-    }
+fn join_cli_args(args: &[String]) -> String {
+    args.iter()
+        .map(|arg| {
+            if arg.chars().any(char::is_whitespace) {
+                format!("\"{}\"", arg.replace('"', "\\\""))
+            } else {
+                arg.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }

@@ -6,7 +6,8 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 use gpui_component::{
-    ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex,
+    ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _, h_flex,
+    scroll::ScrollableElement as _, v_flex,
 };
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 
@@ -67,10 +68,24 @@ pub(super) fn render_harnesses(
                         .gap_2()
                         .flex_shrink_0()
                         .child(action_button(
-                            "rediscover-harnesses",
-                            "Refresh discovery",
-                            IconName::RefreshCw,
+                            "open-setup-wizard",
+                            "Setup wizard…",
+                            IconName::Bot,
                             false,
+                            palette,
+                            cx.listener(|this, _, _, cx| {
+                                this.state.update(cx, |s, cx| s.open_onboarding(cx));
+                            }),
+                        ))
+                        .child(action_button(
+                            "rediscover-harnesses",
+                            if view.rediscovering_harnesses {
+                                "Refreshing…"
+                            } else {
+                                "Refresh discovery"
+                            },
+                            IconName::RefreshCw,
+                            view.rediscovering_harnesses,
                             palette,
                             cx.listener(|this, _, _, cx| this.rediscover_harnesses(cx)),
                         )),
@@ -190,8 +205,11 @@ fn render_selection_card(
             .into_any_element()
     } else {
         v_flex()
+            .id("settings-harness-models-list")
+            .max_h(px(260.0))
             .gap(px(4.0))
-            .children(sel.models.iter().take(12).map(|model| {
+            .overflow_y_scrollbar()
+            .children(sel.models.iter().map(|model| {
                 let active = sel.selected_model_id == Some(model.id.as_str());
                 render_model_row(model, active, palette, mono, cx)
             }))
@@ -236,6 +254,10 @@ fn render_harness_pill(
 ) -> AnyElement {
     let target_id = harness.id.clone();
     let dot = brand_dot_color(harness.brand, palette);
+    let unavailable = matches!(
+        harness.install_state.as_str(),
+        "notInstalled" | "unavailable"
+    );
     h_flex()
         .id(SharedString::from(format!(
             "default-harness-{}",
@@ -248,6 +270,7 @@ fn render_harness_pill(
         .rounded(px(8.0))
         .border_1()
         .cursor_pointer()
+        .when(unavailable && !active, |el| el.opacity(0.55))
         .when(active, |el| {
             el.bg(palette.row_selected)
                 .border_color(palette.hairline_strong)

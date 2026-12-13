@@ -1,4 +1,4 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 use std::borrow::Cow;
 
@@ -113,6 +113,15 @@ fn main() {
             register_keybindings(cx);
 
             let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
+            state.update(cx, |s, _| {
+                if !s.onboarding_completed
+                    && s.projects.is_empty()
+                    && s.unscoped_chats.is_empty()
+                    && std::env::var_os("SAGE_SKIP_ONBOARDING").is_none()
+                {
+                    s.overlay = Some(sage_gpui::state::ActiveOverlay::Onboarding);
+                }
+            });
             let (initial_theme, initial_preset) = {
                 let s = state.read(cx);
                 (s.theme, s.dark_preset)
@@ -123,6 +132,26 @@ fn main() {
             // BEFORE spawning background discovery so early HarnessesUpdated events
             // are never missed.
             let mut rx = runtime.subscribe();
+            let runtime_quit = runtime.clone();
+            cx.on_app_quit(move |_| {
+                let rt = runtime_quit.clone();
+                async move {
+                    rt.shutdown_background_workers();
+                }
+            })
+            .detach();
+            let runtime_idle = runtime.clone();
+            runtime.tokio_handle().spawn(async move {
+                let mut tick = tokio::time::interval(std::time::Duration::from_secs(15));
+                tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                tick.tick().await;
+                loop {
+                    tick.tick().await;
+                    runtime_idle
+                        .acp()
+                        .release_idle_runtimes(std::time::Instant::now());
+                }
+            });
             runtime.spawn_harness_discovery();
             let weak_state = state.downgrade();
             cx.spawn(async move |cx| {
@@ -160,6 +189,7 @@ fn main() {
             }
             cx.open_window(options, |window, cx| {
                 apply_sage_theme_preset(initial_theme, initial_preset, Some(window), cx);
+                sage_acp_core::visibility::set_window_minimized(!window.is_window_active());
                 let view = cx.new(|cx| WorkbenchView::new(state.clone(), window, cx));
                 cx.new(|cx| Root::new(view, window, cx))
             })

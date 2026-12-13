@@ -117,9 +117,12 @@ pub(super) fn render_shell_row(
         .when(!status_label.is_empty(), |d| {
             d.child(
                 div()
+                    .flex_shrink_0()
                     .text_size(px(11.0))
                     .text_color(if exit_code == Some(0) {
                         palette.success
+                    } else if exit_code.is_some() || tool_state == Some(ToolState::Failed) {
+                        palette.danger
                     } else if live {
                         palette.accent
                     } else {

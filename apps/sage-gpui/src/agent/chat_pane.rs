@@ -77,6 +77,7 @@ pub(super) struct ChatPane {
     pub(super) expanded_shells: HashSet<String>,
     pub(super) expanded_diffs: HashSet<String>,
     pub(super) expanded_tool_groups: HashSet<String>,
+    pub(super) collapsed_live_tool_groups: HashSet<String>,
     pub(super) collapsed_image_strips: HashSet<String>,
     pub(super) image_cache: HashMap<String, Option<Arc<Image>>>,
     pub(super) image_cache_order: VecDeque<String>,
@@ -99,7 +100,16 @@ impl ChatPane {
         let approval_focus = cx.focus_handle();
 
         let state_sub = cx.observe_in(&state, window, |this, st, win, cx| {
-            let open = st.read(cx).chat_find_open && this.slot == ChatSlot::Primary;
+            let snap = st.read(cx);
+            let is_split =
+                snap.split_chats.is_some() && f32::from(win.viewport_size().width) >= 1080.0;
+            let cid = resolve_slot_chat_id(snap, this.slot);
+            let open = snap.chat_find_open
+                && if is_split {
+                    cid.is_some() && snap.active_chat_id == cid
+                } else {
+                    this.slot == ChatSlot::Primary
+                };
             if open && !this.was_find_open {
                 this.find_input.update(cx, |inp, cx| inp.focus(win, cx));
             }
@@ -150,6 +160,7 @@ impl ChatPane {
             expanded_shells: HashSet::new(),
             expanded_diffs: HashSet::new(),
             expanded_tool_groups: HashSet::new(),
+            collapsed_live_tool_groups: HashSet::new(),
             collapsed_image_strips: HashSet::new(),
             image_cache: HashMap::new(),
             image_cache_order: VecDeque::new(),
@@ -182,13 +193,18 @@ impl Render for ChatPane {
         let slot_tag = self.slot.tag();
         let find_query = self.find_input.read(cx).value().trim().to_lowercase();
 
-        let (chat_id, revision, show_find) = {
+        let viewport_w = f32::from(window.viewport_size().width);
+        let (chat_id, revision, is_split, show_find) = {
             let s = self.state.read(cx);
-            (
-                resolve_slot_chat_id(s, self.slot),
-                s.projection_revision,
-                s.chat_find_open && self.slot == ChatSlot::Primary,
-            )
+            let cid = resolve_slot_chat_id(s, self.slot);
+            let split = s.split_chats.is_some() && viewport_w >= 1080.0;
+            let find = s.chat_find_open
+                && if split {
+                    cid.is_some() && s.active_chat_id == cid
+                } else {
+                    self.slot == ChatSlot::Primary
+                };
+            (cid, s.projection_revision, split, find)
         };
         if self.last_chat_id != chat_id {
             self.last_chat_id = chat_id.clone();
@@ -205,12 +221,16 @@ impl Render for ChatPane {
                 .map(|item| item.id.as_str().to_owned())
         };
         if self.last_approval_request_id != pending_approval_id {
+            let has_new = pending_approval_id.is_some();
             self.last_approval_request_id = pending_approval_id;
             self.selected_approval_idx = 0;
             self.question_choices.clear();
             self.approval_input
                 .update(cx, |inp, cx| inp.set_value("", window, cx));
             self.sync_question_inputs(chat_id.as_deref(), window, cx);
+            if has_new && self.state.read(cx).overlay.is_none() && self.question_inputs.is_empty() {
+                window.focus(&self.approval_focus, cx);
+            }
         }
         if show_find {
             let s = self.state.read(cx);
@@ -239,106 +259,122 @@ impl Render for ChatPane {
             0.0
         };
 
-        let s = self.state.read(cx);
-        let palette = s.palette();
-        let is_split = s.split_chats.is_some();
-        let loaded = chat_id.as_deref().and_then(|id| s.chat_pages.get(id));
-        let owns_overview = s.overlay == Some(ActiveOverlay::Overview)
-            && if is_split {
-                chat_id.is_some() && s.active_chat_id == chat_id
-            } else {
-                self.slot == ChatSlot::Primary
-            };
-        let active_sub = s.active_subagent.as_ref().and_then(|sub| {
-            (chat_id.as_deref() == Some(sub.parent_chat_id.as_str())).then(|| sub.clone())
-        });
-        let return_pill = s
-            .return_thread
-            .clone()
-            .filter(|ret| chat_id.as_deref() == Some(ret.target_chat_id.as_str()));
-        let parent_title = loaded
-            .map(|l| l.page.title.as_str().to_owned())
-            .filter(|t| !t.trim().is_empty())
-            .unwrap_or_else(|| "Parent chat".to_owned());
-        let harness_brand = loaded
-            .and_then(|l| l.page.sessions.as_slice().last())
-            .and_then(|sess| {
-                s.harnesses
-                    .iter()
-                    .find(|h| {
-                        h.binding_id.as_deref() == Some(sess.binding_id.as_str())
-                            || h.id == sess.binding_id.as_str()
-                    })
-                    .and_then(|h| h.brand)
-            })
-            .or_else(|| s.selected_harness().and_then(|h| h.brand));
-        let active_pid = s.active_project.as_ref().map(|p| p.id.clone());
-        let hdr = Some(render_header(
-            &self.state,
-            self.slot,
-            s,
-            chat_id.as_deref(),
-            loaded,
-            is_split,
-            &palette,
-        ));
-        let project_label = if s.is_active_project_private() {
-            "Choose project".into()
-        } else {
-            s.active_project
-                .as_ref()
-                .map_or_else(|| "Choose project".into(), |p| p.name.clone())
+        let has_loaded_turns = {
+            let s = self.state.read(cx);
+            chat_id
+                .as_deref()
+                .and_then(|id| s.chat_pages.get(id))
+                .is_some_and(|l| !l.view.turns.is_empty())
         };
-        let harness_label = s
-            .selected_harness()
-            .map_or_else(|| "No harness".into(), |h| h.name.clone());
-        let draft_props = DraftViewProps {
-            slot_tag,
-            project_label,
-            harness_label,
+        let (
+            palette,
+            owns_overview,
+            active_sub,
+            return_pill,
+            parent_title,
+            harness_brand,
+            active_pid,
+            hdr,
+            draft_props,
+        ) = {
+            let s = self.state.read(cx);
+            let palette = s.palette();
+            let loaded = chat_id.as_deref().and_then(|id| s.chat_pages.get(id));
+            let owns_overview = s.overlay == Some(ActiveOverlay::Overview)
+                && if is_split {
+                    chat_id.is_some() && s.active_chat_id == chat_id
+                } else {
+                    self.slot == ChatSlot::Primary
+                };
+            let active_sub = s.active_subagent.as_ref().and_then(|sub| {
+                (chat_id.as_deref() == Some(sub.parent_chat_id.as_str())).then(|| sub.clone())
+            });
+            let return_pill = s
+                .return_thread
+                .clone()
+                .filter(|ret| chat_id.as_deref() == Some(ret.target_chat_id.as_str()));
+            let parent_title = loaded
+                .map(|l| l.page.title.as_str().to_owned())
+                .filter(|t| !t.trim().is_empty())
+                .unwrap_or_else(|| "Parent chat".to_owned());
+            let chat_key = chat_id.as_deref().unwrap_or(crate::state::DRAFT_CHAT_KEY);
+            let harness_brand = loaded
+                .and_then(|l| l.page.sessions.as_slice().last())
+                .and_then(|sess| {
+                    s.harnesses
+                        .iter()
+                        .find(|h| {
+                            h.binding_id.as_deref() == Some(sess.binding_id.as_str())
+                                || h.id == sess.binding_id.as_str()
+                        })
+                        .and_then(|h| h.brand)
+                })
+                .or_else(|| s.harness_for_chat(chat_key).and_then(|h| h.brand));
+            let active_pid = s.active_project.as_ref().map(|p| p.id.clone());
+            let hdr = render_header(
+                &self.state,
+                self.slot,
+                s,
+                chat_id.as_deref(),
+                loaded,
+                is_split,
+                &palette,
+            );
+            let project_label = (!s.is_active_project_private())
+                .then(|| s.active_project.as_ref().map(|p| p.name.clone()))
+                .flatten()
+                .unwrap_or_else(|| "Choose project".into());
+            let harness_label = s
+                .harness_for_chat(chat_key)
+                .map_or_else(|| "No harness".into(), |h| h.name.clone());
+            (
+                palette,
+                owns_overview,
+                active_sub,
+                return_pill,
+                parent_title,
+                harness_brand,
+                active_pid,
+                hdr,
+                DraftViewProps {
+                    slot_tag,
+                    project_label,
+                    harness_label,
+                },
+            )
         };
         let body: AnyElement = if let Some(sub) = active_sub {
             render_subagent_transcript_view(&sub, &parent_title, &self.state, &palette)
+        } else if has_loaded_turns {
+            render_loaded_chat_body(
+                self,
+                &LoadedChatBodyProps {
+                    chat_id: chat_id.as_deref(),
+                    harness_brand,
+                    active_pid: active_pid.as_deref(),
+                    active_item_idx,
+                    shimmer_phase,
+                },
+                &palette,
+                &pane,
+                cx,
+            )
         } else {
-            match loaded {
-                Some(chat) if !chat.view.turns.is_empty() => render_loaded_chat_body(
-                    self,
-                    &LoadedChatBodyProps {
-                        chat,
-                        chat_id: chat_id.as_deref(),
-                        harness_brand,
-                        active_pid: active_pid.as_deref(),
-                        active_item_idx,
-                        shimmer_phase,
-                        state_snap: s,
-                    },
-                    &palette,
-                    &pane,
-                ),
-                _ => render_draft_view(&draft_props, &self.state, &self.composer, &palette),
-            }
+            render_draft_view(&draft_props, &self.state, &self.composer, &palette)
         };
-
         let overview_el =
             owns_overview.then(|| render_chat_overview_overlay(&self.state, slot_tag, palette, cx));
-
-        let focus_st = self.state.clone();
-        let focus_cid = chat_id;
+        let (focus_st, focus_cid) = (self.state.clone(), chat_id);
         v_flex()
             .id(SharedString::from(format!("chat-pane-{slot_tag}")))
             .size_full()
             .bg(palette.card)
             .on_click(move |_, _, cx| {
                 if let Some(cid) = focus_cid.as_ref() {
-                    focus_st.update(cx, |st, cx| {
-                        if st.active_chat_id.as_deref() != Some(cid.as_str()) {
-                            st.active_chat_id = Some(cid.clone());
-                            cx.notify();
-                        }
-                    });
+                    focus_st.update(cx, |st, cx| st.focus_visible_chat(cid.clone(), cx));
                 }
             })
-            .when_some(hdr, |this, header| this.child(header))
+            .child(hdr)
             .when_some(return_pill, |this, origin| {
                 this.child(render_return_thread_banner(
                     origin.title,

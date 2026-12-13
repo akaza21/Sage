@@ -18,7 +18,7 @@ use sage_domain::harness::{HarnessBrand, HarnessDefinition};
 use sage_workbench_store::PinnedAppRecord;
 
 use crate::agent::brand_color;
-use crate::state::{RightPaneLens, SidebarRailTab, WorkbenchState};
+use crate::state::{RightPaneLens, SettingsSection, SidebarRailTab, WorkbenchState};
 use crate::theme::{
     SagePalette, harness_brand_icon, split_ring_bot_svg_path, split_ring_top_svg_path,
     split_ring_track_svg_path,
@@ -222,8 +222,7 @@ pub(super) fn render_icon_rail(
     }
 
     let (local_st, settings_st) = (state.clone(), state.clone());
-    let device_tip = format!("{} · Running locally", props.device_name);
-    let device_toast = device_tip.clone();
+    let device_tip = format!("{} · Local machine (click to rename)", props.device_name);
     rail.child(div().h(px(4.0)))
         .child(
             rail_btn(
@@ -235,10 +234,8 @@ pub(super) fn render_icon_rail(
                 palette,
             )
             .on_click(move |_, _, cx| {
-                let msg = device_toast.clone();
                 local_st.update(cx, |s, cx| {
-                    s.push_toast(msg, false);
-                    cx.notify();
+                    s.open_settings_section(SettingsSection::Appearance, cx);
                 });
             }),
         )
@@ -318,6 +315,7 @@ fn render_split_quota_ring(
         .on_hover(move |hovered: &bool, _, cx| {
             hover_sb.update(cx, |this, cx| {
                 if *hovered {
+                    this.dismissed_usage_by_out = None;
                     if this.dismissed_hover_brand != Some(brand)
                         && this.hovered_usage_brand != Some(brand)
                     {

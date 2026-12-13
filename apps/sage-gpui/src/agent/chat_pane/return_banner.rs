@@ -24,13 +24,11 @@ use crate::state::{LoadedChat, WorkbenchState};
 use crate::theme::SagePalette;
 
 pub(super) struct LoadedChatBodyProps<'a> {
-    pub chat: &'a LoadedChat,
     pub chat_id: Option<&'a str>,
     pub harness_brand: Option<HarnessBrand>,
     pub active_pid: Option<&'a str>,
     pub active_item_idx: Option<usize>,
     pub shimmer_phase: f32,
-    pub state_snap: &'a WorkbenchState,
 }
 
 pub(super) fn render_loaded_chat_body(
@@ -38,16 +36,42 @@ pub(super) fn render_loaded_chat_body(
     props: &LoadedChatBodyProps<'_>,
     palette: &SagePalette,
     pane: &Entity<ChatPane>,
+    cx: &mut Context<ChatPane>,
 ) -> AnyElement {
-    let (chat, chat_id, harness_brand, active_pid, active_item_idx, state_snap) = (
-        props.chat,
+    let (chat_id, harness_brand, active_pid, active_item_idx) = (
         props.chat_id,
         props.harness_brand,
         props.active_pid,
         props.active_item_idx,
-        props.state_snap,
     );
     let slot_tag = pane_ref.slot.tag();
+    let per_turn_images: Vec<Vec<_>> = {
+        let s = pane_ref.state.read(cx);
+        let Some(chat) = chat_id.and_then(|id| s.chat_pages.get(id)) else {
+            return div().into_any_element();
+        };
+        chat.view
+            .turns
+            .iter()
+            .zip(chat.page.turns.as_slice().iter())
+            .rev()
+            .map(|(vm, proj)| {
+                collect_turn_images(proj.items.as_slice(), vm.attachment_item_ids.as_slice())
+            })
+            .collect()
+    };
+    let per_turn_resolved: Vec<Vec<Option<Arc<Image>>>> = per_turn_images
+        .iter()
+        .map(|imgs| {
+            imgs.iter()
+                .map(|img_item| resolve_cached_image(pane_ref, img_item, active_pid, cx))
+                .collect()
+        })
+        .collect();
+    let state_snap = pane_ref.state.read(cx);
+    let Some(chat) = chat_id.and_then(|id| state_snap.chat_pages.get(id)) else {
+        return div().into_any_element();
+    };
     let chat_running = chat.view.cancellable_turn_id.is_some();
     let pending_approval = latest_pending_permission_item(chat);
     let mut scroll = v_flex()
@@ -71,19 +95,8 @@ pub(super) fn render_loaded_chat_body(
         .rev()
         .enumerate()
     {
-        let viewed_images = collect_turn_images(proj.items.as_slice());
-        let resolved_images: Vec<Option<Arc<Image>>> = viewed_images
-            .iter()
-            .map(|img_item| {
-                resolve_cached_image(
-                    &mut pane_ref.image_cache,
-                    &mut pane_ref.image_cache_order,
-                    img_item,
-                    state_snap,
-                    active_pid,
-                )
-            })
-            .collect();
+        let viewed_images = &per_turn_images[display_idx];
+        let resolved_images = &per_turn_resolved[display_idx];
         scroll = scroll.child(
             div()
                 .flex_shrink_0()
@@ -103,8 +116,8 @@ pub(super) fn render_loaded_chat_body(
                         base_item_idx,
                         active_item_idx,
                         shimmer_phase: props.shimmer_phase,
-                        viewed_images: &viewed_images,
-                        resolved_images: &resolved_images,
+                        viewed_images,
+                        resolved_images,
                     },
                     palette,
                     pane,
@@ -125,6 +138,7 @@ pub(super) fn render_loaded_chat_body(
                         pending,
                         cid,
                         slot_tag,
+                        chat_running,
                         pane_ref.state.clone(),
                         palette,
                     )),
@@ -362,6 +376,7 @@ impl ChatPane {
         self.expanded_shells.clear();
         self.expanded_diffs.clear();
         self.expanded_tool_groups.clear();
+        self.collapsed_live_tool_groups.clear();
         self.collapsed_image_strips.clear();
         self.image_cache.clear();
         self.image_cache_order.clear();

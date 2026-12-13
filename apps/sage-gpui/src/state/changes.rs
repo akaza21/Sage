@@ -1,15 +1,53 @@
-//! Strictly chat-scoped edited-file extraction from ACP turn projections.
+//! Strictly chat-scoped edited-file extraction from ACP turn projections
+//! plus shared `sage-git` status classifiers (handling word & single-char codes).
 
 use std::collections::HashSet;
 
 use sage_acp_protocol::intent::SafeResourceLocation;
-use sage_acp_store::{ItemContent, ToolPresentation};
+use sage_acp_store::{FileOperation, ItemContent, ToolPresentation};
 use sage_domain::repository::FileChange;
 use sage_domain::resource::ResourceRef;
 
 use super::LoadedChat;
 
+/// True when a `sage-git` `index_status` represents a staged change (not empty, `"unchanged"`, `"untracked"`, or `"?"`).
+pub fn git_status_is_staged(index_status: &str) -> bool {
+    let s = index_status.trim();
+    !s.is_empty()
+        && !s.eq_ignore_ascii_case("unchanged")
+        && !s.eq_ignore_ascii_case("untracked")
+        && s != "?"
+        && s != "??"
+}
+
+/// True when a `sage-git` `worktree_status` represents an unstaged/untracked working-tree change.
+pub fn git_status_is_unstaged(worktree_status: &str) -> bool {
+    let s = worktree_status.trim();
+    !s.is_empty() && !s.eq_ignore_ascii_case("unchanged")
+}
+
+/// Normalizes a `sage-git` word or single-letter status into a single-letter Git badge (`A`/`D`/`R`/`M`/`C`/`U`).
+pub fn git_status_letter(worktree_status: &str, index_status: &str) -> &'static str {
+    let pick = if git_status_is_unstaged(worktree_status) {
+        worktree_status.trim()
+    } else if git_status_is_staged(index_status) {
+        index_status.trim()
+    } else {
+        ""
+    };
+    match pick.to_ascii_lowercase().as_str() {
+        "a" | "added" | "?" | "??" | "untracked" => "A",
+        "d" | "deleted" => "D",
+        "r" | "renamed" => "R",
+        "c" | "copied" => "C",
+        "u" | "conflicted" => "U",
+        _ => "M",
+    }
+}
+
 /// Extracts file changes strictly edited by `loaded`'s turns (never repo-wide).
+///
+/// `loaded.page.turns` is ordered newest-first, so `last_turn_only` inspects `turns.first()`.
 pub fn chat_edited_files(
     _project_id: &str,
     loaded: &LoadedChat,
@@ -18,7 +56,7 @@ pub fn chat_edited_files(
 ) -> Vec<FileChange> {
     let turns = loaded.page.turns.as_slice();
     let slice = if last_turn_only {
-        turns.last().map(std::slice::from_ref).unwrap_or(&[])
+        turns.first().map(std::slice::from_ref).unwrap_or(&[])
     } else {
         turns
     };
@@ -26,45 +64,106 @@ pub fn chat_edited_files(
     let mut out = Vec::new();
     for turn in slice {
         for item in turn.items.as_slice() {
-            let ItemContent::ToolCall { presentation, .. } = &item.content else {
-                continue;
-            };
-            let (status, resources) = match presentation {
-                ToolPresentation::Edit { resources, .. } => ("M", resources.as_slice()),
-                ToolPresentation::Delete { resources, .. } => ("D", resources.as_slice()),
-                ToolPresentation::Move { resources, .. } => ("R", resources.as_slice()),
-                _ => continue,
-            };
-            for loc in resources {
-                let SafeResourceLocation::Resource { resource } = loc else {
-                    continue;
-                };
-                let root_id = resource.root_id.as_str().to_owned();
-                let rel = resource.relative_path.as_str().to_owned();
-                if !seen.insert((root_id.clone(), rel.clone())) {
-                    continue;
+            match &item.content {
+                ItemContent::FileChangeDiff { changes, .. } => {
+                    for ch in changes.as_slice() {
+                        let SafeResourceLocation::Resource { resource } = &ch.resource else {
+                            continue;
+                        };
+                        let status = match ch.operation {
+                            FileOperation::Created => "added",
+                            FileOperation::Deleted => "deleted",
+                            FileOperation::Updated => "modified",
+                        };
+                        push_edited_file(
+                            &mut seen,
+                            &mut out,
+                            resource.root_id.as_str(),
+                            resource.relative_path.as_str(),
+                            status,
+                            ch.additions.map(u64::from),
+                            ch.deletions.map(u64::from),
+                            repo_changes,
+                        );
+                    }
                 }
-                if let Some(existing) = repo_changes
-                    .iter()
-                    .find(|c| c.resource.root_id == root_id && c.resource.relative_path == rel)
-                {
-                    out.push(existing.clone());
-                } else {
-                    out.push(FileChange {
-                        resource: ResourceRef {
-                            root_id,
-                            relative_path: rel,
-                        },
-                        original_resource: None,
-                        index_status: " ".into(),
-                        worktree_status: status.into(),
-                        additions: None,
-                        deletions: None,
-                        blob_hash: None,
-                    });
+                ItemContent::ToolCall { presentation, .. } => {
+                    let (status, resources) = match presentation {
+                        ToolPresentation::Edit { resources, .. } => {
+                            ("modified", resources.as_slice())
+                        }
+                        ToolPresentation::Delete { resources, .. } => {
+                            ("deleted", resources.as_slice())
+                        }
+                        ToolPresentation::Move { resources, .. } => {
+                            ("renamed", resources.as_slice())
+                        }
+                        _ => continue,
+                    };
+                    for loc in resources {
+                        let SafeResourceLocation::Resource { resource } = loc else {
+                            continue;
+                        };
+                        push_edited_file(
+                            &mut seen,
+                            &mut out,
+                            resource.root_id.as_str(),
+                            resource.relative_path.as_str(),
+                            status,
+                            None,
+                            None,
+                            repo_changes,
+                        );
+                    }
                 }
+                _ => {}
             }
         }
     }
     out
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Internal deduplicating accumulator for chat-scoped file edits"
+)]
+fn push_edited_file(
+    seen: &mut HashSet<(String, String)>,
+    out: &mut Vec<FileChange>,
+    root_id: &str,
+    rel: &str,
+    fallback_status: &str,
+    fallback_adds: Option<u64>,
+    fallback_dels: Option<u64>,
+    repo_changes: &[FileChange],
+) {
+    if !seen.insert((root_id.to_owned(), rel.to_owned())) {
+        return;
+    }
+    if let Some(existing) = repo_changes
+        .iter()
+        .find(|c| c.resource.root_id == root_id && c.resource.relative_path == rel)
+    {
+        let mut entry = existing.clone();
+        if entry.additions.is_none() {
+            entry.additions = fallback_adds;
+        }
+        if entry.deletions.is_none() {
+            entry.deletions = fallback_dels;
+        }
+        out.push(entry);
+    } else {
+        out.push(FileChange {
+            resource: ResourceRef {
+                root_id: root_id.to_owned(),
+                relative_path: rel.to_owned(),
+            },
+            original_resource: None,
+            index_status: "unchanged".into(),
+            worktree_status: fallback_status.into(),
+            additions: fallback_adds,
+            deletions: fallback_dels,
+            blob_hash: None,
+        });
+    }
 }

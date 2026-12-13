@@ -46,6 +46,10 @@ const MAX_CACHED_BINDINGS: usize = 8;
 static PROBED: Mutex<Vec<([u8; 32], Probed)>> = Mutex::new(Vec::new());
 static PROBING: Mutex<()> = Mutex::new(());
 
+pub(crate) fn invalidate_models_cache(digest: [u8; 32]) {
+    lock(&PROBED).retain(|(key, _)| *key != digest);
+}
+
 pub(crate) fn models(binding: &AdmittedPiBinding) -> Option<Vec<ModelOption>> {
     let digest = binding.binding_digest();
     let ready = || match lock(&PROBED).iter().find(|(key, _)| *key == digest) {

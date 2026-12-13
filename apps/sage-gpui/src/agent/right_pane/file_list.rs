@@ -112,15 +112,12 @@ pub(super) fn render_file_list(
 }
 
 fn status_badge(worktree: &str, index: &str, p: &SagePalette) -> (&'static str, Hsla) {
-    let raw = if !worktree.trim().is_empty() {
-        worktree
-    } else {
-        index
+    let letter = crate::state::git_status_letter(worktree, index);
+    let color = match letter {
+        "A" => p.success,
+        "D" | "U" => p.danger,
+        "R" | "C" => p.accent,
+        _ => p.warning,
     };
-    match raw.trim() {
-        "A" | "?" | "??" => ("A", p.success),
-        "D" => ("D", p.danger),
-        "R" => ("R", p.accent),
-        _ => ("M", p.warning),
-    }
+    (letter, color)
 }

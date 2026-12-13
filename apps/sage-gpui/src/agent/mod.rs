@@ -29,6 +29,7 @@ pub use self::chat_pane::{
 pub use self::composer::dispatch::resolve_composer_slash_commands;
 pub use self::composer::ranked_slash_entries;
 use self::right_pane::AgentRightPane;
+pub(crate) use self::right_pane::collect_chat_artifacts;
 use self::sidebar::AgentSidebar;
 pub(crate) use self::widgets::{render_failure_banner, render_tool_row};
 
@@ -155,6 +156,9 @@ impl AgentView {
         let local_x = f32::from(event.event.position.x - event.bounds.origin.x);
         match kind {
             SplitterKind::AgentSidebar => {
+                if self.state.read(cx).sidebar_collapsed {
+                    return;
+                }
                 let panel_w = local_x - ICON_RAIL_PX - SPLITTER_WIDTH_PX * 0.5;
                 self.state
                     .update(cx, |s, cx| s.set_agent_sidebar_width(panel_w, cx));

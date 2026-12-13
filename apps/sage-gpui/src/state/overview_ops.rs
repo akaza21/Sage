@@ -17,7 +17,7 @@ impl WorkbenchState {
         }
     }
 
-    pub(super) fn refresh_active_repositories_async(
+    pub(crate) fn refresh_active_repositories_async(
         &self,
         project_id: String,
         cx: &mut Context<Self>,
@@ -36,6 +36,7 @@ impl WorkbenchState {
                         .is_some_and(|p| p.id == project_id)
                     {
                         s.repositories = status;
+                        s.git_revision = s.git_revision.wrapping_add(1);
                         cx.notify();
                     }
                 });
@@ -59,9 +60,12 @@ impl WorkbenchState {
         cx.notify();
     }
 
-    /// Auto-surfaces Overview when a live turn produces fresh Plan/Tasks or Goal updates,
-    /// staying closed by default when idle or explicitly dismissed by the user for that turn.
+    /// Auto-surfaces Overview in Agent mode when a live turn produces fresh Plan/Tasks or
+    /// Goal updates, staying closed in Editor mode, when idle, or once explicitly dismissed.
     pub(super) fn maybe_auto_open_overview(&mut self, chat_id: &str) {
+        if self.window_mode != sage_domain::chat::WorkbenchWindowMode::Agent {
+            return;
+        }
         let Some(loaded) = self.chat_pages.get(chat_id) else {
             return;
         };
@@ -99,14 +103,23 @@ impl WorkbenchState {
                 }
             }
         }
-        if let sage_acp_core::GoalState::Goal { snapshot } = &loaded.page.goal {
-            sig = sig.wrapping_add(snapshot.objective.len() as u64 + 1_000);
-        }
-        if sig == 0 {
+        let goal_changed = match &loaded.page.goal {
+            sage_acp_core::GoalState::Goal { snapshot } => {
+                let gkey = (chat_id.to_owned(), snapshot.objective.clone());
+                if self.overview_goal_sig.as_ref() != Some(&gkey) {
+                    self.overview_goal_sig = Some(gkey);
+                    true
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        };
+        if sig == 0 && !goal_changed {
             return;
         }
         let key = (turn_id.as_str().to_owned(), sig);
-        if self.overview_auto_sig.as_ref() != Some(&key) {
+        if goal_changed || self.overview_auto_sig.as_ref() != Some(&key) {
             self.overview_auto_sig = Some(key);
             if self.overlay.is_none() {
                 self.overlay = Some(ActiveOverlay::Overview);
@@ -212,6 +225,55 @@ impl WorkbenchState {
                 self.active_chat_id = Some(origin.target_chat_id);
             }
             self.select_chat_in_project(&origin.project_id, origin.chat_id, cx);
+        }
+    }
+
+    /// Refreshes cached PRs for all visible rail chats (fast local SQLite lookup).
+    pub fn refresh_chat_pull_requests_cache(&mut self) {
+        self.chat_pull_requests.clear();
+        for container in self.projects.iter().chain(self.unscoped_chats.iter()) {
+            for chat in &container.rail_chats {
+                let prs = self.runtime.chat_pull_requests(&chat.id);
+                if !prs.is_empty() {
+                    self.chat_pull_requests.insert(chat.id.clone(), prs);
+                }
+            }
+        }
+    }
+
+    /// Scans a loaded chat's turns for newly mentioned GitHub PR URLs and resolves them off-thread.
+    pub(super) fn scan_chat_pull_requests(
+        &self,
+        chat_id: &str,
+        page: &sage_acp_store::AcpChatPage,
+    ) {
+        let existing = self.chat_pull_requests.get(chat_id);
+        let mut urls: Vec<String> = Vec::new();
+        for turn in page.turns.as_slice() {
+            for item in turn.items.as_slice() {
+                let text = match &item.content {
+                    sage_acp_store::ItemContent::Text { text, .. }
+                    | sage_acp_store::ItemContent::UserPrompt { text } => text.as_str(),
+                    _ => continue,
+                };
+                for token in text.split_whitespace() {
+                    let clean = token.trim_matches(|c: char| "()[]<>\"'.,;".contains(c));
+                    if clean.starts_with("https://github.com/")
+                        && clean.contains("/pull/")
+                        && !urls.iter().any(|u| u == clean)
+                        && !existing.is_some_and(|list| list.iter().any(|p| p.url == clean))
+                    {
+                        urls.push(clean.to_owned());
+                        if urls.len() >= 8 {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if !urls.is_empty() {
+            self.runtime
+                .sync_chat_pull_requests_async(chat_id.to_owned(), urls);
         }
     }
 }
