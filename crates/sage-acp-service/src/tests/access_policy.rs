@@ -740,7 +740,7 @@ fn antigravity_service_launch_flag_and_mode_switch_recycle_boundary() {
     ));
     assert!(service.holds_lane_for_test(&owner));
 
-    // Once the running turn clears, switching Auto -> FullAccess parks the old runtime cleanly.
+    // Once the running turn clears, switching Auto -> FullAccess releases the old runtime cleanly.
     turn_guard.abort_before_durable_commit().unwrap();
     let _ = service.recycle_for_access_mode_if_needed(
         &binding_id,
@@ -748,6 +748,301 @@ fn antigravity_service_launch_flag_and_mode_switch_recycle_boundary() {
     );
     assert!(
         !service.holds_lane_for_test(&owner),
-        "mismatching FullAccess switch must park the previous runtime lane before relaunch"
+        "mismatching FullAccess switch must release the previous runtime lane before relaunch"
     );
+}
+
+#[test]
+fn cold_full_access_override_and_live_antigravity_transitions() {
+    use crate::service::registry::{BindingProjectRoot, BindingRegistry, StandardAcpProjectRoots};
+    use crate::service::{CodexSessionError, SessionDispatchError};
+    use crate::test_support::{ChatCreateStore, ProjectCreateStore, WorkbenchStore, block_on};
+    use sage_acp_protocol::{
+        contract::{
+            ClientIntentId, ProjectGeneration, RuntimeEpoch, SageChatId, SageProjectId, SageRootId,
+        },
+        intent::BindingId,
+    };
+    use sage_acp_store::{ActivateSessionCommand, CloseSessionCommand, StartSessionCommand};
+    use sage_binding_acp::{ANTIGRAVITY_BINDING_ID, AntigravityBindingRegistration};
+    use sage_project::ProjectRootAuthority;
+    use sage_workbench_store::ProjectRegistryStore;
+    use std::sync::Arc;
+
+    // 1. Human-readable dispatch errors never leak raw Rust Debug representations.
+    let recovery_msg = SessionDispatchError::Operation(CodexSessionError::Recovery).user_message();
+    assert!(!recovery_msg.contains("Operation(") && !recovery_msg.contains("Recovery"));
+    assert_eq!(
+        SessionDispatchError::Operation(CodexSessionError::PromptRefused("custom refusal"))
+            .user_message(),
+        "custom refusal"
+    );
+
+    // 2. Explicit full_access_override launches --dangerously-skip-permissions on cold start
+    //    even when set_harness_turn_access is unset (matching apps/sage-gpui).
+    let temp = sage_test_support::temp_dir::TestTempDir::new("sage-svc-agy-cold-fullaccess");
+    let root_path = temp.path().join("workspace");
+    std::fs::create_dir_all(&root_path).unwrap();
+    let root_path = root_path.canonicalize().unwrap();
+    let exe = root_path.join(if cfg!(windows) { "agy.exe" } else { "agy" });
+    std::fs::write(&exe, b"synthetic-agy-cold").unwrap();
+    let db = crate::test_support::open_database(std::path::Path::new(":memory:")).expect("db");
+    let project = db.create_project_with_chat(&root_path).unwrap();
+    let pid = SageProjectId::parse(project.id.clone()).unwrap();
+    let snap = db.bootstrap_snapshot().unwrap();
+    let cid = SageChatId::parse(
+        db.create_chat(&sage_domain::chat::ProjectLayoutRequest {
+            project_id: project.id,
+            tabs: snap.tabs,
+            active_tab_id: snap.active_tab_id,
+            selected_root_id: snap.selected_root_id,
+            selected_resource: snap.selected_resource,
+        })
+        .unwrap(),
+    )
+    .unwrap();
+    let rid = SageRootId::parse(db.root_records(pid.as_str()).unwrap().pop().unwrap().id).unwrap();
+    let registry = Arc::new(BindingRegistry::new_with_antigravity_for_test(
+        sage_binding_codex::startup_codex_binding_registration(),
+        AntigravityBindingRegistration::admitted_for_test(&exe, "1.5.30"),
+    ));
+    let svc = crate::service::AcpService::new_with_registry_for_test(db, registry).unwrap();
+    let bid = BindingId::new("bindingId", ANTIGRAVITY_BINDING_ID).unwrap();
+    let make_root = || {
+        BindingProjectRoot::StandardAcp(StandardAcpProjectRoots {
+            primary: ProjectRootAuthority::for_test(
+                pid.clone(),
+                ProjectGeneration::new(1).unwrap(),
+                rid.clone(),
+                &root_path,
+            )
+            .unwrap(),
+            additional: Vec::new(),
+        })
+    };
+    let rev = svc
+        .load_chat_page(pid.clone(), cid.clone(), None)
+        .unwrap()
+        .projection_revision;
+    let started = block_on(svc.start_session(
+        svc.resolve_session_binding(&bid).unwrap(),
+        &make_root(),
+        StartSessionCommand {
+            project_id: pid.clone(),
+            chat_id: cid.clone(),
+            expected_projection_revision: rev,
+            client_intent_id: ClientIntentId::new(),
+            binding_id: bid.clone(),
+            binding_digest: String::new(),
+            harness_version: None,
+            model_id: None,
+            now_millis: sage_core::time::now_millis(),
+        },
+    ))
+    .unwrap();
+    for (override_flag, expected_flag, expected_args) in [
+        (Some(false), false, vec!["acp"]),
+        (
+            Some(true),
+            true,
+            vec!["acp", "--dangerously-skip-permissions"],
+        ),
+    ] {
+        let admitted = svc.resolve_session_binding(&bid).unwrap();
+        let digest = admitted.identity().artifact_digest.to_owned();
+        let (launched, args) = svc
+            .prepare_session_activation_override_args_for_test(
+                admitted,
+                ActivateSessionCommand {
+                    project_id: pid.clone(),
+                    chat_id: cid.clone(),
+                    expected_projection_revision: started.projection_revision,
+                    client_intent_id: ClientIntentId::new(),
+                    session_id: started.session_id.clone(),
+                    runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+                    artifact_digest: digest,
+                    now_millis: sage_core::time::now_millis(),
+                },
+                make_root(),
+                override_flag,
+            )
+            .unwrap();
+        assert_eq!(launched, expected_flag);
+        assert_eq!(args, expected_args);
+    }
+
+    // 3. Live end-to-end check against real agy.exe (when installed):
+    //    projectless cold FullAccess (no recycle) + projectless & scoped 0-turn Auto <-> FullAccess.
+    let agy_exe = std::path::PathBuf::from(r"C:\Users\Pragyash\AppData\Local\agy\bin\agy.exe");
+    if !agy_exe.is_file() {
+        return;
+    }
+    struct DbRoots(SageProjectId, ProjectGeneration);
+    impl crate::service::project_roots::ProjectRoots for DbRoots {
+        fn project_id(&self) -> &SageProjectId {
+            &self.0
+        }
+        fn root_authority(
+            &self,
+            database: &sage_db::database::Database,
+            root_id: &SageRootId,
+        ) -> Result<ProjectRootAuthority, sage_project::ProjectRootAcquisitionError> {
+            database.project_root_authority_for(&self.0, self.1, root_id)
+        }
+    }
+    struct NoopSink;
+    impl sage_acp_runtime::NotificationSink for NoopSink {
+        fn publish(
+            &self,
+            _: sage_acp_core::ProjectionChangedV1,
+        ) -> std::pin::Pin<
+            Box<
+                dyn std::future::Future<Output = Result<(), sage_acp_runtime::NotificationError>>
+                    + Send
+                    + '_,
+            >,
+        > {
+            Box::pin(async { Ok(()) })
+        }
+    }
+    let live_db = crate::test_support::open_database(&temp.path().join("sage.db")).unwrap();
+    let live_reg = Arc::new(BindingRegistry::new_with_antigravity_for_test(
+        sage_binding_codex::startup_codex_binding_registration(),
+        AntigravityBindingRegistration::admitted_for_test(&agy_exe, "1.5.30"),
+    ));
+    let live = crate::service::AcpService::new_with_notification_sink_and_registry(
+        live_db.clone(),
+        Arc::new(NoopSink),
+        live_reg,
+        crate::service::ServiceHostConfig::default(),
+    )
+    .unwrap();
+    let gen1 = ProjectGeneration::new(1).unwrap();
+    let start_and_activate = |p: &SageProjectId, c: &SageChatId, full: bool| {
+        live.project_switched(p).unwrap();
+        live.acknowledge_projection_bootstrap();
+        let roots = DbRoots(p.clone(), gen1);
+        let admitted = live.resolve_session_binding(&bid).unwrap();
+        let root = admitted.project_root(&live_db, &roots).unwrap();
+        let rev = live
+            .load_chat_page(p.clone(), c.clone(), None)
+            .unwrap()
+            .projection_revision;
+        let started = block_on(live.start_session(
+            admitted,
+            &root,
+            StartSessionCommand {
+                project_id: p.clone(),
+                chat_id: c.clone(),
+                expected_projection_revision: rev,
+                client_intent_id: ClientIntentId::new(),
+                binding_id: bid.clone(),
+                binding_digest: String::new(),
+                harness_version: None,
+                model_id: None,
+                now_millis: sage_core::time::now_millis(),
+            },
+        ))
+        .unwrap();
+        let admitted_act = live.resolve_session_binding(&bid).unwrap();
+        let digest = admitted_act.identity().artifact_digest.to_owned();
+        block_on(live.activate_session_with_full_access(
+            admitted_act,
+            ActivateSessionCommand {
+                project_id: p.clone(),
+                chat_id: c.clone(),
+                expected_projection_revision: started.projection_revision,
+                client_intent_id: ClientIntentId::new(),
+                session_id: started.session_id,
+                runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+                artifact_digest: digest,
+                now_millis: sage_core::time::now_millis(),
+            },
+            root,
+            Some(full),
+        ))
+        .unwrap()
+    };
+    let close_live = |owner: sage_acp_protocol::scheduler::RuntimeOwner| {
+        let rev = live
+            .load_chat_page(owner.project_id.clone(), owner.chat_id.clone(), None)
+            .unwrap()
+            .projection_revision;
+        live.close_session(CloseSessionCommand {
+            project_id: owner.project_id,
+            chat_id: owner.chat_id,
+            expected_projection_revision: rev,
+            client_intent_id: ClientIntentId::new(),
+            session_id: owner.session_id,
+            runtime_epoch: owner.runtime_epoch,
+            now_millis: sage_core::time::now_millis(),
+        })
+        .unwrap();
+    };
+
+    // Projectless chat: cold FullAccess (zero recycle), then 0-turn FullAccess -> Auto -> FullAccess.
+    let priv_cid_str = uuid::Uuid::new_v4().to_string();
+    sage_workbench_store::create_private_chat(&live_db, None, &priv_cid_str).unwrap();
+    let priv_pid = SageProjectId::parse(live_db.active_project_id().unwrap().unwrap()).unwrap();
+    let priv_cid = SageChatId::parse(priv_cid_str).unwrap();
+    let priv_owner = start_and_activate(&priv_pid, &priv_cid, true);
+    let unchanged = block_on(live.ensure_access_mode_runtime(
+        &bid,
+        priv_owner.clone(),
+        gen1,
+        SessionAccessMode::FullAccess,
+        None,
+    ))
+    .unwrap();
+    assert_eq!(unchanged, priv_owner);
+    let to_auto = block_on(live.ensure_access_mode_runtime(
+        &bid,
+        priv_owner.clone(),
+        gen1,
+        SessionAccessMode::Auto,
+        None,
+    ))
+    .unwrap();
+    assert_ne!(to_auto.session_id, priv_owner.session_id);
+    let back_full = block_on(live.ensure_access_mode_runtime(
+        &bid,
+        to_auto.clone(),
+        gen1,
+        SessionAccessMode::FullAccess,
+        None,
+    ))
+    .unwrap();
+    assert_ne!(back_full.session_id, to_auto.session_id);
+    close_live(back_full);
+
+    // Project-scoped chat: 0-turn Auto -> FullAccess transition succeeds without Operation(Recovery).
+    let scoped_ws = temp.path().join("project-ws");
+    std::fs::create_dir_all(&scoped_ws).unwrap();
+    let scoped_ws = scoped_ws.canonicalize().unwrap();
+    let scoped_proj = live_db.create_project_with_chat(&scoped_ws).unwrap();
+    let scoped_pid = SageProjectId::parse(scoped_proj.id.clone()).unwrap();
+    let scoped_snap = live_db.bootstrap_snapshot().unwrap();
+    let scoped_cid = SageChatId::parse(
+        live_db
+            .create_chat(&sage_domain::chat::ProjectLayoutRequest {
+                project_id: scoped_proj.id,
+                tabs: scoped_snap.tabs,
+                active_tab_id: scoped_snap.active_tab_id,
+                selected_root_id: scoped_snap.selected_root_id,
+                selected_resource: scoped_snap.selected_resource,
+            })
+            .unwrap(),
+    )
+    .unwrap();
+    let scoped_auto = start_and_activate(&scoped_pid, &scoped_cid, false);
+    let scoped_full = block_on(live.ensure_access_mode_runtime(
+        &bid,
+        scoped_auto.clone(),
+        gen1,
+        SessionAccessMode::FullAccess,
+        None,
+    ))
+    .unwrap();
+    assert_ne!(scoped_full.session_id, scoped_auto.session_id);
+    close_live(scoped_full);
 }
