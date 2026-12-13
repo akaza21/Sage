@@ -309,3 +309,58 @@ pub fn turn_among(
 ) -> Option<SessionAccessMode> {
     resolve_turn_among(admitted, chat, default).map(|resolved| resolved.applied)
 }
+
+type TurnAccessKey = (usize, String, String);
+type TurnAccessGrant = (SessionAccessMode, Option<&'static str>);
+
+/// Bounded per-chat registry of `(SessionAccessMode, Option<&'static str>)` grants
+/// used by hosts to authorize harness-started follow-up turns (e.g. background subagents).
+#[derive(Default)]
+pub struct HarnessTurnAccessRegistry {
+    grants: std::sync::Mutex<std::collections::HashMap<TurnAccessKey, TurnAccessGrant>>,
+}
+
+impl HarnessTurnAccessRegistry {
+    const CAP: usize = 256;
+
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn record(
+        &self,
+        runtime_key: usize,
+        project_id: &str,
+        chat_id: &str,
+        binding_id: &str,
+        mode: SessionAccessMode,
+    ) {
+        let key = (runtime_key, project_id.to_owned(), chat_id.to_owned());
+        let grant = (mode, session_mode(binding_id, mode));
+        let mut map = self
+            .grants
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !map.contains_key(&key)
+            && map.len() >= Self::CAP
+            && let Some(evict) = map.keys().next().cloned()
+        {
+            map.remove(&evict);
+        }
+        map.insert(key, grant);
+    }
+
+    pub fn lookup(
+        &self,
+        runtime_key: usize,
+        project_id: &str,
+        chat_id: &str,
+    ) -> Option<(SessionAccessMode, Option<&'static str>)> {
+        let map = self
+            .grants
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        map.get(&(runtime_key, project_id.to_owned(), chat_id.to_owned()))
+            .copied()
+    }
+}

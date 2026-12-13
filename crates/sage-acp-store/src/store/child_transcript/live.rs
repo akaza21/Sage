@@ -216,10 +216,11 @@ fn store_turn_status_in(
     status: TurnState,
     now_millis: i64,
 ) -> Result<bool, StoreError> {
-    let status = match status {
-        TurnState::Completed => "completed",
-        TurnState::Interrupted => "interrupted",
-        TurnState::Failed => "failed",
+    let (status, is_running) = match status {
+        TurnState::Running => ("inProgress", true),
+        TurnState::Completed => ("completed", false),
+        TurnState::Interrupted | TurnState::Cancelled => ("interrupted", false),
+        TurnState::Failed => ("failed", false),
         _ => {
             return Err(StoreError::Conflict {
                 resource: "childTurnStatus",
@@ -274,7 +275,7 @@ fn store_turn_status_in(
         Observed {
             turn: child_turn_id.as_str(),
             state: turn_state(status),
-            ended_at: Some(now_millis),
+            ended_at: (!is_running).then_some(now_millis),
         },
         now_millis,
     )?;
@@ -285,7 +286,7 @@ fn store_turn_status_in(
         .position(|turn| turn.id == child_turn_id.as_str());
     if let Some(index) = position {
         let turn = &mut snapshot.turns[index];
-        if turn.status == status {
+        if turn.status == status || (is_running && turn.status != "inProgress") {
             return Ok(false);
         }
         if turn.status != "inProgress" {

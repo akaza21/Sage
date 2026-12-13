@@ -108,6 +108,7 @@ impl BackendRuntime {
             generation,
         };
         let admitted = self.resolve_binding_or_heal(&binding).await?;
+        record_turn_access(self, req, admitted.binding_id());
         let project_root = admitted
             .project_root(&self.inner.database, &roots)
             .map_err(|e| {
@@ -405,4 +406,21 @@ impl BackendRuntime {
 
 fn invalid(err: impl std::fmt::Display) -> AppError {
     AppError::InvalidRequest(err.to_string())
+}
+
+fn record_turn_access(rt: &BackendRuntime, req: &SendPromptRequest, binding_id: &str) {
+    static GRANTS: std::sync::OnceLock<sage_acp_core::HarnessTurnAccessRegistry> =
+        std::sync::OnceLock::new();
+    let key = Arc::as_ptr(&rt.inner) as usize;
+    let reg = GRANTS.get_or_init(sage_acp_core::HarnessTurnAccessRegistry::new);
+    reg.record(
+        key,
+        &req.project_id,
+        &req.chat_id,
+        binding_id,
+        req.access_mode,
+    );
+    rt.inner.acp.set_harness_turn_access(Arc::new(move |owner| {
+        reg.lookup(key, owner.project_id.as_str(), owner.chat_id.as_str())
+    }));
 }

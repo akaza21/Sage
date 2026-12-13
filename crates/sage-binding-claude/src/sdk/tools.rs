@@ -93,7 +93,10 @@ impl ToolSpec {
                 let raw_cmd = text("command");
                 generic_label = raw_cmd.is_none();
                 command = raw_cmd.map(str::to_owned);
-                (ToolCategory::Execute, raw_cmd.unwrap_or(name).to_owned())
+                let label = raw_cmd
+                    .map(|c| sage_acp_core::collapse_windows_path_backslashes(c).into_owned())
+                    .unwrap_or_else(|| name.to_owned());
+                (ToolCategory::Execute, label)
             }
             "Monitor" => {
                 let cmd = text("command");

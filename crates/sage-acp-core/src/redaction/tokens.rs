@@ -342,11 +342,40 @@ pub(crate) fn quoted_assignment_syntax(body: &str) -> bool {
 
 pub(crate) fn attached_short_value(value: &str) -> bool {
     let bytes = value.as_bytes();
-    bytes.len() > 2
-        && bytes[0] == b'-'
-        && matches!(bytes[1], b'p' | b'P' | b'u' | b'U')
-        && !value.contains('=')
-        && !["-password", "-pass", "-pw", "-passwd", "-pwd"]
-            .iter()
-            .any(|flag| value.eq_ignore_ascii_case(flag))
+    if bytes.len() <= 2 || bytes[0] != b'-' || value.contains('=') {
+        return false;
+    }
+    match bytes[1] {
+        b'P' | b'U' => value.contains(':') || value.contains(['"', '\'']),
+        b'p' | b'u' => ![
+            "-password",
+            "-pass",
+            "-pw",
+            "-passwd",
+            "-pwd",
+            "-path",
+            "-print",
+            "-print0",
+            "-prune",
+            "-perm",
+            "-port",
+            "-profile",
+            "-pattern",
+            "-prefix",
+            "-pretty",
+            "-project",
+            "-package",
+            "-pid",
+            "-plain",
+            "-uri",
+            "-url",
+            "-utf8",
+            "-update",
+            "-uniq",
+            "-untracked",
+        ]
+        .iter()
+        .any(|flag| value.eq_ignore_ascii_case(flag)),
+        _ => false,
+    }
 }

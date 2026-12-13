@@ -14,6 +14,7 @@ pub(crate) mod parsing;
 pub(crate) mod pi;
 pub(crate) mod validation;
 pub(crate) mod version_probe;
+pub(crate) mod windows_claude;
 
 pub use claude::cached_sha256_file;
 #[cfg(any(test, feature = "test-support"))]
@@ -34,6 +35,7 @@ use sage_domain::harness::HarnessBrand;
 use validation::authentic_harness_file as validate_harness_file;
 pub use validation::{clean_display_path, is_local_probe_root, validate_override_file};
 use version_probe::run_version_command;
+pub use windows_claude::discover_windows_claude_desktop_bundle;
 
 pub const PATH_BYTES_MAX: usize = 32 * 1024;
 pub const PI_PACKAGE: &str = "@earendil-works/pi-coding-agent";

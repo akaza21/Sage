@@ -11,6 +11,7 @@ pub(crate) const REDACTED: &str = "[redacted]";
 pub(crate) struct SecretContext {
     next_value: bool,
     short_p_flag: bool,
+    bare_basic_prose: bool,
     authorization_line: bool,
     key_waiting: bool,
     colon_key_waiting: bool,
@@ -72,7 +73,13 @@ impl SecretContext {
                 || body.contains('\\')
                 || body.starts_with('.')
                 || body.starts_with('-'));
+        let non_secret_basic_word = self.bare_basic_prose
+            && mode == super::Mode::Prose
+            && !self.authorization_line
+            && !continued
+            && is_ordinary_prose_word(body);
         let non_secret_prose_value = non_secret_p_path
+            || non_secret_basic_word
             || (mode == super::Mode::Prose
                 && self.next_value
                 && !self.authorization_line
@@ -107,6 +114,14 @@ impl SecretContext {
                 && !structural_flag
                 && !separator
                 && body.trim_matches(['"', '\'', '\x60', ',', ';']) == "-p";
+            self.bare_basic_prose = !literal_value
+                && !structural_flag
+                && !separator
+                && !self.authorization_line
+                && mode == super::Mode::Prose
+                && body
+                    .trim_matches(['"', '\'', '\x60', '(', '[', '{'])
+                    .eq("Basic");
             self.next_value = structural_flag
                 || separator
                 || (!literal_value
@@ -128,6 +143,7 @@ impl SecretContext {
             if was_authorization_line || header {
                 self.next_value = false;
                 self.short_p_flag = false;
+                self.bare_basic_prose = false;
                 self.key_waiting = false;
             }
         }
@@ -158,4 +174,11 @@ pub(crate) fn append(
         .map_err(|_| invalid_length())?;
     output.push_str(value);
     Ok(())
+}
+
+fn is_ordinary_prose_word(body: &str) -> bool {
+    let bare = body.trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '}']);
+    !bare.is_empty()
+        && bare.len() <= 24
+        && bare.bytes().all(|b| b.is_ascii_lowercase() || b == b'-')
 }

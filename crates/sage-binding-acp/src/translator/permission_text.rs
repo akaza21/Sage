@@ -4,7 +4,7 @@ use sage_acp_protocol::{contract::SafeText, intent::ToolCategory};
 
 use super::TranslationError;
 use super::decode::fits_permission_payload;
-use sage_acp_core::{CommandSummaryError, sanitize_command_summary_with_roots};
+use sage_acp_core::{CommandSummaryError, sanitize_permission_command_with_roots};
 
 const SWITCH_TEXT_CHARS: usize = 16_384;
 const COMMAND_TOO_LONG: &str = "command too long to display";
@@ -94,13 +94,13 @@ fn displayable_command(
     workspace_roots: &[&std::path::Path],
 ) -> Result<SafeText<65536>, &'static str> {
     let shown =
-        sanitize_command_summary_with_roots(command, workspace_roots).map_err(
-            |error| match error {
+        sanitize_permission_command_with_roots(command, workspace_roots).map_err(|error| {
+            match error {
                 CommandSummaryError::TooLong => COMMAND_TOO_LONG,
                 CommandSummaryError::Undisplayable => COMMAND_UNDISPLAYABLE,
                 CommandSummaryError::Hidden => COMMAND_HIDDEN,
-            },
-        )?;
+            }
+        })?;
     if !fits_permission_payload(shown.as_str()) {
         return Err(COMMAND_TOO_LONG);
     }

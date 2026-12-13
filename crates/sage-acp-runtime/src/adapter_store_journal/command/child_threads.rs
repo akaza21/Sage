@@ -142,3 +142,33 @@ pub(super) fn convert_live(event: DurableAdapterEvent) -> AdapterInboundEvent {
         now_millis,
     })
 }
+
+pub(super) fn turn_status_bytes(
+    intent: &PumpIntent,
+    scope: &crate::adapter_pump::TurnScope,
+    child_thread_id: &sage_acp_protocol::intent::ExternalId,
+    child_turn_id: &sage_acp_protocol::intent::ExternalId,
+    status: sage_acp_protocol::lifecycle::TurnState,
+) -> Result<usize, PumpJournalError> {
+    verify_scope(intent, scope)?;
+    if child_thread_id == &intent.external_session_id
+        || !matches!(
+            status,
+            sage_acp_protocol::lifecycle::TurnState::Running
+                | sage_acp_protocol::lifecycle::TurnState::Completed
+                | sage_acp_protocol::lifecycle::TurnState::Interrupted
+                | sage_acp_protocol::lifecycle::TurnState::Cancelled
+                | sage_acp_protocol::lifecycle::TurnState::Failed
+        )
+    {
+        return Err(PumpJournalError::Rejected(
+            JournalRejectReason::ScopeOrShape,
+        ));
+    }
+    Ok(
+        scope_heap_bytes(scope)
+            + child_thread_id.as_str().len()
+            + child_turn_id.as_str().len()
+            + 32,
+    )
+}

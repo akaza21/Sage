@@ -11,7 +11,8 @@ use super::super::{
     tools::ToolSpec,
 };
 use sage_acp_core::{
-    AdapterRuntimeError, CommandSummaryError, ResourceMapper, sanitize_command_summary_with_roots,
+    AdapterRuntimeError, CommandSummaryError, ResourceMapper,
+    sanitize_permission_command_with_roots,
 };
 use sage_acp_core::{neutralized, redact_reply};
 
@@ -27,7 +28,7 @@ pub(super) fn displayable_command(
     resources: &dyn ResourceMapper,
 ) -> SafeText<65536> {
     let roots = resources.lexical_roots();
-    let text = match sanitize_command_summary_with_roots(command, &roots) {
+    let text = match sanitize_permission_command_with_roots(command, &roots) {
         Ok(shown) if shown.as_str().len() <= PERMISSION_PAYLOAD_BYTES => return shown,
         Ok(_) | Err(CommandSummaryError::TooLong) => COMMAND_TOO_LONG,
         Err(CommandSummaryError::Undisplayable) => COMMAND_UNDISPLAYABLE,
