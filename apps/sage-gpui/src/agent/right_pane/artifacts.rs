@@ -102,10 +102,14 @@ pub(crate) fn collect_artifacts(loaded: &LoadedChat) -> Vec<ChatArtifact> {
                             markdown: src.clone(),
                         });
                     }
-                    let is_doc = raw.contains("```")
-                        || raw.starts_with('#')
-                        || raw.contains("\n#")
-                        || raw.len() >= 180;
+                    let has_heading = raw.lines().any(|l| {
+                        l.starts_with("# ") || l.starts_with("## ") || l.starts_with("### ")
+                    });
+                    let has_code_fence = raw.lines().any(|l| {
+                        let t = l.trim_start();
+                        t.starts_with("```") && !t.starts_with("```mermaid")
+                    });
+                    let is_doc = has_heading || has_code_fence;
                     if is_doc && (diagrams.is_empty() || has_prose) && out.len() < MAX_ARTIFACTS {
                         let title = raw
                             .lines()

@@ -1,19 +1,169 @@
-//! Background async loaders for diffs, file peeks, and workspace Git status.
-//!
-//! Ensures zero Git CLI or disk I/O runs synchronously on the GPUI render thread.
+//! Background async loaders for scoped diffs, file peeks, pinned apps, and Git status.
 
-use gpui::Context;
+use std::sync::Arc;
+
+use gpui::{
+    AnyElement, App, Context, Div, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement,
+    SharedString, Stateful, Styled, div, px,
+};
+use gpui_component::{Icon, IconName, v_flex};
 use sage_domain::repository::FileChange;
+use sage_git::diff::GitDiffScope;
 
+use crate::editor::diff_model::PreparedDiff;
 use crate::editor::image_tab::{decode_render_image, image_format_for_path};
+use crate::theme::SagePalette;
 
-use super::{AgentRightPane, CacheKey, FilePeekContent, LoadedImagePeek};
+use super::changes::ChangeScope;
+use super::{AgentRightPane, CacheKey, FilePeekContent, LoadedImagePeek, MAX_DIFF_LINES};
+
+pub(super) fn drop_cached_file_image(
+    cache: Option<(CacheKey, Result<FilePeekContent, String>)>,
+    cx: &mut App,
+) {
+    if let Some((_, Ok(FilePeekContent::Image(old)))) = cache {
+        crate::editor::image_tab::drop_render_image(old.image, cx);
+    }
+}
+
+pub(super) fn split_path(path: &str) -> (&str, &str) {
+    path.rsplit_once('/')
+        .map_or((path, ""), |(dir, file)| (file, dir))
+}
+
+pub(super) fn icon_btn(
+    id: impl Into<ElementId>,
+    icon: IconName,
+    sz: f32,
+    fg: Hsla,
+    hover_bg: Hsla,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .size(px(28.0))
+        .flex_shrink_0()
+        .rounded(px(7.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .hover(move |h| h.bg(hover_bg))
+        .child(Icon::new(icon).size(px(sz)).text_color(fg))
+}
+
+pub(super) fn empty_state(icon: IconName, msg: &'static str, p: &SagePalette) -> Div {
+    v_flex()
+        .flex_1()
+        .size_full()
+        .items_center()
+        .justify_center()
+        .gap(px(8.0))
+        .p(px(20.0))
+        .child(Icon::new(icon).size(px(20.0)).text_color(p.text_muted))
+        .child(div().text_xs().text_color(p.text_muted).child(msg))
+}
+
+pub(super) fn notice_row(msg: &str, p: &SagePalette) -> AnyElement {
+    div()
+        .px(px(12.0))
+        .py(px(14.0))
+        .text_xs()
+        .text_color(p.text_muted)
+        .child(msg.to_owned())
+        .into_any_element()
+}
 
 fn same_target_file(cached: &CacheKey, next: &CacheKey) -> bool {
-    cached.0 == next.0 && cached.1 == next.1 && cached.2 == next.2
+    cached.0 == next.0 && cached.1 == next.1 && cached.2 == next.2 && cached.4 == next.4
+}
+
+fn scope_to_git(scope: ChangeScope) -> (Option<GitDiffScope>, u8) {
+    match scope {
+        ChangeScope::Staged => (Some(GitDiffScope::Staged), 1),
+        ChangeScope::Unstaged => (Some(GitDiffScope::Unstaged), 2),
+        ChangeScope::ThisTurn | ChangeScope::ThisChat => (None, 0),
+    }
 }
 
 impl AgentRightPane {
+    pub(super) fn clear_diff_cache(&mut self) {
+        self.diff_cache = None;
+        self.diff_prepared = None;
+        self.diff_list_state.reset(0);
+        self.diff_requested_key = None;
+        self.diff_loading = false;
+        self.diff_task = None;
+    }
+
+    pub(super) fn sync_diff_prepared(&mut self, split: bool) {
+        let needs_rebuild = match (&self.diff_cache, &self.diff_prepared) {
+            (Some((_, Ok(d))), _) if d.binary || d.hunks.is_empty() => {
+                self.diff_prepared = None;
+                self.diff_list_state.reset(0);
+                false
+            }
+            (Some((_, Ok(_))), Some((prev_split, _))) => *prev_split != split,
+            (Some((_, Ok(_))), None) => true,
+            _ => {
+                if self.diff_prepared.is_some() {
+                    self.diff_prepared = None;
+                    self.diff_list_state.reset(0);
+                }
+                false
+            }
+        };
+        if needs_rebuild && let Some((_, Ok(diff))) = &self.diff_cache {
+            let prep = PreparedDiff::build(diff, split, MAX_DIFF_LINES);
+            let len = prep.virtual_len(self.comment_line);
+            self.diff_prepared = Some((split, prep));
+            self.diff_list_state.reset(len);
+        }
+    }
+
+    pub(super) fn sync_diff_list_len(&mut self) {
+        let len = self
+            .diff_prepared
+            .as_ref()
+            .map_or(0, |(_, p)| p.virtual_len(self.comment_line));
+        self.diff_list_state.reset(len);
+    }
+
+    pub(super) fn set_file_cache(
+        &mut self,
+        next: Option<(CacheKey, Result<FilePeekContent, String>)>,
+        cx: &mut Context<Self>,
+    ) {
+        drop_cached_file_image(std::mem::replace(&mut self.file_cache, next), cx);
+    }
+
+    pub(super) fn sync_pinned_apps_async(&mut self, cx: &mut Context<Self>) {
+        let (pid, runtime) = {
+            let s = self.state.read(cx);
+            (
+                s.active_project.as_ref().map(|p| p.id.clone()),
+                s.runtime.clone(),
+            )
+        };
+        if self.pinned_apps_project.as_ref() == Some(&pid) {
+            return;
+        }
+        self.pinned_apps_project = Some(pid.clone());
+        let expected_pid = pid.clone();
+        self.pinned_apps_task = Some(cx.spawn(async move |this, cx| {
+            let apps = cx
+                .background_executor()
+                .spawn(async move { runtime.pinned_apps(pid.as_deref()) })
+                .await;
+            let _ = this.update(cx, |pane, cx| {
+                if pane.pinned_apps_project.as_ref() == Some(&expected_pid) {
+                    pane.pinned_apps_cache = apps;
+                    pane.pinned_apps_task = None;
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
     pub(super) fn sync_active_diff(&mut self, changes: &[FileChange], cx: &mut Context<Self>) {
         if changes.is_empty() {
             self.selected_change_idx = 0;
@@ -42,11 +192,13 @@ impl AgentRightPane {
             return;
         };
         let resource = changes[self.selected_change_idx].resource.clone();
+        let (git_scope, scope_tag) = scope_to_git(self.scope);
         let key: CacheKey = (
             pid.clone(),
             resource.root_id.clone(),
             resource.relative_path.clone(),
             revision,
+            scope_tag,
         );
         if self.diff_cache.as_ref().is_some_and(|(k, _)| k == &key)
             || self.diff_requested_key.as_ref() == Some(&key)
@@ -59,6 +211,8 @@ impl AgentRightPane {
             .is_some_and(|(k, _)| same_target_file(k, &key))
         {
             self.diff_cache = None;
+            self.diff_prepared = None;
+            self.diff_list_state.reset(0);
         }
 
         self.diff_requested_key = Some(key.clone());
@@ -68,13 +222,14 @@ impl AgentRightPane {
                 .background_executor()
                 .spawn(async move {
                     runtime
-                        .git_file_diff(&pid, &resource)
+                        .git_scoped_file_diff(&pid, &resource, git_scope)
                         .map_err(|err| err.to_string())
                 })
                 .await;
             let _ = this.update(cx, |pane, cx| {
                 if pane.diff_requested_key.as_ref() == Some(&key) {
                     pane.diff_cache = Some((key, result));
+                    pane.diff_prepared = None;
                     pane.diff_loading = false;
                     pane.diff_task = None;
                     cx.notify();
@@ -106,6 +261,7 @@ impl AgentRightPane {
             resource.root_id.clone(),
             resource.relative_path.clone(),
             revision,
+            0,
         );
         if self.file_cache.as_ref().is_some_and(|(k, _)| k == &key)
             || self.file_requested_key.as_ref() == Some(&key)
@@ -143,7 +299,21 @@ impl AgentRightPane {
                     } else {
                         runtime
                             .read_text_file(&pid, &resource)
-                            .map(|file| FilePeekContent::Text(file.content))
+                            .map(|file| {
+                                let mut max_chars = 0usize;
+                                let lines: Vec<SharedString> = file
+                                    .content
+                                    .lines()
+                                    .map(|l| {
+                                        max_chars = max_chars.max(l.chars().count());
+                                        SharedString::from(l.to_owned())
+                                    })
+                                    .collect();
+                                FilePeekContent::Text {
+                                    lines: Arc::new(lines),
+                                    max_chars,
+                                }
+                            })
                             .map_err(|err| err.to_string())
                     }
                 })

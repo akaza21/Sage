@@ -1,19 +1,33 @@
-//! Async document persistence (`open_editor_document`, `save_editor_document`,
-//! `discard_editor_document`) and background Git gutter diff lookup for `CodeTabView`.
+//! Async document persistence (`open`, `save`, `rebase_and_save`, `discard`) and
+//! background Git gutter diff lookup for `CodeTabView`.
 
 use gpui::{Context, Entity, Window};
 use gpui_component::input::{EditorState, Position};
-use sage_domain::editor::EditorDocument;
+use sage_domain::editor::{EditorDocument, EditorSaveResult};
 
 use crate::state::EditorTabKind;
 
-use super::code_tab::CodeTabView;
+use super::code_tab::{CodeTabEvent, CodeTabView};
 use super::code_tab_bar::{compute_gutter_decorations, file_basename};
 
 const CONFLICT_OPEN_MSG: &str =
-    "File changed on disk while local edits were buffered. Save or Reload from disk.";
+    "File changed on disk while local edits were buffered. Overwrite or Reload from disk.";
 const CONFLICT_SAVE_MSG: &str =
-    "File changed on disk since opened. Click Reload to discard local edits.";
+    "File changed on disk since opened. Overwrite disk with your edits or Reload.";
+
+/// Computes whether the editor buffer must remain dirty after an async save completes.
+///
+/// If the user edited the buffer while the save was in flight (`current_edit_seq != saved_edit_seq`
+/// or `current_content != saved_content`), `dirty` stays `true` so newer edits are never lost.
+pub fn resolve_post_save_dirty(
+    saved_content: &str,
+    current_content: &str,
+    saved_edit_seq: u64,
+    current_edit_seq: u64,
+) -> bool {
+    current_edit_seq != saved_edit_seq && current_content != saved_content
+        || current_content != saved_content
+}
 
 impl CodeTabView {
     pub(super) fn spawn_load_document(&mut self, cx: &mut Context<Self>) {
@@ -43,6 +57,7 @@ impl CodeTabView {
                 view.load_task = None;
                 match result {
                     Ok((doc, baseline)) => {
+                        view.conflict_disk = doc.conflict.as_ref().map(|_| doc.disk.clone());
                         view.conflict_message = doc.conflict.map(|_| CONFLICT_OPEN_MSG.to_owned());
                         view.saved_content = baseline;
                         view.doc_base = Some(doc.base);
@@ -112,9 +127,30 @@ impl CodeTabView {
         let Some(base) = self.doc_base.clone() else {
             return;
         };
+        self.run_save_op(close_after, false, base, cx);
+    }
+
+    pub(super) fn overwrite_on_conflict(&mut self, cx: &mut Context<Self>) {
+        if self.load_error.is_some() || self.saving {
+            return;
+        }
+        let Some(expected_disk) = self.conflict_disk.clone() else {
+            return;
+        };
+        self.run_save_op(false, true, expected_disk, cx);
+    }
+
+    fn run_save_op(
+        &mut self,
+        close_after: bool,
+        rebase_overwrite: bool,
+        version: sage_domain::editor::DocumentVersion,
+        cx: &mut Context<Self>,
+    ) {
         let (pid, runtime) = self.project_and_runtime(cx);
         let expected_pid = pid.clone();
         let content = self.editor.read(cx).value().to_string();
+        let saved_edit_seq = self.edit_seq;
         let line_ending = self.doc_line_ending.clone();
         let next_revision = self.doc_revision + 1;
         let resource = self.resource.clone();
@@ -123,16 +159,26 @@ impl CodeTabView {
             let outcome = cx
                 .background_executor()
                 .spawn(async move {
-                    let saved = runtime
-                        .save_editor_document(
+                    let saved = if rebase_overwrite {
+                        runtime.rebase_and_save_editor_document(
                             &pid,
                             &resource,
-                            base,
+                            version,
                             line_ending,
                             next_revision,
                             content,
                         )
-                        .map_err(|e| e.to_string())?;
+                    } else {
+                        runtime.save_editor_document(
+                            &pid,
+                            &resource,
+                            version,
+                            line_ending,
+                            next_revision,
+                            content,
+                        )
+                    }
+                    .map_err(|e| e.to_string())?;
                     let status = (saved.outcome != "conflict")
                         .then(|| runtime.git_status(&pid).ok())
                         .flatten();
@@ -142,60 +188,90 @@ impl CodeTabView {
             let _ = this.update(cx, |view, cx| {
                 view.saving = false;
                 view.save_task = None;
-                match outcome {
-                    Ok((saved, _)) if saved.outcome == "conflict" => {
-                        view.conflict_message = Some(CONFLICT_SAVE_MSG.into());
-                        view.state.update(cx, |st, cx| {
-                            st.push_toast("Save conflict: file modified externally on disk.", true);
-                            cx.notify();
-                        });
-                    }
-                    Ok((saved, status)) => {
-                        view.saved_content = saved.document.buffer.content;
-                        view.doc_base = Some(saved.document.base);
-                        view.doc_line_ending = saved.document.line_ending;
-                        view.doc_revision = saved.document.buffer.revision;
-                        view.conflict_message = None;
-                        view.dirty = false;
-                        view.sync_tab_dirty(false, cx);
-                        let name = file_basename(&view.resource.relative_path).to_owned();
-                        let tab_id = view.tab_id.clone();
-                        view.state.update(cx, |st, cx| {
-                            if let Some(repo) = status
-                                && st
-                                    .active_project
-                                    .as_ref()
-                                    .is_some_and(|p| p.id == expected_pid)
-                            {
-                                st.repositories = repo;
-                                st.git_revision = st.git_revision.wrapping_add(1);
-                            }
-                            st.editor_save_revision = st.editor_save_revision.wrapping_add(1);
-                            st.push_toast(format!("Saved {name}"), false);
-                            if close_after {
-                                st.close_editor_tab(&tab_id, cx);
-                            } else {
-                                cx.notify();
-                            }
-                        });
-                        if !close_after {
-                            view.refresh_git_gutter(cx);
-                        }
-                    }
-                    Err(err) => view.state.update(cx, |st, cx| {
-                        st.push_toast(format!("Save failed: {err}"), true);
-                        cx.notify();
-                    }),
-                }
+                view.apply_save_outcome(outcome, &expected_pid, saved_edit_seq, close_after, cx);
                 cx.notify();
             });
         }));
         cx.notify();
     }
 
+    fn apply_save_outcome(
+        &mut self,
+        outcome: Result<
+            (
+                EditorSaveResult,
+                Option<sage_domain::repository::ProjectRepositoryStatus>,
+            ),
+            String,
+        >,
+        expected_pid: &str,
+        saved_edit_seq: u64,
+        close_after: bool,
+        cx: &mut Context<Self>,
+    ) {
+        match outcome {
+            Ok((saved, _)) if saved.outcome == "conflict" => {
+                self.conflict_disk = Some(saved.document.disk);
+                self.conflict_message = Some(CONFLICT_SAVE_MSG.into());
+                self.state.update(cx, |st, cx| {
+                    st.push_toast("Save conflict: file modified externally on disk.", true);
+                    cx.notify();
+                });
+            }
+            Ok((saved, status)) => {
+                let saved_text = saved.document.buffer.content;
+                let current_text = self.editor.read(cx).value();
+                let still_dirty = resolve_post_save_dirty(
+                    &saved_text,
+                    current_text.as_ref(),
+                    saved_edit_seq,
+                    self.edit_seq,
+                );
+                self.saved_content = saved_text;
+                self.doc_base = Some(saved.document.base);
+                self.doc_line_ending = saved.document.line_ending;
+                self.doc_revision = saved.document.buffer.revision;
+                self.conflict_disk = None;
+                self.conflict_message = None;
+                self.confirm_revert = false;
+                self.dirty = still_dirty;
+                self.sync_tab_dirty(still_dirty, cx);
+                let name = file_basename(&self.resource.relative_path).to_owned();
+                let tab_id = self.tab_id.clone();
+                let should_close = close_after && !still_dirty;
+                self.state.update(cx, |st, cx| {
+                    if let Some(repo) = status
+                        && st
+                            .active_project
+                            .as_ref()
+                            .is_some_and(|p| p.id == expected_pid)
+                    {
+                        st.repositories = repo;
+                        st.git_revision = st.git_revision.wrapping_add(1);
+                    }
+                    st.editor_save_revision = st.editor_save_revision.wrapping_add(1);
+                    st.push_toast(format!("Saved {name}"), false);
+                    if should_close {
+                        st.close_editor_tab(&tab_id, cx);
+                    } else {
+                        cx.notify();
+                    }
+                });
+                if !should_close {
+                    self.refresh_git_gutter(cx);
+                }
+            }
+            Err(err) => self.state.update(cx, |st, cx| {
+                st.push_toast(format!("Save failed: {err}"), true);
+                cx.notify();
+            }),
+        }
+    }
+
     pub(super) fn reload_from_disk(&mut self, close_after: bool, cx: &mut Context<Self>) {
         let (pid, runtime) = self.project_and_runtime(cx);
         let resource = self.resource.clone();
+        self.confirm_revert = false;
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -213,6 +289,7 @@ impl CodeTabView {
                         view.doc_base = Some(doc.base);
                         view.doc_line_ending = doc.line_ending;
                         view.doc_revision = doc.buffer.revision;
+                        view.conflict_disk = None;
                         view.conflict_message = None;
                         view.dirty = false;
                         view.sync_tab_dirty(false, cx);
@@ -257,13 +334,7 @@ impl CodeTabView {
         });
         let next = (line.max(1), 1);
         self.last_cursor = next;
-        let tab_id = self.tab_id.clone();
-        self.state.update(cx, |st, cx| {
-            if st.active_editor_tab_id.as_deref() == Some(tab_id.as_str()) {
-                st.active_file_line_col = next;
-                cx.notify();
-            }
-        });
+        cx.emit(CodeTabEvent::CursorChanged(next.0, next.1));
         cx.notify();
     }
 
@@ -278,13 +349,7 @@ impl CodeTabView {
             return;
         }
         self.last_cursor = next;
-        let tab_id = self.tab_id.clone();
-        self.state.update(cx, |st, cx| {
-            if st.active_editor_tab_id.as_deref() == Some(tab_id.as_str()) {
-                st.active_file_line_col = next;
-                cx.notify();
-            }
-        });
+        cx.emit(CodeTabEvent::CursorChanged(next.0, next.1));
     }
 
     fn project_and_runtime(&self, cx: &Context<Self>) -> (String, crate::runtime::BackendRuntime) {

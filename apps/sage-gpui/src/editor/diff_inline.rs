@@ -1,40 +1,42 @@
-//! Diff toolbar, word-level emphasis (`similar::TextDiff::from_words`),
+//! Diff toolbar (with `All | Staged | Unstaged` scope toggle), precomputed span renderer,
 //! inline line comment box, and notices for `DiffTabView`.
 
-use gpui::{AnyElement, Context, FontWeight, Hsla, div, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, Hsla, SharedString, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
 use gpui_component::{Disableable as _, IconName, Sizable as _, h_flex, v_flex};
-use sage_domain::editor::FileDiff;
-use similar::{ChangeTag, TextDiff};
+use sage_git::diff::GitDiffScope;
 
 use crate::theme::SagePalette;
 
 use super::diff_tab::DiffTabView;
-
-const MAX_WORD_DIFF_BYTES: usize = 512;
 
 pub(super) fn render_diff_toolbar(
     view: &DiffTabView,
     palette: SagePalette,
     cx: &mut Context<DiffTabView>,
 ) -> AnyElement {
-    let (adds, dels) = view.diff.as_ref().map_or((0, 0), count_diff_stats);
+    let (adds, dels) = view
+        .prepared
+        .as_ref()
+        .map_or((0, 0), |p| (p.additions, p.deletions));
     let eid = cx.entity_id();
+    let scope_btn = |tag: &'static str, lbl: &'static str, target: Option<GitDiffScope>| {
+        let active = super::diff_tab::same_diff_scope(view.scope, target);
+        let btn = Button::new((tag, eid))
+            .xsmall()
+            .label(lbl)
+            .on_click(cx.listener(move |this, _, _, cx| this.set_scope(target, cx)));
+        if active { btn.secondary() } else { btn.ghost() }
+    };
     let unified_btn = Button::new(("diff-unified", eid))
         .xsmall()
         .label("Unified")
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.split_mode = false;
-            cx.notify();
-        }));
+        .on_click(cx.listener(|this, _, _, cx| this.set_split_mode(false, cx)));
     let split_btn = Button::new(("diff-split", eid))
         .xsmall()
         .label("Split")
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.split_mode = true;
-            cx.notify();
-        }));
+        .on_click(cx.listener(|this, _, _, cx| this.set_split_mode(true, cx)));
 
     h_flex()
         .h(px(36.0))
@@ -72,6 +74,18 @@ pub(super) fn render_diff_toolbar(
             h_flex()
                 .gap_1()
                 .flex_shrink_0()
+                .child(scope_btn("diff-sc-all", "All", None))
+                .child(scope_btn(
+                    "diff-sc-stg",
+                    "Staged",
+                    Some(GitDiffScope::Staged),
+                ))
+                .child(scope_btn(
+                    "diff-sc-uns",
+                    "Unstaged",
+                    Some(GitDiffScope::Unstaged),
+                ))
+                .child(div().w(px(1.0)).h(px(14.0)).bg(palette.hairline))
                 .child(if !view.split_mode {
                     unified_btn.secondary()
                 } else {
@@ -133,17 +147,6 @@ pub(super) fn stat_pill(label: String, bg: Hsla, fg: Hsla) -> AnyElement {
         .into_any_element()
 }
 
-pub(super) fn count_diff_stats(diff: &FileDiff) -> (usize, usize) {
-    diff.hunks
-        .iter()
-        .flat_map(|h| &h.lines)
-        .fold((0, 0), |(a, d), line| match line.kind.as_str() {
-            "added" => (a + 1, d),
-            "removed" => (a, d + 1),
-            _ => (a, d),
-        })
-}
-
 pub(super) fn empty_notice(message: String, palette: SagePalette, is_error: bool) -> AnyElement {
     let (bg, border, fg) = if is_error {
         (palette.danger_surface, palette.danger, palette.text_primary)
@@ -173,77 +176,33 @@ pub(super) fn empty_notice(message: String, palette: SagePalette, is_error: bool
         .into_any_element()
 }
 
-pub(super) fn render_emphasized_text(
-    text: &str,
-    peer: Option<&str>,
+/// Renders precomputed word-diff spans without `.truncate()`, allowing full horizontal scroll.
+pub(crate) fn render_prepared_spans(
+    spans: &[(bool, SharedString)],
     is_add: Option<bool>,
     palette: SagePalette,
 ) -> AnyElement {
-    let (Some(peer_text), Some(added)) = (peer, is_add) else {
-        return plain_code_cell(text, palette);
+    let emph_bg = match is_add {
+        Some(true) => emphasis_bg(palette.success),
+        Some(false) => emphasis_bg(palette.danger),
+        None => palette.fill_soft,
     };
-    if text.len() > MAX_WORD_DIFF_BYTES || peer_text.len() > MAX_WORD_DIFF_BYTES {
-        return plain_code_cell(text, palette);
-    }
-    let (old, new, target_tag, emph_bg) = if added {
-        (
-            peer_text,
-            text,
-            ChangeTag::Insert,
-            emphasis_bg(palette.success),
-        )
-    } else {
-        (
-            text,
-            peer_text,
-            ChangeTag::Delete,
-            emphasis_bg(palette.danger),
-        )
-    };
-    let diff = TextDiff::from_words(old, new);
-    let mut spans: Vec<(bool, String)> = Vec::new();
-    for change in diff.iter_all_changes() {
-        let tag = change.tag();
-        if (added && tag == ChangeTag::Delete) || (!added && tag == ChangeTag::Insert) {
-            continue;
-        }
-        let emphasized = tag == target_tag;
-        if let Some((last_emph, last_text)) = spans.last_mut()
-            && *last_emph == emphasized
-        {
-            last_text.push_str(change.value());
-        } else {
-            spans.push((emphasized, change.value().to_owned()));
-        }
-    }
-    if spans.is_empty() || spans.len() > 64 {
-        return plain_code_cell(text, palette);
-    }
     h_flex()
         .flex_1()
         .min_w_0()
         .px_2()
-        .overflow_hidden()
-        .children(spans.into_iter().map(|(emph, seg)| {
+        .children(spans.iter().map(|(emph, seg)| {
             div()
                 .flex_shrink_0()
                 .whitespace_nowrap()
-                .text_color(palette.text_primary)
-                .when(emph, |d| d.rounded(px(3.0)).bg(emph_bg))
-                .child(seg)
+                .text_color(if *emph {
+                    palette.text_primary
+                } else {
+                    palette.text_body
+                })
+                .when(*emph, |d| d.rounded(px(3.0)).bg(emph_bg))
+                .child(seg.clone())
         }))
-        .into_any_element()
-}
-
-fn plain_code_cell(text: &str, palette: SagePalette) -> AnyElement {
-    div()
-        .flex_1()
-        .min_w_0()
-        .px_2()
-        .text_color(palette.text_body)
-        .whitespace_nowrap()
-        .truncate()
-        .child(text.to_owned())
         .into_any_element()
 }
 

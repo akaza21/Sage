@@ -1,8 +1,8 @@
 //! Live GPU PNG preview surface (click, scroll, DOM Annotate), idle, and loading renderers.
 
 use gpui::{
-    AnyElement, Bounds, Context, ImageSource, InteractiveElement, IntoElement, MouseButton,
-    MouseDownEvent, ObjectFit, ParentElement, Pixels, Point, ScrollDelta, ScrollEvent,
+    AnyElement, Bounds, Context, ImageSource, InteractiveElement, IntoElement, KeyDownEvent,
+    MouseButton, MouseDownEvent, ObjectFit, ParentElement, Pixels, Point, ScrollDelta, ScrollEvent,
     SharedString, Styled, StyledImage as _, canvas, div, img, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
@@ -106,6 +106,7 @@ fn render_live_frame(
         .child(
             div()
                 .id("browser-live-frame")
+                .track_focus(&pane.preview_focus)
                 .relative()
                 .flex_1()
                 .min_h(px(260.0))
@@ -115,8 +116,9 @@ fn render_live_frame(
                 .cursor_pointer()
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                    cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                         this.menu_open = false;
+                        window.focus(&this.preview_focus, cx);
                         if let Some(bounds) = this.frame_bounds.get()
                             && let Some((x, y)) = map_point_to_viewport(ev.position, bounds, vw, vh)
                         {
@@ -128,13 +130,27 @@ fn render_live_frame(
                         }
                     }),
                 )
-                .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| {
-                    let dy = match ev.delta {
-                        ScrollDelta::Lines(pt) => f64::from(-pt.y * 60.0),
-                        ScrollDelta::Pixels(pt) => f64::from(-f32::from(pt.y)),
+                .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
+                    if this.dispatch_key(ev, cx) {
+                        cx.stop_propagation();
+                    }
+                }))
+                .on_scroll(cx.listener(move |this, ev: &ScrollEvent, _, cx| {
+                    let (dx, dy) = match ev.delta {
+                        ScrollDelta::Lines(pt) => {
+                            (f64::from(-pt.x * 60.0), f64::from(-pt.y * 60.0))
+                        }
+                        ScrollDelta::Pixels(pt) => {
+                            (f64::from(-f32::from(pt.x)), f64::from(-f32::from(pt.y)))
+                        }
                     };
-                    if dy.abs() >= 1.0 {
-                        this.dispatch_scroll(dy, cx);
+                    if dx.abs() >= 1.0 || dy.abs() >= 1.0 {
+                        let (x, y) = this
+                            .frame_bounds
+                            .get()
+                            .and_then(|b| map_point_to_viewport(ev.position, b, vw, vh))
+                            .unwrap_or((f64::from(vw) * 0.5, f64::from(vh) * 0.5));
+                        this.dispatch_scroll(x, y, dx, dy, cx);
                     }
                 }))
                 .child(

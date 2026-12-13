@@ -57,8 +57,7 @@ pub(super) fn render_new_tab(
         .map(collect_artifacts)
         .map_or(0, |a| a.len());
     let first_res = changes.first().map(|c| c.resource.clone());
-    let project_id = s.active_project.as_ref().map(|proj| proj.id.as_str());
-    let pinned_apps = s.runtime.pinned_apps(project_id);
+    let pinned_apps = &pane.pinned_apps_cache;
 
     let browser_sub = if pinned_apps.is_empty() {
         "Open preview".to_owned()
@@ -146,7 +145,7 @@ pub(super) fn render_new_tab(
         ))
         .child(div().flex_1().min_w_0());
 
-    let pinned_section = render_pinned_apps(&pinned_apps, p, cx);
+    let pinned_section = render_pinned_apps(pinned_apps, p, cx);
     let chats = render_active_chats(pane, s, p);
 
     v_flex()

@@ -1,19 +1,19 @@
-//! Unified & Split diff renderer for Agent Mode right pane (`R01–R04`).
+//! Virtualized Unified & Split diff renderer for Agent Mode right pane (`R01–R04`).
 
 use gpui::{
     AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
-    Stateful, StatefulInteractiveElement, Styled, div, prelude::*, px,
+    StatefulInteractiveElement, Styled, div, list, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{ActiveTheme as _, IconName, Sizable as _, h_flex, v_flex};
-use sage_domain::editor::DiffLine;
 use sage_domain::repository::FileChange;
 
+use crate::editor::diff_model::{DiffLineKind, PreparedDiffRow, PreparedSplitCell};
 use crate::theme::SagePalette;
 
 use super::diff_actions::render_inline_comment_box;
-use super::{AgentRightPane, MAX_DIFF_LINES, notice_row};
+use super::{AgentRightPane, notice_row};
 
 pub(super) fn render_diff_panel(
     pane: &AgentRightPane,
@@ -79,172 +79,280 @@ pub(super) fn render_diff_panel(
                 }),
         );
 
-    let rows = build_diff_rows(pane, expanded, &mono, p, cx);
+    let body = match pane.diff_cache.as_ref().map(|(_, r)| r) {
+        Some(Ok(d)) if d.binary => notice_row("Binary file — inline diff unavailable.", p),
+        Some(Ok(d)) if d.hunks.is_empty() => notice_row("No diff hunks for this scope.", p),
+        Some(Ok(_)) => {
+            let palette = *p;
+            let split = pane.effective_split(expanded);
+            let min_w = pane.diff_prepared.as_ref().map_or(400.0, |(_, prep)| {
+                if split {
+                    (prep.max_chars as f32 * 13.5 + 140.0).max(520.0)
+                } else {
+                    (prep.max_chars as f32 * 7.2 + 110.0).max(400.0)
+                }
+            });
+            let ent = cx.entity();
+            let mono_row = mono.clone();
+            let virtual_list = list(pane.diff_list_state.clone(), move |ix, _, cx| {
+                let p_ref = ent.read(cx);
+                render_rp_diff_row(p_ref, ix, &mono_row, palette, &ent)
+            })
+            .size_full();
+            div()
+                .id("rp-diff-hscroll")
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .when(expanded, |d| d.pb(px(64.0)))
+                .overflow_x_scrollbar()
+                .child(div().min_w(px(min_w)).w_full().h_full().child(virtual_list))
+                .into_any_element()
+        }
+        Some(Err(err)) => notice_row(&format!("Unable to load diff: {err}"), p),
+        None => notice_row("Loading diff...", p),
+    };
+
     v_flex()
         .flex_1()
         .min_w_0()
         .min_h_0()
         .overflow_hidden()
         .child(header)
+        .child(body)
+        .into_any_element()
+}
+
+fn render_rp_diff_row(
+    pane: &AgentRightPane,
+    virtual_idx: usize,
+    mono: &SharedString,
+    p: SagePalette,
+    ent: &gpui::Entity<AgentRightPane>,
+) -> AnyElement {
+    let Some((_, prepared)) = &pane.diff_prepared else {
+        return div().into_any_element();
+    };
+    let anchor = prepared.comment_anchor_index(pane.comment_line);
+    if let Some(anchor_idx) = anchor
+        && virtual_idx == anchor_idx + 1
+    {
+        let line_no = pane.comment_line.map_or(1, |(_, ln)| ln);
+        let e_cancel = ent.clone();
+        let e_send = ent.clone();
+        return render_rp_comment_inline(pane, line_no, &p, e_cancel, e_send);
+    }
+    let row_idx = match anchor {
+        Some(anchor_idx) if virtual_idx > anchor_idx + 1 => virtual_idx - 1,
+        _ => virtual_idx,
+    };
+    let Some(row) = prepared.rows.get(row_idx) else {
+        return div().into_any_element();
+    };
+    let hover = p.row_hover;
+    match row {
+        PreparedDiffRow::Banner { message } => div()
+            .px(px(12.0))
+            .py(px(3.0))
+            .bg(p.subcard)
+            .text_xs()
+            .text_color(p.warning)
+            .child(message.clone())
+            .into_any_element(),
+        PreparedDiffRow::HunkHeader { header } => div()
+            .px(px(12.0))
+            .py(px(3.0))
+            .bg(p.subcard)
+            .font_family(mono.clone())
+            .text_size(px(11.0))
+            .text_color(p.accent_text)
+            .child(header.clone())
+            .into_any_element(),
+        PreparedDiffRow::Unified {
+            row_key,
+            line_no,
+            old_line,
+            new_line,
+            kind,
+            spans,
+            ..
+        } => {
+            let commented = pane.comment_line == Some((*row_key, *line_no));
+            let (bg, sign, sfg, is_add) = match kind {
+                DiffLineKind::Added => (Some(p.diff_add_bg), "+", p.success, Some(true)),
+                DiffLineKind::Removed => (Some(p.diff_del_bg), "-", p.danger, Some(false)),
+                DiffLineKind::Context => (None, " ", p.text_muted, None),
+            };
+            let click_ent = ent.clone();
+            let (rk, ln) = (*row_key, *line_no);
+            h_flex()
+                .id(("rp-uni", row_idx))
+                .w_full()
+                .min_h(px(20.0))
+                .font_family(mono.clone())
+                .text_size(px(11.5))
+                .line_height(px(20.0))
+                .when_some(bg, |d, c| d.bg(c))
+                .hover(move |h| h.bg(hover))
+                .cursor_pointer()
+                .on_click(move |_, _, cx| {
+                    click_ent.update(cx, |t, cx| {
+                        t.comment_line = if t.comment_line == Some((rk, ln)) {
+                            None
+                        } else {
+                            Some((rk, ln))
+                        };
+                        t.sync_diff_list_len();
+                        cx.notify();
+                    });
+                })
+                .child(
+                    div()
+                        .w(px(2.0))
+                        .h_full()
+                        .when(commented, |d| d.bg(p.accent)),
+                )
+                .child(line_num_cell(*old_line, 30.0, 6.0, p))
+                .child(line_num_cell(*new_line, 30.0, 6.0, p))
+                .child(
+                    div()
+                        .w(px(14.0))
+                        .flex_shrink_0()
+                        .text_color(sfg)
+                        .child(sign),
+                )
+                .child(crate::editor::diff_inline::render_prepared_spans(
+                    spans, is_add, p,
+                ))
+                .into_any_element()
+        }
+        PreparedDiffRow::Split {
+            row_key,
+            line_no,
+            left,
+            right,
+        } => {
+            let commented = pane.comment_line == Some((*row_key, *line_no));
+            let click_ent = ent.clone();
+            let (rk, ln) = (*row_key, *line_no);
+            h_flex()
+                .id(("rp-sbs", row_idx))
+                .w_full()
+                .min_h(px(20.0))
+                .items_stretch()
+                .font_family(mono.clone())
+                .text_size(px(11.5))
+                .line_height(px(20.0))
+                .hover(move |h| h.bg(hover))
+                .cursor_pointer()
+                .on_click(move |_, _, cx| {
+                    click_ent.update(cx, |t, cx| {
+                        t.comment_line = if t.comment_line == Some((rk, ln)) {
+                            None
+                        } else {
+                            Some((rk, ln))
+                        };
+                        t.sync_diff_list_len();
+                        cx.notify();
+                    });
+                })
+                .child(
+                    div()
+                        .w(px(2.0))
+                        .h_full()
+                        .when(commented, |d| d.bg(p.accent)),
+                )
+                .child(split_cell(left.as_ref(), true, p))
+                .child(div().w(px(1.0)).h_full().bg(p.hairline).flex_shrink_0())
+                .child(split_cell(right.as_ref(), false, p))
+                .into_any_element()
+        }
+    }
+}
+
+fn render_rp_comment_inline(
+    pane: &AgentRightPane,
+    line_no: u32,
+    p: &SagePalette,
+    e_cancel: gpui::Entity<AgentRightPane>,
+    e_send: gpui::Entity<AgentRightPane>,
+) -> AnyElement {
+    let _ = (render_inline_comment_box,);
+    v_flex()
+        .mx(px(10.0))
+        .my(px(6.0))
+        .ml(px(34.0))
+        .rounded(px(10.0))
+        .bg(p.composer)
+        .border_1()
+        .border_color(p.accent)
         .child(
-            v_flex()
-                .id("rp-diff-scroll")
-                .flex_1()
-                .min_h_0()
-                .py(px(4.0))
-                .when(expanded, |d| d.pb(px(76.0)))
-                .overflow_y_scrollbar()
-                .children(rows),
+            div().px(px(10.0)).pt(px(8.0)).pb(px(4.0)).child(
+                gpui_component::input::Input::new(&pane.comment_input)
+                    .small()
+                    .appearance(false),
+            ),
+        )
+        .child(
+            h_flex()
+                .items_center()
+                .gap(px(6.0))
+                .px(px(10.0))
+                .pb(px(8.0))
+                .pt(px(2.0))
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(px(11.5))
+                        .text_color(p.text_muted)
+                        .child(format!("Goes to the agent with line {line_no}")),
+                )
+                .child(
+                    div()
+                        .id("rp-comment-cancel")
+                        .h(px(26.0))
+                        .px(px(10.0))
+                        .rounded(px(7.0))
+                        .flex()
+                        .items_center()
+                        .cursor_pointer()
+                        .text_size(px(12.0))
+                        .text_color(p.text_secondary)
+                        .hover(|h| h.bg(p.row_hover))
+                        .on_click(move |_, _, cx| {
+                            e_cancel.update(cx, |t, cx| {
+                                t.comment_line = None;
+                                t.sync_diff_list_len();
+                                cx.notify();
+                            });
+                        })
+                        .child("Cancel"),
+                )
+                .child(
+                    div()
+                        .id("rp-comment-submit")
+                        .h(px(26.0))
+                        .px(px(12.0))
+                        .rounded(px(7.0))
+                        .bg(p.accent)
+                        .flex()
+                        .items_center()
+                        .cursor_pointer()
+                        .text_size(px(12.0))
+                        .text_color(p.text_inverse)
+                        .on_click(move |_, w, cx| {
+                            e_send.update(cx, |t, cx| {
+                                t.submit_inline_comment(w, cx);
+                                t.sync_diff_list_len();
+                            });
+                        })
+                        .child("Comment"),
+                ),
         )
         .into_any_element()
 }
 
-fn build_diff_rows(
-    pane: &AgentRightPane,
-    expanded: bool,
-    mono: &SharedString,
-    p: &SagePalette,
-    cx: &Context<AgentRightPane>,
-) -> Vec<AnyElement> {
-    let mut rows: Vec<AnyElement> = Vec::new();
-    let diff = match pane.diff_cache.as_ref().map(|(_, r)| r) {
-        Some(Ok(d)) if d.binary => {
-            rows.push(notice_row("Binary file — inline diff unavailable.", p));
-            return rows;
-        }
-        Some(Ok(d)) if d.hunks.is_empty() => {
-            rows.push(notice_row("No working-tree diff hunks for this file.", p));
-            return rows;
-        }
-        Some(Ok(d)) => d,
-        Some(Err(err)) => {
-            rows.push(notice_row(&format!("Unable to load diff: {err}"), p));
-            return rows;
-        }
-        None => {
-            rows.push(notice_row("Loading diff...", p));
-            return rows;
-        }
-    };
-
-    let split = pane.effective_split(expanded);
-    let mut k = 0usize;
-    for hunk in &diff.hunks {
-        if k >= MAX_DIFF_LINES {
-            break;
-        }
-        rows.push(
-            div()
-                .px(px(12.0))
-                .py(px(3.0))
-                .bg(p.subcard)
-                .font_family(mono.clone())
-                .text_size(px(11.0))
-                .text_color(p.accent_text)
-                .child(hunk.header.clone())
-                .into_any_element(),
-        );
-        if split {
-            for (left, right) in build_split_rows(&hunk.lines) {
-                if k >= MAX_DIFF_LINES {
-                    break;
-                }
-                let ln = right
-                    .and_then(|l| l.new_line)
-                    .or_else(|| left.and_then(|l| l.old_line))
-                    .unwrap_or(1);
-                let commented = pane.comment_line == Some((k, ln));
-                rows.push(
-                    diff_row_shell(("rp-sbs", k), ln, commented, mono, p, cx)
-                        .child(split_cell(left, true, p))
-                        .child(div().w(px(1.0)).h_full().bg(p.hairline))
-                        .child(split_cell(right, false, p))
-                        .into_any_element(),
-                );
-                if commented {
-                    rows.push(render_inline_comment_box(pane, ln, p, cx));
-                }
-                k += 1;
-            }
-        } else {
-            for line in &hunk.lines {
-                if k >= MAX_DIFF_LINES {
-                    break;
-                }
-                let ln = line.new_line.or(line.old_line).unwrap_or(1);
-                let commented = pane.comment_line == Some((k, ln));
-                let (bg, sign, sfg) = match line.kind.as_str() {
-                    "added" => (Some(p.diff_add_bg), "+", p.success),
-                    "removed" => (Some(p.diff_del_bg), "-", p.danger),
-                    _ => (None, " ", p.text_muted),
-                };
-                rows.push(
-                    diff_row_shell(("rp-uni", k), ln, commented, mono, p, cx)
-                        .pr(px(8.0))
-                        .when_some(bg, |d, c| d.bg(c))
-                        .child(line_num_cell(line.old_line, 30.0, 6.0, p))
-                        .child(line_num_cell(line.new_line, 30.0, 6.0, p))
-                        .child(
-                            div()
-                                .w(px(14.0))
-                                .flex_shrink_0()
-                                .text_color(sfg)
-                                .child(sign),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_color(p.text_body)
-                                .child(line.text.clone()),
-                        )
-                        .into_any_element(),
-                );
-                if commented {
-                    rows.push(render_inline_comment_box(pane, ln, p, cx));
-                }
-                k += 1;
-            }
-        }
-    }
-    rows
-}
-
-fn diff_row_shell(
-    id: (&'static str, usize),
-    line_no: u32,
-    commented: bool,
-    mono: &SharedString,
-    p: &SagePalette,
-    cx: &Context<AgentRightPane>,
-) -> Stateful<Div> {
-    let ent = cx.entity();
-    let hover = p.row_hover;
-    let key_idx = id.1;
-    h_flex()
-        .id(id)
-        .w_full()
-        .font_family(mono.clone())
-        .text_size(px(11.5))
-        .line_height(px(20.0))
-        .cursor_pointer()
-        .hover(move |h| h.bg(hover))
-        .on_click(move |_, _, cx| {
-            ent.update(cx, |t, cx| {
-                t.comment_line = Some((key_idx, line_no));
-                cx.notify();
-            });
-        })
-        .child(
-            div()
-                .w(px(2.0))
-                .h_full()
-                .when(commented, |d| d.bg(p.accent)),
-        )
-}
-
-fn line_num_cell(num: Option<u32>, width: f32, pad_r: f32, p: &SagePalette) -> Div {
+fn line_num_cell(num: Option<u32>, width: f32, pad_r: f32, p: SagePalette) -> Div {
     div()
         .w(px(width))
         .pr(px(pad_r))
@@ -254,57 +362,30 @@ fn line_num_cell(num: Option<u32>, width: f32, pad_r: f32, p: &SagePalette) -> D
         .child(num.map_or_else(String::new, |n| n.to_string()))
 }
 
-fn split_cell(line: Option<&DiffLine>, is_left: bool, p: &SagePalette) -> AnyElement {
-    let Some(line) = line else {
-        return div().flex_1().min_w_0().bg(p.subcard).into_any_element();
+fn split_cell(cell: Option<&PreparedSplitCell>, is_left: bool, p: SagePalette) -> AnyElement {
+    let Some(cell) = cell else {
+        return div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .bg(p.subcard)
+            .into_any_element();
     };
-    let (bg, num) = match (is_left, line.kind.as_str()) {
-        (true, "removed") => (Some(p.diff_del_bg), line.old_line),
-        (false, "added") => (Some(p.diff_add_bg), line.new_line),
-        (true, _) => (None, line.old_line),
-        (false, _) => (None, line.new_line),
+    let (bg, is_add) = match (is_left, cell.kind) {
+        (true, DiffLineKind::Removed) => (Some(p.diff_del_bg), Some(false)),
+        (false, DiffLineKind::Added) => (Some(p.diff_add_bg), Some(true)),
+        _ => (None, None),
     };
     h_flex()
         .flex_1()
         .min_w_0()
-        .overflow_hidden()
+        .h_full()
         .when_some(bg, |d, c| d.bg(c))
-        .child(line_num_cell(num, 34.0, 8.0, p))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .pr(px(6.0))
-                .truncate()
-                .text_color(p.text_body)
-                .child(line.text.clone()),
-        )
+        .child(line_num_cell(cell.line_no, 34.0, 8.0, p))
+        .child(crate::editor::diff_inline::render_prepared_spans(
+            &cell.spans,
+            is_add,
+            p,
+        ))
         .into_any_element()
-}
-
-fn build_split_rows(lines: &[DiffLine]) -> Vec<(Option<&DiffLine>, Option<&DiffLine>)> {
-    let mut rows = Vec::new();
-    let mut i = 0;
-    while i < lines.len() {
-        if lines[i].kind == "removed" {
-            let r0 = i;
-            while i < lines.len() && lines[i].kind == "removed" {
-                i += 1;
-            }
-            let a0 = i;
-            while i < lines.len() && lines[i].kind == "added" {
-                i += 1;
-            }
-            let rems = &lines[r0..a0];
-            let adds = &lines[a0..i];
-            for k in 0..rems.len().max(adds.len()) {
-                rows.push((rems.get(k), adds.get(k)));
-            }
-        } else {
-            let is_add = lines[i].kind == "added";
-            rows.push(((!is_add).then_some(&lines[i]), Some(&lines[i])));
-            i += 1;
-        }
-    }
-    rows
 }

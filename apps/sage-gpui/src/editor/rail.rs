@@ -1,14 +1,9 @@
 //! Editor Mode left chrome: `48px` Activity Rail (`Explorer`, `Search`, `Git` with
-//! dirty count badge, `Outline`) + collapsible `256px` sidebar panel on `#161615` tray.
-//!
-//! Strictly pure editor chrome: zero project/chat navigation per `AGENTS.md`.
-
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash as _, Hasher as _};
+//! dirty count badge, `Outline`) + collapsible sidebar panel on `#161615` tray.
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, EventEmitter, FontWeight, MouseButton,
-    Subscription, Window, div, prelude::*, px,
+    App, Context, Entity, EventEmitter, FontWeight, MouseButton, Subscription, Window, div,
+    prelude::*, px,
 };
 use gpui_component::input::InputEvent;
 use gpui_component::tooltip::Tooltip;
@@ -16,6 +11,7 @@ use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::resource::ResourceRef;
+use sage_git::diff::GitDiffScope;
 
 use crate::runtime::{BackendRuntime, MAX_GIT_CHANGES};
 use crate::state::{EditorRailTab, EditorTabKind, WorkbenchState};
@@ -30,6 +26,7 @@ const ACTIVITY_RAIL_WIDTH_PX: f32 = 48.0;
 
 pub(super) enum EditorRailEvent {
     JumpToLine(usize),
+    OpenScopedDiff(ResourceRef, Option<GitDiffScope>),
 }
 
 pub(super) struct EditorRail {
@@ -38,8 +35,9 @@ pub(super) struct EditorRail {
     pub(super) search: SearchState,
     pub(super) git: GitRailState,
     pub(super) outline: OutlineState,
+    live_width: Option<f32>,
     last_mode: WorkbenchWindowMode,
-    last_repo_sig: u64,
+    last_git_rev: u64,
     _subs: Vec<Subscription>,
 }
 
@@ -51,6 +49,7 @@ impl EditorRail {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let explorer = ExplorerState::new(window, cx);
         let search = SearchState::new(window, cx);
         let git = GitRailState::new(window, cx);
         let search_sub = cx.subscribe_in(
@@ -62,56 +61,77 @@ impl EditorRail {
                 }
             },
         );
-        let commit_sub = cx.subscribe_in(
-            &git.commit_input,
+        let explorer_crud_sub = cx.subscribe_in(
+            &explorer.crud_input,
             window,
             |this, _, ev: &InputEvent, _, cx| {
                 if matches!(ev, InputEvent::PressEnter { .. }) {
-                    this.git.commit_staged(&this.state, cx);
+                    this.explorer.submit_crud(&this.state, cx);
                 }
+            },
+        );
+        let branch_sub = cx.subscribe_in(
+            &git.branch_input,
+            window,
+            |this, _, ev: &InputEvent, _, cx| match ev {
+                InputEvent::Change => cx.notify(),
+                InputEvent::PressEnter { .. } => {
+                    if let Some(rid) = this.git.branch_picker_root.clone() {
+                        this.git.create_branch(&this.state, rid, cx);
+                    }
+                }
+                _ => {}
             },
         );
         let state_sub = cx.observe(&state, |this, _, cx| {
             this.sync_project_and_outline(cx);
             cx.notify();
         });
-        let (initial_mode, initial_repo_sig) = {
+        let (initial_mode, initial_git_rev) = {
             let st = state.read(cx);
-            (st.window_mode, repo_changes_signature(st))
+            (st.window_mode, st.git_revision)
         };
         let mut this = Self {
             state,
-            explorer: ExplorerState::new(),
+            explorer,
             search,
             git,
             outline: OutlineState::new(),
+            live_width: None,
             last_mode: initial_mode,
-            last_repo_sig: initial_repo_sig,
-            _subs: vec![search_sub, commit_sub, state_sub],
+            last_git_rev: initial_git_rev,
+            _subs: vec![search_sub, explorer_crud_sub, branch_sub, state_sub],
         };
         this.sync_project_and_outline(cx);
         this
     }
 
+    pub(super) fn set_live_width(&mut self, width: Option<f32>, cx: &mut Context<Self>) {
+        if self.live_width != width {
+            self.live_width = width;
+            cx.notify();
+        }
+    }
+
     fn sync_project_and_outline(&mut self, cx: &mut Context<Self>) {
-        let (pid, mode, repo_sig) = {
+        let (pid, mode, git_rev) = {
             let st = self.state.read(cx);
             (
                 st.active_project.as_ref().map(|p| p.id.clone()),
                 st.window_mode,
-                repo_changes_signature(st),
+                st.git_revision,
             )
         };
         let entered_editor =
             mode == WorkbenchWindowMode::Editor && self.last_mode != WorkbenchWindowMode::Editor;
-        let repo_changed = repo_sig != self.last_repo_sig;
+        let repo_changed = git_rev != self.last_git_rev;
         self.last_mode = mode;
-        self.last_repo_sig = repo_sig;
+        self.last_git_rev = git_rev;
 
         if pid != self.explorer.loaded_project_id {
             self.search.clear();
             self.outline.clear();
-            self.git.clear_confirm_discard();
+            self.git.reset_ephemeral();
             self.explorer.reset_for_project(&self.state, pid, cx);
         } else if mode == WorkbenchWindowMode::Editor && (entered_editor || repo_changed) {
             self.explorer.refresh(&self.state, cx);
@@ -276,7 +296,16 @@ impl EditorRail {
 
 impl Render for EditorRail {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.git.flush_pending_clear(window, cx);
+        let root_ids: Vec<String> = self
+            .state
+            .read(cx)
+            .repositories
+            .roots
+            .iter()
+            .map(|r| r.root_id.clone())
+            .collect();
+        self.git.sync_inputs_and_clears(&root_ids, window, cx);
+        self.explorer.sync_crud_input(window, cx);
         let (palette, active_tab, collapsed, rail_width, is_docked, dirty_count) = {
             let st = self.state.read(cx);
             let dirty: usize = st.repositories.roots.iter().map(|r| r.changes.len()).sum();
@@ -288,7 +317,7 @@ impl Render for EditorRail {
                 st.palette(),
                 st.editor_rail_tab,
                 st.sidebar_collapsed,
-                st.editor_tool_rail_width,
+                self.live_width.unwrap_or(st.editor_tool_rail_width),
                 docked,
                 dirty.min(MAX_GIT_CHANGES),
             )
@@ -327,19 +356,7 @@ impl Render for EditorRail {
     }
 }
 
-fn repo_changes_signature(st: &WorkbenchState) -> u64 {
-    let mut h = DefaultHasher::new();
-    for root in &st.repositories.roots {
-        root.root_id.hash(&mut h);
-        root.changes.len().hash(&mut h);
-        for ch in &root.changes {
-            ch.resource.relative_path.hash(&mut h);
-            ch.worktree_status.hash(&mut h);
-            ch.index_status.hash(&mut h);
-        }
-    }
-    h.finish()
-}
+pub(super) use super::rail_rows::section_header;
 
 pub(super) fn project_and_runtime(
     state: &Entity<WorkbenchState>,
@@ -348,49 +365,6 @@ pub(super) fn project_and_runtime(
     let st = state.read(cx);
     let pid = st.active_project.as_ref()?.id.clone();
     Some((pid, st.runtime.clone()))
-}
-
-pub(super) fn section_header(
-    title: &str,
-    btn_id: &'static str,
-    tip: &'static str,
-    palette: SagePalette,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> AnyElement {
-    h_flex()
-        .h(px(44.0))
-        .px_3()
-        .items_center()
-        .justify_between()
-        .border_b_1()
-        .border_color(palette.hairline)
-        .child(
-            div()
-                .text_size(px(11.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(palette.text_muted)
-                .truncate()
-                .child(title.to_owned()),
-        )
-        .child(
-            h_flex()
-                .id(btn_id)
-                .size(px(26.0))
-                .rounded(px(6.0))
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover(move |s| s.bg(palette.row_hover))
-                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
-                .child(
-                    Icon::new(AssetIcon::RefreshCw)
-                        .size(px(14.0))
-                        .text_color(palette.text_muted),
-                )
-                .on_click(on_click),
-        )
-        .into_any_element()
 }
 
 pub(super) fn active_tab_project_resource(st: &WorkbenchState) -> Option<(String, ResourceRef)> {

@@ -1,6 +1,5 @@
 //! Lazy opt-in OS Chromium/Edge headless CDP session with deterministic cleanup.
 
-use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::process::Child;
 use std::thread;
@@ -12,18 +11,15 @@ use base64::engine::general_purpose::STANDARD;
 use sage_process::job::JobBoundary;
 use serde_json::{Value, json};
 
-use super::cdp_ws::{CdpWs, wipe_string};
+use super::cdp_ws::CdpWs;
 use super::chromium_launch::{
     LaunchedTarget, detect_chromium_binary, remove_profile_dir_retry, spawn_headless_target,
 };
-use super::dom_scripts::{
-    AutofillOutcome, build_autofill_script, build_find_script, build_inspect_script,
-    encode_json_string_prealloc, parse_autofill_outcome, parse_inspected_element,
-};
+use super::dom_scripts::{build_find_script, build_inspect_script, parse_inspected_element};
 use super::fetch::validate_and_normalize_url;
 
 const MAX_CDP_EVENTS_PER_CALL: usize = 256;
-const MAX_SCREENSHOT_BYTES: usize = 16 * 1024 * 1024;
+pub(super) const MAX_SCREENSHOT_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub(super) enum CdpError {
@@ -45,7 +41,8 @@ impl CdpError {
 
 #[derive(Debug, Clone)]
 pub(super) struct FrameSnapshot {
-    pub png_bytes: Vec<u8>,
+    pub image_bytes: Vec<u8>,
+    pub is_jpeg: bool,
     pub title: String,
     pub url: String,
     pub can_go_back: bool,
@@ -71,12 +68,17 @@ pub(super) struct ChromiumSession {
     #[cfg(windows)]
     job: Option<JobBoundary>,
     profile_dir: PathBuf,
-    ws: CdpWs,
-    next_id: u64,
-    viewport_width: u32,
-    viewport_height: u32,
+    pub(super) ws: CdpWs,
+    pub(super) next_id: u64,
+    pub(super) viewport_width: u32,
+    pub(super) viewport_height: u32,
     device_scale: f64,
     mobile: bool,
+    pub(super) screencast_active: bool,
+    pub(super) last_title: String,
+    pub(super) last_url: String,
+    pub(super) last_can_go_back: bool,
+    pub(super) last_can_go_forward: bool,
 }
 
 impl Drop for ChromiumSession {
@@ -132,6 +134,11 @@ impl ChromiumSession {
             viewport_height: height,
             device_scale: scale,
             mobile,
+            screencast_active: false,
+            last_title: String::new(),
+            last_url: String::new(),
+            last_can_go_back: false,
+            last_can_go_forward: false,
         };
         session
             .send_cdp("Page.enable", json!({}))
@@ -180,6 +187,10 @@ impl ChromiumSession {
         self.device_scale = scale.clamp(0.5, 2.0);
         self.mobile = mobile;
         self.apply_device_metrics()?;
+        if self.screencast_active {
+            let _ = self.stop_screencast();
+            let _ = self.start_screencast();
+        }
         thread::sleep(Duration::from_millis(80));
         self.capture_frame()
     }
@@ -190,16 +201,17 @@ impl ChromiumSession {
         let b64 = shot["data"].as_str().ok_or_else(|| {
             CdpError::Command("CDP screenshot response missing image data".into())
         })?;
-        let png_bytes = STANDARD
+        let image_bytes = STANDARD
             .decode(b64)
             .map_err(|e| CdpError::Command(format!("Failed to decode screenshot PNG: {e}")))?;
-        if png_bytes.len() > MAX_SCREENSHOT_BYTES {
+        if image_bytes.len() > MAX_SCREENSHOT_BYTES {
             return Err(CdpError::Command(
                 "Captured screenshot exceeds 16 MiB cap".into(),
             ));
         }
         Ok(FrameSnapshot {
-            png_bytes,
+            image_bytes,
+            is_jpeg: false,
             title,
             url,
             can_go_back,
@@ -219,21 +231,7 @@ impl ChromiumSession {
                 json!({ "type": kind, "x": x, "y": y, "button": "left", "clickCount": 1 }),
             )?;
         }
-        thread::sleep(Duration::from_millis(160));
-        self.capture_frame()
-    }
-
-    pub(super) fn scroll_by(&mut self, dy: f64) -> Result<FrameSnapshot, CdpError> {
-        if !dy.is_finite() {
-            return Err(CdpError::Command("Invalid scroll delta".to_owned()));
-        }
-        let cx = f64::from(self.viewport_width) * 0.5;
-        let cy = f64::from(self.viewport_height) * 0.5;
-        self.send_cdp(
-            "Input.dispatchMouseEvent",
-            json!({ "type": "mouseWheel", "x": cx, "y": cy, "deltaX": 0.0, "deltaY": dy }),
-        )?;
-        thread::sleep(Duration::from_millis(70));
+        thread::sleep(Duration::from_millis(120));
         self.capture_frame()
     }
 
@@ -248,42 +246,6 @@ impl ChromiumSession {
         let expr = build_inspect_script(x, y).map_err(CdpError::Command)?;
         let val = self.eval_value(&expr)?;
         parse_inspected_element(&val).map_err(CdpError::Command)
-    }
-
-    pub(super) fn autofill_credentials(
-        &mut self,
-        expected_origin: &str,
-        username: &str,
-        password: &sage_browser::PasswordSecret,
-    ) -> Result<(AutofillOutcome, Option<FrameSnapshot>), CdpError> {
-        let tree = self.send_cdp("Page.getFrameTree", json!({}))?;
-        let frame_id = tree
-            .pointer("/frameTree/frame/id")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| CdpError::Command("Failed to resolve top browser frame.".into()))?
-            .to_owned();
-        let world = self.send_cdp(
-            "Page.createIsolatedWorld",
-            json!({ "frameId": frame_id, "worldName": "sage_autofill" }),
-        )?;
-        let context_id = world["executionContextId"]
-            .as_i64()
-            .ok_or_else(|| CdpError::Command("Failed to create isolated autofill world.".into()))?;
-        let mut expr = build_autofill_script(expected_origin, username, password.expose())
-            .map_err(CdpError::Command)?;
-        let outcome = parse_autofill_outcome(&self.eval_in_context_wiped(context_id, &mut expr)?);
-        if outcome.origin_mismatch {
-            return Err(CdpError::Command(
-                "Page origin changed before autofill; aborted for safety.".into(),
-            ));
-        }
-        let snap = match self.capture_frame() {
-            Ok(s) => Some(s),
-            Err(_) if outcome.filled_password || outcome.filled_username => None,
-            Err(err) => return Err(err),
-        };
-        Ok((outcome, snap))
     }
 
     fn step_history(&mut self, delta: isize) -> Result<FrameSnapshot, CdpError> {
@@ -314,12 +276,17 @@ impl ChromiumSession {
         let entries = hist["entries"].as_array();
         let cur = entries.and_then(|e| e.get(idx));
         let field = |k| cur.and_then(|v| v[k].as_str()).unwrap_or("").to_owned();
-        Ok((
+        let (title, url, back, fwd) = (
             field("title"),
             field("url"),
             idx > 0,
             idx + 1 < entries.map_or(0, Vec::len),
-        ))
+        );
+        self.last_title.clone_from(&title);
+        self.last_url.clone_from(&url);
+        self.last_can_go_back = back;
+        self.last_can_go_forward = fwd;
+        Ok((title, url, back, fwd))
     }
 
     fn apply_device_metrics(&mut self) -> Result<(), CdpError> {
@@ -357,31 +324,7 @@ impl ChromiumSession {
         Ok(res["result"]["value"].clone())
     }
 
-    fn eval_in_context_wiped(
-        &mut self,
-        context_id: i64,
-        expression: &mut String,
-    ) -> Result<Value, CdpError> {
-        let id = self.next_id;
-        self.next_id = self.next_id.wrapping_add(1);
-        let encoded = encode_json_string_prealloc(expression.as_str());
-        wipe_string(expression);
-        let mut expr_js =
-            encoded.map_err(|()| CdpError::Command("Failed to encode autofill script.".into()))?;
-        let mut payload = String::with_capacity(expr_js.len() + 128);
-        let _ = write!(
-            payload,
-            r#"{{"id":{id},"method":"Runtime.evaluate","params":{{"contextId":{context_id},"expression":{expr_js},"returnByValue":true}}}}"#
-        );
-        wipe_string(&mut expr_js);
-        let res = self.send_cdp_sensitive(id, "Runtime.evaluate", &mut payload)?;
-        if res.get("exceptionDetails").is_some() {
-            return Err(CdpError::Command("Autofill script failed in page.".into()));
-        }
-        Ok(res["result"]["value"].clone())
-    }
-
-    fn send_cdp_sensitive(
+    pub(super) fn send_cdp_sensitive(
         &mut self,
         id: u64,
         method: &str,
@@ -393,7 +336,19 @@ impl ChromiumSession {
         self.recv_cdp_response(id, method)
     }
 
-    fn send_cdp(&mut self, method: &str, params: Value) -> Result<Value, CdpError> {
+    pub(super) fn ack_screencast_frame(&mut self, session_id: i64) -> Result<(), CdpError> {
+        let id = self.next_id;
+        self.next_id = self.next_id.wrapping_add(1);
+        let payload = json!({
+            "id": id,
+            "method": "Page.screencastFrameAck",
+            "params": { "sessionId": session_id },
+        })
+        .to_string();
+        self.ws.send_text(&payload).map_err(CdpError::Transport)
+    }
+
+    pub(super) fn send_cdp(&mut self, method: &str, params: Value) -> Result<Value, CdpError> {
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1);
         let payload = json!({ "id": id, "method": method, "params": params }).to_string();
@@ -406,6 +361,12 @@ impl ChromiumSession {
             let raw = self.ws.recv_text().map_err(CdpError::Transport)?;
             let msg: Value = serde_json::from_str(&raw)
                 .map_err(|e| CdpError::Transport(format!("Bad CDP JSON: {e}")))?;
+            if msg["method"].as_str() == Some("Page.screencastFrame")
+                && let Some(sid) = msg.pointer("/params/sessionId").and_then(Value::as_i64)
+            {
+                let _ = self.ack_screencast_frame(sid);
+                continue;
+            }
             if msg["id"].as_u64() == Some(id) {
                 if let Some(err) = msg.get("error") {
                     let text = err["message"].as_str().unwrap_or("CDP error");

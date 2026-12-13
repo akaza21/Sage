@@ -4,9 +4,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Entity, Image, ImageFormat, ImageSource, ObjectFit,
-    RenderImage, SvgRenderer, Task, Window, canvas, div, fill, hsla, img, point, prelude::*, px,
-    size,
+    AnyElement, App, Context, Entity, Image, ImageFormat, ImageSource, ObjectFit, RenderImage,
+    SvgRenderer, Task, Window, div, hsla, img, prelude::*, px,
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{StyledExt as _, h_flex, v_flex};
@@ -148,26 +147,18 @@ fn parse_svg_dims(b: &[u8]) -> Option<(u32, u32)> {
 }
 
 pub(crate) fn render_checkerboard_backdrop(p: SagePalette) -> AnyElement {
-    let tile = if p.is_dark {
-        hsla(0.0, 0.0, 1.0, 0.045)
+    let surface = if p.is_dark {
+        hsla(0.0, 0.0, 1.0, 0.03)
     } else {
-        hsla(0.67, 0.1, 0.08, 0.055)
+        hsla(0.67, 0.08, 0.12, 0.04)
     };
-    let paint = move |b: Bounds<gpui::Pixels>, _: (), win: &mut Window, _: &mut gpui::App| {
-        let bw = f32::from(b.size.width).max(0.0);
-        let bh = f32::from(b.size.height).max(0.0);
-        for r in 0..((bh / 16.0).ceil() as usize).min(256) {
-            let (y, h) = (r as f32 * 16.0, (bh - r as f32 * 16.0).min(16.0));
-            for c in (0..((bw / 16.0).ceil() as usize).min(256)).filter(|c| (r + c) % 2 == 1) {
-                let x = c as f32 * 16.0;
-                let pt = point(b.origin.x + px(x), b.origin.y + px(y));
-                let sz = size(px((bw - x).min(16.0)), px(h));
-                win.paint_quad(fill(Bounds::new(pt, sz), tile));
-            }
-        }
-    };
-    let el = canvas(|_, _, _| {}, paint).absolute().inset_0();
-    el.into_any_element()
+    div()
+        .absolute()
+        .inset_0()
+        .bg(surface)
+        .border_1()
+        .border_color(p.hairline)
+        .into_any_element()
 }
 
 pub(super) struct ImageTabView {
