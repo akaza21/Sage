@@ -1,0 +1,188 @@
+//! Per-profile single-instance mutex and existing-window activation so reopening
+//! `sage-gpui.exe` focuses the live (or tray-hidden) Sage window instead of spawning
+//! a duplicate desktop instance.
+
+use std::ffi::OsStr;
+use std::path::Path;
+
+/// Environment opt-out for automated multi-instance test runs.
+pub const ALLOW_MULTI_INSTANCE_ENV: &str = "SAGE_ALLOW_MULTI_INSTANCE";
+
+/// Hidden top-level Win32 class shared between `single_instance` and `tray`.
+pub(crate) const TRAY_WINDOW_CLASS: &str = "SageGpuiTrayHostClass";
+
+/// Custom Win32 message (`WM_APP + 2`) sent by a second instance to restore & focus the live window.
+pub(crate) const WM_SAGE_ACTIVATE: u32 = 0x8000 + 2;
+
+const HELPER_MODE_ARGS: &[&str] = &[
+    "--voice-worker",
+    "--artifacts-mcp-bridge",
+    "--agents-mcp-bridge",
+    "--sage-workspace-search-helper-v1",
+    "--sage-browser-mcp-stdio",
+];
+
+/// Returns `true` when the process is running as a stdio/MCP/voice helper or when
+/// `SAGE_ALLOW_MULTI_INSTANCE` explicitly permits multiple GUI instances.
+pub fn should_bypass_single_instance<I, S>(args: I, allow_multi_env: Option<&str>) -> bool
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    if let Some(raw) = allow_multi_env {
+        let trimmed = raw.trim();
+        if trimmed == "1"
+            || trimmed.eq_ignore_ascii_case("true")
+            || trimmed.eq_ignore_ascii_case("yes")
+        {
+            return true;
+        }
+    }
+    args.into_iter().any(|arg| {
+        arg.as_ref()
+            .to_str()
+            .is_some_and(|s| HELPER_MODE_ARGS.contains(&s))
+    })
+}
+
+/// Deterministic 64-bit FNV-1a hex fingerprint of a profile directory path.
+pub fn profile_instance_hash(profile_dir: &Path) -> String {
+    let raw = profile_dir.to_string_lossy();
+    let normalized = if cfg!(windows) {
+        raw.replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_ascii_lowercase()
+    } else {
+        raw.trim_end_matches('/').to_owned()
+    };
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in normalized.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
+pub(crate) fn tray_window_title(profile_dir: &Path) -> String {
+    format!("SageGpuiTrayHost-{}", profile_instance_hash(profile_dir))
+}
+
+#[cfg(windows)]
+fn instance_mutex_name(profile_dir: &Path) -> String {
+    format!(
+        "Local\\SageGpuiSingleInstance-{}",
+        profile_instance_hash(profile_dir)
+    )
+}
+
+/// Keeps the per-profile OS single-instance lock alive until the process exits.
+pub struct SingleInstanceGuard {
+    #[cfg(windows)]
+    handle: Option<isize>,
+}
+
+impl SingleInstanceGuard {
+    fn noop() -> Self {
+        Self {
+            #[cfg(windows)]
+            handle: None,
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for SingleInstanceGuard {
+    fn drop(&mut self) {
+        if let Some(raw) = self.handle.take() {
+            use windows::Win32::Foundation::{CloseHandle, HANDLE};
+            // SAFETY: `raw` was returned by `CreateMutexW` and is closed at most once on Drop.
+            unsafe {
+                let _ = CloseHandle(HANDLE(raw as _));
+            }
+        }
+    }
+}
+
+/// Result of attempting to become the active GUI instance for a profile directory.
+pub enum SingleInstanceStatus {
+    Acquired(SingleInstanceGuard),
+    ActivatedExisting,
+}
+
+/// Acquires the per-profile single-instance lock, or signals the running instance to
+/// restore & focus its window if one is already active for `profile_dir`.
+pub fn try_acquire_or_activate(profile_dir: &Path) -> SingleInstanceStatus {
+    let env_val = std::env::var(ALLOW_MULTI_INSTANCE_ENV).ok();
+    if should_bypass_single_instance(std::env::args_os().skip(1), env_val.as_deref()) {
+        return SingleInstanceStatus::Acquired(SingleInstanceGuard::noop());
+    }
+    #[cfg(windows)]
+    {
+        acquire_or_activate_windows(profile_dir)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = profile_dir;
+        SingleInstanceStatus::Acquired(SingleInstanceGuard::noop())
+    }
+}
+
+#[cfg(windows)]
+fn acquire_or_activate_windows(profile_dir: &Path) -> SingleInstanceStatus {
+    use std::time::Duration;
+
+    use windows::Win32::Foundation::{
+        CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, LPARAM, WPARAM,
+    };
+    use windows::Win32::System::Threading::CreateMutexW;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        ASFW_ANY, AllowSetForegroundWindow, FindWindowW, PostMessageW,
+    };
+    use windows::core::PCWSTR;
+
+    let mutex_wide = to_wide_null(&instance_mutex_name(profile_dir));
+    // SAFETY: `mutex_wide` is NUL-terminated UTF-16 and lives across the Win32 call.
+    let created = unsafe { CreateMutexW(None, false, PCWSTR(mutex_wide.as_ptr())) };
+    let Ok(handle) = created else {
+        return SingleInstanceStatus::Acquired(SingleInstanceGuard::noop());
+    };
+    // SAFETY: `GetLastError` reads the calling thread's error slot set by `CreateMutexW`.
+    let already_exists = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+    if !already_exists {
+        return SingleInstanceStatus::Acquired(SingleInstanceGuard {
+            handle: Some(handle.0 as isize),
+        });
+    }
+
+    // SAFETY: `handle` is an open handle from `CreateMutexW`; we are exiting as the duplicate process.
+    unsafe {
+        let _ = CloseHandle(handle);
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+    }
+
+    let class_wide = to_wide_null(TRAY_WINDOW_CLASS);
+    let title_wide = to_wide_null(&tray_window_title(profile_dir));
+    for attempt in 0..10 {
+        // SAFETY: Both class and title buffers are valid NUL-terminated UTF-16 strings.
+        let found =
+            unsafe { FindWindowW(PCWSTR(class_wide.as_ptr()), PCWSTR(title_wide.as_ptr())) };
+        if let Ok(hwnd) = found
+            && !hwnd.is_invalid()
+        {
+            // SAFETY: `hwnd` is the existing instance's hidden tray/control window.
+            unsafe {
+                let _ = PostMessageW(Some(hwnd), WM_SAGE_ACTIVATE, WPARAM(0), LPARAM(0));
+            }
+            break;
+        }
+        if attempt + 1 < 10 {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    SingleInstanceStatus::ActivatedExisting
+}
+
+#[cfg(windows)]
+pub(crate) fn to_wide_null(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}

@@ -7,7 +7,14 @@ use gpui::{
     prelude::*, px, size,
 };
 use gpui_component::{Root, TitleBar};
-use sage_gpui::runtime::{BackendEvent, BackendRuntime, coalesce_backend_events};
+use sage_gpui::runtime::{
+    BackendEvent, BackendRuntime, coalesce_backend_events, resolve_profile_dir,
+};
+use sage_gpui::shell::close_guard::{
+    handle_explicit_quit, handle_window_should_close, restore_window_from_tray,
+};
+use sage_gpui::shell::single_instance::{SingleInstanceStatus, try_acquire_or_activate};
+use sage_gpui::shell::tray::{SystemTray, TrayCommand, TrayController, extract_window_hwnd};
 use sage_gpui::shell::{WorkbenchView, register_keybindings};
 use sage_gpui::state::WorkbenchState;
 use sage_gpui::theme::{
@@ -96,6 +103,12 @@ fn main() {
     sage_acp_service::run_artifacts_mcp_bridge_if_requested();
     sage_workspace::search::helper_protocol::run_stdio_helper_if_requested();
     sage_voice::run_stdio_worker_if_requested();
+
+    let profile_dir = resolve_profile_dir();
+    let _instance_guard = match try_acquire_or_activate(&profile_dir) {
+        SingleInstanceStatus::Acquired(guard) => guard,
+        SingleInstanceStatus::ActivatedExisting => return,
+    };
 
     let _ = tracing_subscriber::fmt()
         .with_max_level(tracing::Level::INFO)
@@ -200,12 +213,41 @@ fn main() {
             if cfg!(target_os = "linux") {
                 options.window_decorations = Some(WindowDecorations::Client);
             }
-            cx.open_window(options, |window, cx| {
-                apply_sage_theme_preset(initial_theme, initial_preset, Some(window), cx);
-                sage_acp_core::visibility::set_window_minimized(!window.is_window_active());
-                let view = cx.new(|cx| WorkbenchView::new(state.clone(), window, cx));
-                cx.new(|cx| Root::new(view, window, cx))
+            let window_handle = cx
+                .open_window(options, |window, cx| {
+                    apply_sage_theme_preset(initial_theme, initial_preset, Some(window), cx);
+                    sage_acp_core::visibility::set_window_minimized(!window.is_window_active());
+                    let close_state = state.clone();
+                    window.on_window_should_close(cx, move |window, cx| {
+                        handle_window_should_close(&close_state, window, cx)
+                    });
+                    let view = cx.new(|cx| WorkbenchView::new(state.clone(), window, cx));
+                    cx.new(|cx| Root::new(view, window, cx))
+                })
+                .expect("open Sage GPUI window");
+
+            let (tray_tx, mut tray_rx) = tokio::sync::mpsc::channel(16);
+            let main_hwnd = window_handle
+                .update(cx, |_, window, _| extract_window_hwnd(window))
+                .unwrap_or(0);
+            let initial_active = state.read(cx).active_turn_count();
+            let tray = SystemTray::start(runtime.profile_dir(), main_hwnd, initial_active, tray_tx);
+            cx.set_global(TrayController(tray.clone()));
+            let tray_quit = tray.clone();
+            cx.on_app_quit(move |_| {
+                tray_quit.shutdown();
+                async {}
             })
-            .expect("open Sage GPUI window");
+            .detach();
+            let tray_state = state.clone();
+            cx.spawn(async move |cx| {
+                while let Some(cmd) = tray_rx.recv().await {
+                    let _ = window_handle.update(cx, |_, window, cx| match cmd {
+                        TrayCommand::RestoreWindow => restore_window_from_tray(window),
+                        TrayCommand::RequestQuit => handle_explicit_quit(&tray_state, window, cx),
+                    });
+                }
+            })
+            .detach();
         });
 }

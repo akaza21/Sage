@@ -108,7 +108,7 @@ const fn section_keywords(section: SettingsSection) -> &'static str {
         SettingsSection::Appearance => {
             "appearance theme linear charcoal obsidian warm slate light system palette font size \
              density compact comfortable surface colors device hostname laptop name sidebar \
-             enrichment hover overview motion width context"
+             enrichment hover overview motion width context tray background close quit minimize"
         }
         SettingsSection::Editor => {
             "editor font size family line height tab spaces word wrap line numbers indent guides \

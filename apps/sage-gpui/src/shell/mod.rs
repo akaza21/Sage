@@ -4,6 +4,7 @@
 //! All global shortcuts are registered as idiomatic GPUI `actions!` bound to the
 //! `"Workbench"` key context so focused inputs/editors/terminals handle keys first.
 
+pub mod close_guard;
 mod commands;
 mod keybindings;
 mod lightbox;
@@ -19,9 +20,11 @@ mod overview_sections;
 mod overview_tasks;
 mod quick_open;
 mod shell_sig;
+pub mod single_instance;
 pub(crate) mod splitter;
 mod titlebar;
 mod titlebar_parts;
+pub mod tray;
 mod workbench_actions;
 
 use gpui::{
@@ -42,9 +45,9 @@ use self::keybindings::WORKBENCH_KEY_CONTEXT;
 pub(crate) use self::keybindings::platform_chord;
 pub use self::keybindings::{
     DismissOverlay, FindInChat, NavigateBack, NavigateForward, NewChat, OpenChatSearch,
-    OpenCommandPalette, OpenQuickOpen, OpenSettings, SwitchToAgentMode, SwitchToEditorMode,
-    ToggleOverview, ToggleRightPane, ToggleSidebar, ToggleTerminal, ToggleTheme, ToggleWindowMode,
-    register_keybindings,
+    OpenCommandPalette, OpenQuickOpen, OpenSettings, QuitApp, SwitchToAgentMode,
+    SwitchToEditorMode, ToggleOverview, ToggleRightPane, ToggleSidebar, ToggleTerminal,
+    ToggleTheme, ToggleWindowMode, register_keybindings,
 };
 use self::overlays::OverlayHost;
 pub(crate) use self::overview::render_overview_popover;
@@ -70,6 +73,8 @@ pub struct WorkbenchView {
     last_active_project_id: Option<String>,
     last_mode: WorkbenchWindowMode,
     last_shell_sig: ShellRenderSig,
+    last_tray_turn_sig: (u64, u64, usize),
+    last_tray_active_turns: usize,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -83,6 +88,12 @@ impl WorkbenchView {
         let last_active_project_id = initial.active_project.as_ref().map(|p| p.id.clone());
         let last_mode = initial.window_mode;
         let last_shell_sig = ShellRenderSig::capture(initial);
+        let last_tray_turn_sig = (
+            initial.projection_revision,
+            initial.rail_revision,
+            initial.pending_send_turns.len(),
+        );
+        let last_tray_active_turns = initial.active_turn_count();
         let activation_sub = cx.observe_window_activation(window, |_, window, _| {
             sage_acp_core::visibility::set_window_minimized(!window.is_window_active());
         });
@@ -107,6 +118,7 @@ impl WorkbenchView {
                 active_proj_id,
                 overview_chat,
                 proj_rev,
+                tray_turn_sig,
                 next_shell_sig,
             ) = {
                 let snap = state.read(cx);
@@ -121,9 +133,24 @@ impl WorkbenchView {
                         .then(|| snap.active_chat_id.clone())
                         .flatten(),
                     snap.projection_revision,
+                    (
+                        snap.projection_revision,
+                        snap.rail_revision,
+                        snap.pending_send_turns.len(),
+                    ),
                     ShellRenderSig::capture(snap),
                 )
             };
+            if this.last_tray_turn_sig != tray_turn_sig {
+                this.last_tray_turn_sig = tray_turn_sig;
+                let active = state.read(cx).active_turn_count();
+                if active != this.last_tray_active_turns {
+                    this.last_tray_active_turns = active;
+                    if let Some(tray) = cx.try_global::<tray::TrayController>() {
+                        tray.0.update_active_turns(active);
+                    }
+                }
+            }
             if this.last_active_project_id != active_proj_id {
                 this.last_active_project_id = active_proj_id;
                 state.update(cx, |s, cx| s.refresh_active_repositories_if_needed(cx));
@@ -139,7 +166,11 @@ impl WorkbenchView {
                 this.last_overlay.is_some() && overlay.is_some() && this.last_overlay != overlay;
             let non_input_overlay = matches!(
                 overlay,
-                Some(ActiveOverlay::SettingsModal | ActiveOverlay::Overview)
+                Some(
+                    ActiveOverlay::SettingsModal
+                        | ActiveOverlay::Overview
+                        | ActiveOverlay::ConfirmQuit
+                )
             );
             if overlay == Some(ActiveOverlay::Overview)
                 && (this.last_overlay != Some(ActiveOverlay::Overview)
@@ -229,6 +260,8 @@ impl WorkbenchView {
             last_active_project_id,
             last_mode,
             last_shell_sig,
+            last_tray_turn_sig,
+            last_tray_active_turns,
             _subscriptions: vec![activation_sub, appearance_sub, state_sub],
         }
     }
@@ -337,6 +370,9 @@ impl Render for WorkbenchView {
             }))
             .on_action(cx.listener(|this, _: &NavigateForward, _, cx| {
                 this.state.update(cx, |s, cx| s.navigate_forward(cx))
+            }))
+            .on_action(cx.listener(|this, _: &QuitApp, window, cx| {
+                close_guard::handle_explicit_quit(&this.state, window, cx)
             }))
             .child(titlebar::render_titlebar(&self.state, cx))
             .child(

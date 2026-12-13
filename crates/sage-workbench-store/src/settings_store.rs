@@ -36,6 +36,7 @@ mod starred_models;
 mod terminal_dock;
 mod title_preferences;
 pub(crate) mod transcript_display;
+mod tray_preferences;
 pub(crate) mod ui_appearance;
 pub(crate) mod voice_preferences;
 pub(crate) mod window_placement;
@@ -132,6 +133,7 @@ impl SettingsStore {
             chat_pull_requests::migrate(&migration)?;
             device_preferences::migrate(&migration)?;
             sidebar_enrichment::migrate(&migration)?;
+            tray_preferences::migrate(&migration)?;
             onboarding::migrate(&migration)?;
             migration.commit().db()?;
         }

@@ -1,0 +1,226 @@
+//! Windows System Tray background residency (`Shell_NotifyIconW`) + hidden top-level
+//! control window receiving left/right tray clicks and single-instance activation messages.
+//! Provides clean no-op stubs on non-Windows platforms.
+
+use std::path::Path;
+use std::sync::Arc;
+#[cfg(windows)]
+use std::sync::Mutex;
+#[cfg(windows)]
+use std::sync::atomic::{AtomicIsize, Ordering};
+#[cfg(windows)]
+use std::thread::JoinHandle;
+
+use gpui::{Global, Window};
+use tokio::sync::mpsc;
+
+#[cfg(windows)]
+#[path = "tray_win32.rs"]
+mod win_impl;
+
+/// Commands emitted by the native system tray thread back into GPUI's foreground executor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrayCommand {
+    RestoreWindow,
+    RequestQuit,
+}
+
+/// GPUI global wrapper exposing the running `SystemTray` handle to shell views & modals.
+pub struct TrayController(pub SystemTray);
+
+impl Global for TrayController {}
+
+/// Cloneable handle to the background Windows system tray icon and control message loop.
+#[derive(Clone)]
+pub struct SystemTray {
+    #[cfg(windows)]
+    inner: Arc<WindowsTrayInner>,
+    #[cfg(not(windows))]
+    _marker: Arc<()>,
+}
+
+#[cfg(windows)]
+struct WindowsTrayInner {
+    tray_hwnd: AtomicIsize,
+    thread: Mutex<Option<JoinHandle<()>>>,
+}
+
+#[cfg(windows)]
+impl Drop for WindowsTrayInner {
+    fn drop(&mut self) {
+        self.shutdown_inner();
+    }
+}
+
+impl SystemTray {
+    /// Spawns the lightweight Win32 tray message loop and registers the Sage tray icon.
+    pub fn start(
+        profile_dir: &Path,
+        main_hwnd: isize,
+        initial_active_turns: usize,
+        tx: mpsc::Sender<TrayCommand>,
+    ) -> Self {
+        #[cfg(windows)]
+        {
+            start_windows_tray(profile_dir, main_hwnd, initial_active_turns, tx)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (profile_dir, main_hwnd, initial_active_turns, tx);
+            Self {
+                _marker: Arc::new(()),
+            }
+        }
+    }
+
+    /// Updates the live tray hover tooltip and right-click menu status count.
+    pub fn update_active_turns(&self, active_turns: usize) {
+        #[cfg(windows)]
+        {
+            let raw = self.inner.tray_hwnd.load(Ordering::Acquire);
+            if raw != 0 {
+                use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+                use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
+                // SAFETY: `raw` is the live hidden tray HWND created by this module.
+                unsafe {
+                    let _ = PostMessageW(
+                        Some(HWND(raw as _)),
+                        win_impl::WM_SAGE_UPDATE_STATUS,
+                        WPARAM(active_turns),
+                        LPARAM(0),
+                    );
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = active_turns;
+        }
+    }
+
+    /// Removes the tray icon (`NIM_DELETE`) and exits the tray message-pump thread cleanly.
+    pub fn shutdown(&self) {
+        #[cfg(windows)]
+        {
+            self.inner.shutdown_inner();
+        }
+    }
+}
+
+/// Extracts the Win32 `HWND` integer value from a GPUI `Window` (`0` on non-Windows/headless).
+pub fn extract_window_hwnd(window: &Window) -> isize {
+    #[cfg(windows)]
+    {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        HasWindowHandle::window_handle(window)
+            .ok()
+            .and_then(|h| match h.as_raw() {
+                RawWindowHandle::Win32(win32) => Some(win32.hwnd.get()),
+                _ => None,
+            })
+            .unwrap_or(0)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window;
+        0
+    }
+}
+
+/// Hides the Win32 window asynchronously (`SW_HIDE`) without closing GPUI or re-entering WndProc.
+pub(crate) fn hide_native_window(hwnd: isize) {
+    #[cfg(windows)]
+    if hwnd != 0 {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, ShowWindowAsync};
+        // SAFETY: `hwnd` is the live GPUI top-level window handle.
+        unsafe {
+            let _ = ShowWindowAsync(HWND(hwnd as _), SW_HIDE);
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = hwnd;
+    }
+}
+
+/// Restores a hidden or minimized Win32 window (preserving maximized state) and foregrounds it.
+pub(crate) fn restore_native_window(hwnd: isize) {
+    #[cfg(windows)]
+    if hwnd != 0 {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            IsIconic, SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindow,
+        };
+        // SAFETY: `hwnd` is the live GPUI top-level window handle.
+        unsafe {
+            let handle = HWND(hwnd as _);
+            if IsIconic(handle).as_bool() {
+                let _ = ShowWindow(handle, SW_RESTORE);
+            } else {
+                let _ = ShowWindow(handle, SW_SHOW);
+            }
+            let _ = SetForegroundWindow(handle);
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = hwnd;
+    }
+}
+
+#[cfg(windows)]
+impl WindowsTrayInner {
+    fn shutdown_inner(&self) {
+        let raw = self.tray_hwnd.swap(0, Ordering::AcqRel);
+        if raw != 0 {
+            use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+            use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
+            // SAFETY: `raw` is the live hidden tray HWND owned by this instance.
+            unsafe {
+                let _ = PostMessageW(
+                    Some(HWND(raw as _)),
+                    win_impl::WM_SAGE_SHUTDOWN,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
+            }
+        }
+        let handle = self
+            .thread
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(join) = handle
+            && join.thread().id() != std::thread::current().id()
+        {
+            let _ = join.join();
+        }
+    }
+}
+
+#[cfg(windows)]
+fn start_windows_tray(
+    profile_dir: &Path,
+    main_hwnd: isize,
+    initial_active_turns: usize,
+    tx: mpsc::Sender<TrayCommand>,
+) -> SystemTray {
+    let title = super::single_instance::tray_window_title(profile_dir);
+    let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel::<isize>(1);
+    let join = std::thread::Builder::new()
+        .name("sage-win-tray".into())
+        .spawn(move || {
+            win_impl::run_tray_thread(title, main_hwnd, initial_active_turns, tx, ready_tx);
+        })
+        .ok();
+    let tray_hwnd = ready_rx
+        .recv_timeout(std::time::Duration::from_millis(500))
+        .unwrap_or(0);
+    SystemTray {
+        inner: Arc::new(WindowsTrayInner {
+            tray_hwnd: AtomicIsize::new(tray_hwnd),
+            thread: Mutex::new(join),
+        }),
+    }
+}

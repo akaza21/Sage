@@ -414,7 +414,7 @@ impl BackendRuntime {
     }
 }
 
-fn resolve_profile_dir() -> PathBuf {
+pub fn resolve_profile_dir() -> PathBuf {
     if let Some(explicit) = std::env::var_os("SAGE_PROFILE_DIR") {
         return PathBuf::from(explicit);
     }

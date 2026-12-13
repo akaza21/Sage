@@ -147,6 +147,33 @@ pub(super) fn empty_hint(text: &'static str, palette: SagePalette) -> impl IntoE
         .child(text)
 }
 
+pub(super) fn settings_modal_shell(
+    content: impl IntoElement,
+    palette: SagePalette,
+    on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    modal_card(1024.0, palette)
+        .max_w(gpui::relative(0.94))
+        .h(px(704.0))
+        .max_h(gpui::relative(0.88))
+        .rounded(px(12.0))
+        .bg(palette.window)
+        .child(modal_header(
+            "Settings",
+            IconName::Settings,
+            palette,
+            on_close,
+        ))
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .overflow_hidden()
+                .child(content),
+        )
+}
+
 pub(super) fn render_toasts(
     state: &Entity<WorkbenchState>,
     toasts: &[ToastMessage],

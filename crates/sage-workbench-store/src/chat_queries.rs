@@ -197,3 +197,23 @@ pub fn chat_tab_attached_at(
         .optional()
         .db()
 }
+
+/// Returns distinct chat IDs that currently have a non-terminal turn across all projects
+/// (including inactive projects and private chats), bounded to 128 entries.
+pub fn active_turn_chat_ids(database: &Database) -> AppResult<Vec<String>> {
+    let connection = database.read_connection();
+    let mut statement = connection
+        .prepare(
+            "SELECT DISTINCT chat_id
+               FROM turns
+              WHERE terminal_at IS NULL
+                AND state NOT IN ('completed','cancelled','failed','interrupted','deliveryUnknown')
+              LIMIT 128",
+        )
+        .db()?;
+    statement
+        .query_map([], |row| row.get::<_, String>(0))
+        .db()?
+        .collect::<Result<Vec<_>, _>>()
+        .db()
+}
