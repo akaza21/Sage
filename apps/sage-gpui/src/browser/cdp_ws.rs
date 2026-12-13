@@ -52,9 +52,36 @@ impl CdpWs {
     }
 
     pub(super) fn recv_text(&mut self) -> Result<String, String> {
+        self.recv_text_from(None)
+    }
+
+    pub(super) fn try_recv_text(&mut self, timeout: Duration) -> Result<Option<String>, String> {
+        let _ = self.reader.get_ref().set_read_timeout(Some(timeout));
+        let mut first = [0u8; 1];
+        let read_res = self.reader.read(&mut first);
+        let _ = self.reader.get_ref().set_read_timeout(Some(IO_TIMEOUT));
+        match read_res {
+            Ok(0) => Err("CDP WebSocket closed by browser".to_owned()),
+            Ok(_) => self.recv_text_from(Some(first[0])).map(Some),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                Ok(None)
+            }
+            Err(e) => Err(format!("CDP read failed: {e}")),
+        }
+    }
+
+    fn recv_text_from(&mut self, mut first_byte: Option<u8>) -> Result<String, String> {
         let (mut msg, mut in_text) = (Vec::new(), false);
         loop {
-            let (fin, opcode, payload) = self.read_frame()?;
+            let (fin, opcode, payload) = match first_byte.take() {
+                Some(b0) => self.read_frame_after_first(b0)?,
+                None => self.read_frame()?,
+            };
             match opcode {
                 0x1 if !in_text => {
                     in_text = true;
@@ -120,6 +147,16 @@ impl CdpWs {
     fn read_frame(&mut self) -> Result<(bool, u8, Vec<u8>), String> {
         let mut h = [0u8; 2];
         self.read_exact(&mut h)?;
+        self.read_frame_body(h)
+    }
+
+    fn read_frame_after_first(&mut self, first: u8) -> Result<(bool, u8, Vec<u8>), String> {
+        let mut second = [0u8; 1];
+        self.read_exact(&mut second)?;
+        self.read_frame_body([first, second[0]])
+    }
+
+    fn read_frame_body(&mut self, h: [u8; 2]) -> Result<(bool, u8, Vec<u8>), String> {
         let (fin, opcode, masked) = (h[0] & 0x80 != 0, h[0] & 0x0F, h[1] & 0x80 != 0);
         let len: usize = match h[1] & 0x7F {
             n @ 0..=125 => usize::from(n),

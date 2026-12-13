@@ -1,27 +1,22 @@
-//! Async workspace file explorer panel for Pure Editor Mode.
-//!
-//! Skips `.git`, `node_modules`, and root `target`, caps rendered tree rows at
-//! `MAX_EXPLORER_ENTRIES` (500), and runs all directory reads on `cx.background_executor()`.
+//! Async workspace file explorer panel for Pure Editor Mode with multi-root headers & CRUD.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use gpui::{AnyElement, Context, Entity, Task, prelude::*, px};
-use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::v_flex;
+use gpui::{Context, Entity, Task, Window, prelude::*};
+use gpui_component::input::InputState;
 use sage_domain::project::{DirectoryListing, WorkspaceEntry};
+use sage_domain::resource::ResourceRef;
 
 use crate::runtime::MAX_EXPLORER_ENTRIES;
 use crate::state::WorkbenchState;
-use crate::theme::SagePalette;
 
-use super::rail::{EditorRail, active_tab_resource, project_and_runtime, section_header};
-use super::rail_rows::{TreeRow, notice_text, render_no_folder_empty_state, render_tree_row};
+use super::rail::{EditorRail, project_and_runtime};
+use super::rail_explorer_crud::ExplorerCrudMode;
+use super::rail_rows::TreeRow;
 
 const MAX_REFRESH_EXPANDED_DIRS: usize = 16;
 type DirRefreshEntry = ((String, String), Result<DirectoryListing, (String, bool)>);
 
-/// Breadth-first (parent-before-child) selection of visible expanded directories starting
-/// from `seeds`, skipping hidden descendants under collapsed ancestors and enforcing `max_expanded`.
 pub fn select_visible_refresh_subtree(
     seeds: &[(String, String)],
     expanded_dirs: &HashSet<(String, String)>,
@@ -66,7 +61,6 @@ pub fn select_visible_refresh_subtree(
     out
 }
 
-/// Breadth-first (parent-before-child) selection of visible expanded directories from workspace roots.
 pub fn select_visible_refresh_dirs(
     root_ids: &[String],
     expanded_dirs: &HashSet<(String, String)>,
@@ -82,19 +76,36 @@ pub fn select_visible_refresh_dirs(
 
 pub(super) struct ExplorerState {
     pub(super) loaded_project_id: Option<String>,
+    pub(super) selected_resource: Option<ResourceRef>,
+    pub(super) crud_input: Entity<InputState>,
+    pub(super) crud_mode: Option<ExplorerCrudMode>,
+    pub(super) confirm_trash: Option<(ResourceRef, bool)>,
+    pub(super) pending_crud_value: Option<String>,
+    pub(super) focus_crud_pending: bool,
+    pub(super) crud_busy: bool,
+    pub(super) crud_task: Option<Task<()>>,
     expanded_dirs: HashSet<(String, String)>,
     dir_cache: HashMap<(String, String), Vec<WorkspaceEntry>>,
     truncated_dirs: HashSet<(String, String)>,
-    explorer_error: Option<String>,
-    loading: bool,
+    pub(super) explorer_error: Option<String>,
+    pub(super) loading: bool,
     load_task: Option<Task<()>>,
     expand_tasks: HashMap<(String, String), Task<()>>,
 }
 
 impl ExplorerState {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(window: &mut Window, cx: &mut Context<EditorRail>) -> Self {
+        let crud_input = cx.new(|cx| InputState::new(window, cx).placeholder("Name…"));
         Self {
             loaded_project_id: None,
+            selected_resource: None,
+            crud_input,
+            crud_mode: None,
+            confirm_trash: None,
+            pending_crud_value: None,
+            focus_crud_pending: false,
+            crud_busy: false,
+            crud_task: None,
             expanded_dirs: HashSet::new(),
             dir_cache: HashMap::new(),
             truncated_dirs: HashSet::new(),
@@ -105,6 +116,44 @@ impl ExplorerState {
         }
     }
 
+    pub(super) fn resolve_create_parent(
+        &self,
+        state: &Entity<WorkbenchState>,
+        cx: &Context<EditorRail>,
+    ) -> Option<ResourceRef> {
+        let st = state.read(cx);
+        let project = st.active_project.as_ref()?;
+        if let Some(sel) = &self.selected_resource {
+            let is_dir = self
+                .dir_cache
+                .values()
+                .flatten()
+                .any(|e| e.resource == *sel && e.kind == "directory");
+            if is_dir {
+                return Some(sel.clone());
+            }
+            let parent_rel = sel
+                .relative_path
+                .rsplit_once('/')
+                .map_or("", |(p, _)| p)
+                .to_owned();
+            return Some(ResourceRef {
+                root_id: sel.root_id.clone(),
+                relative_path: parent_rel,
+            });
+        }
+        project.roots.first().map(|r| ResourceRef {
+            root_id: r.id.clone(),
+            relative_path: String::new(),
+        })
+    }
+
+    pub(super) fn collapse_all(&mut self, cx: &mut Context<EditorRail>) {
+        self.expanded_dirs.clear();
+        self.expand_tasks.clear();
+        cx.notify();
+    }
+
     pub(super) fn reset_for_project(
         &mut self,
         state: &Entity<WorkbenchState>,
@@ -112,6 +161,9 @@ impl ExplorerState {
         cx: &mut Context<EditorRail>,
     ) {
         self.loaded_project_id = pid;
+        self.selected_resource = None;
+        self.crud_mode = None;
+        self.confirm_trash = None;
         self.expanded_dirs.clear();
         self.dir_cache.clear();
         self.truncated_dirs.clear();
@@ -123,8 +175,6 @@ impl ExplorerState {
     }
 
     pub(super) fn refresh(&mut self, state: &Entity<WorkbenchState>, cx: &mut Context<EditorRail>) {
-        // Keep `dir_cache` and per-dir `truncated_dirs` intact until background listings arrive
-        // so the tree never flashes or forgets truncation state for folders beyond the refresh cap.
         self.explorer_error = None;
         self.load_roots(state, cx);
         cx.notify();
@@ -247,8 +297,6 @@ impl ExplorerState {
             cx.notify();
             return;
         };
-        // Keep any cached rows visible immediately on expand, and always re-list this folder
-        // plus its visible expanded descendants so files added while collapsed appear fresh.
         let dirs = select_visible_refresh_subtree(
             std::slice::from_ref(&key),
             &self.expanded_dirs,
@@ -260,7 +308,7 @@ impl ExplorerState {
         cx.notify();
     }
 
-    fn collect_tree_rows(
+    pub(super) fn collect_tree_rows(
         &self,
         root_id: &str,
         rel_path: &str,
@@ -268,11 +316,10 @@ impl ExplorerState {
         out: &mut Vec<TreeRow>,
         capped: &mut bool,
     ) {
-        if out.len() >= MAX_EXPLORER_ENTRIES {
-            *capped = true;
-            return;
-        }
-        if depth > 12 {
+        if out.len() >= MAX_EXPLORER_ENTRIES || depth > 12 {
+            if out.len() >= MAX_EXPLORER_ENTRIES {
+                *capped = true;
+            }
             return;
         }
         let dir_key = (root_id.to_owned(), rel_path.to_owned());
@@ -307,71 +354,5 @@ impl ExplorerState {
                 self.collect_tree_rows(&key.0, &key.1, depth + 1, out, capped);
             }
         }
-    }
-
-    pub(super) fn render(
-        &self,
-        rail: &EditorRail,
-        palette: SagePalette,
-        cx: &mut Context<EditorRail>,
-    ) -> AnyElement {
-        let st = rail.state.read(cx);
-        let active_res = active_tab_resource(st);
-        let has_user_project = st.active_project.is_some() && !st.is_active_project_private();
-        let roots = if has_user_project {
-            st.active_project
-                .as_ref()
-                .map(|p| p.roots.clone())
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
-        let (mut rows, mut hit_cap) = (Vec::new(), false);
-        for root in &roots {
-            self.collect_tree_rows(&root.id, "", 0, &mut rows, &mut hit_cap);
-        }
-        let truncated = hit_cap;
-        let header = section_header(
-            "EXPLORER",
-            "rail-explorer-refresh",
-            "Refresh files",
-            palette,
-            cx.listener(|this, _, _, cx| this.explorer.refresh(&this.state, cx)),
-        );
-        let body = if let Some(err) = &self.explorer_error {
-            notice_text(err.clone(), palette.danger)
-        } else if self.loading && rows.is_empty() {
-            notice_text("Loading workspace files…".into(), palette.text_muted)
-        } else if !has_user_project {
-            render_no_folder_empty_state(rail.state.clone(), palette)
-        } else if rows.is_empty() {
-            notice_text("This folder is empty.".into(), palette.text_muted)
-        } else {
-            let items = rows
-                .into_iter()
-                .enumerate()
-                .map(|(idx, row)| render_tree_row(idx, row, active_res.as_ref(), palette, cx));
-            v_flex()
-                .flex_1()
-                .min_h_0()
-                .py_1()
-                .gap(px(1.0))
-                .children(items)
-                .when(truncated, |this| {
-                    this.child(notice_text(
-                        format!("Showing first {MAX_EXPLORER_ENTRIES} entries (cap reached)."),
-                        palette.text_muted,
-                    ))
-                })
-                .overflow_y_scrollbar()
-                .id("rail-explorer-scroll")
-                .into_any_element()
-        };
-        v_flex()
-            .flex_1()
-            .min_h_0()
-            .child(header)
-            .child(body)
-            .into_any_element()
     }
 }

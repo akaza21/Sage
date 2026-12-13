@@ -1,24 +1,29 @@
 //! Editor Mode root view (`EditorView` / `EditorMode`).
 //!
-//! Pure Editor layout per `AGENTS.md` and `sage-ui-refresh`:
-//! - `#161615` matte tray with `8px` gutters
-//! - Left `48px` Activity Rail + collapsible `256px` sidebar (Explorer / Search / Git / Outline)
-//! - Center `10px`-rounded `#1B1B1A` inset card with optional `EditorReviewBar`, single
-//!   `File | Diff | Settings` tab strip, inline dirty-tab close confirmation, active tab
-//!   surface, and toggleable `22px` status bar
-//! - Bounded dismissible single-chat `ReviewPopover` (Docked card, Floating card, or Pill)
+//! Eliminates `WorkbenchState::notify()` drag & cursor fan-out by holding local
+//! `drag_rail_width` during splitter drags (committing once on drop) and subscribing
+//! directly to `CodeTabEvent::CursorChanged` for status-bar cursor coordinates.
 
 mod code_tab;
 mod code_tab_bar;
 mod code_tab_find;
 mod code_tab_io;
-mod diff_inline;
+pub(crate) mod diff_inline;
+pub(crate) mod diff_model;
 mod diff_render;
 mod diff_tab;
+pub mod git_rules;
 pub mod image_tab;
 mod rail;
 mod rail_explorer;
+mod rail_explorer_crud;
+mod rail_explorer_view;
 mod rail_git;
+mod rail_git_groups;
+mod rail_git_menus;
+mod rail_git_ops;
+mod rail_git_rows;
+mod rail_git_sections;
 mod rail_outline;
 mod rail_rows;
 mod rail_search;
@@ -27,45 +32,60 @@ mod review_parts;
 mod review_popover;
 mod status_bar;
 mod tab_strip;
+mod view_tabs;
 
 use std::collections::{HashMap, HashSet};
 
-use gpui::{AnyElement, Context, DragMoveEvent, Entity, Subscription, Window, div, prelude::*};
+use gpui::{Context, DragMoveEvent, Entity, Subscription, Window, div, prelude::*};
 use gpui_component::{h_flex, v_flex};
+use sage_domain::chat::EDITOR_TOOL_RAIL_BOUNDS;
+use sage_git::diff::GitDiffScope;
 use sage_ui_model::EditorChatPopoverMode;
 
 use crate::settings::SettingsView;
 use crate::shell::splitter::{
     SPLITTER_WIDTH_PX, SplitterDrag, SplitterKind, render_vertical_splitter_with_click,
 };
-use crate::state::{EditorTab, EditorTabKind, WorkbenchState};
-use crate::theme::SagePalette;
+use crate::state::WorkbenchState;
 
 use self::code_tab::CodeTabView;
 pub use self::code_tab::format_line_ending_label;
+pub use self::code_tab_io::resolve_post_save_dirty;
 use self::diff_tab::DiffTabView;
-use self::image_tab::{ImageTabView, image_format_for_path};
+use self::image_tab::ImageTabView;
 use self::rail::{EditorRail, EditorRailEvent};
 pub use self::rail_explorer::{select_visible_refresh_dirs, select_visible_refresh_subtree};
 use self::review_bar::render_review_bar;
 use self::review_popover::ReviewPopover;
-use self::status_bar::{ActiveTabMeta, render_empty_state, render_status_bar};
+use self::status_bar::render_status_bar;
 use self::tab_strip::{render_close_confirm_banner, render_tab_strip};
 
 pub type EditorMode = EditorView;
+
+/// Pure contract wrapper exposing `collect_chat_artifacts` summary `(title, kind)` for tests.
+pub fn collect_chat_artifact_summaries(
+    loaded: &crate::state::LoadedChat,
+) -> Vec<(String, &'static str)> {
+    crate::agent::collect_chat_artifacts(loaded)
+        .into_iter()
+        .map(|a| (a.title, a.kind))
+        .collect()
+}
 
 pub struct EditorView {
     pub state: Entity<WorkbenchState>,
     rail: Entity<EditorRail>,
     review_popover: Entity<ReviewPopover>,
-    code_tabs: HashMap<String, Entity<CodeTabView>>,
+    code_tabs: HashMap<String, (Entity<CodeTabView>, Subscription)>,
     image_tabs: HashMap<String, Entity<ImageTabView>>,
     diff_tabs: HashMap<String, Entity<DiffTabView>>,
     settings_view: Option<Entity<SettingsView>>,
     pub(super) confirm_close_tab: Option<String>,
     pub(super) hovered_tab: Option<String>,
     pending_jump_line: Option<usize>,
-    dragging_rail: bool,
+    pending_diff_scope: Option<(String, Option<GitDiffScope>)>,
+    active_line_col: (usize, usize),
+    drag_rail_width: Option<f32>,
     _subs: Vec<Subscription>,
 }
 
@@ -77,10 +97,29 @@ impl EditorView {
             this.prune_closed_tabs(cx);
             cx.notify();
         });
-        let rail_sub = cx.subscribe(&rail, |this, _, ev: &EditorRailEvent, cx| match *ev {
+        let rail_sub = cx.subscribe(&rail, |this, _, ev: &EditorRailEvent, cx| match ev {
             EditorRailEvent::JumpToLine(line) => {
-                this.pending_jump_line = Some(line);
+                this.pending_jump_line = Some(*line);
                 cx.notify();
+            }
+            EditorRailEvent::OpenScopedDiff(resource, scope) => {
+                let res = resource.clone();
+                let sc = *scope;
+                let pid = this
+                    .state
+                    .read(cx)
+                    .active_project
+                    .as_ref()
+                    .map(|p| p.id.clone());
+                if let Some(pid) = pid {
+                    let tab_id = format!("diff:{pid}:{}:{}", res.root_id, res.relative_path);
+                    if let Some(existing) = this.diff_tabs.get(&tab_id).cloned() {
+                        existing.update(cx, |d, cx| d.set_scope(sc, cx));
+                    } else {
+                        this.pending_diff_scope = Some((tab_id, sc));
+                    }
+                    this.state.update(cx, |st, cx| st.open_diff_tab(res, cx));
+                }
             }
         });
         Self {
@@ -94,15 +133,20 @@ impl EditorView {
             confirm_close_tab: None,
             hovered_tab: None,
             pending_jump_line: None,
-            dragging_rail: false,
+            pending_diff_scope: None,
+            active_line_col: (1, 1),
+            drag_rail_width: None,
             _subs: vec![state_sub, rail_sub],
         }
     }
 
     fn finish_rail_drag(&mut self, cx: &mut Context<Self>) {
-        if self.dragging_rail {
-            self.dragging_rail = false;
-            self.state.read(cx).persist_layout();
+        if let Some(final_w) = self.drag_rail_width.take() {
+            self.rail.update(cx, |r, cx| r.set_live_width(None, cx));
+            self.state.update(cx, |s, cx| {
+                s.set_editor_tool_rail_width(final_w, cx);
+                s.persist_layout();
+            });
             cx.notify();
         }
     }
@@ -111,11 +155,21 @@ impl EditorView {
         if event.drag(cx).kind != SplitterKind::EditorToolRail {
             return;
         }
-        self.dragging_rail = true;
         let local_x = f32::from(event.event.position.x - event.bounds.origin.x);
-        let panel_w = local_x - 48.0 - SPLITTER_WIDTH_PX * 0.5;
-        self.state
-            .update(cx, |s, cx| s.set_editor_tool_rail_width(panel_w, cx));
+        let raw_w = local_x - 48.0 - SPLITTER_WIDTH_PX * 0.5;
+        let clamped = raw_w.round().clamp(
+            f32::from(EDITOR_TOOL_RAIL_BOUNDS.0),
+            f32::from(EDITOR_TOOL_RAIL_BOUNDS.2),
+        );
+        if self
+            .drag_rail_width
+            .is_none_or(|prev| (prev - clamped).abs() >= 0.5)
+        {
+            self.drag_rail_width = Some(clamped);
+            self.rail
+                .update(cx, |r, cx| r.set_live_width(Some(clamped), cx));
+            cx.notify();
+        }
     }
 
     fn prune_closed_tabs(&mut self, cx: &mut Context<Self>) {
@@ -153,160 +207,11 @@ impl EditorView {
             self.confirm_close_tab = None;
         }
     }
-
-    pub(super) fn select_tab(&mut self, tab_id: String, cx: &mut Context<Self>) {
-        let cursor = self
-            .code_tabs
-            .get(&tab_id)
-            .map(|v| v.read(cx).cursor_line_col());
-        self.state.update(cx, |st, cx| {
-            st.active_editor_tab_id = Some(tab_id);
-            if let Some(pos) = cursor {
-                st.active_file_line_col = pos;
-            }
-            cx.notify();
-        });
-    }
-
-    pub(super) fn request_close_tab(&mut self, tab_id: String, cx: &mut Context<Self>) {
-        let is_dirty_file =
-            self.state.read(cx).editor_tabs.iter().any(|t| {
-                t.id == tab_id && matches!(t.kind, EditorTabKind::File { dirty: true, .. })
-            });
-        if is_dirty_file {
-            self.confirm_close_tab = Some(tab_id.clone());
-            self.state.update(cx, |st, cx| {
-                st.active_editor_tab_id = Some(tab_id);
-                cx.notify();
-            });
-            cx.notify();
-        } else {
-            if self.confirm_close_tab.as_deref() == Some(tab_id.as_str()) {
-                self.confirm_close_tab = None;
-            }
-            self.state
-                .update(cx, |st, cx| st.close_editor_tab(&tab_id, cx));
-        }
-    }
-
-    pub(super) fn confirm_save_and_close(&mut self, tab_id: &str, cx: &mut Context<Self>) {
-        self.confirm_close_tab = None;
-        if let Some(view) = self.code_tabs.get(tab_id).cloned() {
-            view.update(cx, |tab, cx| tab.save_and_close(cx));
-        } else {
-            self.state
-                .update(cx, |st, cx| st.close_editor_tab(tab_id, cx));
-        }
-        cx.notify();
-    }
-
-    pub(super) fn confirm_discard_and_close(&mut self, tab_id: &str, cx: &mut Context<Self>) {
-        self.confirm_close_tab = None;
-        if let Some(view) = self.code_tabs.get(tab_id).cloned() {
-            view.update(cx, |tab, cx| tab.discard_and_close(cx));
-        } else {
-            self.state
-                .update(cx, |st, cx| st.close_editor_tab(tab_id, cx));
-        }
-        cx.notify();
-    }
-
-    fn active_tab_element(
-        &mut self,
-        active_tab: Option<EditorTab>,
-        palette: SagePalette,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> (AnyElement, ActiveTabMeta) {
-        let Some(tab) = active_tab else {
-            self.pending_jump_line = None;
-            return (
-                render_empty_state(&self.state, palette, cx),
-                ActiveTabMeta::default(),
-            );
-        };
-        let state = self.state.clone();
-        match tab.kind {
-            EditorTabKind::File {
-                project_id,
-                resource,
-                ..
-            } => {
-                if let Some(format) = image_format_for_path(&resource.relative_path) {
-                    self.pending_jump_line = None;
-                    let view = self
-                        .image_tabs
-                        .entry(tab.id)
-                        .or_insert_with(|| {
-                            cx.new(|cx| ImageTabView::new(state, project_id, resource, format, cx))
-                        })
-                        .clone();
-                    return (
-                        view.into_any_element(),
-                        ActiveTabMeta {
-                            language: Some(format.extension()),
-                            ..Default::default()
-                        },
-                    );
-                }
-                let tid = tab.id.clone();
-                let view = self
-                    .code_tabs
-                    .entry(tab.id)
-                    .or_insert_with(|| {
-                        cx.new(|cx| CodeTabView::new(state, tid, project_id, resource, window, cx))
-                    })
-                    .clone();
-                if let Some(line) = self.pending_jump_line.take() {
-                    view.update(cx, |code, cx| code.go_to_line(line, window, cx));
-                }
-                let meta = {
-                    let v = view.read(cx);
-                    ActiveTabMeta {
-                        language: Some(v.language()),
-                        line_ending: Some(v.line_ending_label()),
-                        line_col: Some(v.cursor_line_col()),
-                    }
-                };
-                (view.into_any_element(), meta)
-            }
-            EditorTabKind::Diff {
-                project_id,
-                resource,
-                ..
-            } => {
-                self.pending_jump_line = None;
-                let tid = tab.id.clone();
-                let view = self
-                    .diff_tabs
-                    .entry(tab.id)
-                    .or_insert_with(|| {
-                        cx.new(|cx| DiffTabView::new(state, tid, project_id, resource, window, cx))
-                    })
-                    .clone();
-                (
-                    view.into_any_element(),
-                    ActiveTabMeta {
-                        language: Some("diff"),
-                        ..Default::default()
-                    },
-                )
-            }
-            EditorTabKind::Settings => {
-                self.pending_jump_line = None;
-                let view = self
-                    .settings_view
-                    .get_or_insert_with(|| cx.new(|cx| SettingsView::new(state, window, cx)))
-                    .clone();
-                (view.into_any_element(), ActiveTabMeta::default())
-            }
-        }
-    }
 }
 
 impl Render for EditorView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.dragging_rail && !cx.has_active_drag() {
+        if self.drag_rail_width.is_some() && !cx.has_active_drag() {
             self.finish_rail_drag(cx);
         }
         let (palette, tabs, active_id, popover_mode, show_status, sidebar_collapsed) = {
@@ -343,7 +248,10 @@ impl Render for EditorView {
                 .find(|t| t.id == pending_id)
                 .map(|t| render_close_confirm_banner(pending_id, t.title.clone(), palette, cx))
         });
-        let (body, active_meta) = self.active_tab_element(active_tab, palette, window, cx);
+        let (body, mut active_meta) = self.active_tab_element(active_tab, palette, window, cx);
+        if active_meta.line_col.is_none() {
+            active_meta.line_col = Some(self.active_line_col);
+        }
         let status = show_status.then(|| render_status_bar(&self.state, active_meta, palette, cx));
 
         let is_docked = popover_mode == EditorChatPopoverMode::Docked;
@@ -389,7 +297,7 @@ impl Render for EditorView {
                 render_vertical_splitter_with_click(
                     "splitter-editor-tool-rail",
                     SplitterKind::EditorToolRail,
-                    self.dragging_rail && can_drag_rail,
+                    self.drag_rail_width.is_some() && can_drag_rail,
                     palette,
                     Some(
                         move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {

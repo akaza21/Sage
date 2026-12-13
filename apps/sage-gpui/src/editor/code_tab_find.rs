@@ -1,6 +1,7 @@
 //! Floating Find & Replace (`Ctrl+F`) and Go-to-Line (`Ctrl+G`) for `CodeTabView`.
 
 use std::ops::Range;
+use std::time::Duration;
 
 use gpui::{AnyElement, Context, Window, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants as _};
@@ -37,15 +38,31 @@ impl CodeTabView {
     pub(super) fn close_overlays(&mut self, cx: &mut Context<Self>) {
         self.find_open = false;
         self.goto_open = false;
+        self.find_debounce_task = None;
         self.find_matches.clear();
         self.match_decorations.set(Vec::new(), cx);
         cx.notify();
     }
 
+    pub(super) fn schedule_recompute_matches(&mut self, cx: &mut Context<Self>) {
+        self.find_debounce_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(120))
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                view.find_debounce_task = None;
+                if view.find_open {
+                    view.recompute_matches(cx);
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
     pub(super) fn recompute_matches(&mut self, cx: &mut Context<Self>) {
-        let query = self.find_input.read(cx).value().to_string();
-        let content = self.editor.read(cx).value().to_string();
-        self.find_matches = find_all_matches(&content, &query);
+        let query = self.find_input.read(cx).value();
+        let content = self.editor.read(cx).value();
+        self.find_matches = find_all_matches(content.as_ref(), query.as_ref());
         if self.find_matches.is_empty() || self.active_match_idx >= self.find_matches.len() {
             self.active_match_idx = 0;
         }
@@ -266,27 +283,63 @@ fn find_all_matches(content: &str, query: &str) -> Vec<Range<usize>> {
     if query.is_empty() {
         return Vec::new();
     }
-    let hay = content.to_lowercase();
-    let needle = query.to_lowercase();
-    if needle.is_empty() || hay.len() != content.len() {
-        return content
-            .match_indices(query)
-            .take(MAX_FIND_MATCHES)
-            .map(|(start, m)| start..start + m.len())
-            .collect();
-    }
-    let mut matches = Vec::new();
-    let mut offset = 0;
-    while offset < hay.len() && matches.len() < MAX_FIND_MATCHES {
-        let Some(pos) = hay[offset..].find(&needle) else {
-            break;
-        };
-        let start = offset + pos;
-        let end = start + needle.len();
-        if content.is_char_boundary(start) && content.is_char_boundary(end) {
-            matches.push(start..end);
+    if query.is_ascii() {
+        let needle = query.as_bytes();
+        let hay = content.as_bytes();
+        let nlen = needle.len();
+        if nlen > hay.len() {
+            return Vec::new();
         }
-        offset = end;
+        let first_lo = needle[0].to_ascii_lowercase();
+        let first_hi = needle[0].to_ascii_uppercase();
+        let mut matches = Vec::new();
+        let mut i = 0;
+        let limit = hay.len() - nlen;
+        while i <= limit && matches.len() < MAX_FIND_MATCHES {
+            let b = hay[i];
+            if (b == first_lo || b == first_hi)
+                && hay[i..i + nlen].eq_ignore_ascii_case(needle)
+                && content.is_char_boundary(i)
+                && content.is_char_boundary(i + nlen)
+            {
+                matches.push(i..i + nlen);
+                i += nlen;
+            } else {
+                i += 1;
+            }
+        }
+        return matches;
+    }
+    let needle = query.to_lowercase();
+    let mut matches = Vec::new();
+    let mut base = 0;
+    for line in content.split_inclusive('\n') {
+        if matches.len() >= MAX_FIND_MATCHES {
+            break;
+        }
+        let lower = line.to_lowercase();
+        if lower.len() == line.len() {
+            let mut offset = 0;
+            while offset < lower.len() && matches.len() < MAX_FIND_MATCHES {
+                let Some(pos) = lower[offset..].find(&needle) else {
+                    break;
+                };
+                let start = base + offset + pos;
+                let end = start + needle.len();
+                if content.is_char_boundary(start) && content.is_char_boundary(end) {
+                    matches.push(start..end);
+                }
+                offset += pos + needle.len();
+            }
+        } else {
+            for (pos, m) in line.match_indices(query) {
+                if matches.len() >= MAX_FIND_MATCHES {
+                    break;
+                }
+                matches.push(base + pos..base + pos + m.len());
+            }
+        }
+        base += line.len();
     }
     matches
 }

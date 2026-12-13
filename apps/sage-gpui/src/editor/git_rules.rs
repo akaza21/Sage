@@ -1,0 +1,280 @@
+//! Pure Source Control classification, grouping, branch validation, and transport rules.
+
+use std::collections::HashMap;
+
+use sage_domain::project::ProjectRootSummary;
+use sage_domain::repository::{FileChange, RootRepositoryStatus};
+
+use crate::state::{git_status_is_staged, git_status_is_unstaged};
+
+pub const MAX_VISIBLE_REMOTES: usize = 16;
+pub const MAX_LOCAL_BRANCHES: usize = 500;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExclusiveSequence {
+    Merge,
+    Rebase,
+    CherryPick,
+    Revert,
+}
+
+impl ExclusiveSequence {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Merge => "merge",
+            Self::Rebase => "rebase",
+            Self::CherryPick => "cherry-pick",
+            Self::Revert => "revert",
+        }
+    }
+
+    pub const fn conflict_group_title(self) -> &'static str {
+        match self {
+            Self::Merge => "Merge Conflicts",
+            Self::Rebase => "Rebase Conflicts",
+            Self::CherryPick => "Cherry-pick Conflicts",
+            Self::Revert => "Revert Conflicts",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PrimaryTransport {
+    Publish { remote: String },
+    Push { remote: String, ahead: u64 },
+    Pull { behind: u64 },
+    SyncDiverged { ahead: u64, behind: u64 },
+}
+
+pub struct PartitionedChanges<'a> {
+    pub conflicts: Vec<&'a FileChange>,
+    pub staged: Vec<&'a FileChange>,
+    pub unstaged_tracked: Vec<&'a FileChange>,
+    pub untracked: Vec<&'a FileChange>,
+}
+
+pub fn is_conflicted(c: &FileChange) -> bool {
+    c.index_status.eq_ignore_ascii_case("conflicted")
+        || c.worktree_status.eq_ignore_ascii_case("conflicted")
+}
+
+pub fn is_staged(c: &FileChange) -> bool {
+    !is_conflicted(c) && git_status_is_staged(&c.index_status)
+}
+
+pub fn is_untracked(c: &FileChange) -> bool {
+    !is_conflicted(c)
+        && (c.worktree_status.eq_ignore_ascii_case("untracked")
+            || matches!(c.worktree_status.trim(), "?" | "??"))
+}
+
+pub fn is_unstaged_tracked(c: &FileChange) -> bool {
+    !is_conflicted(c) && git_status_is_unstaged(&c.worktree_status) && !is_untracked(c)
+}
+
+pub fn is_safe_discard(c: &FileChange) -> bool {
+    !is_conflicted(c)
+        && c.original_resource.is_none()
+        && !matches!(c.index_status.as_str(), "renamed" | "copied")
+        && matches!(
+            c.worktree_status.as_str(),
+            "modified" | "typeChanged" | "deleted"
+        )
+}
+
+pub fn partition_root_changes(changes: &[FileChange]) -> PartitionedChanges<'_> {
+    let mut conflicts = Vec::new();
+    let mut staged = Vec::new();
+    let mut unstaged_tracked = Vec::new();
+    let mut untracked = Vec::new();
+    for ch in changes {
+        if is_conflicted(ch) {
+            conflicts.push(ch);
+            continue;
+        }
+        if is_staged(ch) {
+            staged.push(ch);
+        }
+        if is_untracked(ch) {
+            untracked.push(ch);
+        } else if is_unstaged_tracked(ch) {
+            unstaged_tracked.push(ch);
+        }
+    }
+    PartitionedChanges {
+        conflicts,
+        staged,
+        unstaged_tracked,
+        untracked,
+    }
+}
+
+pub fn exclusive_sequence(root: &RootRepositoryStatus) -> Option<ExclusiveSequence> {
+    let mut active = None;
+    let flags = [
+        (root.merge_in_progress, ExclusiveSequence::Merge),
+        (root.rebase_in_progress, ExclusiveSequence::Rebase),
+        (root.cherry_pick_in_progress, ExclusiveSequence::CherryPick),
+        (root.revert_in_progress, ExclusiveSequence::Revert),
+    ];
+    for (on, kind) in flags {
+        if on {
+            if active.is_some() {
+                return None;
+            }
+            active = Some(kind);
+        }
+    }
+    active
+}
+
+pub fn has_conflicts(root: &RootRepositoryStatus) -> bool {
+    root.changes.iter().any(is_conflicted)
+}
+
+pub fn has_staged_changes(root: &RootRepositoryStatus) -> bool {
+    root.state == "repository"
+        && !root.truncated
+        && !has_conflicts(root)
+        && root.changes.iter().any(is_staged)
+}
+
+pub fn can_complete_merge(root: &RootRepositoryStatus) -> bool {
+    exclusive_sequence(root) == Some(ExclusiveSequence::Merge)
+        && root.state == "repository"
+        && !root.truncated
+        && !has_conflicts(root)
+}
+
+pub fn can_commit_root(root: &RootRepositoryStatus) -> bool {
+    !root.rebase_in_progress
+        && !root.cherry_pick_in_progress
+        && !root.revert_in_progress
+        && (has_staged_changes(root) || can_complete_merge(root))
+}
+
+pub fn current_local_branch(branch: Option<&str>) -> Option<&str> {
+    let b = branch?;
+    (!b.is_empty() && !b.ends_with(" (detached)")).then_some(b)
+}
+
+pub fn visible_remotes(remotes: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    for raw in remotes {
+        let trimmed = raw.trim();
+        let invalid = trimmed.is_empty()
+            || trimmed.len() > 255
+            || trimmed.starts_with(['-', '.', '/'])
+            || trimmed.ends_with(['.', '/'])
+            || trimmed.contains("..")
+            || trimmed.chars().any(|c| {
+                c.is_whitespace() || matches!(c, '\\' | '@' | '~' | '^' | ':' | '?' | '*' | '[')
+            });
+        if !invalid && !out.iter().any(|existing| existing == trimmed) {
+            out.push(trimmed.to_owned());
+            if out.len() >= MAX_VISIBLE_REMOTES {
+                break;
+            }
+        }
+    }
+    out
+}
+
+pub fn primary_transport_action(root: &RootRepositoryStatus) -> Option<PrimaryTransport> {
+    if root.state != "repository" || exclusive_sequence(root).is_some() || has_conflicts(root) {
+        return None;
+    }
+    let named = current_local_branch(root.branch.as_deref());
+    let remotes = visible_remotes(&root.remotes);
+    if root.behind > 0 {
+        if root.ahead > 0 {
+            return Some(PrimaryTransport::SyncDiverged {
+                ahead: root.ahead,
+                behind: root.behind,
+            });
+        }
+        if root.upstream.is_some() && named.is_some() && !root.truncated && root.changes.is_empty()
+        {
+            return Some(PrimaryTransport::Pull {
+                behind: root.behind,
+            });
+        }
+        return None;
+    }
+    if root.ahead > 0
+        && let (Some(upstream), Some(branch)) = (root.upstream.as_deref(), named)
+    {
+        let matching: Vec<&String> = remotes
+            .iter()
+            .filter(|r| upstream.starts_with(&format!("{r}/")))
+            .collect();
+        if matching.len() == 1 && upstream[matching[0].len() + 1..] == *branch {
+            return Some(PrimaryTransport::Push {
+                remote: matching[0].clone(),
+                ahead: root.ahead,
+            });
+        }
+        return None;
+    }
+    if root.upstream.is_none() && named.is_some() && !root.truncated {
+        let remote = remotes
+            .iter()
+            .find(|r| r.as_str() == "origin")
+            .or_else(|| (remotes.len() == 1).then(|| &remotes[0]))?;
+        return Some(PrimaryTransport::Publish {
+            remote: remote.clone(),
+        });
+    }
+    None
+}
+
+pub fn admit_local_branch_name(name: &str) -> bool {
+    let trimmed = name.trim();
+    if trimmed.is_empty() || trimmed.len() > 255 {
+        return false;
+    }
+    if trimmed.starts_with(['-', '/', '.'])
+        || trimmed.ends_with(['/', '.'])
+        || trimmed.ends_with(".lock")
+        || trimmed.contains("..")
+        || trimmed.contains("//")
+        || trimmed.contains("@{")
+        || trimmed.contains('\\')
+    {
+        return false;
+    }
+    !trimmed.chars().any(|c| {
+        c.is_control() || c.is_whitespace() || matches!(c, '~' | '^' | ':' | '?' | '*' | '[')
+    })
+}
+
+pub fn status_badge_for_field(status: &str) -> &'static str {
+    match status.trim().to_ascii_lowercase().as_str() {
+        "conflicted" => "!",
+        "added" | "a" => "A",
+        "deleted" | "d" => "D",
+        "renamed" | "r" => "R",
+        "copied" | "c" => "C",
+        "untracked" | "?" | "??" => "U",
+        "modified" | "typechanged" | "m" => "M",
+        _ => "M",
+    }
+}
+
+pub fn root_display_labels(roots: &[ProjectRootSummary]) -> HashMap<String, String> {
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for r in roots {
+        *counts.entry(r.name.as_str()).or_insert(0) += 1;
+    }
+    roots
+        .iter()
+        .map(|r| {
+            let label = if counts.get(r.name.as_str()).copied().unwrap_or(0) > 1 {
+                format!("{} (root {})", r.name, r.ordinal + 1)
+            } else {
+                r.name.clone()
+            };
+            (r.id.clone(), label)
+        })
+        .collect()
+}

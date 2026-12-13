@@ -1,0 +1,331 @@
+//! Explorer CRUD actions (New File, New Folder, Rename, Move to Trash) via `sage-workspace`.
+
+use gpui::{AnyElement, Context, Entity, FontWeight, Window, div, prelude::*, px};
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::input::Input;
+use gpui_component::{Disableable as _, IconName, Sizable as _, h_flex, v_flex};
+use sage_domain::resource::ResourceRef;
+
+use crate::state::WorkbenchState;
+use crate::theme::SagePalette;
+
+use super::rail::{EditorRail, project_and_runtime};
+use super::rail_explorer::ExplorerState;
+
+#[derive(Clone)]
+pub(super) enum ExplorerCrudMode {
+    NewFile(ResourceRef),
+    NewFolder(ResourceRef),
+    Rename(ResourceRef),
+}
+
+impl ExplorerState {
+    pub(super) fn sync_crud_input(&mut self, window: &mut Window, cx: &mut Context<EditorRail>) {
+        if let Some(val) = self.pending_crud_value.take() {
+            self.crud_input
+                .update(cx, |i, cx| i.set_value(val, window, cx));
+        }
+        if self.focus_crud_pending {
+            self.focus_crud_pending = false;
+            self.crud_input.update(cx, |i, cx| i.focus(window, cx));
+        }
+    }
+
+    pub(super) fn start_new_file(
+        &mut self,
+        state: &Entity<WorkbenchState>,
+        cx: &mut Context<EditorRail>,
+    ) {
+        if let Some(parent) = self.resolve_create_parent(state, cx) {
+            self.confirm_trash = None;
+            self.crud_mode = Some(ExplorerCrudMode::NewFile(parent));
+            self.pending_crud_value = Some(String::new());
+            self.focus_crud_pending = true;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn start_new_folder(
+        &mut self,
+        state: &Entity<WorkbenchState>,
+        cx: &mut Context<EditorRail>,
+    ) {
+        if let Some(parent) = self.resolve_create_parent(state, cx) {
+            self.confirm_trash = None;
+            self.crud_mode = Some(ExplorerCrudMode::NewFolder(parent));
+            self.pending_crud_value = Some(String::new());
+            self.focus_crud_pending = true;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn start_rename(
+        &mut self,
+        res: ResourceRef,
+        current_name: String,
+        cx: &mut Context<EditorRail>,
+    ) {
+        self.confirm_trash = None;
+        self.crud_mode = Some(ExplorerCrudMode::Rename(res));
+        self.pending_crud_value = Some(current_name);
+        self.focus_crud_pending = true;
+        cx.notify();
+    }
+
+    pub(super) fn request_trash(
+        &mut self,
+        res: ResourceRef,
+        is_dir: bool,
+        cx: &mut Context<EditorRail>,
+    ) {
+        self.crud_mode = None;
+        self.confirm_trash = Some((res, is_dir));
+        cx.notify();
+    }
+
+    pub(super) fn cancel_crud(&mut self, cx: &mut Context<EditorRail>) {
+        self.crud_mode = None;
+        self.confirm_trash = None;
+        cx.notify();
+    }
+
+    pub(super) fn submit_crud(
+        &mut self,
+        state: &Entity<WorkbenchState>,
+        cx: &mut Context<EditorRail>,
+    ) {
+        if self.crud_busy {
+            return;
+        }
+        let Some(mode) = self.crud_mode.clone() else {
+            return;
+        };
+        let basename = self.crud_input.read(cx).value().trim().to_owned();
+        if basename.is_empty() {
+            return;
+        }
+        let Some((pid, runtime)) = project_and_runtime(state, cx) else {
+            return;
+        };
+        self.crud_busy = true;
+        let expected_pid = pid.clone();
+        self.crud_task = Some(cx.spawn(async move |this, cx| {
+            let outcome = cx
+                .background_executor()
+                .spawn(async move {
+                    match mode {
+                        ExplorerCrudMode::NewFile(parent) => runtime
+                            .create_workspace_file(&pid, &parent, &basename)
+                            .map(|res| (Some(res), format!("Created {basename}")))
+                            .map_err(|e| e.to_string()),
+                        ExplorerCrudMode::NewFolder(parent) => runtime
+                            .create_workspace_folder(&pid, &parent, &basename)
+                            .map(|_| (None, format!("Created folder {basename}")))
+                            .map_err(|e| e.to_string()),
+                        ExplorerCrudMode::Rename(src) => runtime
+                            .rename_workspace_file(&pid, &src, &basename)
+                            .map(|res| (Some(res), format!("Renamed to {basename}")))
+                            .map_err(|e| e.to_string()),
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |rail, cx| {
+                rail.explorer.crud_busy = false;
+                rail.explorer.crud_task = None;
+                if rail.explorer.loaded_project_id.as_deref() != Some(expected_pid.as_str()) {
+                    return;
+                }
+                match outcome {
+                    Ok((open_res, msg)) => {
+                        rail.explorer.crud_mode = None;
+                        rail.explorer.refresh(&rail.state, cx);
+                        rail.state.update(cx, |st, cx| {
+                            st.push_toast(msg, false);
+                            if let Some(res) = open_res {
+                                st.open_file_tab(res, cx);
+                            } else {
+                                cx.notify();
+                            }
+                        });
+                    }
+                    Err(err) => rail.state.update(cx, |st, cx| {
+                        st.push_toast(format!("Explorer action failed: {err}"), true);
+                        cx.notify();
+                    }),
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    pub(super) fn confirm_trash_action(
+        &mut self,
+        state: &Entity<WorkbenchState>,
+        cx: &mut Context<EditorRail>,
+    ) {
+        if self.crud_busy {
+            return;
+        }
+        let Some((res, is_dir)) = self.confirm_trash.take() else {
+            return;
+        };
+        let Some((pid, runtime)) = project_and_runtime(state, cx) else {
+            return;
+        };
+        self.crud_busy = true;
+        let expected_pid = pid.clone();
+        let label = res.relative_path.clone();
+        self.crud_task = Some(cx.spawn(async move |this, cx| {
+            let outcome = cx
+                .background_executor()
+                .spawn(async move {
+                    runtime
+                        .trash_workspace_resource(&pid, &res, is_dir)
+                        .map_err(|e| e.to_string())
+                })
+                .await;
+            let _ = this.update(cx, |rail, cx| {
+                rail.explorer.crud_busy = false;
+                rail.explorer.crud_task = None;
+                if rail.explorer.loaded_project_id.as_deref() != Some(expected_pid.as_str()) {
+                    return;
+                }
+                match outcome {
+                    Ok(()) => {
+                        rail.explorer.selected_resource = None;
+                        rail.explorer.refresh(&rail.state, cx);
+                        rail.state.update(cx, |st, cx| {
+                            st.push_toast(format!("Moved {label} to Trash"), false);
+                            cx.notify();
+                        });
+                    }
+                    Err(err) => rail.state.update(cx, |st, cx| {
+                        st.push_toast(format!("Trash failed: {err}"), true);
+                        cx.notify();
+                    }),
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    pub(super) fn render_crud_banner(
+        &self,
+        p: SagePalette,
+        cx: &mut Context<EditorRail>,
+    ) -> Option<AnyElement> {
+        if let Some(mode) = &self.crud_mode {
+            let (title, btn_label) = match mode {
+                ExplorerCrudMode::NewFile(parent) => {
+                    (format!("New file in {}", dir_display(parent)), "Create")
+                }
+                ExplorerCrudMode::NewFolder(parent) => {
+                    (format!("New folder in {}", dir_display(parent)), "Create")
+                }
+                ExplorerCrudMode::Rename(src) => {
+                    (format!("Rename {}", src.relative_path), "Rename")
+                }
+            };
+            return Some(
+                v_flex()
+                    .mx_2()
+                    .my_1()
+                    .p_2()
+                    .gap_1()
+                    .rounded(px(6.0))
+                    .bg(p.subcard)
+                    .border_1()
+                    .border_color(p.hairline_strong)
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(p.text_secondary)
+                            .truncate()
+                            .child(title),
+                    )
+                    .child(Input::new(&self.crud_input).xsmall())
+                    .child(
+                        h_flex()
+                            .gap_1()
+                            .child(
+                                Button::new("exp-crud-submit")
+                                    .xsmall()
+                                    .primary()
+                                    .disabled(self.crud_busy)
+                                    .label(btn_label)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.explorer.submit_crud(&this.state, cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("exp-crud-cancel")
+                                    .xsmall()
+                                    .ghost()
+                                    .label("Cancel")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.explorer.cancel_crud(cx);
+                                    })),
+                            ),
+                    )
+                    .into_any_element(),
+            );
+        }
+        if let Some((res, _)) = &self.confirm_trash {
+            return Some(
+                v_flex()
+                    .mx_2()
+                    .my_1()
+                    .p_2()
+                    .gap_1()
+                    .rounded(px(6.0))
+                    .bg(p.danger_surface)
+                    .border_1()
+                    .border_color(p.danger)
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(p.text_primary)
+                            .truncate()
+                            .child(format!("Move {} to Trash?", res.relative_path)),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_1()
+                            .child(
+                                Button::new("exp-trash-ok")
+                                    .xsmall()
+                                    .danger()
+                                    .disabled(self.crud_busy)
+                                    .icon(IconName::Delete)
+                                    .label("Move to Trash")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.explorer.confirm_trash_action(&this.state, cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("exp-trash-cancel")
+                                    .xsmall()
+                                    .ghost()
+                                    .label("Cancel")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.explorer.cancel_crud(cx);
+                                    })),
+                            ),
+                    )
+                    .into_any_element(),
+            );
+        }
+        None
+    }
+}
+
+fn dir_display(res: &ResourceRef) -> &str {
+    if res.relative_path.is_empty() {
+        "root"
+    } else {
+        &res.relative_path
+    }
+}

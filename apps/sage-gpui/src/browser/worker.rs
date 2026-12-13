@@ -1,8 +1,10 @@
-//! Bounded coalescing OS-thread worker for one live Chromium CDP session.
+//! Bounded OS-thread worker for one live Chromium CDP session.
 //!
-//! Capacity-1 `Arc<(Mutex<Slot>, Condvar)>` coalesces 120 Hz scrolls into `pending_scroll_dy`,
-//! supersedes unstarted commands, decodes PNGs into `Arc<RenderImage>`, and drops off-thread.
+//! Coalesces 120 Hz scrolls with pointer coordinates and `dx`/`dy`, queues non-overwritable
+//! commands (`Autofill`, `Key`, `Click`) in a bounded deque, streams live screencast frames
+//! while visible, decodes frames into `Arc<RenderImage>`, and drops off-thread.
 
+use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -11,11 +13,13 @@ use gpui::SvgRenderer;
 use tokio::sync::Notify;
 
 use super::LiveFrame;
+use super::cdp_input::{KeyInputSpec, ScrollPending};
 use super::chromium::{CdpError, ChromiumSession, FrameSnapshot, InspectedElement};
 use super::dom_scripts::AutofillOutcome;
 use super::fetch::{self, PreviewState};
 
-const MAX_SCROLL_DY: f64 = 20_000.0;
+const MAX_QUEUED_CMDS: usize = 64;
+const SCREENCAST_POLL_MS: u64 = 33;
 
 pub(super) type ViewportSpec = (u32, u32, f64, bool);
 
@@ -26,8 +30,10 @@ pub(super) enum WorkerCommand {
     Reload,
     SetViewport(ViewportSpec),
     Click(f64, f64),
+    Key(KeyInputSpec),
     Find(String),
     Inspect(f64, f64),
+    SetScreencast(bool),
     Autofill {
         expected_origin: String,
         username: String,
@@ -49,9 +55,8 @@ pub(super) struct WorkerBatch {
 
 #[derive(Default)]
 struct Slot {
-    pending_scroll_dy: f64,
-    scroll_seq: u64,
-    pending_cmd: Option<(u64, WorkerCommand)>,
+    pending_scroll: ScrollPending,
+    pending_cmds: VecDeque<(u64, WorkerCommand)>,
     shutdown: bool,
     finished: bool,
 }
@@ -105,6 +110,7 @@ impl SessionWorker {
         seq: u64,
         url: Option<String>,
         vp: ViewportSpec,
+        visible: bool,
         svg: SvgRenderer,
     ) -> Result<(Self, WorkerOutbox), String> {
         let shared = Arc::new((Mutex::new(Slot::default()), Condvar::new()));
@@ -118,7 +124,7 @@ impl SessionWorker {
         );
         thread::Builder::new()
             .name("sage-browser-cdp".to_owned())
-            .spawn(move || run_worker(seq, url, vp, ts, ctx))
+            .spawn(move || run_worker(seq, url, vp, visible, ts, ctx))
             .map_err(|e| format!("Failed to spawn browser worker thread: {e}"))?;
         Ok((Self { id, shared }, out))
     }
@@ -133,36 +139,50 @@ impl SessionWorker {
             return;
         }
         use WorkerCommand as C;
-        if matches!(cmd, C::Navigate(_) | C::GoBack | C::GoForward | C::Reload) {
-            s.pending_scroll_dy = 0.0;
+        match &cmd {
+            C::Navigate(_) | C::GoBack | C::GoForward | C::Reload => {
+                s.pending_scroll.dx = 0.0;
+                s.pending_scroll.dy = 0.0;
+                s.pending_cmds.retain(|(_, existing)| {
+                    matches!(
+                        existing,
+                        C::Autofill { .. } | C::SetScreencast(_) | C::SetViewport(_)
+                    )
+                });
+            }
+            C::SetViewport(_) => s
+                .pending_cmds
+                .retain(|(_, c)| !matches!(c, C::SetViewport(_))),
+            C::Find(_) => s.pending_cmds.retain(|(_, c)| !matches!(c, C::Find(_))),
+            C::SetScreencast(_) => s
+                .pending_cmds
+                .retain(|(_, c)| !matches!(c, C::SetScreencast(_))),
+            _ => {}
         }
-        s.pending_cmd = Some((seq, cmd));
+        if s.pending_cmds.len() >= MAX_QUEUED_CMDS
+            && let Some(pos) = s
+                .pending_cmds
+                .iter()
+                .position(|(_, c)| !matches!(c, C::Autofill { .. } | C::SetScreencast(_)))
+        {
+            s.pending_cmds.remove(pos);
+        }
+        s.pending_cmds.push_back((seq, cmd));
         self.shared.1.notify_one();
     }
 
-    pub(super) fn submit_scroll(&self, nav_seq: u64, dy: f64) {
-        if !dy.is_finite() || dy.abs() < 1.0 {
-            return;
-        }
+    pub(super) fn submit_scroll(&self, nav_seq: u64, x: f64, y: f64, dx: f64, dy: f64) {
         let mut s = lock(&self.shared.0);
-        if s.shutdown {
-            return;
+        if !s.shutdown && s.pending_scroll.push(nav_seq, x, y, dx, dy) {
+            self.shared.1.notify_one();
         }
-        let sum = if s.scroll_seq == nav_seq {
-            s.pending_scroll_dy + dy
-        } else {
-            s.scroll_seq = nav_seq;
-            dy
-        };
-        s.pending_scroll_dy = sum.clamp(-MAX_SCROLL_DY, MAX_SCROLL_DY);
-        self.shared.1.notify_one();
     }
 
     pub(super) fn shutdown(&self) {
         let mut s = lock(&self.shared.0);
         s.shutdown = true;
-        s.pending_cmd = None;
-        s.pending_scroll_dy = 0.0;
+        s.pending_cmds.clear();
+        s.pending_scroll = ScrollPending::default();
         self.shared.1.notify_all();
     }
 
@@ -226,7 +246,13 @@ impl WorkerCtx {
         }
     }
 
-    fn run(&self, s: &mut ChromiumSession, seq: u64, cmd: WorkerCommand) -> bool {
+    fn run(
+        &self,
+        s: &mut ChromiumSession,
+        seq: u64,
+        cmd: WorkerCommand,
+        screencast_enabled: &mut bool,
+    ) -> bool {
         use WorkerCommand as C;
         match cmd {
             C::Navigate(url) => match s.navigate(&url) {
@@ -242,6 +268,7 @@ impl WorkerCtx {
             C::Reload => self.frame(seq, s.reload()),
             C::SetViewport((w, h, sc, m)) => self.frame(seq, s.set_viewport(w, h, sc, m)),
             C::Click(x, y) => self.frame(seq, s.click_at(x, y)),
+            C::Key(spec) => self.frame(seq, s.dispatch_key(&spec)),
             C::Find(q) => match s.find_in_page(&q) {
                 Ok(n) => self.ok(|b| b.find = Some((seq, n))),
                 Err(e) if e.is_transport() => self.err(seq, e),
@@ -252,6 +279,19 @@ impl WorkerCtx {
                 Err(e) if e.is_transport() => self.err(seq, e),
                 Err(e) => self.ok(|b| b.inspect = Some((seq, Err(e.into_message())))),
             },
+            C::SetScreencast(enable) => {
+                *screencast_enabled = enable;
+                let res = if enable {
+                    s.start_screencast()
+                } else {
+                    s.stop_screencast()
+                };
+                match res {
+                    Ok(()) => true,
+                    Err(e) if e.is_transport() => self.err(seq, e),
+                    Err(_) => true,
+                }
+            }
             C::Autofill {
                 expected_origin,
                 username,
@@ -286,6 +326,7 @@ fn run_worker(
     seq: u64,
     url: Option<String>,
     (w, h, sc, m): ViewportSpec,
+    mut screencast_enabled: bool,
     shared: Arc<(Mutex<Slot>, Condvar)>,
     ctx: WorkerCtx,
 ) {
@@ -306,31 +347,50 @@ fn run_worker(
         return;
     }
     let alive = match url {
-        Some(u) => ctx.run(&mut session, seq, WorkerCommand::Navigate(u)),
+        Some(u) => ctx.run(
+            &mut session,
+            seq,
+            WorkerCommand::Navigate(u),
+            &mut screencast_enabled,
+        ),
         None => ctx.frame(seq, session.capture_frame()),
     };
     if !alive {
         return;
     }
+    if screencast_enabled {
+        let _ = session.start_screencast();
+    }
     loop {
         let mut s = lock(&shared.0);
-        while !s.shutdown && s.pending_cmd.is_none() && s.pending_scroll_dy.abs() < 1.0 {
-            s = shared.1.wait(s).unwrap_or_else(|e| e.into_inner());
+        if !screencast_enabled {
+            while !s.shutdown && s.pending_cmds.is_empty() && !s.pending_scroll.has_motion() {
+                s = shared.1.wait(s).unwrap_or_else(|e| e.into_inner());
+            }
         }
         if s.shutdown {
             break;
         }
-        let next = s.pending_cmd.take();
-        let scroll = next.is_none().then(|| {
-            (
-                s.scroll_seq,
-                std::mem::replace(&mut s.pending_scroll_dy, 0.0),
-            )
-        });
+        let next = s.pending_cmds.pop_front();
+        let scroll = if next.is_none() {
+            s.pending_scroll.take()
+        } else {
+            None
+        };
         drop(s);
-        let ok = match next {
-            Some((sq, cmd)) => ctx.run(&mut session, sq, cmd),
-            None => scroll.is_none_or(|(sq, dy)| ctx.frame(sq, session.scroll_by(dy))),
+        let ok = if let Some((sq, cmd)) = next {
+            ctx.run(&mut session, sq, cmd, &mut screencast_enabled)
+        } else if let Some((sq, x, y, dx, dy)) = scroll {
+            ctx.frame(sq, session.scroll_at(x, y, dx, dy))
+        } else if screencast_enabled {
+            match session.poll_screencast_frame(Duration::from_millis(SCREENCAST_POLL_MS)) {
+                Ok(Some(snap)) => ctx.frame(0, Ok(snap)),
+                Ok(None) => true,
+                Err(err) if err.is_transport() => ctx.err(0, err),
+                Err(_) => true,
+            }
+        } else {
+            true
         };
         if !ok {
             break;

@@ -1,8 +1,4 @@
-//! Async bounded workspace search panel for Pure Editor Mode.
-//!
-//! Runs `BackendRuntime::search_workspace` on `cx.background_executor().spawn(...)`,
-//! caps rendered matches at `MAX_SEARCH_MATCHES` (500), and displays an explicit
-//! truncation indicator when the cap is reached.
+//! Async bounded multi-root workspace search panel with Case / Whole-Word / Regex toggles.
 
 use gpui::{AnyElement, Context, Entity, FontWeight, Task, Window, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants as _};
@@ -18,6 +14,9 @@ use super::rail::{EditorRail, EditorRailEvent, active_tab_resource};
 
 pub(super) struct SearchState {
     pub(super) search_input: Entity<InputState>,
+    case_sensitive: bool,
+    whole_word: bool,
+    use_regex: bool,
     hits: Vec<SearchHit>,
     truncated: bool,
     ran: bool,
@@ -33,6 +32,9 @@ impl SearchState {
             cx.new(|cx| InputState::new(window, cx).placeholder("Search workspace…"));
         Self {
             search_input,
+            case_sensitive: false,
+            whole_word: false,
+            use_regex: false,
             hits: Vec::new(),
             truncated: false,
             ran: false,
@@ -76,6 +78,8 @@ impl SearchState {
             cx.notify();
             return;
         };
+        let (case_sensitive, whole_word, use_regex) =
+            (self.case_sensitive, self.whole_word, self.use_regex);
         self.seq = self.seq.wrapping_add(1);
         let req_seq = self.seq;
         self.ran = true;
@@ -87,7 +91,13 @@ impl SearchState {
                 .background_executor()
                 .spawn(async move {
                     runtime
-                        .search_workspace(&pid, &query)
+                        .search_workspace_with_options(
+                            &pid,
+                            &query,
+                            case_sensitive,
+                            whole_word,
+                            use_regex,
+                        )
                         .map_err(|err| err.to_string())
                 })
                 .await;
@@ -117,6 +127,24 @@ impl SearchState {
         cx.notify();
     }
 
+    fn toggle_option(
+        &mut self,
+        state: &Entity<WorkbenchState>,
+        which: u8,
+        cx: &mut Context<EditorRail>,
+    ) {
+        match which {
+            0 => self.case_sensitive = !self.case_sensitive,
+            1 => self.whole_word = !self.whole_word,
+            _ => self.use_regex = !self.use_regex,
+        }
+        if self.ran {
+            self.run_search(state, cx);
+        } else {
+            cx.notify();
+        }
+    }
+
     pub(super) fn render(&self, palette: SagePalette, cx: &mut Context<EditorRail>) -> AnyElement {
         let status_label = if self.loading {
             "Searching workspace…".to_owned()
@@ -132,7 +160,7 @@ impl SearchState {
                 format!("{} matches", self.hits.len())
             }
         } else {
-            "Search files".to_owned()
+            "Search files across all roots (.gitignore respected)".to_owned()
         };
         let status_color = if self.error.is_some() {
             palette.danger
@@ -183,6 +211,19 @@ impl SearchState {
                 )
         });
 
+        let toggle_btn =
+            |id: &'static str, lbl: &'static str, tip: &'static str, on: bool, idx: u8| {
+                let btn = Button::new(id)
+                    .xsmall()
+                    .compact()
+                    .label(lbl)
+                    .tooltip(tip)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.search.toggle_option(&this.state, idx, cx);
+                    }));
+                if on { btn.primary() } else { btn.ghost() }
+            };
+
         v_flex()
             .flex_1()
             .min_h_0()
@@ -202,25 +243,54 @@ impl SearchState {
                     ),
             )
             .child(
-                h_flex()
+                v_flex()
                     .p_2()
-                    .gap_1()
+                    .gap_1p5()
                     .border_b_1()
                     .border_color(palette.hairline)
                     .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(Input::new(&self.search_input).small()),
+                        h_flex()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(Input::new(&self.search_input).small()),
+                            )
+                            .child(
+                                Button::new("rail-search-go")
+                                    .small()
+                                    .primary()
+                                    .icon(IconName::Search)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.search.run_search(&this.state, cx)
+                                    })),
+                            ),
                     )
                     .child(
-                        Button::new("rail-search-go")
-                            .small()
-                            .primary()
-                            .icon(IconName::Search)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.search.run_search(&this.state, cx)
-                            })),
+                        h_flex()
+                            .gap_1()
+                            .child(toggle_btn(
+                                "srch-case",
+                                "Aa",
+                                "Match Case",
+                                self.case_sensitive,
+                                0,
+                            ))
+                            .child(toggle_btn(
+                                "srch-word",
+                                "ab",
+                                "Match Whole Word",
+                                self.whole_word,
+                                1,
+                            ))
+                            .child(toggle_btn(
+                                "srch-re",
+                                ".*",
+                                "Use Regular Expression",
+                                self.use_regex,
+                                2,
+                            )),
                     ),
             )
             .child(

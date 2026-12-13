@@ -1,4 +1,4 @@
-//! Code editor toolbar, conflict recovery banner, Git gutter bar computation,
+//! Code editor toolbar, conflict recovery & revert banners, O(N) Git gutter computation,
 //! and file-language helpers for `CodeTabView`.
 
 use std::ops::Range;
@@ -101,7 +101,7 @@ pub(super) fn render_toolbar(
                         .icon(IconName::Undo2)
                         .label("Revert")
                         .disabled(disabled)
-                        .on_click(cx.listener(|this, _, _, cx| this.reload_from_disk(false, cx))),
+                        .on_click(cx.listener(|this, _, _, cx| this.request_revert(cx))),
                 )
                 .child(
                     Button::new(("code-diff", eid))
@@ -167,9 +167,12 @@ pub(super) fn render_code_body(view: &CodeTabView, palette: SagePalette) -> AnyE
 
 pub(super) fn render_conflict_banner(
     msg: String,
+    can_overwrite: bool,
+    saving: bool,
     palette: SagePalette,
     cx: &mut Context<CodeTabView>,
 ) -> AnyElement {
+    let eid = cx.entity_id();
     h_flex()
         .px_3()
         .py_1p5()
@@ -180,20 +183,89 @@ pub(super) fn render_conflict_banner(
         .border_color(palette.danger)
         .child(div().text_xs().text_color(palette.text_primary).child(msg))
         .child(
-            Button::new(("code-reload-disk", cx.entity_id()))
-                .xsmall()
-                .ghost()
-                .label("Reload from disk")
-                .on_click(cx.listener(|this, _, _, cx| this.reload_from_disk(false, cx))),
+            h_flex()
+                .gap_1()
+                .flex_shrink_0()
+                .when(can_overwrite, |r| {
+                    r.child(
+                        Button::new(("code-overwrite-disk", eid))
+                            .xsmall()
+                            .primary()
+                            .disabled(saving)
+                            .label(if saving {
+                                "Overwriting…"
+                            } else {
+                                "Keep mine (Overwrite)"
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.overwrite_on_conflict(cx);
+                            })),
+                    )
+                })
+                .child(
+                    Button::new(("code-reload-disk", eid))
+                        .xsmall()
+                        .ghost()
+                        .disabled(saving)
+                        .label("Reload from disk")
+                        .on_click(cx.listener(|this, _, _, cx| this.reload_from_disk(false, cx))),
+                ),
         )
         .into_any_element()
 }
 
+pub(super) fn render_revert_confirm_banner(
+    palette: SagePalette,
+    cx: &mut Context<CodeTabView>,
+) -> AnyElement {
+    let eid = cx.entity_id();
+    h_flex()
+        .px_3()
+        .py_1p5()
+        .justify_between()
+        .gap_2()
+        .bg(palette.danger_surface)
+        .border_b_1()
+        .border_color(palette.danger)
+        .child(
+            div()
+                .text_xs()
+                .text_color(palette.text_primary)
+                .child("Discard unsaved edits and revert to disk?"),
+        )
+        .child(
+            h_flex()
+                .gap_1()
+                .flex_shrink_0()
+                .child(
+                    Button::new(("code-revert-confirm", eid))
+                        .xsmall()
+                        .danger()
+                        .label("Discard & Revert")
+                        .on_click(cx.listener(|this, _, _, cx| this.reload_from_disk(false, cx))),
+                )
+                .child(
+                    Button::new(("code-revert-cancel", eid))
+                        .xsmall()
+                        .ghost()
+                        .label("Cancel")
+                        .on_click(cx.listener(|this, _, _, cx| this.cancel_revert(cx))),
+                ),
+        )
+        .into_any_element()
+}
+
+/// Computes Git gutter decorations in a single O(N) pass over `content` line offsets.
 pub(super) fn compute_gutter_decorations(
     content: &str,
     diff: &FileDiff,
     palette: SagePalette,
 ) -> Vec<GutterDecoration> {
+    let line_ranges = build_line_ranges(content);
+    let lookup = |one_based: usize| -> Option<Range<usize>> {
+        let idx = one_based.saturating_sub(1);
+        line_ranges.get(idx).cloned()
+    };
     let mut out = Vec::new();
     for hunk in &diff.hunks {
         let mut idx = 0;
@@ -210,7 +282,7 @@ pub(super) fn compute_gutter_decorations(
                 let adds = &hunk.lines[add_start..idx];
                 if adds.is_empty() {
                     let anchor = hunk.lines.get(idx).and_then(|l| l.new_line).unwrap_or(1);
-                    if let Some(r) = line_byte_range(content, anchor as usize) {
+                    if let Some(r) = lookup(anchor as usize) {
                         out.push(
                             GutterDecoration::new(r.start..r.start).with_color(palette.danger),
                         );
@@ -224,7 +296,7 @@ pub(super) fn compute_gutter_decorations(
                             palette.success
                         };
                         if let Some(ln) = line.new_line
-                            && let Some(r) = line_byte_range(content, ln as usize)
+                            && let Some(r) = lookup(ln as usize)
                         {
                             out.push(GutterDecoration::new(r).with_color(color));
                         }
@@ -232,7 +304,7 @@ pub(super) fn compute_gutter_decorations(
                 }
             } else if hunk.lines[idx].kind == "added" {
                 if let Some(ln) = hunk.lines[idx].new_line
-                    && let Some(r) = line_byte_range(content, ln as usize)
+                    && let Some(r) = lookup(ln as usize)
                 {
                     out.push(GutterDecoration::new(r).with_color(palette.success));
                 }
@@ -245,18 +317,19 @@ pub(super) fn compute_gutter_decorations(
     out
 }
 
-fn line_byte_range(text: &str, one_based_line: usize) -> Option<Range<usize>> {
-    let target = one_based_line.saturating_sub(1);
+fn build_line_ranges(text: &str) -> Vec<Range<usize>> {
+    if text.is_empty() {
+        return std::iter::once(0..0).collect();
+    }
+    let mut out = Vec::new();
     let mut offset = 0;
-    for (idx, segment) in text.split_inclusive('\n').enumerate() {
-        if idx == target {
-            let trimmed = segment.trim_end_matches(['\r', '\n']);
-            let end = (offset + trimmed.len()).max(offset + usize::from(!segment.is_empty()));
-            return Some(offset..end.min(text.len()));
-        }
+    for segment in text.split_inclusive('\n') {
+        let trimmed = segment.trim_end_matches(['\r', '\n']);
+        let end = (offset + trimmed.len()).max(offset + usize::from(!segment.is_empty()));
+        out.push(offset..end.min(text.len()));
         offset += segment.len();
     }
-    (target == 0).then_some(0..0)
+    out
 }
 
 pub(super) fn infer_language(relative_path: &str) -> &'static str {

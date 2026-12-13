@@ -1,21 +1,26 @@
-//! Bounded workspace listing/search/quick-open and `sage-editor` atomic persistence seam.
+//! Bounded multi-root workspace listing/search/quick-open, Explorer CRUD, and `sage-editor` persistence seam.
 
-use std::ops::ControlFlow;
+mod search;
+
 use std::path::Path;
+use std::sync::{Arc, atomic::AtomicBool};
 
 use sage_core::error::{AppError, AppResult};
 use sage_db::database::Database;
 use sage_domain::editor::{
-    BufferSnapshotAck, BufferSnapshotRequest, DocumentVersion, EditorDocument, EditorSaveResult,
-    PersistedEditorBuffer, ReplaceRecord, TextFile,
+    BufferRebaseRequest, BufferSnapshotAck, BufferSnapshotRequest, DocumentVersion, EditorDocument,
+    EditorSaveResult, PersistedEditorBuffer, ReplaceRecord, TextFile,
 };
-use sage_domain::project::{DirectoryListing, WorkspaceEntry};
+use sage_domain::file_operations::TrashResourceKind;
+use sage_domain::project::{DirectoryListing, ProjectSummary};
 use sage_domain::resource::ResourceRef;
 use sage_editor::{
-    EditorPersistence, SaveFormatOptions, discard_document, open_document,
+    EditorPersistence, SaveFormatOptions, discard_document, open_document, rebase_buffer,
     save_document_with_options, snapshot_buffer,
 };
-use sage_workbench_store::{EditorBufferStore, ReplaceRecordStore};
+use sage_workbench_store::{EditorBufferStore, ProjectRegistryStore, ReplaceRecordStore};
+use sage_workspace::file_rename::FileRenameMarker;
+use sage_workspace::resource_trash::ResourceTrashMarker;
 
 use super::BackendRuntime;
 
@@ -23,8 +28,6 @@ use super::BackendRuntime;
 pub const MAX_EXPLORER_ENTRIES: usize = 500;
 pub const MAX_SEARCH_MATCHES: usize = 500;
 pub const MAX_GIT_CHANGES: usize = 300;
-const MAX_QUICK_OPEN_FILES: usize = 5_000;
-const MAX_WALK_FILES: usize = 200_000;
 
 /// Single workspace search match (bounded by `MAX_SEARCH_MATCHES`).
 #[derive(Debug, Clone)]
@@ -129,6 +132,10 @@ impl EditorPersistence for DbEditorStore<'_> {
 }
 
 impl BackendRuntime {
+    pub fn add_project_root(&self, project_id: &str, folder: &Path) -> AppResult<ProjectSummary> {
+        self.inner.database.add_project_root(project_id, folder)
+    }
+
     pub fn list_directory(
         &self,
         project_id: &str,
@@ -150,6 +157,60 @@ impl BackendRuntime {
             listing.truncated = true;
         }
         Ok(listing)
+    }
+
+    pub fn create_workspace_file(
+        &self,
+        project_id: &str,
+        parent: &ResourceRef,
+        basename: &str,
+    ) -> AppResult<ResourceRef> {
+        let workspace = self.workspace_for_root(project_id, &parent.root_id)?;
+        let committed = Arc::new(AtomicBool::new(false));
+        let commit = workspace.create_empty_file_observed(parent, basename, committed)?;
+        Ok(commit.resource)
+    }
+
+    pub fn create_workspace_folder(
+        &self,
+        project_id: &str,
+        parent: &ResourceRef,
+        basename: &str,
+    ) -> AppResult<ResourceRef> {
+        let workspace = self.workspace_for_root(project_id, &parent.root_id)?;
+        let committed = Arc::new(AtomicBool::new(false));
+        let commit = workspace.create_directory_observed(parent, basename, committed)?;
+        Ok(commit.resource)
+    }
+
+    pub fn rename_workspace_file(
+        &self,
+        project_id: &str,
+        source: &ResourceRef,
+        basename: &str,
+    ) -> AppResult<ResourceRef> {
+        let workspace = self.workspace_for_root(project_id, &source.root_id)?;
+        let marker = Arc::new(FileRenameMarker::default());
+        let commit = workspace.rename_file_observed(source, basename, marker)?;
+        Ok(commit.target)
+    }
+
+    pub fn trash_workspace_resource(
+        &self,
+        project_id: &str,
+        source: &ResourceRef,
+        is_dir: bool,
+    ) -> AppResult<()> {
+        let workspace = self.workspace_for_root(project_id, &source.root_id)?;
+        let kind = if is_dir {
+            TrashResourceKind::EmptyFolder
+        } else {
+            TrashResourceKind::File
+        };
+        let identity = workspace.resource_trash_identity(source, kind)?;
+        let marker = Arc::new(ResourceTrashMarker::default());
+        let _ = workspace.trash_resource_observed(source, kind, identity, marker)?;
+        Ok(())
     }
 
     pub fn read_text_file(&self, project_id: &str, resource: &ResourceRef) -> AppResult<TextFile> {
@@ -185,7 +246,6 @@ impl BackendRuntime {
         Ok(bytes)
     }
 
-    /// Opens a document through `sage-editor`, recording its disk base fingerprint for conflict checks.
     pub fn open_editor_document(
         &self,
         project_id: &str,
@@ -196,7 +256,6 @@ impl BackendRuntime {
         open_document(&store, &workspace, resource)
     }
 
-    /// Snapshots and saves atomically using the caller's original `base` fingerprint & `revision`.
     pub fn save_editor_document(
         &self,
         project_id: &str,
@@ -229,7 +288,35 @@ impl BackendRuntime {
         save_document_with_options(&store, &workspace, resource, SaveFormatOptions::default())
     }
 
-    /// Discards any persisted editor buffer so the tab can reload cleanly from disk after a conflict.
+    /// Rebases an unsaved editor buffer onto `expected_disk` and atomically overwrites disk.
+    pub fn rebase_and_save_editor_document(
+        &self,
+        project_id: &str,
+        resource: &ResourceRef,
+        expected_disk: DocumentVersion,
+        line_ending: String,
+        revision: u64,
+        content: String,
+    ) -> AppResult<EditorSaveResult> {
+        let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
+        let store = DbEditorStore(&self.inner.database);
+        let rebased = rebase_buffer(
+            &store,
+            &workspace,
+            BufferRebaseRequest {
+                resource: resource.clone(),
+                expected_disk,
+                line_ending,
+                content,
+                revision,
+            },
+        )?;
+        if rebased.outcome != "rebased" {
+            return Ok(rebased);
+        }
+        save_document_with_options(&store, &workspace, resource, SaveFormatOptions::default())
+    }
+
     pub fn discard_editor_document(
         &self,
         project_id: &str,
@@ -239,133 +326,6 @@ impl BackendRuntime {
         let store = DbEditorStore(&self.inner.database);
         discard_document(&store, &workspace, resource)
     }
-
-    /// Bounded workspace text search (skips `.git`, `node_modules`, root `target`; caps at 500 matches / 200k files).
-    pub fn search_workspace(&self, project_id: &str, query: &str) -> AppResult<Vec<SearchHit>> {
-        let needle = query.trim().to_lowercase();
-        if needle.is_empty() {
-            return Ok(Vec::new());
-        }
-        let workspace = self.primary_workspace(project_id)?;
-        let root_id = workspace.root_id().to_owned();
-        let mut hits = Vec::new();
-        let mut scanned = 0usize;
-        let _ = walk_files_bounded(workspace.root(), "", &mut scanned, &mut |rel, full| {
-            if hits.len() >= MAX_SEARCH_MATCHES {
-                return ControlFlow::Break(true);
-            }
-            if let Ok(meta) = std::fs::metadata(full)
-                && meta.len() > 2 * 1024 * 1024
-            {
-                return ControlFlow::Continue(());
-            }
-            if let Ok(content) = std::fs::read_to_string(full) {
-                for (idx, line) in content.lines().enumerate() {
-                    if line.to_lowercase().contains(&needle) {
-                        hits.push(SearchHit {
-                            resource: ResourceRef {
-                                root_id: root_id.clone(),
-                                relative_path: rel.to_owned(),
-                            },
-                            line_number: idx + 1,
-                            preview: line.trim().chars().take(160).collect(),
-                        });
-                        if hits.len() >= MAX_SEARCH_MATCHES {
-                            return ControlFlow::Break(true);
-                        }
-                    }
-                }
-            }
-            ControlFlow::Continue(())
-        });
-        Ok(hits)
-    }
-
-    /// Walks workspace files once (intended for background threads) with explicit fail-closed truncation.
-    pub fn list_workspace_files_bounded(
-        &self,
-        project_id: &str,
-    ) -> AppResult<(Vec<WorkspaceEntry>, bool)> {
-        let workspace = self.primary_workspace(project_id)?;
-        let root_id = workspace.root_id().to_owned();
-        let mut entries = Vec::new();
-        let mut scanned = 0usize;
-        let truncated =
-            match walk_files_bounded(workspace.root(), "", &mut scanned, &mut |rel, _| {
-                if entries.len() >= MAX_QUICK_OPEN_FILES {
-                    return ControlFlow::Break(true);
-                }
-                let name = rel.rsplit('/').next().unwrap_or(rel).to_owned();
-                entries.push(WorkspaceEntry {
-                    name,
-                    resource: ResourceRef {
-                        root_id: root_id.clone(),
-                        relative_path: rel.to_owned(),
-                    },
-                    kind: "file".into(),
-                    byte_len: None,
-                    ignored: false,
-                });
-                ControlFlow::Continue(())
-            }) {
-                ControlFlow::Break(trunc) => trunc,
-                ControlFlow::Continue(trunc) => trunc,
-            };
-        Ok((entries, truncated))
-    }
-}
-
-/// Bounded walk that stops immediately across parent folders on `ControlFlow::Break`,
-/// counts both dirs and files toward `MAX_WALK_FILES`, and fails closed on `read_dir` errors.
-fn walk_files_bounded(
-    dir: &Path,
-    prefix: &str,
-    scanned: &mut usize,
-    visit: &mut impl FnMut(&str, &Path) -> ControlFlow<bool>,
-) -> ControlFlow<bool, bool> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return ControlFlow::Continue(true);
-    };
-    let mut truncated = false;
-    for entry in entries {
-        let Ok(entry) = entry else {
-            return ControlFlow::Continue(true);
-        };
-        if *scanned >= MAX_WALK_FILES {
-            return ControlFlow::Break(true);
-        }
-        let name = entry.file_name();
-        let Some(name_str) = name.to_str() else {
-            continue;
-        };
-        if matches!(name_str, ".git" | "node_modules")
-            || (prefix.is_empty() && name_str == "target")
-        {
-            continue;
-        }
-        let full = entry.path();
-        let rel = if prefix.is_empty() {
-            name_str.to_owned()
-        } else {
-            format!("{prefix}/{name_str}")
-        };
-        let Ok(ft) = entry.file_type() else {
-            truncated = true;
-            continue;
-        };
-        *scanned += 1;
-        if ft.is_dir() {
-            match walk_files_bounded(&full, &rel, scanned, visit) {
-                ControlFlow::Break(t) => return ControlFlow::Break(t || truncated),
-                ControlFlow::Continue(t) => truncated |= t,
-            }
-        } else if ft.is_file()
-            && let ControlFlow::Break(t) = visit(&rel, &full)
-        {
-            return ControlFlow::Break(t || truncated);
-        }
-    }
-    ControlFlow::Continue(truncated)
 }
 
 /// Rejects SVGs that could trigger external file/SMB reads or XXE in `usvg`'s default resolver.

@@ -17,28 +17,32 @@ mod popovers;
 mod tab_strip;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, Entity, Hsla, ImageFormat, InteractiveElement,
-    IntoElement, KeyDownEvent, MouseButton, ParentElement, Render, RenderImage, Stateful, Styled,
-    Subscription, Task, Window, div, prelude::*, px,
+    Context, Entity, ImageFormat, InteractiveElement, IntoElement, KeyDownEvent, ListAlignment,
+    ListState, MouseButton, ParentElement, Render, RenderImage, SharedString, Styled, Subscription,
+    Task, Window, div, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
-use gpui_component::{Icon, IconName, v_flex};
+use gpui_component::v_flex;
 use sage_domain::editor::FileDiff;
+use sage_workbench_store::PinnedAppRecord;
 
 use crate::browser::BrowserPane;
+use crate::editor::diff_model::PreparedDiff;
 use crate::state::{RightPaneLens, WorkbenchState};
-use crate::theme::SagePalette;
 
 pub(crate) use self::artifacts::collect_artifacts as collect_chat_artifacts;
 use self::changes::ChangeScope;
+use self::loaders::{drop_cached_file_image, empty_state, icon_btn, notice_row, split_path};
 use self::popovers::RightPopover;
 
 pub(super) const MAX_DIFF_LINES: usize = 800;
+const BROWSER_IDLE_SLEEP_SECS: u64 = 60;
 
-/// Cache key incorporating `git_revision` / save revision so streaming tokens don't spam `git diff`.
-pub(super) type CacheKey = (String, String, String, u64);
+/// Cache key incorporating `(project_id, root_id, relative_path, revision, scope_tag)`.
+pub(super) type CacheKey = (String, String, String, u64, u8);
 
 pub(super) struct LoadedImagePeek {
     pub(super) image: Arc<RenderImage>,
@@ -47,23 +51,18 @@ pub(super) struct LoadedImagePeek {
     pub(super) dimensions: Option<(u32, u32)>,
 }
 
-fn drop_cached_file_image(
-    cache: Option<(CacheKey, Result<FilePeekContent, String>)>,
-    cx: &mut App,
-) {
-    if let Some((_, Ok(FilePeekContent::Image(old)))) = cache {
-        crate::editor::image_tab::drop_render_image(old.image, cx);
-    }
-}
-
 pub(super) enum FilePeekContent {
-    Text(String),
+    Text {
+        lines: Arc<Vec<SharedString>>,
+        max_chars: usize,
+    },
     Image(LoadedImagePeek),
 }
 
 pub(super) struct AgentRightPane {
     pub(super) state: Entity<WorkbenchState>,
     pub(super) browser: Option<Entity<BrowserPane>>,
+    browser_idle_task: Option<Task<()>>,
     scope: ChangeScope,
     open_popover: Option<RightPopover>,
     pub(super) split_diff_override: Option<bool>,
@@ -71,6 +70,8 @@ pub(super) struct AgentRightPane {
     pub(super) selected_change_idx: usize,
     pub(super) last_change_count: usize,
     pub(super) diff_cache: Option<(CacheKey, Result<FileDiff, String>)>,
+    pub(super) diff_prepared: Option<(bool, PreparedDiff)>,
+    pub(super) diff_list_state: ListState,
     pub(super) diff_requested_key: Option<CacheKey>,
     pub(super) diff_loading: bool,
     pub(super) diff_task: Option<Task<()>>,
@@ -79,6 +80,9 @@ pub(super) struct AgentRightPane {
     pub(super) file_loading: bool,
     pub(super) file_task: Option<Task<()>>,
     pub(super) git_task: Option<Task<()>>,
+    pub(super) pinned_apps_cache: Vec<PinnedAppRecord>,
+    pub(super) pinned_apps_project: Option<Option<String>>,
+    pub(super) pinned_apps_task: Option<Task<()>>,
     pub(super) comment_line: Option<(usize, u32)>,
     pub(super) comment_input: Entity<InputState>,
     pub(super) ask_input: Entity<InputState>,
@@ -103,19 +107,30 @@ impl AgentRightPane {
 
         let subscriptions = vec![
             cx.observe_in(&state, window, |this, state, window, cx| {
-                let (pending, keep_browser) = state.update(cx, |s, _| {
+                let (pending, preview_visible, preview_tab_open) = state.update(cx, |s, _| {
                     let pending = s.pending_preview_url.take();
-                    let keep = pending.is_some()
+                    let tab_open = s.right_pane_tabs.contains(&RightPaneLens::Preview)
+                        || s.right_pane_lens == RightPaneLens::Preview;
+                    let visible = pending.is_some()
                         || (s.window_mode == sage_domain::chat::WorkbenchWindowMode::Agent
                             && s.right_pane_open
                             && s.right_pane_lens == RightPaneLens::Preview);
-                    (pending, keep)
+                    (pending, visible, tab_open)
                 });
                 if let Some(url) = pending {
+                    this.cancel_browser_idle_sleep();
                     this.open_preview_url(url, window, cx);
-                } else if !keep_browser && this.browser.is_some() {
-                    // Unmount & reap headless Chromium even when the right pane is hidden.
+                } else if preview_visible {
+                    this.cancel_browser_idle_sleep();
+                    if let Some(browser) = &this.browser {
+                        browser.update(cx, |b, cx| b.set_visible(true, cx));
+                    }
+                } else if !preview_tab_open {
+                    this.browser_idle_task = None;
                     this.browser = None;
+                } else if let Some(browser) = &this.browser {
+                    browser.update(cx, |b, cx| b.set_visible(false, cx));
+                    this.schedule_browser_idle_sleep(cx);
                 }
                 cx.notify();
             }),
@@ -192,6 +207,7 @@ impl AgentRightPane {
         Self {
             state,
             browser: None,
+            browser_idle_task: None,
             scope: ChangeScope::ThisChat,
             open_popover: None,
             split_diff_override: None,
@@ -199,6 +215,8 @@ impl AgentRightPane {
             selected_change_idx: 0,
             last_change_count: 0,
             diff_cache: None,
+            diff_prepared: None,
+            diff_list_state: ListState::new(0, ListAlignment::Top, px(240.0)),
             diff_requested_key: None,
             diff_loading: false,
             diff_task: None,
@@ -207,6 +225,9 @@ impl AgentRightPane {
             file_loading: false,
             file_task: None,
             git_task: None,
+            pinned_apps_cache: Vec::new(),
+            pinned_apps_project: None,
+            pinned_apps_task: None,
             comment_line: None,
             comment_input,
             ask_input,
@@ -215,6 +236,32 @@ impl AgentRightPane {
             artifact_editor,
             _subscriptions: subscriptions,
         }
+    }
+
+    fn cancel_browser_idle_sleep(&mut self) {
+        self.browser_idle_task = None;
+    }
+
+    fn schedule_browser_idle_sleep(&mut self, cx: &mut Context<Self>) {
+        if self.browser_idle_task.is_some() || self.browser.is_none() {
+            return;
+        }
+        self.browser_idle_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_secs(BROWSER_IDLE_SLEEP_SECS))
+                .await;
+            let _ = this.update(cx, |pane, cx| {
+                pane.browser_idle_task = None;
+                let s = pane.state.read(cx);
+                let visible = s.window_mode == sage_domain::chat::WorkbenchWindowMode::Agent
+                    && s.right_pane_open
+                    && s.right_pane_lens == RightPaneLens::Preview;
+                if !visible {
+                    pane.browser = None;
+                    cx.notify();
+                }
+            });
+        }));
     }
 
     pub(super) fn effective_split(&self, expanded: bool) -> bool {
@@ -231,21 +278,6 @@ impl AgentRightPane {
 
     pub(super) fn is_git_refreshing(&self) -> bool {
         self.git_task.is_some()
-    }
-
-    pub(super) fn clear_diff_cache(&mut self) {
-        self.diff_cache = None;
-        self.diff_requested_key = None;
-        self.diff_loading = false;
-        self.diff_task = None;
-    }
-
-    pub(super) fn set_file_cache(
-        &mut self,
-        next: Option<(CacheKey, Result<FilePeekContent, String>)>,
-        cx: &mut Context<Self>,
-    ) {
-        drop_cached_file_image(std::mem::replace(&mut self.file_cache, next), cx);
     }
 
     pub(super) fn artifact_toast(
@@ -266,7 +298,9 @@ impl AgentRightPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<BrowserPane> {
+        self.cancel_browser_idle_sleep();
         if let Some(browser) = &self.browser {
+            browser.update(cx, |b, cx| b.set_visible(true, cx));
             return browser.clone();
         }
         let state = self.state.clone();
@@ -291,12 +325,17 @@ impl Render for AgentRightPane {
         let changes = if lens == RightPaneLens::Changes {
             let list = changes::collect_changes(self.state.read(cx), self.scope);
             self.sync_active_diff(&list, cx);
+            let split = self.effective_split(expanded);
+            self.sync_diff_prepared(split);
             list
         } else {
             Vec::new()
         };
         if lens == RightPaneLens::File {
             self.sync_active_file(cx);
+        }
+        if lens == RightPaneLens::NewTab {
+            self.sync_pinned_apps_async(cx);
         }
         if lens == RightPaneLens::Artifacts {
             let active = self.resolve_active_artifact(cx).map(|(cid, art)| {
@@ -376,51 +415,4 @@ impl Render for AgentRightPane {
             })
             .when_some(floating_ask, |d, pill| d.child(pill))
     }
-}
-
-pub(super) fn split_path(path: &str) -> (&str, &str) {
-    path.rsplit_once('/')
-        .map_or((path, ""), |(dir, file)| (file, dir))
-}
-
-pub(super) fn icon_btn(
-    id: impl Into<ElementId>,
-    icon: IconName,
-    sz: f32,
-    fg: Hsla,
-    hover_bg: Hsla,
-) -> Stateful<Div> {
-    div()
-        .id(id)
-        .size(px(28.0))
-        .flex_shrink_0()
-        .rounded(px(7.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .hover(move |h| h.bg(hover_bg))
-        .child(Icon::new(icon).size(px(sz)).text_color(fg))
-}
-
-pub(super) fn empty_state(icon: IconName, msg: &'static str, p: &SagePalette) -> Div {
-    v_flex()
-        .flex_1()
-        .size_full()
-        .items_center()
-        .justify_center()
-        .gap(px(8.0))
-        .p(px(20.0))
-        .child(Icon::new(icon).size(px(20.0)).text_color(p.text_muted))
-        .child(div().text_xs().text_color(p.text_muted).child(msg))
-}
-
-pub(super) fn notice_row(msg: &str, p: &SagePalette) -> AnyElement {
-    div()
-        .px(px(12.0))
-        .py(px(14.0))
-        .text_xs()
-        .text_color(p.text_muted)
-        .child(msg.to_owned())
-        .into_any_element()
 }

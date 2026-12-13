@@ -1,13 +1,14 @@
 //! Syntax-highlighted code editor tab backed by `gpui_component::input::Editor`.
 //!
-//! Coordinates `EditorState`, cursor sync to `WorkbenchState::active_file_line_col`,
-//! keyboard shortcuts (`Ctrl+F`, `Ctrl+G`, `Ctrl+S`, `Esc`), async I/O (`code_tab_io`),
-//! and toolbar / floating Find & Replace / Go-to-Line chrome (`code_tab_bar`).
+//! Emits local `CodeTabEvent::CursorChanged` to `EditorView` (zero `WorkbenchState::notify()`
+//! storm on cursor movement), preserves in-flight dirty edits across async saves, and supports
+//! save-conflict Overwrite (`Keep mine`) via `sage_editor::rebase_buffer`.
 
 use std::ops::Range;
 
 use gpui::{
-    App, Context, Entity, Global, KeyBinding, Subscription, Task, Window, actions, div, prelude::*,
+    App, Context, Entity, EventEmitter, Global, KeyBinding, Subscription, Task, Window, actions,
+    div, prelude::*,
 };
 use gpui_component::input::{
     EditorState, GutterDecorationCollection, InputEvent, InputState, RangeDecorationCollection,
@@ -19,7 +20,8 @@ use sage_domain::resource::ResourceRef;
 use crate::state::WorkbenchState;
 
 use super::code_tab_bar::{
-    infer_language, read_editor_prefs, render_code_body, render_conflict_banner, render_toolbar,
+    infer_language, read_editor_prefs, render_code_body, render_conflict_banner,
+    render_revert_confirm_banner, render_toolbar,
 };
 use super::code_tab_find::render_floating_find;
 use super::tab_strip::open_tab_for_project;
@@ -30,6 +32,10 @@ actions!(
     sage_code_editor,
     [FindInFile, GoToLine, SaveFile, CloseFindBar]
 );
+
+pub(super) enum CodeTabEvent {
+    CursorChanged(usize, usize),
+}
 
 struct CodeEditorKeybindingsRegistered;
 
@@ -86,9 +92,12 @@ pub(super) struct CodeTabView {
     pub(super) active_match_idx: usize,
     pub(super) saved_content: String,
     pub(super) doc_base: Option<DocumentVersion>,
+    pub(super) conflict_disk: Option<DocumentVersion>,
     pub(super) doc_line_ending: String,
     pub(super) doc_revision: u64,
+    pub(super) edit_seq: u64,
     pub(super) conflict_message: Option<String>,
+    pub(super) confirm_revert: bool,
     pub(super) language: &'static str,
     pub(super) dirty: bool,
     pub(super) saving: bool,
@@ -105,8 +114,11 @@ pub(super) struct CodeTabView {
     pub(super) load_task: Option<Task<()>>,
     pub(super) save_task: Option<Task<()>>,
     pub(super) gutter_task: Option<Task<()>>,
+    pub(super) find_debounce_task: Option<Task<()>>,
     _subs: Vec<Subscription>,
 }
+
+impl EventEmitter<CodeTabEvent> for CodeTabView {}
 
 impl CodeTabView {
     pub(super) fn new(
@@ -149,6 +161,8 @@ impl CodeTabView {
 
         let editor_sub = cx.subscribe(&editor, |this, editor, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) && !this.loading {
+                this.edit_seq = this.edit_seq.wrapping_add(1);
+                this.confirm_revert = false;
                 let current = editor.read(cx).value();
                 let next_dirty = this.conflict_message.is_some()
                     || current.as_ref() != this.saved_content.as_str();
@@ -157,7 +171,7 @@ impl CodeTabView {
                     this.sync_tab_dirty(next_dirty, cx);
                 }
                 if this.find_open {
-                    this.recompute_matches(cx);
+                    this.schedule_recompute_matches(cx);
                 }
                 cx.notify();
             }
@@ -217,9 +231,12 @@ impl CodeTabView {
             active_match_idx: 0,
             saved_content: String::new(),
             doc_base: None,
+            conflict_disk: None,
             doc_line_ending: "none".into(),
             doc_revision: 0,
+            edit_seq: 0,
             conflict_message: None,
+            confirm_revert: false,
             language,
             dirty: false,
             saving: false,
@@ -236,6 +253,7 @@ impl CodeTabView {
             load_task: None,
             save_task: None,
             gutter_task: None,
+            find_debounce_task: None,
             _subs: vec![
                 editor_sub,
                 cursor_sub,
@@ -280,6 +298,16 @@ impl CodeTabView {
         );
     }
 
+    pub(super) fn request_revert(&mut self, cx: &mut Context<Self>) {
+        self.confirm_revert = true;
+        cx.notify();
+    }
+
+    pub(super) fn cancel_revert(&mut self, cx: &mut Context<Self>) {
+        self.confirm_revert = false;
+        cx.notify();
+    }
+
     fn on_find_in_file(&mut self, _: &FindInFile, _: &mut Window, cx: &mut Context<Self>) {
         self.find_open = true;
         self.focus_find_pending = true;
@@ -298,7 +326,8 @@ impl CodeTabView {
     }
 
     fn on_close_find_bar(&mut self, _: &CloseFindBar, window: &mut Window, cx: &mut Context<Self>) {
-        if self.find_open || self.goto_open {
+        if self.find_open || self.goto_open || self.confirm_revert {
+            self.confirm_revert = false;
             self.close_overlays(cx);
             self.editor.update(cx, |ed, cx| ed.focus(window, cx));
         } else {
@@ -351,13 +380,14 @@ impl Render for CodeTabView {
 
         let palette = self.state.read(cx).palette();
         let toolbar = render_toolbar(self, palette, cx);
-        let conflict = self
-            .conflict_message
-            .clone()
-            .map(|msg| render_conflict_banner(msg, palette, cx));
+        let conflict = self.conflict_message.clone().map(|msg| {
+            render_conflict_banner(msg, self.conflict_disk.is_some(), self.saving, palette, cx)
+        });
+        let revert_confirm = self
+            .confirm_revert
+            .then(|| render_revert_confirm_banner(palette, cx));
         let overlay =
             (self.find_open || self.goto_open).then(|| render_floating_find(self, palette, cx));
-
         let body = render_code_body(self, palette);
 
         div()
@@ -373,6 +403,7 @@ impl Render for CodeTabView {
             .on_action(cx.listener(Self::on_close_find_bar))
             .child(toolbar)
             .when_some(conflict, |this, banner| this.child(banner))
+            .when_some(revert_confirm, |this, banner| this.child(banner))
             .child(
                 div()
                     .flex_1()

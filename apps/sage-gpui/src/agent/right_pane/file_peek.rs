@@ -1,8 +1,8 @@
-//! Read-only file peek (`R06`) for Agent Mode right pane.
+//! Virtualized read-only file peek (`R06`) for Agent Mode right pane.
 
 use gpui::{
     AnyElement, ClipboardItem, Context, ImageSource, InteractiveElement, IntoElement, ObjectFit,
-    ParentElement, StatefulInteractiveElement, Styled, div, img, prelude::*, px,
+    ParentElement, StatefulInteractiveElement, Styled, div, img, prelude::*, px, uniform_list,
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{ActiveTheme as _, Icon, IconName, h_flex, v_flex};
@@ -14,8 +14,6 @@ use crate::editor::image_tab::{
 use crate::theme::SagePalette;
 
 use super::{AgentRightPane, FilePeekContent, LoadedImagePeek, empty_state, icon_btn, notice_row};
-
-const MAX_PREVIEW_LINES: usize = 600;
 
 pub(super) fn render_file_peek(
     pane: &AgentRightPane,
@@ -126,81 +124,73 @@ pub(super) fn render_file_peek(
                 .child("Open in Editor"),
         );
 
-    if let Some(Ok(FilePeekContent::Image(peek))) = pane.file_cache.as_ref().map(|(_, r)| r) {
-        return v_flex()
-            .flex_1()
-            .min_h_0()
-            .overflow_hidden()
-            .child(header)
-            .child(render_image_peek(peek, p))
-            .into_any_element();
-    }
-
-    let mut lines: Vec<AnyElement> = Vec::new();
-    match pane.file_cache.as_ref().map(|(_, r)| r) {
-        Some(Ok(FilePeekContent::Text(text))) => {
-            let total = text.lines().count();
-            for (idx, line) in text.lines().take(MAX_PREVIEW_LINES).enumerate() {
-                lines.push(
-                    h_flex()
-                        .w_full()
-                        .pr(px(12.0))
-                        .font_family(mono.clone())
-                        .text_size(px(11.5))
-                        .line_height(px(20.0))
-                        .child(
-                            div()
-                                .w(px(38.0))
-                                .pr(px(12.0))
-                                .flex_shrink_0()
-                                .text_right()
-                                .text_color(p.text_dim)
-                                .child((idx + 1).to_string()),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_color(p.text_body)
-                                .child(line.to_owned()),
-                        )
-                        .into_any_element(),
-                );
-            }
-            if total > MAX_PREVIEW_LINES {
-                let msg = format!(
-                    "Showing first {MAX_PREVIEW_LINES} of {total} lines · Open in Editor for full."
-                );
-                lines.push(notice_row(&msg, p));
-            }
+    let body: AnyElement = match pane.file_cache.as_ref().map(|(_, r)| r) {
+        Some(Ok(FilePeekContent::Image(peek))) => render_image_peek(peek, p),
+        Some(Ok(FilePeekContent::Text { lines, max_chars })) => {
+            let line_count = lines.len();
+            let lines_arc = lines.clone();
+            let palette = *p;
+            let mono_row = mono.clone();
+            let min_w = (*max_chars as f32 * 7.2 + 80.0).max(400.0);
+            let list_el = uniform_list("rp-file-peek-list", line_count, move |range, _, _| {
+                range
+                    .map(|idx| {
+                        let line = lines_arc.get(idx).cloned().unwrap_or_default();
+                        h_flex()
+                            .w_full()
+                            .h(px(20.0))
+                            .pr(px(12.0))
+                            .font_family(mono_row.clone())
+                            .text_size(px(11.5))
+                            .line_height(px(20.0))
+                            .child(
+                                div()
+                                    .w(px(42.0))
+                                    .pr(px(12.0))
+                                    .flex_shrink_0()
+                                    .text_right()
+                                    .text_color(palette.text_dim)
+                                    .child((idx + 1).to_string()),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .whitespace_nowrap()
+                                    .text_color(palette.text_body)
+                                    .child(line),
+                            )
+                            .into_any_element()
+                    })
+                    .collect()
+            })
+            .size_full();
+            div()
+                .id("rp-file-peek-hscroll")
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .py(px(6.0))
+                .overflow_x_scrollbar()
+                .child(div().min_w(px(min_w)).w_full().h_full().child(list_el))
+                .into_any_element()
         }
-        Some(Ok(FilePeekContent::Image(_))) => {}
-        Some(Err(err)) => lines.push(notice_row(&format!("Unable to read file: {err}"), p)),
-        None => lines.push(notice_row(
+        Some(Err(err)) => notice_row(&format!("Unable to read file: {err}"), p),
+        None => notice_row(
             if is_image {
                 "Loading image preview..."
             } else {
                 "Loading file preview..."
             },
             p,
-        )),
-    }
+        ),
+    };
 
     v_flex()
         .flex_1()
         .min_h_0()
         .overflow_hidden()
         .child(header)
-        .child(
-            v_flex()
-                .id("rp-file-peek-scroll")
-                .flex_1()
-                .min_h_0()
-                .py(px(8.0))
-                .overflow_y_scrollbar()
-                .children(lines),
-        )
+        .child(body)
         .into_any_element()
 }
 

@@ -1,7 +1,8 @@
 //! Bounded-worker CDP navigation, viewport, click, scroll, external URL, and lifecycle actions.
 
-use gpui::{Context, Window};
+use gpui::{Context, KeyDownEvent, Window};
 
+use super::cdp_input::key_input_from_gpui;
 use super::fetch;
 use super::worker::{SessionWorker, ViewportSpec, WorkerBatch, WorkerCommand};
 use super::{BrowserPane, DeviceViewport, EngineSurface, LiveFrame};
@@ -163,10 +164,32 @@ impl BrowserPane {
         cx.notify();
     }
 
-    pub(super) fn dispatch_scroll(&mut self, dy: f64, _cx: &mut Context<Self>) {
+    pub(super) fn dispatch_scroll(
+        &mut self,
+        x: f64,
+        y: f64,
+        dx: f64,
+        dy: f64,
+        _cx: &mut Context<Self>,
+    ) {
         if let Some(worker) = &self.worker {
-            worker.submit_scroll(self.nav_seq, dy);
+            worker.submit_scroll(self.nav_seq, x, y, dx, dy);
         }
+    }
+
+    pub(super) fn dispatch_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        if !self.is_live() || self.menu_open || self.autofill_open {
+            return false;
+        }
+        let Some(spec) = key_input_from_gpui(ev) else {
+            return false;
+        };
+        let seq = self.bump_nav_seq();
+        if let Some(worker) = &self.worker {
+            worker.submit_command(seq, WorkerCommand::Key(spec));
+        }
+        cx.notify();
+        true
     }
 
     pub(super) fn stop_live_engine(&mut self, cx: &mut Context<Self>) {
@@ -192,14 +215,15 @@ impl BrowserPane {
         self.worker_seq = self.worker_seq.wrapping_add(1);
         let worker_id = self.worker_seq;
         let svg_renderer = cx.svg_renderer();
-        let (worker, rx) = match SessionWorker::spawn(worker_id, seq, url, viewport, svg_renderer) {
-            Ok(pair) => pair,
-            Err(err) => {
-                self.replace_surface(EngineSurface::Idle, cx);
-                self.toast(err, true, cx);
-                return;
-            }
-        };
+        let (worker, rx) =
+            match SessionWorker::spawn(worker_id, seq, url, viewport, self.visible, svg_renderer) {
+                Ok(pair) => pair,
+                Err(err) => {
+                    self.replace_surface(EngineSurface::Idle, cx);
+                    self.toast(err, true, cx);
+                    return;
+                }
+            };
         self.worker = Some(worker);
         self.worker_task = Some(cx.spawn(async move |this, cx| {
             while let Some(batch) = rx.recv().await {
@@ -234,10 +258,12 @@ impl BrowserPane {
         {
             self.replace_surface(EngineSurface::Fallback { state, engine_note }, cx);
         }
-        if let Some((seq, frame)) = batch.frame
-            && self.nav_seq == seq
-        {
-            self.apply_live_frame(frame, cx);
+        if let Some((seq, frame)) = batch.frame {
+            if self.nav_seq == seq {
+                self.apply_live_frame(frame, cx);
+            } else if seq == 0 && matches!(self.surface, EngineSurface::Live(_)) {
+                self.replace_surface(EngineSurface::Live(frame), cx);
+            }
         }
         if let Some((seq, count)) = batch.find
             && self.find_seq == seq

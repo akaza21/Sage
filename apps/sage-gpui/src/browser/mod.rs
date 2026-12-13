@@ -2,6 +2,7 @@
 
 mod actions;
 mod autofill;
+mod cdp_input;
 mod cdp_ws;
 mod chromium;
 mod chromium_launch;
@@ -17,13 +18,12 @@ mod worker;
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AppContext as _, Bounds, Context, Entity, Image, ImageFormat, InteractiveElement as _,
-    IntoElement, KeyDownEvent, MouseButton, ParentElement, Pixels, Render, RenderImage, Styled,
-    Subscription, SvgRenderer, Task, Window, div, prelude::FluentBuilder as _,
+    AppContext as _, Bounds, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    KeyDownEvent, MouseButton, ParentElement, Pixels, Render, Styled, Subscription, Task, Window,
+    div, prelude::FluentBuilder as _,
 };
 use gpui_component::{
     input::{InputEvent, InputState},
@@ -33,6 +33,7 @@ use sage_workbench_store::PinnedAppRecord;
 
 use crate::runtime::{OriginCredential, exact_autofill_origin};
 use crate::state::WorkbenchState;
+use cdp_input::LiveFrame;
 use fetch::PreviewState;
 use worker::SessionWorker;
 
@@ -73,33 +74,6 @@ impl DeviceViewport {
             Self::Desktop => None,
             Self::Tablet | Self::Mobile => Some(self.dimensions(rotated).0 as f32),
         }
-    }
-}
-
-pub(super) struct LiveFrame {
-    pub image: Arc<RenderImage>,
-    pub title: String,
-    pub url: String,
-    pub can_go_back: bool,
-    pub can_go_forward: bool,
-    pub viewport_width: u32,
-    pub viewport_height: u32,
-}
-
-impl LiveFrame {
-    fn decode(s: chromium::FrameSnapshot, svg: &SvgRenderer) -> Result<Self, String> {
-        let image = Image::from_bytes(ImageFormat::Png, s.png_bytes)
-            .to_image_data(svg.clone())
-            .map_err(|e| format!("Screenshot decode failed: {e}"))?;
-        Ok(Self {
-            image,
-            title: s.title,
-            url: s.url,
-            can_go_back: s.can_go_back,
-            can_go_forward: s.can_go_forward,
-            viewport_width: s.viewport_width,
-            viewport_height: s.viewport_height,
-        })
     }
 }
 
@@ -161,6 +135,8 @@ pub struct BrowserPane {
     pub(super) autofill_error: Option<String>,
     pub(super) autofill_url: Option<String>,
     pub(super) autofill_task: Option<Task<()>>,
+    pub(super) preview_focus: FocusHandle,
+    pub(super) visible: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -276,6 +252,8 @@ impl BrowserPane {
             autofill_error: None,
             autofill_url: None,
             autofill_task: None,
+            preview_focus: cx.focus_handle(),
+            visible: true,
             _subscriptions: vec![
                 url_sub,
                 find_sub,
@@ -291,6 +269,17 @@ impl BrowserPane {
 
     pub(super) fn is_live(&self) -> bool {
         self.worker.is_some()
+    }
+
+    pub(crate) fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        if self.visible == visible {
+            return;
+        }
+        self.visible = visible;
+        if let Some(worker) = &self.worker {
+            worker.submit_command(self.nav_seq, worker::WorkerCommand::SetScreencast(visible));
+        }
+        cx.notify();
     }
 
     pub(crate) fn tab_title(&self) -> Option<&str> {
