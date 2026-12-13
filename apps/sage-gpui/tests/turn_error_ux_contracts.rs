@@ -1,0 +1,158 @@
+//! Black-box contract tests for semantic turn error classification and calm UI formatting.
+//!
+//! Contracts locked in:
+//! 1. Parent-shutdown / stopped-by-Sage / user-cancelled turns classify as `Interrupted` with
+//!    Sentence-case human titles (`"Interrupted when Sage closed"` / `"Stopped"`) and never raw
+//!    lowercase technical strings, while preserving raw diagnostic text for `"Details"`.
+//! 2. Auth (`AuthRequired` / 401 / expired token) and quota (`UsageLimit` / 429 with optional
+//!    `resets_at_ms`) classify into `AuthRequired` and `RateLimited` with actionable hints.
+//! 3. Process crashes, timeouts, protocol failures, and unknown errors classify as `Failure` with
+//!    Sentence-case titles and preserve the exact raw diagnostic message in `details`.
+
+use sage_acp_protocol::lifecycle::TurnTerminalReason;
+use sage_acp_store::TurnTerminalReasonProjection;
+use sage_gpui::agent::error_format::{
+    TurnErrorSeverity, format_reset_countdown, format_turn_error,
+};
+
+fn reason(
+    kind: TurnTerminalReason,
+    message: Option<&str>,
+    remediation: Option<&str>,
+    resets_at_ms: Option<i64>,
+) -> TurnTerminalReasonProjection {
+    TurnTerminalReasonProjection {
+        kind,
+        message: message.map(str::to_owned),
+        remediation: remediation.map(str::to_owned),
+        resets_at_ms,
+    }
+}
+
+#[test]
+fn interrupted_and_cancelled_turns_classify_calmly_and_preserve_details() {
+    let sage_closed_cases = [
+        "harness process was stopped by Sage before this turn finished",
+        "Sage closed before this turn finished",
+        "harness process stopped before this turn finished",
+        "harness process was terminated by Sage",
+    ];
+    for raw in sage_closed_cases {
+        let proj = reason(TurnTerminalReason::Other, Some(raw), None, None);
+        let out = format_turn_error(Some(&proj), None, false, 1_000_000);
+        assert_eq!(out.severity, TurnErrorSeverity::Interrupted);
+        assert_eq!(out.title, "Interrupted when Sage closed");
+        assert!(out.title.chars().next().is_some_and(char::is_uppercase));
+        assert_eq!(out.body, None);
+        assert_eq!(out.details.as_deref(), Some(raw));
+        assert!(!out.show_open_settings);
+    }
+
+    let user_cancel = reason(TurnTerminalReason::CancelledByUser, None, None, None);
+    let stopped = format_turn_error(Some(&user_cancel), None, true, 1_000_000);
+    assert_eq!(stopped.severity, TurnErrorSeverity::Interrupted);
+    assert_eq!(stopped.title, "Stopped");
+    assert_eq!(stopped.body, None);
+
+    let raw_cancelled = format_turn_error(None, Some("request cancelled by client"), false, 0);
+    assert_eq!(raw_cancelled.severity, TurnErrorSeverity::Interrupted);
+    assert_eq!(raw_cancelled.title, "Stopped");
+    assert_eq!(
+        raw_cancelled.details.as_deref(),
+        Some("request cancelled by client")
+    );
+}
+
+#[test]
+fn auth_rate_limit_and_runtime_failures_classify_accurately() {
+    let now_ms = 1_700_000_000_000_i64;
+
+    // Auth required via structured reason and raw error text.
+    for (proj, item) in [
+        (
+            Some(reason(
+                TurnTerminalReason::AuthRequired,
+                Some("oauth token expired"),
+                None,
+                None,
+            )),
+            None,
+        ),
+        (None, Some("HTTP 401 unauthorized: please sign in again")),
+    ] {
+        let out = format_turn_error(proj.as_ref(), item, false, now_ms);
+        assert_eq!(out.severity, TurnErrorSeverity::AuthRequired);
+        assert_eq!(out.title, "Sign-in required");
+        assert!(out.show_open_settings);
+        assert!(out.details.is_some());
+    }
+
+    // Rate limit with reset timestamp formats countdown cleanly.
+    let quota = reason(
+        TurnTerminalReason::UsageLimit,
+        Some("429 too many requests"),
+        None,
+        Some(now_ms + 90 * 60 * 1_000),
+    );
+    let limited = format_turn_error(Some(&quota), None, false, now_ms);
+    assert_eq!(limited.severity, TurnErrorSeverity::RateLimited);
+    assert_eq!(limited.title, "Usage limit reached");
+    assert_eq!(limited.body.as_deref(), Some("Resets in 1h 30m."));
+    assert_eq!(limited.details.as_deref(), Some("429 too many requests"));
+    assert_eq!(
+        format_reset_countdown(now_ms + 30_000, now_ms),
+        "Resets in less than a minute."
+    );
+
+    // Runtime crashes, timeouts, protocol failures, and unknown raw errors.
+    let cases = [
+        (
+            TurnTerminalReason::HarnessExited,
+            "harness process exited with code 137",
+            "Agent process exited",
+            "exit code 137",
+            false,
+        ),
+        (
+            TurnTerminalReason::Timeout,
+            "harness process exceeded its shutdown deadline",
+            "Request timed out",
+            "too long",
+            false,
+        ),
+        (
+            TurnTerminalReason::ProtocolError,
+            "harness process stream failed before a clean exit",
+            "Connection interrupted",
+            "stream ended",
+            false,
+        ),
+        (
+            TurnTerminalReason::RefusedVersion,
+            "harness reported protocol version 0.1",
+            "Unsupported harness version",
+            "Settings",
+            true,
+        ),
+        (
+            TurnTerminalReason::Other,
+            "PromptSendError { error: Operation(Recovery) }",
+            "Turn couldn't finish",
+            "unexpected error",
+            false,
+        ),
+    ];
+    for (kind, raw, expected_title, body_needle, expect_settings) in cases {
+        let proj = reason(kind, Some(raw), None, None);
+        let out = format_turn_error(Some(&proj), None, false, now_ms);
+        assert_eq!(out.severity, TurnErrorSeverity::Failure);
+        assert_eq!(out.title, expected_title);
+        assert!(
+            out.body.as_deref().is_some_and(|b| b.contains(body_needle)),
+            "expected body to contain {body_needle:?}, got {:?}",
+            out.body
+        );
+        assert_eq!(out.details.as_deref(), Some(raw));
+        assert_eq!(out.show_open_settings, expect_settings);
+    }
+}

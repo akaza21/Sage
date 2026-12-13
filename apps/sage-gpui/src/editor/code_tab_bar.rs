@@ -11,6 +11,7 @@ use gpui_component::{Disableable as _, IconName, Sizable as _, h_flex};
 use sage_domain::editor::FileDiff;
 use sage_workbench_store::{EditorSettings, EditorValue};
 
+use crate::agent::{render_calm_banner_strip, render_calm_error_card};
 use crate::theme::SagePalette;
 
 use super::code_tab::CodeTabView;
@@ -126,15 +127,13 @@ pub(super) fn render_code_body(view: &CodeTabView, palette: SagePalette) -> AnyE
             .p_6()
             .child(
                 div()
+                    .w_full()
                     .max_w(px(460.0))
-                    .p_4()
-                    .rounded_md()
-                    .bg(palette.danger_surface)
-                    .border_1()
-                    .border_color(palette.danger)
-                    .text_sm()
-                    .text_color(palette.text_primary)
-                    .child(format!("Unable to open file: {err}")),
+                    .child(render_calm_error_card(
+                        "Unable to open file",
+                        Some(err.as_str()),
+                        &palette,
+                    )),
             )
             .into_any_element()
     } else if view.loading {
@@ -173,45 +172,41 @@ pub(super) fn render_conflict_banner(
     cx: &mut Context<CodeTabView>,
 ) -> AnyElement {
     let eid = cx.entity_id();
-    h_flex()
-        .px_3()
-        .py_1p5()
-        .justify_between()
-        .gap_2()
-        .bg(palette.danger_surface)
-        .border_b_1()
-        .border_color(palette.danger)
-        .child(div().text_xs().text_color(palette.text_primary).child(msg))
+    let actions = h_flex()
+        .gap_1()
+        .flex_shrink_0()
+        .when(can_overwrite, |r| {
+            r.child(
+                Button::new(("code-overwrite-disk", eid))
+                    .xsmall()
+                    .primary()
+                    .disabled(saving)
+                    .label(if saving {
+                        "Overwriting…"
+                    } else {
+                        "Keep mine (Overwrite)"
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.overwrite_on_conflict(cx);
+                    })),
+            )
+        })
         .child(
-            h_flex()
-                .gap_1()
-                .flex_shrink_0()
-                .when(can_overwrite, |r| {
-                    r.child(
-                        Button::new(("code-overwrite-disk", eid))
-                            .xsmall()
-                            .primary()
-                            .disabled(saving)
-                            .label(if saving {
-                                "Overwriting…"
-                            } else {
-                                "Keep mine (Overwrite)"
-                            })
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.overwrite_on_conflict(cx);
-                            })),
-                    )
-                })
-                .child(
-                    Button::new(("code-reload-disk", eid))
-                        .xsmall()
-                        .ghost()
-                        .disabled(saving)
-                        .label("Reload from disk")
-                        .on_click(cx.listener(|this, _, _, cx| this.reload_from_disk(false, cx))),
-                ),
+            Button::new(("code-reload-disk", eid))
+                .xsmall()
+                .ghost()
+                .disabled(saving)
+                .label("Reload from disk")
+                .on_click(cx.listener(|this, _, _, cx| this.reload_from_disk(false, cx))),
         )
-        .into_any_element()
+        .into_any_element();
+    render_calm_banner_strip(
+        msg,
+        palette.warning.opacity(0.30),
+        palette.warning.opacity(0.90),
+        actions,
+        &palette,
+    )
 }
 
 pub(super) fn render_revert_confirm_banner(
@@ -219,40 +214,31 @@ pub(super) fn render_revert_confirm_banner(
     cx: &mut Context<CodeTabView>,
 ) -> AnyElement {
     let eid = cx.entity_id();
-    h_flex()
-        .px_3()
-        .py_1p5()
-        .justify_between()
-        .gap_2()
-        .bg(palette.danger_surface)
-        .border_b_1()
-        .border_color(palette.danger)
+    let actions = h_flex()
+        .gap_1()
+        .flex_shrink_0()
         .child(
-            div()
-                .text_xs()
-                .text_color(palette.text_primary)
-                .child("Discard unsaved edits and revert to disk?"),
+            Button::new(("code-revert-confirm", eid))
+                .xsmall()
+                .danger()
+                .label("Discard & Revert")
+                .on_click(cx.listener(|this, _, _, cx| this.reload_from_disk(false, cx))),
         )
         .child(
-            h_flex()
-                .gap_1()
-                .flex_shrink_0()
-                .child(
-                    Button::new(("code-revert-confirm", eid))
-                        .xsmall()
-                        .danger()
-                        .label("Discard & Revert")
-                        .on_click(cx.listener(|this, _, _, cx| this.reload_from_disk(false, cx))),
-                )
-                .child(
-                    Button::new(("code-revert-cancel", eid))
-                        .xsmall()
-                        .ghost()
-                        .label("Cancel")
-                        .on_click(cx.listener(|this, _, _, cx| this.cancel_revert(cx))),
-                ),
+            Button::new(("code-revert-cancel", eid))
+                .xsmall()
+                .ghost()
+                .label("Cancel")
+                .on_click(cx.listener(|this, _, _, cx| this.cancel_revert(cx))),
         )
-        .into_any_element()
+        .into_any_element();
+    render_calm_banner_strip(
+        "Discard unsaved edits and revert to disk?".to_owned(),
+        palette.danger.opacity(0.28),
+        palette.danger.opacity(0.85),
+        actions,
+        &palette,
+    )
 }
 
 /// Computes Git gutter decorations in a single O(N) pass over `content` line offsets.

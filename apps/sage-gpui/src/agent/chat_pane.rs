@@ -7,6 +7,7 @@ mod approval_ui;
 mod cards;
 pub mod display_prefs;
 mod draft;
+pub mod error_format;
 mod file_edits;
 pub mod format;
 mod header;

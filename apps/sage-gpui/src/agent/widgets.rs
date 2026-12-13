@@ -1,7 +1,7 @@
-//! Shared Agent Mode transcript widgets: flat tool rows (with muted non-alarming
-//! tool errors) and terminal failure banners.
+//! Shared Agent Mode & Workbench calm widgets: flat tool rows with muted non-alarming errors,
+//! calm Linear dark error cards, and calm semantic header strips.
 
-use gpui::{FontWeight, IntoElement, ParentElement, Styled, div, prelude::*, px};
+use gpui::{AnyElement, FontWeight, Hsla, IntoElement, ParentElement, Styled, div, prelude::*, px};
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use sage_acp_protocol::lifecycle::ToolState;
 use sage_acp_store::ToolPresentation;
@@ -78,54 +78,105 @@ pub(crate) fn render_tool_row(
         })
 }
 
-pub(crate) fn render_failure_banner(
-    message: &str,
-    hint: Option<&str>,
+/// Reusable calm Linear dark error card (`surface_elevated` + `danger.opacity(0.28)` hairline).
+pub(crate) fn render_calm_error_card(
+    title: &str,
+    detail: Option<&str>,
     palette: &SagePalette,
-) -> impl IntoElement {
+) -> AnyElement {
     v_flex()
         .w_full()
         .min_w_0()
         .overflow_hidden()
-        .p(px(12.0))
+        .px(px(12.0))
+        .py(px(10.0))
         .gap(px(4.0))
         .rounded(px(10.0))
-        .bg(palette.danger_surface)
+        .bg(palette.surface_elevated)
         .border_1()
-        .border_color(palette.danger)
+        .border_color(palette.danger.opacity(0.28))
         .child(
             h_flex()
                 .w_full()
                 .min_w_0()
                 .items_start()
-                .gap(px(8.0))
+                .gap(px(9.0))
                 .child(
                     div().pt(px(2.0)).flex_shrink_0().child(
-                        Icon::new(IconName::TriangleAlert)
+                        Icon::new(IconName::CircleAlert)
                             .size(px(14.0))
-                            .text_color(palette.danger),
+                            .text_color(palette.danger.opacity(0.85)),
                     ),
+                )
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(3.0))
+                        .child(
+                            div()
+                                .w_full()
+                                .min_w_0()
+                                .whitespace_normal()
+                                .text_size(px(12.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(palette.text_primary)
+                                .child(title.to_owned()),
+                        )
+                        .when_some(detail, |col, text| {
+                            col.child(
+                                div()
+                                    .w_full()
+                                    .min_w_0()
+                                    .whitespace_normal()
+                                    .text_size(px(12.0))
+                                    .line_height(px(17.0))
+                                    .text_color(palette.text_secondary)
+                                    .child(text.to_owned()),
+                            )
+                        }),
+                ),
+        )
+        .into_any_element()
+}
+
+/// Calm single-line editor/workbench banner strip (`surface_elevated` + soft semantic hairline).
+pub(crate) fn render_calm_banner_strip(
+    message: String,
+    border_color: Hsla,
+    icon_color: Hsla,
+    actions: AnyElement,
+    palette: &SagePalette,
+) -> AnyElement {
+    h_flex()
+        .px_3()
+        .py_1p5()
+        .justify_between()
+        .gap_2()
+        .bg(palette.surface_elevated)
+        .border_b_1()
+        .border_color(border_color)
+        .child(
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .items_center()
+                .gap(px(7.0))
+                .child(
+                    Icon::new(IconName::CircleAlert)
+                        .size(px(13.0))
+                        .text_color(icon_color)
+                        .flex_shrink_0(),
                 )
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
-                        .whitespace_normal()
                         .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(palette.danger)
-                        .child(message.to_owned()),
+                        .text_color(palette.text_primary)
+                        .child(message),
                 ),
         )
-        .when_some(hint, |d, h| {
-            d.child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .whitespace_normal()
-                    .text_xs()
-                    .text_color(palette.text_secondary)
-                    .child(h.to_owned()),
-            )
-        })
+        .child(actions)
+        .into_any_element()
 }

@@ -232,7 +232,7 @@ impl Render for AnnotationComposerView {
             );
 
         let (mic_bg, mic_fg, mic_lbl) = if dictating {
-            (p.danger_surface, p.danger, "Listening")
+            (p.accent_surface, p.accent_text, "Listening")
         } else {
             (p.fill_soft, p.text_secondary, "Dictate")
         };

@@ -3,6 +3,7 @@
 pub(crate) mod chat_pane;
 mod composer;
 mod drag;
+mod error_banner;
 mod right_pane;
 mod sidebar;
 mod widgets;
@@ -25,7 +26,7 @@ use crate::theme::SagePalette;
 use self::chat_pane::ChatPane;
 pub use self::chat_pane::{
     ApprovalOptionSpec, FollowBottomState, annotations, build_approval_options,
-    build_user_input_answers, display_prefs as transcript_display_prefs,
+    build_user_input_answers, display_prefs as transcript_display_prefs, error_format,
     format as transcript_format, selectable_md,
 };
 pub use self::composer::dispatch::resolve_composer_slash_commands;
@@ -33,12 +34,13 @@ pub use self::composer::{
     composer_bar_harnesses, ranked_slash_entries, split_voice_display_segments,
     voice_active_word_color,
 };
+use self::error_banner::{TurnErrorBannerProps, render_turn_error_banner};
 use self::right_pane::AgentRightPane;
 pub use self::right_pane::artifact_model as artifact_surface;
 pub(crate) use self::right_pane::collect_chat_artifacts;
 use self::sidebar::AgentSidebar;
 pub use self::sidebar::equalizer_bar_frames;
-pub(crate) use self::widgets::{render_failure_banner, render_tool_row};
+pub(crate) use self::widgets::{render_calm_banner_strip, render_calm_error_card, render_tool_row};
 
 const ICON_RAIL_PX: f32 = 48.0;
 const SIDEBAR_NARROW_CAP_PX: f32 = 256.0;

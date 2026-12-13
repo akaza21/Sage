@@ -6,15 +6,17 @@ use std::collections::{HashMap, HashSet};
 
 use gpui::{Entity, IntoElement, ParentElement, Styled, hsla, px};
 use gpui_component::{Icon, IconName, h_flex, v_flex};
+use sage_acp_protocol::lifecycle::TurnState;
 use sage_acp_store::{ItemContent, ItemProjection, PlanEntryState, TurnProjection};
 use sage_ui_model::TurnViewModel;
 
-use super::super::render_failure_banner;
+use super::super::{TurnErrorBannerProps, render_turn_error_banner};
 use super::ChatPane;
 use super::display_prefs::{
     collapsed_turn_summary_label, is_working_item_visible, render_collapsed_turn_header,
     should_collapse_completed_turn,
 };
+use super::error_format::format_turn_error;
 use super::file_edits::{FileEditsProps, render_file_edits_card};
 use super::format::{collect_turn_file_changes, format_work_duration};
 use super::images_strip::{ViewedImagesProps, render_viewed_images_section};
@@ -309,26 +311,41 @@ pub(super) fn render_turn(
         }
     }
 
-    if vm.failed || vm.failure_item_id.is_some() {
-        let msg = vm
+    let show_terminal_banner = vm.failed
+        || vm.failure_item_id.is_some()
+        || vm.stopped
+        || (vm.terminal && turn.state != TurnState::Completed && turn.terminal_reason.is_some());
+    if show_terminal_banner {
+        let item_error = vm
             .failure_item_id
             .as_ref()
             .and_then(|id| by_id.get(id.as_str()))
             .and_then(|&(_, i)| match &i.content {
-                ItemContent::Error { message, .. } => Some(message.as_str().to_owned()),
+                ItemContent::Error { message, .. } => Some(message.as_str()),
                 _ => None,
-            })
-            .or_else(|| {
-                turn.terminal_reason
-                    .as_ref()
-                    .and_then(|r| r.message.clone())
-            })
-            .unwrap_or_else(|| "Turn failed.".into());
-        let hint = turn
-            .terminal_reason
-            .as_ref()
-            .and_then(|r| r.remediation.as_deref());
-        col = col.child(render_failure_banner(&msg, hint, palette));
+            });
+        let formatted = format_turn_error(
+            turn.terminal_reason.as_ref(),
+            item_error,
+            vm.stopped,
+            sage_core::time::now_millis(),
+        );
+        let err_key = format!("{slot_tag}-err-{}", turn.id.as_str());
+        let details_expanded = pane_ref.expanded_turns.contains(&err_key);
+        col = col.child(render_turn_error_banner(
+            &TurnErrorBannerProps {
+                slot_tag,
+                turn_id: turn.id.as_str(),
+                formatted: &formatted,
+                details_expanded,
+                retry_prompt: first_prompt_text,
+                chat_id: ctx.chat_id,
+                can_retry: !ctx.chat_running && vm.terminal,
+            },
+            pane,
+            &pane_ref.state,
+            palette,
+        ));
     } else if vm.running && vm.final_answer_id.is_none() {
         let working_text = format_work_duration(turn.created_at, sage_core::time::now_millis())
             .map_or_else(|| "Working…".to_owned(), |dur| format!("Working for {dur}"));
