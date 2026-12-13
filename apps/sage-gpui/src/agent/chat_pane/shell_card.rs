@@ -20,6 +20,7 @@ pub(super) struct ShellRowProps<'a> {
     pub item_id: &'a str,
     pub label: &'a str,
     pub summary: Option<&'a str>,
+    pub output_summary: Option<&'a str>,
     pub exit_code: Option<i32>,
     pub output_head: Option<&'a str>,
     pub output_tail: Option<&'a str>,
@@ -39,6 +40,7 @@ pub(super) fn render_shell_row(
         item_id,
         label,
         summary,
+        output_summary,
         exit_code,
         output_head,
         output_tail,
@@ -47,8 +49,22 @@ pub(super) fn render_shell_row(
         shell_expanded,
         shimmer_phase,
     } = *props;
-    let body = format_shell_output(output_head, output_tail, summary, output_omitted_lines);
+    let body = format_shell_output(
+        output_head,
+        output_tail,
+        summary.or(output_summary),
+        output_omitted_lines,
+    );
     let has_body = !body.is_empty();
+    let (first_cmd_line, is_multiline) = {
+        let mut lines = label.lines().map(str::trim).filter(|l| !l.is_empty());
+        match (lines.next(), lines.next()) {
+            (Some(first), Some(_)) => (format!("$ {first} …"), true),
+            (Some(first), None) => (format!("$ {first}"), false),
+            (None, _) => ("$ (command)".to_owned(), false),
+        }
+    };
+    let expandable = has_body || is_multiline;
     let live = is_tool_live(tool_state);
     let (dot_color, status_label) = shell_status(exit_code, tool_state, palette);
     let hover = palette.row_hover;
@@ -65,14 +81,6 @@ pub(super) fn render_shell_row(
         palette.text_secondary
     };
 
-    let first_cmd_line = {
-        let mut lines = label.lines().map(str::trim).filter(|l| !l.is_empty());
-        match (lines.next(), lines.next()) {
-            (Some(first), Some(_)) => format!("$ {first} …"),
-            (Some(first), None) => format!("$ {first}"),
-            (None, _) => "$ (command)".to_owned(),
-        }
-    };
     let header = h_flex()
         .id(SharedString::from(key))
         .h(px(26.0))
@@ -81,7 +89,7 @@ pub(super) fn render_shell_row(
         .items_center()
         .overflow_hidden()
         .rounded(px(6.0))
-        .when(has_body, |row| {
+        .when(expandable, |row| {
             row.cursor_pointer()
                 .hover(move |s| s.bg(hover))
                 .on_click(move |_, _, cx| {
@@ -131,7 +139,7 @@ pub(super) fn render_shell_row(
                     .child(status_label),
             )
         })
-        .when(has_body, |d| {
+        .when(expandable, |d| {
             d.child(
                 Icon::new(if shell_expanded {
                     IconName::ChevronDown
@@ -146,22 +154,36 @@ pub(super) fn render_shell_row(
     v_flex()
         .gap(px(3.0))
         .child(header)
-        .when(has_body && shell_expanded, |d| {
-            d.child(
-                div()
-                    .ml(px(14.0))
-                    .px(px(10.0))
-                    .py(px(7.0))
-                    .rounded(px(8.0))
-                    .bg(palette.window)
-                    .border_1()
-                    .border_color(palette.hairline)
-                    .font_family(MONO_FONT_FAMILY)
-                    .text_size(px(11.5))
-                    .line_height(px(17.0))
-                    .text_color(palette.text_muted)
-                    .child(body),
-            )
+        .when(expandable && shell_expanded, |d| {
+            let mut drawer = v_flex()
+                .ml(px(14.0))
+                .px(px(10.0))
+                .py(px(7.0))
+                .gap(px(6.0))
+                .rounded(px(8.0))
+                .bg(palette.window)
+                .border_1()
+                .border_color(palette.hairline)
+                .font_family(MONO_FONT_FAMILY)
+                .text_size(px(11.5))
+                .line_height(px(17.0));
+            if is_multiline {
+                drawer = drawer.child(
+                    div()
+                        .whitespace_normal()
+                        .text_color(palette.text_secondary)
+                        .child(label.trim().to_owned()),
+                );
+            }
+            if has_body {
+                drawer = drawer.child(
+                    div()
+                        .whitespace_normal()
+                        .text_color(palette.text_muted)
+                        .child(body),
+                );
+            }
+            d.child(drawer)
         })
         .into_any_element()
 }

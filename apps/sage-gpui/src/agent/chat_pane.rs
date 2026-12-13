@@ -2,6 +2,7 @@
 
 mod approval;
 mod approval_card;
+mod approval_ui;
 mod cards;
 mod draft;
 mod file_edits;
@@ -16,6 +17,8 @@ mod rollup;
 mod shell_card;
 mod shimmer;
 mod subagent_view;
+mod tool_extra;
+mod tool_net_rows;
 mod tool_rows;
 mod turn;
 mod turn_items;
@@ -32,10 +35,10 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::v_flex;
 
+use sage_domain::chat::WorkbenchWindowMode;
+
+use self::approval::latest_pending_permission_item;
 pub use self::approval::{ApprovalOptionSpec, build_approval_options};
-use self::approval::{
-    deny_and_send_alternative, latest_pending_permission, latest_pending_permission_item,
-};
 use self::draft::{DraftViewProps, render_draft_view};
 pub use self::header::FollowBottomState;
 use self::header::{FindMatch, render_find_bar, render_header};
@@ -47,6 +50,7 @@ use self::return_banner::{
 };
 use self::shimmer::shimmer_phase_now;
 use self::subagent_view::render_subagent_transcript_view;
+pub(crate) use self::tool_extra::resolve_subagent_child_binding;
 use super::composer::ComposerView;
 use super::{ChatSlot, resolve_slot_chat_id};
 use crate::state::{ActiveOverlay, WorkbenchState};
@@ -101,6 +105,10 @@ impl ChatPane {
 
         let state_sub = cx.observe_in(&state, window, |this, st, win, cx| {
             let snap = st.read(cx);
+            if snap.window_mode != WorkbenchWindowMode::Agent {
+                this.shimmer_task = None;
+                return;
+            }
             let is_split =
                 snap.split_chats.is_some() && f32::from(win.viewport_size().width) >= 1080.0;
             let cid = resolve_slot_chat_id(snap, this.slot);
@@ -168,23 +176,6 @@ impl ChatPane {
             _subscriptions: vec![state_sub, find_sub, approval_sub],
         }
     }
-
-    fn submit_pending_approval_alternative(&mut self, win: &mut Window, cx: &mut Context<Self>) {
-        if self.submit_pending_question_answer(win, cx) {
-            return;
-        }
-        let target = {
-            let s = self.state.read(cx);
-            let chat_id = resolve_slot_chat_id(s, self.slot);
-            chat_id
-                .as_deref()
-                .and_then(|id| s.chat_pages.get(id))
-                .and_then(latest_pending_permission)
-        };
-        if let Some(target) = target {
-            deny_and_send_alternative(&self.state, &target, &self.approval_input, win, cx);
-        }
-    }
 }
 
 impl Render for ChatPane {
@@ -193,7 +184,8 @@ impl Render for ChatPane {
         let slot_tag = self.slot.tag();
         let find_query = self.find_input.read(cx).value().trim().to_lowercase();
 
-        let viewport_w = f32::from(window.viewport_size().width);
+        let viewport = window.viewport_size();
+        let (viewport_w, viewport_h) = (f32::from(viewport.width), f32::from(viewport.height));
         let (chat_id, revision, is_split, show_find) = {
             let s = self.state.read(cx);
             let cid = resolve_slot_chat_id(s, self.slot);
@@ -247,10 +239,11 @@ impl Render for ChatPane {
 
         let has_live_work = {
             let s = self.state.read(cx);
-            chat_id
-                .as_deref()
-                .and_then(|id| s.chat_pages.get(id))
-                .is_some_and(chat_has_live_work)
+            s.window_mode == WorkbenchWindowMode::Agent
+                && chat_id
+                    .as_deref()
+                    .and_then(|id| s.chat_pages.get(id))
+                    .is_some_and(chat_has_live_work)
         };
         self.sync_shimmer_timer(has_live_work, cx);
         let shimmer_phase = if has_live_work {
@@ -362,8 +355,8 @@ impl Render for ChatPane {
         } else {
             render_draft_view(&draft_props, &self.state, &self.composer, &palette)
         };
-        let overview_el =
-            owns_overview.then(|| render_chat_overview_overlay(&self.state, slot_tag, palette, cx));
+        let overview_el = owns_overview
+            .then(|| render_chat_overview_overlay(&self.state, slot_tag, viewport_h, palette, cx));
         let (focus_st, focus_cid) = (self.state.clone(), chat_id);
         v_flex()
             .id(SharedString::from(format!("chat-pane-{slot_tag}")))

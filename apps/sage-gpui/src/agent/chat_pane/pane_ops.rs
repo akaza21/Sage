@@ -1,13 +1,95 @@
-//! Chat-pane Find match cache and navigation helpers extracted from `chat_pane.rs`.
+//! Chat-pane Find match cache, navigation, approval shortcut, and shimmer timer helpers.
 
-use gpui::Context;
+use std::time::Duration;
+
+use gpui::{Context, Window};
+use sage_domain::chat::WorkbenchWindowMode;
 
 use super::ChatPane;
+use super::approval::{deny_and_send_alternative, latest_pending_permission};
 use super::header::collect_find_matches;
 use super::items::FindHighlight;
+use super::return_banner::chat_has_live_work;
+use crate::agent::resolve_slot_chat_id;
 use crate::state::LoadedChat;
 
 impl ChatPane {
+    pub(super) fn submit_pending_approval_alternative(
+        &mut self,
+        win: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.submit_pending_question_answer(win, cx) {
+            return;
+        }
+        let target = {
+            let s = self.state.read(cx);
+            let chat_id = resolve_slot_chat_id(s, self.slot);
+            chat_id
+                .as_deref()
+                .and_then(|id| s.chat_pages.get(id))
+                .and_then(latest_pending_permission)
+        };
+        if let Some(target) = target {
+            deny_and_send_alternative(&self.state, &target, &self.approval_input, win, cx);
+        }
+    }
+
+    pub(super) fn sync_shimmer_timer(&mut self, live: bool, cx: &mut Context<Self>) {
+        if live {
+            if self.shimmer_task.is_none() {
+                self.shimmer_task = Some(cx.spawn(async move |this, cx| {
+                    loop {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(60))
+                            .await;
+                        let keep = this
+                            .update(cx, |pane, cx| {
+                                let s = pane.state.read(cx);
+                                let in_agent = s.window_mode == WorkbenchWindowMode::Agent;
+                                let cid = resolve_slot_chat_id(s, pane.slot);
+                                let still_live = in_agent
+                                    && cid
+                                        .as_deref()
+                                        .and_then(|id| s.chat_pages.get(id))
+                                        .is_some_and(chat_has_live_work);
+                                if still_live {
+                                    cx.notify();
+                                } else {
+                                    pane.shimmer_task = None;
+                                }
+                                still_live
+                            })
+                            .unwrap_or(false);
+                        if !keep {
+                            break;
+                        }
+                    }
+                }));
+            }
+        } else {
+            self.shimmer_task = None;
+        }
+    }
+
+    pub(super) fn clear_transient_state(&mut self) {
+        self.expanded_thoughts.clear();
+        self.expanded_prompts.clear();
+        self.expanded_shells.clear();
+        self.expanded_diffs.clear();
+        self.expanded_tool_groups.clear();
+        self.collapsed_live_tool_groups.clear();
+        self.collapsed_image_strips.clear();
+        self.image_cache.clear();
+        self.image_cache_order.clear();
+        self.question_choices.clear();
+        self.question_inputs.clear();
+        self.question_input_subs.clear();
+        self.selected_approval_idx = 0;
+        self.last_approval_request_id = None;
+        self.follow_bottom.reset();
+    }
+
     pub(super) fn step_find_match(&mut self, delta: isize, cx: &mut Context<Self>) {
         let total = self.find_matches.len();
         if total == 0 {

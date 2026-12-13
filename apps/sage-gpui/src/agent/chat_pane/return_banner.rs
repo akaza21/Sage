@@ -1,7 +1,6 @@
 //! Return-to-origin-thread pill banner and turn-scroll helper for `ChatPane`.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use gpui::{
     AnyElement, App, Context, Entity, Image, InteractiveElement as _, IntoElement, MouseButton,
@@ -10,16 +9,17 @@ use gpui::{
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, h_flex, v_flex};
+use sage_acp_store::ItemContent;
 use sage_domain::harness::HarnessBrand;
 
 use super::ChatPane;
 use super::approval::latest_pending_permission_item;
 use super::approval_card::render_docked_approval_card;
-use super::images_strip::{collect_turn_images, resolve_cached_image};
+use super::approval_ui::pending_permission_count;
+use super::images_strip::{collect_turn_images, resolve_cached_data_url, resolve_cached_image};
 use super::turn::render_turn;
 use super::turn_items::TurnRenderCtx;
 use super::user_bubble::render_pending_followup_bubble;
-use crate::agent::resolve_slot_chat_id;
 use crate::state::{LoadedChat, WorkbenchState};
 use crate::theme::SagePalette;
 
@@ -45,7 +45,8 @@ pub(super) fn render_loaded_chat_body(
         props.active_item_idx,
     );
     let slot_tag = pane_ref.slot.tag();
-    let per_turn_images: Vec<Vec<_>> = {
+    type TurnAttachmentSources = Vec<Vec<(String, String)>>;
+    let (per_turn_images, per_turn_att_sources): (Vec<Vec<_>>, TurnAttachmentSources) = {
         let s = pane_ref.state.read(cx);
         let Some(chat) = chat_id.and_then(|id| s.chat_pages.get(id)) else {
             return div().into_any_element();
@@ -56,9 +57,25 @@ pub(super) fn render_loaded_chat_body(
             .zip(chat.page.turns.as_slice().iter())
             .rev()
             .map(|(vm, proj)| {
-                collect_turn_images(proj.items.as_slice(), vm.attachment_item_ids.as_slice())
+                let imgs =
+                    collect_turn_images(proj.items.as_slice(), vm.attachment_item_ids.as_slice());
+                let atts = vm
+                    .attachment_item_ids
+                    .iter()
+                    .filter_map(|aid| {
+                        let item = proj.items.as_slice().iter().find(|it| &it.id == aid)?;
+                        let ItemContent::Image { data_url, .. } = &item.content else {
+                            return None;
+                        };
+                        Some((
+                            format!("att-img-{}", aid.as_str()),
+                            data_url.as_str().to_owned(),
+                        ))
+                    })
+                    .collect();
+                (imgs, atts)
             })
-            .collect()
+            .unzip()
     };
     let per_turn_resolved: Vec<Vec<Option<Arc<Image>>>> = per_turn_images
         .iter()
@@ -68,12 +85,25 @@ pub(super) fn render_loaded_chat_body(
                 .collect()
         })
         .collect();
+    let per_turn_attachments: Vec<Vec<Option<Arc<Image>>>> = per_turn_att_sources
+        .iter()
+        .map(|atts| {
+            atts.iter()
+                .map(|(key, url)| resolve_cached_data_url(pane_ref, key, url))
+                .collect()
+        })
+        .collect();
     let state_snap = pane_ref.state.read(cx);
     let Some(chat) = chat_id.and_then(|id| state_snap.chat_pages.get(id)) else {
         return div().into_any_element();
     };
     let chat_running = chat.view.cancellable_turn_id.is_some();
     let pending_approval = latest_pending_permission_item(chat);
+    let pending_count = if pending_approval.is_some() {
+        pending_permission_count(chat)
+    } else {
+        0
+    };
     let mut scroll = v_flex()
         .id(SharedString::from(format!("chat-scroll-{slot_tag}")))
         .size_full()
@@ -97,6 +127,7 @@ pub(super) fn render_loaded_chat_body(
     {
         let viewed_images = &per_turn_images[display_idx];
         let resolved_images = &per_turn_resolved[display_idx];
+        let resolved_attachments = &per_turn_attachments[display_idx];
         scroll = scroll.child(
             div()
                 .flex_shrink_0()
@@ -118,6 +149,8 @@ pub(super) fn render_loaded_chat_body(
                         shimmer_phase: props.shimmer_phase,
                         viewed_images,
                         resolved_images,
+                        resolved_attachments,
+                        turn_items: proj.items.as_slice(),
                     },
                     palette,
                     pane,
@@ -213,7 +246,13 @@ pub(super) fn render_loaded_chat_body(
             col.child(strip)
         })
         .when_some(pending_approval, |col, item| {
-            col.child(render_docked_approval_card(pane_ref, item, pane, palette))
+            col.child(render_docked_approval_card(
+                pane_ref,
+                item,
+                pending_count,
+                pane,
+                palette,
+            ))
         })
         .child(pane_ref.composer.clone())
         .into_any_element()
@@ -301,23 +340,28 @@ pub(super) fn chat_has_live_work(chat: &LoadedChat) -> bool {
 pub(super) fn render_chat_overview_overlay(
     state: &Entity<WorkbenchState>,
     slot_tag: &str,
+    viewport_h: f32,
     palette: SagePalette,
     cx: &App,
 ) -> AnyElement {
     let scrim_st = state.clone();
     let close_st = state.clone();
+    let max_h_px = (viewport_h - 104.0).clamp(220.0, 560.0);
     let pop = crate::shell::render_overview_popover(
         state,
         palette,
+        max_h_px,
         move |_, _, cx| {
             close_st.update(cx, |st, cx| st.dismiss_overview_for_active_turn(cx));
         },
         cx,
     );
+    let scrim_bg = gpui::hsla(0.0, 0.0, 0.0, if palette.is_dark { 0.16 } else { 0.06 });
     div()
         .id(SharedString::from(format!("overview-scrim-{slot_tag}")))
         .absolute()
         .inset_0()
+        .bg(scrim_bg)
         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
             cx.stop_propagation();
             scrim_st.update(cx, |st, cx| st.dismiss_overview_for_active_turn(cx));
@@ -332,59 +376,4 @@ pub(super) fn render_chat_overview_overlay(
                 .child(pop),
         )
         .into_any_element()
-}
-
-impl ChatPane {
-    pub(super) fn sync_shimmer_timer(&mut self, live: bool, cx: &mut Context<Self>) {
-        if live {
-            if self.shimmer_task.is_none() {
-                self.shimmer_task = Some(cx.spawn(async move |this, cx| {
-                    loop {
-                        cx.background_executor()
-                            .timer(Duration::from_millis(60))
-                            .await;
-                        let keep = this
-                            .update(cx, |pane, cx| {
-                                let s = pane.state.read(cx);
-                                let cid = resolve_slot_chat_id(s, pane.slot);
-                                let still_live = cid
-                                    .as_deref()
-                                    .and_then(|id| s.chat_pages.get(id))
-                                    .is_some_and(chat_has_live_work);
-                                if still_live {
-                                    cx.notify();
-                                } else {
-                                    pane.shimmer_task = None;
-                                }
-                                still_live
-                            })
-                            .unwrap_or(false);
-                        if !keep {
-                            break;
-                        }
-                    }
-                }));
-            }
-        } else {
-            self.shimmer_task = None;
-        }
-    }
-
-    pub(super) fn clear_transient_state(&mut self) {
-        self.expanded_thoughts.clear();
-        self.expanded_prompts.clear();
-        self.expanded_shells.clear();
-        self.expanded_diffs.clear();
-        self.expanded_tool_groups.clear();
-        self.collapsed_live_tool_groups.clear();
-        self.collapsed_image_strips.clear();
-        self.image_cache.clear();
-        self.image_cache_order.clear();
-        self.question_choices.clear();
-        self.question_inputs.clear();
-        self.question_input_subs.clear();
-        self.selected_approval_idx = 0;
-        self.last_approval_request_id = None;
-        self.follow_bottom.reset();
-    }
 }

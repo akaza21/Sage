@@ -13,7 +13,7 @@ use super::super::render_failure_banner;
 use super::ChatPane;
 use super::file_edits::{FileEditsProps, render_file_edits_card};
 use super::format::{collect_turn_file_changes, format_work_duration};
-use super::images_strip::{ViewedImagesProps, decode_data_url_image, render_viewed_images_section};
+use super::images_strip::{ViewedImagesProps, render_viewed_images_section};
 use super::items::AssistantMdProps;
 use super::rollup::{RollupRenderCtx, render_rollup};
 use super::shimmer::render_shimmer_text;
@@ -67,7 +67,7 @@ pub(super) fn render_turn(
             };
             let ext = media_type.as_str().rsplit('/').next().unwrap_or("png");
             let label = format!("image-{}.{ext}", idx + 1);
-            let decoded = decode_data_url_image(data_url.as_str());
+            let decoded = ctx.resolved_attachments.get(idx).cloned().flatten();
             let lightbox = LightboxImageItem {
                 label: label.clone(),
                 caption: "Attached image".to_owned(),
@@ -126,6 +126,7 @@ pub(super) fn render_turn(
         chat_id: ctx.chat_id,
         harness_brand: ctx.harness_brand,
         shimmer_phase: ctx.shimmer_phase,
+        turn_items: turn.items.as_slice(),
     };
     for wid in &vm.working_item_ids {
         if rolled_rest.contains(wid.as_str()) || vm.final_answer_id.as_ref() == Some(wid) {

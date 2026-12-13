@@ -333,8 +333,10 @@ impl RenderOnce for DiagramCard {
                 .child("Rendering diagram...")
                 .into_any_element(),
             EntryState::Ready(Ok(entry)) => {
+                const CHAT_COLUMN_DISPLAY_W: f32 = 680.0;
                 let (w, h) = (entry.width.max(1.0), entry.height.max(1.0));
-                let fit = (MAX_DISPLAY_W / w).min(MAX_DISPLAY_H / h).min(1.0);
+                let max_w = MAX_DISPLAY_W.min(CHAT_COLUMN_DISPLAY_W);
+                let fit = (max_w / w).min(MAX_DISPLAY_H / h).min(1.0);
                 let pic = img(ImageSource::Render(entry.render_image))
                     .w(px((w * fit).max(160.0)))
                     .h(px((h * fit).max(96.0)))

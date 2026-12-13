@@ -13,9 +13,14 @@ use super::overview_tasks::count_pill;
 use crate::state::{RightPaneLens, WorkbenchState};
 use crate::theme::SagePalette;
 
+pub(super) struct OverviewArtifactRow {
+    pub label: String,
+    pub lens: RightPaneLens,
+}
+
 pub(super) fn render_artifacts_section(
     state: &Entity<WorkbenchState>,
-    artifacts: &[String],
+    artifacts: &[OverviewArtifactRow],
     palette: SagePalette,
 ) -> impl IntoElement {
     let hover = palette.row_hover;
@@ -41,8 +46,14 @@ pub(super) fn render_artifacts_section(
                 .child(count_pill(artifacts.len().to_string(), palette)),
         );
 
-    for (idx, title) in artifacts.iter().enumerate() {
+    for (idx, row) in artifacts.iter().enumerate() {
         let st = state.clone();
+        let target_lens = row.lens;
+        let icon = if target_lens == RightPaneLens::Changes {
+            Icon::new(AssetIcon::FileDiff)
+        } else {
+            Icon::new(IconName::File)
+        };
         sec = sec.child(
             h_flex()
                 .id(SharedString::from(format!("ov-art-{idx}")))
@@ -56,14 +67,10 @@ pub(super) fn render_artifacts_section(
                 .on_click(move |_, _, cx| {
                     st.update(cx, |s, cx| {
                         s.dismiss_overview_for_active_turn(cx);
-                        s.open_right_pane_lens(RightPaneLens::Artifacts, cx);
+                        s.open_right_pane_lens(target_lens, cx);
                     });
                 })
-                .child(
-                    Icon::new(IconName::File)
-                        .size(px(12.5))
-                        .text_color(palette.text_muted),
-                )
+                .child(icon.size(px(12.5)).text_color(palette.text_muted))
                 .child(
                     div()
                         .flex_1()
@@ -71,7 +78,7 @@ pub(super) fn render_artifacts_section(
                         .truncate()
                         .text_size(px(12.0))
                         .text_color(palette.text_body)
-                        .child(title.clone()),
+                        .child(row.label.clone()),
                 ),
         );
     }

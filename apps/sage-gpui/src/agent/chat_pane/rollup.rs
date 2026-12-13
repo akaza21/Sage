@@ -9,13 +9,13 @@ use gpui::{
 use gpui_component::text::TextView;
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
-use sage_acp_store::ItemProjection;
+use sage_acp_store::{ItemContent, ItemProjection, ToolPresentation};
 use sage_domain::harness::HarnessBrand;
 use sage_ui_model::ToolRollupView;
 
 use super::ChatPane;
 use super::cards::{ToolGroupRenderCtx, render_tool_group};
-use super::format::{format_work_duration, group_tool_runs};
+use super::format::{ToolFamily, ToolRunGroup, format_work_duration, group_tool_runs};
 use super::shimmer::render_shimmer_text;
 use crate::theme::SagePalette;
 
@@ -124,6 +124,7 @@ pub(super) struct RollupRenderCtx<'a> {
     pub chat_id: Option<&'a str>,
     pub harness_brand: Option<HarnessBrand>,
     pub shimmer_phase: f32,
+    pub turn_items: &'a [ItemProjection],
 }
 
 pub(super) fn render_rollup(
@@ -147,6 +148,7 @@ pub(super) fn render_rollup(
         harness_brand: ctx.harness_brand,
         live: rollup.live,
         shimmer_phase: ctx.shimmer_phase,
+        turn_items: ctx.turn_items,
     };
     for (gidx, grp) in groups.iter().enumerate() {
         stack = stack.child(render_tool_group(
@@ -254,4 +256,57 @@ fn normalize_thought_summary(raw: &str) -> String {
         }
     }
     out.join("\n")
+}
+
+pub(super) fn family_icon(family: ToolFamily) -> AssetIcon {
+    match family {
+        ToolFamily::Shell => AssetIcon::Terminal,
+        ToolFamily::Explored => AssetIcon::Eye,
+        ToolFamily::Edited => AssetIcon::FileDiff,
+        ToolFamily::Web => AssetIcon::Globe,
+        ToolFamily::Mcp | ToolFamily::Other => AssetIcon::Wrench,
+        ToolFamily::Subagents => AssetIcon::Bot,
+    }
+}
+
+pub(super) fn group_summary_label(group: &ToolRunGroup<'_>, live: bool) -> String {
+    if live {
+        return match group.family {
+            ToolFamily::Edited => format!("Editing {} files…", group.items.len()),
+            ToolFamily::Explored => format!("Exploring {} files…", group.items.len()),
+            ToolFamily::Web => format!("Searching the web ({})…", group.items.len()),
+            ToolFamily::Shell => format!("Running {} commands…", group.items.len()),
+            ToolFamily::Subagents => format!("Running {} subagents…", group.items.len()),
+            ToolFamily::Mcp => format!("Calling {} MCP tools…", group.items.len()),
+            ToolFamily::Other => format!("Running {} tools…", group.items.len()),
+        };
+    }
+    if group.family == ToolFamily::Explored {
+        let (mut reads, mut searches) = (0usize, 0usize);
+        for item in &group.items {
+            if let ItemContent::ToolCall { presentation, .. } = &item.content {
+                match presentation {
+                    ToolPresentation::Read { .. } | ToolPresentation::ImageView { .. } => {
+                        reads += 1;
+                    }
+                    ToolPresentation::Search { .. } => searches += 1,
+                    _ => {}
+                }
+            }
+        }
+        return match (reads, searches) {
+            (r, s) if r > 0 && s > 0 => format!(
+                "Read {} {}, searched workspace",
+                r,
+                if r == 1 { "file" } else { "files" }
+            ),
+            (r, 0) if r > 0 => format!("Read {} {}", r, if r == 1 { "file" } else { "files" }),
+            (0, s) if s > 0 => format!(
+                "Searched workspace ({s} {})",
+                if s == 1 { "query" } else { "queries" }
+            ),
+            _ => group.family.group_label(group.items.len()),
+        };
+    }
+    group.family.group_label(group.items.len())
 }

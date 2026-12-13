@@ -29,6 +29,33 @@ pub enum ToolRollupFamily {
     Other,
 }
 
+impl ToolRollupFamily {
+    pub(crate) fn rollup_label(self, live: bool, count: usize, fallback: &str) -> String {
+        match self {
+            Self::Edit => if live {
+                "Editing files"
+            } else {
+                "Edited files"
+            }
+            .into(),
+            Self::Explore => if live {
+                "Exploring files"
+            } else {
+                "Explored files"
+            }
+            .into(),
+            Self::WebSearch => if live {
+                "Searching the web"
+            } else {
+                "Searched the web"
+            }
+            .into(),
+            Self::Subagent if count > 1 => format!("Ran {count} subagents"),
+            _ => fallback.to_owned(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolRollupView {
@@ -134,7 +161,9 @@ fn turn_items_signature(turn: &sage_acp_store::TurnProjection) -> u64 {
             .hash(&mut h);
         std::mem::discriminant(&item.content).hash(&mut h);
         match &item.content {
-            ItemContent::Text { text, .. } => text.as_str().len().hash(&mut h),
+            ItemContent::Text { text, .. } | ItemContent::UserPrompt { text } => {
+                text.as_str().len().hash(&mut h)
+            }
             ItemContent::ThoughtSummary { summary } => summary.as_str().len().hash(&mut h),
             ItemContent::Plan { entries } => entries.as_slice().len().hash(&mut h),
             _ => {}
@@ -173,7 +202,7 @@ impl ChatViewModelCache {
         let mut next_cache = HashMap::with_capacity(count);
         let mut turns = Vec::with_capacity(count);
         for (idx, turn) in slice.iter().take(count).enumerate() {
-            let is_latest = idx + 1 == count;
+            let is_latest = idx == 0;
             let editing_files = is_editing_files(page, turn);
             let items_sig = turn_items_signature(turn);
             let view = match self.turn_cache.get(&turn.id) {
@@ -261,7 +290,7 @@ impl ChatViewModelCache {
         }
 
         let updated_turn = &page.turns.as_slice()[turn_index];
-        let is_latest = turn_index + 1 == turn_count;
+        let is_latest = turn_index == 0;
         let editing_files = is_editing_files(page, updated_turn);
         let items_sig = turn_items_signature(updated_turn);
         let updated_view = project_turn(updated_turn, editing_files, is_latest);
@@ -294,7 +323,7 @@ pub fn project_chat_page(page: &AcpChatPage) -> ChatViewModel {
         .iter()
         .take(count)
         .enumerate()
-        .map(|(idx, turn)| project_turn(turn, is_editing_files(page, turn), idx + 1 == count))
+        .map(|(idx, turn)| project_turn(turn, is_editing_files(page, turn), idx == 0))
         .collect();
     build_chat_view_model(page, turns)
 }

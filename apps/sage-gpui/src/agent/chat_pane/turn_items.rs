@@ -14,16 +14,18 @@ use sage_acp_store::{ItemContent, ItemProjection};
 use sage_domain::harness::HarnessBrand;
 
 use super::ChatPane;
-use super::approval::render_resolved_permission_pill;
+use super::approval_ui::render_resolved_permission_pill;
 use super::cards::{ToolItemProps, render_tool_item};
 use super::format::format_work_duration;
 use super::images_strip::CollectedImage;
 use super::items::{
-    AssistantMdProps, FindHighlight, render_assistant_footer, render_assistant_markdown,
-    render_info_pill, render_working_markdown,
+    AssistantMdProps, FindHighlight, match_pill, render_assistant_footer,
+    render_assistant_markdown, render_info_pill, render_working_markdown,
 };
 use super::rollup::render_thought;
 use super::subagent_view::{SubagentRowProps, render_subagent_row};
+use super::tool_extra::{render_compaction_notice, render_unsupported_pill};
+use super::user_bubble::{UserBubbleProps, render_user_bubble};
 use crate::mermaid::{has_mermaid_blocks, render_markdown_with_mermaid, split_mermaid_blocks};
 use crate::state::{ActiveOverlay, WorkbenchState};
 use crate::theme::SagePalette;
@@ -38,6 +40,8 @@ pub(super) struct TurnRenderCtx<'a> {
     pub shimmer_phase: f32,
     pub viewed_images: &'a [CollectedImage],
     pub resolved_images: &'a [Option<Arc<Image>>],
+    pub resolved_attachments: &'a [Option<Arc<Image>>],
+    pub turn_items: &'a [ItemProjection],
 }
 
 pub(super) fn render_compact_plan_proceed(
@@ -145,19 +149,22 @@ pub(super) fn render_working_item(
             palette,
             pane,
         ),
-        ItemContent::ToolCall { presentation, .. } => {
+        ItemContent::ToolCall {
+            presentation,
+            output_summary,
+            ..
+        } => {
             let sh_key = format!("{slot_tag}-sh-{}", item.id.as_str());
             let sh_open = pane_ref.expanded_shells.contains(&sh_key);
             render_tool_item(
                 &ToolItemProps {
                     slot_tag,
-                    item_id: item.id.as_str(),
+                    item,
                     chat_id: ctx.chat_id,
                     harness_brand: ctx.harness_brand,
-                    created_at: item.created_at,
-                    ended_at: item.terminal_at.unwrap_or(item.updated_at),
                     presentation,
-                    tool_state: item.tool_state,
+                    output_summary: output_summary.as_ref().map(|s| s.as_str()),
+                    turn_items: ctx.turn_items,
                     shell_expanded: sh_open,
                     shimmer_phase: ctx.shimmer_phase,
                 },
@@ -166,6 +173,33 @@ pub(super) fn render_working_item(
                 palette,
             )
         }
+        ItemContent::UserPrompt { text } => {
+            if text.as_str().trim().is_empty() {
+                return div().into_any_element();
+            }
+            let exp_key = format!("{slot_tag}-p-{}", item.id.as_str());
+            render_user_bubble(
+                &UserBubbleProps {
+                    slot_tag,
+                    item_id: item.id.as_str(),
+                    text: text.as_str(),
+                    created_at: item.created_at,
+                    expanded: pane_ref.expanded_prompts.contains(&exp_key),
+                    chat_id: ctx.chat_id,
+                    can_retry: false,
+                    hl,
+                    attached_images: &[],
+                },
+                pane,
+                pane_ref.state.clone(),
+                palette,
+            )
+            .into_any_element()
+        }
+        ItemContent::CompactionNotice {} => render_compaction_notice(palette),
+        ItemContent::Unsupported {
+            category, summary, ..
+        } => render_unsupported_pill(category.as_str(), summary.as_str(), palette),
         ItemContent::PermissionRequest { state, .. } => {
             if matches!(
                 state,
@@ -204,6 +238,11 @@ pub(super) fn render_working_item(
                 .or_else(|| agent_keys.as_slice().first().map(|k| k.as_str()));
             let dur =
                 format_work_duration(item.created_at, item.terminal_at.unwrap_or(item.updated_at));
+            let status_tag = if item.terminal_at.is_none() {
+                Some("running")
+            } else {
+                dur.as_deref()
+            };
             render_subagent_row(
                 &SubagentRowProps {
                     id: format!("sub-col-{slot_tag}-{}", item.id.as_str()),
@@ -212,7 +251,7 @@ pub(super) fn render_working_item(
                     child_thread_id: child_id,
                     role_label: role,
                     summary: summary.as_str(),
-                    status_tag: dur.as_deref(),
+                    status_tag,
                     brand: ctx.harness_brand,
                     model: None,
                 },
@@ -265,7 +304,16 @@ pub(super) fn render_working_md(
         if has_mermaid_blocks(&segs) {
             let id_pre = format!("wmd-{tag}-{id}");
             let h = (hl.is_match, hl.is_active);
-            return render_markdown_with_mermaid(&id_pre, segs, None, h, pane.state.clone(), p);
+            let md = render_markdown_with_mermaid(&id_pre, segs, None, h, pane.state.clone(), p);
+            if hl.is_match {
+                return v_flex()
+                    .w_full()
+                    .gap(px(4.0))
+                    .child(h_flex().child(match_pill(hl.is_active, p)))
+                    .child(md)
+                    .into_any_element();
+            }
+            return md;
         }
     }
     render_working_markdown(tag, id, text.to_owned(), hl, p)
