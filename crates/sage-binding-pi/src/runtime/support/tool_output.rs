@@ -61,6 +61,7 @@ impl PiRuntime {
         name: String,
         path: Option<String>,
         command: Option<String>,
+        detail: Option<String>,
         resources: &dyn ResourceMapper,
     ) -> Result<AdapterEvent, AdapterRuntimeError> {
         let id = external("piItemId", external_id.clone())?;
@@ -72,7 +73,13 @@ impl PiRuntime {
             }
             _ => path,
         });
-        let payload = tool_start_payload(name, path.as_deref(), command.as_deref(), resources)?;
+        let payload = tool_start_payload(
+            name,
+            path.as_deref(),
+            command.as_deref(),
+            detail.as_deref(),
+            resources,
+        )?;
         self.cache_tool(external_id, payload.clone(), false)?;
         self.item(
             id,
@@ -137,21 +144,35 @@ pub(super) fn tool_start_payload(
     name: String,
     path: Option<&str>,
     command: Option<&str>,
+    detail: Option<&str>,
     resources: &dyn ResourceMapper,
 ) -> Result<NormalizedPayload, AdapterRuntimeError> {
     let mut execution = ToolExecution::default();
+    let roots = resources.lexical_roots();
+    let sanitize_input = |raw: &str| {
+        sage_acp_core::sanitize_command_summary_with_roots(raw, &roots)
+            .ok()
+            .filter(|s| !s.as_str().trim().is_empty())
+    };
     let (category, label, locations, input_summary) = if let Some((server, tool)) =
         super::identity::parse_mcp_tool(&name)
         && let Ok(server_text) = SafeText::new("mcpServer", server)
     {
         execution.mcp_server = Some(Box::new(server_text));
-        (ToolCategory::Mcp, tool.to_owned(), Default::default(), None)
+        let input_summary = detail.and_then(sanitize_input);
+        (
+            ToolCategory::Mcp,
+            tool.to_owned(),
+            Default::default(),
+            input_summary,
+        )
     } else {
         let category = match name.as_str() {
             "read" => ToolCategory::Read,
             "edit" | "write" => ToolCategory::Edit,
-            "bash" | "powershell" => ToolCategory::Execute,
-            "grep" | "find" | "ls" => ToolCategory::Search,
+            "bash" | "powershell" | "codemode" => ToolCategory::Execute,
+            "grep" | "find" | "ls" | "tool_search" => ToolCategory::Search,
+            "ask_question" => ToolCategory::Think,
             _ => ToolCategory::Other,
         };
 
@@ -175,7 +196,12 @@ pub(super) fn tool_start_payload(
             }) => Some(resource.relative_path.as_str()),
             _ => None,
         };
-        let label = tool_label(&name, shown);
+        let input_summary = match category {
+            ToolCategory::Execute => command.or(detail).and_then(sanitize_input),
+            ToolCategory::Search | ToolCategory::Think => detail.and_then(sanitize_input),
+            _ => None,
+        };
+        let label = tool_label(&name, shown, input_summary.as_ref().map(SafeText::as_str));
         let locations = match location {
             Some(location) => BoundedVec::<SafeResourceLocation, COMMAND_RESOURCE_LIMIT>::new(
                 "locations",
@@ -184,19 +210,13 @@ pub(super) fn tool_start_payload(
             .map_err(|_| AdapterRuntimeError::Frame)?,
             None => Default::default(),
         };
-
-        let roots = resources.lexical_roots();
-        let input_summary = command
-            .filter(|_| category == ToolCategory::Execute)
-            .and_then(|command| {
-                sage_acp_core::sanitize_command_summary_with_roots(command, &roots).ok()
-            });
         (category, label, locations, input_summary)
     };
     Ok(NormalizedPayload::ToolCall {
         execution,
         category,
-        label: SafeText::new("toolLabel", label).map_err(|_| AdapterRuntimeError::Frame)?,
+        label: sage_acp_core::normalized_label_text::<512>("toolLabel", &label)
+            .map_err(|_| AdapterRuntimeError::Frame)?,
         input_summary,
         output_summary: None,
         locations,
@@ -204,15 +224,45 @@ pub(super) fn tool_start_payload(
     })
 }
 
-fn tool_label(name: &str, path: Option<&str>) -> String {
-    let (verb, target) = match name {
-        "read" => ("Read", "a file"),
-        "edit" => ("Edited", "a file"),
-        "write" => ("Wrote", "a file"),
-        "grep" | "find" => ("Searched", "files"),
-        "ls" => ("Listed", "a folder"),
-        "bash" | "powershell" => return "Shell command".into(),
-        _ => return name.into(),
-    };
-    format!("{verb} {}", path.unwrap_or(target))
+fn first_non_empty_line(s: &str) -> &str {
+    s.lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("")
+}
+
+fn tool_label(name: &str, path: Option<&str>, input: Option<&str>) -> String {
+    let input_line = input.map(first_non_empty_line).filter(|s| !s.is_empty());
+    match name {
+        "read" => format!("Read {}", path.unwrap_or("a file")),
+        "edit" => format!("Edited {}", path.unwrap_or("a file")),
+        "write" => format!("Wrote {}", path.unwrap_or("a file")),
+        "grep" => match (input_line, path) {
+            (Some(pat), Some(p)) => format!("Search {pat} in {p}"),
+            (Some(pat), None) => format!("Search {pat}"),
+            (None, Some(p)) => format!("Searched {p}"),
+            (None, None) => "Searched files".into(),
+        },
+        "find" => match (input_line, path) {
+            (Some(pat), Some(p)) => format!("Find {pat} in {p}"),
+            (Some(pat), None) => format!("Find {pat}"),
+            (None, Some(p)) => format!("Searched {p}"),
+            (None, None) => "Searched files".into(),
+        },
+        "ls" => format!("Listed {}", path.unwrap_or("a folder")),
+        "tool_search" => match input_line {
+            Some(q) => format!("Search tools: {q}"),
+            None => "Search tools".into(),
+        },
+        "codemode" => match input_line {
+            Some(line) => format!("codemode: {line}"),
+            None => "Run codemode".into(),
+        },
+        "ask_question" => "Ask user".into(),
+        "bash" | "powershell" => match input_line {
+            Some(cmd) => cmd.to_owned(),
+            None => "Shell command".into(),
+        },
+        _ => name.into(),
+    }
 }

@@ -33,6 +33,7 @@ mod permission_text;
 mod permissions;
 mod structural_tools;
 mod terminal;
+mod tool_classify;
 mod tool_execution;
 mod tool_input;
 mod tool_ledger_ops;

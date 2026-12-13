@@ -312,3 +312,69 @@ fn system_init_surfaces_failed_mcp_servers_needs_auth_and_plugin_errors_as_notic
     assert!(got[1].1.contains("github") && got[1].1.contains("needs sign-in"));
     assert!(got[2].1.contains("acme-plugin") && got[2].1.contains("missing manifest"));
 }
+
+#[test]
+fn latest_claude_code_tools_classify_and_preserve_mcp_and_input_fields() {
+    let mut runtime = prompted();
+    let events = feed(
+        &mut runtime,
+        json!({
+            "type": "assistant",
+            "parent_tool_use_id": null,
+            "message": {
+                "id": "m-latest-tools",
+                "content": [
+                    {"type": "tool_use", "id": "t-ls", "name": "LS", "input": {"path": "/w/src"}},
+                    {"type": "tool_use", "id": "t-nb", "name": "NotebookRead", "input": {"notebook_path": "/w/nb.ipynb"}},
+                    {"type": "tool_use", "id": "t-out", "name": "BashOutput", "input": {"bash_id": "sh-9"}},
+                    {"type": "tool_use", "id": "t-kill", "name": "KillShell", "input": {"shell_id": "sh-9"}},
+                    {"type": "tool_use", "id": "t-todo", "name": "TodoRead", "input": {}},
+                    {"type": "tool_use", "id": "t-fetch", "name": "WebFetch", "input": {"url": "https://example.com/docs"}},
+                    {"type": "tool_use", "id": "t-mcp1", "name": "mcp__linear__list_issues", "input": {"team": "ENG"}},
+                    {"type": "mcp_tool_use", "id": "t-mcp2", "server_name": "github", "name": "get_pr", "input": {"number": 42}}
+                ]
+            }
+        }),
+    );
+    let rows: Vec<_> = events
+        .into_iter()
+        .filter_map(|e| match e {
+            AdapterEvent::Item {
+                payload:
+                    NormalizedPayload::ToolCall {
+                        category,
+                        label,
+                        input_summary,
+                        execution,
+                        ..
+                    },
+                ..
+            } => Some((
+                category,
+                label.as_str().to_owned(),
+                input_summary.map(|s| s.as_str().to_owned()),
+                execution.mcp_server.map(|s| s.as_str().to_owned()),
+            )),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rows.len(), 8, "{rows:?}");
+    assert_eq!(rows[0].0, ToolCategory::Search);
+    assert!(rows[0].1.starts_with("List "));
+    assert_eq!(rows[1].0, ToolCategory::Read);
+    assert_eq!(rows[2].0, ToolCategory::Read);
+    assert_eq!(rows[2].1, "Read task output sh-9");
+    assert_eq!(rows[3].0, ToolCategory::Execute);
+    assert_eq!(rows[3].1, "Stop task sh-9");
+    assert_eq!(rows[4].0, ToolCategory::Read);
+    assert_eq!(rows[5].0, ToolCategory::Fetch);
+    assert_eq!(rows[5].2.as_deref(), Some("https://example.com/docs"));
+    assert_eq!(rows[6].0, ToolCategory::Mcp);
+    assert_eq!(rows[6].1, "list_issues");
+    assert_eq!(rows[6].3.as_deref(), Some("linear"));
+    assert!(rows[6].2.as_deref().is_some_and(|s| s.contains("ENG")));
+    assert_eq!(rows[7].0, ToolCategory::Mcp);
+    assert_eq!(rows[7].1, "get_pr");
+    assert_eq!(rows[7].3.as_deref(), Some("github"));
+    assert!(rows[7].2.as_deref().is_some_and(|s| s.contains("42")));
+}

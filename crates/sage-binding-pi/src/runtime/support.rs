@@ -290,8 +290,9 @@ impl PiRuntime {
                 name,
                 path,
                 command,
+                detail,
             } => (
-                Some(self.tool_started(external_id, name, path, command, resources)?),
+                Some(self.tool_started(external_id, name, path, command, detail, resources)?),
                 None,
             ),
             AdapterOutput::ToolUpdated {

@@ -108,6 +108,15 @@ pub(super) fn function_call_output(
     lifecycle: ItemLifecycle,
 ) -> Result<ItemNormalization, IngressError> {
     let name = item.get("name").and_then(Value::as_str).map(sanitize);
+    let namespace = item
+        .get("namespace")
+        .and_then(Value::as_str)
+        .map(sanitize)
+        .filter(|ns| !ns.is_empty());
+    let display = match (namespace, name) {
+        (Some(ns), Some(n)) if !n.is_empty() => Some(format!("{ns}/{n}")),
+        (_, n) => n,
+    };
     let output = match item.get("output") {
         Some(Value::String(text)) => Some(text.clone()),
         Some(Value::Array(parts)) => Some(
@@ -129,7 +138,7 @@ pub(super) fn function_call_output(
         item,
         lifecycle,
         ToolCategory::Other,
-        &bounded_label(name.as_deref(), "Tool output"),
+        &bounded_label(display.as_deref(), "Tool output"),
         None,
         output.as_deref().and_then(bounded_output_summary),
     )

@@ -6,34 +6,54 @@ use crate::sdk::tools::{result_images, result_text};
 impl SdkBridge {
     pub(super) fn stream_tool_block_start(&mut self, event: &Value, inbound: &mut Inbound) {
         let block = &event["content_block"];
-        if block.get("type").and_then(Value::as_str) != Some("tool_use") {
+        let kind = block.get("type").and_then(Value::as_str);
+        if !matches!(kind, Some("tool_use" | "server_tool_use" | "mcp_tool_use")) {
             return;
         }
-        let (Some(id), Some(name)) = (
+        let (Some(id), Some(raw_name)) = (
             block.get("id").and_then(Value::as_str),
             block.get("name").and_then(Value::as_str),
         ) else {
             return;
         };
-        if matches!(
-            name,
+        let name = match (kind, block.get("server_name").and_then(Value::as_str)) {
+            (Some("mcp_tool_use"), Some(server))
+                if !server.is_empty() && !raw_name.starts_with("mcp__") =>
+            {
+                format!("mcp__{server}__{raw_name}")
+            }
+            _ => raw_name.to_owned(),
+        };
+        let streamable = matches!(
+            name.as_str(),
             "Read"
+                | "FileRead"
+                | "NotebookRead"
                 | "Write"
+                | "FileWrite"
                 | "Edit"
+                | "FileEdit"
                 | "MultiEdit"
                 | "NotebookEdit"
                 | "Bash"
                 | "PowerShell"
                 | "Grep"
                 | "Glob"
+                | "LS"
+                | "ToolSearch"
                 | "WebFetch"
+                | "web_fetch"
                 | "WebSearch"
-        ) && !self.tools.contains_key(id)
-            && !self.subagents.contains_key(id)
-        {
+                | "web_search"
+                | "Skill"
+                | "AskUserQuestion"
+                | "EnterPlanMode"
+                | "ExitPlanMode"
+        ) || name.starts_with("mcp__");
+        if streamable && !self.tools.contains_key(id) && !self.subagents.contains_key(id) {
             inbound.events.push(BridgeEvent::ToolStart {
                 id: id.to_owned(),
-                name: name.to_owned(),
+                name,
                 input: block.get("input").cloned().unwrap_or(Value::Null),
             });
         }

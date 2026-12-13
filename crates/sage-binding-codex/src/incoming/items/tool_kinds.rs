@@ -1,17 +1,22 @@
 use serde_json::{Map, Value};
 
+use crate::CODEX_BROWSE_TOOL_NAME;
 use crate::state::command_explore::CommandExplore;
+use sage_acp_core::{CURATED_BROWSE_TOOL_NAME, admit_browse_url};
 use sage_acp_protocol::{
     contract::{BoundedVec, SafeText},
     declared_test::CommandActivity,
     intent::{SafeResourceLocation, ToolCategory, ToolExecution},
-    lifecycle::ItemLifecycle,
+    lifecycle::{ItemLifecycle, ToolState},
 };
 
-use super::super::IngressError;
+use super::super::{
+    IngressError,
+    support::{is_browse_alias, sanitize, text},
+};
 use super::presentation::{
     ToolLocations, ToolPresentationInput, bounded_label, bounded_output_summary, bounded_summary,
-    lenient_tool_state, tool_with_summary_status,
+    declared_tool_state, lenient_tool_state, tool_with_summary, tool_with_summary_status,
 };
 use super::{ItemNormalization, content};
 
@@ -38,11 +43,12 @@ pub(super) fn mcp_tool(
             .as_deref()
             .and_then(clipped_output),
     };
+    let input_summary = compact_json_summary(item.get("arguments"));
     tool_with_summary_status(ToolPresentationInput {
         category: ToolCategory::Mcp,
         label: tool.unwrap_or("MCP tool"),
         tool_state: lenient_tool_state(item, lifecycle),
-        input_summary: None,
+        input_summary,
         output_summary: output,
         locations: BoundedVec::default(),
         command_activity: CommandActivity::Ordinary,
@@ -58,19 +64,84 @@ pub(super) fn mcp_tool(
     })
 }
 
+pub(super) fn dynamic_tool(
+    item: &Map<String, Value>,
+    lifecycle: ItemLifecycle,
+) -> Result<ItemNormalization, IngressError> {
+    let raw_tool = text(item, "tool", 128)?;
+    if raw_tool == CODEX_BROWSE_TOOL_NAME {
+        let href = item
+            .get("arguments")
+            .and_then(Value::as_object)
+            .and_then(|arguments| arguments.get("url"))
+            .and_then(Value::as_str)
+            .and_then(admit_browse_url)
+            .ok_or(IngressError::Malformed)?;
+        return tool_with_summary(
+            item,
+            lifecycle,
+            ToolCategory::Fetch,
+            CURATED_BROWSE_TOOL_NAME,
+            Some(href),
+            None,
+            Default::default(),
+        );
+    }
+    if is_browse_alias(raw_tool) {
+        return Err(IngressError::UnsupportedServerRequest);
+    }
+    let namespace = item
+        .get("namespace")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|ns| !ns.is_empty() && ns.len() <= 128 && !ns.contains('\0'));
+    let display = match namespace {
+        Some(ns) => format!("{ns}/{raw_tool}"),
+        None => raw_tool.to_owned(),
+    };
+    let label = bounded_label(Some(&sanitize(&display)), "Tool");
+    let input_summary = compact_json_summary(item.get("arguments"));
+    let output_summary = dynamic_tool_output(item.get("contentItems"))
+        .as_deref()
+        .and_then(clipped_output);
+    let mut tool_state = declared_tool_state(item, lifecycle);
+    if item.get("success").and_then(Value::as_bool) == Some(false)
+        && tool_state == ToolState::Completed
+    {
+        tool_state = ToolState::Failed;
+    }
+    tool_with_summary_status(ToolPresentationInput {
+        category: ToolCategory::Other,
+        label: &label,
+        tool_state,
+        input_summary,
+        output_summary,
+        locations: BoundedVec::default(),
+        command_activity: CommandActivity::Ordinary,
+        execution: ToolExecution::default(),
+    })
+}
+
 pub(super) fn web_search(
     item: &Map<String, Value>,
     lifecycle: ItemLifecycle,
 ) -> Result<ItemNormalization, IngressError> {
     let action = item.get("action").and_then(Value::as_object);
+    let first_action_query = action
+        .and_then(|a| a.get("queries"))
+        .and_then(Value::as_array)
+        .and_then(|queries| queries.iter().find_map(Value::as_str));
     let query = [
-        item.get("query"),
-        action.and_then(|action| action.get("query")),
-        action.and_then(|action| action.get("url")),
+        item.get("query").and_then(Value::as_str),
+        action.and_then(|a| a.get("query")).and_then(Value::as_str),
+        first_action_query,
+        action.and_then(|a| a.get("url")).and_then(Value::as_str),
+        action
+            .and_then(|a| a.get("pattern"))
+            .and_then(Value::as_str),
     ]
     .into_iter()
     .flatten()
-    .filter_map(Value::as_str)
     .find(|query| !query.trim().is_empty() && !query.contains('\0'))
     .and_then(bounded_summary)
     .map(|query| bounded_label(Some(query.trim()), "Web search"));
@@ -173,4 +244,45 @@ fn clipped_output(text: &str) -> Option<String> {
         }
         bounded_output_summary(&format!("{}{TRUNCATED}", &text[..end]))
     })
+}
+
+fn compact_json_summary(value: Option<&Value>) -> Option<String> {
+    let value = value.filter(|v| !v.is_null())?;
+    if value.as_object().is_some_and(Map::is_empty) {
+        return None;
+    }
+    let raw = match value {
+        Value::String(s) => s.clone(),
+        other => serde_json::to_string(other).ok()?,
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed == "{}" {
+        return None;
+    }
+    let mut end = trimmed.len().min(512);
+    while end > 0 && !trimmed.is_char_boundary(end) {
+        end -= 1;
+    }
+    let clipped = if end < trimmed.len() {
+        format!("{}…", &trimmed[..end])
+    } else {
+        trimmed.to_owned()
+    };
+    bounded_summary(&clipped)
+}
+
+fn dynamic_tool_output(items: Option<&Value>) -> Option<String> {
+    let parts: Vec<&str> = items?
+        .as_array()?
+        .iter()
+        .take(32)
+        .filter_map(|part| match part.get("type").and_then(Value::as_str)? {
+            "inputText" => part.get("text").and_then(Value::as_str),
+            "inputImage" => Some("[image]"),
+            "inputAudio" => Some("[audio]"),
+            _ => None,
+        })
+        .filter(|text| !text.trim().is_empty())
+        .collect();
+    (!parts.is_empty()).then(|| parts.join("\n"))
 }

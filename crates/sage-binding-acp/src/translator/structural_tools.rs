@@ -188,6 +188,9 @@ pub(super) fn mcp_tool_info(
     update: &Map<String, Value>,
     explicit_mcp: bool,
 ) -> Option<McpToolInfo> {
+    if let Some(info) = super::tool_classify::call_mcp_tool_info(update) {
+        return Some(info);
+    }
     let summary = update
         .get("rawInput")
         .and_then(Value::as_object)

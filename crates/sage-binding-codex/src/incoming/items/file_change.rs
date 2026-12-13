@@ -91,8 +91,12 @@ pub(in crate::incoming) fn normalize<M: ResourceMapper + ?Sized>(
 }
 
 fn build_edit_tool(facts: &FileChangeFacts) -> Result<ItemNormalization, IngressError> {
+    let category = match facts.operation {
+        sage_acp_protocol::intent::FileChangeOperation::Deleted => ToolCategory::Delete,
+        _ => ToolCategory::Edit,
+    };
     tool_with_summary_status(ToolPresentationInput {
-        category: ToolCategory::Edit,
+        category,
         label: facts.summary.as_str(),
         tool_state: ToolState::Completed,
         input_summary: None,

@@ -263,8 +263,8 @@ pub(crate) enum AdapterOutput {
         external_id: String,
         name: String,
         path: Option<String>,
-
         command: Option<String>,
+        detail: Option<String>,
     },
     ToolUpdated {
         external_id: String,

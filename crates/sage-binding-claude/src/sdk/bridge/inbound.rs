@@ -290,12 +290,24 @@ impl SdkBridge {
     }
 
     fn tool_use(&mut self, block: &Value, inbound: &mut Inbound) {
-        let (Some(id), Some(name)) = (
+        let (Some(id), Some(raw_name)) = (
             block.get("id").and_then(Value::as_str),
             block.get("name").and_then(Value::as_str),
         ) else {
             return;
         };
+        let owned_name = match (
+            block.get("type").and_then(Value::as_str),
+            block.get("server_name").and_then(Value::as_str),
+        ) {
+            (Some("mcp_tool_use"), Some(server))
+                if !server.is_empty() && !raw_name.starts_with("mcp__") =>
+            {
+                format!("mcp__{server}__{raw_name}")
+            }
+            _ => raw_name.to_owned(),
+        };
+        let name = owned_name.as_str();
         let input = block.get("input").unwrap_or(&Value::Null);
         if self.tools.contains_key(id) || self.subagents.contains_key(id) {
             return;

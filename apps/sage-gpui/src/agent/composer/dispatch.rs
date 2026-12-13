@@ -2,14 +2,17 @@
 
 use gpui::{App, Entity};
 use sage_domain::chat::WorkbenchWindowMode;
-use sage_domain::harness::{HarnessTransport, ModelOption};
+use sage_domain::harness::HarnessTransport;
 use sage_ui_model::{
     ComposerAvailabilityInput, ComposerHarnessDiscoveryPhase, ComposerViewModel,
     project_composer_view,
 };
 
+#[path = "dispatch_model.rs"]
+mod dispatch_model;
+pub(super) use dispatch_model::format_model_parts;
+
 use super::inline_popovers::{SlashAction, parse_sage_builtin_slash};
-use super::model_flyouts::cap_effort;
 use crate::agent::{ChatSlot, resolve_slot_chat_id};
 use crate::runtime::SlashCommandEntry;
 use crate::state::{
@@ -60,27 +63,6 @@ pub fn resolve_composer_slash_commands(
     };
     s.runtime
         .slash_commands_for_composer(pid, cid, sid, epoch, harness_id)
-}
-
-pub(super) fn format_model_parts(
-    models: &[ModelOption],
-    sel_model: Option<&str>,
-    sel_effort: Option<&str>,
-) -> (String, Option<String>) {
-    let launched = ModelOption::launched(models, sel_model);
-    let base = launched
-        .map(|m| m.name.clone())
-        .or_else(|| sel_model.map(str::to_owned))
-        .unwrap_or_else(|| "Default model".into());
-    let has_efforts = launched
-        .and_then(|m| m.effort_levels.as_ref())
-        .is_some_and(|v| !v.is_empty());
-    let eff = if has_efforts {
-        sel_effort.filter(|e| !e.is_empty()).map(cap_effort)
-    } else {
-        None
-    };
-    (base, eff)
 }
 
 pub(super) fn compute_composer_view_model(
@@ -336,9 +318,48 @@ pub(super) fn execute_send_or_queue(
 
 #[cfg(test)]
 mod tests {
-    use super::{extract_mention_at_cursor, slash_scroll_child_index};
+    use sage_domain::harness::ModelOption;
+
+    use super::{
+        dispatch_model::humanize_model_slug, extract_mention_at_cursor, format_model_parts,
+        slash_scroll_child_index,
+    };
     use crate::agent::composer::queued::replace_mention_at_cursor;
     use crate::runtime::SlashCommandEntry;
+
+    #[test]
+    fn persisted_raw_model_slugs_format_to_friendly_display_names() {
+        let catalog = vec![ModelOption {
+            id: "gemini-4-neon-high".into(),
+            name: "Gemini 4 Neon (High)".into(),
+            description: None,
+            is_default: Some(true),
+            context_window: None,
+            effort_levels: Some(vec!["low".into(), "medium".into(), "high".into()]),
+        }];
+        assert_eq!(
+            format_model_parts(&catalog, Some("gemini-4-neon"), Some("high")),
+            ("Gemini 4 Neon".into(), Some("High".into()))
+        );
+        assert_eq!(
+            format_model_parts(&[], Some("gemini-4-neon"), None),
+            ("Gemini 4 Neon".into(), None)
+        );
+        assert_eq!(
+            format_model_parts(&[], Some("claude-opus-4-6"), Some("high")),
+            ("Claude Opus 4.6".into(), Some("High".into()))
+        );
+        assert_eq!(
+            humanize_model_slug("anthropic/claude-sonnet-4-5-20250929"),
+            "Claude Sonnet 4.5"
+        );
+        assert_eq!(humanize_model_slug("gpt-6.3-astra"), "GPT-6.3 Astra");
+        assert_eq!(
+            humanize_model_slug("gemini-4-neon-xhigh"),
+            "Gemini 4 Neon (Extra)"
+        );
+        assert_eq!(humanize_model_slug("o3-mini"), "o3 Mini");
+    }
 
     #[test]
     fn cursor_mention_and_slash_scroll_contracts() {

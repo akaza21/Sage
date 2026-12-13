@@ -19,6 +19,37 @@ pub(super) fn is_tool_live(state: Option<ToolState>) -> bool {
     matches!(state, Some(ToolState::InProgress | ToolState::Pending))
 }
 
+pub(super) fn effective_shell_label<'a>(label: &'a str, input: Option<&'a str>) -> &'a str {
+    let generic = matches!(
+        label.trim().to_ascii_lowercase().as_str(),
+        "" | "shell command"
+            | "command"
+            | "command tool"
+            | "run"
+            | "run command"
+            | "bash"
+            | "powershell"
+            | "terminal"
+    );
+    if generic {
+        input.filter(|s| !s.trim().is_empty()).unwrap_or(label)
+    } else {
+        label
+    }
+}
+
+pub(super) fn effective_search_query<'a>(query: &'a str, input: Option<&'a str>) -> &'a str {
+    let generic = matches!(
+        query.trim().to_ascii_lowercase().as_str(),
+        "" | "search" | "search tool" | "search files" | "searched files" | "find"
+    );
+    if generic {
+        input.filter(|s| !s.trim().is_empty()).unwrap_or(query)
+    } else {
+        query
+    }
+}
+
 pub(super) fn shimmer_glow(palette: &SagePalette) -> Hsla {
     if palette.is_dark {
         gpui::hsla(0.0, 0.0, 0.98, 1.0)
@@ -123,15 +154,11 @@ pub(super) fn render_read_row(
     env: &ToolRowEnv<'_>,
 ) -> AnyElement {
     let all_res = extract_resources(resources);
-    let path_str = all_res
-        .first()
-        .map(|r| r.relative_path.as_str())
-        .unwrap_or(label);
     let live = is_tool_live(env.tool_state);
-    let display = if live {
-        format!("Reading {path_str}")
-    } else {
-        format!("Read {path_str}")
+    let display = match all_res.first().map(|r| r.relative_path.as_str()) {
+        Some(path) if live => format!("Reading {path}"),
+        Some(path) => format!("Read {path}"),
+        None => format_file_label(label, if live { "Reading" } else { "Read" }),
     };
     let icon_color = match env.tool_state {
         Some(ToolState::InProgress | ToolState::Pending) => env.palette.accent,
@@ -150,15 +177,11 @@ pub(super) fn render_edit_row(
 ) -> AnyElement {
     let (verb, live_verb) = verbs;
     let all_res = extract_resources(resources);
-    let path_str = all_res
-        .first()
-        .map(|r| r.relative_path.as_str())
-        .unwrap_or(label);
     let live = is_tool_live(env.tool_state);
-    let display = if live {
-        format!("{live_verb} {path_str}")
-    } else {
-        format!("{verb} {path_str}")
+    let display = match all_res.first().map(|r| r.relative_path.as_str()) {
+        Some(path) if live => format!("{live_verb} {path}"),
+        Some(path) => format!("{verb} {path}"),
+        None => format_file_label(label, if live { live_verb } else { verb }),
     };
     let icon_color = match env.tool_state {
         Some(ToolState::InProgress | ToolState::Pending) => env.palette.accent,
@@ -167,6 +190,61 @@ pub(super) fn render_edit_row(
         _ => env.palette.text_muted,
     };
     render_file_tool_row(id, AssetIcon::FileDiff, icon_color, &display, &all_res, env)
+}
+
+pub(super) fn render_image_view_row(
+    id: String,
+    label: &str,
+    resources: &[SafeResourceLocation],
+    env: &ToolRowEnv<'_>,
+) -> AnyElement {
+    let all_res = extract_resources(resources);
+    let live = is_tool_live(env.tool_state);
+    let display = match all_res.first().map(|r| r.relative_path.as_str()) {
+        Some(path) if live => format!("Viewing {path}"),
+        Some(path) => format!("Viewed {path}"),
+        None if !label.trim().is_empty() => label.to_owned(),
+        None if live => "Viewing image".to_owned(),
+        None => "Viewed image".to_owned(),
+    };
+    let icon_color = match env.tool_state {
+        Some(ToolState::InProgress | ToolState::Pending) => env.palette.accent,
+        Some(ToolState::Failed) => env.palette.danger,
+        _ => env.palette.text_muted,
+    };
+    render_file_tool_row(id, AssetIcon::Images, icon_color, &display, &all_res, env)
+}
+
+fn format_file_label(label: &str, verb: &str) -> String {
+    let trimmed = label.trim();
+    if trimmed.is_empty() {
+        return verb.to_owned();
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let has_verb = [
+        "read ",
+        "reading ",
+        "edit ",
+        "edited ",
+        "editing ",
+        "write ",
+        "wrote ",
+        "writing ",
+        "created ",
+        "delete ",
+        "deleted ",
+        "deleting ",
+        "move ",
+        "moved ",
+        "moving ",
+    ]
+    .iter()
+    .any(|prefix| lower.starts_with(prefix));
+    if has_verb {
+        trimmed.to_owned()
+    } else {
+        format!("{verb} {trimmed}")
+    }
 }
 
 pub(super) fn render_search_row(

@@ -529,3 +529,121 @@ fn pi_bridge_journey_shell_command_asks_and_its_approval_frees_the_slot() {
         [AdapterEvent::PermissionRequest { .. }]
     ));
 }
+
+#[test]
+fn pi_1_5_tools_preserve_search_patterns_commands_extension_tools_and_exit_codes() {
+    use sage_acp_protocol::intent::ToolCategory;
+
+    let mut j = Journey::new(SessionAccessMode::WorkspaceWrite);
+    let cases = [
+        (
+            "t-grep",
+            "grep",
+            json!({"pattern": "ToolPresentation", "path": "src"}),
+            ToolCategory::Search,
+            "Search ToolPresentation",
+            Some("ToolPresentation"),
+        ),
+        (
+            "t-find",
+            "find",
+            json!({"pattern": "*.rs", "path": "crates"}),
+            ToolCategory::Search,
+            "Find *.rs",
+            Some("*.rs"),
+        ),
+        (
+            "t-bash",
+            "bash",
+            json!({"command": "cargo test --workspace"}),
+            ToolCategory::Execute,
+            "cargo test --workspace",
+            Some("cargo test --workspace"),
+        ),
+        (
+            "t-code",
+            "codemode",
+            json!({"code": "return tools.read({ path: 'Cargo.toml' })"}),
+            ToolCategory::Execute,
+            "codemode: return tools.read",
+            Some("tools.read"),
+        ),
+        (
+            "t-search",
+            "tool_search",
+            json!({"query": "github pull requests"}),
+            ToolCategory::Search,
+            "Search tools: github pull requests",
+            Some("github pull requests"),
+        ),
+        (
+            "t-ask",
+            "ask_question",
+            json!({"question": "Proceed with deploy?"}),
+            ToolCategory::Think,
+            "Ask user",
+            Some("Proceed with deploy?"),
+        ),
+        (
+            "t-mcp",
+            "mcp__github__list_prs",
+            json!({"state": "open"}),
+            ToolCategory::Mcp,
+            "list_prs",
+            Some("open"),
+        ),
+    ];
+
+    for (id, name, args, want_cat, want_label_prefix, want_in) in cases {
+        let batch = feed(
+            &mut j.runtime,
+            json!({"type": "tool_execution_start", "toolCallId": id, "toolName": name, "args": args}),
+            name,
+        );
+        let (
+            NormalizedPayload::ToolCall {
+                category,
+                label,
+                input_summary,
+                ..
+            },
+            _,
+        ) = sole_item(&batch)
+        else {
+            panic!("expected ToolCall for {name}: {:?}", batch.events());
+        };
+        assert_eq!(*category, want_cat, "tool={name}");
+        assert!(
+            label.as_str().starts_with(want_label_prefix),
+            "tool={name}: expected label starting with {want_label_prefix:?}, got {:?}",
+            label.as_str()
+        );
+        if let Some(sub) = want_in {
+            assert!(
+                input_summary
+                    .as_ref()
+                    .is_some_and(|s| s.as_str().contains(sub)),
+                "tool={name}: expected input_summary containing {sub:?}, got {input_summary:?}"
+            );
+        }
+    }
+
+    let ended = feed(
+        &mut j.runtime,
+        json!({
+            "type": "tool_execution_end",
+            "toolCallId": "t-bash",
+            "toolName": "bash",
+            "isError": true,
+            "result": {
+                "content": [{"type": "text", "text": "test failed"}],
+                "details": {"exitCode": 101}
+            }
+        }),
+        "bash end",
+    );
+    let (NormalizedPayload::ToolCall { execution, .. }, _) = sole_item(&ended) else {
+        panic!("expected bash ToolCall end");
+    };
+    assert_eq!(execution.exit_code, Some(101));
+}

@@ -182,10 +182,11 @@ impl StandardAcpRuntime {
                     )
                     && record.state == PermissionState::Written
             });
-            let has_written_elicitation = category == ToolCategory::Other
-                && self.elicitations.values().any(|intent| {
-                    intent.admits_tool_completion(external_key.as_str(), turn_request_id)
-                });
+            let has_written_elicitation =
+                matches!(category, ToolCategory::Other | ToolCategory::Think)
+                    && self.elicitations.values().any(|intent| {
+                        intent.admits_tool_completion(external_key.as_str(), turn_request_id)
+                    });
             let has_written_approval = has_written_permission || has_written_elicitation;
             let unapproved_bound_request = self.permissions.values().any(|record| {
                 record.tool_id == external_key.as_str()

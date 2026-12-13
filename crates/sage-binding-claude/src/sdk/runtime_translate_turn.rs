@@ -1,7 +1,7 @@
 use sage_acp_protocol::{
     contract::{BoundedVec, SafeText},
     intent::{
-        ExternalId, NormalizedPayload, SafeResourceLocation, ToolCategory, ToolExecution,
+        ExternalId, NormalizedPayload, SafeResourceLocation, ToolCategory,
         UnavailableResourceReason,
     },
     lifecycle::{ItemLifecycle, ToolState, TurnState},
@@ -9,14 +9,14 @@ use sage_acp_protocol::{
 use sage_core::limits::COMMAND_RESOURCE_LIMIT;
 use sha2::{Digest, Sha256};
 
-use super::super::{bridge::TurnOutcome, tools::ToolSpec};
+use super::super::{
+    bridge::TurnOutcome,
+    tools::{ToolSpec, spec_execution, spec_input_summary},
+};
 use super::{SdkTranslator, TrackedTool, TurnIds};
 use crate::SIGN_IN_REMEDIATION;
 use sage_acp_core::redact_reply;
-use sage_acp_core::{
-    AdapterEvent, AdapterRuntimeError, RefusalDetail, ResourceMapper,
-    sanitize_command_summary_with_roots,
-};
+use sage_acp_core::{AdapterEvent, AdapterRuntimeError, RefusalDetail, ResourceMapper};
 use sage_acp_core::{
     normalized_label_text, sanitized_command_output, sanitized_content_output,
     sanitized_read_output,
@@ -67,18 +67,8 @@ impl SdkTranslator {
             ),
         };
         let roots = resources.lexical_roots();
-        let input_summary = spec
-            .command
-            .as_deref()
-            .and_then(|c| sanitize_command_summary_with_roots(c, &roots).ok())
-            .and_then(|s| SafeText::new("toolInput", s.as_str().trim()).ok())
-            .filter(|s| !s.as_str().is_empty())
-            .or_else(|| {
-                spec.web_search_query
-                    .as_deref()
-                    .and_then(|q| sanitize_command_summary_with_roots(q, &roots).ok())
-                    .and_then(|s| SafeText::new("toolInput", s.as_str().trim()).ok())
-            });
+        let input_summary = spec_input_summary(&spec, &roots);
+        let execution = spec_execution(&spec);
         let output_summary = spec
             .plan_text
             .as_deref()
@@ -97,7 +87,7 @@ impl SdkTranslator {
                     input_summary,
                     output_summary,
                     locations,
-                    execution: ToolExecution::default(),
+                    execution,
                 },
             ),
             sage_acp_core::ToolInsertOutcome::ActiveCapReached

@@ -264,6 +264,7 @@ pub(super) fn render_switch_mode_row(
     label: &str,
     mode_label: Option<&str>,
     mode_id: Option<&str>,
+    detail: Option<&str>,
     tool_state: Option<ToolState>,
     palette: &SagePalette,
 ) -> AnyElement {
@@ -271,10 +272,17 @@ pub(super) fn render_switch_mode_row(
         .or(mode_id)
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    let text = match mode {
+    let base = match mode {
         Some(m) => format!("Switched mode to {m}"),
         None if !label.trim().is_empty() => label.to_owned(),
         None => "Switched mode".to_owned(),
+    };
+    let text = match detail
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != base)
+    {
+        Some(extra) => format!("{base}: {}", extra.lines().next().unwrap_or(extra).trim()),
+        None => base,
     };
     let tone = match tool_state {
         Some(ToolState::Failed) => palette.danger,

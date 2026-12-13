@@ -8,14 +8,12 @@ use sage_acp_protocol::{
 use sage_core::limits::COMMAND_RESOURCE_LIMIT;
 
 use super::decode::{
-    category_label, lifecycle_for_tool, parse_tool_state, string, structural_subagent,
-    transition_tool,
+    category_label, lifecycle_for_tool, parse_tool_state, string, transition_tool,
 };
 use super::diff_records::FrameState;
-use super::structural_tools::{
-    McpToolInfo, file_action_label, is_raw_mcp_title, mcp_tool_info, verified_write_file,
-};
-use super::tool_input::{command_input_patch, web_search_query};
+use super::structural_tools::{McpToolInfo, file_action_label, is_raw_mcp_title, mcp_tool_info};
+use super::tool_classify::{refine_category, structured_input_summary};
+use super::tool_input::command_input_patch;
 use super::tool_snapshots::{
     CommandPatch, command_update_payload, content_update_payload, path_locations,
 };
@@ -41,29 +39,12 @@ impl StandardAcpTranslator {
         if let Some(events) = self.try_collaboration_call(&id, update)? {
             return Ok(events);
         }
-        let category = update
+        let base_category = update
             .get("kind")
             .and_then(Value::as_str)
             .map_or(ToolCategory::Other, ToolCategory::from_wire);
-        let mcp = mcp_tool_info(update, category == ToolCategory::Mcp);
-        let category = if category == ToolCategory::Other && mcp.is_some() {
-            ToolCategory::Mcp
-        } else if category == ToolCategory::Other && structural_subagent(update) {
-            ToolCategory::Subagent
-        } else if category == ToolCategory::Other
-            && update
-                .get("title")
-                .and_then(Value::as_str)
-                .is_some_and(|title| title.eq_ignore_ascii_case("PowerShell"))
-        {
-            ToolCategory::Execute
-        } else if category == ToolCategory::Other && verified_write_file(update, resources) {
-            ToolCategory::Edit
-        } else if category == ToolCategory::Fetch && web_search_query(update).is_some() {
-            ToolCategory::WebSearch
-        } else {
-            category
-        };
+        let mcp = mcp_tool_info(update, base_category == ToolCategory::Mcp);
+        let category = refine_category(base_category, update, mcp.as_ref(), resources);
         let state = parse_tool_state(
             update.get("status"),
             sage_acp_protocol::lifecycle::ToolState::Pending,
@@ -95,7 +76,8 @@ impl StandardAcpTranslator {
         let (output_summary, _) = self.command_snapshot(id.as_str());
         let input_summary = command_input_patch(category, update, false, resources)
             .flatten()
-            .or_else(|| browse_tool_summary("toolInput", update));
+            .or_else(|| browse_tool_summary("toolInput", update))
+            .or_else(|| structured_input_summary(category, update, resources));
         if let Some(summary) = input_summary.as_ref() {
             self.tool_inputs
                 .insert(id.as_str().to_owned(), summary.clone());
@@ -181,19 +163,13 @@ impl StandardAcpTranslator {
         } else {
             parsed
         };
-        let category = self
+        let base_category = self
             .tool_categories
             .get(id.as_str())
             .copied()
             .ok_or(TranslationError::OrphanToolUpdate)?;
-        let mcp = mcp_tool_info(update, category == ToolCategory::Mcp);
-        let category = if category == ToolCategory::Other && mcp.is_some() {
-            ToolCategory::Mcp
-        } else if category == ToolCategory::Other && verified_write_file(update, resources) {
-            ToolCategory::Edit
-        } else {
-            category
-        };
+        let mcp = mcp_tool_info(update, base_category == ToolCategory::Mcp);
+        let category = refine_category(base_category, update, mcp.as_ref(), resources);
         let command = category == ToolCategory::Execute;
         let protocol_locations = path_locations(category, update, resources)?;
         let patch = output_payload(category, update, protocol_locations.clone())?;
@@ -202,7 +178,13 @@ impl StandardAcpTranslator {
             update,
             self.tool_inputs.contains_key(id.as_str()),
             resources,
-        );
+        )
+        .or_else(|| {
+            (!self.tool_inputs.contains_key(id.as_str()))
+                .then(|| structured_input_summary(category, update, resources))
+                .flatten()
+                .map(Some)
+        });
         let input_changed = input_summary
             .as_ref()
             .is_some_and(|input| self.tool_inputs.get(id.as_str()) != input.as_ref());

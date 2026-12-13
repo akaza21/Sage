@@ -44,6 +44,7 @@ impl PiTranslator {
             })
             .map(str::to_owned);
         let command = shell_command(&name, value.get("args"));
+        let detail = tool_detail(&name, value.get("args"));
         let turn = self.live_turn()?;
         match turn.tools.lookup(&id) {
             ToolLookup::Present(_) => return Ok(vec![AdapterOutput::DuplicateIgnored]),
@@ -61,6 +62,7 @@ impl PiTranslator {
             name,
             path,
             command,
+            detail,
         }])
     }
 
@@ -234,10 +236,62 @@ pub(super) fn shell_command(name: &str, args: Option<&Value>) -> Option<String> 
         .map(str::to_owned)
 }
 
+pub(super) fn tool_detail(name: &str, args: Option<&Value>) -> Option<String> {
+    let obj = args?.as_object()?;
+    let pick_str = |key: &str| {
+        obj.get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.contains('\0'))
+    };
+    let raw = match name {
+        "grep" | "find" => pick_str("pattern")
+            .or_else(|| pick_str("query"))
+            .map(str::to_owned),
+        "tool_search" => pick_str("query").map(str::to_owned),
+        "codemode" => pick_str("code").map(str::to_owned),
+        "ask_question" => pick_str("question")
+            .or_else(|| {
+                obj.get("questions")
+                    .and_then(Value::as_array)
+                    .and_then(|arr| arr.first())
+                    .and_then(|q| q.get("question").or_else(|| q.get("prompt")).or(Some(q)))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            })
+            .map(str::to_owned),
+        _ if name.starts_with("mcp__") || name.starts_with("mcp_") => {
+            if obj.is_empty() {
+                None
+            } else {
+                serde_json::to_string(obj).ok()
+            }
+        }
+        _ => None,
+    }?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut end = trimmed.len().min(512);
+    while end > 0 && !trimmed.is_char_boundary(end) {
+        end -= 1;
+    }
+    Some(if end < trimmed.len() {
+        format!("{}…", &trimmed[..end])
+    } else {
+        trimmed.to_owned()
+    })
+}
+
 pub(super) fn tool_exit_code(result: Option<&Value>) -> Option<i32> {
-    result?
-        .get("structuredContent")?
-        .get("exit_code")?
-        .as_i64()
+    let result = result?;
+    result
+        .pointer("/structuredContent/exit_code")
+        .or_else(|| result.pointer("/structuredContent/exitCode"))
+        .or_else(|| result.pointer("/details/exitCode"))
+        .or_else(|| result.pointer("/details/exit_code"))
+        .and_then(Value::as_i64)
         .and_then(|code| i32::try_from(code).ok())
 }

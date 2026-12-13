@@ -316,8 +316,24 @@ pub(super) fn notification<M: ResourceMapper + ?Sized>(
         }
         "thread/compacted" => compaction::thread_compacted(adapter, params),
         "thread/settings/updated" => settings::thread_settings_updated(adapter, params),
-        // Additive Codex 0.177+ informational streaming previews; absorb without warning.
-        "thread/sample/textDelta" | "thread/search/partial" => Ok(IngressDisposition::IgnoredLate),
+        // Additive Codex 0.177+ informational streaming previews and workspace metadata; absorb without warning.
+        "thread/sample/textDelta"
+        | "thread/search/partial"
+        | "thread/readState/changed"
+        | "thread/section/changed"
+        | "thread/attachment/updated"
+        | "thread/prediction/updated"
+        | "thread/queue/changed"
+        | "thread/environment/connected"
+        | "thread/environment/disconnected"
+        | "thread/project/updated"
+        | "project/changed"
+        | "app/list/updated"
+        | "account/gatewayOAuth/changed"
+        | "mcpServer/event/stream/notification"
+        | "item/commandExecution/terminalInteraction"
+        | "item/fileChange/patchUpdated"
+        | "autoApprovalReview/strictReviewRequired" => Ok(IngressDisposition::IgnoredLate),
         other => {
             record_unprojected(other);
             Ok(IngressDisposition::IgnoredLate)

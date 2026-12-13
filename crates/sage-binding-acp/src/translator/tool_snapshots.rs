@@ -135,11 +135,32 @@ pub(super) fn path_locations(
             | ToolCategory::Move
             | ToolCategory::Search
             | ToolCategory::Execute
+            | ToolCategory::ImageView
     ) {
         return Ok(None);
     }
     match update.get("locations") {
-        None => Ok(None),
+        None => {
+            if matches!(
+                category,
+                ToolCategory::Read
+                    | ToolCategory::Edit
+                    | ToolCategory::Delete
+                    | ToolCategory::Move
+                    | ToolCategory::ImageView
+            ) && let Some(path) = super::tool_classify::raw_input_path(update)
+            {
+                let loc = match resources.map_existing(path) {
+                    Ok(resource) => SafeResourceLocation::Resource { resource },
+                    Err(reason) => SafeResourceLocation::unavailable(reason),
+                };
+                return Ok(Some(BoundedVec::<
+                    SafeResourceLocation,
+                    { COMMAND_RESOURCE_LIMIT },
+                >::new("toolLocations", vec![loc])?));
+            }
+            Ok(None)
+        }
         Some(Value::Null) => Ok(Some(Default::default())),
         Some(Value::Array(locations)) => {
             let cap = locations.len().min(COMMAND_RESOURCE_LIMIT);
