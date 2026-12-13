@@ -238,11 +238,9 @@ pub(super) fn structured_input_summary(
         | ToolCategory::Move
         | ToolCategory::ImageView => {
             let path = raw_input_path(update)?;
-            if let Ok(res) = resources.map_existing(path) {
-                return SafeText::new("toolInput", res.relative_path.as_str()).ok();
-            }
-            if let Some(res) = resources.map_missing_display(path) {
-                return SafeText::new("toolInput", res.relative_path.as_str()).ok();
+            if resources.map_existing(path).is_ok() || resources.map_missing_display(path).is_some()
+            {
+                return None;
             }
             Some(
                 path.strip_prefix(r"\\?\")

@@ -452,7 +452,7 @@ fn read_file_falls_back_to_raw_input_locations_and_sanitized_input_summary() {
         })
         .unwrap();
     assert_eq!(label, "Read src/lib.rs");
-    assert_eq!(input.as_ref().map(|s| s.as_str()), Some("src/lib.rs"));
+    assert_eq!(input, None);
     assert!(matches!(
         locs.as_slice(),
         [SafeResourceLocation::Resource { resource }] if resource.relative_path.as_str() == "src/lib.rs"
@@ -483,13 +483,12 @@ fn read_file_falls_back_to_raw_input_locations_and_sanitized_input_summary() {
         AdapterEvent::Item {
             payload: NormalizedPayload::ToolCall {
                 label,
-                input_summary: Some(input),
+                input_summary: None,
                 locations,
                 ..
             },
             ..
         } if label.as_str() == "Read src/missing.rs"
-            && input.as_str() == "src/missing.rs"
             && matches!(
                 locations.as_slice(),
                 [SafeResourceLocation::Unavailable {
