@@ -122,23 +122,6 @@ pub(super) fn lenient_tool_state(item: &Map<String, Value>, lifecycle: ItemLifec
         })
 }
 
-pub(super) fn tool(
-    item: &Map<String, Value>,
-    lifecycle: ItemLifecycle,
-    category: ToolCategory,
-    label: &str,
-) -> Result<ItemNormalization, IngressError> {
-    tool_with_summary(
-        item,
-        lifecycle,
-        category,
-        label,
-        None,
-        None,
-        Default::default(),
-    )
-}
-
 pub(super) fn tool_with_summary(
     item: &Map<String, Value>,
     lifecycle: ItemLifecycle,

@@ -151,8 +151,8 @@ pub(super) fn render_working_item(
         ),
         ItemContent::ToolCall {
             presentation,
+            input_summary,
             output_summary,
-            ..
         } => {
             let sh_key = format!("{slot_tag}-sh-{}", item.id.as_str());
             let sh_open = pane_ref.expanded_shells.contains(&sh_key);
@@ -163,6 +163,7 @@ pub(super) fn render_working_item(
                     chat_id: ctx.chat_id,
                     harness_brand: ctx.harness_brand,
                     presentation,
+                    input_summary: input_summary.as_ref().map(|s| s.as_str()),
                     output_summary: output_summary.as_ref().map(|s| s.as_str()),
                     turn_items: ctx.turn_items,
                     shell_expanded: sh_open,

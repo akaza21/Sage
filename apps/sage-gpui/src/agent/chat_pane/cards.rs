@@ -5,7 +5,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, hsla, px,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
-use sage_acp_protocol::lifecycle::ToolState;
+use sage_acp_protocol::contract::SafeText;
 use sage_acp_store::{ItemContent, ItemProjection, ToolPresentation};
 use sage_domain::harness::HarnessBrand;
 
@@ -15,17 +15,19 @@ use super::rollup::{family_icon, group_summary_label};
 use super::shell_card::{ShellRowProps, render_shell_row};
 use super::shimmer::render_shimmer_text;
 use super::subagent_view::{SubagentRowProps, render_subagent_row};
-use super::tool_extra::{
-    render_switch_mode_row, render_think_row, render_tool_output_summary,
-    resolve_subagent_child_binding,
-};
-use super::tool_net_rows::{render_mcp_row, render_web_row};
+use super::tool_extra::{render_switch_mode_row, render_think_row, resolve_subagent_child_binding};
+use super::tool_net_rows::{render_mcp_row, render_other_row, render_web_row};
 use super::tool_rows::{
-    ToolRowEnv, is_tool_live, render_edit_row, render_read_row, render_search_row,
+    ToolRowEnv, effective_search_query, effective_shell_label, is_tool_live, render_edit_row,
+    render_image_view_row, render_read_row, render_search_row,
 };
 use crate::agent::render_tool_row;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
+
+fn opt_str<const N: usize>(value: &Option<SafeText<N>>) -> Option<&str> {
+    value.as_ref().map(SafeText::as_str)
+}
 
 pub(super) struct ToolItemProps<'a> {
     pub slot_tag: &'a str,
@@ -33,6 +35,7 @@ pub(super) struct ToolItemProps<'a> {
     pub chat_id: Option<&'a str>,
     pub harness_brand: Option<HarnessBrand>,
     pub presentation: &'a ToolPresentation,
+    pub input_summary: Option<&'a str>,
     pub output_summary: Option<&'a str>,
     pub turn_items: &'a [ItemProjection],
     pub shell_expanded: bool,
@@ -51,6 +54,7 @@ pub(super) fn render_tool_item(
         chat_id,
         harness_brand,
         presentation,
+        input_summary,
         output_summary,
         turn_items,
         shell_expanded,
@@ -90,7 +94,7 @@ pub(super) fn render_tool_item(
                     item_id: target_item_id,
                     child_thread_id,
                     role_label: label.as_str(),
-                    summary: output_summary.unwrap_or(""),
+                    summary: output_summary.or(input_summary).unwrap_or(""),
                     status_tag: if live {
                         Some("running")
                     } else {
@@ -115,7 +119,7 @@ pub(super) fn render_tool_item(
             &ShellRowProps {
                 slot_tag,
                 item_id,
-                label: label.as_str(),
+                label: effective_shell_label(label.as_str(), input_summary),
                 summary: summary.as_ref().map(|s| s.as_str()),
                 output_summary,
                 exit_code: *exit_code,
@@ -167,7 +171,7 @@ pub(super) fn render_tool_item(
         } => render_search_row(
             format!("srch-{slot_tag}-{item_id}"),
             label.as_str(),
-            query_summary.as_str(),
+            effective_search_query(query_summary.as_str(), input_summary),
             resources.as_slice(),
             *match_count,
             &env,
@@ -182,24 +186,40 @@ pub(super) fn render_tool_item(
         } => render_mcp_row(
             server_label.as_str(),
             tool_label.as_str(),
-            arguments_summary.as_ref().map(|s| s.as_str()),
-            result_summary.as_ref().map(|s| s.as_str()),
-            progress.as_ref().map(|s| s.as_str()),
+            opt_str(arguments_summary).or(input_summary),
+            opt_str(result_summary).or(output_summary),
+            opt_str(progress),
             &env,
         ),
-        ToolPresentation::WebSearch { label } => render_web_row(label.as_str(), None, &env),
+        ToolPresentation::WebSearch { label } => {
+            let display = match input_summary.map(str::trim).filter(|s| !s.is_empty()) {
+                Some(q) if label.as_str().eq_ignore_ascii_case("Web search") => {
+                    format!("Web search: {q}")
+                }
+                _ => label.as_str().to_owned(),
+            };
+            render_web_row(&display, output_summary, &env)
+        }
         ToolPresentation::Fetch {
             label,
             url,
             summary,
         } => render_web_row(
-            url.as_ref().map(|u| u.as_str()).unwrap_or(label.as_str()),
-            summary.as_ref().map(|s| s.as_str()),
+            opt_str(url)
+                .or_else(|| input_summary.filter(|s| !s.trim().is_empty()))
+                .unwrap_or(label.as_str()),
+            opt_str(summary).or(output_summary),
+            &env,
+        ),
+        ToolPresentation::ImageView { label, resources } => render_image_view_row(
+            format!("img-{slot_tag}-{item_id}"),
+            label.as_str(),
+            resources.as_slice(),
             &env,
         ),
         ToolPresentation::Think { label, summary } => render_think_row(
             label.as_str(),
-            summary.as_ref().map(|s| s.as_str()).or(output_summary),
+            opt_str(summary).or(output_summary).or(input_summary),
             tool_state,
             shimmer_phase,
             palette,
@@ -210,24 +230,26 @@ pub(super) fn render_tool_item(
             mode_label,
         } => render_switch_mode_row(
             label.as_str(),
-            mode_label.as_ref().map(|s| s.as_str()),
-            mode_id.as_ref().map(|s| s.as_str()),
+            opt_str(mode_label),
+            opt_str(mode_id),
+            input_summary,
             tool_state,
             palette,
         ),
-        _ => {
-            let row = render_tool_row(presentation, tool_state, palette);
-            let failed = tool_state == Some(ToolState::Failed);
-            if let Some(sum) = output_summary.filter(|s| !s.trim().is_empty())
-                && failed
+        ToolPresentation::Other {
+            label,
+            raw_kind,
+            summary,
+        } => {
+            let out = opt_str(summary).or(output_summary);
+            if raw_kind.is_none()
+                && input_summary.is_none_or(|s| s.trim().is_empty())
+                && out.is_none_or(|s| s.trim().is_empty())
+                && !is_tool_live(tool_state)
             {
-                v_flex()
-                    .gap(px(3.0))
-                    .child(row)
-                    .child(render_tool_output_summary(sum, true, palette))
-                    .into_any_element()
+                render_tool_row(presentation, tool_state, palette).into_any_element()
             } else {
-                row.into_any_element()
+                render_other_row(label.as_str(), opt_str(raw_kind), input_summary, out, &env)
             }
         }
     }
@@ -253,8 +275,8 @@ pub(super) fn render_tool_group(
     let render_one = |item: &ItemProjection| {
         if let ItemContent::ToolCall {
             presentation,
+            input_summary,
             output_summary,
-            ..
         } = &item.content
         {
             let sh_key = format!("{slot_tag}-sh-{}", item.id.as_str());
@@ -266,6 +288,7 @@ pub(super) fn render_tool_group(
                     chat_id: ctx.chat_id,
                     harness_brand: ctx.harness_brand,
                     presentation,
+                    input_summary: input_summary.as_ref().map(|s| s.as_str()),
                     output_summary: output_summary.as_ref().map(|s| s.as_str()),
                     turn_items: ctx.turn_items,
                     shell_expanded: sh_open,

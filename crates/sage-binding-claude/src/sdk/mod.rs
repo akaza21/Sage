@@ -10,6 +10,7 @@ mod runtime_translate;
 pub mod test_support;
 mod title_request;
 mod tools;
+mod tools_result;
 mod transcript;
 
 pub use admission::{

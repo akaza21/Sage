@@ -1,8 +1,10 @@
 use serde_json::Value;
 
-use sage_acp_protocol::intent::{NormalizedPlanEntry, NormalizedPlanState, ToolCategory};
+use sage_acp_protocol::intent::ToolCategory;
 
-use sage_acp_core::normalized_label_text;
+pub(super) use super::tools_result::{
+    command_exit_code, plan_entries, result_images, result_text, spec_execution, spec_input_summary,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ToolDiff {
@@ -19,6 +21,8 @@ pub(super) struct ToolSpec {
     pub(super) generic_label: bool,
     pub(super) command: Option<String>,
     pub(super) web_search_query: Option<String>,
+    pub(super) input_detail: Option<String>,
+    pub(super) mcp_server: Option<String>,
     pub(super) plan_text: Option<String>,
     pub(super) paths: Vec<String>,
     pub(super) diffs: Vec<ToolDiff>,
@@ -32,29 +36,31 @@ impl ToolSpec {
         let mut diffs = Vec::new();
         let mut command = None;
         let mut web_search_query = None;
+        let mut input_detail = None;
+        let mut mcp_server = None;
         let mut plan_text = None;
         let mut generic_label = false;
 
         let (category, label) = match name {
-            "Read" | "Write" | "Edit" | "MultiEdit"
+            "Read" | "FileRead" | "Write" | "FileWrite" | "Edit" | "FileEdit" | "MultiEdit"
                 if file_path.is_some_and(is_claude_internal_plan_path) =>
             {
                 paths.clear();
                 let action = match name {
-                    "Read" => "Reviewed plan",
-                    "Write" => "Drafted plan",
+                    "Read" | "FileRead" => "Reviewed plan",
+                    "Write" | "FileWrite" => "Drafted plan",
                     _ => "Updated plan",
                 };
                 (ToolCategory::Think, action.to_owned())
             }
-            "Read" => (ToolCategory::Read, titled("Read", file_path)),
-            "Write" => {
+            "Read" | "FileRead" | "NotebookRead" => (ToolCategory::Read, titled("Read", file_path)),
+            "Write" | "FileWrite" => {
                 if let Some(d) = diff_entry(file_path, None, text("content")) {
                     diffs.push(d);
                 }
                 (ToolCategory::Edit, titled("Write", file_path))
             }
-            "Edit" => {
+            "Edit" | "FileEdit" => {
                 if let Some(d) = diff_entry(file_path, text("old_string"), text("new_string")) {
                     diffs.push(d);
                 }
@@ -97,16 +103,34 @@ impl ToolSpec {
                     .or_else(|| input.pointer("/ws/url").and_then(Value::as_str));
                 (ToolCategory::Execute, titled("Monitor", target))
             }
-            "TaskStop" => (
+            "TaskStop" | "KillShell" | "KillBash" => (
                 ToolCategory::Execute,
                 titled("Stop task", text("task_id").or_else(|| text("shell_id"))),
             ),
+            "BashOutput" | "TaskOutput" => (
+                ToolCategory::Read,
+                titled(
+                    "Read task output",
+                    text("bash_id").or_else(|| text("task_id")),
+                ),
+            ),
+            "LS" => {
+                if let Some(path) = text("path")
+                    && paths.is_empty()
+                {
+                    paths.push(path.to_owned());
+                }
+                (ToolCategory::Search, titled("List", text("path")))
+            }
             "Grep" => {
                 if let Some(path) = text("path")
                     && paths.is_empty()
                 {
                     paths.push(path.to_owned());
                 }
+                input_detail = text("pattern")
+                    .filter(|p| !p.trim().is_empty())
+                    .map(str::to_owned);
                 (ToolCategory::Search, titled("Search", text("pattern")))
             }
             "Glob" => {
@@ -115,16 +139,27 @@ impl ToolSpec {
                 {
                     paths.push(path.to_owned());
                 }
+                input_detail = text("pattern")
+                    .filter(|p| !p.trim().is_empty())
+                    .map(str::to_owned);
                 (ToolCategory::Search, titled("Find", text("pattern")))
             }
-            "ToolSearch" => (ToolCategory::Search, titled("Tool search", text("query"))),
-            "WebFetch" => (ToolCategory::Fetch, titled("Fetch", text("url"))),
+            "ToolSearch" => {
+                input_detail = text("query")
+                    .filter(|q| !q.trim().is_empty())
+                    .map(str::to_owned);
+                (ToolCategory::Search, titled("Tool search", text("query")))
+            }
+            "WebFetch" | "web_fetch" => {
+                let url = text("url").filter(|u| !u.trim().is_empty());
+                input_detail = url.map(str::to_owned);
+                (ToolCategory::Fetch, titled("Fetch", url))
+            }
             "WebSearch" | "web_search" => {
                 let query = text("query");
                 web_search_query = query.filter(|q| !q.trim().is_empty()).map(str::to_owned);
                 (ToolCategory::WebSearch, titled("Search the web for", query))
             }
-            "web_fetch" => (ToolCategory::Fetch, titled("Fetch", text("url"))),
             "code_execution" | "bash_code_execution" => {
                 let raw_cmd = text("command").or_else(|| text("code"));
                 command = raw_cmd.map(str::to_owned);
@@ -169,6 +204,7 @@ impl ToolSpec {
                 titled("Update task", text("subject").or_else(|| text("taskId"))),
             ),
             "TaskList" => (ToolCategory::Read, "List tasks".to_owned()),
+            "TodoRead" => (ToolCategory::Read, "Read todos".to_owned()),
             "TaskGet" => (ToolCategory::Read, titled("Read task", text("taskId"))),
             "ListAgents" => (ToolCategory::Read, "List agents".to_owned()),
             "CronList" => (ToolCategory::Read, "List scheduled tasks".to_owned()),
@@ -215,7 +251,9 @@ impl ToolSpec {
                 titled("Push notification", text("title")),
             ),
             _ if name.starts_with("mcp__") => {
-                let label = mcp_title(name);
+                let (server, label) = mcp_parts(name);
+                mcp_server = server.map(str::to_owned);
+                input_detail = compact_args_summary(input);
                 generic_label = label == name;
                 (ToolCategory::Mcp, label)
             }
@@ -232,109 +270,13 @@ impl ToolSpec {
             generic_label,
             command,
             web_search_query,
+            input_detail,
+            mcp_server,
             plan_text,
             paths,
             diffs,
         }
     }
-}
-
-pub(super) fn plan_entries(name: &str, input: &Value) -> Option<Vec<NormalizedPlanEntry>> {
-    if name != "TodoWrite" {
-        return None;
-    }
-    let entries = input
-        .get("todos")?
-        .as_array()?
-        .iter()
-        .filter_map(|todo| {
-            let state = match todo.get("status")?.as_str()? {
-                "pending" => NormalizedPlanState::Pending,
-                "in_progress" => NormalizedPlanState::InProgress,
-                "completed" => NormalizedPlanState::Completed,
-                "failed" => NormalizedPlanState::Failed,
-                "skipped" => NormalizedPlanState::Skipped,
-                _ => return None,
-            };
-            let content = match todo.get("activeForm").and_then(Value::as_str) {
-                Some(active) if state == NormalizedPlanState::InProgress => active,
-                _ => todo.get("content")?.as_str()?,
-            };
-            let label = normalized_label_text::<512>("planEntry", content).ok()?;
-            Some(NormalizedPlanEntry { label, state })
-        })
-        .take(sage_acp_protocol::intent::MAX_PLAN_ENTRIES)
-        .collect::<Vec<_>>();
-    Some(entries)
-}
-
-pub(super) fn result_text(content: Option<&Value>) -> Option<String> {
-    match content? {
-        Value::String(text) => Some(text.clone()),
-        Value::Array(blocks) => {
-            let text = blocks
-                .iter()
-                .filter(|block| block.get("type").and_then(Value::as_str) == Some("text"))
-                .filter_map(|block| block.get("text").and_then(Value::as_str))
-                .collect::<Vec<_>>()
-                .join("\n");
-            (!text.is_empty()).then_some(text)
-        }
-        _ => None,
-    }
-}
-
-pub(super) fn result_images(
-    content: Option<&Value>,
-) -> Vec<sage_acp_protocol::intent::NormalizedPayload> {
-    use sage_acp_protocol::intent::ImageMediaType;
-    let Some(Value::Array(blocks)) = content else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for block in blocks {
-        if out.len() >= 4 {
-            break;
-        }
-        if block.get("type").and_then(Value::as_str) != Some("image") {
-            continue;
-        }
-        let Some(source) = block.get("source").and_then(Value::as_object) else {
-            continue;
-        };
-        if source.get("type").and_then(Value::as_str) != Some("base64") {
-            continue;
-        }
-        let media_type = match source.get("media_type").and_then(Value::as_str) {
-            Some("image/png") => ImageMediaType::Png,
-            Some("image/jpeg") => ImageMediaType::Jpeg,
-            Some("image/webp") => ImageMediaType::Webp,
-            _ => continue,
-        };
-        let Some(data) = source.get("data").and_then(Value::as_str) else {
-            continue;
-        };
-        if let Ok(payload) = sage_images::admit::admit_image_parts(media_type, data) {
-            out.push(payload);
-        }
-    }
-    out
-}
-
-pub(super) fn command_exit_code(text: &str) -> Option<i32> {
-    let rest = text.strip_prefix("Exit code ")?;
-    let digits = rest
-        .find(|c: char| !c.is_ascii_digit())
-        .unwrap_or(rest.len());
-    if !(1..=10).contains(&digits)
-        || !matches!(rest.as_bytes().get(digits), None | Some(b'\n' | b'\r'))
-    {
-        return None;
-    }
-    rest[..digits]
-        .parse::<i64>()
-        .ok()
-        .and_then(|code| i32::try_from(code).ok())
 }
 
 fn titled(verb: &str, subject: Option<&str>) -> String {
@@ -373,11 +315,35 @@ fn diff_entry(
     }
 }
 
-pub(super) fn mcp_title(name: &str) -> String {
-    name.strip_prefix("mcp__")
+pub(super) fn mcp_parts(name: &str) -> (Option<&str>, String) {
+    match name
+        .strip_prefix("mcp__")
         .and_then(|rest| rest.split_once("__"))
-        .map_or_else(
-            || name.to_owned(),
-            |(server, tool)| format!("{server}: {tool}"),
-        )
+        .filter(|(server, tool)| !server.is_empty() && !tool.is_empty())
+    {
+        Some((server, tool)) => (Some(server), tool.to_owned()),
+        None => (None, name.to_owned()),
+    }
+}
+
+pub(super) fn compact_args_summary(input: &Value) -> Option<String> {
+    let obj = input.as_object()?;
+    if obj.is_empty() {
+        return None;
+    }
+    let raw = serde_json::to_string(obj).ok()?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed == "{}" {
+        return None;
+    }
+    let mut end = trimmed.len().min(512);
+    while end > 0 && !trimmed.is_char_boundary(end) {
+        end -= 1;
+    }
+    let clipped = if end < trimmed.len() {
+        format!("{}…", &trimmed[..end])
+    } else {
+        trimmed.to_owned()
+    };
+    Some(clipped)
 }

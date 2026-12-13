@@ -104,11 +104,12 @@ pub(super) fn command_exit_code(update: &Map<String, Value>) -> Option<i32> {
 
 pub(super) fn web_search_query(update: &Map<String, Value>) -> Option<&str> {
     let input = update.get("rawInput")?.as_object()?;
-    if input.contains_key("url") {
+    if input.contains_key("url") || input.contains_key("Url") {
         return None;
     }
     input
-        .get("query")?
+        .get("query")
+        .or_else(|| input.get("Query"))?
         .as_str()
         .filter(|query| !query.trim().is_empty())
 }

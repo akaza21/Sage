@@ -1,6 +1,5 @@
 use serde_json::{Map, Value};
 
-use sage_acp_core::{CURATED_BROWSE_TOOL_NAME, admit_browse_url};
 use sage_acp_protocol::{
     command_output::retain_command_output,
     contract::{BoundedVec, SafeText},
@@ -11,12 +10,12 @@ use sage_acp_protocol::{
 use sage_core::limits::LIMITS;
 use sage_images::admit::{ImageAdmitError, admit_image_data_url};
 
-use super::super::{CODEX_BROWSE_TOOL_NAME, state::MaterializedCommandItem};
+use super::super::state::MaterializedCommandItem;
 use super::{
     IngressError, ResourceMapper,
     support::{
-        command_cwd, command_exit_code, content, is_browse_alias, safe_text, sanitize,
-        sanitized_command_line, sanitized_command_output, text, unsupported,
+        command_cwd, command_exit_code, content, safe_text, sanitize, sanitized_command_line,
+        sanitized_command_output, text, unsupported,
     },
 };
 
@@ -31,12 +30,12 @@ pub(super) use file_change::{
 };
 mod tool_kinds;
 
-use tool_kinds::{explore_presentation, mcp_tool, read_path, web_search};
+use tool_kinds::{dynamic_tool, explore_presentation, mcp_tool, read_path, web_search};
 
 use presentation::{
     ToolPresentationInput, bounded_command_summary, bounded_label, bounded_summary,
     context_compaction, declared_tool_state, lenient_tool_state, normalize_image_data_url,
-    rejected_image, terminal_lifecycle, tool, tool_with_summary, tool_with_summary_status,
+    rejected_image, terminal_lifecycle, tool_with_summary_status,
 };
 
 pub(super) fn normalize_materialized_command(
@@ -194,35 +193,6 @@ fn reasoning(item: &Map<String, Value>) -> Result<Option<ItemNormalization>, Ing
         None,
         None,
     )))
-}
-
-fn dynamic_tool(
-    item: &Map<String, Value>,
-    lifecycle: ItemLifecycle,
-) -> Result<ItemNormalization, IngressError> {
-    let label = text(item, "tool", 128)?;
-    if label == CODEX_BROWSE_TOOL_NAME {
-        let href = item
-            .get("arguments")
-            .and_then(Value::as_object)
-            .and_then(|arguments| arguments.get("url"))
-            .and_then(Value::as_str)
-            .and_then(admit_browse_url)
-            .ok_or(IngressError::Malformed)?;
-        return tool_with_summary(
-            item,
-            lifecycle,
-            ToolCategory::Fetch,
-            CURATED_BROWSE_TOOL_NAME,
-            Some(href),
-            None,
-            Default::default(),
-        );
-    }
-    if is_browse_alias(label) {
-        return Err(IngressError::UnsupportedServerRequest);
-    }
-    tool(item, lifecycle, ToolCategory::Other, "Tool")
 }
 
 fn command_execution<M: ResourceMapper + ?Sized>(

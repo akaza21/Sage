@@ -1,0 +1,142 @@
+//! Friendly display-name resolution for persisted raw model slugs in the composer pill.
+
+use sage_domain::harness::ModelOption;
+
+use super::super::model_flyouts::cap_effort;
+
+pub(in super::super) fn format_model_parts(
+    models: &[ModelOption],
+    sel_model: Option<&str>,
+    sel_effort: Option<&str>,
+) -> (String, Option<String>) {
+    let (base, matched) = match (
+        ModelOption::launched(models, sel_model),
+        sel_model.map(str::trim).filter(|s| !s.is_empty()),
+    ) {
+        (Some(m), _) => (m.name.clone(), Some(m)),
+        (None, Some(slug)) => resolve_model_from_catalog(models, slug, sel_effort)
+            .map_or_else(|| (humanize_model_slug(slug), None), |(n, m)| (n, Some(m))),
+        (None, None) => ("Default model".into(), None),
+    };
+    let has_efforts = matched
+        .and_then(|m| m.effort_levels.as_ref())
+        .is_some_and(|v| !v.is_empty());
+    let eff = (has_efforts || (matched.is_none() && sel_model.is_some()))
+        .then(|| {
+            sel_effort
+                .map(str::trim)
+                .filter(|e| !e.is_empty() && !base.ends_with(&format!("({})", cap_effort(e))))
+                .map(cap_effort)
+        })
+        .flatten();
+    (base, eff)
+}
+
+fn is_effort_token(tok: &str) -> bool {
+    matches!(
+        tok.to_ascii_lowercase().as_str(),
+        "none" | "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra"
+    )
+}
+
+fn strip_effort_parens(name: &str) -> &str {
+    let t = name.trim();
+    t.strip_suffix(')')
+        .and_then(|s| s.rsplit_once(" ("))
+        .filter(|(_, inside)| is_effort_token(inside))
+        .map_or(t, |(head, _)| head.trim_end())
+}
+
+fn resolve_model_from_catalog<'a>(
+    models: &'a [ModelOption],
+    slug: &str,
+    sel_effort: Option<&str>,
+) -> Option<(String, &'a ModelOption)> {
+    let bare = slug.rsplit('/').next().unwrap_or(slug);
+    let tail = |m: &'a ModelOption| m.id.rsplit('/').next().unwrap_or(&m.id);
+    if let Some(m) = models
+        .iter()
+        .find(|m| m.id.eq_ignore_ascii_case(slug) || tail(m).eq_ignore_ascii_case(bare))
+    {
+        return Some((m.name.clone(), m));
+    }
+    if let Some(eff) = sel_effort.map(str::trim).filter(|e| !e.is_empty())
+        && let Some(m) = models
+            .iter()
+            .find(|m| tail(m).eq_ignore_ascii_case(&format!("{bare}-{eff}")))
+    {
+        return Some((strip_effort_parens(&m.name).to_owned(), m));
+    }
+    let prefix = format!("{bare}-");
+    let m = models.iter().find(|m| {
+        let id = tail(m);
+        id.len() > prefix.len()
+            && id[..prefix.len()].eq_ignore_ascii_case(&prefix)
+            && is_effort_token(&id[prefix.len()..])
+    })?;
+    Some((strip_effort_parens(&m.name).to_owned(), m))
+}
+
+pub(super) fn humanize_model_slug(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return "Default model".into();
+    }
+    if trimmed.contains(' ') {
+        return trimmed.to_owned();
+    }
+    let bare = trimmed
+        .rsplit('/')
+        .next()
+        .unwrap_or(trimmed)
+        .split(':')
+        .next()
+        .unwrap_or(trimmed);
+    let mut tok: Vec<&str> = bare.split(['-', '_']).filter(|t| !t.is_empty()).collect();
+    if tok.len() <= 1 {
+        return fmt_tok(bare);
+    }
+    if tok
+        .last()
+        .is_some_and(|t| t.len() == 8 && t.bytes().all(|b| b.is_ascii_digit()))
+    {
+        tok.pop();
+    }
+    let effort = (tok.len() >= 2 && tok.last().is_some_and(|t| is_effort_token(t)))
+        .then(|| tok.pop().map(cap_effort))
+        .flatten();
+    let is_gpt = tok.first().is_some_and(|t| t.eq_ignore_ascii_case("gpt"));
+    let is_num = |s: &str| s.len() <= 2 && s.bytes().all(|b| b.is_ascii_digit());
+    let (mut out, mut i) = (Vec::with_capacity(tok.len()), 0);
+    while i < tok.len() {
+        if is_gpt && i == 0 && i + 1 < tok.len() {
+            out.push(format!("GPT-{}", tok[1]));
+            i += 2;
+        } else if i + 1 < tok.len() && is_num(tok[i]) && is_num(tok[i + 1]) {
+            out.push(format!("{}.{}", tok[i], tok[i + 1]));
+            i += 2;
+        } else {
+            out.push(fmt_tok(tok[i]));
+            i += 1;
+        }
+    }
+    match effort {
+        Some(eff) => format!("{} ({eff})", out.join(" ")),
+        None => out.join(" "),
+    }
+}
+
+fn fmt_tok(tok: &str) -> String {
+    match tok.to_ascii_lowercase().as_str() {
+        "gpt" => "GPT".into(),
+        "o1" | "o3" | "o4" => tok.to_ascii_lowercase(),
+        "xhigh" => "XHigh".into(),
+        "ai" => "AI".into(),
+        _ => {
+            let mut ch = tok.chars();
+            ch.next().map_or_else(String::new, |c| {
+                c.to_uppercase().collect::<String>() + ch.as_str()
+            })
+        }
+    }
+}
