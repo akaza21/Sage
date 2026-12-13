@@ -9,6 +9,7 @@ use gpui::{
     ParentElement, SharedString, StatefulInteractiveElement, Styled, div, hsla, prelude::*, px,
 };
 use gpui_component::input::{Textarea, TextareaState};
+use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::access_mode::SessionAccessMode;
@@ -285,7 +286,11 @@ pub(super) fn render_composer_pill(
                                     .text_color(palette.text_muted),
                             ),
                     )
-                    .child(
+                    .child({
+                        let ctx_tip: SharedString = match props.context_pct {
+                            Some(pct) => format!("Context window usage ({pct}% used)").into(),
+                            None => "Context window usage".into(),
+                        };
                         h_flex()
                             .id(SharedString::from(format!("comp-ctx-{slot_tag}")))
                             .size(px(26.0))
@@ -297,13 +302,16 @@ pub(super) fn render_composer_pill(
                             .justify_center()
                             .cursor_pointer()
                             .hover(move |d| d.bg(hover))
+                            .tooltip(move |window, cx| {
+                                Tooltip::new(ctx_tip.clone()).build(window, cx)
+                            })
                             .on_click(move |_, win, cx| {
                                 ctx_c.update(cx, |c, cx| {
                                     c.toggle_popover(ComposerPopover::Context, win, cx);
                                 });
                             })
-                            .child(render_context_ring(ctx_pct, *palette)),
-                    )
+                            .child(render_context_ring(ctx_pct, *palette))
+                    })
                     .when(props.plan_mode, |d| {
                         d.child(
                             h_flex()

@@ -4,8 +4,26 @@
 //! auth/rate-limit messages) into crisp Linear/T3-style UI copy while preserving the exact raw
 //! diagnostic text for the expandable `"Details"` / `"Copy"` drawer.
 
-use sage_acp_protocol::lifecycle::TurnTerminalReason;
+use sage_acp_protocol::lifecycle::{TurnState, TurnTerminalReason};
 use sage_acp_store::TurnTerminalReasonProjection;
+
+/// Returns whether a turn should render its terminal status/error row (including quiet `"Stopped"`
+/// rows for user-cancelled turns even when `vm_failed == false` and there is no partial text).
+pub fn should_render_turn_terminal_banner(
+    vm_failed: bool,
+    has_failure_item: bool,
+    vm_stopped: bool,
+    vm_terminal: bool,
+    turn_state: TurnState,
+    terminal_reason: Option<&TurnTerminalReasonProjection>,
+) -> bool {
+    vm_failed
+        || has_failure_item
+        || vm_stopped
+        || turn_state == TurnState::Cancelled
+        || terminal_reason.is_some_and(|r| r.kind == TurnTerminalReason::CancelledByUser)
+        || (vm_terminal && turn_state != TurnState::Completed && terminal_reason.is_some())
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TurnErrorSeverity {
@@ -71,6 +89,25 @@ pub fn format_turn_error(
             body: None,
             details,
             show_open_settings: false,
+        };
+    }
+
+    if let Some((provider, is_pi_oauth)) = detect_oauth_refresh_error(raw_message, &lower) {
+        let title = match (provider, is_pi_oauth) {
+            (Some(prov), true) => format!("Pi's {prov} login expired"),
+            (Some(prov), false) => format!("{prov} login expired"),
+            (None, true) => "Pi login expired".to_owned(),
+            (None, false) => "Sign-in required".to_owned(),
+        };
+        let body = remediation
+            .and_then(concise_human_summary)
+            .unwrap_or_else(|| "Sign in again to resume using this model.".to_owned());
+        return FormattedTurnError {
+            severity: TurnErrorSeverity::AuthRequired,
+            title,
+            body: Some(body),
+            details,
+            show_open_settings: true,
         };
     }
 
@@ -249,6 +286,88 @@ fn is_cancelled_message(lower: &str) -> bool {
     lower.contains("cancelled") || lower.contains("canceled")
 }
 
+fn detect_oauth_refresh_error(raw: Option<&str>, lower: &str) -> Option<(Option<String>, bool)> {
+    let is_refresh = lower.contains("oauth refresh failed")
+        || lower.contains("token refresh failed")
+        || lower.contains("refreshanthropictoken")
+        || lower.contains("refreshopenaitoken")
+        || lower.contains("refreshgoogletoken")
+        || (has_node_stack_trace(lower)
+            && (lower.contains("oauth")
+                || lower.contains("refresh")
+                || lower.contains("authstorage")
+                || lower.contains("credentials")
+                || lower.contains("token")));
+    if !is_refresh {
+        return None;
+    }
+    let is_pi_oauth = lower.contains("oauth refresh failed for ")
+        || lower.contains("fileauthstoragebackend")
+        || lower.contains("refreshanthropictoken")
+        || lower.contains("postjson")
+        || has_node_stack_trace(lower);
+    let provider = extract_oauth_provider(raw.unwrap_or(""), lower);
+    Some((provider, is_pi_oauth))
+}
+
+fn has_node_stack_trace(lower: &str) -> bool {
+    lower.contains("at process.processticksandrejections")
+        || lower.contains("node:internal/")
+        || (lower.contains("\n    at ") || lower.contains(" at async "))
+}
+
+fn extract_oauth_provider(raw: &str, lower: &str) -> Option<String> {
+    if let Some(after) = lower.split("oauth refresh failed for ").nth(1) {
+        let tok: String = after
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .collect();
+        if !tok.is_empty() {
+            return Some(format_provider_name(&tok));
+        }
+    }
+    if let Some(idx) = lower.find("refresh") {
+        let tail = &raw[idx + "refresh".len()..];
+        if let Some(end) = tail.to_ascii_lowercase().find("token") {
+            let candidate = tail[..end].trim();
+            if !candidate.is_empty()
+                && candidate.len() <= 24
+                && candidate.chars().all(|c| c.is_ascii_alphanumeric())
+            {
+                return Some(format_provider_name(candidate));
+            }
+        }
+    }
+    for (needle, display) in [
+        ("anthropic", "Anthropic"),
+        ("openai", "OpenAI"),
+        ("gemini", "Gemini"),
+        ("google", "Google"),
+        ("copilot", "Copilot"),
+        ("github", "GitHub"),
+        ("openrouter", "OpenRouter"),
+    ] {
+        if lower.contains(needle) {
+            return Some(display.to_owned());
+        }
+    }
+    None
+}
+
+fn format_provider_name(raw: &str) -> String {
+    match raw.to_ascii_lowercase().as_str() {
+        "anthropic" => "Anthropic".to_owned(),
+        "openai" => "OpenAI".to_owned(),
+        "google" => "Google".to_owned(),
+        "gemini" => "Gemini".to_owned(),
+        "github" => "GitHub".to_owned(),
+        "copilot" => "Copilot".to_owned(),
+        "openrouter" => "OpenRouter".to_owned(),
+        "xai" => "xAI".to_owned(),
+        _ => sentence_case(raw),
+    }
+}
+
 fn is_auth_error(lower: &str) -> bool {
     let auth_kw = lower.contains("auth")
         && (lower.contains("required")
@@ -297,12 +416,14 @@ fn extract_exit_code(lower: &str) -> Option<i32> {
 
 fn concise_human_summary(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
+    let lower = trimmed.to_ascii_lowercase();
     if trimmed.is_empty()
         || trimmed.contains('\n')
         || trimmed.chars().count() > 140
         || trimmed.contains('{')
-        || trimmed.contains("stack backtrace")
-        || trimmed.contains("panicked at")
+        || lower.contains("stack backtrace")
+        || lower.contains("panicked at")
+        || has_node_stack_trace(&lower)
     {
         return None;
     }

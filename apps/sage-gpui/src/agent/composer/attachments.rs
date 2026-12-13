@@ -1,11 +1,12 @@
 //! Main-thread attachment file picker (`cx.prompt_for_paths`), bounded reader, and chip rows.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::{
     Context, Entity, Image, ImageFormat, ImageSource, InteractiveElement as _, IntoElement,
-    ObjectFit, ParentElement, PathPromptOptions, SharedString, StatefulInteractiveElement as _,
-    Styled, StyledImage as _, div, img, px,
+    ObjectFit, ParentElement, SharedString, StatefulInteractiveElement as _, Styled,
+    StyledImage as _, Window, div, img, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Icon, IconName, Sizable as _, h_flex};
@@ -14,6 +15,7 @@ use sage_core::limits::IMAGE_UPLOAD_BYTES;
 
 use super::ComposerView;
 use super::attachment_io::read_bounded_attachment;
+use super::native_picker::{FileFilter, pick_single_file, remember_attached_image_name};
 use crate::state::{ComposerAttachment, ComposerContextChip, LightboxImageItem, WorkbenchState};
 use crate::theme::SagePalette;
 
@@ -21,38 +23,47 @@ pub(super) fn prompt_and_load_attachment(
     state: Entity<WorkbenchState>,
     chat_key: String,
     attach_id: String,
+    initial_dir: Option<PathBuf>,
+    window: &Window,
     cx: &mut Context<ComposerView>,
 ) {
-    let rx = cx.prompt_for_paths(PathPromptOptions {
-        files: true,
-        directories: false,
-        multiple: false,
-        prompt: Some("Attach file".into()),
-    });
-    cx.spawn(async move |_, cx| {
-        let Ok(Ok(Some(paths))) = rx.await else {
-            return;
-        };
-        let Some(path) = paths.into_iter().next() else {
-            return;
-        };
-        let loaded = cx
-            .background_executor()
-            .spawn(async move { read_bounded_attachment(attach_id, path) })
-            .await;
-        cx.update(|cx| {
-            state.update(cx, |s, cx| match loaded {
-                Ok(att) => {
-                    s.push_attachment(&chat_key, att, cx);
-                }
-                Err(err) => {
-                    s.push_toast(err, true);
-                    cx.notify();
-                }
-            });
-        });
-    })
-    .detach();
+    let filters = vec![
+        FileFilter {
+            label: "All files (*.*)",
+            pattern: "*.*",
+        },
+        FileFilter {
+            label: "Images (*.png, *.jpg, *.jpeg, *.webp, *.bmp)",
+            pattern: "*.png;*.jpg;*.jpeg;*.webp;*.bmp",
+        },
+    ];
+    pick_single_file(
+        window,
+        "Attach file",
+        initial_dir,
+        filters,
+        move |path, cx| {
+            cx.spawn(async move |cx| {
+                let loaded = cx
+                    .background_executor()
+                    .spawn(async move { read_bounded_attachment(attach_id, path) })
+                    .await;
+                cx.update(|cx| {
+                    state.update(cx, |s, cx| match loaded {
+                        Ok(att) => {
+                            s.push_attachment(&chat_key, att, cx);
+                        }
+                        Err(err) => {
+                            s.push_toast(err, true);
+                            cx.notify();
+                        }
+                    });
+                });
+            })
+            .detach();
+        },
+        cx,
+    );
 }
 
 pub(super) fn attachment_from_clipboard_image(
@@ -120,9 +131,11 @@ pub(super) fn attachment_from_clipboard_image(
     };
     let preview = Arc::new(Image::from_bytes(format, raw.clone()));
     let byte_len = raw.len();
+    let label = format!("pasted-image.{ext}");
+    remember_attached_image_name(&raw, &label);
     Ok(ComposerAttachment {
         id: attach_id,
-        label: format!("pasted-image.{ext}"),
+        label,
         kind: "image".into(),
         content: String::new(),
         byte_len,

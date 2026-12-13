@@ -1,15 +1,68 @@
-//! Friendly display-name resolution for persisted raw model slugs in the composer pill.
+//! Friendly display-name resolution for persisted raw model slugs and harness-switch access
+//! preservation rules for the composer pill.
 
+use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode};
 use sage_domain::harness::ModelOption;
 
 use super::super::model_flyouts::cap_effort;
+use crate::state::{access_mode_label, resolve_harness_access_mode};
+
+/// Outcome of preserving or falling back the chat's access mode when switching harnesses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in super::super) struct HarnessAccessSwitchOutcome {
+    pub resolved_mode: SessionAccessMode,
+    pub changed: bool,
+    pub notice: Option<String>,
+}
+
+/// Preserves `prev_mode` whenever `target_admitted` supports it (or has not reported modes yet).
+/// When the target harness genuinely does not support `prev_mode`, resolves the cleanest supported
+/// fallback and emits a concise inline composer notice explaining why the mode changed.
+pub(in super::super) fn resolve_harness_switch_access_mode(
+    prev_mode: SessionAccessMode,
+    target_admitted: &[AccessModeCapability],
+    target_harness_name: &str,
+) -> HarnessAccessSwitchOutcome {
+    if target_admitted.is_empty() || target_admitted.iter().any(|m| m.id == prev_mode) {
+        return HarnessAccessSwitchOutcome {
+            resolved_mode: prev_mode,
+            changed: false,
+            notice: None,
+        };
+    }
+    let resolved_mode = resolve_harness_access_mode(target_admitted, Some(prev_mode), false);
+    if resolved_mode == prev_mode {
+        return HarnessAccessSwitchOutcome {
+            resolved_mode,
+            changed: false,
+            notice: None,
+        };
+    }
+    let next_label = target_admitted
+        .iter()
+        .find(|m| m.id == resolved_mode)
+        .map(|m| m.label.as_str())
+        .unwrap_or_else(|| access_mode_label(resolved_mode));
+    let prev_label = access_mode_label(prev_mode);
+    let harness = target_harness_name.trim();
+    let notice = if harness.is_empty() {
+        format!("Switched access to {next_label} ({prev_label} not supported)")
+    } else {
+        format!("Switched access to {next_label} ({prev_label} not supported by {harness})")
+    };
+    HarnessAccessSwitchOutcome {
+        resolved_mode,
+        changed: true,
+        notice: Some(notice),
+    }
+}
 
 pub(in super::super) fn format_model_parts(
     models: &[ModelOption],
     sel_model: Option<&str>,
     sel_effort: Option<&str>,
 ) -> (String, Option<String>) {
-    let (base, matched) = match (
+    let (raw_base, matched) = match (
         ModelOption::launched(models, sel_model),
         sel_model.map(str::trim).filter(|s| !s.is_empty()),
     ) {
@@ -21,15 +74,33 @@ pub(in super::super) fn format_model_parts(
     let has_efforts = matched
         .and_then(|m| m.effort_levels.as_ref())
         .is_some_and(|v| !v.is_empty());
-    let eff = (has_efforts || (matched.is_none() && sel_model.is_some()))
-        .then(|| {
-            sel_effort
-                .map(str::trim)
-                .filter(|e| !e.is_empty() && !base.ends_with(&format!("({})", cap_effort(e))))
-                .map(cap_effort)
-        })
-        .flatten();
-    (base, eff)
+    let (base, embedded_effort) = if has_efforts {
+        split_effort_parens(&raw_base)
+    } else {
+        (raw_base.as_str(), None)
+    };
+    let explicit_effort = sel_effort
+        .map(str::trim)
+        .filter(|e| !e.is_empty())
+        .map(cap_effort);
+    let eff = if has_efforts {
+        explicit_effort
+            .or_else(|| embedded_effort.map(cap_effort))
+            .or_else(|| Some("Default".to_owned()))
+    } else if matched.is_none() && sel_model.is_some() {
+        explicit_effort.filter(|e| !base.ends_with(&format!("({e})")))
+    } else {
+        None
+    };
+    (base.to_owned(), eff)
+}
+
+fn split_effort_parens(name: &str) -> (&str, Option<&str>) {
+    let t = name.trim();
+    t.strip_suffix(')')
+        .and_then(|s| s.rsplit_once(" ("))
+        .filter(|(_, inside)| is_effort_token(inside))
+        .map_or((t, None), |(head, inside)| (head.trim_end(), Some(inside)))
 }
 
 fn is_effort_token(tok: &str) -> bool {
@@ -138,5 +209,66 @@ fn fmt_tok(tok: &str) -> String {
                 c.to_uppercase().collect::<String>() + ch.as_str()
             })
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode as M};
+
+    use super::resolve_harness_switch_access_mode;
+
+    #[test]
+    fn harness_switch_preserves_supported_access_mode_and_notifies_on_fallback() {
+        let cap = |id: M, label: &str, fallback: bool| AccessModeCapability {
+            id,
+            label: label.to_owned(),
+            description: String::new(),
+            session_mode_id: None,
+            fallback,
+        };
+        let claude_modes = vec![
+            cap(M::ReadOnly, "Read-only", true),
+            cap(M::Auto, "Auto", false),
+            cap(M::FullAccess, "Full access", false),
+        ];
+        let pi_modes = vec![
+            cap(M::ReadOnly, "Read-only", true),
+            cap(M::Ask, "Ask each time", false),
+        ];
+        let codex_modes = vec![
+            cap(M::ReadOnly, "Read-only", true),
+            cap(M::WorkspaceWrite, "Workspace edits", false),
+        ];
+
+        let keep = resolve_harness_switch_access_mode(M::Auto, &claude_modes, "Claude Code");
+        assert_eq!(keep.resolved_mode, M::Auto);
+        assert!(!keep.changed);
+        assert_eq!(keep.notice, None);
+
+        let unprobed = resolve_harness_switch_access_mode(M::Auto, &[], "Claude Code");
+        assert_eq!(unprobed.resolved_mode, M::Auto);
+        assert!(!unprobed.changed);
+        assert_eq!(unprobed.notice, None);
+
+        let fallback_pi = resolve_harness_switch_access_mode(M::Auto, &pi_modes, "Pi");
+        assert_eq!(fallback_pi.resolved_mode, M::Ask);
+        assert!(fallback_pi.changed);
+        assert!(
+            fallback_pi
+                .notice
+                .as_deref()
+                .is_some_and(|n| n.contains("Ask each time") && n.contains("Pi"))
+        );
+
+        let fallback_codex = resolve_harness_switch_access_mode(M::Auto, &codex_modes, "Codex");
+        assert_eq!(fallback_codex.resolved_mode, M::WorkspaceWrite);
+        assert!(fallback_codex.changed);
+        assert!(
+            fallback_codex
+                .notice
+                .as_deref()
+                .is_some_and(|n| n.contains("Workspace edits") && n.contains("Codex"))
+        );
     }
 }

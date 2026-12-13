@@ -274,3 +274,57 @@ pub(super) fn render_device_popover(
     )
     .into_any_element()
 }
+
+/// Renders the `@` mention empty prompt when no project is attached, offering a direct
+/// `"Choose project"` button instead of `"No matching workspace files."`.
+pub(super) fn render_mention_no_project_row(
+    slot_tag: &str,
+    palette: &SagePalette,
+    composer: &Entity<ComposerView>,
+) -> AnyElement {
+    let pick_c = composer.clone();
+    let btn_hover = if palette.is_dark {
+        palette.row_selected
+    } else {
+        palette.row_hover
+    };
+    h_flex()
+        .px(px(10.0))
+        .py(px(8.0))
+        .gap(px(10.0))
+        .items_center()
+        .justify_between()
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_xs()
+                .text_color(palette.text_muted)
+                .child("Choose a project to mention files."),
+        )
+        .child(
+            div()
+                .id(SharedString::from(format!("mention-pick-proj-{slot_tag}")))
+                .flex_shrink_0()
+                .h(px(24.0))
+                .px(px(9.0))
+                .rounded(px(6.0))
+                .bg(palette.fill_soft)
+                .border_1()
+                .border_color(palette.hairline_strong)
+                .flex()
+                .items_center()
+                .cursor_pointer()
+                .hover(move |s| s.bg(btn_hover))
+                .text_size(px(11.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(palette.text_primary)
+                .on_click(move |_, win, cx| {
+                    pick_c.update(cx, |c, cx| {
+                        c.toggle_popover(super::ComposerPopover::Project, win, cx);
+                    });
+                })
+                .child("Choose project"),
+        )
+        .into_any_element()
+}

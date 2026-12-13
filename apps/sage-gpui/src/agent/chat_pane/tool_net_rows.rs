@@ -58,12 +58,10 @@ pub(super) fn render_mcp_row(
         .and_then(|s| s.lines().next())
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    let name_color = if failed {
-        palette.danger
-    } else if live {
+    let name_color = if live {
         palette.text_muted
     } else {
-        palette.text_primary
+        palette.text_secondary
     };
     let row = h_flex()
         .id(SharedString::from(format!(
@@ -79,7 +77,7 @@ pub(super) fn render_mcp_row(
             Icon::new(AssetIcon::Plug)
                 .size(px(12.5))
                 .text_color(if failed {
-                    palette.danger
+                    palette.danger.opacity(0.75)
                 } else if live {
                     palette.accent
                 } else if state == Some(ToolState::WaitingForApproval) {
@@ -128,7 +126,7 @@ pub(super) fn render_mcp_row(
                     .flex_shrink_0()
                     .text_size(px(10.5))
                     .text_color(if failed {
-                        palette.danger
+                        palette.danger.opacity(0.75)
                     } else if state == Some(ToolState::Completed) {
                         palette.success
                     } else if live {
@@ -162,12 +160,10 @@ pub(super) fn render_web_row(
         .filter(|s| !s.is_empty())
         .or_else(|| env.output_summary.map(str::trim).filter(|s| !s.is_empty()));
     let expandable = effective_input.is_some() || effective_output.is_some();
-    let base_color = if failed {
-        palette.danger
-    } else if live {
+    let base_color = if live {
         palette.text_muted
     } else {
-        palette.text_body
+        palette.text_secondary
     };
     let row = h_flex()
         .id(SharedString::from(format!(
@@ -183,7 +179,7 @@ pub(super) fn render_web_row(
             Icon::new(AssetIcon::Globe)
                 .size(px(12.0))
                 .text_color(if failed {
-                    palette.danger
+                    palette.danger.opacity(0.75)
                 } else if live {
                     palette.accent
                 } else {
@@ -212,6 +208,15 @@ pub(super) fn render_web_row(
                     .text_size(px(10.5))
                     .text_color(palette.accent)
                     .child("running"),
+            )
+        })
+        .when(failed, |r| {
+            r.child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(10.5))
+                    .text_color(palette.danger.opacity(0.75))
+                    .child("failed"),
             )
         });
     let row = attach_io_toggle(row, expandable, env);
@@ -257,9 +262,7 @@ pub(super) fn render_other_row(
         Some(ToolState::Completed) if is_mcp => Some("ok"),
         _ => None,
     };
-    let title_color = if failed {
-        palette.danger
-    } else if live {
+    let title_color = if live {
         palette.text_muted
     } else if is_mcp {
         palette.text_primary
@@ -284,7 +287,7 @@ pub(super) fn render_other_row(
             })
             .size(px(12.0))
             .text_color(if failed {
-                palette.danger
+                palette.danger.opacity(0.75)
             } else if live {
                 palette.accent
             } else if state == Some(ToolState::WaitingForApproval) {
@@ -342,7 +345,7 @@ pub(super) fn render_other_row(
                     .flex_shrink_0()
                     .text_size(px(10.5))
                     .text_color(if failed {
-                        palette.danger
+                        palette.danger.opacity(0.75)
                     } else if state == Some(ToolState::Completed) {
                         palette.success
                     } else if live {

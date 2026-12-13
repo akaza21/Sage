@@ -16,17 +16,18 @@ use super::tool_rows::ToolRowEnv;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 
 /// Default disclosure state for a tool item: shell commands obey `TranscriptDisplayPrefs`,
-/// while MCP and other tools expand by default only when failed so errors stay visible.
+/// while all other tools stay collapsed by default (including failed tools, keeping full error
+/// details calmly tucked inside the expandable drawer).
 pub(super) fn default_tool_expanded(
     presentation: &ToolPresentation,
-    tool_state: Option<ToolState>,
+    _tool_state: Option<ToolState>,
     prefs: TranscriptDisplayPrefs,
 ) -> bool {
     match presentation {
         ToolPresentation::Execute { label, .. } if !is_mcp_tool_label(label.as_str()) => {
             default_shell_expanded(prefs)
         }
-        _ => tool_state == Some(ToolState::Failed),
+        _ => false,
     }
 }
 
@@ -333,10 +334,10 @@ pub(super) fn render_tool_io_drawer(
         .py(px(8.0))
         .gap(px(8.0))
         .rounded(px(8.0))
-        .bg(palette.window)
+        .bg(palette.surface_elevated)
         .border_1()
         .border_color(if failed {
-            palette.danger.opacity(0.45)
+            palette.danger.opacity(0.25)
         } else {
             palette.hairline
         });
@@ -371,7 +372,7 @@ pub(super) fn render_tool_io_drawer(
                         .text_size(px(10.5))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(if failed {
-                            palette.danger
+                            palette.danger.opacity(0.78)
                         } else {
                             palette.text_dim
                         })
@@ -384,7 +385,7 @@ pub(super) fn render_tool_io_drawer(
                         .line_height(px(17.0))
                         .whitespace_normal()
                         .text_color(if failed {
-                            palette.danger
+                            palette.text_secondary
                         } else {
                             palette.text_muted
                         })

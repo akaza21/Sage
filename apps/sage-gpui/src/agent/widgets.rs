@@ -1,7 +1,11 @@
 //! Shared Agent Mode & Workbench calm widgets: flat tool rows with muted non-alarming errors,
 //! calm Linear dark error cards, and calm semantic header strips.
 
-use gpui::{AnyElement, FontWeight, Hsla, IntoElement, ParentElement, Styled, div, prelude::*, px};
+use gpui::{
+    AnyElement, App, ClickEvent, FontWeight, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement, SharedString, StatefulInteractiveElement as _, Styled, Window, div, prelude::*,
+    px,
+};
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use sage_acp_protocol::lifecycle::ToolState;
 use sage_acp_store::ToolPresentation;
@@ -178,5 +182,64 @@ pub(crate) fn render_calm_banner_strip(
                 ),
         )
         .child(actions)
+        .into_any_element()
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum BannerActionStyle {
+    Pill,
+    GhostPrimary,
+    GhostMuted,
+}
+
+pub(super) fn render_banner_action_button(
+    id: String,
+    icon: AnyElement,
+    label: &'static str,
+    style: BannerActionStyle,
+    palette: &SagePalette,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let (fg, hover_fg, hover_bg, weight, is_pill) = match style {
+        BannerActionStyle::Pill => (
+            palette.text_primary,
+            palette.text_primary,
+            palette.fill_active,
+            FontWeight::MEDIUM,
+            true,
+        ),
+        BannerActionStyle::GhostPrimary => (
+            palette.text_secondary,
+            palette.text_primary,
+            palette.row_hover,
+            FontWeight::MEDIUM,
+            false,
+        ),
+        BannerActionStyle::GhostMuted => (
+            palette.text_muted,
+            palette.text_secondary,
+            palette.row_hover,
+            FontWeight::NORMAL,
+            false,
+        ),
+    };
+    h_flex()
+        .id(SharedString::from(id))
+        .h(px(24.0))
+        .px(px(if is_pill { 8.0 } else { 6.5 }))
+        .gap(px(4.0))
+        .items_center()
+        .rounded(px(6.0))
+        .when(is_pill, |b| {
+            b.bg(palette.fill_soft)
+                .border_1()
+                .border_color(palette.hairline_strong)
+        })
+        .cursor_pointer()
+        .text_color(fg)
+        .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+        .on_click(on_click)
+        .child(icon)
+        .child(div().text_size(px(11.5)).font_weight(weight).child(label))
         .into_any_element()
 }

@@ -2,9 +2,9 @@
 //! all configured projects by name and path, `+ New project`, `Don't work in a project`).
 
 use gpui::{
-    AnyElement, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
-    px,
+    AnyElement, App, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, deferred, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{Input, InputState};
 use gpui_component::scroll::ScrollableElement as _;
@@ -263,4 +263,56 @@ pub(super) fn render_project_popover(
                 }),
         )
         .into_any_element()
+}
+
+/// Renders the searchable Workspace folder picker anchored directly beneath the hero
+/// `"Choose project"` button when opened from the empty-state landing view.
+pub(in crate::agent) fn render_hero_project_popover(
+    slot_tag: &str,
+    state: &Entity<WorkbenchState>,
+    composer: &Entity<ComposerView>,
+    palette: &SagePalette,
+    cx: &App,
+) -> Option<AnyElement> {
+    let comp_ref = composer.read(cx);
+    if !comp_ref.is_hero_project_popover_open() {
+        return None;
+    }
+    let filter_input = comp_ref.project_filter_input.clone();
+    let filter_query = filter_input.read(cx).value().to_string();
+    let s = state.read(cx);
+    let pop = render_project_popover(
+        &ProjectPopoverProps {
+            projects: &s.projects,
+            active_project_id: s.active_project.as_ref().map(|p| p.id.as_str()),
+            is_projectless: s.is_active_project_private() || s.active_project.is_none(),
+            filter_query: &filter_query,
+            slot_tag,
+        },
+        &filter_input,
+        palette,
+        state,
+        composer,
+    );
+    let dismiss_c = composer.clone();
+    Some(
+        deferred(
+            div()
+                .id(SharedString::from(format!(
+                    "hero-proj-pop-anchor-{slot_tag}"
+                )))
+                .absolute()
+                .top_full()
+                .left(px(-96.0))
+                .mt(px(6.0))
+                .on_mouse_down_out(move |ev: &gpui::MouseDownEvent, _, cx| {
+                    dismiss_c.update(cx, |this, cx| {
+                        this.dismiss_popover_outside(ev.button, cx);
+                    });
+                })
+                .child(pop),
+        )
+        .with_priority(2)
+        .into_any_element(),
+    )
 }

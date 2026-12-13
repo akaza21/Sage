@@ -9,7 +9,7 @@ use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::harness::HarnessDefinition;
 
-use super::model_flyouts::cap_effort;
+use super::model_flyouts::{cap_effort, menu_row_hover};
 use super::{ComposerView, ModelFlyout};
 use crate::state::{SettingsSection, WorkbenchState};
 use crate::theme::SagePalette;
@@ -22,7 +22,7 @@ pub(super) fn render_model_empty_state(
     state: &Entity<WorkbenchState>,
     composer: &Entity<ComposerView>,
 ) -> AnyElement {
-    let hover = palette.row_hover;
+    let hover = menu_row_hover(palette);
     let harness_full = selected_harness.map_or("Harness", |h| h.name.as_str());
     let hid_cur = selected_harness.map_or("", |h| h.id.as_str());
     let install_state = selected_harness
@@ -55,7 +55,11 @@ pub(super) fn render_model_empty_state(
     );
     if install_state == "notInstalled" {
         let install_cmd = selected_harness.and_then(|h| h.install_command.clone());
-        let (loc_st, loc_c) = (state.clone(), composer.clone());
+        let (loc_c, loc_hid, loc_name) = (
+            composer.clone(),
+            hid_cur.to_owned(),
+            harness_full.to_owned(),
+        );
         box_el = box_el.child(
             h_flex()
                 .px(px(8.0))
@@ -96,11 +100,9 @@ pub(super) fn render_model_empty_state(
                         .text_color(palette.text_secondary)
                         .cursor_pointer()
                         .hover(move |s| s.bg(hover))
-                        .on_click(move |_, _, cx| {
-                            loc_c.update(cx, |c, cx| c.close_popover_silent(cx));
-                            loc_st.update(cx, |s, cx| {
-                                s.open_settings_section(SettingsSection::Harnesses, cx);
-                            });
+                        .on_click(move |_, win, cx| {
+                            let (hid, name) = (loc_hid.clone(), loc_name.clone());
+                            loc_c.update(cx, |c, cx| c.locate_harness_binary(hid, name, win, cx));
                         })
                         .child("Locate binary…"),
                 ),
@@ -143,7 +145,7 @@ pub(super) fn render_effort_bar(
     palette: &SagePalette,
     composer: &Entity<ComposerView>,
 ) -> AnyElement {
-    let hover = palette.row_hover;
+    let hover = menu_row_hover(palette);
     let (eff_hover_c, eff_click_c) = (composer.clone(), composer.clone());
     div()
         .p(px(6.0))
@@ -218,7 +220,7 @@ pub(super) fn render_manage_bar(
     state: &Entity<WorkbenchState>,
     composer: &Entity<ComposerView>,
 ) -> AnyElement {
-    let hover = palette.row_hover;
+    let hover = menu_row_hover(palette);
     let (manage_st, manage_c, refresh_st, close_fly_c) = (
         state.clone(),
         composer.clone(),
@@ -325,7 +327,7 @@ pub(super) fn render_effort_card(
             opt.cloned(),
             chat_key.to_owned(),
         );
-        let hover = palette.row_hover;
+        let hover = menu_row_hover(palette);
         card = card.child(
             h_flex()
                 .id(SharedString::from(id))

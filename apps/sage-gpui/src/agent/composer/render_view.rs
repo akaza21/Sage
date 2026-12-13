@@ -2,9 +2,10 @@
 
 use gpui::{
     Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render,
-    Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
 };
-use gpui_component::v_flex;
+use gpui_component::{Icon, IconName, h_flex, v_flex};
 
 use super::context_popover::compute_context_usage;
 use super::dispatch::{can_dispatch_composer, compose_prompt, format_model_parts};
@@ -237,6 +238,8 @@ impl Render for ComposerView {
         );
 
         let pop_kind = self.active_popover;
+        let suppress_hero_project =
+            pop_kind == Some(ComposerPopover::Project) && self.project_anchor_hero;
         let is_footer_pop = matches!(
             pop_kind,
             Some(
@@ -247,10 +250,14 @@ impl Render for ComposerView {
             )
         );
         let (pill_pop, footer_pop) = match popover_el {
+            Some(_) if suppress_hero_project => (None, None),
             Some(el) if is_footer_pop => (None, Some(el)),
             Some(el) => (Some(el), None),
             None => (None, None),
         };
+        let access_notice = self.access_change_notice.clone();
+        let notice_dismiss_c = this_ent.clone();
+        let notice_hover = palette.row_hover;
 
         v_flex()
             .track_focus(&self.focus_handle)
@@ -280,6 +287,55 @@ impl Render for ComposerView {
                     }
                 }),
             )
+            .when_some(access_notice, |col, msg| {
+                col.child(
+                    h_flex()
+                        .mb(px(6.0))
+                        .px(px(10.0))
+                        .py(px(5.0))
+                        .gap(px(7.0))
+                        .items_center()
+                        .rounded(px(8.0))
+                        .bg(palette.surface_elevated)
+                        .border_1()
+                        .border_color(palette.hairline_strong)
+                        .child(
+                            Icon::new(IconName::Info)
+                                .size(px(12.5))
+                                .flex_shrink_0()
+                                .text_color(palette.text_muted),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .whitespace_normal()
+                                .text_size(px(11.5))
+                                .text_color(palette.text_secondary)
+                                .child(msg),
+                        )
+                        .child(
+                            h_flex()
+                                .id(SharedString::from(format!("comp-acc-notice-x-{slot_tag}")))
+                                .size(px(20.0))
+                                .rounded(px(5.0))
+                                .items_center()
+                                .justify_center()
+                                .flex_shrink_0()
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(notice_hover))
+                                .on_click(move |_, _, cx| {
+                                    notice_dismiss_c
+                                        .update(cx, |c, cx| c.dismiss_access_change_notice(cx));
+                                })
+                                .child(
+                                    Icon::new(IconName::Close)
+                                        .size(px(10.5))
+                                        .text_color(palette.text_muted),
+                                ),
+                        ),
+                )
+            })
             .child(
                 div()
                     .relative()

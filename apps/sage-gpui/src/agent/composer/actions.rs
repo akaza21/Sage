@@ -8,10 +8,12 @@ use super::attachment_io::read_bounded_attachment;
 use super::attachments::{attachment_from_clipboard_image, prompt_and_load_attachment};
 use super::dispatch::{execute_send_or_queue, execute_slash_action};
 use super::inline_popovers::SlashAction;
+use super::native_picker::{FileFilter, pick_single_file};
 use super::queued::replace_mention_in_draft;
 use super::{ComposerPopover, ComposerView, ModelFlyout};
 use crate::agent::resolve_slot_chat_id;
 use crate::state::{DRAFT_CHAT_KEY, MAX_ATTACHMENTS};
+use sage_workbench_store::ProjectRegistryStore as _;
 
 impl ComposerView {
     pub(super) fn toggle_plan_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -31,12 +33,98 @@ impl ComposerView {
 
     pub(super) fn pick_attachment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_popover(window, cx);
-        let (chat_key, attach_id) = self.state.update(cx, |s, _| {
+        let (chat_key, attach_id, initial_dir) = self.state.update(cx, |s, _| {
             let key =
                 resolve_slot_chat_id(s, self.slot).unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
-            (key, s.next_attachment_id())
+            let dir = (!s.is_active_project_private())
+                .then_some(s.active_project.as_ref())
+                .flatten()
+                .and_then(|proj| s.runtime.database().root_records(&proj.id).ok())
+                .and_then(|roots| roots.into_iter().next())
+                .map(|r| r.absolute_path);
+            (key, s.next_attachment_id(), dir)
         });
-        prompt_and_load_attachment(self.state.clone(), chat_key, attach_id, cx);
+        prompt_and_load_attachment(
+            self.state.clone(),
+            chat_key,
+            attach_id,
+            initial_dir,
+            window,
+            cx,
+        );
+    }
+
+    pub(super) fn locate_harness_binary(
+        &mut self,
+        harness_id: String,
+        harness_name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_popover_silent(cx);
+        let st = self.state.clone();
+        let filters = vec![
+            FileFilter {
+                label: "Executables (*.exe, *.cmd, *.bat)",
+                pattern: "*.exe;*.cmd;*.bat;*.com",
+            },
+            FileFilter {
+                label: "All files (*.*)",
+                pattern: "*.*",
+            },
+        ];
+        pick_single_file(
+            window,
+            format!("Locate {harness_name} executable"),
+            None,
+            filters,
+            move |path, cx| {
+                let path_str = path.display().to_string();
+                let runtime = st.read(cx).runtime.clone();
+                let existing_cfg = runtime
+                    .harness_overrides()
+                    .into_iter()
+                    .find(|ov| ov.harness_id == harness_id)
+                    .and_then(|ov| ov.config_dir);
+                let hid = harness_id.clone();
+                let hname = harness_name.clone();
+                let st_done = st.clone();
+                cx.spawn(async move |cx| {
+                    let res = cx
+                        .background_executor()
+                        .spawn(async move {
+                            runtime.save_harness_override(
+                                &hid,
+                                Some(&path_str),
+                                existing_cfg.as_deref(),
+                            )
+                        })
+                        .await;
+                    cx.update(|cx| {
+                        st_done.update(cx, |s, cx| match res {
+                            Ok(_) => {
+                                s.reload_bootstrap();
+                                s.request_harness_models_async(harness_id.clone(), cx);
+                                s.push_toast(
+                                    format!("Saved {hname} binary path; refreshing harnesses…"),
+                                    false,
+                                );
+                                cx.notify();
+                            }
+                            Err(err) => {
+                                s.push_toast(
+                                    format!("Could not verify {hname} binary: {err}"),
+                                    true,
+                                );
+                                cx.notify();
+                            }
+                        });
+                    });
+                })
+                .detach();
+            },
+            cx,
+        );
     }
 
     pub(super) fn attach_clipboard_image(

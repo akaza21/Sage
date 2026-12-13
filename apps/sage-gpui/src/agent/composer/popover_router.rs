@@ -2,7 +2,10 @@
 
 use std::collections::HashSet;
 
-use gpui::{AnyElement, Entity, Hsla, IntoElement, ParentElement, ScrollHandle, Styled};
+use gpui::{
+    AnyElement, Context, Entity, Focusable as _, Hsla, IntoElement, ParentElement, ScrollHandle,
+    Styled, Window,
+};
 use gpui_component::h_flex;
 use gpui_component::input::InputState;
 use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode};
@@ -15,7 +18,7 @@ use sage_workbench_store::{ChatPullRequest, DevicePreferences};
 use super::branch_menu::{BranchPopoverProps, render_branch_popover};
 use super::context_popover::{ContextUsage, render_context_popover};
 use super::dispatch::extract_mention_query;
-use super::inline_popovers::{render_mention_popover, render_slash_popover};
+use super::inline_popovers::{MentionPopoverProps, render_mention_popover, render_slash_popover};
 use super::location_menus::render_device_popover;
 use super::model_menu::{ModelMenuProps, render_model_popover};
 use super::popovers::{
@@ -23,9 +26,122 @@ use super::popovers::{
 };
 use super::project_menu::{ProjectPopoverProps, render_project_popover};
 use super::{ComposerPopover, ComposerView, ModelFlyout};
+use crate::agent::resolve_slot_chat_id;
 use crate::runtime::SlashCommandEntry;
-use crate::state::WorkbenchState;
+use crate::state::{DRAFT_CHAT_KEY, WorkbenchState};
 use crate::theme::SagePalette;
+
+impl ComposerView {
+    pub(in crate::agent) fn is_hero_project_popover_open(&self) -> bool {
+        self.active_popover == Some(ComposerPopover::Project) && self.project_anchor_hero
+    }
+
+    pub(in crate::agent) fn toggle_project_popover_from_hero(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active_popover == Some(ComposerPopover::Project) && self.project_anchor_hero {
+            self.close_popover(window, cx);
+            return;
+        }
+        self.focus_slot_chat(cx);
+        self.dismissed_popover = None;
+        self.model_flyout = ModelFlyout::None;
+        self.confirm_full_access = false;
+        self.project_anchor_hero = true;
+        self.project_filter_input.update(cx, |inp, cx| {
+            inp.set_value("", window, cx);
+            inp.focus(window, cx);
+        });
+        self.active_popover = Some(ComposerPopover::Project);
+        cx.notify();
+    }
+
+    pub(super) fn dismiss_access_change_notice(&mut self, cx: &mut Context<Self>) {
+        if self.access_change_notice.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn switch_harness_preserving_access(
+        &mut self,
+        chat_key: &str,
+        harness_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        let notice = self.state.update(cx, |s, cx| {
+            let prev_mode = s.effective_access_mode_for(chat_key, false);
+            s.select_harness_for_chat(chat_key, harness_id.clone(), cx);
+            let (admitted, target_name) = s
+                .harnesses
+                .iter()
+                .find(|item| item.id == harness_id)
+                .map(|item| (item.access_modes.clone(), item.name.clone()))
+                .unwrap_or_default();
+            let outcome = super::dispatch::resolve_harness_switch_access_mode(
+                prev_mode,
+                &admitted,
+                &target_name,
+            );
+            s.select_access_mode_for_chat(chat_key, Some(outcome.resolved_mode), cx);
+            outcome.notice
+        });
+        self.access_change_notice = notice;
+        self.set_model_flyout(ModelFlyout::None, false, cx);
+        cx.notify();
+    }
+
+    pub(in crate::agent) fn toggle_popover(
+        &mut self,
+        target: ComposerPopover,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.dismissed_popover == Some(target) {
+            self.dismissed_popover = None;
+            let fh = self.textarea.focus_handle(cx);
+            window.focus(&fh, cx);
+            return;
+        }
+        self.focus_slot_chat(cx);
+        self.dismissed_popover = None;
+        self.model_flyout = ModelFlyout::None;
+        self.confirm_full_access = false;
+        self.project_anchor_hero = false;
+        self.active_popover = if self.active_popover == Some(target) {
+            let fh = self.textarea.focus_handle(cx);
+            window.focus(&fh, cx);
+            None
+        } else {
+            if target == ComposerPopover::Model {
+                let ckey = resolve_slot_chat_id(self.state.read(cx), self.slot)
+                    .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
+                self.state.update(cx, |s, cx| {
+                    if let Some(hid) = s.harness_for_chat(&ckey).map(|h| h.id.clone()) {
+                        if s.cached_models_for_harness(&hid).is_empty() {
+                            s.request_harness_models_async(hid, cx);
+                        }
+                    } else {
+                        s.ensure_selected_models_cached(cx);
+                    }
+                });
+                window.focus(&self.focus_handle, cx);
+            } else if target == ComposerPopover::Project {
+                self.project_filter_input.update(cx, |inp, cx| {
+                    inp.set_value("", window, cx);
+                    inp.focus(window, cx);
+                });
+            } else if target == ComposerPopover::Branch {
+                self.open_branch_popover(window, cx);
+            } else {
+                window.focus(&self.focus_handle, cx);
+            }
+            Some(target)
+        };
+        cx.notify();
+    }
+}
 
 pub(super) struct ActivePopoverCtx<'a> {
     pub kind: ComposerPopover,
@@ -104,11 +220,14 @@ pub(super) fn render_active_popover(
             composer,
         ),
         ComposerPopover::Mention => render_mention_popover(
-            extract_mention_query(ctx.draft).unwrap_or(""),
-            ctx.mention_files,
-            ctx.mention_loading,
-            ctx.inline_selected_idx,
-            ctx.slot_tag,
+            &MentionPopoverProps {
+                query: extract_mention_query(ctx.draft).unwrap_or(""),
+                has_project: !ctx.is_projectless,
+                files: ctx.mention_files,
+                loading: ctx.mention_loading,
+                selected_idx: ctx.inline_selected_idx,
+                slot_tag: ctx.slot_tag,
+            },
             palette,
             composer,
         ),

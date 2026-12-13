@@ -16,7 +16,7 @@ use super::display_prefs::{
     collapsed_turn_summary_label, is_working_item_visible, render_collapsed_turn_header,
     should_collapse_completed_turn,
 };
-use super::error_format::format_turn_error;
+use super::error_format::{format_turn_error, should_render_turn_terminal_banner};
 use super::file_edits::{FileEditsProps, render_file_edits_card};
 use super::format::{collect_turn_file_changes, format_work_duration};
 use super::images_strip::{ViewedImagesProps, render_viewed_images_section};
@@ -24,7 +24,8 @@ use super::items::AssistantMdProps;
 use super::rollup::{RollupRenderCtx, render_rollup};
 use super::shimmer::render_shimmer_text;
 use super::turn_items::{
-    TurnRenderCtx, render_compact_plan_proceed, render_final_md, render_working_item,
+    CompactPlanProceedProps, TurnRenderCtx, render_compact_plan_proceed, render_final_md,
+    render_working_item,
 };
 use super::user_bubble::{UserBubbleProps, UserImageChip, render_user_bubble};
 use crate::state::LightboxImageItem;
@@ -72,7 +73,11 @@ pub(super) fn render_turn(
                 return None;
             };
             let ext = media_type.as_str().rsplit('/').next().unwrap_or("png");
-            let label = format!("image-{}.{ext}", idx + 1);
+            let label =
+                super::super::composer::native_picker::lookup_attached_image_name_for_data_url(
+                    data_url.as_str(),
+                )
+                .unwrap_or_else(|| format!("image-{}.{ext}", idx + 1));
             let decoded = ctx.resolved_attachments.get(idx).cloned().flatten();
             let lightbox = LightboxImageItem {
                 label: label.clone(),
@@ -102,7 +107,7 @@ pub(super) fn render_turn(
             if first_prompt_text.is_none() {
                 first_prompt_text = Some(text.as_str());
             }
-            let hl = pane_ref.highlight_for(idx, ctx.active_item_idx);
+            let hl = pane_ref.highlight_for(idx, ctx.active_find, ctx.find_query);
             let exp_key = format!("{slot_tag}-p-{}", pid.as_str());
             let imgs: &[UserImageChip] = if pidx + 1 == vm.prompt_item_ids.len() {
                 &attached_images
@@ -175,7 +180,7 @@ pub(super) fn render_turn(
             if let Some(&(idx, item)) = by_id.get(wid.as_str())
                 && is_working_item_visible(item, ctx.transcript_display)
             {
-                let hl = pane_ref.highlight_for(idx, ctx.active_item_idx);
+                let hl = pane_ref.highlight_for(idx, ctx.active_find, ctx.find_query);
                 working_nodes.push(render_working_item(
                     pane_ref,
                     item,
@@ -247,7 +252,7 @@ pub(super) fn render_turn(
         && let Some(&(idx, item)) = by_id.get(aid.as_str())
         && let ItemContent::Text { text, .. } = &item.content
     {
-        let hl = pane_ref.highlight_for(idx, ctx.active_item_idx);
+        let hl = pane_ref.highlight_for(idx, ctx.active_find, ctx.find_query);
         let retry_prompt = (!ctx.chat_running && vm.terminal)
             .then_some(first_prompt_text)
             .flatten();
@@ -284,9 +289,7 @@ pub(super) fn render_turn(
         ));
     }
 
-    if ctx.is_latest_turn
-        && !ctx.chat_running
-        && let Some(plan_id) = &vm.plan_item_id
+    if let Some(plan_id) = &vm.plan_item_id
         && let Some(&(_, item)) = by_id.get(plan_id.as_str())
         && let ItemContent::Plan { entries } = &item.content
     {
@@ -296,25 +299,33 @@ pub(super) fn render_turn(
             .iter()
             .filter(|e| e.state == PlanEntryState::Completed)
             .count();
-        if done < total
+        if total > 0
             && let Some(cid) = ctx.chat_id
         {
+            let show_proceed = ctx.is_latest_turn && !ctx.chat_running && done < total;
             col = col.child(render_compact_plan_proceed(
-                slot_tag,
-                plan_id.as_str(),
-                cid,
-                done,
-                total,
+                &CompactPlanProceedProps {
+                    slot_tag,
+                    plan_id: plan_id.as_str(),
+                    chat_id: cid,
+                    done,
+                    total,
+                    show_proceed,
+                },
                 &pane_ref.state,
                 palette,
             ));
         }
     }
 
-    let show_terminal_banner = vm.failed
-        || vm.failure_item_id.is_some()
-        || vm.stopped
-        || (vm.terminal && turn.state != TurnState::Completed && turn.terminal_reason.is_some());
+    let show_terminal_banner = should_render_turn_terminal_banner(
+        vm.failed,
+        vm.failure_item_id.is_some(),
+        vm.stopped,
+        vm.terminal,
+        turn.state,
+        turn.terminal_reason.as_ref(),
+    );
     if show_terminal_banner {
         let item_error = vm
             .failure_item_id
@@ -327,7 +338,7 @@ pub(super) fn render_turn(
         let formatted = format_turn_error(
             turn.terminal_reason.as_ref(),
             item_error,
-            vm.stopped,
+            vm.stopped || turn.state == TurnState::Cancelled,
             sage_core::time::now_millis(),
         );
         let err_key = format!("{slot_tag}-err-{}", turn.id.as_str());
@@ -340,7 +351,10 @@ pub(super) fn render_turn(
                 details_expanded,
                 retry_prompt: first_prompt_text,
                 chat_id: ctx.chat_id,
-                can_retry: !ctx.chat_running && vm.terminal,
+                can_retry: !ctx.chat_running
+                    && (vm.terminal
+                        || turn.state == TurnState::Cancelled
+                        || turn.terminal_reason.is_some()),
             },
             pane,
             &pane_ref.state,

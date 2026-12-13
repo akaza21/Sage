@@ -304,7 +304,10 @@ pub(super) fn render_access_popover(
                     st.update(cx, |s, cx| {
                         s.select_access_mode_for_chat(&ckey, Some(cap_id), cx);
                     });
-                    comp.update(cx, |c, cx| c.close_popover(win, cx));
+                    comp.update(cx, |c, cx| {
+                        c.access_change_notice = None;
+                        c.close_popover(win, cx);
+                    });
                 })
                 .child(
                     div().flex_shrink_0().pt(px(2.0)).child(

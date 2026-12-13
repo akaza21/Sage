@@ -1,12 +1,12 @@
 //! New-chat draft landing view matching Sage's previous layout (centered hero + bottom composer).
 
 use gpui::{
-    AnyElement, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, px,
+    AnyElement, App, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{h_flex, v_flex};
 
-use super::super::composer::{ComposerPopover, ComposerView};
+use super::super::composer::{ComposerView, render_hero_project_popover};
 use crate::state::WorkbenchState;
 use crate::theme::{SagePalette, sage_mark_icon};
 
@@ -42,6 +42,7 @@ pub(super) fn render_draft_view(
     state: &Entity<WorkbenchState>,
     composer: &Entity<ComposerView>,
     palette: &SagePalette,
+    cx: &App,
 ) -> AnyElement {
     let hover_bg = palette.row_hover;
     let slot_tag = props.slot_tag;
@@ -91,7 +92,12 @@ pub(super) fn render_draft_view(
     };
 
     let picker_comp = composer.clone();
-    let _ = state;
+    let hero_project_pop = render_hero_project_popover(slot_tag, state, composer, palette, cx);
+    let harness_subtitle = if props.harness_label.eq_ignore_ascii_case("no harness") {
+        "No harness selected".to_owned()
+    } else {
+        format!("with {}", props.harness_label)
+    };
     v_flex()
         .flex_1()
         .min_h_0()
@@ -117,29 +123,34 @@ pub(super) fn render_draft_view(
                 )
                 .child(
                     div()
-                        .id(SharedString::from(format!("draft-project-{slot_tag}")))
-                        .px(px(6.0))
-                        .py(px(2.0))
-                        .rounded(px(5.0))
-                        .border_b_1()
-                        .border_color(palette.hairline_strong)
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover_bg))
-                        .text_size(px(13.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(palette.text_primary)
-                        .on_click(move |_, win, cx| {
-                            picker_comp.update(cx, |c, cx| {
-                                c.toggle_popover(ComposerPopover::Project, win, cx);
-                            });
-                        })
-                        .child(props.project_label.clone()),
+                        .relative()
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("draft-project-{slot_tag}")))
+                                .px(px(6.0))
+                                .py(px(2.0))
+                                .rounded(px(5.0))
+                                .border_b_1()
+                                .border_color(palette.hairline_strong)
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(hover_bg))
+                                .text_size(px(13.0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(palette.text_primary)
+                                .on_click(move |_, win, cx| {
+                                    picker_comp.update(cx, |c, cx| {
+                                        c.toggle_project_popover_from_hero(win, cx);
+                                    });
+                                })
+                                .child(props.project_label.clone()),
+                        )
+                        .when_some(hero_project_pop, |d, pop| d.child(pop)),
                 )
                 .child(
                     div()
                         .text_size(px(12.0))
                         .text_color(palette.text_muted)
-                        .child(props.harness_label.clone()),
+                        .child(harness_subtitle),
                 )
                 .child(pills)
                 .child(

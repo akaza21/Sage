@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, Entity, FontWeight, Image, InteractiveElement as _, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement as _, Styled, div, px,
+    SharedString, StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -14,11 +14,14 @@ use sage_acp_store::{ItemContent, ItemProjection};
 use sage_domain::harness::HarnessBrand;
 use sage_workbench_store::TranscriptDisplayPrefs;
 
+use super::super::{TurnErrorBannerProps, render_turn_error_banner};
 use super::ChatPane;
 use super::approval_ui::render_resolved_permission_pill;
 use super::cards::{ToolItemProps, render_tool_item};
 use super::display_prefs::resolve_disclosure;
+use super::error_format::format_turn_error;
 use super::format::format_work_duration;
+use super::header::FindMatch;
 use super::images_strip::CollectedImage;
 use super::items::{
     AssistantMdProps, FindHighlight, match_pill, render_assistant_footer,
@@ -40,7 +43,8 @@ pub(super) struct TurnRenderCtx<'a> {
     pub chat_running: bool,
     pub is_latest_turn: bool,
     pub base_item_idx: usize,
-    pub active_item_idx: Option<usize>,
+    pub active_find: Option<FindMatch>,
+    pub find_query: Option<&'a str>,
     pub shimmer_phase: f32,
     pub transcript_display: TranscriptDisplayPrefs,
     pub viewed_images: &'a [CollectedImage],
@@ -49,15 +53,28 @@ pub(super) struct TurnRenderCtx<'a> {
     pub turn_items: &'a [ItemProjection],
 }
 
+pub(super) struct CompactPlanProceedProps<'a> {
+    pub slot_tag: &'a str,
+    pub plan_id: &'a str,
+    pub chat_id: &'a str,
+    pub done: usize,
+    pub total: usize,
+    pub show_proceed: bool,
+}
+
 pub(super) fn render_compact_plan_proceed(
-    slot_tag: &str,
-    plan_id: &str,
-    chat_id: &str,
-    done: usize,
-    total: usize,
+    props: &CompactPlanProceedProps<'_>,
     state: &Entity<WorkbenchState>,
     palette: &SagePalette,
 ) -> AnyElement {
+    let CompactPlanProceedProps {
+        slot_tag,
+        plan_id,
+        chat_id,
+        done,
+        total,
+        show_proceed,
+    } = *props;
     let ov_st = state.clone();
     let go_st = state.clone();
     let cid = chat_id.to_owned();
@@ -105,32 +122,34 @@ pub(super) fn render_compact_plan_proceed(
                 })
                 .child("View tasks"),
         )
-        .child(
-            div()
-                .id(SharedString::from(format!("plan-go-{slot_tag}-{plan_id}")))
-                .h(px(22.0))
-                .px(px(10.0))
-                .rounded(px(6.0))
-                .bg(palette.accent)
-                .flex()
-                .items_center()
-                .cursor_pointer()
-                .text_size(px(11.5))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(palette.text_inverse)
-                .on_click(move |_, _, cx| {
-                    let target = cid.clone();
-                    go_st.update(cx, |s, cx| {
-                        let _ = s.dispatch_prompt_to_chat(
-                            Some(target),
-                            "Proceed with this plan.".to_owned(),
-                            false,
-                            cx,
-                        );
-                    });
-                })
-                .child("Proceed"),
-        )
+        .when(show_proceed, |row| {
+            row.child(
+                div()
+                    .id(SharedString::from(format!("plan-go-{slot_tag}-{plan_id}")))
+                    .h(px(22.0))
+                    .px(px(10.0))
+                    .rounded(px(6.0))
+                    .bg(palette.accent)
+                    .flex()
+                    .items_center()
+                    .cursor_pointer()
+                    .text_size(px(11.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(palette.text_inverse)
+                    .on_click(move |_, _, cx| {
+                        let target = cid.clone();
+                        go_st.update(cx, |s, cx| {
+                            let _ = s.dispatch_prompt_to_chat(
+                                Some(target),
+                                "Proceed with this plan.".to_owned(),
+                                false,
+                                cx,
+                            );
+                        });
+                    })
+                    .child("Proceed"),
+            )
+        })
         .into_any_element()
 }
 
@@ -139,7 +158,7 @@ pub(super) fn render_working_item(
     item: &ItemProjection,
     live: bool,
     ctx: &TurnRenderCtx<'_>,
-    hl: FindHighlight,
+    hl: FindHighlight<'_>,
     palette: &SagePalette,
     pane: &Entity<ChatPane>,
 ) -> AnyElement {
@@ -231,7 +250,28 @@ pub(super) fn render_working_item(
             render_working_md(pane_ref, item.id.as_str(), text.as_str(), hl, palette)
         }
         ItemContent::Error { message, .. } => {
-            render_info_pill(message.as_str().to_owned(), palette)
+            let formatted = format_turn_error(
+                None,
+                Some(message.as_str()),
+                false,
+                sage_core::time::now_millis(),
+            );
+            let err_key = format!("{slot_tag}-err-{}", item.id.as_str());
+            let details_expanded = pane_ref.expanded_turns.contains(&err_key);
+            render_turn_error_banner(
+                &TurnErrorBannerProps {
+                    slot_tag,
+                    turn_id: item.id.as_str(),
+                    formatted: &formatted,
+                    details_expanded,
+                    retry_prompt: None,
+                    chat_id: ctx.chat_id,
+                    can_retry: false,
+                },
+                pane,
+                &pane_ref.state,
+                palette,
+            )
         }
         ItemContent::ExtensionMessage { label, text, .. } => {
             render_info_pill(format!("{}: {}", label.as_str(), text.as_str()), palette)
@@ -314,7 +354,7 @@ pub(super) fn render_working_md(
     pane: &ChatPane,
     id: &str,
     text: &str,
-    hl: FindHighlight,
+    hl: FindHighlight<'_>,
     p: &SagePalette,
 ) -> AnyElement {
     let tag = pane.slot.tag();
