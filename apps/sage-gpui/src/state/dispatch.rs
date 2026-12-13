@@ -4,6 +4,7 @@ use gpui::Context;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 
+use super::pending_send::DraftSendRequest;
 use super::{DRAFT_CHAT_KEY, PendingSendSnapshot, WorkbenchState};
 
 impl WorkbenchState {
@@ -24,6 +25,7 @@ impl WorkbenchState {
     /// True while a chat either has a live turn OR an in-flight cold-start dispatch.
     pub fn is_chat_busy(&self, chat_id: &str) -> bool {
         self.pending_sends.contains_key(chat_id)
+            || self.pending_send_turns.contains_key(chat_id)
             || self
                 .chat_pages
                 .get(chat_id)
@@ -306,8 +308,8 @@ impl WorkbenchState {
             .as_deref()
             .unwrap_or(DRAFT_CHAT_KEY)
             .to_owned();
-        if let Some(cid) = target_chat_id.as_deref()
-            && self.pending_sends.contains_key(cid)
+        if self.pending_sends.contains_key(&lookup_key)
+            || self.pending_send_turns.contains_key(&lookup_key)
         {
             let msg = "Starting session; wait a moment before sending again.".to_owned();
             self.push_toast(msg.clone(), false);
@@ -316,41 +318,49 @@ impl WorkbenchState {
         }
         let sel = self.selection_for_chat(&lookup_key);
         let binding_id = self.resolve_dispatch_binding(sel.harness_id.as_deref(), cx)?;
-        let (project_id, chat_id) = match target_chat_id {
-            Some(cid) => {
-                let Some(pid) = self.project_id_for_chat(&cid) else {
-                    let msg = "Open a project folder before sending a prompt.".to_owned();
-                    self.push_toast(msg.clone(), true);
-                    cx.notify();
-                    return Err(msg);
-                };
-                (pid, cid)
-            }
-            None => {
-                let Some(cid) = self.create_chat_in_active_project(cx) else {
-                    return Err("Could not create chat.".to_owned());
-                };
-                let Some(pid) = self.project_id_for_chat(&cid) else {
-                    return Err("Open a project folder before sending a prompt.".to_owned());
-                };
-                (pid, cid)
-            }
-        };
-        let access_mode = self.effective_access_mode_for(&chat_id, plan_mode);
-        self.apply_auto_pin_if_enabled(&project_id, &chat_id);
         let snap = snapshot.unwrap_or_else(|| PendingSendSnapshot {
             raw_draft: prompt.clone(),
             attachments: Vec::new(),
             chips: Vec::new(),
         });
-        if self.pending_sends.len() >= 16
-            && let Some(evict) = self.pending_sends.keys().next().cloned()
-        {
-            self.pending_sends.remove(&evict);
-        }
+        let Some(chat_id) = target_chat_id else {
+            let access_mode = self.effective_access_mode_for(DRAFT_CHAT_KEY, plan_mode);
+            let pending_turn = self.build_pending_send_turn(DRAFT_CHAT_KEY, &prompt, &snap);
+            let client_intent_id = pending_turn.client_intent_id.clone();
+            let target_project_id = self.active_project.as_ref().map(|p| p.id.clone());
+            let is_private = self.is_active_project_private() || target_project_id.is_none();
+            let auto_pin = self.sidebar_auto_pin;
+            self.composer_drafts.remove(DRAFT_CHAT_KEY);
+            self.insert_pending_send(DRAFT_CHAT_KEY.to_owned(), snap, pending_turn);
+            self.spawn_draft_chat_send(
+                DraftSendRequest {
+                    prompt,
+                    images,
+                    binding_id,
+                    selection: sel,
+                    access_mode,
+                    target_project_id,
+                    is_private,
+                    auto_pin,
+                    client_intent_id,
+                },
+                cx,
+            );
+            cx.notify();
+            return Ok(DRAFT_CHAT_KEY.to_owned());
+        };
+        let Some(project_id) = self.project_id_for_chat(&chat_id) else {
+            let msg = "Open a project folder before sending a prompt.".to_owned();
+            self.push_toast(msg.clone(), true);
+            cx.notify();
+            return Err(msg);
+        };
+        let access_mode = self.effective_access_mode_for(&chat_id, plan_mode);
+        self.apply_auto_pin_async(&project_id, &chat_id, cx);
+        let pending_turn = self.build_pending_send_turn(&chat_id, &prompt, &snap);
         self.composer_drafts.remove(DRAFT_CHAT_KEY);
         self.composer_drafts.remove(&chat_id);
-        self.pending_sends.insert(chat_id.clone(), snap);
+        self.insert_pending_send(chat_id.clone(), snap, pending_turn);
         self.runtime
             .send_prompt_async(crate::runtime::SendPromptRequest {
                 project_id,

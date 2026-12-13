@@ -219,17 +219,7 @@ impl WorkbenchState {
                         .chat_pages
                         .get(&chat_id)
                         .is_some_and(|l| l.view.cancellable_turn_id.is_some());
-                    if now_running
-                        || self.chat_pages.get(&chat_id).is_some_and(|l| {
-                            l.page
-                                .turns
-                                .as_slice()
-                                .first()
-                                .is_some_and(|t| t.state.is_terminal())
-                        })
-                    {
-                        self.pending_sends.remove(&chat_id);
-                    }
+                    self.reconcile_pending_send_for_chat(&chat_id);
                     if self.active_chat_id.as_deref() == Some(chat_id.as_str()) {
                         self.maybe_auto_open_overview(&chat_id);
                     }
@@ -250,6 +240,7 @@ impl WorkbenchState {
                         }
                     }
                 } else {
+                    self.pending_send_turns.remove(&chat_id);
                     self.pending_sends.remove(&chat_id);
                     self.drain_background_queued_chat(&project_id, &chat_id, cx);
                 }
@@ -315,19 +306,10 @@ impl WorkbenchState {
                 text,
                 is_final,
             } => {
-                if is_final {
-                    self.voice_state.partial_text.clear();
-                    self.voice_dictation_insert = Some((target_chat_id, text));
-                } else {
-                    self.voice_state.partial_text = text;
-                }
+                self.record_voice_dictation_event(target_chat_id, text, is_final);
             }
             BackendEvent::VoiceDictationEnded { error } => {
-                self.voice_state.dictating_chat_id = None;
-                self.voice_state.partial_text.clear();
-                if let Some(err) = error {
-                    self.push_toast(format!("Voice dictation error: {err}"), true);
-                }
+                self.finish_voice_dictation_session(error);
             }
             BackendEvent::SteerAccepted { chat_id, queue_id } => {
                 self.remove_queued_prompt(&chat_id, queue_id, cx);
@@ -353,7 +335,10 @@ impl WorkbenchState {
                 chat_id,
                 prompt,
                 error,
-            } => self.record_failed_send_draft(chat_id, prompt, error),
+            } => {
+                self.pending_send_turns.remove(&chat_id);
+                self.record_failed_send_draft(chat_id, prompt, error);
+            }
             BackendEvent::Toast { message, is_error } => {
                 self.push_toast(message, is_error);
             }

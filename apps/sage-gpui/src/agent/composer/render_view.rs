@@ -12,6 +12,7 @@ use super::footer::{FooterProps, render_composer_footer};
 use super::pill::{PillProps, render_composer_pill};
 use super::popover_router::{ActivePopoverCtx, render_active_popover};
 use super::queued::{render_popover_anchor, resolve_location_labels};
+use super::voice_bar::sync_voice_meter_timer;
 use super::{ComposerPopover, ComposerView};
 use crate::agent::{brand_color, resolve_slot_chat_id};
 use crate::state::DRAFT_CHAT_KEY;
@@ -24,6 +25,9 @@ impl Render for ComposerView {
             .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
         self.sync_chat_draft_state(&chat_key_now, window, cx);
         self.refresh_slash_cache_if_needed(cx);
+        let dictating_now = self.state.read(cx).voice_state.dictating_chat_id.as_deref()
+            == Some(chat_key_now.as_str());
+        sync_voice_meter_timer(self, dictating_now, cx);
 
         let draft = self.textarea.read(cx).value().to_string();
         let project_filter = self.project_filter_input.read(cx).value().to_string();
@@ -58,7 +62,7 @@ impl Render for ComposerView {
         let chat_id = resolve_slot_chat_id(s, self.slot);
         let chat_key = chat_id.as_deref().unwrap_or(DRAFT_CHAT_KEY).to_owned();
         let loaded = chat_id.as_deref().and_then(|id| s.chat_pages.get(id));
-        let active_turn = chat_id.as_deref().is_some_and(|cid| s.is_chat_busy(cid));
+        let active_turn = s.is_chat_busy(&chat_key);
         let attachments = s.attachments_for(&chat_key).to_vec();
         let chips = s.context_chips_for(&chat_key).to_vec();
         let sel = s.selection_for_chat(&chat_key);
@@ -96,6 +100,16 @@ impl Render for ComposerView {
         let (model_name, effort_label) =
             format_model_parts(models, sel_model.as_deref(), sel_effort);
         let dictating = s.voice_state.dictating_chat_id.as_deref() == Some(chat_key.as_str());
+        let voice_metrics = if dictating {
+            s.voice_live_metrics()
+        } else {
+            Default::default()
+        };
+        let voice_partial = if dictating {
+            s.voice_state.partial_text.as_str()
+        } else {
+            ""
+        };
 
         let popover_el = self.active_popover.map(|kind| {
             render_active_popover(
@@ -159,6 +173,8 @@ impl Render for ComposerView {
                 plan_mode: self.plan_mode,
                 active_turn,
                 dictating,
+                voice_metrics,
+                voice_partial_text: voice_partial,
                 has_content: !composed.trim().is_empty() || has_images,
                 send_ok,
                 disabled_reason: vm.disabled_reason,

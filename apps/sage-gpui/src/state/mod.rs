@@ -2,6 +2,7 @@
 //! and owning bounded `sage-ui-refresh` workbench state.
 
 mod changes;
+pub mod clipboard;
 pub mod composer;
 mod dispatch;
 mod editor_tabs;
@@ -10,10 +11,12 @@ mod layout;
 mod models_cache;
 mod navigation;
 mod overview_ops;
+mod pending_send;
 mod selection;
 mod split_ops;
 mod steer;
 mod types;
+mod voice_ops;
 mod workbench_extras;
 
 use std::collections::{HashMap, HashSet};
@@ -39,13 +42,18 @@ use crate::theme::DarkThemePreset;
 pub use changes::{
     chat_edited_files, git_status_is_staged, git_status_is_unstaged, git_status_letter,
 };
+pub use clipboard::{ClipboardPastePayload, classify_clipboard_paste};
 pub use composer::{
     DRAFT_CHAT_KEY, MAX_ATTACHMENTS, access_mode_label, access_mode_to_key,
     resolve_harness_access_mode,
 };
 pub use navigation::prompt_open_project_folder;
 pub use overview_ops::extract_pending_github_pr_urls;
+pub use pending_send::{
+    MAX_PENDING_SENDS, PendingSendImagePreview, PendingSendTurn, pending_turn_reconciled,
+};
 pub use types::*;
+pub use voice_ops::{VoiceLiveMetrics, append_voice_transcript};
 pub use workbench_extras::{
     DONE_TRAY_DEFAULT_HEIGHT, DONE_TRAY_MAX_HEIGHT, DONE_TRAY_MIN_HEIGHT, SubagentTranscriptRequest,
 };
@@ -89,6 +97,7 @@ pub struct WorkbenchState {
     pub selected_access_mode: Option<SessionAccessMode>,
     pub chat_selections: HashMap<String, ChatComposerSelection>,
     pub pending_sends: HashMap<String, PendingSendSnapshot>,
+    pub pending_send_turns: HashMap<String, PendingSendTurn>,
     pub(super) harness_models_cache: Vec<(String, Vec<ModelOption>)>,
     pub(super) starred_models: HashSet<String>,
     pub(super) models_fetch_gen: u64,
@@ -142,6 +151,9 @@ pub struct WorkbenchState {
     pub onboarding_completed: bool,
     pub voice_state: VoiceUiState,
     pub voice_dictation_insert: Option<(String, String)>,
+    pub voice_started_at: Option<Instant>,
+    pub(super) voice_last_partial: Option<(String, String)>,
+    pub(super) voice_flush_on_stop: bool,
     pub toasts: Vec<ToastMessage>,
     pub(super) last_rail_refresh: Option<Instant>,
     pub(super) rail_refresh_task: Option<Task<()>>,
@@ -225,6 +237,7 @@ impl WorkbenchState {
             selected_access_mode: None,
             chat_selections: HashMap::new(),
             pending_sends: HashMap::new(),
+            pending_send_turns: HashMap::new(),
             harness_models_cache,
             starred_models,
             models_fetch_gen: 0,
@@ -288,6 +301,9 @@ impl WorkbenchState {
             onboarding_completed,
             voice_state: VoiceUiState::default(),
             voice_dictation_insert: None,
+            voice_started_at: None,
+            voice_last_partial: None,
+            voice_flush_on_stop: true,
             toasts: Vec::new(),
             last_rail_refresh: None,
             rail_refresh_task: None,

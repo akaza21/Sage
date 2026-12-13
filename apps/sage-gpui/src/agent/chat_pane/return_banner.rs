@@ -17,10 +17,11 @@ use super::approval::latest_pending_permission_item;
 use super::approval_card::render_docked_approval_card;
 use super::approval_ui::pending_permission_count;
 use super::images_strip::{collect_turn_images, resolve_cached_data_url, resolve_cached_image};
+use super::pending_turn::{render_pending_send_turn, render_session_notices_strip};
 use super::turn::render_turn;
 use super::turn_items::TurnRenderCtx;
 use super::user_bubble::render_pending_followup_bubble;
-use crate::state::{LoadedChat, WorkbenchState};
+use crate::state::{DRAFT_CHAT_KEY, LoadedChat, WorkbenchState};
 use crate::theme::SagePalette;
 
 pub(super) struct LoadedChatBodyProps<'a> {
@@ -45,37 +46,41 @@ pub(super) fn render_loaded_chat_body(
         props.active_item_idx,
     );
     let slot_tag = pane_ref.slot.tag();
+    let chat_key = chat_id.unwrap_or(DRAFT_CHAT_KEY);
     type TurnAttachmentSources = Vec<Vec<(String, String)>>;
     let (per_turn_images, per_turn_att_sources): (Vec<Vec<_>>, TurnAttachmentSources) = {
         let s = pane_ref.state.read(cx);
-        let Some(chat) = chat_id.and_then(|id| s.chat_pages.get(id)) else {
-            return div().into_any_element();
-        };
-        chat.view
-            .turns
-            .iter()
-            .zip(chat.page.turns.as_slice().iter())
-            .rev()
-            .map(|(vm, proj)| {
-                let imgs =
-                    collect_turn_images(proj.items.as_slice(), vm.attachment_item_ids.as_slice());
-                let atts = vm
-                    .attachment_item_ids
-                    .iter()
-                    .filter_map(|aid| {
-                        let item = proj.items.as_slice().iter().find(|it| &it.id == aid)?;
-                        let ItemContent::Image { data_url, .. } = &item.content else {
-                            return None;
-                        };
-                        Some((
-                            format!("att-img-{}", aid.as_str()),
-                            data_url.as_str().to_owned(),
-                        ))
-                    })
-                    .collect();
-                (imgs, atts)
-            })
-            .unzip()
+        match chat_id.and_then(|id| s.chat_pages.get(id)) {
+            Some(chat) => chat
+                .view
+                .turns
+                .iter()
+                .zip(chat.page.turns.as_slice().iter())
+                .rev()
+                .map(|(vm, proj)| {
+                    let imgs = collect_turn_images(
+                        proj.items.as_slice(),
+                        vm.attachment_item_ids.as_slice(),
+                    );
+                    let atts = vm
+                        .attachment_item_ids
+                        .iter()
+                        .filter_map(|aid| {
+                            let item = proj.items.as_slice().iter().find(|it| &it.id == aid)?;
+                            let ItemContent::Image { data_url, .. } = &item.content else {
+                                return None;
+                            };
+                            Some((
+                                format!("att-img-{}", aid.as_str()),
+                                data_url.as_str().to_owned(),
+                            ))
+                        })
+                        .collect();
+                    (imgs, atts)
+                })
+                .unzip(),
+            None => (Vec::new(), Vec::new()),
+        }
     };
     let per_turn_resolved: Vec<Vec<Option<Arc<Image>>>> = per_turn_images
         .iter()
@@ -94,13 +99,16 @@ pub(super) fn render_loaded_chat_body(
         })
         .collect();
     let state_snap = pane_ref.state.read(cx);
-    let Some(chat) = chat_id.and_then(|id| state_snap.chat_pages.get(id)) else {
+    let chat = chat_id.and_then(|id| state_snap.chat_pages.get(id));
+    let pending_send = state_snap.pending_send_turns.get(chat_key);
+    if chat.is_none() && pending_send.is_none() {
         return div().into_any_element();
-    };
-    let chat_running = chat.view.cancellable_turn_id.is_some();
-    let pending_approval = latest_pending_permission_item(chat);
+    }
+    let chat_running =
+        pending_send.is_some() || chat.is_some_and(|c| c.view.cancellable_turn_id.is_some());
+    let pending_approval = chat.and_then(latest_pending_permission_item);
     let pending_count = if pending_approval.is_some() {
-        pending_permission_count(chat)
+        chat.map_or(0, pending_permission_count)
     } else {
         0
     };
@@ -111,23 +119,59 @@ pub(super) fn render_loaded_chat_body(
         .track_scroll(&pane_ref.scroll_handle)
         .py(px(20.0))
         .gap(px(20.0));
-    let total_turns = chat.view.turns.len();
-    let newest_turn_id = chat.page.turns.as_slice().first().map(|t| t.id.as_str());
+    let newest_turn_id = pending_send
+        .map(|p| p.client_intent_id.as_str())
+        .or_else(|| chat.and_then(|c| c.page.turns.as_slice().first().map(|t| t.id.as_str())));
     pane_ref
         .follow_bottom
         .sync(&pane_ref.scroll_handle, newest_turn_id);
-    let mut base_item_idx = 0usize;
-    for (display_idx, (vm, proj)) in chat
-        .view
-        .turns
-        .iter()
-        .zip(chat.page.turns.as_slice().iter())
-        .rev()
-        .enumerate()
-    {
-        let viewed_images = &per_turn_images[display_idx];
-        let resolved_images = &per_turn_resolved[display_idx];
-        let resolved_attachments = &per_turn_attachments[display_idx];
+    if let Some(chat) = chat {
+        let total_turns = chat.view.turns.len();
+        let mut base_item_idx = 0usize;
+        for (display_idx, (vm, proj)) in chat
+            .view
+            .turns
+            .iter()
+            .zip(chat.page.turns.as_slice().iter())
+            .rev()
+            .enumerate()
+        {
+            let viewed_images = &per_turn_images[display_idx];
+            let resolved_images = &per_turn_resolved[display_idx];
+            let resolved_attachments = &per_turn_attachments[display_idx];
+            scroll = scroll.child(
+                div()
+                    .flex_shrink_0()
+                    .w_full()
+                    .max_w(px(744.0))
+                    .mx_auto()
+                    .px(px(16.0))
+                    .child(render_turn(
+                        pane_ref,
+                        vm,
+                        proj,
+                        &TurnRenderCtx {
+                            chat_id,
+                            harness_brand,
+                            chat_running,
+                            is_latest_turn: display_idx + 1 == total_turns
+                                && pending_send.is_none(),
+                            base_item_idx,
+                            active_item_idx,
+                            shimmer_phase: props.shimmer_phase,
+                            viewed_images,
+                            resolved_images,
+                            resolved_attachments,
+                            turn_items: proj.items.as_slice(),
+                        },
+                        palette,
+                        pane,
+                    )),
+            );
+            base_item_idx += proj.items.as_slice().len();
+        }
+    }
+    if let Some(pending) = pending_send {
         scroll = scroll.child(
             div()
                 .flex_shrink_0()
@@ -135,28 +179,15 @@ pub(super) fn render_loaded_chat_body(
                 .max_w(px(744.0))
                 .mx_auto()
                 .px(px(16.0))
-                .child(render_turn(
+                .child(render_pending_send_turn(
                     pane_ref,
-                    vm,
-                    proj,
-                    &TurnRenderCtx {
-                        chat_id,
-                        harness_brand,
-                        chat_running,
-                        is_latest_turn: display_idx + 1 == total_turns,
-                        base_item_idx,
-                        active_item_idx,
-                        shimmer_phase: props.shimmer_phase,
-                        viewed_images,
-                        resolved_images,
-                        resolved_attachments,
-                        turn_items: proj.items.as_slice(),
-                    },
+                    pending,
+                    chat_id,
+                    props.shimmer_phase,
                     palette,
                     pane,
                 )),
         );
-        base_item_idx += proj.items.as_slice().len();
     }
     if let Some(cid) = chat_id {
         for pending in state_snap.queued_prompts_for(cid) {
@@ -179,15 +210,19 @@ pub(super) fn render_loaded_chat_body(
         }
     }
     let visible_notices: Vec<_> = chat
-        .page
-        .session_notices
-        .iter()
-        .filter(|n| {
-            !n.diagnostic
-                && !(n.level == sage_acp_protocol::intent::session_event::SessionNoticeLevel::Info
-                    && n.usage_limit.is_some())
+        .map(|c| {
+            c.page
+                .session_notices
+                .iter()
+                .filter(|n| {
+                    !n.diagnostic
+                        && !(n.level
+                            == sage_acp_protocol::intent::session_event::SessionNoticeLevel::Info
+                            && n.usage_limit.is_some())
+                })
+                .collect()
         })
-        .collect();
+        .unwrap_or_default();
     v_flex()
         .flex_1()
         .min_h_0()
@@ -202,48 +237,7 @@ pub(super) fn render_loaded_chat_body(
                 .vertical_scrollbar(&pane_ref.scroll_handle),
         )
         .when(!visible_notices.is_empty(), |col| {
-            let mut strip = v_flex()
-                .w_full()
-                .max_w(px(744.0))
-                .mx_auto()
-                .px(px(20.0))
-                .pb(px(4.0))
-                .gap(px(4.0));
-            for notice in visible_notices.iter().rev().take(3) {
-                let tone = match notice.level {
-                    sage_acp_protocol::intent::session_event::SessionNoticeLevel::Error => {
-                        palette.danger
-                    }
-                    sage_acp_protocol::intent::session_event::SessionNoticeLevel::Warning => {
-                        palette.warning
-                    }
-                    sage_acp_protocol::intent::session_event::SessionNoticeLevel::Info => {
-                        palette.text_muted
-                    }
-                };
-                strip = strip.child(
-                    h_flex()
-                        .px(px(10.0))
-                        .py(px(5.0))
-                        .gap(px(7.0))
-                        .items_center()
-                        .rounded(px(8.0))
-                        .bg(palette.subcard)
-                        .border_1()
-                        .border_color(palette.hairline)
-                        .child(div().size(px(6.0)).rounded_full().bg(tone).flex_shrink_0())
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .whitespace_normal()
-                                .text_size(px(11.5))
-                                .text_color(palette.text_secondary)
-                                .child(notice.text.as_str().to_owned()),
-                        ),
-                );
-            }
-            col.child(strip)
+            col.child(render_session_notices_strip(&visible_notices, palette))
         })
         .when_some(pending_approval, |col, item| {
             col.child(render_docked_approval_card(

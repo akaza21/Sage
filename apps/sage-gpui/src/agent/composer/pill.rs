@@ -16,8 +16,13 @@ use sage_domain::harness::HarnessBrand;
 
 use super::attachments::{render_attachments_row, render_chips_row};
 use super::context_popover::render_context_ring;
+use super::pill_tail::{PillTailProps, render_composer_pill_tail};
+use super::voice_bar::{VoiceBarProps, render_voice_dictation_bar};
 use super::{ComposerPopover, ComposerView};
-use crate::state::{ComposerAttachment, ComposerContextChip, WorkbenchState};
+use crate::state::{
+    ClipboardPastePayload, ComposerAttachment, ComposerContextChip, VoiceLiveMetrics,
+    WorkbenchState, classify_clipboard_paste,
+};
 use crate::theme::{SagePalette, harness_brand_icon};
 
 pub(super) struct PillProps<'a> {
@@ -29,6 +34,8 @@ pub(super) struct PillProps<'a> {
     pub plan_mode: bool,
     pub active_turn: bool,
     pub dictating: bool,
+    pub voice_metrics: VoiceLiveMetrics,
+    pub voice_partial_text: &'a str,
     pub has_content: bool,
     pub send_ok: bool,
     pub disabled_reason: Option<String>,
@@ -62,27 +69,35 @@ pub(super) fn render_composer_pill(
     let slot_tag = props.slot_tag;
     let hover = palette.row_hover;
     let pill_bg = palette.row_hover.opacity(0.6);
-    let (plus_c, model_c, ctx_c, plan_c) = (
+    let (plus_c, model_c, ctx_c, plan_c, paste_c) = (
+        composer.clone(),
         composer.clone(),
         composer.clone(),
         composer.clone(),
         composer.clone(),
     );
-    let (send_c, queue_c, stop_c, mic_st, reason_st) = (
-        composer.clone(),
-        composer.clone(),
-        composer.clone(),
-        state.clone(),
-        state.clone(),
-    );
-    let mic_chat_key = props.chat_key.to_owned();
     let dictating = props.dictating;
-    let send_ok = props.send_ok;
-    let disabled_reason = props.disabled_reason.clone();
     let active_turn = props.active_turn;
     let ctx_pct = props.context_pct.unwrap_or(0).min(100) as u8;
+    let tail = render_composer_pill_tail(
+        &PillTailProps {
+            slot_tag,
+            chat_key: props.chat_key,
+            narrow: props.narrow,
+            active_turn,
+            dictating,
+            has_content: props.has_content,
+            send_ok: props.send_ok,
+            disabled_reason: props.disabled_reason.clone(),
+        },
+        state,
+        composer,
+        palette,
+    );
 
-    let card_border = if active_turn {
+    let card_border = if dictating {
+        palette.danger.opacity(0.75)
+    } else if active_turn {
         palette.accent
     } else if props.focused || props.active_popover.is_some() {
         if palette.is_dark {
@@ -96,6 +111,19 @@ pub(super) fn render_composer_pill(
 
     let ghost_active = |target: ComposerPopover| props.active_popover == Some(target);
 
+    let voice_banner = dictating.then(|| {
+        render_voice_dictation_bar(
+            &VoiceBarProps {
+                slot_tag,
+                narrow: props.narrow,
+                metrics: props.voice_metrics.clone(),
+                partial_text: props.voice_partial_text,
+            },
+            state,
+            palette,
+        )
+    });
+
     v_flex()
         .w_full()
         .rounded(px(18.0))
@@ -103,6 +131,7 @@ pub(super) fn render_composer_pill(
         .border_1()
         .border_color(card_border)
         .shadow_sm()
+        .when_some(voice_banner, |d, bar| d.child(bar))
         .when(!props.attachments.is_empty(), |d| {
             d.child(render_attachments_row(
                 props.attachments,
@@ -139,7 +168,20 @@ pub(super) fn render_composer_pill(
                     Textarea::new(textarea)
                         .appearance(false)
                         .bordered(false)
-                        .small(),
+                        .small()
+                        .on_paste(move |clipboard, _window, cx| {
+                            match classify_clipboard_paste(clipboard) {
+                                ClipboardPastePayload::Image(img) => {
+                                    paste_c.update(cx, |c, cx| c.attach_clipboard_image(img, cx))
+                                }
+                                ClipboardPastePayload::Files(paths) => {
+                                    paste_c.update(cx, |c, cx| c.attach_clipboard_files(paths, cx))
+                                }
+                                ClipboardPastePayload::Text(_) | ClipboardPastePayload::Empty => {
+                                    false
+                                }
+                            }
+                        }),
                 )
         })
         .child(
@@ -285,119 +327,6 @@ pub(super) fn render_composer_pill(
                     )
                 })
                 .child(div().flex_1())
-                .when(!props.narrow || !active_turn, |row| {
-                    let mic_key = mic_chat_key.clone();
-                    row.child(
-                        h_flex()
-                            .id(SharedString::from(format!("comp-mic-{slot_tag}")))
-                            .size(px(26.0))
-                            .flex_shrink_0()
-                            .rounded_full()
-                            .when(dictating, |d| {
-                                d.bg(palette.danger_surface)
-                                    .border_1()
-                                    .border_color(palette.danger)
-                            })
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .hover(move |d| d.bg(hover))
-                            .on_click(move |_, _, cx| {
-                                mic_st.update(cx, |st, cx| {
-                                    st.toggle_voice_dictation(mic_key.clone(), cx);
-                                });
-                            })
-                            .child(Icon::new(AssetIcon::Mic).size(px(14.0)).text_color(
-                                if dictating {
-                                    palette.danger
-                                } else {
-                                    palette.text_muted
-                                },
-                            )),
-                    )
-                })
-                .when(active_turn && props.has_content, |d| {
-                    let reason_clone = disabled_reason.clone();
-                    let r_st = reason_st.clone();
-                    d.child(
-                        h_flex()
-                            .id(SharedString::from(format!("comp-queue-{slot_tag}")))
-                            .h(px(26.0))
-                            .px(px(9.0))
-                            .flex_shrink_0()
-                            .rounded_full()
-                            .bg(palette.row_selected)
-                            .items_center()
-                            .when(!send_ok, |b| b.opacity(0.45))
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover))
-                            .on_click(move |_, win, cx| {
-                                if send_ok {
-                                    queue_c.update(cx, |c, cx| c.send_or_queue(win, cx));
-                                } else if let Some(reason) = reason_clone.as_deref() {
-                                    let msg = reason.to_owned();
-                                    r_st.update(cx, |s, cx| {
-                                        s.push_toast(msg, true);
-                                        cx.notify();
-                                    });
-                                }
-                            })
-                            .child(
-                                div()
-                                    .text_size(px(11.5))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(palette.text_primary)
-                                    .child("Queue"),
-                            ),
-                    )
-                })
-                .when(!active_turn, |d| {
-                    d.child(
-                        h_flex()
-                            .id(SharedString::from(format!("comp-send-{slot_tag}")))
-                            .size(px(28.0))
-                            .rounded_full()
-                            .bg(if send_ok {
-                                palette.text_primary
-                            } else {
-                                palette.fill_soft
-                            })
-                            .items_center()
-                            .justify_center()
-                            .when(send_ok, |b| b.cursor_pointer())
-                            .on_click(move |_, win, cx| {
-                                if send_ok {
-                                    send_c.update(cx, |c, cx| c.send_or_queue(win, cx));
-                                }
-                            })
-                            .child(Icon::new(IconName::ArrowUp).size(px(16.0)).text_color(
-                                if send_ok {
-                                    palette.window
-                                } else {
-                                    palette.text_dim
-                                },
-                            )),
-                    )
-                })
-                .when(active_turn, |d| {
-                    d.child(
-                        h_flex()
-                            .id(SharedString::from(format!("comp-stop-{slot_tag}")))
-                            .size(px(28.0))
-                            .rounded_full()
-                            .bg(palette.text_primary)
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .on_click(move |_, _, cx| {
-                                stop_c.update(cx, |c, cx| c.cancel_active_turn(cx));
-                            })
-                            .child(
-                                Icon::new(IconName::Square)
-                                    .size(px(11.0))
-                                    .text_color(palette.window),
-                            ),
-                    )
-                }),
+                .child(tail),
         )
 }

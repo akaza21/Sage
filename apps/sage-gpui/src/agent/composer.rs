@@ -15,12 +15,14 @@ mod model_flyouts;
 mod model_menu;
 mod model_menu_parts;
 mod pill;
+mod pill_tail;
 mod popover_router;
 mod popovers;
 mod project_menu;
 mod queued;
 mod render_view;
 mod state_ops;
+mod voice_bar;
 
 use gpui::{
     Context, Entity, FocusHandle, Focusable, MouseButton, ScrollHandle, Subscription, Task, Window,
@@ -30,7 +32,6 @@ use gpui_component::input::{InputEvent, InputState, TextareaState};
 use sage_domain::project::WorkspaceEntry;
 use sage_git::LocalBranchList;
 
-use self::attachments::clipboard_image_on_paste;
 use self::project_menu::project_matches_query;
 use self::queued::set_textarea_value_at_end;
 use super::{ChatSlot, resolve_slot_chat_id};
@@ -103,6 +104,7 @@ pub(super) struct ComposerView {
     pub(super) last_observed_project_id: Option<String>,
     pub(super) mention_loading: bool,
     pub(super) mention_task: Option<Task<()>>,
+    pub(super) voice_meter_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -222,14 +224,6 @@ impl ComposerView {
             if !ta_focus.is_focused(win) {
                 return;
             }
-            if let Some(clip_img) = clipboard_image_on_paste(&event.keystroke, cx)
-                && weak_self
-                    .update(cx, |this, cx| this.attach_clipboard_image(clip_img, cx))
-                    .unwrap_or(false)
-            {
-                cx.stop_propagation();
-                return;
-            }
             if weak_self
                 .update(cx, |this, cx| {
                     this.handle_inline_keystroke(&event.keystroke, win, cx)
@@ -271,6 +265,7 @@ impl ComposerView {
             last_observed_project_id: initial_pid,
             mention_loading: false,
             mention_task: None,
+            voice_meter_task: None,
             _subscriptions: vec![
                 state_sub,
                 filter_sub,

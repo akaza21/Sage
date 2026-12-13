@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use sage_voice::{
     VOICE_WORKER_ARG, VoiceDownloadProgress, VoiceInputDevice, VoicePaths, WorkerCommand,
@@ -15,6 +16,19 @@ use sage_voice::{
 use tokio::sync::broadcast;
 
 use super::BackendEvent;
+
+const SPEAKING_RMS_THRESHOLD: f32 = 0.015;
+const WAVEFORM_BARS: usize = 12;
+
+#[derive(Debug, Clone, Default)]
+struct LiveVoiceTelemetry {
+    session_id: Option<String>,
+    model_loaded: bool,
+    rms: f32,
+    speaking: bool,
+    level_bars: [f32; WAVEFORM_BARS],
+    started_at: Option<Instant>,
+}
 
 struct ActiveDictation {
     session_id: String,
@@ -28,6 +42,7 @@ pub(super) struct VoiceManager {
     events: broadcast::Sender<BackendEvent>,
     download_cancel: Mutex<Option<Arc<AtomicBool>>>,
     dictation: Mutex<Option<ActiveDictation>>,
+    telemetry: Mutex<LiveVoiceTelemetry>,
 }
 
 impl VoiceManager {
@@ -40,7 +55,22 @@ impl VoiceManager {
             events,
             download_cancel: Mutex::new(None),
             dictation: Mutex::new(None),
+            telemetry: Mutex::new(LiveVoiceTelemetry::default()),
         }
+    }
+
+    pub(super) fn live_snapshot(&self) -> (bool, f32, bool, [f32; WAVEFORM_BARS], Option<Instant>) {
+        let t = self
+            .telemetry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        (
+            t.model_loaded,
+            t.rms,
+            t.speaking,
+            t.level_bars,
+            t.started_at,
+        )
     }
 
     pub(super) fn paths(&self) -> VoicePaths {
@@ -189,6 +219,17 @@ impl VoiceManager {
             child,
             stdin,
         });
+        *self
+            .telemetry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = LiveVoiceTelemetry {
+            session_id: Some(session_id.clone()),
+            model_loaded: false,
+            rms: 0.0,
+            speaking: false,
+            level_bars: [0.0; WAVEFORM_BARS],
+            started_at: Some(Instant::now()),
+        };
 
         let mgr = Arc::clone(self);
         std::thread::Builder::new()
@@ -197,6 +238,30 @@ impl VoiceManager {
                 let mut last_error: Option<String> = None;
                 while let Ok(Some(event)) = read_frame::<WorkerEvent>(&mut stdout) {
                     match event {
+                        WorkerEvent::Loaded { .. } => {
+                            let mut t = mgr
+                                .telemetry
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            if t.session_id.as_deref() == Some(session_id.as_str()) {
+                                t.model_loaded = true;
+                            }
+                        }
+                        WorkerEvent::AudioLevel { rms } => {
+                            let clamped = if rms.is_finite() { rms.max(0.0) } else { 0.0 };
+                            let bar = (clamped * 12.0).sqrt().clamp(0.0, 1.0);
+                            let mut t = mgr
+                                .telemetry
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            if t.session_id.as_deref() == Some(session_id.as_str()) {
+                                t.model_loaded = true;
+                                t.rms = clamped;
+                                t.speaking = clamped >= SPEAKING_RMS_THRESHOLD;
+                                t.level_bars.copy_within(1.., 0);
+                                t.level_bars[WAVEFORM_BARS - 1] = bar;
+                            }
+                        }
                         WorkerEvent::Partial { text, .. } => {
                             let _ = mgr.events.send(BackendEvent::VoiceDictationEvent {
                                 target_chat_id: target_chat_id.clone(),
@@ -215,9 +280,16 @@ impl VoiceManager {
                             last_error = Some(message);
                         }
                         WorkerEvent::SessionEnded { .. } => break,
-                        WorkerEvent::Loaded { .. }
-                        | WorkerEvent::Devices { .. }
-                        | WorkerEvent::AudioLevel { .. } => {}
+                        WorkerEvent::Devices { .. } => {}
+                    }
+                }
+                {
+                    let mut t = mgr
+                        .telemetry
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if t.session_id.as_deref() == Some(session_id.as_str()) {
+                        *t = LiveVoiceTelemetry::default();
                     }
                 }
                 let mut slot = mgr
@@ -240,6 +312,10 @@ impl VoiceManager {
     }
 
     pub(super) fn stop_dictation(&self, flush: bool) {
+        *self
+            .telemetry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = LiveVoiceTelemetry::default();
         let active = self
             .dictation
             .lock()
@@ -287,6 +363,11 @@ impl super::BackendRuntime {
 
     pub fn voice_active_chat_id(&self) -> Option<String> {
         self.inner.voice.active_dictation_chat_id()
+    }
+
+    /// Returns `(model_loaded, rms, speaking, level_bars, started_at)` for live dictation UI.
+    pub fn voice_live_snapshot(&self) -> (bool, f32, bool, [f32; 12], Option<Instant>) {
+        self.inner.voice.live_snapshot()
     }
 
     pub fn voice_input_devices(&self) -> Vec<VoiceInputDevice> {
