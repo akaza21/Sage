@@ -5,7 +5,8 @@ use std::collections::HashMap;
 
 use gpui::{
     App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, Render, Styled as _, Subscription, Task, Window, div, hsla, px, relative,
+    ParentElement as _, Render, Styled as _, Subscription, Task, Window, div, hsla,
+    prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::scroll::ScrollableElement as _;
@@ -27,12 +28,7 @@ use super::quick_open::QuickOpenState;
 
 const MAX_CHAT_SEARCH_RESULTS: usize = 60;
 
-struct ChatMatch {
-    project_id: String,
-    project_name: String,
-    chat_id: String,
-    chat_title: String,
-}
+type ChatMatch = (String, String, String, String);
 
 pub(crate) struct OverlayHost {
     state: Entity<WorkbenchState>,
@@ -93,6 +89,7 @@ impl OverlayHost {
         let current = self.state.read(cx).overlay;
         if current != self.last_overlay {
             self.last_overlay = current;
+            self.quick_open.clear();
             match current {
                 Some(
                     ActiveOverlay::QuickOpen
@@ -105,18 +102,13 @@ impl OverlayHost {
                     });
                     if current == Some(ActiveOverlay::QuickOpen) {
                         self.quick_open.spawn_index(&self.state, cx);
-                    } else {
-                        self.quick_open.clear();
                     }
                 }
                 Some(ActiveOverlay::Onboarding) => {
-                    self.quick_open.clear();
                     self.onboarding_view
                         .update(cx, |v, cx| v.reset_to_step_zero(window, cx));
                 }
-                Some(ActiveOverlay::SettingsModal | ActiveOverlay::Overview) | None => {
-                    self.quick_open.clear();
-                }
+                _ => {}
             }
         }
         sync_toast_timers(&mut self.toast_timers, &self.state, cx);
@@ -136,9 +128,9 @@ impl OverlayHost {
         let mut results = Vec::new();
         for project in snap.all_chat_containers() {
             let proj_label = if project.name.is_empty() {
-                "No project".to_owned()
+                "No project"
             } else {
-                project.name.clone()
+                project.name.as_str()
             };
             for chat in &project.rail_chats {
                 if results.len() >= MAX_CHAT_SEARCH_RESULTS {
@@ -148,12 +140,12 @@ impl OverlayHost {
                     || chat.title.to_lowercase().contains(&needle)
                     || proj_label.to_lowercase().contains(&needle)
                 {
-                    results.push(ChatMatch {
-                        project_id: project.id.clone(),
-                        project_name: proj_label.clone(),
-                        chat_id: chat.id.clone(),
-                        chat_title: chat.title.clone(),
-                    });
+                    results.push((
+                        project.id.clone(),
+                        proj_label.to_owned(),
+                        chat.id.clone(),
+                        chat.title.clone(),
+                    ));
                 }
             }
         }
@@ -177,8 +169,8 @@ impl OverlayHost {
                 }
             }
             Some(ActiveOverlay::ChatSearch) => {
-                if let Some(hit) = self.filtered_chats(cx).into_iter().next() {
-                    self.select_chat_match(hit.project_id, hit.chat_id, cx);
+                if let Some((pid, _, cid, _)) = self.filtered_chats(cx).into_iter().next() {
+                    self.select_chat_match(pid, cid, cx);
                 }
             }
             _ => {}
@@ -250,21 +242,18 @@ impl OverlayHost {
             ActiveOverlay::Overview => unreachable!(),
         };
 
+        let is_settings = overlay == ActiveOverlay::SettingsModal;
+        let scrim_alpha = if palette.is_dark { 0.64 } else { 0.32 };
         div()
             .id("overlay-backdrop")
             .absolute()
             .inset_0()
             .occlude()
             .flex()
-            .items_start()
             .justify_center()
-            .pt(px(72.0))
-            .bg(hsla(
-                0.0,
-                0.0,
-                0.0,
-                if palette.is_dark { 0.58 } else { 0.32 },
-            ))
+            .when(is_settings, |d| d.items_center().py(px(24.0)))
+            .when(!is_settings, |d| d.items_start().pt(px(72.0)))
+            .bg(hsla(0.0, 0.0, 0.0, scrim_alpha))
             .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                 backdrop_state.update(cx, |s, cx| {
                     if s.overlay == Some(ActiveOverlay::Onboarding) {
@@ -289,6 +278,7 @@ impl OverlayHost {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         modal_card(width, palette)
+            .rounded(px(12.0))
             .max_h(px(460.0))
             .child(modal_header(
                 title,
@@ -306,12 +296,20 @@ impl OverlayHost {
             )
             .child(
                 v_flex()
-                    .id("overlay-results-scroll")
-                    .max_h(px(340.0))
-                    .p_1()
-                    .gap(px(2.0))
-                    .overflow_y_scrollbar()
-                    .child(body),
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .pr(px(3.0))
+                    .pb(px(6.0))
+                    .child(
+                        v_flex()
+                            .id("overlay-results-scroll")
+                            .max_h(px(334.0))
+                            .p_1()
+                            .gap(px(2.0))
+                            .overflow_y_scrollbar()
+                            .child(body),
+                    ),
             )
     }
 
@@ -351,26 +349,28 @@ impl OverlayHost {
 
     fn render_chat_search(&self, palette: SagePalette, cx: &mut Context<Self>) -> impl IntoElement {
         let matches = self.filtered_chats(cx);
-        let body = if matches.is_empty() {
-            empty_hint("No matching chats.", palette).into_any_element()
-        } else {
-            v_flex()
-                .gap(px(2.0))
-                .children(matches.into_iter().enumerate().map(|(ix, hit)| {
-                    let (pid, cid) = (hit.project_id, hit.chat_id);
-                    palette_row(
-                        ("chat-search-row", ix),
-                        IconName::Bot,
-                        hit.chat_title,
-                        hit.project_name,
-                        palette,
-                        cx.listener(move |this, _, _, cx| {
-                            this.select_chat_match(pid.clone(), cid.clone(), cx)
-                        }),
-                    )
-                }))
-                .into_any_element()
-        };
+        let body =
+            if matches.is_empty() {
+                empty_hint("No matching chats.", palette).into_any_element()
+            } else {
+                v_flex()
+                    .gap(px(2.0))
+                    .children(matches.into_iter().enumerate().map(
+                        |(ix, (pid, pname, cid, title))| {
+                            palette_row(
+                                ("chat-search-row", ix),
+                                IconName::Bot,
+                                title,
+                                pname,
+                                palette,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.select_chat_match(pid.clone(), cid.clone(), cx)
+                                }),
+                            )
+                        },
+                    ))
+                    .into_any_element()
+            };
         self.render_palette_shell(600.0, "Search Chats", IconName::Inbox, body, palette, cx)
     }
 
@@ -383,7 +383,7 @@ impl OverlayHost {
             .max_w(relative(0.94))
             .h(px(704.0))
             .max_h(relative(0.88))
-            .rounded(px(20.0))
+            .rounded(px(12.0))
             .bg(palette.window)
             .child(modal_header(
                 "Settings",

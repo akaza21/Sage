@@ -268,6 +268,7 @@ impl Render for AgentSidebar {
                 .h_full()
                 .pr(px(4.0))
                 .pl(px(2.0))
+                .pb(px(6.0))
                 .child(self.render_header(snap.rail_tab, snap.inbox_prefs, snap.palette, cx));
 
             if snap.rail_tab == SidebarRailTab::Archived {

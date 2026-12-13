@@ -1,10 +1,10 @@
-//! Finalized Sage Linear Calm Warm Dark (default), Original Cool Dark, and Light
-//! design tokens, bundled `Google Sans Flex` font, and `gpui-component` theme sync.
+//! Sage Linear Charcoal (default), Obsidian Dark, and Light design tokens,
+//! bundled `Google Sans Flex` font, and `gpui-component` theme sync.
 
 use std::borrow::Cow;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use gpui::{App, Hsla, Window, WindowAppearance, hsla, px, rgb};
+use gpui::{App, Hsla, Window, WindowAppearance, hsla, rgb};
 use gpui_component::{Theme, ThemeMode};
 use sage_workbench_store::UiTheme;
 
@@ -47,16 +47,19 @@ const GOOGLE_SANS_FLEX_TTF: &[u8] =
 /// Dark palette preset selectable in Settings and TitleBar/Command Palette.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum DarkThemePreset {
-    /// Finalized Linear Calm + Warm Charcoal (`#151514` shell / `#1B1B1A` pane / `#222220` input).
+    /// Linear Charcoal (default): `#09090A` shell / `#121213` canvas / `#1A1A1B` elevated / `#5E6AD2` indigo.
     #[default]
     Warm,
-    /// Original Cool Dark (`#111114` shell / `#070708` pane / `#15151A` input).
+    /// Obsidian Dark (`#0C0C0E` shell / `#070708` canvas / `#141418` elevated).
     Original,
 }
 
 impl DarkThemePreset {
+    /// Alias for the default Linear Charcoal preset.
+    pub const CHARCOAL: Self = Self::Warm;
+
     pub fn from_preset_str(preset: &str) -> Self {
-        if preset.eq_ignore_ascii_case("original") {
+        if preset.eq_ignore_ascii_case("original") || preset.eq_ignore_ascii_case("obsidian") {
             Self::Original
         } else {
             Self::Warm
@@ -72,8 +75,8 @@ impl DarkThemePreset {
 
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Warm => "Warm Dark (Linear Calm)",
-            Self::Original => "Original Dark",
+            Self::Warm => "Linear Charcoal",
+            Self::Original => "Obsidian Dark",
         }
     }
 }
@@ -90,20 +93,23 @@ pub fn register_bundled_fonts(cx: &App) -> bool {
         .is_ok()
 }
 
-/// Semantic palette matching our finalized Linear Calm Warm Dark, Original Dark, and Light themes.
+/// Semantic palette for Sage Linear Charcoal, Obsidian Dark, and Light themes.
 #[derive(Debug, Clone, Copy)]
 pub struct SagePalette {
     pub is_dark: bool,
     pub window: Hsla,
     pub card: Hsla,
+    pub surface_elevated: Hsla,
     pub subcard: Hsla,
     pub composer: Hsla,
     pub composer_frame: Hsla,
+    pub input_bg: Hsla,
     pub raised: Hsla,
     pub popover: Hsla,
     pub submenu: Hsla,
     pub row_selected: Hsla,
     pub row_hover: Hsla,
+    pub row_pressed: Hsla,
     pub fill_soft: Hsla,
     pub fill_active: Hsla,
     pub seg_active: Hsla,
@@ -137,50 +143,65 @@ pub struct SagePalette {
     pub diff_del_bg: Hsla,
 }
 
+fn alpha_rgb(hex: u32, alpha: f32) -> Hsla {
+    let mut color: Hsla = rgb(hex).into();
+    color.a = alpha;
+    color
+}
+
 impl SagePalette {
-    /// Default dark theme: finalized Linear Calm + Warm Charcoal.
+    /// Default dark theme: crisp neutral Linear Charcoal.
     pub fn dark() -> Self {
-        Self::warm_dark()
+        Self::linear_charcoal()
     }
 
+    /// Backwards-compatible alias for the default dark theme (Linear Charcoal).
     pub fn warm_dark() -> Self {
+        Self::linear_charcoal()
+    }
+
+    /// Exact Linear Charcoal neutral palette (`#09090A` / `#121213` / `#1A1A1B` / `#232325` / `#5E6AD2`).
+    pub fn linear_charcoal() -> Self {
         Self {
             is_dark: true,
-            window: rgb(0x151514).into(),
-            card: rgb(0x1b1b1a).into(),
-            subcard: rgb(0x181817).into(),
-            composer: rgb(0x222220).into(),
-            composer_frame: rgb(0x1b1b1a).into(),
-            raised: rgb(0x20201e).into(),
-            popover: rgb(0x20201e).into(),
-            submenu: rgb(0x262624).into(),
-            row_selected: rgb(0x2e2e2c).into(),
-            row_hover: rgb(0x262624).into(),
-            fill_soft: hsla(0.0, 0.0, 1.0, 0.068),
-            fill_active: hsla(0.0, 0.0, 1.0, 0.095),
-            seg_active: rgb(0x2e2e2c).into(),
-            card_edge: rgb(0x272725).into(),
-            hairline: rgb(0x272725).into(),
-            hairline_strong: rgb(0x363633).into(),
-            text_primary: rgb(0xf4f3ef).into(),
-            text_body: rgb(0xdcdbd6).into(),
-            text_secondary: rgb(0xbcbab2).into(),
-            text_muted: rgb(0x9b9a94).into(),
-            text_placeholder: rgb(0x8c8b85).into(),
-            text_dim: rgb(0x8b8a84).into(),
-            text_disabled: rgb(0x6e6d68).into(),
-            text_inverse: rgb(0x141413).into(),
-            accent: rgb(0x3898ec).into(),
-            accent_hover: rgb(0x5aaef6).into(),
-            accent_muted: rgb(0x244663).into(),
-            accent_surface: hsla(208.0 / 360.0, 0.82, 0.57, 0.14),
-            accent_text: rgb(0x8bc5f7).into(),
-            success: rgb(0x7aae66).into(),
-            warning: rgb(0xf59e0b).into(),
-            danger: rgb(0xde5555).into(),
-            danger_surface: rgb(0x2c1515).into(),
+            window: rgb(0x09090a).into(),
+            card: rgb(0x121213).into(),
+            surface_elevated: rgb(0x1a1a1b).into(),
+            subcard: rgb(0x1a1a1b).into(),
+            composer: rgb(0x1a1a1b).into(),
+            composer_frame: rgb(0x121213).into(),
+            input_bg: rgb(0x161617).into(),
+            raised: rgb(0x1a1a1b).into(),
+            popover: rgb(0x1a1a1b).into(),
+            submenu: rgb(0x1f1f21).into(),
+            row_selected: rgb(0x232325).into(),
+            row_hover: rgb(0x1c1c1e).into(),
+            row_pressed: rgb(0x2a2a2d).into(),
+            fill_soft: hsla(240.0 / 360.0, 0.04, 1.0, 0.055),
+            fill_active: hsla(240.0 / 360.0, 0.04, 1.0, 0.09),
+            seg_active: rgb(0x232325).into(),
+            card_edge: rgb(0x222223).into(),
+            hairline: rgb(0x222223).into(),
+            hairline_strong: rgb(0x2f2f32).into(),
+            text_primary: rgb(0xececed).into(),
+            text_body: rgb(0xdcdce0).into(),
+            text_secondary: rgb(0xa1a1a6).into(),
+            text_muted: rgb(0x84848a).into(),
+            text_placeholder: rgb(0x828288).into(),
+            text_dim: rgb(0x6e6e73).into(),
+            text_disabled: rgb(0x525258).into(),
+            text_inverse: rgb(0xffffff).into(),
+            accent: rgb(0x5e6ad2).into(),
+            accent_hover: rgb(0x6e7ae2).into(),
+            accent_muted: rgb(0x31376b).into(),
+            accent_surface: alpha_rgb(0x5e6ad2, 0.14),
+            accent_text: rgb(0x9da7f5).into(),
+            success: rgb(0x6bb87b).into(),
+            warning: rgb(0xe5a43b).into(),
+            danger: rgb(0xe05d5d).into(),
+            danger_surface: rgb(0x2a1416).into(),
             brand_claude: rgb(0xeb8a60).into(),
-            brand_codex: rgb(0xf4f3ef).into(),
+            brand_codex: rgb(0xececed).into(),
             brand_antigravity: rgb(0xa78bfa).into(),
             brand_pi: rgb(0xd4d4dc).into(),
             diff_add: rgb(0x68d983).into(),
@@ -193,41 +214,44 @@ impl SagePalette {
     pub fn original_dark() -> Self {
         Self {
             is_dark: true,
-            window: rgb(0x111114).into(),
+            window: rgb(0x0c0c0e).into(),
             card: rgb(0x070708).into(),
-            subcard: rgb(0x111114).into(),
+            surface_elevated: rgb(0x131317).into(),
+            subcard: rgb(0x131317).into(),
             composer: rgb(0x15151a).into(),
             composer_frame: rgb(0x0d0d11).into(),
+            input_bg: rgb(0x0f0f13).into(),
             raised: rgb(0x131317).into(),
             popover: rgb(0x131317).into(),
             submenu: rgb(0x1a1a1f).into(),
             row_selected: rgb(0x1f1f24).into(),
-            row_hover: hsla(0.0, 0.0, 1.0, 0.045),
-            fill_soft: hsla(0.0, 0.0, 1.0, 0.075),
-            fill_active: hsla(0.0, 0.0, 1.0, 0.095),
-            seg_active: hsla(0.0, 0.0, 1.0, 0.12),
-            card_edge: hsla(0.0, 0.0, 1.0, 0.09),
-            hairline: hsla(0.0, 0.0, 1.0, 0.06),
-            hairline_strong: hsla(0.0, 0.0, 1.0, 0.10),
-            text_primary: rgb(0xffffff).into(),
+            row_hover: rgb(0x17171c).into(),
+            row_pressed: rgb(0x27272e).into(),
+            fill_soft: hsla(240.0 / 360.0, 0.04, 1.0, 0.065),
+            fill_active: hsla(240.0 / 360.0, 0.04, 1.0, 0.095),
+            seg_active: rgb(0x1f1f24).into(),
+            card_edge: rgb(0x1f1f24).into(),
+            hairline: rgb(0x1c1c21).into(),
+            hairline_strong: rgb(0x2c2c33).into(),
+            text_primary: rgb(0xf4f4f6).into(),
             text_body: rgb(0xe4e5ec).into(),
             text_secondary: rgb(0xbcbdc6).into(),
             text_muted: rgb(0x87888f).into(),
             text_placeholder: rgb(0x84858f).into(),
-            text_dim: rgb(0x83848f).into(),
-            text_disabled: rgb(0x6b6c78).into(),
-            text_inverse: rgb(0x07111c).into(),
-            accent: rgb(0x4c9df3).into(),
-            accent_hover: rgb(0x75b4f7).into(),
-            accent_muted: rgb(0x2a4b6d).into(),
-            accent_surface: hsla(211.0 / 360.0, 0.87, 0.63, 0.14),
-            accent_text: rgb(0xa6cff9).into(),
-            success: rgb(0x7aae66).into(),
-            warning: rgb(0xf59e0b).into(),
-            danger: rgb(0xde5555).into(),
+            text_dim: rgb(0x6e6f79).into(),
+            text_disabled: rgb(0x555661).into(),
+            text_inverse: rgb(0xffffff).into(),
+            accent: rgb(0x4c8fd6).into(),
+            accent_hover: rgb(0x62a1e3).into(),
+            accent_muted: rgb(0x264463).into(),
+            accent_surface: alpha_rgb(0x4c8fd6, 0.14),
+            accent_text: rgb(0x9bc8f5).into(),
+            success: rgb(0x6bb87b).into(),
+            warning: rgb(0xe5a43b).into(),
+            danger: rgb(0xe05d5d).into(),
             danger_surface: rgb(0x280b0a).into(),
             brand_claude: rgb(0xeb8a60).into(),
-            brand_codex: rgb(0xf4f3ef).into(),
+            brand_codex: rgb(0xf4f4f6).into(),
             brand_antigravity: rgb(0xa78bfa).into(),
             brand_pi: rgb(0xd4d4dc).into(),
             diff_add: rgb(0x68d983).into(),
@@ -242,14 +266,17 @@ impl SagePalette {
             is_dark: false,
             window: rgb(0xf4f4f5).into(),
             card: rgb(0xffffff).into(),
+            surface_elevated: rgb(0xf9f9fa).into(),
             subcard: rgb(0xf9f9fa).into(),
             composer: rgb(0xf9f9fa).into(),
             composer_frame: rgb(0xecedf0).into(),
+            input_bg: rgb(0xf4f4f5).into(),
             raised: rgb(0xffffff).into(),
             popover: rgb(0xffffff).into(),
             submenu: rgb(0xf4f4f5).into(),
             row_selected: rgb(0xe5e5e8).into(),
             row_hover: rgb(0xeeeef0).into(),
+            row_pressed: rgb(0xdcdce0).into(),
             fill_soft: hsla(240.0 / 360.0, 0.08, 0.12, 0.07),
             fill_active: hsla(240.0 / 360.0, 0.08, 0.12, 0.11),
             seg_active: rgb(0xffffff).into(),
@@ -264,11 +291,11 @@ impl SagePalette {
             text_dim: rgb(0x6c6c75).into(),
             text_disabled: rgb(0x8a8a94).into(),
             text_inverse: rgb(0xffffff).into(),
-            accent: rgb(0x2563eb).into(),
-            accent_hover: rgb(0x1d4ed8).into(),
-            accent_muted: rgb(0xbfdbfe).into(),
-            accent_surface: rgb(0xdbeafe).into(),
-            accent_text: rgb(0x1d4ed8).into(),
+            accent: rgb(0x4f5bd5).into(),
+            accent_hover: rgb(0x434ec2).into(),
+            accent_muted: rgb(0xc7cbf5).into(),
+            accent_surface: rgb(0xeef0fd).into(),
+            accent_text: rgb(0x3f4ab8).into(),
             success: rgb(0x256d34).into(),
             warning: rgb(0xb45309).into(),
             danger: rgb(0xb82e2b).into(),
@@ -293,7 +320,7 @@ impl SagePalette {
             UiTheme::Light => Self::light(),
             UiTheme::System if SYSTEM_LIGHT_THEME.load(Ordering::Relaxed) => Self::light(),
             UiTheme::Dark | UiTheme::System => match preset {
-                DarkThemePreset::Warm => Self::warm_dark(),
+                DarkThemePreset::Warm => Self::linear_charcoal(),
                 DarkThemePreset::Original => Self::original_dark(),
             },
         };
@@ -323,50 +350,6 @@ pub fn apply_sage_theme_preset(
         ThemeMode::Light
     };
     Theme::change(mode, window, cx);
-    let global = Theme::global_mut(cx);
-    global.font_family = UI_FONT_FAMILY.into();
-    global.mono_font_family = MONO_FONT_FAMILY.into();
-    let ui_font = f32::from(active_ui_font_size());
-    global.font_size = px(ui_font);
-    global.mono_font_size = px((ui_font - 1.0).max(11.0));
-    global.radius = px(10.0);
-    global.radius_lg = px(12.0);
-    global.colors.background = palette.card;
-    global.colors.foreground = palette.text_primary;
-    global.colors.muted = palette.subcard;
-    global.colors.muted_foreground = palette.text_muted;
-    global.colors.border = palette.hairline;
-    global.colors.input = palette.hairline_strong;
-    global.colors.accent = palette.row_hover;
-    global.colors.accent_foreground = palette.text_primary;
-    global.colors.primary = palette.accent;
-    global.colors.primary_hover = palette.accent_hover;
-    global.colors.primary_foreground = palette.text_inverse;
-    global.colors.button_primary = palette.accent;
-    global.colors.button_primary_hover = palette.accent_hover;
-    global.colors.button_primary_active = palette.accent_muted;
-    global.colors.button_primary_foreground = palette.text_inverse;
-    global.colors.secondary = palette.subcard;
-    global.colors.secondary_hover = palette.row_selected;
-    global.colors.secondary_foreground = palette.text_primary;
-    global.colors.sidebar = palette.window;
-    global.colors.sidebar_border = palette.hairline;
-    global.colors.sidebar_accent = palette.row_selected;
-    global.colors.sidebar_accent_foreground = palette.text_primary;
-    global.colors.title_bar = palette.window;
-    global.colors.title_bar_border = palette.hairline;
-    global.colors.popover = palette.popover;
-    global.colors.popover_foreground = palette.text_primary;
-    global.colors.list = palette.card;
-    global.colors.list_active = palette.row_selected;
-    global.colors.list_hover = palette.row_hover;
-    global.colors.tab_bar = palette.window;
-    global.colors.tab_active = palette.card;
-    global.colors.tab_active_foreground = palette.text_primary;
-    global.colors.tab_foreground = palette.text_muted;
-    global.colors.danger = palette.danger;
-    global.colors.success = palette.success;
-    global.colors.warning = palette.warning;
-    global.colors.link = palette.accent_text;
-    global.colors.link_hover = palette.accent_hover;
+    presets::apply_gpui_theme_tokens(Theme::global_mut(cx), &palette);
+    Theme::sync_base(cx);
 }

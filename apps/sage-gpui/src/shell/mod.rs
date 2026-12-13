@@ -1,5 +1,5 @@
 //! Root `WorkbenchView` hosting the `40px` TitleBar, active Agent or Editor view
-//! on the `#161615` matte tray, collapsible inset `TerminalDock`, and `OverlayHost`.
+//! on the `#09090A` Linear Charcoal tray, collapsible inset `TerminalDock`, and `OverlayHost`.
 //!
 //! All global shortcuts are registered as idiomatic GPUI `actions!` bound to the
 //! `"Workbench"` key context so focused inputs/editors/terminals handle keys first.
@@ -359,16 +359,7 @@ impl Render for WorkbenchView {
                         .flex_shrink_0()
                         .px(px(8.0))
                         .pb(px(8.0))
-                        .child(
-                            div()
-                                .size_full()
-                                .rounded(px(10.0))
-                                .bg(palette.card)
-                                .border_1()
-                                .border_color(palette.hairline)
-                                .overflow_hidden()
-                                .child(self.terminal_dock.clone()),
-                        ),
+                        .child(self.terminal_dock.clone()),
                 )
             })
             .when(show_overlay_layer, |this| {

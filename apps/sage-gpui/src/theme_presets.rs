@@ -3,10 +3,11 @@
 
 use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 
-use gpui::{Hsla, hsla, rgb};
+use gpui::{Hsla, hsla, px, rgb};
+use gpui_component::Theme;
 use sage_workbench_store::{UiAppearance, UiDensity};
 
-use super::SagePalette;
+use super::{MONO_FONT_FAMILY, SagePalette, UI_FONT_FAMILY};
 
 const ACCENT_SET_BIT: u32 = 0x0100_0000;
 
@@ -23,19 +24,19 @@ pub struct AccentSwatch {
     pub light_hex: &'static str,
 }
 
-/// Curated Linear / T3 Code / Sage accent color swatches with tuned dark & light hex values.
+/// Curated Linear / Sage accent color swatches with tuned dark & light hex values.
 pub const ACCENT_SWATCHES: &[AccentSwatch] = &[
-    AccentSwatch {
-        id: "blue",
-        label: "Blue",
-        dark_hex: "#3898EC",
-        light_hex: "#2563EB",
-    },
     AccentSwatch {
         id: "indigo",
         label: "Indigo",
-        dark_hex: "#6E7BF2",
-        light_hex: "#4F46E5",
+        dark_hex: "#5E6AD2",
+        light_hex: "#4F5BD5",
+    },
+    AccentSwatch {
+        id: "blue",
+        label: "Blue",
+        dark_hex: "#4B8CE6",
+        light_hex: "#2563EB",
     },
     AccentSwatch {
         id: "emerald",
@@ -81,10 +82,21 @@ pub fn format_rgb_hex(value: u32) -> String {
     format!("#{:06X}", value & 0x00FF_FFFF)
 }
 
+fn is_legacy_default_accent(is_dark: bool, rgb_val: u32) -> bool {
+    if is_dark {
+        matches!(rgb_val, 0x3898EC | 0x4C9DF3)
+    } else {
+        rgb_val == 0x2563EB
+    }
+}
+
 pub fn swatch_for_hex(hex: &str) -> Option<&'static AccentSwatch> {
     let upper = hex.trim().to_ascii_uppercase();
-    if upper == "#4C9DF3" {
+    if matches!(upper.as_str(), "#6E7BF2" | "#4F46E5") {
         return ACCENT_SWATCHES.first();
+    }
+    if matches!(upper.as_str(), "#3898EC" | "#4C9DF3") {
+        return ACCENT_SWATCHES.iter().find(|sw| sw.id == "blue");
     }
     ACCENT_SWATCHES
         .iter()
@@ -93,9 +105,11 @@ pub fn swatch_for_hex(hex: &str) -> Option<&'static AccentSwatch> {
 
 pub fn sync_appearance_tokens(appearance: &UiAppearance) {
     let dark_val = parse_hex_rgb(&appearance.dark_theme.accent)
+        .filter(|v| !is_legacy_default_accent(true, *v))
         .map(|v| ACCENT_SET_BIT | v)
         .unwrap_or(0);
     let light_val = parse_hex_rgb(&appearance.light_theme.accent)
+        .filter(|v| !is_legacy_default_accent(false, *v))
         .map(|v| ACCENT_SET_BIT | v)
         .unwrap_or(0);
     ACTIVE_DARK_ACCENT.store(dark_val, Ordering::Relaxed);
@@ -164,7 +178,7 @@ pub fn apply_accent_rgb(palette: &mut SagePalette, rgb_val: u32) {
             (accent.l * 0.48).clamp(0.20, 0.34),
             1.0,
         );
-        palette.accent_surface = hsla(accent.h, accent.s, accent.l.clamp(0.45, 0.65), 0.15);
+        palette.accent_surface = hsla(accent.h, accent.s, accent.l.clamp(0.45, 0.65), 0.14);
         palette.accent_text = hsla(
             accent.h,
             (accent.s * 0.90).min(0.95),
@@ -207,4 +221,90 @@ const fn u8_to_density(v: u8) -> UiDensity {
         2 => UiDensity::Comfortable,
         _ => UiDensity::Default,
     }
+}
+
+/// Applies Sage's active `SagePalette` tokens onto `gpui_component::Theme` and its Base tokens.
+pub(super) fn apply_gpui_theme_tokens(global: &mut Theme, palette: &SagePalette) {
+    global.font_family = UI_FONT_FAMILY.into();
+    global.mono_font_family = MONO_FONT_FAMILY.into();
+    let ui_font = f32::from(active_ui_font_size());
+    global.font_size = px(ui_font);
+    global.mono_font_size = px((ui_font - 1.0).max(11.0));
+    global.radius = px(8.0);
+    global.radius_lg = px(12.0);
+    let c = &mut global.colors;
+    c.background = palette.card;
+    c.foreground = palette.text_primary;
+    c.muted = palette.surface_elevated;
+    c.muted_foreground = palette.text_muted;
+    c.border = palette.hairline;
+    c.input = if palette.is_dark {
+        rgb(0x222225).into()
+    } else {
+        palette.hairline_strong
+    };
+    c.ring = palette.hairline_strong;
+    c.caret = palette.text_primary;
+    c.selection = palette.accent_surface;
+    c.accent = palette.row_hover;
+    c.accent_foreground = palette.text_primary;
+    c.primary = palette.accent;
+    c.primary_hover = palette.accent_hover;
+    c.primary_active = palette.accent_muted;
+    c.primary_foreground = palette.text_inverse;
+    c.button = palette.surface_elevated;
+    c.button_hover = palette.row_selected;
+    c.button_active = palette.row_pressed;
+    c.button_foreground = palette.text_primary;
+    c.button_primary = palette.accent;
+    c.button_primary_hover = palette.accent_hover;
+    c.button_primary_active = palette.accent_muted;
+    c.button_primary_foreground = palette.text_inverse;
+    c.secondary = palette.surface_elevated;
+    c.secondary_hover = palette.row_selected;
+    c.secondary_active = palette.row_pressed;
+    c.secondary_foreground = palette.text_primary;
+    c.button_secondary = palette.surface_elevated;
+    c.button_secondary_hover = palette.row_selected;
+    c.button_secondary_active = palette.row_pressed;
+    c.button_secondary_foreground = palette.text_primary;
+    c.switch = palette.row_selected;
+    c.switch_thumb = palette.text_primary;
+    c.sidebar = palette.window;
+    c.sidebar_border = palette.hairline;
+    c.sidebar_accent = palette.row_selected;
+    c.sidebar_accent_foreground = palette.text_primary;
+    c.sidebar_foreground = palette.text_secondary;
+    c.title_bar = palette.window;
+    c.title_bar_border = palette.hairline;
+    c.popover = palette.popover;
+    c.popover_foreground = palette.text_primary;
+    c.group_box = palette.surface_elevated;
+    c.group_box_foreground = palette.text_primary;
+    c.list = palette.card;
+    c.list_active = palette.row_selected;
+    c.list_active_border = palette.hairline_strong;
+    c.list_hover = palette.row_hover;
+    c.tab_bar = palette.window;
+    c.tab_active = palette.card;
+    c.tab_active_foreground = palette.text_primary;
+    c.tab_foreground = palette.text_muted;
+    c.scrollbar = gpui::transparent_black();
+    c.scrollbar_thumb = if palette.is_dark {
+        hsla(240.0 / 360.0, 0.04, 1.0, 0.14)
+    } else {
+        hsla(240.0 / 360.0, 0.04, 0.0, 0.16)
+    };
+    c.scrollbar_thumb_hover = if palette.is_dark {
+        hsla(240.0 / 360.0, 0.04, 1.0, 0.26)
+    } else {
+        hsla(240.0 / 360.0, 0.04, 0.0, 0.28)
+    };
+    c.danger = palette.danger;
+    c.success = palette.success;
+    c.warning = palette.warning;
+    c.link = palette.accent_text;
+    c.link_hover = palette.accent_hover;
+    global.tokens.scrollbar_thumb = c.scrollbar_thumb.into();
+    global.tokens.scrollbar_thumb_hover = c.scrollbar_thumb_hover.into();
 }

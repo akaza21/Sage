@@ -314,6 +314,8 @@ impl Render for ChatPane {
                 })
                 .or_else(|| s.harness_for_chat(chat_key).and_then(|h| h.brand));
             let active_pid = s.active_project.as_ref().map(|p| p.id.clone());
+            let mut hdr_palette = palette;
+            hdr_palette.card = gpui::transparent_black();
             let hdr = render_header(
                 &self.state,
                 self.slot,
@@ -321,7 +323,7 @@ impl Render for ChatPane {
                 chat_id.as_deref(),
                 loaded,
                 is_split,
-                &palette,
+                &hdr_palette,
             );
             let project_label = (!s.is_active_project_private())
                 .then(|| s.active_project.as_ref().map(|p| p.name.clone()))
@@ -371,7 +373,6 @@ impl Render for ChatPane {
         v_flex()
             .id(SharedString::from(format!("chat-pane-{slot_tag}")))
             .size_full()
-            .bg(palette.card)
             .on_click(move |_, _, cx| {
                 if let Some(cid) = focus_cid.as_ref() {
                     focus_st.update(cx, |st, cx| st.focus_visible_chat(cid.clone(), cx));

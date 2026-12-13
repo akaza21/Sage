@@ -361,10 +361,20 @@ impl Render for AgentRightPane {
         };
 
         let dismiss_ent = cx.entity();
+        let body_wrap = if lens == RightPaneLens::Preview {
+            v_flex().flex_1().min_h_0().w_full().child(body)
+        } else {
+            v_flex()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .pr(px(2.0))
+                .pb(px(6.0))
+                .child(body)
+        };
         v_flex()
             .size_full()
             .relative()
-            .bg(palette.card)
             .text_color(palette.text_primary)
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
                 if ev.keystroke.key == "escape" && this.open_popover.take().is_some() {
@@ -373,7 +383,7 @@ impl Render for AgentRightPane {
                 }
             }))
             .child(tab_strip)
-            .child(body)
+            .child(body_wrap)
             .when_some(popover, |d, pop| {
                 d.child(
                     div()
