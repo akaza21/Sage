@@ -56,6 +56,37 @@ pub fn is_harness_visible_in_settings(harness: &HarnessDefinition) -> bool {
         && harness.source != "development"
 }
 
+/// Returns harnesses eligible for the `Default Harness` quick-selector pill bar:
+/// only visible, enabled, usable/installed/configured harnesses with real brand icons
+/// (or explicitly user-added custom ACP agents). Never surfaces uninstalled or
+/// observation-only generic-robot entries.
+pub fn default_selector_harnesses<'a>(
+    harnesses: &'a [HarnessDefinition],
+    disabled_harnesses: &[String],
+) -> Vec<&'a HarnessDefinition> {
+    let mut items: Vec<&HarnessDefinition> = harnesses
+        .iter()
+        .filter(|h| is_harness_visible_in_settings(h))
+        .filter(|h| !disabled_harnesses.iter().any(|id| id == &h.id))
+        .filter(|h| {
+            let state = classify_harness_readiness(h);
+            let usable = matches!(
+                state,
+                HarnessCardState::Ready
+                    | HarnessCardState::Detecting
+                    | HarnessCardState::NeedsSignIn
+            );
+            usable && (h.brand.is_some() || h.source == "custom")
+        })
+        .collect();
+    items.sort_by(|a, b| {
+        a.name
+            .to_ascii_lowercase()
+            .cmp(&b.name.to_ascii_lowercase())
+    });
+    items
+}
+
 pub fn visible_harnesses_grouped(
     harnesses: &[HarnessDefinition],
 ) -> (

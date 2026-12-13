@@ -1,0 +1,302 @@
+//! Shared Paseo-inspired onboarding UI blocks (welcome hero, capability cards,
+//! offline voice quick-download card, and pill buttons).
+
+use gpui::{
+    AnyElement, App, ClickEvent, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px, relative,
+};
+use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
+use sage_voice::PARAKEET_TDT_V3_DISPLAY_NAME;
+
+use crate::state::VoiceUiState;
+use crate::theme::{SagePalette, sage_mark_icon};
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct OnboardingVoiceProbe {
+    pub supported: bool,
+    pub ready: bool,
+    pub expected_bytes: u64,
+}
+
+const CAPABILITIES: &[(&str, &str, IconName)] = &[
+    (
+        "Multi-Harness Orchestration",
+        "Run Claude Code, Codex, Antigravity, Pi, OpenCode, or custom ACP CLIs side by side.",
+        IconName::Bot,
+    ),
+    (
+        "Local-First Rust & SQLite",
+        "GPU-native GPUI speed with durable local SQLite history and zero cloud lock-in.",
+        IconName::Cpu,
+    ),
+    (
+        "Pure Editor & Source Control",
+        "Switch cleanly to Editor mode for Explorer, Search, Git diffs, and Direct-VT terminal.",
+        IconName::File,
+    ),
+    (
+        "Offline Voice & Live Preview",
+        "On-device Parakeet dictation and lazy Chromium Preview with zero idle RAM.",
+        IconName::Mic,
+    ),
+];
+
+pub(crate) fn render_welcome_hero(palette: SagePalette) -> AnyElement {
+    h_flex()
+        .items_center()
+        .gap_3()
+        .child(
+            div()
+                .size(px(44.0))
+                .rounded(px(12.0))
+                .bg(palette.accent_surface)
+                .border_1()
+                .border_color(palette.hairline_strong)
+                .flex()
+                .items_center()
+                .justify_center()
+                .flex_shrink_0()
+                .child(sage_mark_icon(24.0, palette.accent)),
+        )
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap(px(2.0))
+                .child(
+                    div()
+                        .text_size(px(18.0))
+                        .font_semibold()
+                        .text_color(palette.text_primary)
+                        .child("Your local-first AI coding workbench"),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .line_height(px(17.5))
+                        .text_color(palette.text_muted)
+                        .child("Orchestrate coding CLIs side by side, inspect diffs, edit code, and keep every session local in SQLite."),
+                ),
+        )
+        .into_any_element()
+}
+
+pub(crate) fn render_capability_grid(palette: SagePalette) -> AnyElement {
+    h_flex()
+        .w_full()
+        .flex_wrap()
+        .gap_2p5()
+        .children(CAPABILITIES.iter().map(|(title, body, icon)| {
+            v_flex()
+                .flex_1()
+                .min_w(px(260.0))
+                .p_3()
+                .gap(px(5.0))
+                .rounded(px(10.0))
+                .bg(palette.subcard)
+                .border_1()
+                .border_color(palette.hairline)
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .size(px(24.0))
+                                .rounded(px(6.0))
+                                .bg(palette.accent_surface)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(
+                                    Icon::new(icon.clone())
+                                        .xsmall()
+                                        .text_color(palette.accent_text),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_semibold()
+                                .text_color(palette.text_primary)
+                                .child(*title),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .line_height(px(16.5))
+                        .text_color(palette.text_muted)
+                        .child(*body),
+                )
+        }))
+        .into_any_element()
+}
+
+pub(crate) fn render_voice_launch_card(
+    probe: Option<OnboardingVoiceProbe>,
+    voice_ui: &VoiceUiState,
+    palette: SagePalette,
+    on_download: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_cancel: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let supported = probe.is_some_and(|p| p.supported);
+    let ready = probe.is_some_and(|p| p.ready);
+    let size_mb = probe
+        .map(|p| format!("{:.0} MB", p.expected_bytes as f64 / (1024.0 * 1024.0)))
+        .unwrap_or_else(|| "653 MB".to_owned());
+    let (badge_text, badge_bg, badge_fg) = if voice_ui.downloading {
+        ("Downloading…", palette.accent_surface, palette.accent_text)
+    } else if ready {
+        ("Ready", palette.diff_add_bg, palette.success)
+    } else if probe.is_some() && !supported {
+        ("Unavailable", palette.row_selected, palette.text_muted)
+    } else {
+        ("Optional", palette.row_selected, palette.text_secondary)
+    };
+    let ratio = voice_ui.progress.as_ref().map(|p| {
+        if p.total_bytes > 0 {
+            (p.bytes_downloaded as f64 / p.total_bytes as f64).clamp(0.02, 1.0) as f32
+        } else {
+            0.05
+        }
+    });
+
+    v_flex()
+        .p_3()
+        .gap_2()
+        .rounded(px(10.0))
+        .bg(palette.subcard)
+        .border_1()
+        .border_color(palette.hairline)
+        .child(
+            h_flex()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            Icon::new(IconName::Mic)
+                                .small()
+                                .text_color(palette.accent_text),
+                        )
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_semibold()
+                                .text_color(palette.text_primary)
+                                .child("Offline Voice Dictation"),
+                        )
+                        .child(
+                            div()
+                                .px_2()
+                                .py(px(1.5))
+                                .rounded_full()
+                                .bg(badge_bg)
+                                .text_xs()
+                                .text_color(badge_fg)
+                                .child(badge_text),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .when(!ready && !voice_ui.downloading && supported, |row| {
+                            row.child(onboarding_pill_btn(
+                                "onboard-voice-download",
+                                format!("Download ({size_mb})"),
+                                Some(IconName::ArrowDown),
+                                false,
+                                palette,
+                                on_download,
+                            ))
+                        })
+                        .when(voice_ui.downloading, |row| {
+                            row.child(onboarding_pill_btn(
+                                "onboard-voice-cancel",
+                                "Cancel",
+                                Some(IconName::Close),
+                                false,
+                                palette,
+                                on_cancel,
+                            ))
+                        }),
+                ),
+        )
+        .child(div().text_xs().text_color(palette.text_muted).child(
+            format!(
+                "{PARAKEET_TDT_V3_DISPLAY_NAME} ({size_mb}). Dictate directly into the composer with zero cloud audio; you can skip now and download later in Settings -> Voice."
+            ),
+        ))
+        .when_some(
+            voice_ui.downloading.then_some(ratio.unwrap_or(0.05)),
+            |col, r| {
+                col.child(
+                    div()
+                        .h(px(5.0))
+                        .w_full()
+                        .rounded_full()
+                        .bg(palette.row_selected)
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .h_full()
+                                .rounded_full()
+                                .bg(palette.accent)
+                                .w(relative(r)),
+                        ),
+                )
+            },
+        )
+        .into_any_element()
+}
+
+pub(crate) fn onboarding_pill_btn(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    icon: Option<IconName>,
+    primary: bool,
+    palette: SagePalette,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let fg = if primary {
+        palette.text_inverse
+    } else {
+        palette.text_primary
+    };
+    h_flex()
+        .id(id.into())
+        .h(px(28.0))
+        .px_2p5()
+        .gap(px(5.0))
+        .items_center()
+        .flex_shrink_0()
+        .whitespace_nowrap()
+        .rounded(px(8.0))
+        .text_xs()
+        .font_medium()
+        .text_color(fg)
+        .cursor_pointer()
+        .when(primary, |el| {
+            el.bg(palette.accent)
+                .hover(move |s| s.bg(palette.accent_hover))
+        })
+        .when(!primary, |el| {
+            el.bg(palette.row_selected)
+                .border_1()
+                .border_color(palette.hairline_strong)
+                .hover(move |s| s.bg(palette.fill_soft))
+        })
+        .on_click(on_click)
+        .when_some(icon, |el, ic| {
+            el.child(Icon::new(ic).xsmall().text_color(fg))
+        })
+        .child(label.into())
+        .into_any_element()
+}

@@ -13,8 +13,9 @@ use sage_domain::harness::{HarnessDefinition, ModelOption};
 
 use super::SettingsView;
 use super::chats_titles::{render_notifications_and_artifacts_card, render_title_settings_card};
+use super::chats_transcript::render_transcript_display_card;
 use super::harness_card::brand_dot_color;
-use super::harness_readiness::visible_harnesses_grouped;
+use super::harness_readiness::default_selector_harnesses;
 use super::ui::{
     divider, section_header, segment_pill, segmented_bar, setting_row, status_badge, subcard,
     switch_control,
@@ -68,7 +69,7 @@ pub(super) fn render_chats(
     };
 
     v_flex()
-        .gap_4()
+        .gap_5()
         .child(section_header(
             "Chats",
             "New chat defaults, automatic chat titles, notifications, artifacts, and Agent sidebar display.",
@@ -88,6 +89,7 @@ pub(super) fn render_chats(
                 cx,
             ))
         })
+        .child(render_transcript_display_card(view, palette, cx))
         .child(render_title_settings_card(
             view,
             &harnesses,
@@ -190,9 +192,7 @@ fn render_new_chat_defaults_card(
         selected_model_id,
         selected_effort,
     } = props;
-    let (ready, needs_attention, _) = visible_harnesses_grouped(harnesses);
-    let mut usable = ready;
-    usable.extend(needs_attention);
+    let usable = default_selector_harnesses(harnesses, &view.ui_appearance.disabled_harnesses);
     let selected_name = selected_harness_id
         .and_then(|id| harnesses.iter().find(|h| h.id == id))
         .map(|h| h.name.clone())
@@ -234,7 +234,7 @@ fn render_new_chat_defaults_card(
                                 .cursor_pointer()
                                 .when(active, |el| {
                                     el.bg(palette.row_selected)
-                                        .border_color(palette.hairline_strong)
+                                        .border_color(palette.accent)
                                         .text_color(palette.text_primary)
                                         .font_medium()
                                 })

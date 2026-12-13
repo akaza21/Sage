@@ -128,6 +128,7 @@ pub use settings_store::new_chat_defaults::NewChatDefaults;
 pub use settings_store::notifications::NotificationPreference;
 pub use settings_store::overview_section_preferences::OverviewSectionPreferences;
 pub use settings_store::sidebar_enrichment::SidebarEnrichment;
+pub use settings_store::transcript_display::{ToolTurnDisplay, TranscriptDisplayPrefs};
 pub use settings_store::ui_appearance::{
     ConversationSteps, ConversationWidth, ThemeColors, UiAppearance, UiContrast, UiDensity,
     UiFontFamily, UiTheme,

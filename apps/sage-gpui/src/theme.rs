@@ -19,6 +19,14 @@ pub fn sync_system_appearance(window: &Window) {
     SYSTEM_LIGHT_THEME.store(is_light, Ordering::Relaxed);
 }
 
+#[path = "theme_presets.rs"]
+pub mod presets;
+
+pub use self::presets::{
+    ACCENT_SWATCHES, AccentSwatch, active_accent_hex, active_ui_density, active_ui_font_size,
+    apply_accent_hex, apply_accent_rgb, density_px, format_rgb_hex, parse_hex_rgb,
+    reset_appearance_tokens, swatch_for_hex, sync_appearance_tokens,
+};
 pub use crate::theme_icons::{
     antigravity_logo_image, context_ring_fill_svg_path, context_ring_track_svg_path,
     harness_brand_icon, harness_brand_svg_path, list_embedded_harness_svgs,
@@ -281,14 +289,16 @@ impl SagePalette {
     }
 
     pub fn for_theme_and_preset(theme: UiTheme, preset: DarkThemePreset) -> Self {
-        match theme {
+        let mut palette = match theme {
             UiTheme::Light => Self::light(),
             UiTheme::System if SYSTEM_LIGHT_THEME.load(Ordering::Relaxed) => Self::light(),
             UiTheme::Dark | UiTheme::System => match preset {
                 DarkThemePreset::Warm => Self::warm_dark(),
                 DarkThemePreset::Original => Self::original_dark(),
             },
-        }
+        };
+        presets::apply_active_accent(&mut palette);
+        palette
     }
 }
 
@@ -316,8 +326,9 @@ pub fn apply_sage_theme_preset(
     let global = Theme::global_mut(cx);
     global.font_family = UI_FONT_FAMILY.into();
     global.mono_font_family = MONO_FONT_FAMILY.into();
-    global.font_size = px(14.0);
-    global.mono_font_size = px(13.0);
+    let ui_font = f32::from(active_ui_font_size());
+    global.font_size = px(ui_font);
+    global.mono_font_size = px((ui_font - 1.0).max(11.0));
     global.radius = px(10.0);
     global.radius_lg = px(12.0);
     global.colors.background = palette.card;

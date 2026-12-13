@@ -13,7 +13,8 @@ use super::browser_ops::{
     render_delete_controls, render_pinned_app_editor, render_preview_runtime_card,
 };
 use super::ui::{
-    action_button, divider, section_header, setting_row, status_badge, subcard, switch_control,
+    action_button, divider, page_header_with_actions, setting_row, status_badge, subcard,
+    switch_control,
 };
 use crate::theme::SagePalette;
 
@@ -38,32 +39,26 @@ pub(super) fn render_browser(
     let dev_mode = view.browser_dev_mode;
 
     v_flex()
-        .gap_4()
-        .child(
-            h_flex()
-                .items_center()
-                .justify_between()
-                .gap_3()
-                .child(section_header(
-                    "Browser & Preview",
-                    "Address display, pinned web app permissions, CDP access, and lazy Preview runtime.",
-                    palette,
-                ))
-                .child(action_button(
-                    "refresh-pinned-apps",
-                    if view.pinned_apps_loading {
-                        "Loading..."
-                    } else {
-                        "Refresh"
-                    },
-                    IconName::RefreshCw,
-                    view.pinned_apps_loading,
-                    palette,
-                    cx.listener(|this, _, _, cx| {
-                        this.refresh_pinned_apps(cx);
-                    }),
-                )),
-        )
+        .gap_5()
+        .child(page_header_with_actions(
+            "Browser & Preview",
+            "Address display, pinned web app permissions, CDP access, and lazy Preview runtime.",
+            palette,
+            action_button(
+                "refresh-pinned-apps",
+                if view.pinned_apps_loading {
+                    "Loading..."
+                } else {
+                    "Refresh"
+                },
+                IconName::RefreshCw,
+                view.pinned_apps_loading,
+                palette,
+                cx.listener(|this, _, _, cx| {
+                    this.refresh_pinned_apps(cx);
+                }),
+            ),
+        ))
         .child(
             subcard(palette)
                 .gap_3()

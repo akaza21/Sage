@@ -150,7 +150,7 @@ pub(super) fn render_voice(
     });
 
     v_flex()
-        .gap_4()
+        .gap_5()
         .child(section_header(
             "Voice",
             "Offline Parakeet ONNX speech-to-text models, microphone selection, and worker unload.",

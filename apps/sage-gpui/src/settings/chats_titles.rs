@@ -9,7 +9,7 @@ use sage_domain::harness::{HarnessDefinition, ModelOption};
 use sage_workbench_store::{ArtifactPreferences, NotificationPreference};
 
 use super::SettingsView;
-use super::harness_readiness::visible_harnesses_grouped;
+use super::harness_readiness::default_selector_harnesses;
 use super::ui::{divider, segment_pill, segmented_bar, setting_row, subcard, switch_control};
 use crate::theme::SagePalette;
 
@@ -22,9 +22,8 @@ pub(super) fn render_title_settings_card(
     palette: SagePalette,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
-    let (ready, needs_attention, _) = visible_harnesses_grouped(harnesses);
-    let mut title_harnesses = ready;
-    title_harnesses.extend(needs_attention);
+    let title_harnesses =
+        default_selector_harnesses(harnesses, &view.ui_appearance.disabled_harnesses);
     let saved_override = active_title_hid
         .and_then(|hid| view.title_prefs.model_overrides.get(hid))
         .cloned();

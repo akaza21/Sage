@@ -5,6 +5,9 @@ use serde::{Deserialize, Serialize};
 
 use super::SettingsStore;
 
+const MAX_DISABLED_HARNESSES: usize = 32;
+const MAX_HARNESS_ID_BYTES: usize = 64;
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum UiTheme {
@@ -27,9 +30,10 @@ impl UiTheme {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum UiDensity {
-    #[default]
-    Comfortable,
     Compact,
+    #[default]
+    Default,
+    Comfortable,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,10 +84,10 @@ pub struct ThemeColors {
 impl ThemeColors {
     pub(crate) fn default_dark() -> Self {
         Self {
-            preset: "onyx".to_owned(),
-            background: "#070708".to_owned(),
-            foreground: "#FFFFFF".to_owned(),
-            accent: "#4C9DF3".to_owned(),
+            preset: "warm".to_owned(),
+            background: "#151514".to_owned(),
+            foreground: "#F4F3EF".to_owned(),
+            accent: "#3898EC".to_owned(),
         }
     }
 
@@ -124,13 +128,21 @@ pub struct UiAppearance {
     pub dark_theme: ThemeColors,
     #[serde(default = "ThemeColors::default_light")]
     pub light_theme: ThemeColors,
+    #[serde(default)]
+    pub disabled_harnesses: Vec<String>,
+}
+
+impl UiAppearance {
+    pub fn is_harness_enabled(&self, harness_id: &str) -> bool {
+        !self.disabled_harnesses.iter().any(|id| id == harness_id)
+    }
 }
 
 impl Default for UiAppearance {
     fn default() -> Self {
         Self {
             font_size: 14,
-            density: UiDensity::Comfortable,
+            density: UiDensity::Default,
             theme: UiTheme::Dark,
             contrast: UiContrast::Default,
             font_family: UiFontFamily::GoogleSans,
@@ -140,6 +152,7 @@ impl Default for UiAppearance {
             reduced_motion: false,
             dark_theme: ThemeColors::default_dark(),
             light_theme: ThemeColors::default_light(),
+            disabled_harnesses: Vec::new(),
         }
     }
 }
@@ -149,6 +162,8 @@ impl Default for UiAppearance {
 struct ExtendedPrefs {
     #[serde(default)]
     font_size: Option<u8>,
+    #[serde(default)]
+    density: Option<UiDensity>,
     #[serde(default)]
     contrast: UiContrast,
     #[serde(default)]
@@ -165,12 +180,15 @@ struct ExtendedPrefs {
     dark_theme: ThemeColors,
     #[serde(default = "ThemeColors::default_light")]
     light_theme: ThemeColors,
+    #[serde(default)]
+    disabled_harnesses: Vec<String>,
 }
 
 impl Default for ExtendedPrefs {
     fn default() -> Self {
         Self {
             font_size: None,
+            density: None,
             contrast: UiContrast::Default,
             font_family: UiFontFamily::GoogleSans,
             conversation_steps: ConversationSteps::Default,
@@ -179,6 +197,7 @@ impl Default for ExtendedPrefs {
             reduced_motion: false,
             dark_theme: ThemeColors::default_dark(),
             light_theme: ThemeColors::default_light(),
+            disabled_harnesses: Vec::new(),
         }
     }
 }
@@ -213,6 +232,27 @@ fn validate_colors(colors: ThemeColors) -> AppResult<ThemeColors> {
     })
 }
 
+fn valid_harness_id(raw: &str) -> Option<String> {
+    let id = raw.trim();
+    if id.is_empty() || id.len() > MAX_HARNESS_ID_BYTES {
+        return None;
+    }
+    id.bytes()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_'))
+        .then(|| id.to_owned())
+}
+
+fn sanitize_disabled_harnesses(raw: Vec<String>) -> Vec<String> {
+    let mut cleaned: Vec<String> = raw
+        .into_iter()
+        .filter_map(|id| valid_harness_id(&id))
+        .collect();
+    cleaned.sort();
+    cleaned.dedup();
+    cleaned.truncate(MAX_DISABLED_HARNESSES);
+    cleaned
+}
+
 fn admitted_ui(mut value: UiAppearance) -> AppResult<UiAppearance> {
     if !matches!(value.font_size, 12 | 13 | 14 | 15 | 16 | 18) {
         return Err(AppError::InvalidRequest(
@@ -221,6 +261,7 @@ fn admitted_ui(mut value: UiAppearance) -> AppResult<UiAppearance> {
     }
     value.dark_theme = validate_colors(value.dark_theme)?;
     value.light_theme = validate_colors(value.light_theme)?;
+    value.disabled_harnesses = sanitize_disabled_harnesses(value.disabled_harnesses);
     Ok(value)
 }
 
@@ -229,6 +270,13 @@ fn legacy_font_size(size: u8) -> u8 {
         12 | 13 | 14 | 16 => size,
         15 => 14,
         _ => 16,
+    }
+}
+
+fn legacy_density_str(density: UiDensity) -> &'static str {
+    match density {
+        UiDensity::Compact => "compact",
+        UiDensity::Default | UiDensity::Comfortable => "comfortable",
     }
 }
 
@@ -271,40 +319,34 @@ impl SettingsStore {
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let row = connection
-            .query_row(
-                "SELECT font_size, density, theme, preferences_json
-                 FROM ui_appearance WHERE singleton = 1",
-                [],
-                |row| {
-                    Ok((
-                        row.get::<_, u8>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, String>(2)?,
-                        row.get::<_, String>(3)?,
-                    ))
-                },
-            )
-            .or_else(|error| match error {
-                rusqlite::Error::QueryReturnedNoRows => Ok((
-                    14,
-                    "comfortable".to_owned(),
-                    "dark".to_owned(),
-                    "{}".to_owned(),
-                )),
-                error => Err(error),
-            })
-            .db()?;
+        let row = match connection.query_row(
+            "SELECT font_size, density, theme, preferences_json
+             FROM ui_appearance WHERE singleton = 1",
+            [],
+            |row| {
+                Ok((
+                    row.get::<_, u8>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            },
+        ) {
+            Ok(row) => row,
+            Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(UiAppearance::default()),
+            Err(error) => return Err(error).db(),
+        };
         let (legacy_size, density_str, theme_str, prefs_json) = row;
-        let density: UiDensity = serde_json::from_value(serde_json::Value::String(density_str))
-            .map_err(|_| {
-                rusqlite::Error::FromSqlConversionFailure(
-                    1,
-                    rusqlite::types::Type::Text,
-                    Box::new(std::fmt::Error),
-                )
-            })
-            .db()?;
+        let legacy_density: UiDensity =
+            serde_json::from_value(serde_json::Value::String(density_str))
+                .map_err(|_| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        1,
+                        rusqlite::types::Type::Text,
+                        Box::new(std::fmt::Error),
+                    )
+                })
+                .db()?;
         let theme: UiTheme = serde_json::from_value(serde_json::Value::String(theme_str))
             .map_err(|_| {
                 rusqlite::Error::FromSqlConversionFailure(
@@ -319,6 +361,7 @@ impl SettingsStore {
             .font_size
             .filter(|size| matches!(size, 12 | 13 | 14 | 15 | 16 | 18))
             .unwrap_or(legacy_size);
+        let density = prefs.density.unwrap_or(legacy_density);
         let dark_theme =
             validate_colors(prefs.dark_theme).unwrap_or_else(|_| ThemeColors::default_dark());
         let light_theme =
@@ -335,18 +378,17 @@ impl SettingsStore {
             reduced_motion: prefs.reduced_motion,
             dark_theme,
             light_theme,
+            disabled_harnesses: sanitize_disabled_harnesses(prefs.disabled_harnesses),
         })
     }
 
     pub fn set_ui_appearance(&self, value: UiAppearance) -> AppResult<UiAppearance> {
         let value = admitted_ui(value)?;
-        let density = match value.density {
-            UiDensity::Comfortable => "comfortable",
-            UiDensity::Compact => "compact",
-        };
+        let density = legacy_density_str(value.density);
         let theme = value.theme.as_str();
         let prefs = ExtendedPrefs {
             font_size: Some(value.font_size),
+            density: Some(value.density),
             contrast: value.contrast,
             font_family: value.font_family,
             conversation_steps: value.conversation_steps,
@@ -355,6 +397,7 @@ impl SettingsStore {
             reduced_motion: value.reduced_motion,
             dark_theme: value.dark_theme.clone(),
             light_theme: value.light_theme.clone(),
+            disabled_harnesses: value.disabled_harnesses.clone(),
         };
         let prefs_json = serde_json::to_string(&prefs)
             .map_err(|error| AppError::InvalidRequest(error.to_string()))?;
@@ -380,5 +423,20 @@ impl SettingsStore {
             )
             .db()?;
         Ok(value)
+    }
+
+    pub fn disabled_harnesses(&self) -> AppResult<Vec<String>> {
+        Ok(self.ui_appearance()?.disabled_harnesses)
+    }
+
+    pub fn set_harness_enabled(&self, harness_id: &str, enabled: bool) -> AppResult<Vec<String>> {
+        let id = valid_harness_id(harness_id)
+            .ok_or_else(|| AppError::InvalidRequest("invalid harness id".into()))?;
+        let mut appearance = self.ui_appearance()?;
+        appearance.disabled_harnesses.retain(|item| item != &id);
+        if !enabled {
+            appearance.disabled_harnesses.push(id);
+        }
+        Ok(self.set_ui_appearance(appearance)?.disabled_harnesses)
     }
 }

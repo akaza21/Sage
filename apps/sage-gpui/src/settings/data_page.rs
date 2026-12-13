@@ -34,7 +34,7 @@ pub(super) fn render_data(
     let settings_db = profile_path.join("settings.db").display().to_string();
 
     v_flex()
-        .gap_4()
+        .gap_5()
         .child(section_header(
             "Data",
             "Local SQLite storage, stale chat cleanup, archived chats, and workbench layout.",

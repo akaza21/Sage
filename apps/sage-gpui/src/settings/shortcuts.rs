@@ -91,7 +91,7 @@ pub(super) fn render_shortcuts(
     let mono = cx.theme().mono_font_family.clone();
 
     v_flex()
-        .gap_4()
+        .gap_5()
         .child(section_header(
             "Keyboard Shortcuts",
             "Active global workbench bindings, Code Editor shortcuts, and Direct-VT terminal keys.",

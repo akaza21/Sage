@@ -6,13 +6,15 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 use gpui_component::{
-    ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _, h_flex, input::Input, v_flex,
+    ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex,
 };
 use sage_browser::{CredentialSummary, PasswordsOverview};
 
 use super::SettingsView;
 use super::passwords_rows::{render_credential_row, render_delete_all};
-use super::ui::{action_button, divider, section_header, status_badge, subcard};
+use super::ui::{
+    action_button, divider, page_header_with_actions, search_box, status_badge, subcard,
+};
 use crate::runtime::ExternalVaultProvider;
 use crate::theme::SagePalette;
 
@@ -174,30 +176,24 @@ pub(super) fn render_passwords(
     let mono = cx.theme().mono_font_family.clone();
     let local_supported = view.state.read(cx).runtime.passwords().supported();
     v_flex()
-        .gap_4()
-        .child(
-            h_flex()
-                .items_center()
-                .justify_between()
-                .gap_3()
-                .child(section_header(
-                    "Passwords & Autofill",
-                    "Zero-exposure encrypted local vault and external CLI password managers.",
-                    palette,
-                ))
-                .child(action_button(
-                    "refresh-passwords",
-                    if view.passwords_loading {
-                        "Loading..."
-                    } else {
-                        "Refresh"
-                    },
-                    IconName::RefreshCw,
-                    view.passwords_loading,
-                    palette,
-                    cx.listener(|this, _, _, cx| this.refresh_passwords_section(cx)),
-                )),
-        )
+        .gap_5()
+        .child(page_header_with_actions(
+            "Passwords & Autofill",
+            "Zero-exposure encrypted local vault and external CLI password managers.",
+            palette,
+            action_button(
+                "refresh-passwords",
+                if view.passwords_loading {
+                    "Loading..."
+                } else {
+                    "Refresh"
+                },
+                IconName::RefreshCw,
+                view.passwords_loading,
+                palette,
+                cx.listener(|this, _, _, cx| this.refresh_passwords_section(cx)),
+            ),
+        ))
         .child(render_provider_card(view, local_supported, palette, cx))
         .child(render_vault_card(view, local_supported, palette, &mono, cx))
         .into_any_element()
@@ -286,14 +282,15 @@ fn render_vault_card(
         )
         .child(divider(palette))
         .child(
-            h_flex().items_center().flex_wrap().gap_2()
+            h_flex()
+                .items_center()
+                .flex_wrap()
+                .gap_2()
                 .child(
-                    h_flex().flex_1().min_w(px(180.0)).h(px(28.0)).px_2().gap(px(6.0)).items_center()
-                        .rounded(px(8.0)).bg(palette.composer).border_1().border_color(palette.hairline_strong)
-                        .child(Icon::new(IconName::Search).xsmall().text_color(palette.text_muted))
-                        .child(div().flex_1().min_w_0().child(
-                            Input::new(&view.password_search_input).small().appearance(false).bordered(false).cleanable(true),
-                        )),
+                    div()
+                        .flex_1()
+                        .min_w(px(200.0))
+                        .child(search_box(&view.password_search_input, palette)),
                 )
                 .child(action_button(
                     "passwords-import-csv",
