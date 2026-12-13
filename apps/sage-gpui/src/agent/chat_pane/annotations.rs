@@ -131,7 +131,12 @@ impl AnnotationStore {
 
     pub fn from_db_annotations(rows: &[ArtifactAnnotation]) -> Self {
         let items: Vec<AnnotationItem> = rows.iter().map(AnnotationItem::from_db_record).collect();
-        let next_seq = (items.len() as u64).saturating_add(1);
+        let max_suffix = items
+            .iter()
+            .filter_map(|i| i.id.strip_prefix("ann-")?.parse::<u64>().ok())
+            .max()
+            .unwrap_or(0);
+        let next_seq = max_suffix.max(items.len() as u64).saturating_add(1);
         Self { items, next_seq }
     }
 

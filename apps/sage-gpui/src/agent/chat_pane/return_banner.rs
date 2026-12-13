@@ -18,6 +18,7 @@ use super::approval_card::render_docked_approval_card;
 use super::approval_ui::pending_permission_count;
 use super::images_strip::{collect_turn_images, resolve_cached_data_url, resolve_cached_image};
 use super::pending_turn::{render_pending_send_turn, render_session_notices_strip};
+use super::selection_overlay::wrap_chat_scroll_with_selection_scope;
 use super::turn::render_turn;
 use super::turn_items::TurnRenderCtx;
 use super::user_bubble::render_pending_followup_bubble;
@@ -224,19 +225,23 @@ pub(super) fn render_loaded_chat_body(
                 .collect()
         })
         .unwrap_or_default();
+    let scroll_area = div()
+        .relative()
+        .size_full()
+        .child(scroll)
+        .vertical_scrollbar(&pane_ref.scroll_handle)
+        .into_any_element();
     v_flex()
         .flex_1()
         .min_h_0()
         .w_full()
-        .child(
-            div()
-                .relative()
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .child(scroll)
-                .vertical_scrollbar(&pane_ref.scroll_handle),
-        )
+        .child(wrap_chat_scroll_with_selection_scope(
+            pane_ref,
+            chat_id,
+            scroll_area,
+            palette,
+            cx,
+        ))
         .when(!visible_notices.is_empty(), |col| {
             col.child(render_session_notices_strip(&visible_notices, palette))
         })

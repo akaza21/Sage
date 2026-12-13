@@ -92,7 +92,7 @@ fn render_selector_pill(
                 }))
         })
         .child(
-            Icon::new(artifact_kind_icon(sel.kind, sel.lang))
+            Icon::new(artifact_kind_icon(sel.kind, sel.lang.as_str()))
                 .size(px(13.5))
                 .text_color(p.accent_text)
                 .flex_shrink_0(),

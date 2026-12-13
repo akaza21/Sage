@@ -4,12 +4,12 @@ use gpui::{
     AnyElement, Entity, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::text::TextView;
 use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 
 use super::canvas::{render_mermaid_card, render_svg_card};
 use super::card::copy_toast;
 use super::{MAX_DIAGRAMS_PER_MESSAGE, MarkdownSegment};
+use crate::agent::chat_pane::selectable_md::{SelectableMarkdown, SelectionScope};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
@@ -173,6 +173,7 @@ pub fn render_markdown_with_mermaid(
     segments: Vec<MarkdownSegment>,
     copy_source: Option<String>,
     hl: (bool, bool),
+    scope: SelectionScope,
     state: Entity<WorkbenchState>,
     p: &SagePalette,
 ) -> AnyElement {
@@ -188,9 +189,9 @@ pub fn render_markdown_with_mermaid(
         let child = match seg {
             MarkdownSegment::Prose(md) => {
                 let id = SharedString::from(format!("{id_prefix}-p{idx}"));
-                let tv = TextView::markdown(id, md).selectable(true);
+                let md_el = SelectableMarkdown::new(id, md, scope);
                 let d = div().w_full().text_size(px(14.0)).line_height(px(23.0));
-                d.text_color(p.text_body).child(tv).into_any_element()
+                d.text_color(p.text_body).child(md_el).into_any_element()
             }
             MarkdownSegment::Mermaid(src) => {
                 render_mermaid_card(format!("{id_prefix}-m{idx}"), &src, state.clone(), p)

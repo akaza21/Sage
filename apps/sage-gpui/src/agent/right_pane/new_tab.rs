@@ -12,7 +12,6 @@ use crate::state::{ActiveOverlay, EditorTabKind, RightPaneLens, WorkbenchState};
 use crate::theme::SagePalette;
 
 use super::AgentRightPane;
-use super::artifacts::collect_artifacts;
 use super::changes::{collect_changes, total_stats};
 use super::new_tab_lists::{render_active_chats, render_pinned_apps};
 
@@ -50,12 +49,7 @@ pub(super) fn render_new_tab(
 ) -> AnyElement {
     let changes = collect_changes(s, pane.scope);
     let (adds, dels) = total_stats(&changes);
-    let art_count = s
-        .active_chat_id
-        .as_deref()
-        .and_then(|id| s.chat_pages.get(id))
-        .map(collect_artifacts)
-        .map_or(0, |a| a.len());
+    let art_count = pane.resolved_artifacts_count(s);
     let first_res = changes.first().map(|c| c.resource.clone());
     let pinned_apps = &pane.pinned_apps_cache;
 

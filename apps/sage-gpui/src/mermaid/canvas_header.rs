@@ -13,7 +13,7 @@ use gpui_component::{IconName, Sizable as _, h_flex};
 use super::card::{EntryState, copy_toast};
 use super::export::{export_diagram_png, export_diagram_svg};
 use super::highlight::HighlightedLine;
-use crate::state::{LightboxImageItem, RightPaneLens, WorkbenchState};
+use crate::state::{LightboxImageItem, PendingArtifactFocus, WorkbenchState};
 use crate::theme::SagePalette;
 
 const INLINE_CANVAS_H: f32 = 360.0;
@@ -231,16 +231,15 @@ pub(super) fn render_canvas_header(
         _ => None,
     };
     let art_btn = opts.show_open_in_artifacts.then(|| {
-        let wb_a = wb.clone();
+        let (wb_a, src) = (wb.clone(), opts.source.clone());
         Button::new(SharedString::from(format!("{id}-art")))
             .xsmall()
             .ghost()
             .label("Artifacts")
             .tooltip("Open in Artifacts pane")
             .on_click(move |_, _, cx| {
-                wb_a.update(cx, |s, cx| {
-                    s.open_right_pane_lens(RightPaneLens::Artifacts, cx)
-                });
+                let target = PendingArtifactFocus::DiagramSource(src.clone());
+                wb_a.update(cx, |s, cx| s.open_artifact_in_right_pane(Some(target), cx));
             })
     });
 

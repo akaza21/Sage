@@ -256,7 +256,18 @@ impl WorkbenchState {
                     .is_some_and(|p| p.id == project_id)
                     && self.visible_chat_ids().iter().any(|id| id == &chat_id)
                 {
+                    self.artifacts_revision = self.artifacts_revision.wrapping_add(1);
                     self.projection_revision = self.projection_revision.wrapping_add(1);
+                    let is_active = self.active_chat_id.as_deref() == Some(chat_id.as_str());
+                    let auto_open = self
+                        .runtime
+                        .settings()
+                        .artifact_preferences()
+                        .ok()
+                        .is_none_or(|p| p.auto_open_artifacts);
+                    if is_active && auto_open {
+                        self.open_right_pane_lens(RightPaneLens::Artifacts, cx);
+                    }
                 }
             }
             BackendEvent::HarnessesUpdated => {

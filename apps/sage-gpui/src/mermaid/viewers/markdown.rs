@@ -335,6 +335,7 @@ impl RenderOnce for MarkdownViewerView {
                 segs,
                 None,
                 (false, false),
+                crate::agent::chat_pane::selectable_md::SelectionScope::ArtifactPane,
                 self.state,
                 &p,
             ));

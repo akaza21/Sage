@@ -1,10 +1,14 @@
 //! Agent Mode right pane (`Files & preview`): `R01–R07`, `R12`.
 
+mod artifact_annotations;
+mod artifact_body;
+mod artifact_db_ops;
 mod artifact_diff;
 mod artifact_editor;
 mod artifact_menus;
 pub mod artifact_model;
 mod artifact_render;
+mod artifact_store;
 mod artifact_toolbar;
 mod artifacts;
 mod changes;
@@ -90,6 +94,8 @@ pub(super) struct AgentRightPane {
     pub(super) ask_input: Entity<InputState>,
     pub(super) new_tab_url_input: Entity<InputState>,
     pub(super) selected_artifact_id: Option<String>,
+    db_artifacts: artifact_store::DbArtifactsCache,
+    artifact_annotations: artifact_annotations::ArtifactAnnotationsState,
     artifact_editor: artifact_editor::ArtifactEditorState,
     _subscriptions: Vec<Subscription>,
 }
@@ -106,35 +112,11 @@ impl AgentRightPane {
         let new_tab_url_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Enter a URL to preview"));
         let artifact_editor = artifact_diff::new_artifact_editor(window, cx);
+        let artifact_annotations = artifact_annotations::ArtifactAnnotationsState::new(window, cx);
 
         let subscriptions = vec![
             cx.observe_in(&state, window, |this, state, window, cx| {
-                let (pending, preview_visible, preview_tab_open) = state.update(cx, |s, _| {
-                    let pending = s.pending_preview_url.take();
-                    let tab_open = s.right_pane_tabs.contains(&RightPaneLens::Preview)
-                        || s.right_pane_lens == RightPaneLens::Preview;
-                    let visible = pending.is_some()
-                        || (s.window_mode == sage_domain::chat::WorkbenchWindowMode::Agent
-                            && s.right_pane_open
-                            && s.right_pane_lens == RightPaneLens::Preview);
-                    (pending, visible, tab_open)
-                });
-                if let Some(url) = pending {
-                    this.cancel_browser_idle_sleep();
-                    this.open_preview_url(url, window, cx);
-                } else if preview_visible {
-                    this.cancel_browser_idle_sleep();
-                    if let Some(browser) = &this.browser {
-                        browser.update(cx, |b, cx| b.set_visible(true, cx));
-                    }
-                } else if !preview_tab_open {
-                    this.browser_idle_task = None;
-                    this.browser = None;
-                } else if let Some(browser) = &this.browser {
-                    browser.update(cx, |b, cx| b.set_visible(false, cx));
-                    this.schedule_browser_idle_sleep(cx);
-                }
-                cx.notify();
+                this.on_workbench_state_changed(&state, window, cx);
             }),
             cx.subscribe_in(
                 &comment_input,
@@ -201,6 +183,7 @@ impl AgentRightPane {
                     _ => {}
                 },
             ),
+            Self::subscribe_annotation_edit_input(&artifact_annotations.edit_input, window, cx),
         ];
 
         cx.on_release(|this, cx| drop_cached_file_image(this.file_cache.take(), cx))
@@ -235,16 +218,18 @@ impl AgentRightPane {
             ask_input,
             new_tab_url_input,
             selected_artifact_id: None,
+            db_artifacts: artifact_store::DbArtifactsCache::default(),
+            artifact_annotations,
             artifact_editor,
             _subscriptions: subscriptions,
         }
     }
 
-    fn cancel_browser_idle_sleep(&mut self) {
+    pub(super) fn cancel_browser_idle_sleep(&mut self) {
         self.browser_idle_task = None;
     }
 
-    fn schedule_browser_idle_sleep(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn schedule_browser_idle_sleep(&mut self, cx: &mut Context<Self>) {
         if self.browser_idle_task.is_some() || self.browser.is_none() {
             return;
         }
@@ -338,13 +323,10 @@ impl Render for AgentRightPane {
         }
         if lens == RightPaneLens::NewTab {
             self.sync_pinned_apps_async(cx);
+            self.sync_db_artifacts_async(cx);
         }
         if lens == RightPaneLens::Artifacts {
-            let active = self.resolve_active_artifact(cx).map(|(cid, art)| {
-                let suggested = artifacts::suggest_artifact_path(&art);
-                (cid, art.id, art.markdown, suggested)
-            });
-            self.sync_artifact_editor(active, window, cx);
+            self.sync_artifacts_lens(window, cx);
         }
 
         let s = self.state.read(cx);
@@ -375,14 +357,7 @@ impl Render for AgentRightPane {
                         .into_any_element()
                 })
                 .unwrap_or_else(|| div().into_any_element()),
-            RightPaneLens::Artifacts => artifact_render::render_artifacts(
-                self,
-                s.active_chat_id
-                    .as_deref()
-                    .and_then(|id| s.chat_pages.get(id)),
-                &palette,
-                cx,
-            ),
+            RightPaneLens::Artifacts => artifact_render::render_artifacts(self, &palette, cx),
         };
 
         let dismiss_ent = cx.entity();

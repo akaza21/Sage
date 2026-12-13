@@ -17,7 +17,7 @@ use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 use super::AgentRightPane;
 use super::artifact_editor::{
     ArtifactComment, ArtifactEditorState, ArtifactViewMode, CommentSide, DRAFT_CAP_ERR, DiffRow,
-    DiffRowKind, MAX_COMMENTS, MAX_DRAFTS, build_unified_diff, clamp_quote, extract_comment_quote,
+    DiffRowKind, MAX_COMMENTS, MAX_DRAFTS, build_unified_diff, extract_comment_quote,
 };
 use super::artifact_toolbar::{render_comment_box, render_comment_refs};
 
@@ -330,17 +330,6 @@ impl AgentRightPane {
                 self.artifact_editor.focus_comment_pending = true;
                 Some(target)
             };
-        cx.notify();
-    }
-
-    /// Starts a highlight-anchored comment from a text selection in Artifact Preview.
-    pub(super) fn start_selection_comment(&mut self, quote: String, cx: &mut Context<Self>) {
-        self.pin_active_artifact(cx);
-        self.artifact_editor.active_selection = None;
-        self.artifact_editor.open_menu = None;
-        self.artifact_editor.commenting_quote = Some(clamp_quote(&quote));
-        self.artifact_editor.commenting_target = Some((CommentSide::New, 0));
-        self.artifact_editor.focus_comment_pending = true;
         cx.notify();
     }
 

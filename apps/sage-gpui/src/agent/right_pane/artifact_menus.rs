@@ -107,8 +107,9 @@ fn render_selector_menu(
         let (is_sel, aid) = (art.id == selected_id, art.id.clone());
         let draft = pane.artifact_editor.draft_for(chat_id, &art.id);
         let dirty = draft.is_some_and(|d| d.is_dirty());
-        let notes = draft.map_or(0, |d| d.comments.len());
-        let icon = Icon::new(artifact_kind_icon(art.kind, art.lang))
+        let notes = draft.map_or(0, |d| d.comments.len())
+            + pane.artifact_annotations.open_count_for(&art.id);
+        let icon = Icon::new(artifact_kind_icon(art.kind, art.lang.as_str()))
             .size(px(13.0))
             .text_color(p.accent_text)
             .flex_shrink_0();

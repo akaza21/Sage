@@ -25,6 +25,7 @@ use super::items::{
     render_assistant_markdown, render_info_pill, render_working_markdown,
 };
 use super::rollup::{ThoughtRenderProps, render_thought};
+use super::selectable_md::{ChatScopeSlot, SelectionScope};
 use super::subagent_view::{SubagentRowProps, render_subagent_row};
 use super::tool_extra::{render_compaction_notice, render_unsupported_pill};
 use super::user_bubble::{UserBubbleProps, render_user_bubble};
@@ -287,6 +288,7 @@ pub(super) fn render_final_md(
         if has_mermaid_blocks(&segs) {
             let id_pre = format!("md-{}-{}", props.slot_tag, props.item_id);
             let h = (props.hl.is_match, props.hl.is_active);
+            let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(props.slot_tag));
             return v_flex()
                 .w_full()
                 .gap(px(6.0))
@@ -295,6 +297,7 @@ pub(super) fn render_final_md(
                     segs,
                     None,
                     h,
+                    scope,
                     pane.state.clone(),
                     p,
                 ))
@@ -318,7 +321,9 @@ pub(super) fn render_working_md(
         if has_mermaid_blocks(&segs) {
             let id_pre = format!("wmd-{tag}-{id}");
             let h = (hl.is_match, hl.is_active);
-            let md = render_markdown_with_mermaid(&id_pre, segs, None, h, pane.state.clone(), p);
+            let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(tag));
+            let md =
+                render_markdown_with_mermaid(&id_pre, segs, None, h, scope, pane.state.clone(), p);
             if hl.is_match {
                 return v_flex()
                     .w_full()

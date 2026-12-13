@@ -165,6 +165,17 @@ impl WorkbenchState {
         self.open_right_pane_lens(super::RightPaneLens::Preview, cx);
     }
 
+    pub fn open_artifact_in_right_pane(
+        &mut self,
+        focus: Option<super::PendingArtifactFocus>,
+        cx: &mut Context<Self>,
+    ) {
+        if focus.is_some() {
+            self.pending_focus_artifact = focus;
+        }
+        self.open_right_pane_lens(super::RightPaneLens::Artifacts, cx);
+    }
+
     pub fn persist_layout(&self) {
         let layout = WorkbenchLayout {
             editor_tool_rail_width: f64::from(clamp_bounds(

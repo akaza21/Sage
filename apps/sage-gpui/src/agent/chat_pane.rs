@@ -18,6 +18,7 @@ mod question_card;
 mod return_banner;
 mod rollup;
 pub mod selectable_md;
+mod selection_overlay;
 mod shell_card;
 mod shimmer;
 mod subagent_view;
@@ -91,6 +92,7 @@ pub(super) struct ChatPane {
     pub(super) image_cache_order: VecDeque<String>,
     pub(super) shimmer_task: Option<Task<()>>,
     pub(super) pending_shimmer_task: Option<Task<()>>,
+    selection: selection_overlay::ChatSelectionState,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -107,6 +109,9 @@ impl ChatPane {
             InputState::new(window, cx).placeholder("Or tell the agent what to do instead…")
         });
         let approval_focus = cx.focus_handle();
+        let (selection, selection_edit_sub) =
+            selection_overlay::ChatSelectionState::new(window, cx);
+        selection_overlay::register_chat_selection_listener(slot.tag(), cx);
 
         let state_sub = cx.observe_in(&state, window, |this, st, win, cx| {
             let snap = st.read(cx);
@@ -180,7 +185,8 @@ impl ChatPane {
             image_cache_order: VecDeque::new(),
             shimmer_task: None,
             pending_shimmer_task: None,
-            _subscriptions: vec![state_sub, find_sub, approval_sub],
+            selection,
+            _subscriptions: vec![state_sub, find_sub, approval_sub, selection_edit_sub],
         }
     }
 }

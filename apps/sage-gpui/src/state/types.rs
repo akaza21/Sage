@@ -114,6 +114,13 @@ pub fn sort_rail_chats<T>(
     }
 }
 
+/// Target artifact to focus when opening the Right Pane Artifacts lens from an inline card or event.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PendingArtifactFocus {
+    Id(String),
+    DiagramSource(String),
+}
+
 /// Right-pane disposable lens in Agent mode (`R01–R12`, never a workbench tab kind).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RightPaneLens {

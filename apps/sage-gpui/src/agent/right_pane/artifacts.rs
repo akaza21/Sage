@@ -4,6 +4,11 @@
 use gpui::{ClipboardItem, Context};
 use sage_acp_store::{ItemContent, PlanEntryState, TextRole};
 
+use sage_core::time::now_millis;
+
+use crate::agent::chat_pane::annotations::{
+    compose_annotations_feedback, send_annotations_feedback_to_active_composer,
+};
 use crate::mermaid::{
     MarkdownSegment, detect_mermaid_kind, is_supported_mermaid_header, split_mermaid_blocks,
 };
@@ -15,36 +20,38 @@ use super::artifact_model::{
     validate_relative_artifact_path, write_artifact_file,
 };
 
-const MAX_ARTIFACTS: usize = 40;
+pub(super) const MAX_ARTIFACTS: usize = 40;
 
 #[derive(Debug, Clone)]
 pub(crate) struct ChatArtifact {
     pub(crate) id: String,
     pub(crate) title: String,
     pub(crate) kind: &'static str,
-    pub(crate) lang: &'static str,
+    pub(crate) lang: String,
     pub(crate) markdown: String,
     pub(crate) version: u32,
     pub(crate) version_count: u32,
     pub(crate) summary: Option<String>,
+    pub(crate) from_db: bool,
 }
 
 fn new_artifact(
     id: String,
     title: String,
     kind: &'static str,
-    lang: &'static str,
+    lang: &str,
     markdown: String,
 ) -> ChatArtifact {
     ChatArtifact {
         id,
         title,
         kind,
-        lang,
+        lang: lang.to_owned(),
         markdown,
         version: 1,
         version_count: 1,
         summary: None,
+        from_db: false,
     }
 }
 
@@ -172,7 +179,7 @@ pub(crate) fn collect_artifacts(loaded: &LoadedChat) -> Vec<ChatArtifact> {
 }
 
 pub(super) fn suggest_artifact_path(art: &ChatArtifact) -> String {
-    suggest_artifact_path_for(&art.title, art.lang)
+    suggest_artifact_path_for(&art.title, art.lang.as_str())
 }
 
 fn mermaid_artifact_title(src: &str, turn_num: usize) -> String {
@@ -200,7 +207,7 @@ impl AgentRightPane {
     ) -> Option<(String, ChatArtifact)> {
         let s = self.state.read(cx);
         let chat_id = s.active_chat_id.as_deref()?;
-        let artifacts = collect_artifacts(s.chat_pages.get(chat_id)?);
+        let artifacts = self.resolved_artifacts(s);
         let art = self
             .selected_artifact_id
             .as_deref()
@@ -215,11 +222,19 @@ impl AgentRightPane {
             return;
         };
         let key = (chat_id.clone(), art.id.clone());
-        let Some(prompt) = self.artifact_editor.drafts.get(&key).and_then(|d| {
+        let open_anns = self.artifact_annotations.open_items_for(&art.id);
+        let ann_feedback = compose_annotations_feedback(&art.title, &open_anns);
+        let draft_feedback = self.artifact_editor.drafts.get(&key).and_then(|d| {
             compose_revision_prompt(&art.title, art.kind, &d.original, &d.edited, &d.comments)
-        }) else {
-            self.artifact_toast("Make an edit or add a comment before sending.", false, cx);
-            return;
+        });
+        let prompt = match (draft_feedback, !ann_feedback.is_empty()) {
+            (Some(rev), true) => format!("{rev}\n\n{ann_feedback}"),
+            (Some(rev), false) => rev,
+            (None, true) => ann_feedback,
+            (None, false) => {
+                self.artifact_toast("Make an edit or add a comment before sending.", false, cx);
+                return;
+            }
         };
         let sent = self.state.update(cx, |s, cx| {
             let running = s
@@ -227,14 +242,14 @@ impl AgentRightPane {
                 .get(&chat_id)
                 .is_some_and(|l| l.view.cancellable_turn_id.is_some());
             if running {
-                let queued = s.queue_prompt(&chat_id, prompt, cx);
+                let queued = s.queue_prompt(&chat_id, prompt.clone(), cx);
                 if queued {
                     s.push_toast("Queued artifact feedback for active chat.", false);
                     cx.notify();
                 }
                 queued
             } else if s
-                .dispatch_prompt_to_chat(Some(chat_id.clone()), prompt, false, cx)
+                .dispatch_prompt_to_chat(Some(chat_id.clone()), prompt.clone(), false, cx)
                 .is_ok()
             {
                 s.push_toast("Sent artifact feedback to chat.", false);
@@ -244,16 +259,29 @@ impl AgentRightPane {
                 false
             }
         });
-        if sent {
-            if let Some(draft) = self.artifact_editor.drafts.get_mut(&key) {
-                draft.comments.clear();
-                draft.original = draft.edited.clone();
-            }
-            self.artifact_editor.commenting_target = None;
-            self.artifact_editor.commenting_quote = None;
-            self.artifact_editor.comments_open = false;
-            cx.notify();
+        if !sent {
+            send_annotations_feedback_to_active_composer(&self.state, prompt, cx);
+            self.artifact_toast("Added artifact feedback to chat composer.", false, cx);
         }
+        let now_ms = now_millis();
+        let mut db_updates = Vec::with_capacity(open_anns.len());
+        for ann in &open_anns {
+            if self.artifact_annotations.store.resolve(&ann.id, now_ms) && art.from_db {
+                db_updates.push((ann.id.clone(), true));
+            }
+        }
+        if !db_updates.is_empty() {
+            self.persist_resolve_annotations_async(art.id.clone(), db_updates, cx);
+        }
+        if let Some(draft) = self.artifact_editor.drafts.get_mut(&key) {
+            draft.comments.clear();
+            draft.original = draft.edited.clone();
+        }
+        self.artifact_editor.commenting_target = None;
+        self.artifact_editor.commenting_quote = None;
+        self.artifact_editor.comments_open = false;
+        self.artifact_annotations.composer = None;
+        cx.notify();
     }
 
     pub(super) fn save_artifact_to_workspace_with_overwrite(

@@ -4,8 +4,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    AnyElement, App, FontWeight, InteractiveElement as _, IntoElement as _, MouseButton,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    px,
 };
 use gpui_component::{Icon, IconName, h_flex};
 
@@ -174,6 +175,7 @@ pub fn render_selection_popover(
         .border_color(palette.hairline_strong)
         .shadow_lg()
         .occlude()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(comment_btn)
         .child(sep())
         .child(ask_btn)

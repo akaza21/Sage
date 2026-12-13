@@ -264,14 +264,23 @@ impl AgentRightPane {
 
     pub(super) fn select_artifact(&mut self, id: String, cx: &mut Context<Self>) {
         self.selected_artifact_id = Some(id);
+        self.artifact_editor.selected_version = None;
         self.artifact_editor.open_menu = None;
         self.artifact_editor.active_selection = None;
+        self.artifact_annotations.composer = None;
+        self.artifact_annotations.editing_id = None;
         cx.notify();
     }
 
     pub(super) fn select_artifact_version(&mut self, version: u32, cx: &mut Context<Self>) {
-        self.artifact_editor.selected_version = Some(version.max(1));
+        let ver = version.max(1);
+        self.artifact_editor.selected_version = Some(ver);
         self.artifact_editor.open_menu = None;
+        if let Some((_, art)) = self.resolve_active_artifact(cx)
+            && art.from_db
+        {
+            self.load_artifact_version_async(art.id, ver, cx);
+        }
         cx.notify();
     }
 
