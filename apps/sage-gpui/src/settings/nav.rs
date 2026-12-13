@@ -1,11 +1,12 @@
-//! Grouped navigation rail (`General` / `Agent` / `Editor`) and search filtering for `SettingsView`.
+//! Black Linear-style grouped navigation rail (`General` / `Agent` / `Editor`),
+//! `< Back to app` exit control, and `Search...` filtering for `SettingsView`.
 
 use gpui::{
     InteractiveElement as _, IntoElement, ParentElement as _, StatefulInteractiveElement as _,
     Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
 
 use super::ui::search_box;
 pub(super) use crate::state::SettingsSection;
@@ -22,9 +23,9 @@ impl SettingsGroup {
 
     pub(super) const fn label(self) -> &'static str {
         match self {
-            Self::General => "GENERAL",
-            Self::Agent => "AGENT",
-            Self::Editor => "EDITOR",
+            Self::General => "General",
+            Self::Agent => "Agent",
+            Self::Editor => "Editor",
         }
     }
 }
@@ -105,7 +106,7 @@ pub(super) const fn section_icon(section: SettingsSection) -> IconName {
 const fn section_keywords(section: SettingsSection) -> &'static str {
     match section {
         SettingsSection::Appearance => {
-            "appearance theme dark light warm original palette accent color swatch font size \
+            "appearance theme linear charcoal obsidian warm slate light system palette font size \
              density compact comfortable surface colors device hostname laptop name sidebar \
              enrichment hover overview motion width context"
         }
@@ -115,8 +116,8 @@ const fn section_keywords(section: SettingsSection) -> &'static str {
         }
         SettingsSection::Shortcuts => "keyboard shortcuts keybindings hotkeys ctrl cmd alt escape",
         SettingsSection::Harnesses => {
-            "harnesses claude codex pi antigravity opencode acp cli install version model \
-             default rediscover sign in login wizard binary path override config dir custom agents \
+            "harnesses agents local claude codex pi antigravity opencode acp cli install version \
+             model default rediscover sign in login wizard binary path override config dir custom \
              enable disable visible"
         }
         SettingsSection::Chats => {
@@ -132,7 +133,7 @@ const fn section_keywords(section: SettingsSection) -> &'static str {
              dpapi clipboard"
         }
         SettingsSection::Resources => {
-            "resources cpu rss memory process telemetry monitor ram tabs chats terminals"
+            "resources cpu rss memory process telemetry monitor ram tabs chats terminals live poll"
         }
         SettingsSection::Data => "data storage profile directory sqlite database reset layout",
     }
@@ -168,44 +169,44 @@ pub(super) fn render_settings_nav_rail(
         }
         group_blocks.push(
             v_flex()
-                .when(gidx > 0, |el| el.pt_3())
+                .when(gidx > 0, |el| el.pt(px(14.0)))
                 .gap(px(2.0))
                 .child(
                     div()
-                        .px_2()
+                        .px(px(8.0))
                         .pb(px(4.0))
-                        .text_size(px(10.5))
-                        .font_semibold()
-                        .text_color(palette.text_dim)
+                        .text_size(px(11.5))
+                        .font_medium()
+                        .text_color(palette.text_muted)
                         .child(group.label()),
                 )
                 .children(items.into_iter().map(|section| {
                     let selected = display_section == Some(section);
                     h_flex()
                         .id(section_id(section))
+                        .h(px(28.0))
+                        .px(px(8.0))
+                        .gap(px(8.0))
                         .items_center()
-                        .gap_2()
-                        .px_2p5()
-                        .py(px(6.5))
-                        .rounded(px(8.0))
+                        .rounded(px(6.0))
                         .cursor_pointer()
                         .when(selected, |el| {
-                            el.bg(palette.row_selected)
-                                .text_color(palette.text_primary)
-                                .font_medium()
+                            el.bg(palette.row_selected).text_color(palette.text_primary)
                         })
                         .when(!selected, |el| {
-                            el.text_color(palette.text_secondary)
-                                .hover(move |s| s.bg(palette.row_hover))
+                            el.text_color(palette.text_secondary).hover(move |s| {
+                                s.bg(palette.row_hover).text_color(palette.text_primary)
+                            })
                         })
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.select_section(section, cx);
                         }))
                         .child(
                             Icon::new(section_icon(section))
-                                .small()
+                                .size(px(14.0))
+                                .flex_shrink_0()
                                 .text_color(if selected {
-                                    palette.accent_text
+                                    palette.text_primary
                                 } else {
                                     palette.text_muted
                                 }),
@@ -213,6 +214,7 @@ pub(super) fn render_settings_nav_rail(
                         .child(
                             div()
                                 .text_size(px(13.0))
+                                .font_medium()
                                 .truncate()
                                 .child(section_label(section)),
                         )
@@ -220,19 +222,41 @@ pub(super) fn render_settings_nav_rail(
         );
     }
 
+    let back_btn = h_flex()
+        .id("settings-back-to-app")
+        .h(px(28.0))
+        .px(px(8.0))
+        .gap(px(6.0))
+        .items_center()
+        .rounded(px(6.0))
+        .cursor_pointer()
+        .text_color(palette.text_secondary)
+        .hover(move |s| s.bg(palette.row_hover).text_color(palette.text_primary))
+        .on_click(cx.listener(|this, _, _, cx| this.close_settings_view(cx)))
+        .child(
+            Icon::new(IconName::ChevronLeft)
+                .size(px(14.0))
+                .text_color(palette.text_muted),
+        )
+        .child(div().text_size(px(13.0)).font_medium().child("Back to app"));
+
     v_flex()
-        .w(px(216.0))
+        .w(px(220.0))
         .h_full()
         .flex_shrink_0()
-        .p_3()
-        .gap_3()
+        .bg(palette.window)
         .border_r_1()
         .border_color(palette.hairline)
+        .px(px(12.0))
+        .py(px(14.0))
+        .gap(px(10.0))
+        .child(back_btn)
         .child(search_box(search_input, palette))
         .child(
             v_flex()
                 .flex_1()
                 .min_h_0()
+                .pt(px(4.0))
                 .gap(px(2.0))
                 .overflow_y_scrollbar()
                 .children(group_blocks),

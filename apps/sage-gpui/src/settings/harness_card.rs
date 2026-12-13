@@ -1,5 +1,6 @@
-//! Two-row `HarnessCard`: leading 20px brand icon, 4-state readiness pill with status dot,
-//! per-harness Enable/Visible checkbox, inline path/sign-in/install/issue strip, and `Configure` drawer.
+//! Linear multi-row `HarnessRow` inside grouped Harnesses cards: crisp `18px` brand icon,
+//! muted version & path subtitle, calm `Enabled` toggle, subtle `Default` / `Sign in` /
+//! `Configure >` controls, inline command strip, and expandable `Configure` drawer.
 
 use gpui::{
     AnyElement, ClipboardItem, Context, Hsla, IntoElement, ParentElement, SharedString, Styled,
@@ -14,10 +15,10 @@ use super::harness_readiness::{
     HarnessCardState, card_status_summary, classify_harness_readiness, format_unavailable_reason,
 };
 use super::harness_strip::{InlineStripProps, render_inline_strip};
-use super::ui::{action_button, checkbox_toggle, divider, status_badge, subcard};
+use super::ui::{action_button, card_row, chevron_button, status_badge, switch_control};
 use crate::theme::{SagePalette, harness_brand_icon};
 
-pub(super) fn render_harness_card(
+pub(super) fn render_harness_row(
     view: &SettingsView,
     harness: &HarnessDefinition,
     is_default: bool,
@@ -39,38 +40,6 @@ pub(super) fn render_harness_card(
     let card_state = classify_harness_readiness(harness);
     let summary = card_status_summary(harness, card_state);
 
-    let (badge_bg, badge_fg, badge_dot, badge_label) = match card_state {
-        HarnessCardState::Ready => (
-            palette.diff_add_bg,
-            palette.success,
-            Some(palette.success),
-            "Ready",
-        ),
-        HarnessCardState::Detecting => (
-            palette.row_selected,
-            palette.warning,
-            Some(palette.warning),
-            "Detecting",
-        ),
-        HarnessCardState::NeedsSignIn => (
-            palette.row_selected,
-            palette.warning,
-            Some(palette.warning),
-            "Sign-in needed",
-        ),
-        HarnessCardState::NeedsSetup => (
-            palette.danger_surface,
-            palette.danger,
-            Some(palette.danger),
-            "Needs setup",
-        ),
-        HarnessCardState::NotInstalled => (
-            palette.row_selected,
-            palette.text_muted,
-            None,
-            "Not installed",
-        ),
-    };
     let version_text = if harness.version_checking {
         Some("checking…".to_owned())
     } else {
@@ -85,22 +54,39 @@ pub(super) fn render_harness_card(
         .clone()
         .or_else(|| saved_ov.and_then(|o| o.binary_path.clone()));
 
+    let subtitle_text = match card_state {
+        HarnessCardState::Ready => display_path.clone().unwrap_or_else(|| summary.clone()),
+        _ => summary,
+    };
+    let subtitle_is_path = card_state == HarnessCardState::Ready && display_path.is_some();
+
+    let (status_badge_spec, show_status_pill) = match card_state {
+        HarnessCardState::Ready => ((palette.diff_add_bg, palette.success, "Ready"), false),
+        HarnessCardState::Detecting => ((palette.row_selected, palette.warning, "Detecting"), true),
+        HarnessCardState::NeedsSignIn => (
+            (palette.row_selected, palette.warning, "Sign-in needed"),
+            true,
+        ),
+        HarnessCardState::NeedsSetup => (
+            (palette.danger_surface, palette.danger, "Needs setup"),
+            true,
+        ),
+        HarnessCardState::NotInstalled => (
+            (palette.row_selected, palette.text_muted, "Not installed"),
+            false,
+        ),
+    };
+
     let hid = harness.id.clone();
     let toggle_hid = harness.id.clone();
     let set_default_hid = harness.id.clone();
     let sign_in_hid = harness.id.clone();
-    let locate_hid = harness.id.clone();
-    let can_set_default = card_state == HarnessCardState::Ready && enabled && !is_default;
-    let can_sign_in =
-        !matches!(card_state, HarnessCardState::NotInstalled) && harness.sign_in.is_some();
-    let show_locate = configurable
-        && matches!(
-            card_state,
-            HarnessCardState::NotInstalled | HarnessCardState::NeedsSetup
-        );
     let copy_install_cmd = (card_state == HarnessCardState::NotInstalled)
         .then(|| harness.install_command.clone())
         .flatten();
+    let can_set_default = card_state == HarnessCardState::Ready && enabled && !is_default;
+    let can_sign_in =
+        !matches!(card_state, HarnessCardState::NotInstalled) && harness.sign_in.is_some();
     let inline_issue = (card_state == HarnessCardState::NeedsSetup)
         .then(|| harness.unavailable_reason.map(format_unavailable_reason))
         .flatten();
@@ -113,215 +99,202 @@ pub(super) fn render_harness_card(
         .flatten()
         .filter(|c| !c.trim().is_empty());
 
-    let has_strip = display_path.is_some()
-        || inline_issue.is_some()
+    let has_strip = inline_issue.is_some()
         || inline_signin_cmd.is_some()
         || inline_install_cmd.is_some()
+        || (card_state != HarnessCardState::Ready && display_path.is_some())
+        || is_custom_bin
         || has_custom_cfg;
     let dimmed = (!enabled || card_state == HarnessCardState::NotInstalled) && !expanded;
 
-    subcard(palette)
-        .gap_2p5()
-        .when(dimmed, |el| el.opacity(0.74))
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .when(dimmed, |el| el.opacity(0.76))
         .child(
-            h_flex()
-                .w_full()
-                .flex_wrap()
-                .items_start()
-                .justify_between()
-                .gap_x_3()
-                .gap_y_2()
+            card_row()
+                .gap(px(10.0))
                 .child(
                     h_flex()
-                        .items_start()
-                        .gap_2p5()
-                        .flex_1()
-                        .min_w(px(220.0))
-                        .child(div().pt(px(2.0)).flex_shrink_0().child(harness_brand_icon(
-                            harness.brand,
-                            20.0,
-                            dot_color,
-                        )))
+                        .w_full()
+                        .min_w_0()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap_x_4()
+                        .gap_y_2()
                         .child(
-                            v_flex()
+                            h_flex()
                                 .flex_1()
-                                .min_w_0()
-                                .gap(px(3.0))
+                                .min_w(px(220.0))
+                                .items_center()
+                                .gap(px(12.0))
+                                .child(div().flex_shrink_0().child(harness_brand_icon(
+                                    harness.brand,
+                                    18.0,
+                                    dot_color,
+                                )))
                                 .child(
-                                    h_flex()
-                                        .items_center()
-                                        .flex_wrap()
-                                        .gap(px(6.0))
+                                    v_flex()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .gap(px(2.0))
+                                        .child(
+                                            h_flex()
+                                                .items_center()
+                                                .flex_wrap()
+                                                .gap(px(6.0))
+                                                .child(
+                                                    div()
+                                                        .text_size(px(13.0))
+                                                        .font_medium()
+                                                        .text_color(palette.text_primary)
+                                                        .child(harness.name.clone()),
+                                                )
+                                                .when_some(version_text, |el, ver| {
+                                                    el.child(
+                                                        div()
+                                                            .text_size(px(11.5))
+                                                            .font_family(mono.clone())
+                                                            .text_color(palette.text_muted)
+                                                            .child(ver),
+                                                    )
+                                                })
+                                                .when(is_default, |el| {
+                                                    el.child(status_badge(
+                                                        "Default",
+                                                        palette.accent_surface,
+                                                        palette.accent_text,
+                                                    ))
+                                                })
+                                                .when(show_status_pill, |el| {
+                                                    let (bg, fg, label) = status_badge_spec;
+                                                    el.child(status_badge(label, bg, fg))
+                                                })
+                                                .when_some(update_pill, |el, up| {
+                                                    el.child(status_badge(
+                                                        up,
+                                                        palette.accent_surface,
+                                                        palette.accent_text,
+                                                    ))
+                                                }),
+                                        )
                                         .child(
                                             div()
-                                                .text_sm()
-                                                .font_semibold()
-                                                .text_color(palette.text_primary)
-                                                .child(harness.name.clone()),
-                                        )
-                                        .when_some(version_text, |el, ver| {
-                                            el.child(
-                                                div()
-                                                    .text_xs()
-                                                    .font_family(mono.clone())
-                                                    .text_color(palette.text_muted)
-                                                    .child(ver),
-                                            )
-                                        })
-                                        .child(readiness_pill(
-                                            badge_label,
-                                            badge_bg,
-                                            badge_fg,
-                                            badge_dot,
-                                        ))
-                                        .when_some(update_pill, |el, up| {
-                                            el.child(status_badge(
-                                                up,
-                                                palette.accent_surface,
-                                                palette.accent_text,
-                                            ))
-                                        }),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .line_height(px(17.0))
-                                        .text_color(palette.text_secondary)
-                                        .child(summary),
+                                                .text_size(px(12.0))
+                                                .line_height(px(16.5))
+                                                .when(subtitle_is_path, |el| {
+                                                    el.font_family(mono.clone()).truncate()
+                                                })
+                                                .text_color(palette.text_muted)
+                                                .child(subtitle_text),
+                                        ),
                                 ),
+                        )
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .flex_wrap()
+                                .gap(px(6.0))
+                                .flex_shrink_0()
+                                .max_w_full()
+                                .when(can_set_default, |row| {
+                                    row.child(action_button(
+                                        format!("hc-set-default-{}", harness.id),
+                                        "Default",
+                                        IconName::Check,
+                                        false,
+                                        palette,
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.select_default_harness(
+                                                set_default_hid.clone(),
+                                                cx,
+                                            );
+                                        }),
+                                    ))
+                                })
+                                .when(can_sign_in, |row| {
+                                    row.child(action_button(
+                                        format!("hc-sign-in-{}", harness.id),
+                                        "Sign in",
+                                        IconName::SquareTerminal,
+                                        false,
+                                        palette,
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.state.update(cx, |s, cx| {
+                                                s.start_harness_sign_in_async(
+                                                    sign_in_hid.clone(),
+                                                    cx,
+                                                );
+                                            });
+                                        }),
+                                    ))
+                                })
+                                .when_some(copy_install_cmd, |row, cmd| {
+                                    row.child(action_button(
+                                        format!("hc-card-install-{}", harness.id),
+                                        "Copy install",
+                                        IconName::Copy,
+                                        false,
+                                        palette,
+                                        cx.listener(move |this, _, _, cx| {
+                                            cx.write_to_clipboard(ClipboardItem::new_string(
+                                                cmd.clone(),
+                                            ));
+                                            this.push_pw_toast(
+                                                "Copied install command.",
+                                                false,
+                                                cx,
+                                            );
+                                        }),
+                                    ))
+                                })
+                                .when(configurable, |row| {
+                                    row.child(chevron_button(
+                                        format!("hc-cfg-toggle-{}", harness.id),
+                                        if expanded { "Close" } else { "Configure" },
+                                        expanded,
+                                        palette,
+                                        cx.listener(move |this, _, window, cx| {
+                                            this.toggle_harness_config(hid.clone(), window, cx);
+                                        }),
+                                    ))
+                                })
+                                .child(div().pl(px(4.0)).child(switch_control(
+                                    format!("hc-enable-{}", harness.id),
+                                    enabled,
+                                    palette,
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.toggle_harness_enabled(toggle_hid.clone(), cx);
+                                    }),
+                                ))),
                         ),
                 )
-                .child(
-                    h_flex()
-                        .items_center()
-                        .flex_wrap()
-                        .gap(px(6.0))
-                        .flex_shrink_0()
-                        .max_w_full()
-                        .child(checkbox_toggle(
-                            format!("hc-enable-{}", harness.id),
-                            enabled,
-                            if enabled { "Enabled" } else { "Hidden" },
-                            palette,
-                            cx.listener(move |this, _, _, cx| {
-                                this.toggle_harness_enabled(toggle_hid.clone(), cx);
-                            }),
-                        ))
-                        .when(is_default, |el| {
-                            el.child(status_badge(
-                                "Default",
-                                palette.accent_surface,
-                                palette.accent_text,
-                            ))
-                        })
-                        .when(can_set_default, |row| {
-                            row.child(action_button(
-                                format!("hc-set-default-{}", harness.id),
-                                "Set default",
-                                IconName::Check,
-                                false,
-                                palette,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.select_default_harness(set_default_hid.clone(), cx);
-                                }),
-                            ))
-                        })
-                        .when(can_sign_in, |row| {
-                            row.child(action_button(
-                                format!("hc-sign-in-{}", harness.id),
-                                "Sign in",
-                                IconName::SquareTerminal,
-                                false,
-                                palette,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.state.update(cx, |s, cx| {
-                                        s.start_harness_sign_in_async(sign_in_hid.clone(), cx);
-                                    });
-                                }),
-                            ))
-                        })
-                        .when_some(copy_install_cmd, |row, cmd| {
-                            row.child(action_button(
-                                format!("hc-card-install-{}", harness.id),
-                                "Copy install",
-                                IconName::Copy,
-                                false,
-                                palette,
-                                cx.listener(move |this, _, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(cmd.clone()));
-                                    this.push_pw_toast("Copied install command.", false, cx);
-                                }),
-                            ))
-                        })
-                        .when(show_locate, |row| {
-                            row.child(action_button(
-                                format!("hc-locate-{}", harness.id),
-                                "Locate binary",
-                                IconName::FolderOpen,
-                                false,
-                                palette,
-                                cx.listener(move |this, _, window, cx| {
-                                    this.locate_harness_binary(locate_hid.clone(), window, cx);
-                                }),
-                            ))
-                        })
-                        .when(configurable, |row| {
-                            row.child(action_button(
-                                format!("hc-cfg-toggle-{}", harness.id),
-                                if expanded { "Hide" } else { "Configure" },
-                                if expanded {
-                                    IconName::ChevronDown
-                                } else {
-                                    IconName::ChevronRight
-                                },
-                                false,
-                                palette,
-                                cx.listener(move |this, _, window, cx| {
-                                    this.toggle_harness_config(hid.clone(), window, cx);
-                                }),
-                            ))
-                        }),
-                ),
+                .when(has_strip, |el| {
+                    el.child(render_inline_strip(
+                        harness,
+                        InlineStripProps {
+                            display_path: if subtitle_is_path && !is_custom_bin && !has_custom_cfg {
+                                None
+                            } else {
+                                display_path
+                            },
+                            is_custom_bin,
+                            has_custom_cfg,
+                            inline_issue,
+                            inline_signin_cmd,
+                            inline_install_cmd,
+                        },
+                        palette,
+                        mono,
+                        cx,
+                    ))
+                }),
         )
-        .when(has_strip, |el| {
-            el.child(divider(palette)).child(render_inline_strip(
-                harness,
-                InlineStripProps {
-                    display_path,
-                    is_custom_bin,
-                    has_custom_cfg,
-                    inline_issue,
-                    inline_signin_cmd,
-                    inline_install_cmd,
-                },
-                palette,
-                mono,
-                cx,
-            ))
-        })
         .when(expanded, |el| {
             el.child(render_harness_drawer(view, harness, palette, mono, cx))
         })
         .into_any_element()
-}
-
-fn readiness_pill(label: &'static str, bg: Hsla, fg: Hsla, dot: Option<Hsla>) -> impl IntoElement {
-    h_flex()
-        .px_2()
-        .py(px(2.0))
-        .gap(px(5.0))
-        .items_center()
-        .rounded_full()
-        .bg(bg)
-        .text_xs()
-        .font_medium()
-        .text_color(fg)
-        .whitespace_nowrap()
-        .flex_shrink_0()
-        .when_some(dot, |el, color| {
-            el.child(div().size(px(6.0)).rounded_full().bg(color))
-        })
-        .child(label)
 }
 
 pub(super) fn brand_dot_color(brand: Option<HarnessBrand>, palette: SagePalette) -> Hsla {

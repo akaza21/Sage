@@ -1,5 +1,5 @@
 //! Browser & Preview section for `SettingsView`: persisted browser preferences
-//! and pinned web apps list with inline Edit controls.
+//! and pinned web apps list with inline Edit controls in Linear card grammar.
 
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, div,
@@ -13,7 +13,8 @@ use super::browser_ops::{
     render_delete_controls, render_pinned_app_editor, render_preview_runtime_card,
 };
 use super::ui::{
-    action_button, divider, page_header_with_actions, setting_row, status_badge, subcard,
+    action_button, card_row, card_section, divider, icon_action_button, linear_card,
+    page_header_with_actions, setting_row, status_badge, subsection_header_with_right,
     switch_control,
 };
 use crate::theme::SagePalette;
@@ -38,19 +39,103 @@ pub(super) fn render_browser(
     let show_full_url = view.browser_prefs.show_full_url;
     let dev_mode = view.browser_dev_mode;
 
+    let prefs_card = linear_card(palette)
+        .child(setting_row(
+            "Show Full URL",
+            "Display scheme and full path instead of shortened hostname in Preview.",
+            palette,
+            switch_control(
+                "browser-show-full-url",
+                show_full_url,
+                palette,
+                cx.listener(move |this, _, _, cx| {
+                    this.set_show_full_url(!show_full_url, cx);
+                }),
+            ),
+        ))
+        .child(divider(palette))
+        .child(setting_row(
+            "Developer Mode (CDP Access)",
+            "Allow bounded Chrome DevTools Protocol inspection methods during Preview sessions.",
+            palette,
+            h_flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(status_badge(
+                    "Elevated risk",
+                    palette.danger_surface,
+                    palette.danger,
+                ))
+                .child(switch_control(
+                    "browser-dev-mode",
+                    dev_mode,
+                    palette,
+                    cx.listener(move |this, _, _, cx| {
+                        this.set_browser_developer_mode(!dev_mode, cx);
+                    }),
+                )),
+        ));
+
+    let mut pinned_card = linear_card(palette)
+        .when(
+            view.pinned_apps_loading && view.pinned_apps.is_empty(),
+            |el| {
+                el.child(
+                    card_row().child(
+                        div()
+                            .text_size(px(12.5))
+                            .text_color(palette.text_muted)
+                            .child("Loading pinned web apps..."),
+                    ),
+                )
+            },
+        )
+        .when(
+            !view.pinned_apps_loading && view.pinned_apps.is_empty(),
+            |el| {
+                el.child(
+                    card_row().child(
+                        div()
+                            .text_size(px(12.5))
+                            .text_color(palette.text_muted)
+                            .child(
+                                "No pinned web apps saved for this project yet. Pin a URL from \
+                                 the Preview pane in Agent mode.",
+                            ),
+                    ),
+                )
+            },
+        );
+
+    for (idx, app) in view.pinned_apps.iter().enumerate() {
+        if idx > 0 {
+            pinned_card = pinned_card.child(divider(palette));
+        }
+        let confirming = view.confirm_delete_pinned.as_deref() == Some(app.id.as_str());
+        let editing = view.editing_pinned_app_id.as_deref() == Some(app.id.as_str());
+        pinned_card = pinned_card.child(render_pinned_app_row(
+            app,
+            PinnedRowFlags {
+                idx,
+                confirming,
+                editing,
+                active_project_id: active_project_id.as_deref(),
+                loading: view.pinned_apps_loading,
+            },
+            palette,
+            &mono,
+            cx,
+        ));
+    }
+
     v_flex()
-        .gap_5()
+        .gap(px(24.0))
         .child(page_header_with_actions(
             "Browser & Preview",
             "Address display, pinned web app permissions, CDP access, and lazy Preview runtime.",
             palette,
-            action_button(
+            icon_action_button(
                 "refresh-pinned-apps",
-                if view.pinned_apps_loading {
-                    "Loading..."
-                } else {
-                    "Refresh"
-                },
                 IconName::RefreshCw,
                 view.pinned_apps_loading,
                 palette,
@@ -59,115 +144,28 @@ pub(super) fn render_browser(
                 }),
             ),
         ))
+        .child(card_section(
+            "Preview Preferences",
+            Some("Control URL bar display and opt-in DevTools inspection."),
+            prefs_card,
+            palette,
+        ))
         .child(
-            subcard(palette)
-                .gap_3()
-                .child(setting_row(
-                    "Show Full URL",
-                    "Display scheme and full path instead of shortened hostname in Preview.",
-                    palette,
-                    switch_control(
-                        "browser-show-full-url",
-                        show_full_url,
-                        palette,
-                        cx.listener(move |this, _, _, cx| {
-                            this.set_show_full_url(!show_full_url, cx);
-                        }),
+            v_flex()
+                .w_full()
+                .min_w_0()
+                .gap(px(10.0))
+                .child(subsection_header_with_right(
+                    "Pinned Web Apps",
+                    Some(scope_note.into()),
+                    status_badge(
+                        format!("{} saved", view.pinned_apps.len()),
+                        palette.row_selected,
+                        palette.text_secondary,
                     ),
-                ))
-                .child(divider(palette))
-                .child(setting_row(
-                    "Developer Mode (CDP Access)",
-                    "Allow bounded Chrome DevTools Protocol inspection methods during Preview sessions.",
                     palette,
-                    h_flex()
-                        .items_center()
-                        .gap_2()
-                        .child(status_badge(
-                            "Elevated risk",
-                            palette.danger_surface,
-                            palette.danger,
-                        ))
-                        .child(switch_control(
-                            "browser-dev-mode",
-                            dev_mode,
-                            palette,
-                            cx.listener(move |this, _, _, cx| {
-                                this.set_browser_developer_mode(!dev_mode, cx);
-                            }),
-                        )),
-                )),
-        )
-        .child(
-            subcard(palette)
-                .gap_2()
-                .child(
-                    h_flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .child(
-                            v_flex()
-                                .gap(px(2.0))
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .font_semibold()
-                                        .text_color(palette.text_primary)
-                                        .child("Pinned Web Apps"),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(palette.text_muted)
-                                        .child(scope_note),
-                                ),
-                        )
-                        .child(status_badge(
-                            format!("{} saved", view.pinned_apps.len()),
-                            palette.row_selected,
-                            palette.text_secondary,
-                        )),
-                )
-                .child(divider(palette))
-                .when(
-                    view.pinned_apps_loading && view.pinned_apps.is_empty(),
-                    |el| {
-                        el.child(
-                            div()
-                                .py_2()
-                                .text_xs()
-                                .text_color(palette.text_muted)
-                                .child("Loading pinned web apps..."),
-                        )
-                    },
-                )
-                .when(
-                    !view.pinned_apps_loading && view.pinned_apps.is_empty(),
-                    |el| {
-                        el.child(div().py_2().text_xs().text_color(palette.text_muted).child(
-                            "No pinned web apps saved for this project yet. Pin a URL from \
-                             the Preview pane in Agent mode.",
-                        ))
-                    },
-                )
-                .children(view.pinned_apps.iter().enumerate().map(|(idx, app)| {
-                    let confirming = view.confirm_delete_pinned.as_deref() == Some(app.id.as_str());
-                    let editing = view.editing_pinned_app_id.as_deref() == Some(app.id.as_str());
-                    render_pinned_app_row(
-                        app,
-                        PinnedRowFlags {
-                            idx,
-                            confirming,
-                            editing,
-                            active_project_id: active_project_id.as_deref(),
-                            loading: view.pinned_apps_loading,
-                        },
-                        palette,
-                        &mono,
-                        cx,
-                    )
-                })),
+                ))
+                .child(pinned_card),
         )
         .child(render_preview_runtime_card(palette, &mono, cx))
         .into_any_element()
@@ -218,22 +216,20 @@ fn render_pinned_app_row(
         PinnedAppAccess::Interactive => "Interactive",
     };
 
-    v_flex()
-        .gap_2()
-        .when(idx > 0, |el| {
-            el.pt_2().border_t_1().border_color(palette.hairline)
-        })
+    card_row()
+        .gap(px(10.0))
         .child(
             h_flex()
                 .items_center()
                 .justify_between()
+                .flex_wrap()
                 .gap_2()
                 .child(
                     h_flex()
                         .items_center()
-                        .gap_2()
+                        .gap(px(10.0))
                         .flex_1()
-                        .min_w_0()
+                        .min_w(px(200.0))
                         .child(
                             div()
                                 .size(px(26.0))
@@ -245,7 +241,7 @@ fn render_pinned_app_row(
                                 .items_center()
                                 .justify_center()
                                 .flex_shrink_0()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .font_semibold()
                                 .text_color(palette.text_primary)
                                 .child(monogram),
@@ -254,10 +250,10 @@ fn render_pinned_app_row(
                             v_flex()
                                 .flex_1()
                                 .min_w_0()
-                                .gap(px(1.0))
+                                .gap(px(1.5))
                                 .child(
                                     div()
-                                        .text_xs()
+                                        .text_size(px(13.0))
                                         .font_medium()
                                         .text_color(palette.text_primary)
                                         .truncate()
@@ -265,7 +261,7 @@ fn render_pinned_app_row(
                                 )
                                 .child(
                                     div()
-                                        .text_xs()
+                                        .text_size(px(11.5))
                                         .font_family(mono.clone())
                                         .text_color(palette.text_muted)
                                         .truncate()
@@ -276,6 +272,7 @@ fn render_pinned_app_row(
                 .child(
                     h_flex()
                         .items_center()
+                        .flex_wrap()
                         .gap(px(6.0))
                         .flex_shrink_0()
                         .child(status_badge(
@@ -283,11 +280,7 @@ fn render_pinned_app_row(
                             palette.row_selected,
                             palette.text_secondary,
                         ))
-                        .child(status_badge(
-                            access_label,
-                            palette.composer,
-                            palette.text_muted,
-                        ))
+                        .child(status_badge(access_label, palette.card, palette.text_muted))
                         .when(app.keep_alive, |row| {
                             row.child(status_badge(
                                 "Keep alive",

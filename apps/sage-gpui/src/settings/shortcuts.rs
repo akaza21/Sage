@@ -1,14 +1,11 @@
 //! Keyboard Shortcuts section for `SettingsView` matching `shell::register_keybindings`
 //! and `editor::code_tab` bindings.
 
-use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, div,
-    prelude::FluentBuilder, px,
-};
-use gpui_component::{ActiveTheme as _, StyledExt as _, h_flex, v_flex};
+use gpui::{AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, div, px};
+use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 
 use super::SettingsView;
-use super::ui::{section_header, subcard};
+use super::ui::{card_section, divider, linear_card, section_header};
 use crate::theme::SagePalette;
 
 #[cfg(target_os = "macos")]
@@ -91,7 +88,7 @@ pub(super) fn render_shortcuts(
     let mono = cx.theme().mono_font_family.clone();
 
     v_flex()
-        .gap_5()
+        .gap(px(24.0))
         .child(section_header(
             "Keyboard Shortcuts",
             "Active global workbench bindings, Code Editor shortcuts, and Direct-VT terminal keys.",
@@ -99,18 +96,21 @@ pub(super) fn render_shortcuts(
         ))
         .child(render_shortcut_table(
             "Global & Agent",
+            "Available across the workbench and Agent chat surfaces.",
             WORKBENCH_SHORTCUTS,
             palette,
             &mono,
         ))
         .child(render_shortcut_table(
             "Editor",
+            "Active when focused inside an open file or diff tab.",
             EDITOR_SHORTCUTS,
             palette,
             &mono,
         ))
         .child(render_shortcut_table(
             "Direct-VT Terminal",
+            "Clipboard keys inside the integrated terminal dock.",
             TERMINAL_SHORTCUTS,
             palette,
             &mono,
@@ -120,52 +120,46 @@ pub(super) fn render_shortcuts(
 
 fn render_shortcut_table(
     title: &'static str,
+    subtitle: &'static str,
     rows: &[(&'static str, &'static str)],
     palette: SagePalette,
     mono: &SharedString,
 ) -> AnyElement {
-    subcard(palette)
-        .gap_1()
-        .child(
-            div()
-                .pb_1()
-                .text_xs()
-                .font_semibold()
-                .text_color(palette.text_secondary)
-                .child(title),
-        )
-        .children(rows.iter().enumerate().map(|(idx, (keys, desc))| {
-            v_flex()
-                .when(idx > 0, |el| {
-                    el.pt_1().border_t_1().border_color(palette.hairline)
-                })
+    let mut card = linear_card(palette);
+    for (idx, (keys, desc)) in rows.iter().enumerate() {
+        if idx > 0 {
+            card = card.child(divider(palette));
+        }
+        card = card.child(
+            h_flex()
+                .w_full()
+                .px(px(16.0))
+                .py(px(10.0))
+                .items_center()
+                .justify_between()
+                .gap_3()
                 .child(
-                    h_flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_3()
-                        .py_1()
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(palette.text_primary)
-                                .child(*desc),
-                        )
-                        .child(
-                            div()
-                                .px_2()
-                                .py(px(2.0))
-                                .rounded(px(6.0))
-                                .bg(palette.row_selected)
-                                .border_1()
-                                .border_color(palette.hairline_strong)
-                                .text_xs()
-                                .font_family(mono.clone())
-                                .text_color(palette.text_primary)
-                                .flex_shrink_0()
-                                .child(*keys),
-                        ),
+                    div()
+                        .text_size(px(13.0))
+                        .text_color(palette.text_primary)
+                        .child(*desc),
                 )
-        }))
-        .into_any_element()
+                .child(
+                    div()
+                        .px(px(7.0))
+                        .py(px(2.5))
+                        .rounded(px(5.0))
+                        .bg(palette.row_selected)
+                        .border_1()
+                        .border_color(palette.hairline_strong)
+                        .text_size(px(11.5))
+                        .font_family(mono.clone())
+                        .text_color(palette.text_secondary)
+                        .flex_shrink_0()
+                        .child(*keys),
+                ),
+        );
+    }
+
+    card_section(title, Some(subtitle), card, palette).into_any_element()
 }

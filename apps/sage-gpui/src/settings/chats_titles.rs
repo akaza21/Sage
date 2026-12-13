@@ -2,16 +2,92 @@
 //! and SettingsStore persistence actions for `settings/chats_page.rs`.
 
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder, px,
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
-use gpui_component::{StyledExt as _, h_flex, v_flex};
+use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex};
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 use sage_workbench_store::{ArtifactPreferences, NotificationPreference};
 
 use super::SettingsView;
 use super::harness_readiness::default_selector_harnesses;
-use super::ui::{divider, segment_pill, segmented_bar, setting_row, subcard, switch_control};
+use super::ui::{
+    card_row, card_section, divider, linear_card, segment_pill, segmented_bar, setting_row,
+    status_badge, switch_control,
+};
 use crate::theme::SagePalette;
+
+pub(super) fn render_default_model_row(
+    model: &ModelOption,
+    active: bool,
+    palette: SagePalette,
+    mono: &SharedString,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    let model_id = model.id.clone();
+    let ctx_badge = model.context_window.map(|w| format!("{}k", w / 1_000));
+    h_flex()
+        .id(SharedString::from(format!("chats-model-{}", model.id)))
+        .h(px(28.0))
+        .px(px(8.0))
+        .gap_2()
+        .items_center()
+        .justify_between()
+        .rounded(px(6.0))
+        .cursor_pointer()
+        .when(active, |el| el.bg(palette.row_selected))
+        .when(!active, |el| el.hover(move |s| s.bg(palette.row_hover)))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.select_default_model(model_id.clone(), cx);
+        }))
+        .child(
+            h_flex()
+                .items_center()
+                .gap_2()
+                .min_w_0()
+                .child(div().w(px(14.0)).flex_shrink_0().when(active, |el| {
+                    el.child(
+                        Icon::new(IconName::Check)
+                            .xsmall()
+                            .text_color(palette.accent_text),
+                    )
+                }))
+                .child(
+                    div()
+                        .text_size(px(12.5))
+                        .text_color(if active {
+                            palette.text_primary
+                        } else {
+                            palette.text_secondary
+                        })
+                        .truncate()
+                        .child(model.name.clone()),
+                ),
+        )
+        .child(
+            h_flex()
+                .items_center()
+                .gap(px(6.0))
+                .flex_shrink_0()
+                .when(model.is_default == Some(true), |el| {
+                    el.child(status_badge(
+                        "default",
+                        palette.row_selected,
+                        palette.text_secondary,
+                    ))
+                })
+                .when_some(ctx_badge, |el, label| {
+                    el.child(
+                        div()
+                            .text_size(px(11.5))
+                            .font_family(mono.clone())
+                            .text_color(palette.text_muted)
+                            .child(label),
+                    )
+                }),
+        )
+        .into_any_element()
+}
 
 pub(super) fn render_title_settings_card(
     view: &SettingsView,
@@ -32,8 +108,7 @@ pub(super) fn render_title_settings_card(
         .filter(|id| !models.iter().any(|m| m.id == **id))
         .cloned();
 
-    subcard(palette)
-        .gap_3()
+    let card = linear_card(palette)
         .child(setting_row(
             "Auto-Generate Chat Titles",
             "Summarize new conversations into concise sidebar titles automatically.",
@@ -50,19 +125,19 @@ pub(super) fn render_title_settings_card(
         .when(titles_on && !title_harnesses.is_empty(), |card| {
             let hid_for_auto = active_title_hid.unwrap_or("").to_owned();
             card.child(divider(palette)).child(
-                v_flex()
-                    .gap(px(8.0))
+                card_row()
+                    .gap(px(10.0))
                     .child(
                         div()
-                            .text_xs()
-                            .font_semibold()
-                            .text_color(palette.text_secondary)
+                            .text_size(px(13.0))
+                            .font_medium()
+                            .text_color(palette.text_primary)
                             .child("Title Generation Model (Per Harness)"),
                     )
                     .child(
                         h_flex()
                             .flex_wrap()
-                            .gap(px(6.0))
+                            .gap(px(4.0))
                             .children(title_harnesses.iter().map(|h| {
                                 let selected = active_title_hid == Some(h.id.as_str());
                                 let target_hid = h.id.clone();
@@ -81,7 +156,7 @@ pub(super) fn render_title_settings_card(
                     .child(
                         h_flex()
                             .flex_wrap()
-                            .gap(px(6.0))
+                            .gap(px(4.0))
                             .child(segment_pill(
                                 "title-model-auto",
                                 "Auto (fast model)",
@@ -131,8 +206,15 @@ pub(super) fn render_title_settings_card(
                             })),
                     ),
             )
-        })
-        .into_any_element()
+        });
+
+    card_section(
+        "Chat Titles",
+        Some("Automatic naming for new conversations and optional per-harness model overrides."),
+        card,
+        palette,
+    )
+    .into_any_element()
 }
 
 pub(super) fn render_notifications_and_artifacts_card(
@@ -143,8 +225,7 @@ pub(super) fn render_notifications_and_artifacts_card(
     let notif = view.notification_pref;
     let auto_open = view.artifact_prefs.auto_open_artifacts;
 
-    subcard(palette)
-        .gap_3()
+    let card = linear_card(palette)
         .child(setting_row(
             "Turn Notifications",
             "Notify when an agent finishes a turn in a background chat.",
@@ -189,8 +270,15 @@ pub(super) fn render_notifications_and_artifacts_card(
                     );
                 }),
             ),
-        ))
-        .into_any_element()
+        ));
+
+    card_section(
+        "Notifications & Artifacts",
+        Some("Configure turn completion alerts and right-pane artifact presentation."),
+        card,
+        palette,
+    )
+    .into_any_element()
 }
 
 impl SettingsView {

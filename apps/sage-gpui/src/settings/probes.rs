@@ -1,11 +1,16 @@
 //! Background-executor probes (`Task<()>`) for `SettingsView` — zero I/O inside `render()`.
 
+use std::time::Duration;
+
 use gpui::Context;
 
 use super::SettingsView;
-use super::actions::harness_signature;
+use super::actions::{harness_signature, should_poll_resources};
 use super::voice::VoiceRuntimeStatus;
 use crate::runtime::{BackendRuntime, ExternalVaultProvider, probe_external_vault_clis};
+
+/// Automatic background telemetry refresh cadence while Settings -> Resources is visible.
+pub const RESOURCES_AUTO_POLL_INTERVAL_SECS: u64 = 3;
 
 impl SettingsView {
     pub(super) fn refresh_harness_models(&mut self, cx: &mut Context<Self>) {
@@ -59,6 +64,47 @@ impl SettingsView {
                 cx.notify();
             });
         }));
+    }
+
+    pub(super) fn sync_resources_auto_poll(&mut self, cx: &mut Context<Self>) {
+        if !should_poll_resources(self.state.read(cx), self.active_section) {
+            self.stop_resources_auto_poll();
+            return;
+        }
+        if self.resource_poll_task.is_some() {
+            return;
+        }
+        self.resource_poll_gen = self.resource_poll_gen.wrapping_add(1);
+        let generation = self.resource_poll_gen;
+        self.resource_poll_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_secs(RESOURCES_AUTO_POLL_INTERVAL_SECS))
+                    .await;
+                let keep_going = this
+                    .update(cx, |view, cx| {
+                        if view.resource_poll_gen != generation
+                            || !should_poll_resources(view.state.read(cx), view.active_section)
+                        {
+                            view.resource_poll_task = None;
+                            return false;
+                        }
+                        view.refresh_resources(cx);
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+            }
+        }));
+    }
+
+    pub(super) fn stop_resources_auto_poll(&mut self) {
+        self.resource_poll_gen = self.resource_poll_gen.wrapping_add(1);
+        self.resource_poll_task = None;
+        self.resource_task = None;
+        self.resources_loading = false;
     }
 
     pub(super) fn refresh_resources(&mut self, cx: &mut Context<Self>) {

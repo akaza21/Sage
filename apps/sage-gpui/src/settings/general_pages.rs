@@ -1,13 +1,12 @@
-//! Editor page (persisted typography, indentation, display, files & terminal preferences)
-//! and shared Editor/Title/Layout persistence actions for `SettingsView`.
+//! Editor page (persisted typography, indentation, display, files & terminal preferences).
 
-use gpui::{AnyElement, Context, Div, IntoElement, ParentElement, Styled};
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, px};
 use gpui_component::v_flex;
 use sage_workbench_store::EditorValue;
 
 use super::SettingsView;
 use super::ui::{
-    divider, group_label, section_header, segment_pill, segmented_bar, setting_row, subcard,
+    card_section, divider, linear_card, section_header, segment_pill, segmented_bar, setting_row,
     switch_control,
 };
 use crate::theme::SagePalette;
@@ -124,8 +123,7 @@ pub(super) fn render_editor(
     };
     let show_status_bar = view.state.read(cx).show_editor_status_bar;
 
-    let mut typography_card = subcard(palette)
-        .gap_3()
+    let mut typography_card = linear_card(palette)
         .child(editor_int_row(
             IntRowSpec {
                 title: "Font Size",
@@ -193,7 +191,7 @@ pub(super) fn render_editor(
         ),
     ));
 
-    let mut editing_card = subcard(palette).gap_3().child(editor_int_row(
+    let mut editing_card = linear_card(palette).child(editor_int_row(
         IntRowSpec {
             title: "Tab Size",
             desc: "Spaces per indentation level.",
@@ -217,7 +215,7 @@ pub(super) fn render_editor(
         ));
     }
 
-    let mut files_card = subcard(palette).gap_3().child(editor_choice_row(
+    let mut files_card = linear_card(palette).child(editor_choice_row(
         ChoiceRowSpec {
             title: "Auto Save",
             desc: "Automatically save dirty files after a short typing pause.",
@@ -254,23 +252,31 @@ pub(super) fn render_editor(
     ));
 
     v_flex()
-        .gap_5()
+        .gap(px(24.0))
         .child(section_header(
             "Editor",
             "Code editor typography, indentation, whitespace, save behavior, and status bar preferences.",
             palette,
         ))
-        .child(group_wrap("TYPOGRAPHY & DISPLAY", typography_card, palette))
-        .child(group_wrap("INDENTATION & EDITING", editing_card, palette))
-        .child(group_wrap("FILES & TERMINAL", files_card, palette))
+        .child(card_section(
+            "Typography & Display",
+            Some("Font rendering, line gutters, wrapping, and status bar Chrome."),
+            typography_card,
+            palette,
+        ))
+        .child(card_section(
+            "Indentation & Editing",
+            Some("Tabs, guides, bracket matching, code folding, and Git gutter markers."),
+            editing_card,
+            palette,
+        ))
+        .child(card_section(
+            "Files & Terminal",
+            Some("Auto-save behavior, whitespace normalization, and Direct-VT font size."),
+            files_card,
+            palette,
+        ))
         .into_any_element()
-}
-
-fn group_wrap(heading: &'static str, card: Div, palette: SagePalette) -> Div {
-    v_flex()
-        .gap_2()
-        .child(group_label(heading, palette))
-        .child(card)
 }
 
 struct IntRowSpec {

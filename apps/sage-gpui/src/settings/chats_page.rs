@@ -1,24 +1,26 @@
-//! Chats settings page: New Chat Defaults (Harness, scrollable Model up to 200, Effort)
-//! and Agent sidebar toggles, delegating title overrides & notifications to `chats_titles.rs`.
+//! Chats settings page: New Chat Defaults (Harness, scrollable Model up to 200, Effort),
+//! Transcript Display, Chat Titles, Notifications & Artifacts, and Agent sidebar preferences.
 
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 use gpui_component::{
-    ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _, h_flex,
-    scroll::ScrollableElement as _, v_flex,
+    ActiveTheme as _, Icon, IconName, StyledExt as _, h_flex, scroll::ScrollableElement as _,
+    v_flex,
 };
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 
 use super::SettingsView;
-use super::chats_titles::{render_notifications_and_artifacts_card, render_title_settings_card};
+use super::chats_titles::{
+    render_default_model_row, render_notifications_and_artifacts_card, render_title_settings_card,
+};
 use super::chats_transcript::render_transcript_display_card;
 use super::harness_card::brand_dot_color;
 use super::harness_readiness::default_selector_harnesses;
 use super::ui::{
-    divider, section_header, segment_pill, segmented_bar, setting_row, status_badge, subcard,
-    switch_control,
+    card_row, card_section, divider, linear_card, section_header, segment_pill, segmented_bar,
+    setting_row, switch_control,
 };
 use crate::theme::{SagePalette, harness_brand_icon};
 
@@ -68,11 +70,65 @@ pub(super) fn render_chats(
         cached_title_models
     };
 
+    type SidebarToggleRow = (
+        &'static str,
+        &'static str,
+        &'static str,
+        bool,
+        fn(&mut crate::state::WorkbenchState),
+    );
+    let sidebar_rows: [SidebarToggleRow; 3] = [
+        (
+            "chats-sidebar-timestamps",
+            "Sidebar Timestamps",
+            "Show relative last-updated timestamps on Agent sidebar chat rows.",
+            show_timestamps,
+            |s| s.sidebar_show_timestamps = !s.sidebar_show_timestamps,
+        ),
+        (
+            "chats-sidebar-badges",
+            "Sidebar Status Badges",
+            "Show running, approval, and unread status indicators on chat rows.",
+            show_badges,
+            |s| s.sidebar_show_badges = !s.sidebar_show_badges,
+        ),
+        (
+            "chats-sidebar-auto-pin",
+            "Auto-Pin Active Chats",
+            "Automatically pin chats to the top of the sidebar when you send a message.",
+            auto_pin,
+            |s| s.sidebar_auto_pin = !s.sidebar_auto_pin,
+        ),
+    ];
+    let mut sidebar_card = linear_card(palette);
+    for (idx, (id, title, desc, on, toggle)) in sidebar_rows.into_iter().enumerate() {
+        if idx > 0 {
+            sidebar_card = sidebar_card.child(divider(palette));
+        }
+        sidebar_card = sidebar_card.child(setting_row(
+            title,
+            desc,
+            palette,
+            switch_control(
+                id,
+                on,
+                palette,
+                cx.listener(move |this, _, _, cx| {
+                    this.state.update(cx, |s, cx| {
+                        toggle(s);
+                        s.persist_agent_rail_view();
+                        cx.notify();
+                    });
+                }),
+            ),
+        ));
+    }
+
     v_flex()
-        .gap_5()
+        .gap(px(24.0))
         .child(section_header(
             "Chats",
-            "New chat defaults, automatic chat titles, notifications, artifacts, and Agent sidebar display.",
+            "New chat defaults, transcript display, automatic titles, notifications, and sidebar behavior.",
             palette,
         ))
         .when(!harnesses.is_empty(), |el| {
@@ -100,63 +156,12 @@ pub(super) fn render_chats(
             cx,
         ))
         .child(render_notifications_and_artifacts_card(view, palette, cx))
-        .child(
-            subcard(palette)
-                .gap_3()
-                .child(setting_row(
-                    "Sidebar Timestamps",
-                    "Show relative last-updated timestamps on Agent sidebar chat rows.",
-                    palette,
-                    switch_control(
-                        "chats-sidebar-timestamps",
-                        show_timestamps,
-                        palette,
-                        cx.listener(|this, _, _, cx| {
-                            this.state.update(cx, |s, cx| {
-                                s.sidebar_show_timestamps = !s.sidebar_show_timestamps;
-                                s.persist_agent_rail_view();
-                                cx.notify();
-                            });
-                        }),
-                    ),
-                ))
-                .child(divider(palette))
-                .child(setting_row(
-                    "Sidebar Status Badges",
-                    "Show running, approval, and unread status indicators on chat rows.",
-                    palette,
-                    switch_control(
-                        "chats-sidebar-badges",
-                        show_badges,
-                        palette,
-                        cx.listener(|this, _, _, cx| {
-                            this.state.update(cx, |s, cx| {
-                                s.sidebar_show_badges = !s.sidebar_show_badges;
-                                s.persist_agent_rail_view();
-                                cx.notify();
-                            });
-                        }),
-                    ),
-                ))
-                .child(divider(palette))
-                .child(setting_row(
-                    "Auto-Pin Active Chats",
-                    "Automatically pin chats to the top of the sidebar when you send a message.",
-                    palette,
-                    switch_control(
-                        "chats-sidebar-auto-pin",
-                        auto_pin,
-                        palette,
-                        cx.listener(|this, _, _, cx| {
-                            this.state.update(cx, |s, cx| {
-                                s.sidebar_auto_pin = !s.sidebar_auto_pin;
-                                s.persist_agent_rail_view();
-                                cx.notify();
-                            });
-                        }),
-                    ),
-                )),
-        )
+        .child(card_section(
+            "Agent Sidebar",
+            Some("Control row indicators and automatic pinning in the left chat list."),
+            sidebar_card,
+            palette,
+        ))
         .into_any_element()
 }
 
@@ -203,17 +208,16 @@ fn render_new_chat_defaults_card(
         .and_then(|m| m.effort_levels.as_ref())
         .filter(|v| !v.is_empty());
 
-    subcard(palette)
-        .gap_3()
+    let card = linear_card(palette)
         .child(
-            v_flex()
-                .gap(px(6.0))
+            card_row()
+                .gap(px(8.0))
                 .child(
                     div()
-                        .text_xs()
-                        .font_semibold()
-                        .text_color(palette.text_secondary)
-                        .child("New Chat Defaults · Harness"),
+                        .text_size(px(13.0))
+                        .font_medium()
+                        .text_color(palette.text_primary)
+                        .child("Default Harness"),
                 )
                 .child(
                     h_flex()
@@ -229,40 +233,51 @@ fn render_new_chat_defaults_card(
                                 .px(px(10.0))
                                 .gap(px(6.0))
                                 .items_center()
-                                .rounded(px(8.0))
+                                .rounded(px(7.0))
                                 .border_1()
                                 .cursor_pointer()
                                 .when(active, |el| {
                                     el.bg(palette.row_selected)
-                                        .border_color(palette.accent)
+                                        .border_color(palette.hairline_strong)
                                         .text_color(palette.text_primary)
                                         .font_medium()
                                 })
                                 .when(!active, |el| {
-                                    el.bg(palette.composer)
-                                        .border_color(palette.hairline)
-                                        .text_color(palette.text_secondary)
-                                        .hover(move |s| {
-                                            s.bg(palette.row_hover).text_color(palette.text_primary)
-                                        })
+                                    el.bg(if palette.is_dark {
+                                        palette.card
+                                    } else {
+                                        palette.window
+                                    })
+                                    .border_color(palette.hairline)
+                                    .text_color(palette.text_secondary)
+                                    .hover(move |s| {
+                                        s.bg(palette.row_hover).text_color(palette.text_primary)
+                                    })
                                 })
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.select_default_harness(hid.clone(), cx);
                                 }))
                                 .child(harness_brand_icon(harness.brand, 14.0, dot))
-                                .child(div().text_xs().child(harness.name.clone()))
+                                .child(div().text_size(px(12.0)).child(harness.name.clone()))
+                                .when(active, |el| {
+                                    el.child(
+                                        Icon::new(IconName::Check)
+                                            .size(px(11.5))
+                                            .text_color(palette.accent_text),
+                                    )
+                                })
                         })),
                 ),
         )
         .child(divider(palette))
         .child(
-            v_flex()
-                .gap(px(6.0))
+            card_row()
+                .gap(px(8.0))
                 .child(
                     div()
-                        .text_xs()
-                        .font_semibold()
-                        .text_color(palette.text_secondary)
+                        .text_size(px(13.0))
+                        .font_medium()
+                        .text_color(palette.text_primary)
                         .child(format!(
                             "Default Model · {selected_name} ({})",
                             models.len().min(MAX_DISPLAYED_MODELS)
@@ -270,21 +285,21 @@ fn render_new_chat_defaults_card(
                 )
                 .child(if view.harness_models_loading {
                     div()
-                        .text_xs()
+                        .text_size(px(12.0))
                         .text_color(palette.text_muted)
                         .child(format!("Querying models from {selected_name}…"))
                         .into_any_element()
                 } else if models.is_empty() {
                     div()
-                        .text_xs()
+                        .text_size(px(12.0))
                         .text_color(palette.text_muted)
                         .child("This harness chooses its own default model when a session starts.")
                         .into_any_element()
                 } else {
                     v_flex()
                         .id("chats-default-models-scroll")
-                        .max_h(px(220.0))
-                        .gap(px(3.0))
+                        .max_h(px(210.0))
+                        .gap(px(2.0))
                         .overflow_y_scrollbar()
                         .children(models.iter().take(MAX_DISPLAYED_MODELS).map(|model| {
                             let active = selected_model_id == Some(model.id.as_str());
@@ -324,78 +339,13 @@ fn render_new_chat_defaults_card(
                         )
                     })),
             ))
-        })
-        .into_any_element()
-}
+        });
 
-fn render_default_model_row(
-    model: &ModelOption,
-    active: bool,
-    palette: SagePalette,
-    mono: &SharedString,
-    cx: &mut Context<SettingsView>,
-) -> AnyElement {
-    let model_id = model.id.clone();
-    let ctx_badge = model.context_window.map(|w| format!("{}k", w / 1_000));
-    h_flex()
-        .id(SharedString::from(format!("chats-model-{}", model.id)))
-        .h(px(28.0))
-        .px(px(8.0))
-        .gap_2()
-        .items_center()
-        .justify_between()
-        .rounded(px(7.0))
-        .cursor_pointer()
-        .when(active, |el| el.bg(palette.row_selected))
-        .when(!active, |el| el.hover(move |s| s.bg(palette.row_hover)))
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.select_default_model(model_id.clone(), cx);
-        }))
-        .child(
-            h_flex()
-                .items_center()
-                .gap_2()
-                .min_w_0()
-                .child(div().w(px(14.0)).flex_shrink_0().when(active, |el| {
-                    el.child(
-                        Icon::new(IconName::Check)
-                            .xsmall()
-                            .text_color(palette.accent),
-                    )
-                }))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(if active {
-                            palette.text_primary
-                        } else {
-                            palette.text_body
-                        })
-                        .truncate()
-                        .child(model.name.clone()),
-                ),
-        )
-        .child(
-            h_flex()
-                .items_center()
-                .gap(px(6.0))
-                .flex_shrink_0()
-                .when(model.is_default == Some(true), |el| {
-                    el.child(status_badge(
-                        "default",
-                        palette.accent_surface,
-                        palette.accent_text,
-                    ))
-                })
-                .when_some(ctx_badge, |el, label| {
-                    el.child(
-                        div()
-                            .text_xs()
-                            .font_family(mono.clone())
-                            .text_color(palette.text_muted)
-                            .child(label),
-                    )
-                }),
-        )
-        .into_any_element()
+    card_section(
+        "New Chat Defaults",
+        Some("Choose the harness, model, and reasoning effort used for new conversations."),
+        card,
+        palette,
+    )
+    .into_any_element()
 }

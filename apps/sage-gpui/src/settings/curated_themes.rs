@@ -1,0 +1,334 @@
+//! Cohesive curated first-class Themes for Settings -> Appearance and Onboarding Step 1.
+//! Each theme pairs a surface palette with a harmonious accent so every preset looks
+//! intentional out of the box without raw manual accent swatch tweaking.
+
+use gpui::{
+    AnyElement, App, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    rgb,
+};
+use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
+use sage_workbench_store::UiTheme;
+
+use crate::theme::{DarkThemePreset, SagePalette};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CuratedTheme {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub caption: &'static str,
+    pub ui_theme: UiTheme,
+    pub dark_preset: DarkThemePreset,
+    pub dark_accent_hex: &'static str,
+    pub light_accent_hex: &'static str,
+    pub shell_rgb: u32,
+    pub surface_rgb: u32,
+    pub accent_rgb: u32,
+    pub is_split_preview: bool,
+}
+
+pub const CURATED_THEMES: &[CuratedTheme] = &[
+    CuratedTheme {
+        id: "linear-charcoal",
+        label: "Linear Charcoal",
+        caption: "Deep charcoal & indigo",
+        ui_theme: UiTheme::Dark,
+        dark_preset: DarkThemePreset::Warm,
+        dark_accent_hex: "#5E6AD2",
+        light_accent_hex: "#4F46E5",
+        shell_rgb: 0x09090A,
+        surface_rgb: 0x1A1A1B,
+        accent_rgb: 0x5E6AD2,
+        is_split_preview: false,
+    },
+    CuratedTheme {
+        id: "obsidian",
+        label: "Obsidian",
+        caption: "Pitch black & violet",
+        ui_theme: UiTheme::Dark,
+        dark_preset: DarkThemePreset::Original,
+        dark_accent_hex: "#A78BFA",
+        light_accent_hex: "#7C3AED",
+        shell_rgb: 0x070708,
+        surface_rgb: 0x131317,
+        accent_rgb: 0xA78BFA,
+        is_split_preview: false,
+    },
+    CuratedTheme {
+        id: "warm-slate",
+        label: "Warm Slate",
+        caption: "Warm stone & emerald",
+        ui_theme: UiTheme::Dark,
+        dark_preset: DarkThemePreset::Warm,
+        dark_accent_hex: "#34D399",
+        light_accent_hex: "#059669",
+        shell_rgb: 0x151514,
+        surface_rgb: 0x20201E,
+        accent_rgb: 0x34D399,
+        is_split_preview: false,
+    },
+    CuratedTheme {
+        id: "light",
+        label: "Light",
+        caption: "Crisp daylight paper",
+        ui_theme: UiTheme::Light,
+        dark_preset: DarkThemePreset::Warm,
+        dark_accent_hex: "#3898EC",
+        light_accent_hex: "#2563EB",
+        shell_rgb: 0xF4F4F5,
+        surface_rgb: 0xFFFFFF,
+        accent_rgb: 0x2563EB,
+        is_split_preview: false,
+    },
+    CuratedTheme {
+        id: "system",
+        label: "System",
+        caption: "Match OS appearance",
+        ui_theme: UiTheme::System,
+        dark_preset: DarkThemePreset::Warm,
+        dark_accent_hex: "#5E6AD2",
+        light_accent_hex: "#4F46E5",
+        shell_rgb: 0x09090A,
+        surface_rgb: 0xF4F4F5,
+        accent_rgb: 0x5E6AD2,
+        is_split_preview: true,
+    },
+];
+
+pub fn curated_theme_by_id(id: &str) -> Option<&'static CuratedTheme> {
+    CURATED_THEMES.iter().find(|t| t.id == id)
+}
+
+/// Resolves the active curated theme ID from persisted theme + dark preset + dark accent.
+pub fn active_curated_theme_id(
+    theme: UiTheme,
+    dark_preset: DarkThemePreset,
+    dark_accent_hex: &str,
+) -> &'static str {
+    match theme {
+        UiTheme::Light => "light",
+        UiTheme::System => "system",
+        UiTheme::Dark => match dark_preset {
+            DarkThemePreset::Original => "obsidian",
+            DarkThemePreset::Warm => {
+                if dark_accent_hex.trim().eq_ignore_ascii_case("#34D399") {
+                    "warm-slate"
+                } else {
+                    "linear-charcoal"
+                }
+            }
+        },
+    }
+}
+
+/// Renders the 5 cohesive curated theme cards with mini surface + accent visual swatches.
+pub(crate) fn render_curated_theme_grid(
+    id_prefix: &'static str,
+    active_id: &str,
+    palette: SagePalette,
+    on_select: impl Fn(CuratedTheme, &mut Window, &mut App) + Clone + 'static,
+) -> AnyElement {
+    h_flex()
+        .w_full()
+        .flex_wrap()
+        .gap(px(10.0))
+        .children(CURATED_THEMES.iter().copied().map(|theme| {
+            let selected = active_id == theme.id;
+            let cb = on_select.clone();
+            render_theme_tile(id_prefix, theme, selected, palette, move |win, cx| {
+                cb(theme, win, cx);
+            })
+        }))
+        .into_any_element()
+}
+
+fn render_theme_tile(
+    id_prefix: &'static str,
+    theme: CuratedTheme,
+    selected: bool,
+    palette: SagePalette,
+    on_click: impl Fn(&mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let preview = if theme.is_split_preview {
+        h_flex()
+            .w_full()
+            .h(px(46.0))
+            .rounded(px(6.0))
+            .overflow_hidden()
+            .border_1()
+            .border_color(palette.hairline)
+            .child(
+                v_flex()
+                    .w_1_2()
+                    .h_full()
+                    .bg(rgb(theme.shell_rgb))
+                    .p(px(6.0))
+                    .justify_between()
+                    .child(
+                        div()
+                            .h(px(4.0))
+                            .w(px(22.0))
+                            .rounded_full()
+                            .bg(rgb(0x3F3F46)),
+                    )
+                    .child(
+                        div()
+                            .h(px(5.0))
+                            .w(px(14.0))
+                            .rounded_full()
+                            .bg(rgb(theme.accent_rgb)),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .w_1_2()
+                    .h_full()
+                    .bg(rgb(theme.surface_rgb))
+                    .p(px(6.0))
+                    .justify_between()
+                    .child(
+                        div()
+                            .h(px(4.0))
+                            .w(px(22.0))
+                            .rounded_full()
+                            .bg(rgb(0xD4D4D8)),
+                    )
+                    .child(
+                        div()
+                            .h(px(5.0))
+                            .w(px(14.0))
+                            .rounded_full()
+                            .bg(rgb(0x2563EB)),
+                    ),
+            )
+            .into_any_element()
+    } else {
+        let is_light = theme.ui_theme == UiTheme::Light;
+        let line_color = if is_light { 0xD4D4DA } else { 0x323236 };
+        let muted_line = if is_light { 0xE6E6EA } else { 0x26262A };
+        h_flex()
+            .w_full()
+            .h(px(46.0))
+            .rounded(px(6.0))
+            .overflow_hidden()
+            .border_1()
+            .border_color(palette.hairline)
+            .bg(rgb(theme.shell_rgb))
+            .child(
+                v_flex()
+                    .w(px(26.0))
+                    .h_full()
+                    .bg(rgb(theme.shell_rgb))
+                    .border_r_1()
+                    .border_color(rgb(muted_line))
+                    .p(px(5.0))
+                    .gap(px(4.0))
+                    .child(div().h(px(3.5)).w_full().rounded_full().bg(rgb(line_color)))
+                    .child(
+                        div()
+                            .h(px(3.5))
+                            .w(px(12.0))
+                            .rounded_full()
+                            .bg(rgb(muted_line)),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .flex_1()
+                    .h_full()
+                    .bg(rgb(theme.surface_rgb))
+                    .p(px(6.0))
+                    .justify_between()
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap(px(4.0))
+                            .child(div().size(px(6.0)).rounded_full().bg(rgb(theme.accent_rgb)))
+                            .child(
+                                div()
+                                    .h(px(4.0))
+                                    .w(px(28.0))
+                                    .rounded_full()
+                                    .bg(rgb(line_color)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .h(px(4.0))
+                            .w(px(42.0))
+                            .rounded_full()
+                            .bg(rgb(muted_line)),
+                    ),
+            )
+            .into_any_element()
+    };
+
+    v_flex()
+        .id(SharedString::from(format!("{id_prefix}-{}", theme.id)))
+        .flex_1()
+        .min_w(px(114.0))
+        .p(px(8.0))
+        .gap(px(7.0))
+        .rounded(px(9.0))
+        .border_1()
+        .cursor_pointer()
+        .when(selected, |el| {
+            el.bg(palette.row_selected)
+                .border_color(palette.hairline_strong)
+        })
+        .when(!selected, |el| {
+            el.bg(palette.card)
+                .border_color(palette.hairline)
+                .hover(move |s| {
+                    s.bg(palette.row_hover)
+                        .border_color(palette.hairline_strong)
+                })
+        })
+        .on_click(move |_, win, cx| on_click(win, cx))
+        .child(preview)
+        .child(
+            h_flex()
+                .items_center()
+                .justify_between()
+                .gap(px(4.0))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(1.0))
+                        .child(
+                            div()
+                                .text_size(px(12.0))
+                                .font_medium()
+                                .text_color(palette.text_primary)
+                                .truncate()
+                                .child(theme.label),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(10.5))
+                                .text_color(palette.text_muted)
+                                .truncate()
+                                .child(theme.caption),
+                        ),
+                )
+                .when(selected, |row| {
+                    row.child(
+                        div()
+                            .size(px(15.0))
+                            .rounded_full()
+                            .bg(palette.accent)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .flex_shrink_0()
+                            .child(
+                                Icon::new(IconName::Check)
+                                    .size(px(9.5))
+                                    .text_color(palette.text_inverse),
+                            ),
+                    )
+                }),
+        )
+        .into_any_element()
+}

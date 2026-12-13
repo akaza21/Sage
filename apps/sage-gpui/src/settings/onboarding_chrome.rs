@@ -1,5 +1,5 @@
 //! Header (with clickable `1 · 2 · 3` step indicator) and footer navigation chrome
-//! for the Paseo-inspired 3-step Welcome & Initial Setup wizard.
+//! for the 3-step Welcome & Initial Setup wizard in calm Linear visual grammar.
 
 use gpui::{
     AnyElement, App, ClickEvent, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -10,6 +10,7 @@ use gpui_component::{Icon, IconName, StyledExt as _, h_flex};
 
 use super::OnboardingStep;
 use super::onboarding_ui::onboarding_pill_btn;
+use super::ui::card_surface;
 use crate::theme::{SagePalette, sage_mark_icon};
 
 pub(crate) fn render_step_pill(
@@ -27,19 +28,19 @@ pub(crate) fn render_step_pill(
         )))
         .h(px(26.0))
         .px(px(9.0))
-        .gap(px(5.0))
+        .gap(px(6.0))
         .items_center()
         .rounded_full()
         .border_1()
         .cursor_pointer()
         .when(active, |el| {
-            el.bg(palette.accent_surface)
-                .border_color(palette.accent)
+            el.bg(palette.row_selected)
+                .border_color(palette.hairline_strong)
                 .text_color(palette.text_primary)
                 .font_medium()
         })
         .when(!active, |el| {
-            el.bg(palette.subcard)
+            el.bg(card_surface(palette))
                 .border_color(palette.hairline)
                 .text_color(if done {
                     palette.text_secondary
@@ -53,7 +54,9 @@ pub(crate) fn render_step_pill(
             div()
                 .size(px(15.0))
                 .rounded_full()
-                .bg(if active || done {
+                .bg(if done {
+                    palette.success
+                } else if active {
                     palette.accent
                 } else {
                     palette.row_selected
@@ -77,7 +80,7 @@ pub(crate) fn render_step_pill(
                     div().child(step.number().to_string()).into_any_element()
                 }),
         )
-        .child(div().text_xs().child(step.short_label()))
+        .child(div().text_size(px(12.0)).child(step.short_label()))
         .into_any_element()
 }
 
@@ -90,12 +93,13 @@ pub(crate) fn render_onboarding_header(
     h_flex()
         .w_full()
         .flex_wrap()
-        .min_h(px(52.0))
-        .px_4()
-        .py_2()
+        .min_h(px(54.0))
+        .px(px(20.0))
+        .py(px(10.0))
         .items_center()
         .justify_between()
         .gap_2()
+        .bg(palette.window)
         .border_b_1()
         .border_color(palette.hairline)
         .child(
@@ -105,7 +109,7 @@ pub(crate) fn render_onboarding_header(
                 .child(sage_mark_icon(18.0, palette.accent))
                 .child(
                     div()
-                        .text_sm()
+                        .text_size(px(13.5))
                         .font_semibold()
                         .text_color(palette.text_primary)
                         .child("Welcome to Sage"),
@@ -149,7 +153,7 @@ pub(crate) fn render_onboarding_footer(
     } else {
         onboarding_pill_btn(
             "onboard-open-settings",
-            "Advanced settings…",
+            "Settings…",
             Some(IconName::Settings),
             false,
             palette,
@@ -176,10 +180,11 @@ pub(crate) fn render_onboarding_footer(
         )
     };
     h_flex()
-        .px_5()
-        .py_3()
+        .px(px(20.0))
+        .py(px(12.0))
         .items_center()
         .justify_between()
+        .bg(palette.window)
         .border_t_1()
         .border_color(palette.hairline)
         .child(left_btn)

@@ -1,11 +1,11 @@
-//! Pure leaf harness readiness rows for the Paseo-inspired 3-step Setup Wizard.
+//! Pure leaf harness readiness rows for the 3-step Setup Wizard inside a unified Linear card.
 
 use gpui::{
     AnyElement, App, ClickEvent, ClipboardItem, Entity, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
+use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
 use sage_domain::harness::{HarnessBrand, HarnessDefinition, HarnessUnavailableReason};
 use sage_workbench_store::NewChatDefaults;
 
@@ -66,47 +66,16 @@ pub(super) fn render_harness_row(
         .justify_between()
         .gap_x_3()
         .gap_y_2()
-        .px_3()
-        .py_2p5()
-        .rounded(px(10.0))
-        .bg(palette.subcard)
-        .border_1()
-        .border_color(if is_default {
-            palette.accent
-        } else {
-            palette.hairline
-        })
+        .px(px(14.0))
+        .py(px(11.0))
+        .when(is_default, |el| el.bg(palette.row_selected))
         .when(!enabled, |el| el.opacity(0.62))
         .child(
             h_flex()
                 .items_center()
-                .gap_2p5()
+                .gap(px(10.0))
                 .flex_1()
                 .min_w(px(220.0))
-                .child(
-                    div()
-                        .id(SharedString::from(format!("onboard-enable-{hid}")))
-                        .size(px(16.0))
-                        .flex_shrink_0()
-                        .rounded(px(4.0))
-                        .border_1()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .when(enabled, |el| {
-                            el.bg(palette.accent).border_color(palette.accent).child(
-                                Icon::new(IconName::Check)
-                                    .size(px(11.0))
-                                    .text_color(palette.text_inverse),
-                            )
-                        })
-                        .when(!enabled, |el| {
-                            el.bg(palette.composer)
-                                .border_color(palette.hairline_strong)
-                        })
-                        .on_click(on_toggle_enable),
-                )
                 .child(harness_brand_icon(harness.brand, 18.0, dot))
                 .child(
                     v_flex()
@@ -120,15 +89,15 @@ pub(super) fn render_harness_row(
                                 .gap(px(6.0))
                                 .child(
                                     div()
-                                        .text_xs()
-                                        .font_semibold()
+                                        .text_size(px(13.0))
+                                        .font_medium()
                                         .text_color(palette.text_primary)
                                         .child(harness.name.clone()),
                                 )
                                 .when_some(harness.version.clone(), |el, ver| {
                                     el.child(
                                         div()
-                                            .text_xs()
+                                            .text_size(px(11.5))
                                             .font_family(mono.clone())
                                             .text_color(palette.text_muted)
                                             .child(format!("v{ver}")),
@@ -136,18 +105,19 @@ pub(super) fn render_harness_row(
                                 })
                                 .child(
                                     div()
-                                        .px_1p5()
-                                        .py(px(1.0))
+                                        .px(px(7.0))
+                                        .py(px(1.5))
                                         .rounded_full()
                                         .bg(bg)
-                                        .text_xs()
+                                        .text_size(px(11.0))
+                                        .font_medium()
                                         .text_color(fg)
                                         .child(badge),
                                 ),
                         )
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .font_family(mono.clone())
                                 .text_color(palette.text_muted)
                                 .truncate()
@@ -237,7 +207,31 @@ pub(super) fn render_harness_row(
                             });
                         },
                     ))
-                }),
+                })
+                .child(
+                    div()
+                        .id(SharedString::from(format!("onboard-enable-{hid}")))
+                        .w(px(30.0))
+                        .h(px(17.0))
+                        .flex_shrink_0()
+                        .rounded_full()
+                        .p(px(2.5))
+                        .bg(if enabled {
+                            palette.accent
+                        } else {
+                            palette.hairline_strong
+                        })
+                        .flex()
+                        .items_center()
+                        .when(enabled, |el| el.justify_end())
+                        .cursor_pointer()
+                        .on_click(on_toggle_enable)
+                        .child(div().size(px(12.0)).rounded_full().bg(if enabled {
+                            palette.text_inverse
+                        } else {
+                            palette.text_secondary
+                        })),
+                ),
         )
         .into_any_element()
 }

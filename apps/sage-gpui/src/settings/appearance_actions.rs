@@ -1,34 +1,54 @@
-//! Persisted UI appearance mutations (accent swatches, font size, density, chat layout,
-//! reduced motion) and per-harness enable/disable toggles for `SettingsView`.
+//! Persisted UI appearance mutations (curated themes, font size, density, chat layout,
+//! reduced motion), editor patches, and per-harness enable/disable toggles for `SettingsView`.
 
 use std::collections::BTreeMap;
 
 use gpui::{Context, Window};
 use sage_domain::chat::{AGENT_SIDEBAR_BOUNDS, EDITOR_TOOL_RAIL_BOUNDS, WorkbenchWindowMode};
-use sage_workbench_store::{ConversationWidth, UiAppearance, UiDensity, UiTheme};
+use sage_workbench_store::{ConversationWidth, NewChatDefaults, UiAppearance, UiDensity};
 use serde_json::json;
 
 use super::SettingsView;
-use crate::theme::{
-    ACCENT_SWATCHES, AccentSwatch, DarkThemePreset, apply_sage_theme_preset, sync_appearance_tokens,
-};
+use super::curated_themes::CuratedTheme;
+use crate::theme::{apply_sage_theme_preset, sync_appearance_tokens};
 
 impl SettingsView {
-    pub(super) fn apply_theme_preset(
+    pub(super) fn apply_curated_theme(
         &mut self,
-        next: UiTheme,
-        preset: DarkThemePreset,
+        curated: CuratedTheme,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.state.update(cx, |state, cx| {
-            state.set_theme_and_preset(next, preset, Some(window), cx);
-        });
-        if let Ok(app) = self.state.read(cx).runtime.settings().ui_appearance() {
-            sync_appearance_tokens(&app);
-            self.ui_appearance = app;
+        let runtime = self.state.read(cx).runtime.clone();
+        let mut next = runtime
+            .settings()
+            .ui_appearance()
+            .unwrap_or_else(|_| self.ui_appearance.clone());
+        next.theme = curated.ui_theme;
+        next.dark_theme.preset = curated.dark_preset.as_preset_str().to_owned();
+        next.dark_theme.accent = curated.dark_accent_hex.to_owned();
+        next.light_theme.accent = curated.light_accent_hex.to_owned();
+        match runtime.settings().set_ui_appearance(next) {
+            Ok(saved) => {
+                sync_appearance_tokens(&saved);
+                self.ui_appearance = saved;
+                self.state.update(cx, |s, cx| {
+                    s.theme = curated.ui_theme;
+                    s.dark_preset = curated.dark_preset;
+                    apply_sage_theme_preset(
+                        curated.ui_theme,
+                        curated.dark_preset,
+                        Some(window),
+                        cx,
+                    );
+                    cx.notify();
+                });
+                cx.notify();
+            }
+            Err(err) => {
+                self.push_pw_toast(format!("Failed to save theme: {err}"), true, cx);
+            }
         }
-        cx.notify();
     }
 
     pub(super) fn save_local_device_name(&mut self, cx: &mut Context<Self>) {
@@ -49,6 +69,7 @@ impl SettingsView {
                 .update(cx, |inp, cx| inp.set_value(detected, window, cx));
         }
     }
+
     pub(super) fn mutate_appearance(
         &mut self,
         window: Option<&mut Window>,
@@ -75,24 +96,6 @@ impl SettingsView {
             Err(err) => {
                 self.push_pw_toast(format!("Failed to save appearance: {err}"), true, cx);
             }
-        }
-    }
-
-    pub(super) fn select_accent_swatch(
-        &mut self,
-        swatch: AccentSwatch,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.mutate_appearance(Some(window), cx, |app| {
-            app.dark_theme.accent = swatch.dark_hex.to_owned();
-            app.light_theme.accent = swatch.light_hex.to_owned();
-        });
-    }
-
-    pub(super) fn reset_accent_color(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(default_swatch) = ACCENT_SWATCHES.first().copied() {
-            self.select_accent_swatch(default_swatch, window, cx);
         }
     }
 
@@ -231,5 +234,53 @@ impl SettingsView {
             cx.notify();
         });
         self.push_pw_toast("Workbench layout reset to defaults.", false, cx);
+    }
+
+    pub(super) fn select_default_model(&mut self, model_id: String, cx: &mut Context<Self>) {
+        let (rt, hid, effort) = {
+            let s = self.state.read(cx);
+            (
+                s.runtime.clone(),
+                s.selected_harness_id.clone(),
+                s.selected_effort.clone(),
+            )
+        };
+        self.state.update(cx, |s, cx| {
+            let key = s.active_chat_key();
+            s.select_model_for_chat(&key, model_id.clone(), cx);
+        });
+        if let Some(harness_id) = hid
+            && let Err(err) = rt.settings().set_new_chat_defaults(NewChatDefaults {
+                harness_id: Some(harness_id),
+                model_id: Some(model_id),
+                effort,
+            })
+        {
+            self.push_pw_toast(format!("Failed to save default model: {err}"), true, cx);
+        }
+    }
+
+    pub(super) fn select_default_effort(&mut self, effort: Option<String>, cx: &mut Context<Self>) {
+        let (rt, hid, mid) = {
+            let s = self.state.read(cx);
+            (
+                s.runtime.clone(),
+                s.selected_harness_id.clone(),
+                s.selected_model_id.clone(),
+            )
+        };
+        self.state.update(cx, |s, cx| {
+            let key = s.active_chat_key();
+            s.select_effort_for_chat(&key, effort.clone(), cx);
+        });
+        if let Some(harness_id) = hid
+            && let Err(err) = rt.settings().set_new_chat_defaults(NewChatDefaults {
+                harness_id: Some(harness_id),
+                model_id: mid,
+                effort,
+            })
+        {
+            self.push_pw_toast(format!("Failed to save default effort: {err}"), true, cx);
+        }
     }
 }

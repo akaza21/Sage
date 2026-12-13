@@ -1,5 +1,5 @@
-//! Shared Paseo-inspired onboarding UI blocks (welcome hero, capability cards,
-//! offline voice quick-download card, and pill buttons).
+//! Shared onboarding UI blocks (welcome hero, capability cards,
+//! offline voice quick-download card, and calm pill buttons).
 
 use gpui::{
     AnyElement, App, ClickEvent, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -9,6 +9,7 @@ use gpui::{
 use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 use sage_voice::PARAKEET_TDT_V3_DISPLAY_NAME;
 
+use super::ui::{card_row, card_surface, linear_card};
 use crate::state::VoiceUiState;
 use crate::theme::{SagePalette, sage_mark_icon};
 
@@ -45,25 +46,25 @@ const CAPABILITIES: &[(&str, &str, IconName)] = &[
 pub(crate) fn render_welcome_hero(palette: SagePalette) -> AnyElement {
     h_flex()
         .items_center()
-        .gap_3()
+        .gap(px(14.0))
         .child(
             div()
-                .size(px(44.0))
-                .rounded(px(12.0))
-                .bg(palette.accent_surface)
+                .size(px(42.0))
+                .rounded(px(10.0))
+                .bg(card_surface(palette))
                 .border_1()
                 .border_color(palette.hairline_strong)
                 .flex()
                 .items_center()
                 .justify_center()
                 .flex_shrink_0()
-                .child(sage_mark_icon(24.0, palette.accent)),
+                .child(sage_mark_icon(22.0, palette.accent)),
         )
         .child(
             v_flex()
                 .flex_1()
                 .min_w_0()
-                .gap(px(2.0))
+                .gap(px(3.0))
                 .child(
                     div()
                         .text_size(px(18.0))
@@ -73,8 +74,8 @@ pub(crate) fn render_welcome_hero(palette: SagePalette) -> AnyElement {
                 )
                 .child(
                     div()
-                        .text_xs()
-                        .line_height(px(17.5))
+                        .text_size(px(12.5))
+                        .line_height(px(18.0))
                         .text_color(palette.text_muted)
                         .child("Orchestrate coding CLIs side by side, inspect diffs, edit code, and keep every session local in SQLite."),
                 ),
@@ -86,47 +87,38 @@ pub(crate) fn render_capability_grid(palette: SagePalette) -> AnyElement {
     h_flex()
         .w_full()
         .flex_wrap()
-        .gap_2p5()
+        .gap(px(10.0))
         .children(CAPABILITIES.iter().map(|(title, body, icon)| {
             v_flex()
                 .flex_1()
                 .min_w(px(260.0))
-                .p_3()
-                .gap(px(5.0))
+                .p(px(14.0))
+                .gap(px(6.0))
                 .rounded(px(10.0))
-                .bg(palette.subcard)
+                .bg(card_surface(palette))
                 .border_1()
                 .border_color(palette.hairline)
                 .child(
                     h_flex()
                         .items_center()
-                        .gap_2()
+                        .gap(px(8.0))
                         .child(
-                            div()
-                                .size(px(24.0))
-                                .rounded(px(6.0))
-                                .bg(palette.accent_surface)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(
-                                    Icon::new(icon.clone())
-                                        .xsmall()
-                                        .text_color(palette.accent_text),
-                                ),
+                            Icon::new(icon.clone())
+                                .size(px(15.0))
+                                .text_color(palette.text_muted),
                         )
                         .child(
                             div()
-                                .text_xs()
-                                .font_semibold()
+                                .text_size(px(13.0))
+                                .font_medium()
                                 .text_color(palette.text_primary)
                                 .child(*title),
                         ),
                 )
                 .child(
                     div()
-                        .text_xs()
-                        .line_height(px(16.5))
+                        .text_size(px(12.0))
+                        .line_height(px(17.0))
                         .text_color(palette.text_muted)
                         .child(*body),
                 )
@@ -163,96 +155,95 @@ pub(crate) fn render_voice_launch_card(
         }
     });
 
-    v_flex()
-        .p_3()
-        .gap_2()
-        .rounded(px(10.0))
-        .bg(palette.subcard)
-        .border_1()
-        .border_color(palette.hairline)
+    linear_card(palette)
         .child(
-            h_flex()
-                .flex_wrap()
-                .items_center()
-                .justify_between()
-                .gap_2()
+            card_row()
+                .gap(px(8.0))
                 .child(
                     h_flex()
+                        .flex_wrap()
                         .items_center()
+                        .justify_between()
                         .gap_2()
                         .child(
-                            Icon::new(IconName::Mic)
-                                .small()
-                                .text_color(palette.accent_text),
+                            h_flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(
+                                    Icon::new(IconName::Mic)
+                                        .size(px(15.0))
+                                        .text_color(palette.text_muted),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(13.0))
+                                        .font_medium()
+                                        .text_color(palette.text_primary)
+                                        .child("Offline Voice Dictation"),
+                                )
+                                .child(
+                                    div()
+                                        .px(px(7.0))
+                                        .py(px(1.5))
+                                        .rounded_full()
+                                        .bg(badge_bg)
+                                        .text_size(px(11.0))
+                                        .font_medium()
+                                        .text_color(badge_fg)
+                                        .child(badge_text),
+                                ),
                         )
                         .child(
-                            div()
-                                .text_sm()
-                                .font_semibold()
-                                .text_color(palette.text_primary)
-                                .child("Offline Voice Dictation"),
-                        )
-                        .child(
-                            div()
-                                .px_2()
-                                .py(px(1.5))
-                                .rounded_full()
-                                .bg(badge_bg)
-                                .text_xs()
-                                .text_color(badge_fg)
-                                .child(badge_text),
+                            h_flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .when(!ready && !voice_ui.downloading && supported, |row| {
+                                    row.child(onboarding_pill_btn(
+                                        "onboard-voice-download",
+                                        format!("Download ({size_mb})"),
+                                        Some(IconName::ArrowDown),
+                                        false,
+                                        palette,
+                                        on_download,
+                                    ))
+                                })
+                                .when(voice_ui.downloading, |row| {
+                                    row.child(onboarding_pill_btn(
+                                        "onboard-voice-cancel",
+                                        "Cancel",
+                                        Some(IconName::Close),
+                                        false,
+                                        palette,
+                                        on_cancel,
+                                    ))
+                                }),
                         ),
                 )
-                .child(
-                    h_flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .when(!ready && !voice_ui.downloading && supported, |row| {
-                            row.child(onboarding_pill_btn(
-                                "onboard-voice-download",
-                                format!("Download ({size_mb})"),
-                                Some(IconName::ArrowDown),
-                                false,
-                                palette,
-                                on_download,
-                            ))
-                        })
-                        .when(voice_ui.downloading, |row| {
-                            row.child(onboarding_pill_btn(
-                                "onboard-voice-cancel",
-                                "Cancel",
-                                Some(IconName::Close),
-                                false,
-                                palette,
-                                on_cancel,
-                            ))
-                        }),
+                .child(div().text_size(px(12.0)).text_color(palette.text_muted).child(
+                    format!(
+                        "{PARAKEET_TDT_V3_DISPLAY_NAME} ({size_mb}). Dictate directly into the composer with zero cloud audio; you can download later in Settings -> Voice."
+                    ),
+                ))
+                .when_some(
+                    voice_ui.downloading.then_some(ratio.unwrap_or(0.05)),
+                    |col, r| {
+                        col.child(
+                            div()
+                                .h(px(4.0))
+                                .w_full()
+                                .rounded_full()
+                                .bg(palette.row_selected)
+                                .overflow_hidden()
+                                .child(
+                                    div()
+                                        .h_full()
+                                        .rounded_full()
+                                        .bg(palette.accent)
+                                        .w(relative(r)),
+                                ),
+                        )
+                    },
                 ),
-        )
-        .child(div().text_xs().text_color(palette.text_muted).child(
-            format!(
-                "{PARAKEET_TDT_V3_DISPLAY_NAME} ({size_mb}). Dictate directly into the composer with zero cloud audio; you can skip now and download later in Settings -> Voice."
-            ),
-        ))
-        .when_some(
-            voice_ui.downloading.then_some(ratio.unwrap_or(0.05)),
-            |col, r| {
-                col.child(
-                    div()
-                        .h(px(5.0))
-                        .w_full()
-                        .rounded_full()
-                        .bg(palette.row_selected)
-                        .overflow_hidden()
-                        .child(
-                            div()
-                                .h_full()
-                                .rounded_full()
-                                .bg(palette.accent)
-                                .w(relative(r)),
-                        ),
-                )
-            },
         )
         .into_any_element()
 }
@@ -273,13 +264,13 @@ pub(crate) fn onboarding_pill_btn(
     h_flex()
         .id(id.into())
         .h(px(28.0))
-        .px_2p5()
+        .px(px(10.0))
         .gap(px(5.0))
         .items_center()
         .flex_shrink_0()
         .whitespace_nowrap()
-        .rounded(px(8.0))
-        .text_xs()
+        .rounded(px(7.0))
+        .text_size(px(12.0))
         .font_medium()
         .text_color(fg)
         .cursor_pointer()

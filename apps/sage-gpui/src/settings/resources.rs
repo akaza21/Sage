@@ -1,4 +1,5 @@
-//! Live async process-tree telemetry and workbench runtime counters (`Resources`).
+//! Live async process-tree telemetry and workbench runtime counters (`Resources`),
+//! paired with a visibility-gated 3-second auto-poll indicator.
 
 use gpui::{
     AnyElement, Context, Hsla, IntoElement, ParentElement, SharedString, Styled, div,
@@ -10,8 +11,10 @@ use sage_resource_monitor::{
 };
 
 use super::SettingsView;
+use super::probes::RESOURCES_AUTO_POLL_INTERVAL_SECS;
 use super::ui::{
-    action_button, format_mb, metric_tile, page_header_with_actions, subcard, utilization_bar,
+    card_row, card_section, card_surface, divider, format_mb, icon_action_button, linear_card,
+    metric_tile, page_header_with_actions, utilization_bar,
 };
 use crate::theme::SagePalette;
 
@@ -27,27 +30,54 @@ pub(super) fn render_resources(
         let s = view.state.read(cx);
         (s.editor_tabs.len(), s.chat_pages.len())
     };
+
+    let live_pill = h_flex()
+        .h(px(28.0))
+        .px(px(10.0))
+        .gap(px(6.0))
+        .items_center()
+        .rounded_full()
+        .bg(card_surface(palette))
+        .border_1()
+        .border_color(palette.hairline)
+        .child(
+            div()
+                .size(px(6.0))
+                .rounded_full()
+                .bg(if view.is_resources_auto_poll_active() {
+                    palette.success
+                } else {
+                    palette.text_muted
+                }),
+        )
+        .child(
+            div()
+                .text_size(px(11.5))
+                .font_medium()
+                .text_color(palette.text_secondary)
+                .child(format!("Live · {RESOURCES_AUTO_POLL_INTERVAL_SECS}s")),
+        );
+
     let header = page_header_with_actions(
         "Resources",
-        "Live async process-tree memory, child harnesses, and workbench runtime counts.",
+        "Live process-tree memory, child harnesses, and workbench runtime counters.",
         palette,
-        action_button(
-            "refresh-resources",
-            if view.resources_loading {
-                "Sampling..."
-            } else {
-                "Refresh"
-            },
-            IconName::RefreshCw,
-            view.resources_loading,
-            palette,
-            cx.listener(|this, _, _, cx| this.refresh_resources(cx)),
-        ),
+        h_flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(live_pill)
+            .child(icon_action_button(
+                "refresh-resources",
+                IconName::RefreshCw,
+                view.resources_loading,
+                palette,
+                cx.listener(|this, _, _, cx| this.refresh_resources(cx)),
+            )),
     );
 
     let runtime_counts = h_flex()
         .flex_wrap()
-        .gap_3()
+        .gap(px(10.0))
         .child(metric_tile(
             "Open Editor Tabs",
             open_tabs.to_string(),
@@ -72,25 +102,42 @@ pub(super) fn render_resources(
 
     let Some(snapshot) = view.resource_snapshot.as_ref() else {
         return v_flex()
-            .gap_5()
+            .gap(px(24.0))
             .child(header)
-            .child(runtime_counts)
+            .child(card_section(
+                "Workbench Runtime",
+                Some("Active tabs, hydrated chat pages, and integrated terminals."),
+                runtime_counts,
+                palette,
+            ))
             .child(
-                subcard(palette).child(
-                    div()
-                        .text_sm()
-                        .text_color(palette.text_muted)
-                        .child("Collecting live process telemetry on background executor..."),
+                linear_card(palette).child(
+                    card_row().child(
+                        div()
+                            .text_size(px(12.5))
+                            .text_color(palette.text_muted)
+                            .child("Collecting live process telemetry on background executor..."),
+                    ),
                 ),
             )
             .into_any_element();
     };
 
     v_flex()
-        .gap_5()
+        .gap(px(24.0))
         .child(header)
-        .child(runtime_counts)
-        .child(render_summary(snapshot, palette, &mono))
+        .child(card_section(
+            "Workbench Runtime",
+            Some("Active tabs, hydrated chat pages, and integrated terminals."),
+            runtime_counts,
+            palette,
+        ))
+        .child(card_section(
+            "Memory & CPU",
+            Some("Sampled asynchronously off the UI thread while this page is open."),
+            render_summary(snapshot, palette, &mono),
+            palette,
+        ))
         .child(render_categories(snapshot, palette, &mono))
         .child(render_top_processes(snapshot, palette, &mono))
         .into_any_element()
@@ -103,7 +150,7 @@ fn render_summary(
 ) -> AnyElement {
     h_flex()
         .flex_wrap()
-        .gap_3()
+        .gap(px(10.0))
         .child(metric_tile(
             "Sage RSS",
             format_mb(snapshot.all.current_rss_bytes),
@@ -148,32 +195,30 @@ fn render_categories(
         ),
     ];
 
-    subcard(palette)
-        .gap_2()
-        .child(
-            div()
-                .text_xs()
-                .font_semibold()
-                .text_color(palette.text_secondary)
-                .child("Category Breakdown"),
-        )
-        .children(rows.into_iter().map(|(label, agg, bar_color)| {
-            let ratio = (agg.current_rss_bytes as f32 / total_rss).clamp(0.0, 1.0);
-            v_flex()
-                .gap_1()
+    let mut card = linear_card(palette);
+    for (idx, (label, agg, bar_color)) in rows.into_iter().enumerate() {
+        if idx > 0 {
+            card = card.child(divider(palette));
+        }
+        let ratio = (agg.current_rss_bytes as f32 / total_rss).clamp(0.0, 1.0);
+        card = card.child(
+            card_row()
+                .gap(px(7.0))
                 .child(
                     h_flex()
                         .justify_between()
                         .items_center()
+                        .gap_2()
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(px(12.5))
+                                .font_medium()
                                 .text_color(palette.text_primary)
                                 .child(format!("{label} ({})", agg.process_count)),
                         )
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(px(12.0))
                                 .font_family(mono.clone())
                                 .text_color(palette.text_secondary)
                                 .child(format!(
@@ -183,9 +228,17 @@ fn render_categories(
                                 )),
                         ),
                 )
-                .child(utilization_bar(ratio, bar_color, palette))
-        }))
-        .into_any_element()
+                .child(utilization_bar(ratio, bar_color, palette)),
+        );
+    }
+
+    card_section(
+        "Category Breakdown",
+        Some("Memory share across the main GPUI shell, child harnesses, and lazy Preview."),
+        card,
+        palette,
+    )
+    .into_any_element()
 }
 
 fn render_top_processes(
@@ -197,29 +250,34 @@ fn render_top_processes(
     procs.sort_by_key(|p| std::cmp::Reverse(p.rss_bytes));
     procs.truncate(MAX_DISPLAY_PROCESSES);
     let max_rss = procs.first().map_or(1, |p| p.rss_bytes.max(1)) as f32;
+    let count = procs.len();
 
-    subcard(palette)
-        .gap_2()
-        .child(
-            div()
-                .text_xs()
-                .font_semibold()
-                .text_color(palette.text_secondary)
-                .child(format!("Top Processes (showing {})", procs.len())),
-        )
-        .when(procs.is_empty(), |el| {
-            el.child(
+    let mut card = linear_card(palette).when(procs.is_empty(), |el| {
+        el.child(
+            card_row().child(
                 div()
-                    .text_xs()
+                    .text_size(px(12.5))
                     .text_color(palette.text_muted)
                     .child("No active processes reported."),
-            )
-        })
-        .children(procs.into_iter().map(|proc_item| {
-            let ratio = (proc_item.rss_bytes as f32 / max_rss).clamp(0.0, 1.0);
-            render_process_row(proc_item, ratio, palette, mono)
-        }))
-        .into_any_element()
+            ),
+        )
+    });
+
+    for (idx, proc_item) in procs.into_iter().enumerate() {
+        if idx > 0 {
+            card = card.child(divider(palette));
+        }
+        let ratio = (proc_item.rss_bytes as f32 / max_rss).clamp(0.0, 1.0);
+        card = card.child(render_process_row(proc_item, ratio, palette, mono));
+    }
+
+    card_section(
+        format!("Top Processes ({count})"),
+        Some("Highest resident memory consumers in Sage's process tree."),
+        card,
+        palette,
+    )
+    .into_any_element()
 }
 
 fn render_process_row(
@@ -228,9 +286,8 @@ fn render_process_row(
     palette: SagePalette,
     mono: &SharedString,
 ) -> AnyElement {
-    v_flex()
-        .gap_1()
-        .py_1()
+    card_row()
+        .gap(px(6.0))
         .child(
             h_flex()
                 .items_center()
@@ -239,11 +296,11 @@ fn render_process_row(
                 .child(
                     h_flex()
                         .items_center()
-                        .gap_2()
+                        .gap(px(8.0))
                         .min_w_0()
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(px(12.5))
                                 .font_medium()
                                 .text_color(palette.text_primary)
                                 .truncate()
@@ -251,7 +308,7 @@ fn render_process_row(
                         )
                         .child(
                             div()
-                                .text_xs()
+                                .text_size(px(11.5))
                                 .font_family(mono.clone())
                                 .text_color(palette.text_muted)
                                 .child(format!("PID {}", proc_item.pid)),
@@ -259,17 +316,17 @@ fn render_process_row(
                         .child(
                             div()
                                 .px(px(6.0))
-                                .py(px(1.0))
-                                .rounded_sm()
+                                .py(px(1.5))
+                                .rounded(px(4.0))
                                 .bg(palette.row_selected)
-                                .text_xs()
+                                .text_size(px(11.0))
                                 .text_color(palette.text_secondary)
                                 .child(category_label(proc_item.category)),
                         ),
                 )
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(px(12.0))
                         .font_family(mono.clone())
                         .text_color(palette.text_secondary)
                         .flex_shrink_0()

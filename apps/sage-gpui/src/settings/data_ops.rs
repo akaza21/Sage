@@ -1,4 +1,4 @@
-//! Archived chats card and off-UI-thread stale/archived cleanup actions for `settings/data_page.rs`.
+//! Archived chats card and off-UI-thread restore/delete actions for `settings/data_page.rs`.
 
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, div,
@@ -7,7 +7,10 @@ use gpui::{
 use gpui_component::{IconName, StyledExt as _, h_flex, v_flex};
 
 use super::SettingsView;
-use super::ui::{action_button, divider, segment_pill, status_badge, subcard};
+use super::ui::{
+    action_button, card_row, divider, linear_card, segment_pill, status_badge,
+    subsection_header_with_right,
+};
 use crate::theme::SagePalette;
 
 const ARCHIVED_PAGE_SIZE: usize = 50;
@@ -81,28 +84,9 @@ pub(super) fn render_archived_chats_card(
         .collect();
     let busy = view.archived_busy;
 
-    subcard(palette)
-        .gap_2p5()
-        .child(
-            h_flex()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_semibold()
-                        .text_color(palette.text_primary)
-                        .child("Archived Chats"),
-                )
-                .child(status_badge(
-                    format!("{total} archived"),
-                    palette.row_selected,
-                    palette.text_secondary,
-                )),
-        )
+    let mut card = linear_card(palette)
         .when(scopes.len() > 1, |card| {
-            card.child(h_flex().flex_wrap().gap(px(4.0)).children(
+            card.child(card_row().child(h_flex().flex_wrap().gap(px(4.0)).children(
                 scopes.into_iter().enumerate().map(|(idx, (id, label))| {
                     let active = view.archived_scope == id;
                     segment_pill(
@@ -119,32 +103,36 @@ pub(super) fn render_archived_chats_card(
                         }),
                     )
                 }),
-            ))
+            )))
+            .child(divider(palette))
         })
-        .child(divider(palette))
         .when(slice.is_empty(), |card| {
             card.child(
-                div()
-                    .py_2()
-                    .text_xs()
-                    .text_color(palette.text_muted)
-                    .child("No archived chats in this scope."),
+                card_row().child(
+                    div()
+                        .text_size(px(12.5))
+                        .text_color(palette.text_muted)
+                        .child("No archived chats in this scope."),
+                ),
             )
-        })
-        .children(
-            slice
-                .into_iter()
-                .enumerate()
-                .map(|(idx, row)| render_archived_row(row, page, idx, view, busy, palette, cx)),
-        )
-        .when(total_pages > 1, |card| {
-            card.child(divider(palette)).child(
+        });
+
+    for (idx, row) in slice.into_iter().enumerate() {
+        if idx > 0 {
+            card = card.child(divider(palette));
+        }
+        card = card.child(render_archived_row(row, page, idx, view, busy, palette, cx));
+    }
+
+    if total_pages > 1 {
+        card = card.child(divider(palette)).child(
+            card_row().child(
                 h_flex()
                     .items_center()
                     .justify_between()
                     .child(
                         div()
-                            .text_xs()
+                            .text_size(px(12.0))
                             .text_color(palette.text_muted)
                             .child(format!("Page {} of {total_pages}", page + 1)),
                     )
@@ -175,8 +163,27 @@ pub(super) fn render_archived_chats_card(
                                 }),
                             )),
                     ),
-            )
-        })
+            ),
+        );
+    }
+
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .gap(px(10.0))
+        .child(subsection_header_with_right(
+            "Archived Chats",
+            Some(
+                "Restore archived conversations to your sidebar or delete them permanently.".into(),
+            ),
+            status_badge(
+                format!("{total} archived"),
+                palette.row_selected,
+                palette.text_secondary,
+            ),
+            palette,
+        ))
+        .child(card)
         .into_any_element()
 }
 
@@ -198,20 +205,20 @@ fn render_archived_row(
 
     h_flex()
         .id(SharedString::from(format!("arch-row-{page}-{idx}")))
+        .w_full()
+        .px(px(16.0))
+        .py(px(11.0))
         .items_center()
         .justify_between()
-        .gap_2()
-        .when(idx > 0, |el| {
-            el.pt_2().border_t_1().border_color(palette.hairline)
-        })
+        .gap_3()
         .child(
             v_flex()
                 .flex_1()
                 .min_w_0()
-                .gap(px(1.0))
+                .gap(px(2.0))
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(px(13.0))
                         .font_medium()
                         .text_color(palette.text_primary)
                         .truncate()
@@ -223,7 +230,7 @@ fn render_archived_row(
                 )
                 .child(
                     div()
-                        .text_xs()
+                        .text_size(px(12.0))
                         .text_color(palette.text_muted)
                         .truncate()
                         .child(row.project_name),

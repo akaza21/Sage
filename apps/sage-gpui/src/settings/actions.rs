@@ -30,6 +30,11 @@ pub fn is_settings_visible(state: &WorkbenchState) -> bool {
     }
 }
 
+/// Pure lifecycle gate for the 3-second Resources telemetry auto-poll loop.
+pub fn should_poll_resources(state: &WorkbenchState, active_section: SettingsSection) -> bool {
+    is_settings_visible(state) && active_section == SettingsSection::Resources
+}
+
 pub(super) fn harness_signature(harnesses: &[HarnessDefinition]) -> Vec<HarnessSignatureKey> {
     harnesses
         .iter()
@@ -46,6 +51,29 @@ pub(super) fn harness_signature(harnesses: &[HarnessDefinition]) -> Vec<HarnessS
 }
 
 impl SettingsView {
+    pub(super) fn close_settings_view(&mut self, cx: &mut Context<Self>) {
+        self.stop_resources_auto_poll();
+        self.state.update(cx, |s, cx| match s.window_mode {
+            WorkbenchWindowMode::Agent => {
+                if matches!(s.overlay, Some(ActiveOverlay::SettingsModal)) {
+                    s.overlay = None;
+                    cx.notify();
+                }
+            }
+            WorkbenchWindowMode::Editor => {
+                let sid = s
+                    .editor_tabs
+                    .iter()
+                    .find(|t| matches!(t.kind, EditorTabKind::Settings))
+                    .map(|t| t.id.clone());
+                match sid {
+                    Some(id) => s.close_editor_tab(&id, cx),
+                    None => s.set_window_mode(WorkbenchWindowMode::Agent, cx),
+                }
+            }
+        });
+    }
+
     pub(super) fn select_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
         self.active_section = section;
         self.confirm_delete_pinned = None;
@@ -53,6 +81,7 @@ impl SettingsView {
         self.confirm_delete_credential = None;
         self.confirm_delete_all_passwords = false;
         self.confirm_delete_archived = None;
+        self.sync_resources_auto_poll(cx);
         match section {
             SettingsSection::Harnesses | SettingsSection::Chats => {
                 let (rt, current_harness, sig) = {
@@ -139,6 +168,7 @@ impl SettingsView {
         let visible = is_settings_visible(self.state.read(cx));
         if !visible {
             self.was_visible = false;
+            self.stop_resources_auto_poll();
             return;
         }
         let just_opened = !self.was_visible;
@@ -217,6 +247,7 @@ impl SettingsView {
             }
             _ => {}
         }
+        self.sync_resources_auto_poll(cx);
         cx.notify();
     }
 
@@ -246,6 +277,7 @@ impl SettingsView {
             .runtime
             .spawn_refresh_harnesses_and_caches();
         self.push_pw_toast("Refreshing harness discovery and caches…", false, cx);
+        self.sync_resources_auto_poll(cx);
         cx.notify();
     }
 
@@ -294,13 +326,23 @@ impl SettingsView {
             cx.notify();
         });
         cx.notify();
+        self.spawn_default_model_probe(runtime, harness_id, effort, seq, cx);
+    }
 
-        let probe_runtime = runtime.clone();
-        let probe_harness = harness_id.clone();
+    fn spawn_default_model_probe(
+        &mut self,
+        runtime: crate::runtime::BackendRuntime,
+        harness_id: String,
+        effort: Option<String>,
+        seq: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let probe_rt = runtime.clone();
+        let probe_hid = harness_id.clone();
         self.models_task = Some(cx.spawn(async move |this, cx| {
             let models = cx
                 .background_executor()
-                .spawn(async move { probe_runtime.models_for_harness(&probe_harness) })
+                .spawn(async move { probe_rt.models_for_harness(&probe_hid) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.models_seq != seq {
@@ -325,72 +367,17 @@ impl SettingsView {
                     }
                     cx.notify();
                 });
-                if let Some(model_id) = persist_model {
-                    let res = runtime.settings().set_new_chat_defaults(NewChatDefaults {
+                if let Some(model_id) = persist_model
+                    && let Err(err) = runtime.settings().set_new_chat_defaults(NewChatDefaults {
                         harness_id: Some(harness_id),
                         model_id: Some(model_id),
                         effort,
-                    });
-                    if let Err(err) = res {
-                        this.push_pw_toast(
-                            format!("Failed to save default model: {err}"),
-                            true,
-                            cx,
-                        );
-                    }
+                    })
+                {
+                    this.push_pw_toast(format!("Failed to save default model: {err}"), true, cx);
                 }
                 cx.notify();
             });
         }));
-    }
-
-    pub(super) fn select_default_model(&mut self, model_id: String, cx: &mut Context<Self>) {
-        let (runtime, harness_id, effort) = {
-            let s = self.state.read(cx);
-            (
-                s.runtime.clone(),
-                s.selected_harness_id.clone(),
-                s.selected_effort.clone(),
-            )
-        };
-        self.state.update(cx, |s, cx| {
-            let chat_key = s.active_chat_key();
-            s.select_model_for_chat(&chat_key, model_id.clone(), cx);
-        });
-        if let Some(harness_id) = harness_id {
-            let res = runtime.settings().set_new_chat_defaults(NewChatDefaults {
-                harness_id: Some(harness_id),
-                model_id: Some(model_id),
-                effort,
-            });
-            if let Err(err) = res {
-                self.push_pw_toast(format!("Failed to save default model: {err}"), true, cx);
-            }
-        }
-    }
-
-    pub(super) fn select_default_effort(&mut self, effort: Option<String>, cx: &mut Context<Self>) {
-        let (runtime, harness_id, model_id) = {
-            let s = self.state.read(cx);
-            (
-                s.runtime.clone(),
-                s.selected_harness_id.clone(),
-                s.selected_model_id.clone(),
-            )
-        };
-        self.state.update(cx, |s, cx| {
-            let chat_key = s.active_chat_key();
-            s.select_effort_for_chat(&chat_key, effort.clone(), cx);
-        });
-        if let Some(harness_id) = harness_id {
-            let res = runtime.settings().set_new_chat_defaults(NewChatDefaults {
-                harness_id: Some(harness_id),
-                model_id,
-                effort,
-            });
-            if let Err(err) = res {
-                self.push_pw_toast(format!("Failed to save default effort: {err}"), true, cx);
-            }
-        }
     }
 }

@@ -1,15 +1,16 @@
-//! Paseo-inspired 3-step Welcome & Initial Setup wizard:
-//! Step 1 (Welcome & Look), Step 2 (Harnesses), Step 3 (Workspace, Voice & Launch).
+//! 3-step Welcome & Initial Setup wizard in calm Linear visual grammar:
+//! Step 1 (Welcome & Theme), Step 2 (Harnesses), Step 3 (Workspace, Voice & Launch).
 
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement as _, Render, Styled as _, Subscription, Task, Window, px, relative,
+    MouseButton, ParentElement as _, Render, Styled as _, Subscription, Task, Window, div, px,
+    relative,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{ActiveTheme as _, v_flex};
 use sage_voice::{VoicePaths, current_ort_runtime_spec, total_disk_bytes};
-use sage_workbench_store::{UiAppearance, UiTheme};
+use sage_workbench_store::UiAppearance;
 
 use super::onboarding_cards::{
     OnboardingVoiceProbe, render_capability_grid, render_harness_row, render_voice_launch_card,
@@ -20,11 +21,9 @@ use crate::settings::onboarding_theme_card::{
     render_device_card, render_harnesses_step_header, render_theme_preview_card,
     render_workspace_card, sort_onboarding_harnesses,
 };
-use crate::settings::{OnboardingStep, is_harness_visible_in_settings};
+use crate::settings::{CuratedTheme, OnboardingStep, is_harness_visible_in_settings};
 use crate::state::{SettingsSection, WorkbenchState};
-use crate::theme::{
-    AccentSwatch, DarkThemePreset, SagePalette, apply_sage_theme_preset, sync_appearance_tokens,
-};
+use crate::theme::{SagePalette, apply_sage_theme_preset, sync_appearance_tokens};
 
 pub(super) struct OnboardingView {
     state: Entity<WorkbenchState>,
@@ -120,39 +119,30 @@ impl OnboardingView {
         }));
     }
 
-    fn apply_theme_and_preset(
+    fn apply_curated_theme(
         &mut self,
-        theme: UiTheme,
-        preset: DarkThemePreset,
+        curated: CuratedTheme,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.state.update(cx, |s, cx| {
-            s.set_theme_and_preset(theme, preset, Some(window), cx);
-        });
-        if let Ok(app) = self.state.read(cx).runtime.settings().ui_appearance() {
-            sync_appearance_tokens(&app);
-            self.ui_appearance = app;
-        }
-        cx.notify();
-    }
-
-    fn apply_accent(&mut self, swatch: AccentSwatch, window: &mut Window, cx: &mut Context<Self>) {
-        let (runtime, theme, preset) = {
-            let s = self.state.read(cx);
-            (s.runtime.clone(), s.theme, s.dark_preset)
-        };
+        let runtime = self.state.read(cx).runtime.clone();
         let mut next = runtime
             .settings()
             .ui_appearance()
             .unwrap_or_else(|_| self.ui_appearance.clone());
-        next.dark_theme.accent = swatch.dark_hex.to_owned();
-        next.light_theme.accent = swatch.light_hex.to_owned();
+        next.theme = curated.ui_theme;
+        next.dark_theme.preset = curated.dark_preset.as_preset_str().to_owned();
+        next.dark_theme.accent = curated.dark_accent_hex.to_owned();
+        next.light_theme.accent = curated.light_accent_hex.to_owned();
         if let Ok(saved) = runtime.settings().set_ui_appearance(next) {
             sync_appearance_tokens(&saved);
             self.ui_appearance = saved;
-            apply_sage_theme_preset(theme, preset, Some(window), cx);
-            self.state.update(cx, |_, cx| cx.notify());
+            self.state.update(cx, |s, cx| {
+                s.theme = curated.ui_theme;
+                s.dark_preset = curated.dark_preset;
+                apply_sage_theme_preset(curated.ui_theme, curated.dark_preset, Some(window), cx);
+                cx.notify();
+            });
             cx.notify();
         }
     }
@@ -183,31 +173,20 @@ impl OnboardingView {
             let s = self.state.read(cx);
             (s.theme, s.dark_preset)
         };
-        let accent_hex = if palette.is_dark {
-            self.ui_appearance.dark_theme.accent.as_str()
-        } else {
-            self.ui_appearance.light_theme.accent.as_str()
-        };
         let view_theme = cx.entity().downgrade();
-        let view_accent = cx.entity().downgrade();
 
         v_flex()
-            .gap_4()
+            .gap(px(18.0))
             .child(render_welcome_hero(palette))
             .child(render_capability_grid(palette))
             .child(render_theme_preview_card(
                 active_theme,
                 dark_preset,
-                accent_hex,
+                &self.ui_appearance.dark_theme.accent,
                 palette,
-                move |theme, preset, win, cx| {
+                move |curated, win, cx| {
                     let _ = view_theme.update(cx, |this, cx| {
-                        this.apply_theme_and_preset(theme, preset, win, cx);
-                    });
-                },
-                move |swatch, win, cx| {
-                    let _ = view_accent.update(cx, |this, cx| {
-                        this.apply_accent(swatch, win, cx);
+                        this.apply_curated_theme(curated, win, cx);
                     });
                 },
             ))
@@ -230,8 +209,43 @@ impl OnboardingView {
             .filter(|h| h.install_state == "available")
             .count();
 
+        let card_bg = if palette.is_dark {
+            palette.raised
+        } else {
+            palette.subcard
+        };
+        let mut list_card = v_flex()
+            .id("onboard-harness-list")
+            .max_h(px(340.0))
+            .rounded(px(10.0))
+            .bg(card_bg)
+            .border_1()
+            .border_color(palette.hairline)
+            .overflow_hidden()
+            .overflow_y_scrollbar();
+
+        for (idx, h) in harnesses.iter().enumerate() {
+            if idx > 0 {
+                list_card = list_card.child(div().h(px(1.0)).w_full().bg(palette.hairline));
+            }
+            let is_default = selected_id.as_deref() == Some(h.id.as_str());
+            let enabled = self.ui_appearance.is_harness_enabled(&h.id);
+            let toggle_id = h.id.clone();
+            list_card = list_card.child(render_harness_row(
+                h,
+                enabled,
+                is_default,
+                palette,
+                &mono,
+                &self.state,
+                cx.listener(move |this, _, _, cx| {
+                    this.toggle_harness_enabled(toggle_id.clone(), cx);
+                }),
+            ));
+        }
+
         v_flex()
-            .gap_3()
+            .gap(px(14.0))
             .child(render_harnesses_step_header(
                 ready_count,
                 palette,
@@ -252,29 +266,7 @@ impl OnboardingView {
                     });
                 }),
             ))
-            .child(
-                v_flex()
-                    .id("onboard-harness-list")
-                    .max_h(px(330.0))
-                    .gap_2()
-                    .overflow_y_scrollbar()
-                    .children(harnesses.iter().map(|h| {
-                        let is_default = selected_id.as_deref() == Some(h.id.as_str());
-                        let enabled = self.ui_appearance.is_harness_enabled(&h.id);
-                        let toggle_id = h.id.clone();
-                        render_harness_row(
-                            h,
-                            enabled,
-                            is_default,
-                            palette,
-                            &mono,
-                            &self.state,
-                            cx.listener(move |this, _, _, cx| {
-                                this.toggle_harness_enabled(toggle_id.clone(), cx);
-                            }),
-                        )
-                    })),
-            )
+            .child(list_card)
             .into_any_element()
     }
 
@@ -288,7 +280,7 @@ impl OnboardingView {
             )
         };
         v_flex()
-            .gap_3()
+            .gap(px(14.0))
             .child(render_voice_launch_card(
                 self.voice_probe,
                 &voice_ui,
@@ -374,11 +366,11 @@ impl Render for OnboardingView {
         );
 
         v_flex()
-            .w(px(690.0))
+            .w(px(700.0))
             .max_w(relative(0.94))
             .max_h(relative(0.88))
-            .rounded(px(16.0))
-            .bg(palette.popover)
+            .rounded(px(14.0))
+            .bg(palette.card)
             .border_1()
             .border_color(palette.hairline_strong)
             .shadow_lg()
@@ -386,16 +378,19 @@ impl Render for OnboardingView {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(header)
             .child(
-                v_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scrollbar()
-                    .p_5()
-                    .child(match current {
-                        OnboardingStep::Welcome => self.render_step_welcome(palette, cx),
-                        OnboardingStep::Harnesses => self.render_step_harnesses(palette, cx),
-                        OnboardingStep::Launch => self.render_step_launch(palette, cx),
-                    }),
+                v_flex().flex_1().min_h_0().py(px(6.0)).pr(px(4.0)).child(
+                    v_flex()
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scrollbar()
+                        .px(px(22.0))
+                        .py(px(16.0))
+                        .child(match current {
+                            OnboardingStep::Welcome => self.render_step_welcome(palette, cx),
+                            OnboardingStep::Harnesses => self.render_step_harnesses(palette, cx),
+                            OnboardingStep::Launch => self.render_step_launch(palette, cx),
+                        }),
+                ),
             )
             .child(footer)
     }

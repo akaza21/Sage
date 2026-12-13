@@ -7,6 +7,7 @@ mod browser_ops;
 mod chats_page;
 mod chats_titles;
 mod chats_transcript;
+mod curated_themes;
 mod custom_acp;
 mod data_ops;
 mod data_page;
@@ -30,10 +31,14 @@ mod resources;
 mod sections;
 mod shortcuts;
 mod ui;
+mod ui_controls;
 mod ui_metrics;
 mod voice;
 
-pub use self::actions::is_settings_visible;
+pub use self::actions::{is_settings_visible, should_poll_resources};
+pub use self::curated_themes::{
+    CURATED_THEMES, CuratedTheme, active_curated_theme_id, curated_theme_by_id,
+};
 pub use self::harness_actions::{join_multiline_args, parse_multiline_args};
 pub use self::harness_readiness::{
     HarnessCardState, HarnessReadinessGroup, card_status_summary, classify_harness_readiness,
@@ -41,6 +46,7 @@ pub use self::harness_readiness::{
     readiness_group, visible_harnesses_grouped,
 };
 pub use self::onboarding_flow::OnboardingStep;
+pub use self::probes::RESOURCES_AUTO_POLL_INTERVAL_SECS;
 pub use self::shortcuts::{EDITOR_SHORTCUTS, TERMINAL_SHORTCUTS, WORKBENCH_SHORTCUTS};
 
 use gpui::{
@@ -48,7 +54,7 @@ use gpui::{
 };
 use gpui_component::{
     h_flex,
-    input::{InputEvent, InputState, TextareaState},
+    input::{InputState, TextareaState},
     scroll::ScrollableElement as _,
     v_flex,
 };
@@ -117,6 +123,7 @@ pub struct SettingsView {
     pub(super) resource_snapshot: Option<ResourceSnapshot>,
     pub(super) active_terminals: usize,
     pub(super) resources_loading: bool,
+    pub(super) resource_poll_gen: u64,
     pub(super) browser_prefs: BrowserPreferences,
     pub(super) browser_dev_mode: bool,
     pub(super) pinned_apps: Vec<PinnedAppRecord>,
@@ -152,6 +159,7 @@ pub struct SettingsView {
     pub(super) passwords_seq: u64,
     pub(super) models_task: Option<Task<()>>,
     pub(super) resource_task: Option<Task<()>>,
+    pub(super) resource_poll_task: Option<Task<()>>,
     pub(super) pinned_apps_task: Option<Task<()>>,
     pub(super) voice_task: Option<Task<()>>,
     pub(super) passwords_load_task: Option<Task<()>>,
@@ -168,6 +176,8 @@ impl SettingsView {
         };
         crate::theme::sync_appearance_tokens(&snap.ui_appearance);
         crate::theme::apply_sage_theme_preset(init_theme, init_preset, Some(window), cx);
+        let inputs = SettingsInputs::new(&snap.device_name, window, cx);
+        let subscriptions = self::init::build_settings_subscriptions(&state, &inputs, window, cx);
         let SettingsInputs {
             search_input,
             device_name_input,
@@ -178,77 +188,7 @@ impl SettingsView {
             custom_acp_exe_input,
             custom_acp_args_input,
             custom_acp_env_input,
-        } = SettingsInputs::new(&snap.device_name, window, cx);
-
-        let subscriptions = vec![
-            cx.subscribe_in(
-                &device_name_input,
-                window,
-                |_, _, ev: &InputEvent, _, cx| {
-                    if matches!(ev, InputEvent::Change) {
-                        cx.notify();
-                    }
-                },
-            ),
-            cx.subscribe_in(&search_input, window, |this, _, ev: &InputEvent, _, cx| {
-                if matches!(ev, InputEvent::Change) {
-                    let query = this.search_input.read(cx).value().to_string();
-                    if !section_matches_query(this.active_section, &query)
-                        && let Some(first) = ALL_SECTIONS
-                            .into_iter()
-                            .find(|sec| section_matches_query(*sec, &query))
-                    {
-                        this.select_section(first, cx);
-                        return;
-                    }
-                    cx.notify();
-                }
-            }),
-            cx.subscribe_in(
-                &password_search_input,
-                window,
-                |this, _, ev: &InputEvent, _, cx| {
-                    if matches!(ev, InputEvent::Change)
-                        && this.active_section == SettingsSection::Passwords
-                    {
-                        this.refresh_passwords_overview(cx);
-                    }
-                },
-            ),
-            cx.subscribe_in(
-                &harness_bin_input,
-                window,
-                |this, _, ev: &InputEvent, _, cx| {
-                    if matches!(ev, InputEvent::Change) {
-                        if this.harness_verify_result.is_some() || this.harness_verifying {
-                            this.verify_seq = this.verify_seq.wrapping_add(1);
-                            this.harness_verifying = false;
-                            this.harness_verify_result = None;
-                            this.verify_task = None;
-                        }
-                        cx.notify();
-                    }
-                },
-            ),
-            cx.subscribe_in(
-                &harness_cfg_input,
-                window,
-                |_, _, ev: &InputEvent, _, cx| {
-                    if matches!(ev, InputEvent::Change) {
-                        cx.notify();
-                    }
-                },
-            ),
-            cx.observe(&state, |this, _, cx| this.sync_for_state_change(cx)),
-            cx.on_app_quit(|this, cx| {
-                this.state
-                    .read(cx)
-                    .runtime
-                    .passwords()
-                    .clear_clipboard_on_exit();
-                async {}
-            }),
-        ];
+        } = inputs;
 
         let mut view = Self {
             state,
@@ -296,6 +236,7 @@ impl SettingsView {
             resource_snapshot: None,
             active_terminals: 0,
             resources_loading: false,
+            resource_poll_gen: 0,
             browser_prefs: snap.browser_prefs,
             browser_dev_mode: snap.browser_dev_mode,
             pinned_apps: Vec::new(),
@@ -331,6 +272,7 @@ impl SettingsView {
             passwords_seq: 0,
             models_task: None,
             resource_task: None,
+            resource_poll_task: None,
             pinned_apps_task: None,
             voice_task: None,
             passwords_load_task: None,
@@ -340,8 +282,22 @@ impl SettingsView {
         };
         if snap.visible && snap.section != SettingsSection::Appearance {
             view.select_section(snap.section, cx);
+        } else {
+            view.sync_resources_auto_poll(cx);
         }
         view
+    }
+
+    pub fn active_section(&self) -> SettingsSection {
+        self.active_section
+    }
+
+    pub fn is_resources_auto_poll_active(&self) -> bool {
+        self.resource_poll_task.is_some()
+    }
+
+    pub fn select_section_for_test(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
+        self.select_section(section, cx);
     }
 }
 
@@ -363,10 +319,7 @@ impl Render for SettingsView {
             .items_start()
             .size_full()
             .min_h_0()
-            .rounded(px(10.0))
             .bg(palette.card)
-            .border_1()
-            .border_color(palette.hairline)
             .overflow_hidden()
             .text_color(palette.text_primary)
             .child(render_settings_nav_rail(
@@ -381,16 +334,25 @@ impl Render for SettingsView {
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .overflow_y_scrollbar()
+                    .bg(palette.card)
+                    .py(px(6.0))
+                    .pr(px(4.0))
                     .child(
                         v_flex()
+                            .flex_1()
+                            .min_h_0()
                             .w_full()
-                            .max_w(px(740.0))
-                            .mx_auto()
-                            .min_w_0()
-                            .px(px(28.0))
-                            .py(px(24.0))
-                            .child(render_section_body(self, display_section, palette, cx)),
+                            .overflow_y_scrollbar()
+                            .child(
+                                v_flex()
+                                    .w_full()
+                                    .max_w(px(680.0))
+                                    .mx_auto()
+                                    .min_w_0()
+                                    .px(px(32.0))
+                                    .py(px(22.0))
+                                    .child(render_section_body(self, display_section, palette, cx)),
+                            ),
                     ),
             )
     }

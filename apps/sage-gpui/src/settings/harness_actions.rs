@@ -40,18 +40,6 @@ impl SettingsView {
         cx.notify();
     }
 
-    pub(super) fn locate_harness_binary(
-        &mut self,
-        harness_id: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.expanded_harness_id.as_deref() != Some(harness_id.as_str()) {
-            self.toggle_harness_config(harness_id, window, cx);
-        }
-        self.browse_harness_binary(window, cx);
-    }
-
     pub(super) fn browse_harness_binary(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let rx = cx.prompt_for_paths(PathPromptOptions {
             files: true,
