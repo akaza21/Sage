@@ -201,12 +201,17 @@ impl StandardAcpRuntime {
                     .values()
                     .any(|intent| intent.bound_to_tool(external_key.as_str())));
             let is_builtin_sage_mcp = category == ToolCategory::Mcp
-                && super::permission::is_tracked_builtin_sage_mcp(
+                && super::builtin_mcp::is_tracked_builtin_sage_mcp(
                     &active.translator,
                     external_key.as_str(),
                 );
             if self.profile.mode_governed_access {
                 match access_mode {
+                    Some(sage_acp_protocol::access_mode::SessionAccessMode::FullAccess)
+                        if self.full_access && self.profile.full_access_arg.is_some() =>
+                    {
+                        false
+                    }
                     Some(sage_acp_protocol::access_mode::SessionAccessMode::Auto) => {
                         unapproved_bound_request
                     }

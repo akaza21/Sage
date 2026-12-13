@@ -25,6 +25,17 @@ impl AcpService {
         command: ActivateSessionCommand,
         project_root: crate::service::registry::BindingProjectRoot,
     ) -> Result<RuntimeOwner, CodexSessionError> {
+        self.activate_head_session_with_full_access(admitted, command, project_root, None)
+            .await
+    }
+
+    pub(in crate::service) async fn activate_head_session_with_full_access(
+        &self,
+        admitted: crate::service::registry::AdmittedBindingRecord<'_>,
+        command: ActivateSessionCommand,
+        project_root: crate::service::registry::BindingProjectRoot,
+        full_access_override: Option<bool>,
+    ) -> Result<RuntimeOwner, CodexSessionError> {
         let command = self.continue_head_session(&admitted, command)?;
         let owner = RuntimeOwner {
             project_id: command.project_id.clone(),
@@ -35,8 +46,14 @@ impl AcpService {
         let deadlines = super::codex_live::deadlines()?;
         {
             let (lane, _claim) = self.claim_activation_lane(&owner, deadlines.1)?;
-            lane.activate_session(admitted, command, project_root, deadlines)
-                .await?;
+            lane.activate_session_with_full_access(
+                admitted,
+                command,
+                project_root,
+                deadlines,
+                full_access_override,
+            )
+            .await?;
         }
         self.restore_session_config(&owner)
             .map_err(|_| CodexSessionError::Recovery)?;

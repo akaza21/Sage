@@ -99,6 +99,13 @@ impl StandardAcpRuntime {
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
         self.config_hydrating = false;
         let target_mode = if self.profile.mode_governed_access {
+            if self.profile.full_access_arg.is_some()
+                && self.full_access
+                    != (access_mode
+                        == sage_acp_protocol::access_mode::SessionAccessMode::FullAccess)
+            {
+                return Err(AdapterRuntimeError::UnsupportedCommand);
+            }
             let mode = sage_acp_core::session_mode(self.profile.binding_id, access_mode)
                 .ok_or(AdapterRuntimeError::UnsupportedCommand)?;
             Some(mode)

@@ -21,6 +21,7 @@ use super::{
     session_ops::negotiate_initialize_capabilities,
 };
 
+mod builtin_mcp;
 mod child;
 mod client_fs;
 mod client_fs_read;

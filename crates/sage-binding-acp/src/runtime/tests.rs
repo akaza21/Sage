@@ -10,6 +10,7 @@ use sage_acp_protocol::{
 
 use crate::test_support::*;
 
+mod agy_access;
 mod pr6_resilience;
 
 fn start_turn(fixture: &mut Fixture) -> u64 {

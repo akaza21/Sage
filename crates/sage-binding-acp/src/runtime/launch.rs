@@ -32,6 +32,11 @@ impl LaunchableRuntime for StandardAcpRuntime {
             std::env::var_os(key)
         })?;
         let mut profile_args = Vec::new();
+        if self.full_access
+            && let Some(flag) = self.profile.full_access_arg
+        {
+            profile_args.push(flag.to_owned());
+        }
         if self.handshake.has_http_or_sse_mcp()
             && let Some(flag) = self.profile.http_mcp_arg
         {

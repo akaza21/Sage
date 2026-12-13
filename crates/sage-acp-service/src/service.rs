@@ -316,6 +316,7 @@ impl AcpService {
         intent: sage_acp_runtime::HostPromptIntent,
     ) -> Result<sage_acp_runtime::HostOutcome, sage_acp_core::PromptSendError<SessionDispatchError>>
     {
+        let intent = self.recycle_for_access_mode_if_needed(binding_id, intent)?;
         self.resolve_session_binding(binding_id)
             .map_err(|_| {
                 sage_acp_core::PromptSendError::not_started(SessionDispatchError::Binding)

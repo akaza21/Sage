@@ -47,6 +47,7 @@ const fn custom_profile(id: &'static str) -> StandardAcpProfile {
         http_mcp_arg: None,
         sandbox_arg: None,
         add_dir_arg: None,
+        full_access_arg: None,
         mode_governed_access: false,
         capability_ceiling: StandardAcpCapabilityCeiling::CUSTOM,
     }

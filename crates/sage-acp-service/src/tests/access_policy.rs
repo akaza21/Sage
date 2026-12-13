@@ -384,14 +384,14 @@ fn pi_offers_workspace_edits_only_with_its_bridge_and_says_why_not() {
 }
 
 #[test]
-fn antigravity_access_modes_govern_native_acp_modes_without_full_access() {
+fn antigravity_access_modes_admit_full_access_and_keep_auto_default() {
     use SessionAccessMode::{AcceptEdits, Ask, Auto, FullAccess, Plan, ReadOnly, WorkspaceWrite};
     let registry = crate::service::registry::BindingRegistry::default();
     assert_eq!(
         governs_session_modes(&registry, "antigravity-acp"),
         Some(true)
     );
-    let wire = serde_json::to_value(access_modes("antigravity-acp", "1.5.19", true)).unwrap();
+    let wire = serde_json::to_value(access_modes("antigravity-acp", "1.5.30", true)).unwrap();
     assert_eq!(
         wire.as_array()
             .unwrap()
@@ -407,14 +407,21 @@ fn antigravity_access_modes_govern_native_acp_modes_without_full_access() {
             (json!("acceptEdits"), json!("accept-edits"), json!(false)),
             (json!("plan"), json!("plan"), json!(false)),
             (json!("auto"), json!("auto"), json!(true)),
+            (json!("fullAccess"), json!("auto"), json!(false)),
         ]
     );
+    let auto_desc = wire[3]["description"].as_str().unwrap();
+    assert!(
+        !auto_desc.contains("OS sandbox"),
+        "Auto description must not claim an OS sandbox when Sage does not pass --sandbox: {auto_desc}"
+    );
+    assert_eq!(wire[4]["label"], "Full access");
     for (mode, native) in [
         (Ask, Some("default")),
         (AcceptEdits, Some("accept-edits")),
         (Plan, Some("plan")),
         (Auto, Some("auto")),
-        (FullAccess, None),
+        (FullAccess, Some("auto")),
         (ReadOnly, None),
         (WorkspaceWrite, None),
     ] {
@@ -424,14 +431,323 @@ fn antigravity_access_modes_govern_native_acp_modes_without_full_access() {
     assert!(lists_mode(&registry, "antigravity-acp", AcceptEdits));
     assert!(lists_mode(&registry, "antigravity-acp", Plan));
     assert!(lists_mode(&registry, "antigravity-acp", Auto));
-    assert!(!lists_mode(&registry, "antigravity-acp", FullAccess));
+    assert!(lists_mode(&registry, "antigravity-acp", FullAccess));
     assert!(!lists_mode(&registry, "antigravity-acp", ReadOnly));
     assert_eq!(
-        effective_mode("antigravity-acp", "1.5.19", None, true),
+        effective_mode("antigravity-acp", "1.5.30", None, true),
         Some(Auto)
     );
     assert_eq!(
-        effective_mode("antigravity-acp", "1.5.19", Some(FullAccess), true),
-        None
+        effective_mode("antigravity-acp", "1.5.30", Some(FullAccess), true),
+        Some(FullAccess)
+    );
+    assert_eq!(
+        turn_mode(
+            "antigravity-acp",
+            "1.5.30",
+            true,
+            Some(FullAccess),
+            Some(Auto)
+        ),
+        Some(FullAccess)
+    );
+    let started = starting_access_modes("antigravity-acp", "1.5.30", true, Some("auto"));
+    let defaults: Vec<_> = started.iter().filter(|mode| mode.fallback).collect();
+    assert_eq!(defaults.len(), 1);
+    assert_eq!(defaults[0].id, Auto);
+}
+
+#[test]
+fn antigravity_service_launch_flag_and_mode_switch_recycle_boundary() {
+    use crate::service::registry::{BindingProjectRoot, BindingRegistry, StandardAcpProjectRoots};
+    use crate::test_support::{ChatCreateStore, ProjectCreateStore, WorkbenchStore, block_on};
+    use sage_acp_protocol::{
+        contract::{
+            ClientIntentId, ProjectGeneration, RuntimeEpoch, SageChatId, SageProjectId, SageRootId,
+            SageTurnId,
+        },
+        intent::BindingId,
+        scheduler::RuntimeOwner,
+    };
+    use sage_acp_runtime::{
+        HostCancelIntent, HostCloseIntent, HostError, HostPromptIntent, NativeRpcCompletionSink,
+        PromptWrite, RuntimeEngine, RuntimeHost,
+    };
+    use sage_acp_store::{
+        ActivateSessionCommand, AdapterTurnCursor, PrepareTurnCommand, StartSessionCommand,
+    };
+    use sage_binding_acp::{ANTIGRAVITY_BINDING_ID, AntigravityBindingRegistration};
+    use sage_project::ProjectRootAuthority;
+    use sage_workbench_store::ProjectRegistryStore;
+    use std::{sync::Arc, time::Instant};
+
+    struct StubIdleEngine {
+        tree: std::sync::Mutex<Option<sage_acp_protocol::scheduler::TreeLease>>,
+    }
+    impl RuntimeEngine for StubIdleEngine {
+        fn activate(&mut self, _: &RuntimeOwner) -> Result<(), HostError> {
+            Ok(())
+        }
+        fn begin_native_rpc(
+            &mut self,
+            _: &sage_acp_core::NativeRpcIntent,
+            _: Instant,
+            completion: NativeRpcCompletionSink,
+        ) -> Result<(), HostError> {
+            completion.complete(Err(HostError::State));
+            Ok(())
+        }
+        fn prepare_prompt(&mut self, _: &HostPromptIntent) -> Result<SageTurnId, HostError> {
+            Err(HostError::State)
+        }
+        fn dispatch_prompt(
+            &mut self,
+            _: &RuntimeOwner,
+            _: &SageTurnId,
+        ) -> Result<PromptWrite, HostError> {
+            Err(HostError::State)
+        }
+        fn retry_prompt(
+            &mut self,
+            _: &RuntimeOwner,
+            _: &SageTurnId,
+        ) -> Result<PromptWrite, HostError> {
+            Err(HostError::State)
+        }
+        fn record_delivery_unknown(
+            &mut self,
+            _: &RuntimeOwner,
+            _: &SageTurnId,
+        ) -> Result<(), HostError> {
+            Err(HostError::State)
+        }
+        fn record_retry_exhausted(
+            &mut self,
+            _: &RuntimeOwner,
+            _: &SageTurnId,
+        ) -> Result<(), HostError> {
+            Err(HostError::State)
+        }
+        fn begin_cancel(&mut self, _: &HostCancelIntent) -> Result<(), HostError> {
+            Err(HostError::State)
+        }
+        fn dispatch_cancel(&mut self, _: &HostCancelIntent) -> Result<(), HostError> {
+            Err(HostError::State)
+        }
+        fn accept_terminal(&mut self, _: &AdapterTurnCursor) -> Result<(), HostError> {
+            Ok(())
+        }
+        fn begin_close(&mut self, _: &HostCloseIntent) -> Result<(), HostError> {
+            Ok(())
+        }
+        fn converge_zero(&mut self, _: &HostCloseIntent) -> Result<(), HostError> {
+            Ok(())
+        }
+        fn finalize_close(&mut self, _: &HostCloseIntent) -> Result<(), HostError> {
+            Ok(())
+        }
+        fn shutdown(&mut self, _: Instant) -> Result<(), HostError> {
+            if let Some(tree) = self.tree.lock().unwrap().take() {
+                let _ = tree.zero_process_converged();
+            }
+            Ok(())
+        }
+    }
+
+    struct StubShutdown;
+    impl sage_acp_runtime::RuntimeShutdownRecovery for StubShutdown {
+        fn shutdown_recovery_before(
+            &self,
+            _: Instant,
+        ) -> Result<sage_acp_core::ZeroProcessToken, HostError> {
+            Ok(sage_acp_core::ZeroProcessToken::for_test(1))
+        }
+    }
+
+    let temp = sage_test_support::temp_dir::TestTempDir::new("sage-svc-agy-access");
+    let root_path = temp.path().join("workspace");
+    std::fs::create_dir_all(&root_path).unwrap();
+    let root_path = root_path.canonicalize().unwrap();
+    let exe = root_path.join(if cfg!(windows) { "agy.exe" } else { "agy" });
+    std::fs::write(&exe, b"synthetic-agy-svc").unwrap();
+
+    let database =
+        crate::test_support::open_database(std::path::Path::new(":memory:")).expect("db");
+    let project = database.create_project_with_chat(&root_path).unwrap();
+    let project_id = SageProjectId::parse(project.id.clone()).unwrap();
+    let snapshot = database.bootstrap_snapshot().unwrap();
+    let chat_id = SageChatId::parse(
+        database
+            .create_chat(&sage_domain::chat::ProjectLayoutRequest {
+                project_id: project.id.clone(),
+                tabs: snapshot.tabs,
+                active_tab_id: snapshot.active_tab_id,
+                selected_root_id: snapshot.selected_root_id,
+                selected_resource: snapshot.selected_resource,
+            })
+            .unwrap(),
+    )
+    .unwrap();
+    let root_rec = database
+        .root_records(project_id.as_str())
+        .unwrap()
+        .pop()
+        .unwrap();
+    let root_id = SageRootId::parse(root_rec.id).unwrap();
+
+    let agy_reg = AntigravityBindingRegistration::admitted_for_test(&exe, "1.5.30");
+    let registry = Arc::new(BindingRegistry::new_with_antigravity_for_test(
+        sage_binding_codex::startup_codex_binding_registration(),
+        agy_reg,
+    ));
+    let service = crate::service::AcpService::new_with_registry_for_test(
+        database.clone(),
+        Arc::clone(&registry),
+    )
+    .expect("service");
+    let binding_id = BindingId::new("bindingId", ANTIGRAVITY_BINDING_ID).unwrap();
+
+    let make_root = || {
+        BindingProjectRoot::StandardAcp(StandardAcpProjectRoots {
+            primary: ProjectRootAuthority::for_test(
+                project_id.clone(),
+                ProjectGeneration::new(1).unwrap(),
+                root_id.clone(),
+                &root_path,
+            )
+            .unwrap(),
+            additional: Vec::new(),
+        })
+    };
+
+    let page = service
+        .load_chat_page(project_id.clone(), chat_id.clone(), None)
+        .unwrap();
+    let started = block_on(service.start_session(
+        service.resolve_session_binding(&binding_id).unwrap(),
+        &make_root(),
+        StartSessionCommand {
+            project_id: project_id.clone(),
+            chat_id: chat_id.clone(),
+            expected_projection_revision: page.projection_revision,
+            client_intent_id: ClientIntentId::new(),
+            binding_id: binding_id.clone(),
+            binding_digest: String::new(),
+            harness_version: None,
+            model_id: None,
+            now_millis: sage_core::time::now_millis(),
+        },
+    ))
+    .expect("start session");
+
+    let prepare_args = |mode: SessionAccessMode| -> (bool, Vec<String>) {
+        service.set_harness_turn_access(Arc::new(move |_| {
+            Some((mode, session_mode(ANTIGRAVITY_BINDING_ID, mode)))
+        }));
+        let admitted = service.resolve_session_binding(&binding_id).unwrap();
+        let digest = admitted.identity().artifact_digest.to_owned();
+        let mut probe = service
+            .prepare_session_activation_for_test(
+                admitted,
+                ActivateSessionCommand {
+                    project_id: project_id.clone(),
+                    chat_id: chat_id.clone(),
+                    expected_projection_revision: started.projection_revision,
+                    client_intent_id: ClientIntentId::new(),
+                    session_id: started.session_id.clone(),
+                    runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+                    artifact_digest: digest,
+                    now_millis: sage_core::time::now_millis(),
+                },
+                make_root(),
+            )
+            .expect("prepare activation");
+        let args = probe
+            .launch_spec()
+            .expect("launch spec")
+            .fixed_args
+            .as_slice()
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        (probe.launched_full_access(), args)
+    };
+
+    let (auto_flag, auto_args) = prepare_args(SessionAccessMode::Auto);
+    assert!(!auto_flag);
+    assert_eq!(auto_args, vec!["acp"]);
+
+    let (full_flag, full_args) = prepare_args(SessionAccessMode::FullAccess);
+    assert!(full_flag);
+    assert_eq!(full_args, vec!["acp", "--dangerously-skip-permissions"]);
+
+    // Same-flag mode on a live lane does not recycle (preserves exact runtime_epoch).
+    let owner = RuntimeOwner {
+        project_id: project_id.clone(),
+        chat_id: chat_id.clone(),
+        session_id: started.session_id.clone(),
+        runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+    };
+    let tree = service.reserve_tree_for_test(owner.clone());
+    let turn_guard = tree.reserve_turn().expect("reserve turn");
+    let host = Arc::new(
+        RuntimeHost::start_with_shutdown_recovery(
+            StubIdleEngine {
+                tree: std::sync::Mutex::new(Some(tree)),
+            },
+            Arc::new(StubShutdown),
+        )
+        .unwrap(),
+    );
+    host.activate(owner.clone()).unwrap();
+    service.install_runtime_for_test(owner.clone(), host);
+    let prompt_intent = |mode: SessionAccessMode| HostPromptIntent {
+        command: PrepareTurnCommand {
+            project_id: project_id.clone(),
+            project_generation: ProjectGeneration::new(1).unwrap(),
+            chat_id: chat_id.clone(),
+            session_id: started.session_id.clone(),
+            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+            expected_projection_revision: started.projection_revision,
+            client_intent_id: ClientIntentId::new(),
+            prompt: sage_acp_core::Prompt::new("prompt", "hello").unwrap(),
+            now_millis: sage_core::time::now_millis(),
+        },
+        access_mode: mode,
+    };
+    let unchanged = service
+        .recycle_for_access_mode_if_needed(&binding_id, prompt_intent(SessionAccessMode::Auto))
+        .expect("matching non-full-access mode keeps existing runtime");
+    assert_eq!(
+        unchanged.command.runtime_epoch,
+        RuntimeEpoch::new(1).unwrap()
+    );
+    assert!(service.holds_lane_for_test(&owner));
+
+    // Switching to FullAccess while a turn is running refuses cleanly without killing the turn.
+    let refused = service
+        .recycle_for_access_mode_if_needed(
+            &binding_id,
+            prompt_intent(SessionAccessMode::FullAccess),
+        )
+        .err()
+        .expect("running turn blocks access-mode process recycle");
+    assert!(matches!(
+        refused.error,
+        crate::service::SessionDispatchError::Operation(
+            crate::service::CodexSessionError::PromptRefused(_)
+        )
+    ));
+    assert!(service.holds_lane_for_test(&owner));
+
+    // Once the running turn clears, switching Auto -> FullAccess parks the old runtime cleanly.
+    turn_guard.abort_before_durable_commit().unwrap();
+    let _ = service.recycle_for_access_mode_if_needed(
+        &binding_id,
+        prompt_intent(SessionAccessMode::FullAccess),
+    );
+    assert!(
+        !service.holds_lane_for_test(&owner),
+        "mismatching FullAccess switch must park the previous runtime lane before relaunch"
     );
 }

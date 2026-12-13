@@ -14,6 +14,7 @@ pub(super) struct PreparedActivation {
     pub(super) owner: RuntimeOwner,
     pub(super) runtime: NativeRuntime,
     pub(super) intent: ActivationIntent,
+    pub(super) launched_full_access: bool,
     #[cfg(windows)]
     pub(super) browser_mcp_guard: Option<super::host::McpListenerGuard>,
     pub(super) agents_mcp_guard: Option<super::host::McpListenerGuard>,
@@ -101,16 +102,18 @@ impl AcpService {
             .cloned()
     }
 
-    pub(super) fn prepare_session_activation(
+    pub(super) fn prepare_session_activation_with_full_access(
         &self,
         admitted: crate::service::registry::AdmittedBindingRecord<'_>,
         mut command: ActivateSessionCommand,
         project_root: crate::service::registry::BindingProjectRoot,
+        full_access_override: Option<bool>,
     ) -> Result<(ActivateSessionCommand, PreparedActivation), CodexSessionError> {
         self.prepare_session_activation_inner(
             admitted,
             &mut command,
             project_root,
+            full_access_override,
             #[cfg(windows)]
             |owner| self.prepare_browser_mcp(owner),
         )
@@ -122,6 +125,7 @@ impl AcpService {
         admitted: crate::service::registry::AdmittedBindingRecord<'_>,
         command: &mut ActivateSessionCommand,
         project_root: crate::service::registry::BindingProjectRoot,
+        full_access_override: Option<bool>,
         #[cfg(windows)] prepare_browser: impl FnOnce(
             &RuntimeOwner,
         ) -> (
@@ -206,8 +210,17 @@ impl AcpService {
             .agents_host()
             .and_then(|host| host.attach_agents_mcp(&self.database, &owner, &mut mcp));
         let artifacts_mcp_guard = self.attach_artifacts_mcp(&owner, &mut mcp);
+        let wants_full_access = full_access_override.unwrap_or_else(|| {
+            self.lanes()
+                .find_map(|lane| lane.runtime.harness_access.get())
+                .and_then(|access| access(&owner))
+                .is_some_and(|(mode, _)| {
+                    mode == sage_acp_protocol::access_mode::SessionAccessMode::FullAccess
+                })
+        });
+        let launched_full_access = wants_full_access && admitted.has_full_access_launch_arg();
         let runtime = admitted
-            .into_factory(project_root, mcp)
+            .into_factory_with_full_access(project_root, mcp, launched_full_access)
             .construct(owner.runtime_epoch, owner.session_id.clone())
             .map_err(CodexSessionError::from_launch_preparation)?
             .into_lanes();
@@ -215,6 +228,7 @@ impl AcpService {
             owner,
             runtime,
             intent,
+            launched_full_access,
             #[cfg(windows)]
             browser_mcp_guard,
             agents_mcp_guard,
@@ -318,6 +332,7 @@ fn validate_session_identity(
     Ok(())
 }
 
+mod access_recycle;
 mod head_continuation;
 mod switch;
 pub(super) use head_continuation::{next_runtime_epoch, store_error};

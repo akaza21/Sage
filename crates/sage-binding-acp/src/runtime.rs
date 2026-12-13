@@ -78,6 +78,8 @@ pub(super) struct StandardAcpRuntime {
     title_read: Option<title_read::TitleRead>,
     usage_cell: Option<Arc<sage_acp_protocol::usage::UsageCell>>,
     artifact_capability: Option<Arc<dyn sage_acp_core::ArtifactCapability>>,
+    has_artifacts_mcp: bool,
+    full_access: bool,
     artifact_stream: sage_acp_core::ArtifactStreamTracker,
     held: sage_acp_core::HeldOutput,
 }
@@ -186,6 +188,11 @@ impl StandardAcpRuntime {
             .collect();
         let usage_cell = source.usage_cell();
         let artifact_capability = mcp.artifact_capability().cloned();
+        let has_artifacts_mcp = artifact_capability.is_some()
+            || mcp.wire().iter().any(|server| {
+                server.get("name").and_then(Value::as_str)
+                    == Some(sage_acp_core::ARTIFACTS_MCP_SERVER_NAME)
+            });
         Self {
             profile,
             source,
@@ -224,9 +231,16 @@ impl StandardAcpRuntime {
             title_read: None,
             usage_cell,
             artifact_capability,
+            has_artifacts_mcp,
+            full_access: false,
             artifact_stream: sage_acp_core::ArtifactStreamTracker::default(),
             held: sage_acp_core::HeldOutput::default(),
         }
+    }
+
+    pub(super) fn with_full_access(mut self, full_access: bool) -> Self {
+        self.full_access = full_access && self.profile.full_access_arg.is_some();
+        self
     }
 
     fn reserve(

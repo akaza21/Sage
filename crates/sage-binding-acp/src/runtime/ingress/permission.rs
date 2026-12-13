@@ -94,16 +94,37 @@ impl StandardAcpRuntime {
         }
         // Never auto-allow a compacted dense permission request (`_meta` and
         // other non-protected fields may have been stripped during compaction).
-        let builtin_sage_mcp = !compacted
-            && allow_once_option_id.is_some()
-            && is_builtin_sage_mcp_permission(&active.translator, &tool_id, &value);
+        let builtin_mcp = (!compacted && allow_once_option_id.is_some())
+            .then(|| {
+                super::builtin_mcp::classify_builtin_sage_mcp_permission(
+                    self.has_artifacts_mcp,
+                    &active.translator,
+                    &tool_id,
+                    &value,
+                )
+            })
+            .flatten();
         let reply = if self.profile.mode_governed_access {
             match access_mode {
-                SessionAccessMode::Ask
-                | SessionAccessMode::AcceptEdits
-                | SessionAccessMode::Plan
-                | SessionAccessMode::Auto => {
-                    if builtin_sage_mcp {
+                SessionAccessMode::FullAccess
+                    if self.full_access && self.profile.full_access_arg.is_some() =>
+                {
+                    if !compacted && allow_once_option_id.is_some() {
+                        PermissionReply::AllowOnce
+                    } else {
+                        PermissionReply::AwaitUser
+                    }
+                }
+                SessionAccessMode::Auto | SessionAccessMode::AcceptEdits => {
+                    if builtin_mcp.is_some() {
+                        PermissionReply::AllowOnce
+                    } else {
+                        PermissionReply::AwaitUser
+                    }
+                }
+                SessionAccessMode::Ask | SessionAccessMode::Plan => {
+                    if builtin_mcp == Some(super::builtin_mcp::BuiltinSageMcpKind::BrowserOrAgents)
+                    {
                         PermissionReply::AllowOnce
                     } else {
                         PermissionReply::AwaitUser
@@ -123,7 +144,7 @@ impl StandardAcpRuntime {
                     PermissionReply::AllowOnce
                 }
                 SessionAccessMode::WorkspaceWrite => {
-                    if builtin_sage_mcp
+                    if builtin_mcp.is_some()
                         || (!compacted
                             && allow_once_option_id.is_some()
                             && workspace_edit_target(&value, &self.workspace_root))
@@ -133,7 +154,12 @@ impl StandardAcpRuntime {
                         PermissionReply::AwaitUser
                     }
                 }
-                SessionAccessMode::Ask if builtin_sage_mcp => PermissionReply::AllowOnce,
+                SessionAccessMode::Ask
+                    if builtin_mcp
+                        == Some(super::builtin_mcp::BuiltinSageMcpKind::BrowserOrAgents) =>
+                {
+                    PermissionReply::AllowOnce
+                }
                 SessionAccessMode::Ask => PermissionReply::AwaitUser,
                 _ => PermissionReply::Deny,
             }
@@ -260,108 +286,4 @@ fn auto_cancel_permission(
             sage_acp_core::EgressToken::harness_reply(sage_acp_core::HarnessReplyKind::Rejected),
         )],
     )
-}
-
-const BUILTIN_SAGE_MCP_SERVER: &str = "sage-browser";
-
-const BUILTIN_SAGE_BROWSER_TOOLS: [&str; 10] = [
-    "listSurfaces",
-    "openTab",
-    "navigate",
-    "snapshotPage",
-    "act",
-    "waitFor",
-    "screenshot",
-    "readConsole",
-    "readNetwork",
-    "cdp",
-];
-
-fn is_builtin_sage_mcp_tool(server: &str, tool: &str) -> bool {
-    (server == BUILTIN_SAGE_MCP_SERVER
-        && (sage_acp_core::is_artifact_tool(tool) || BUILTIN_SAGE_BROWSER_TOOLS.contains(&tool)))
-        || (server == sage_acp_core::ARTIFACTS_MCP_SERVER_NAME
-            && sage_acp_core::is_artifact_tool(tool))
-        || (server == sage_acp_core::AGENTS_MCP_SERVER_NAME && sage_acp_core::is_agents_tool(tool))
-}
-
-pub(super) fn is_tracked_builtin_sage_mcp(
-    translator: &super::super::super::translator::StandardAcpTranslator,
-    tool_id: &str,
-) -> bool {
-    translator
-        .tracked_mcp_tool(tool_id)
-        .is_some_and(|(server, tool)| is_builtin_sage_mcp_tool(server, tool))
-}
-
-fn is_builtin_sage_mcp_permission(
-    translator: &super::super::super::translator::StandardAcpTranslator,
-    tool_id: &str,
-    value: &Value,
-) -> bool {
-    if translator.is_tool_terminal(tool_id) || !is_tracked_builtin_sage_mcp(translator, tool_id) {
-        return false;
-    }
-    let Some(tool_call) = value.pointer("/params/toolCall").and_then(Value::as_object) else {
-        return false;
-    };
-    if tool_call
-        .get("kind")
-        .and_then(Value::as_str)
-        .is_some_and(|kind| {
-            !matches!(
-                sage_acp_protocol::intent::ToolCategory::from_wire(kind),
-                sage_acp_protocol::intent::ToolCategory::Mcp
-                    | sage_acp_protocol::intent::ToolCategory::Other
-            )
-        })
-    {
-        return false;
-    }
-    if tool_call
-        .get("title")
-        .and_then(Value::as_str)
-        .is_some_and(|title| title.eq_ignore_ascii_case("PowerShell"))
-    {
-        return false;
-    }
-    if tool_call
-        .get("rawInput")
-        .and_then(Value::as_object)
-        .is_some_and(|input| input.contains_key("command") || input.contains_key("cmd"))
-    {
-        return false;
-    }
-    let meta = tool_call.get("_meta").and_then(Value::as_object);
-    if let Some(meta_server) = meta
-        .and_then(|m| m.get("mcpServer"))
-        .and_then(Value::as_str)
-        && meta_server.trim() != BUILTIN_SAGE_MCP_SERVER
-    {
-        return false;
-    }
-    for candidate in [
-        tool_call.get("name"),
-        meta.and_then(|m| m.get("toolName")),
-        meta.and_then(|m| m.get("claudeCode"))
-            .and_then(|v| v.get("toolName")),
-        meta.and_then(|m| m.get("opencode"))
-            .and_then(|v| v.get("toolName")),
-    ]
-    .into_iter()
-    .flatten()
-    .filter_map(Value::as_str)
-    {
-        let matched =
-            match super::super::super::translator::StandardAcpTranslator::parse_mcp_tool_name(
-                candidate,
-            ) {
-                Some((server, tool)) => is_builtin_sage_mcp_tool(server, tool),
-                None => is_builtin_sage_mcp_tool(BUILTIN_SAGE_MCP_SERVER, candidate.trim()),
-            };
-        if !matched {
-            return false;
-        }
-    }
-    true
 }

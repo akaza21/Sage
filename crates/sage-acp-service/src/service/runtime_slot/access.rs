@@ -46,4 +46,14 @@ impl RuntimeSlot {
     pub(crate) fn is_empty(&self) -> bool {
         matches!(&*self.lock(), State::Empty)
     }
+
+    pub(crate) fn launched_full_access(&self) -> bool {
+        self.launched_full_access
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    pub(crate) fn set_launched_full_access(&self, full_access: bool) {
+        self.launched_full_access
+            .store(full_access, std::sync::atomic::Ordering::Release);
+    }
 }
