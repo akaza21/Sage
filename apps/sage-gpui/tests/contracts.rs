@@ -579,6 +579,7 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
     use sage_gpui::shell::{WorkbenchView, register_keybindings};
     use sage_gpui::state::ActiveOverlay;
 
+    cx.executor().allow_parking();
     cx.update(|cx| {
         gpui_component::init(cx);
         register_keybindings(cx);
@@ -833,20 +834,29 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
         .update(&mut vcx, |_, window, cx| window.focus(&composer_focus, cx))
         .expect("focus composer");
     vcx.run_until_parked();
-    // Typing `/p` filters to `plan`; Down/Up keeps selection bounded and Tab activates `/plan`.
+    // Typing `/p` filters to `plan`; Down/Up keeps selection bounded, Tab autocompletes `/plan `,
+    // and Enter executes `/plan` without losing focus.
     vcx.simulate_keystrokes("/ p down up tab");
+    vcx.run_until_parked();
+    assert!(
+        !state.read_with(&vcx, |s, _| {
+            s.composer_plan_modes.values().any(|&on| on)
+        }),
+        "Tab on `/plan` must autocomplete instead of firing immediately"
+    );
+    vcx.simulate_keystrokes("enter");
     vcx.run_until_parked();
     assert!(
         state.read_with(&vcx, |s, _| {
             s.composer_plan_modes.values().any(|&on| on)
         }),
-        "Down/Up/Tab must select and execute `/plan` without losing focus"
+        "Down/Up/Tab + Enter must select and execute `/plan` without losing focus"
     );
     assert!(
         state.read_with(&vcx, |s, _| {
             s.toasts.iter().any(|t| t.message == "Plan mode enabled")
         }),
-        "Tab on `/plan` must enable Plan mode"
+        "Enter on `/plan` must enable Plan mode"
     );
     let toast_count_before_enter = state.read_with(&vcx, |s, _| s.toasts.len());
     // Cold `/model` + Enter must open the native Model picker (never send literal `/model`).
@@ -1597,11 +1607,15 @@ fn transcript_duration_prompt_clamp_and_tool_grouping_contract() {
     assert_eq!(merged[0].additions, Some(15));
     assert_eq!(merged[0].deletions, Some(2));
 
-    // 5. Approval options strictly honor offered_option_kinds (None => Deny only).
+    // 5. Approval options honor offered_option_kinds (None => AllowOnce, AllowAlways, Deny).
     let none_opts = build_approval_options(None);
-    assert_eq!(none_opts.len(), 1);
-    assert_eq!(none_opts[0].decision, PermissionDecision::DENY);
+    assert_eq!(none_opts.len(), 3);
+    assert_eq!(none_opts[0].decision, PermissionDecision::AllowOnce);
     assert_eq!(none_opts[0].num, "1");
+    assert_eq!(none_opts[1].decision, PermissionDecision::ALLOW_ALWAYS);
+    assert_eq!(none_opts[1].num, "2");
+    assert_eq!(none_opts[2].decision, PermissionDecision::DENY);
+    assert_eq!(none_opts[2].num, "3");
 
     let once_opts = build_approval_options(Some(&[PermissionOptionKind::AllowOnce]));
     assert_eq!(once_opts.len(), 2);
