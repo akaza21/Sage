@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use gpui::{Context, Window};
+use gpui::{Context, Focusable as _, Window};
 
 use super::attachment_io::read_bounded_attachment;
 use super::attachments::{attachment_from_clipboard_image, prompt_and_load_attachment};
@@ -208,5 +208,55 @@ impl ComposerView {
                 resolve_slot_chat_id(s, self.slot).unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
             s.cancel_active_send_or_turn(&key, cx);
         });
+    }
+
+    pub(super) fn is_dictating_slot(&self, cx: &Context<Self>) -> bool {
+        let s = self.state.read(cx);
+        let key = resolve_slot_chat_id(s, self.slot).unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
+        s.voice_state.dictating_chat_id.as_deref() == Some(key.as_str())
+    }
+
+    pub(super) fn start_voice_dictation(&mut self, win: &mut Window, cx: &mut Context<Self>) {
+        self.close_popover_silent(cx);
+        self.persist_current_draft(cx);
+        let key = resolve_slot_chat_id(self.state.read(cx), self.slot)
+            .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
+        self.state
+            .update(cx, |s, cx| s.start_or_toggle_voice_dictation(key, cx));
+        win.focus(&self.focus_handle, cx);
+    }
+
+    pub(super) fn cancel_voice_dictation(&mut self, win: &mut Window, cx: &mut Context<Self>) {
+        let key = resolve_slot_chat_id(self.state.read(cx), self.slot)
+            .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
+        self.state
+            .update(cx, |s, cx| s.stop_voice_dictation_with_mode(false, cx));
+        self.sync_chat_draft_state(&key, win, cx);
+        let fh = self.textarea.focus_handle(cx);
+        win.focus(&fh, cx);
+    }
+
+    pub(super) fn stop_voice_and_keep(&mut self, win: &mut Window, cx: &mut Context<Self>) {
+        let key = resolve_slot_chat_id(self.state.read(cx), self.slot)
+            .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
+        self.state
+            .update(cx, |s, cx| s.stop_voice_dictation_with_mode(true, cx));
+        self.sync_chat_draft_state(&key, win, cx);
+        let fh = self.textarea.focus_handle(cx);
+        win.focus(&fh, cx);
+    }
+
+    pub(super) fn stop_voice_and_send(&mut self, win: &mut Window, cx: &mut Context<Self>) {
+        let key = resolve_slot_chat_id(self.state.read(cx), self.slot)
+            .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
+        let trailing = self
+            .state
+            .update(cx, |s, cx| s.take_voice_text_for_send(&key, cx));
+        let cur = self.textarea.read(cx).value().to_string();
+        let combined = crate::state::append_voice_transcript(&cur, &trailing);
+        if !combined.trim().is_empty() {
+            self.replace_draft(&combined, win, cx);
+        }
+        self.send_or_queue(win, cx);
     }
 }

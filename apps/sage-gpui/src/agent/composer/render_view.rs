@@ -23,10 +23,30 @@ impl Render for ComposerView {
         let slot_tag = self.slot.tag();
         let chat_key_now = resolve_slot_chat_id(self.state.read(cx), self.slot)
             .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
-        self.sync_chat_draft_state(&chat_key_now, window, cx);
-        self.refresh_slash_cache_if_needed(cx);
         let dictating_now = self.state.read(cx).voice_state.dictating_chat_id.as_deref()
             == Some(chat_key_now.as_str());
+        if dictating_now
+            && !self
+                .state
+                .read(cx)
+                .has_voice_pre_dictation_draft(&chat_key_now)
+        {
+            let pre = if self.active_chat_key == chat_key_now {
+                self.textarea.read(cx).value().to_string()
+            } else {
+                self.state
+                    .read(cx)
+                    .composer_drafts
+                    .get(&chat_key_now)
+                    .cloned()
+                    .unwrap_or_default()
+            };
+            self.state
+                .read(cx)
+                .capture_voice_pre_dictation_draft(&chat_key_now, pre);
+        }
+        self.sync_chat_draft_state(&chat_key_now, window, cx);
+        self.refresh_slash_cache_if_needed(cx);
         sync_voice_meter_timer(self, dictating_now, cx);
 
         let draft = self.textarea.read(cx).value().to_string();
@@ -175,6 +195,7 @@ impl Render for ComposerView {
                 active_turn,
                 dictating,
                 voice_metrics,
+                draft_text: &draft,
                 voice_partial_text: voice_partial,
                 has_content: !composed.trim().is_empty() || has_images,
                 send_ok,
@@ -246,6 +267,8 @@ impl Render for ComposerView {
                 cx.listener(|this, _: &crate::shell::DismissOverlay, win, cx| {
                     if this.active_popover.is_some() {
                         this.close_popover(win, cx);
+                    } else if this.is_dictating_slot(cx) {
+                        this.cancel_voice_dictation(win, cx);
                     } else {
                         cx.propagate();
                     }

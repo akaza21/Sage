@@ -1,11 +1,11 @@
 //! Reactive voice dictation lifecycle, typed `VoiceTarget` routing (`Composer` vs `Annotation`),
-//! transcript concatenation, and `Stop & Insert` / `Cancel` ops over the single `sage-voice` worker.
+//! transcript concatenation, and `Stop & Keep` / `Stop & Send` / `Cancel` ops over `sage-voice`.
 
 use std::time::Instant;
 
 use gpui::Context;
 
-use super::{SettingsSection, WorkbenchState};
+use super::{DRAFT_CHAT_KEY, PendingSendSnapshot, SettingsSection, WorkbenchState};
 use crate::runtime::BackendRuntime;
 
 const MISSING_VOICE_MODELS_TOAST: &str =
@@ -31,39 +31,28 @@ impl VoiceTarget {
 
     /// Decodes a `BackendEvent::VoiceDictationEvent` wire key back into its typed `VoiceTarget`.
     pub fn from_wire_key(raw: &str) -> Self {
-        match BackendRuntime::decode_annotation_voice_wire_key(raw) {
-            Some(target_id) => Self::Annotation {
-                target_id: target_id.to_owned(),
-            },
-            None => Self::Composer {
+        BackendRuntime::decode_annotation_voice_wire_key(raw).map_or_else(
+            || Self::Composer {
                 chat_key: raw.to_owned(),
             },
-        }
-    }
-
-    pub fn target_id(&self) -> &str {
-        match self {
-            Self::Composer { chat_key } => chat_key.as_str(),
-            Self::Annotation { target_id } => target_id.as_str(),
-        }
-    }
-
-    pub const fn is_annotation(&self) -> bool {
-        matches!(self, Self::Annotation { .. })
+            |id| Self::Annotation {
+                target_id: id.to_owned(),
+            },
+        )
     }
 }
 
-/// Live voice dictation telemetry snapshot rendered inside the Composer speaking banner.
+/// Live voice dictation telemetry snapshot rendered inside the Composer waveform bar.
 #[derive(Debug, Clone, Default)]
 pub struct VoiceLiveMetrics {
     pub model_loaded: bool,
     pub rms: f32,
     pub speaking: bool,
-    pub level_bars: [f32; 12],
+    pub waveform_samples: Vec<f32>,
     pub elapsed_secs: u64,
 }
 
-/// Live dictation snapshot for the Annotation Composer (waveform, elapsed time, interim text,
+/// Live dictation snapshot for the Annotation Composer (scrolling waveform, interim text,
 /// and queued final transcript isolated strictly from Composer drafts).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct AnnotationVoiceSnapshot {
@@ -72,7 +61,7 @@ pub struct AnnotationVoiceSnapshot {
     pub model_loaded: bool,
     pub rms: f32,
     pub speaking: bool,
-    pub level_bars: [f32; 12],
+    pub waveform_samples: Vec<f32>,
     pub elapsed_secs: u64,
     pub interim_text: String,
     pub pending_insert: Option<String>,
@@ -87,6 +76,56 @@ pub struct AnnotationVoiceState {
     pub started_at: Option<Instant>,
     pub(super) last_partial: Option<(String, String)>,
     pub(super) flush_on_stop: bool,
+}
+
+fn take_matching_voice(slot: &mut Option<(String, String)>, key: &str) -> Option<String> {
+    slot.as_ref()
+        .is_some_and(|(k, _)| k == key)
+        .then(|| slot.take().map(|(_, t)| t))
+        .flatten()
+}
+
+fn flush_partial(
+    flush: bool,
+    partial: &mut Option<(String, String)>,
+    queue: &mut Option<(String, String)>,
+) {
+    if flush
+        && let Some((k, p)) = partial.take()
+        && !p.trim().is_empty()
+    {
+        push_queued_voice(queue, k, p.trim().to_owned());
+    }
+}
+
+fn push_queued_voice(slot: &mut Option<(String, String)>, key: String, text: String) {
+    match slot {
+        Some((k, existing)) if k == &key => *existing = append_voice_transcript(existing, &text),
+        _ => *slot = Some((key, text)),
+    }
+}
+
+fn apply_voice_event(
+    partial: &mut String,
+    last_partial: &mut Option<(String, String)>,
+    queue: &mut Option<(String, String)>,
+    key: String,
+    text: String,
+    is_final: bool,
+) {
+    if is_final {
+        partial.clear();
+        *last_partial = None;
+        let trimmed = text.trim();
+        if !trimmed.is_empty() {
+            push_queued_voice(queue, key, trimmed.to_owned());
+        }
+    } else {
+        *partial = text.clone();
+        if !text.trim().is_empty() {
+            *last_partial = Some((key, text));
+        }
+    }
 }
 
 /// Joins a dictated utterance cleanly onto an existing draft without double spaces.
@@ -116,20 +155,18 @@ impl WorkbenchState {
             .map(|chat_key| VoiceTarget::Composer { chat_key })
     }
 
-    /// Returns live voice capture telemetry (`model_loaded`, `rms`, `speaking`, 12 waveform bars,
-    /// and elapsed recording seconds) for the active Composer dictation session.
+    /// Returns live voice capture telemetry including rolling 96-sample waveform history.
     pub fn voice_live_metrics(&self) -> VoiceLiveMetrics {
-        let (model_loaded, rms, speaking, level_bars, rt_started) =
-            self.runtime.voice_live_snapshot();
+        let snap = self.runtime.voice_live_snapshot();
         let elapsed_secs = self
             .voice_started_at
-            .or(rt_started)
+            .or(snap.started_at)
             .map_or(0, |t| t.elapsed().as_secs());
         VoiceLiveMetrics {
-            model_loaded,
-            rms,
-            speaking,
-            level_bars,
+            model_loaded: snap.model_loaded,
+            rms: snap.rms,
+            speaking: snap.speaking,
+            waveform_samples: snap.waveform_samples,
             elapsed_secs,
         }
     }
@@ -137,57 +174,50 @@ impl WorkbenchState {
     /// Returns live voice capture telemetry and interim/final transcript state for an Annotation
     /// target. Strictly returns `active = false` while Composer dictation is running.
     pub fn annotation_voice_snapshot(&self, target_id: Option<&str>) -> AnnotationVoiceSnapshot {
-        let active_matches = match (self.annotation_voice.active_target_id.as_deref(), target_id) {
-            (Some(active), Some(req)) => active == req,
-            (Some(_), None) => true,
-            (None, _) => false,
-        };
-        let pending_insert = match (&self.annotation_voice.pending_insert, target_id) {
-            (Some((tid, text)), Some(req)) if tid == req => Some(text.clone()),
-            (Some((_, text)), None) => Some(text.clone()),
-            _ => None,
-        };
-        if !active_matches {
+        let av = &self.annotation_voice;
+        let active = av
+            .active_target_id
+            .as_deref()
+            .is_some_and(|a| target_id.is_none_or(|r| a == r));
+        let pending_insert = av
+            .pending_insert
+            .as_ref()
+            .and_then(|(tid, t)| target_id.is_none_or(|r| r == tid).then(|| t.clone()));
+        if !active {
             return AnnotationVoiceSnapshot {
-                active: false,
                 target_id: target_id.map(str::to_owned),
                 pending_insert,
-                ..AnnotationVoiceSnapshot::default()
+                ..Default::default()
             };
         }
-        let (model_loaded, rms, speaking, level_bars, rt_started) =
-            self.runtime.voice_live_snapshot();
-        let elapsed_secs = self
-            .annotation_voice
-            .started_at
-            .or(rt_started)
-            .map_or(0, |t| t.elapsed().as_secs());
+        let snap = self.runtime.voice_live_snapshot();
         AnnotationVoiceSnapshot {
             active: true,
-            target_id: self.annotation_voice.active_target_id.clone(),
-            model_loaded,
-            rms,
-            speaking,
-            level_bars,
-            elapsed_secs,
-            interim_text: self.annotation_voice.interim_text.clone(),
+            target_id: av.active_target_id.clone(),
+            model_loaded: snap.model_loaded,
+            rms: snap.rms,
+            speaking: snap.speaking,
+            waveform_samples: snap.waveform_samples,
+            elapsed_secs: av
+                .started_at
+                .or(snap.started_at)
+                .map_or(0, |t| t.elapsed().as_secs()),
+            interim_text: av.interim_text.clone(),
             pending_insert,
         }
     }
 
-    /// Unified entry point for starting or toggling voice dictation for any `VoiceTarget`.
-    pub fn start_voice_dictation_for(&mut self, target: VoiceTarget, cx: &mut Context<Self>) {
-        match target {
-            VoiceTarget::Composer { chat_key } => {
-                self.start_or_toggle_voice_dictation(chat_key, cx);
-            }
-            VoiceTarget::Annotation { target_id } => {
-                self.start_annotation_voice_dictation(target_id, cx);
-            }
-        }
+    /// Snapshots the pre-dictation draft for `chat_key` so `Cancel` can restore it cleanly.
+    pub fn capture_voice_pre_dictation_draft(&self, chat_key: &str, draft: String) {
+        self.runtime
+            .set_voice_pre_dictation_draft(Some((chat_key.to_owned(), draft)));
     }
 
-    /// Starts live offline voice dictation for Composer `chat_key`, stops & inserts if already
+    pub(crate) fn has_voice_pre_dictation_draft(&self, chat_key: &str) -> bool {
+        self.runtime.has_voice_pre_dictation_draft(chat_key)
+    }
+
+    /// Starts live offline voice dictation for Composer `chat_key`, stops & keeps if already
     /// active, or deep-links straight to `Settings -> Voice` if models are not ready yet.
     pub fn start_or_toggle_voice_dictation(&mut self, chat_key: String, cx: &mut Context<Self>) {
         if self.voice_state.dictating_chat_id.is_some() {
@@ -202,33 +232,115 @@ impl WorkbenchState {
         }
         match self.runtime.start_voice_dictation(chat_key.clone()) {
             Ok(()) => {
+                let pre = self.composer_drafts.get(&chat_key).cloned();
+                self.capture_voice_pre_dictation_draft(&chat_key, pre.unwrap_or_default());
+                self.reset_composer_voice_state(true);
                 self.voice_state.dictating_chat_id = Some(chat_key);
-                self.voice_state.partial_text.clear();
                 self.voice_started_at = Some(Instant::now());
-                self.voice_last_partial = None;
-                self.voice_flush_on_stop = true;
-                cx.notify();
             }
-            Err(err) => {
-                self.push_toast(err, true);
-                cx.notify();
-            }
+            Err(err) => self.push_toast(err, true),
         }
+        cx.notify();
     }
 
-    /// Ends active Composer dictation: `flush = true` (`Stop & Insert`) flushes final audio into
-    /// the composer draft; `flush = false` (`Cancel`) discards any unfinalized partial text.
-    pub fn stop_voice_dictation_with_mode(&mut self, flush: bool, cx: &mut Context<Self>) {
-        self.voice_flush_on_stop = flush;
-        if !flush {
-            self.voice_last_partial = None;
-            self.voice_dictation_insert = None;
-            self.voice_state.partial_text.clear();
-        }
+    fn reset_composer_voice_state(&mut self, flush_on_stop: bool) {
+        self.voice_flush_on_stop = flush_on_stop;
         self.voice_state.dictating_chat_id = None;
+        self.voice_state.partial_text.clear();
         self.voice_started_at = None;
-        self.runtime.stop_voice_dictation(flush);
+        self.voice_last_partial = None;
+    }
+
+    fn reset_annotation_voice_state(&mut self, flush_on_stop: bool) {
+        self.annotation_voice.flush_on_stop = flush_on_stop;
+        self.annotation_voice.active_target_id = None;
+        self.annotation_voice.interim_text.clear();
+        self.annotation_voice.started_at = None;
+        self.annotation_voice.last_partial = None;
+    }
+
+    /// Ends active Composer dictation: `flush = true` (`Stop & Keep`) commits finalized + interim
+    /// text into the draft; `flush = false` (`Cancel`) discards speech and restores pre-dictation draft.
+    pub fn stop_voice_dictation_with_mode(&mut self, flush: bool, cx: &mut Context<Self>) {
+        let pre = self.runtime.take_voice_pre_dictation_draft();
+        let flush_worker = if !flush {
+            self.voice_dictation_insert = None;
+            if let Some((chat_key, draft)) = pre {
+                if draft.is_empty() {
+                    self.composer_drafts.remove(&chat_key);
+                } else {
+                    self.composer_drafts.insert(chat_key, draft);
+                }
+            }
+            false
+        } else {
+            let active = self.voice_state.dictating_chat_id.clone();
+            let trailing = self.voice_last_partial.take().or_else(|| {
+                let p = self.voice_state.partial_text.trim();
+                (!p.is_empty()).then(|| (active.unwrap_or_default(), p.to_owned()))
+            });
+            !trailing.is_some_and(|(cid, text)| {
+                let ok = !cid.is_empty() && !text.trim().is_empty();
+                if ok {
+                    push_queued_voice(&mut self.voice_dictation_insert, cid, text.trim().into());
+                }
+                ok
+            })
+        };
+        self.reset_composer_voice_state(flush_worker);
+        self.runtime.stop_voice_dictation(flush_worker);
         cx.notify();
+    }
+
+    /// Stops Composer dictation and drains queued finalized + interim text for immediate send.
+    pub fn take_voice_text_for_send(&mut self, chat_key: &str, cx: &mut Context<Self>) -> String {
+        let _ = self.runtime.take_voice_pre_dictation_draft();
+        let queued =
+            take_matching_voice(&mut self.voice_dictation_insert, chat_key).unwrap_or_default();
+        let partial = take_matching_voice(&mut self.voice_last_partial, chat_key)
+            .unwrap_or_else(|| self.voice_state.partial_text.clone());
+        self.reset_composer_voice_state(false);
+        self.runtime.stop_voice_dictation(false);
+        cx.notify();
+        append_voice_transcript(&queued, &partial)
+    }
+
+    /// Stops dictation, commits all finalized + interim text, and immediately sends the prompt.
+    pub fn stop_voice_dictation_and_send(
+        &mut self,
+        chat_key: &str,
+        plan_mode: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<String, String> {
+        let trailing = self.take_voice_text_for_send(chat_key, cx);
+        let base = self
+            .composer_drafts
+            .get(chat_key)
+            .map_or("", String::as_str);
+        let prompt = append_voice_transcript(base, &trailing);
+        if prompt.trim().is_empty() {
+            return Err("Prompt is empty.".into());
+        }
+        let cid = (chat_key != DRAFT_CHAT_KEY).then(|| chat_key.to_owned());
+        let snap = PendingSendSnapshot {
+            raw_draft: prompt.clone(),
+            attachments: self.attachments_for(chat_key).to_vec(),
+            chips: self.context_chips_for(chat_key).to_vec(),
+        };
+        let res = self.dispatch_prompt_with_snapshot(
+            cid,
+            prompt.clone(),
+            plan_mode,
+            vec![],
+            Some(snap),
+            cx,
+        );
+        if res.is_ok() {
+            self.clear_composer_extras(chat_key, cx);
+        } else {
+            self.composer_drafts.insert(chat_key.to_owned(), prompt);
+        }
+        res
     }
 
     /// Starts live offline voice dictation for an Annotation composer (`VoiceTarget::Annotation`),
@@ -253,18 +365,13 @@ impl WorkbenchState {
             .start_annotation_voice_dictation(target_id.clone())
         {
             Ok(()) => {
+                self.reset_annotation_voice_state(true);
                 self.annotation_voice.active_target_id = Some(target_id);
-                self.annotation_voice.interim_text.clear();
                 self.annotation_voice.started_at = Some(Instant::now());
-                self.annotation_voice.last_partial = None;
-                self.annotation_voice.flush_on_stop = true;
-                cx.notify();
             }
-            Err(err) => {
-                self.push_toast(err, true);
-                cx.notify();
-            }
+            Err(err) => self.push_toast(err, true),
         }
+        cx.notify();
     }
 
     /// Ends active annotation dictation and flushes any remaining spoken audio into the annotation
@@ -280,31 +387,15 @@ impl WorkbenchState {
     /// Cancels active annotation dictation and discards unfinalized interim text without touching
     /// Composer drafts.
     pub fn cancel_annotation_voice_dictation(&mut self, cx: &mut Context<Self>) {
-        self.annotation_voice.flush_on_stop = false;
-        self.annotation_voice.active_target_id = None;
-        self.annotation_voice.started_at = None;
-        self.annotation_voice.interim_text.clear();
-        self.annotation_voice.last_partial = None;
         self.annotation_voice.pending_insert = None;
+        self.reset_annotation_voice_state(false);
         self.runtime.stop_voice_dictation(false);
         cx.notify();
     }
 
     /// Drains any finalized annotation dictation text queued for `target_id`.
     pub fn take_annotation_voice_insert(&mut self, target_id: &str) -> Option<String> {
-        let matches = self
-            .annotation_voice
-            .pending_insert
-            .as_ref()
-            .is_some_and(|(tid, _)| tid == target_id);
-        matches
-            .then(|| {
-                self.annotation_voice
-                    .pending_insert
-                    .take()
-                    .map(|(_, text)| text)
-            })
-            .flatten()
+        take_matching_voice(&mut self.annotation_voice.pending_insert, target_id)
     }
 
     fn ensure_voice_models_ready(&mut self, cx: &mut Context<Self>) -> bool {
@@ -324,89 +415,47 @@ impl WorkbenchState {
     ) {
         match VoiceTarget::from_wire_key(&target_chat_id) {
             VoiceTarget::Composer { chat_key } => {
-                if is_final {
-                    self.voice_state.partial_text.clear();
-                    self.voice_last_partial = None;
-                    let trimmed = text.trim();
-                    if !trimmed.is_empty() {
-                        self.queue_voice_insert(chat_key, trimmed.to_owned());
-                    }
-                } else {
-                    self.voice_state.partial_text = text.clone();
-                    if !text.trim().is_empty() {
-                        self.voice_last_partial = Some((chat_key, text));
-                    }
+                if self.voice_state.dictating_chat_id.is_none() && !self.voice_flush_on_stop {
+                    return;
                 }
+                apply_voice_event(
+                    &mut self.voice_state.partial_text,
+                    &mut self.voice_last_partial,
+                    &mut self.voice_dictation_insert,
+                    chat_key,
+                    text,
+                    is_final,
+                );
             }
-            VoiceTarget::Annotation { target_id } => {
-                if is_final {
-                    self.annotation_voice.interim_text.clear();
-                    self.annotation_voice.last_partial = None;
-                    let trimmed = text.trim();
-                    if !trimmed.is_empty() {
-                        self.queue_annotation_voice_insert(target_id, trimmed.to_owned());
-                    }
-                } else {
-                    self.annotation_voice.interim_text = text.clone();
-                    if !text.trim().is_empty() {
-                        self.annotation_voice.last_partial = Some((target_id, text));
-                    }
-                }
-            }
+            VoiceTarget::Annotation { target_id } => apply_voice_event(
+                &mut self.annotation_voice.interim_text,
+                &mut self.annotation_voice.last_partial,
+                &mut self.annotation_voice.pending_insert,
+                target_id,
+                text,
+                is_final,
+            ),
         }
     }
 
     pub(super) fn finish_voice_dictation_session(&mut self, error: Option<String>) {
         if error.is_none() {
-            if self.voice_flush_on_stop
-                && let Some((cid, partial)) = self.voice_last_partial.take()
-                && !partial.trim().is_empty()
-            {
-                self.queue_voice_insert(cid, partial.trim().to_owned());
-            }
-            if self.annotation_voice.flush_on_stop
-                && let Some((tid, partial)) = self.annotation_voice.last_partial.take()
-                && !partial.trim().is_empty()
-            {
-                self.queue_annotation_voice_insert(tid, partial.trim().to_owned());
-            }
+            flush_partial(
+                self.voice_flush_on_stop,
+                &mut self.voice_last_partial,
+                &mut self.voice_dictation_insert,
+            );
+            flush_partial(
+                self.annotation_voice.flush_on_stop,
+                &mut self.annotation_voice.last_partial,
+                &mut self.annotation_voice.pending_insert,
+            );
         }
-        self.voice_state.dictating_chat_id = None;
-        self.voice_state.partial_text.clear();
-        self.voice_started_at = None;
-        self.voice_last_partial = None;
-        self.voice_flush_on_stop = true;
-
-        self.annotation_voice.active_target_id = None;
-        self.annotation_voice.interim_text.clear();
-        self.annotation_voice.started_at = None;
-        self.annotation_voice.last_partial = None;
-        self.annotation_voice.flush_on_stop = true;
-
+        let _ = self.runtime.take_voice_pre_dictation_draft();
+        self.reset_composer_voice_state(true);
+        self.reset_annotation_voice_state(true);
         if let Some(err) = error {
             self.push_toast(format!("Voice dictation error: {err}"), true);
-        }
-    }
-
-    fn queue_voice_insert(&mut self, target_chat_id: String, text: String) {
-        match &mut self.voice_dictation_insert {
-            Some((existing_cid, existing_text)) if existing_cid == &target_chat_id => {
-                *existing_text = append_voice_transcript(existing_text, &text);
-            }
-            _ => {
-                self.voice_dictation_insert = Some((target_chat_id, text));
-            }
-        }
-    }
-
-    fn queue_annotation_voice_insert(&mut self, target_id: String, text: String) {
-        match &mut self.annotation_voice.pending_insert {
-            Some((existing_tid, existing_text)) if existing_tid == &target_id => {
-                *existing_text = append_voice_transcript(existing_text, &text);
-            }
-            _ => {
-                self.annotation_voice.pending_insert = Some((target_id, text));
-            }
         }
     }
 }

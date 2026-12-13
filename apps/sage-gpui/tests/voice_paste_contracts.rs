@@ -5,8 +5,9 @@
 //!    flicker-free survival across intermediate empty `ProjectionChanged`, seamless reconciliation
 //!    without duplicate turn once persisted, `SendFailed` draft/attachment restore, and cold-start cancel.
 //! 2. Voice dictation speaking lifecycle: `Settings -> Voice` deep-link when models are missing,
-//!    live partial tracking, multi-utterance + flush-fallback insertion into Composer textarea and
-//!    `composer_drafts`, and clean `Cancel` discard.
+//!    rolling 96-sample `waveform_samples` ring buffer, live partial tracking, `Stop & Keep`
+//!    committing finalized + interim text for editing, `Stop & Send` immediately dispatching a 0ms
+//!    `PendingSendTurn`, and `Cancel` restoring the pre-dictation draft cleanly.
 //! 3. `Ctrl+V` / `Paste` clipboard classification & live Composer paste: text and rich text+image
 //!    never swallowed, image-only attaches thumbnail chip without binary garbage, and unsupported
 //!    image formats emit a clear error toast instead of failing silently.
@@ -447,6 +448,227 @@ fn voice_dictation_deep_links_voice_settings_and_inserts_transcript_into_draft(
             ta.read(cx).value().as_ref(),
             "refactor the composer and add tests right now"
         );
+    });
+
+    let _ = fs::remove_dir_all(&profile);
+    let _ = fs::remove_dir_all(&repo);
+}
+
+#[gpui::test]
+fn voice_waveform_history_cancel_restore_stop_keep_and_stop_send_contracts(
+    cx: &mut TestAppContext,
+) {
+    cx.update(gpui_component::init);
+    let profile = temp_dir("voice-wave-profile");
+    let repo = temp_dir("voice-wave-repo");
+    let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let snap = runtime.create_project(&repo).expect("create project");
+    let pid = snap.project.expect("project").id;
+    let cid = runtime.create_chat(&pid).expect("create chat");
+
+    let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
+    let (window, vcx) = cx.add_window_view(|win, cx| WorkbenchView::new(state.clone(), win, cx));
+
+    vcx.update(|_, cx| {
+        state.update(cx, |s, cx| {
+            s.harnesses = vec![stub_available_harness()];
+            s.selected_harness_id = Some("test-harness".into());
+            s.select_chat(cid.clone(), cx);
+            s.composer_drafts
+                .insert(cid.clone(), "Keep this draft".into());
+            cx.notify();
+        });
+    });
+    vcx.run_until_parked();
+
+    // 1. Rolling 96-sample waveform_samples history shifts left, normalizes into 0..=1, and stays bounded.
+    vcx.update(|_, cx| {
+        let initial = state.read(cx).voice_live_metrics();
+        assert_eq!(initial.waveform_samples.len(), 96);
+        assert!(initial.waveform_samples.iter().all(|&v| v == 0.0));
+
+        // Feed 10 silent frames, a speech burst, then 100 quiet frames (>96 total).
+        for _ in 0..10 {
+            runtime.record_voice_audio_level(0.001);
+        }
+        let silent = state.read(cx).voice_live_metrics();
+        assert_eq!(silent.waveform_samples.len(), 96);
+        assert!(silent.waveform_samples.iter().all(|&v| v < 0.04));
+
+        runtime.record_voice_audio_level(0.08);
+        runtime.record_voice_audio_level(0.10);
+        let during_speech = state.read(cx).voice_live_metrics();
+        assert_eq!(during_speech.waveform_samples.len(), 96);
+        assert!(during_speech.speaking);
+        let peak_right = *during_speech.waveform_samples.last().unwrap();
+        assert!(peak_right > 0.35 && peak_right <= 1.0);
+
+        // Push 20 silent samples: earlier speech peak must have shifted left by 20 slots.
+        for _ in 0..20 {
+            runtime.record_voice_audio_level(0.0);
+        }
+        let shifted = state.read(cx).voice_live_metrics();
+        assert_eq!(shifted.waveform_samples.len(), 96);
+        assert!(shifted.waveform_samples[75] > 0.35);
+        assert!(*shifted.waveform_samples.last().unwrap() < 0.04);
+
+        // Push 110 more samples: length never exceeds 96 and all values remain within 0.0..=1.0.
+        for idx in 0..110 {
+            runtime.record_voice_audio_level(if idx % 3 == 0 { 0.05 } else { 0.0 });
+        }
+        let bounded = state.read(cx).voice_live_metrics();
+        assert_eq!(bounded.waveform_samples.len(), 96);
+        assert!(
+            bounded
+                .waveform_samples
+                .iter()
+                .all(|&v| v.is_finite() && (0.0..=1.0).contains(&v))
+        );
+    });
+
+    // 2. Cancel discards BOTH finalized dictated utterances and interim tail, restoring pre-dictation draft.
+    vcx.update(|_, cx| {
+        state.update(cx, |s, cx| {
+            s.capture_voice_pre_dictation_draft(&cid, "Keep this draft".into());
+            s.voice_state.dictating_chat_id = Some(cid.clone());
+            s.handle_backend_event(
+                BackendEvent::VoiceDictationEvent {
+                    target_chat_id: cid.clone(),
+                    text: "plus spoken words".into(),
+                    is_final: true,
+                },
+                cx,
+            );
+            s.handle_backend_event(
+                BackendEvent::VoiceDictationEvent {
+                    target_chat_id: cid.clone(),
+                    text: "and live tail".into(),
+                    is_final: false,
+                },
+                cx,
+            );
+            cx.notify();
+        });
+    });
+    vcx.run_until_parked();
+    vcx.update(|_, cx| {
+        // While dictating, finalized text merged into textarea & live partial is tracked.
+        let ta = window.read(cx).primary_composer_textarea(cx);
+        assert_eq!(
+            ta.read(cx).value().as_ref(),
+            "Keep this draft plus spoken words"
+        );
+        assert_eq!(state.read(cx).voice_state.partial_text, "and live tail");
+
+        // Cancel restores pre-dictation draft and ignores stale late worker events.
+        state.update(cx, |s, cx| {
+            s.stop_voice_dictation_with_mode(false, cx);
+            s.handle_backend_event(
+                BackendEvent::VoiceDictationEvent {
+                    target_chat_id: cid.clone(),
+                    text: "stale late final".into(),
+                    is_final: true,
+                },
+                cx,
+            );
+            s.handle_backend_event(BackendEvent::VoiceDictationEnded { error: None }, cx);
+        });
+    });
+    vcx.run_until_parked();
+    vcx.update(|_, cx| {
+        let ta = window.read(cx).primary_composer_textarea(cx);
+        assert_eq!(ta.read(cx).value().as_ref(), "Keep this draft");
+        assert_eq!(
+            state.read(cx).composer_drafts.get(&cid).map(String::as_str),
+            Some("Keep this draft")
+        );
+        assert!(state.read(cx).pending_send_turns.is_empty());
+        // Waveform telemetry reset cleanly to 96 zeros on stop.
+        assert!(
+            state
+                .read(cx)
+                .voice_live_metrics()
+                .waveform_samples
+                .iter()
+                .all(|&v| v == 0.0)
+        );
+    });
+
+    // 3. Stop & Keep commits finalized + interim text into the textarea for editing without sending.
+    vcx.update(|_, cx| {
+        state.update(cx, |s, cx| {
+            s.capture_voice_pre_dictation_draft(&cid, "Keep this draft".into());
+            s.voice_state.dictating_chat_id = Some(cid.clone());
+            s.handle_backend_event(
+                BackendEvent::VoiceDictationEvent {
+                    target_chat_id: cid.clone(),
+                    text: "with tests".into(),
+                    is_final: true,
+                },
+                cx,
+            );
+            s.handle_backend_event(
+                BackendEvent::VoiceDictationEvent {
+                    target_chat_id: cid.clone(),
+                    text: "please".into(),
+                    is_final: false,
+                },
+                cx,
+            );
+            s.stop_voice_dictation_with_mode(true, cx);
+            s.handle_backend_event(BackendEvent::VoiceDictationEnded { error: None }, cx);
+        });
+    });
+    vcx.run_until_parked();
+    vcx.update(|_, cx| {
+        let ta = window.read(cx).primary_composer_textarea(cx);
+        assert_eq!(
+            ta.read(cx).value().as_ref(),
+            "Keep this draft with tests please"
+        );
+        assert!(state.read(cx).pending_send_turns.is_empty());
+    });
+
+    // 4. Stop & Send stops dictation, commits finalized + interim text, and immediately dispatches.
+    vcx.update(|_, cx| {
+        state.update(cx, |s, cx| {
+            s.composer_drafts.insert(cid.clone(), "Ship".into());
+            s.capture_voice_pre_dictation_draft(&cid, "Ship".into());
+            s.voice_state.dictating_chat_id = Some(cid.clone());
+            s.handle_backend_event(
+                BackendEvent::VoiceDictationEvent {
+                    target_chat_id: cid.clone(),
+                    text: "the waveform".into(),
+                    is_final: true,
+                },
+                cx,
+            );
+            s.handle_backend_event(
+                BackendEvent::VoiceDictationEvent {
+                    target_chat_id: cid.clone(),
+                    text: "now".into(),
+                    is_final: false,
+                },
+                cx,
+            );
+            let res = s.stop_voice_dictation_and_send(&cid, false, cx);
+            assert_eq!(res.as_deref(), Ok(cid.as_str()));
+            assert!(s.voice_state.dictating_chat_id.is_none());
+            assert!(s.voice_state.partial_text.is_empty());
+            assert!(!s.composer_drafts.contains_key(&cid));
+            let pending = s
+                .pending_send_turns
+                .get(&cid)
+                .expect("Stop & Send must create 0ms PendingSendTurn immediately");
+            assert_eq!(pending.display_text, "Ship the waveform now");
+
+            // Empty Stop & Send fails cleanly without creating a turn.
+            s.cancel_active_send_or_turn(&cid, cx);
+            s.restored_drafts.clear();
+            s.composer_drafts.remove(&cid);
+            assert!(s.stop_voice_dictation_and_send(&cid, false, cx).is_err());
+            assert!(s.pending_send_turns.is_empty());
+        });
     });
 
     let _ = fs::remove_dir_all(&profile);

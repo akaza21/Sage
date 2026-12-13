@@ -1,18 +1,19 @@
-//! Compact live voice recording strip (`pulsing red dot + 12-bar RMS waveform + M:SS + interim
-//! spoken text + Cancel / Done`) rendered inside the Annotation Composer.
+//! Calm neutral live voice dictation strip (`×` cancel | scrolling neutral dot-to-bar waveform |
+//! `■` stop & keep) rendered inside the Annotation Composer while `VoiceTarget::Annotation` is active.
 
 use gpui::{
     AnyElement, App, ClickEvent, Entity, FontWeight, Hsla, InteractiveElement as _,
     IntoElement as _, ParentElement as _, SharedString, StatefulInteractiveElement as _,
     Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
+use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 
-use super::{annotation_waveform_heights, format_elapsed_mm_ss};
+use crate::agent::composer::render_scrolling_waveform;
 use crate::state::{AnnotationVoiceSnapshot, WorkbenchState};
 use crate::theme::SagePalette;
 
-/// Compact live recording strip rendered inside the Annotation Composer while
+/// Compact neutral scrolling-waveform strip rendered inside the Annotation Composer while
 /// `VoiceTarget::Annotation` is active.
 pub fn render_annotation_voice_strip(
     target_id: &str,
@@ -20,95 +21,85 @@ pub fn render_annotation_voice_strip(
     state: &Entity<WorkbenchState>,
     p: &SagePalette,
 ) -> AnyElement {
-    let now_ms = sage_core::time::now_millis();
-    let pulse =
-        0.5 + 0.5 * ((now_ms.rem_euclid(1_200) as f32 / 1_200.0) * std::f32::consts::TAU).sin();
-    let halo_alpha = (0.18 + 0.24 * pulse + snap.rms.min(0.4) * 0.4).min(0.55);
-    let heights = annotation_waveform_heights(&snap.level_bars, snap.speaking, now_ms);
     let interim = snap.interim_text.trim();
     let (cancel_st, done_st) = (state.clone(), state.clone());
-
-    let mut bars = h_flex().items_center().gap(px(2.0)).h(px(14.0));
-    for (idx, h) in heights.into_iter().enumerate() {
-        let color = if snap.level_bars[idx] > 0.08 || snap.speaking {
-            p.danger
-        } else {
-            p.danger.opacity(0.42)
-        };
-        bars = bars.child(div().w(px(2.0)).h(px(h)).rounded_full().bg(color));
-    }
-
-    let cancel_pill = voice_pill_button(
-        format!("ann-voice-cancel-{target_id}"),
-        22.0,
-        p.fill_soft,
-        p.text_secondary,
-        None,
-        "Cancel",
-        move |_, _, cx| {
-            cx.stop_propagation();
-            cancel_st.update(cx, |s, cx| s.cancel_annotation_voice_dictation(cx));
-        },
-    );
-    let done_pill = voice_pill_button(
-        format!("ann-voice-done-{target_id}"),
-        22.0,
-        p.danger,
-        p.text_inverse,
-        Some((IconName::Square, 8.0, p.text_inverse)),
-        "Done",
-        move |_, _, cx| {
-            cx.stop_propagation();
-            done_st.update(cx, |s, cx| s.stop_annotation_voice_dictation(cx));
-        },
-    );
-    let dot = h_flex()
-        .size(px(14.0))
-        .rounded_full()
-        .bg(p.danger.opacity(halo_alpha))
-        .items_center()
-        .justify_center()
-        .flex_shrink_0()
-        .child(div().size(px(7.0)).rounded_full().bg(p.danger));
+    let row_selected = p.row_selected;
+    let fill_active = p.fill_active;
 
     v_flex()
         .id(SharedString::from(format!("ann-voice-strip-{target_id}")))
         .w_full()
         .px(px(8.0))
         .py(px(6.0))
-        .gap(px(5.0))
-        .rounded(px(8.0))
-        .bg(p.danger_surface.opacity(0.75))
+        .gap(px(6.0))
+        .rounded(px(10.0))
+        .bg(p.composer)
         .border_1()
-        .border_color(p.danger.opacity(0.35))
-        .child(
-            h_flex()
-                .w_full()
-                .items_center()
-                .gap(px(6.0))
-                .child(dot)
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .text_color(p.text_muted)
-                        .child(format_elapsed_mm_ss(snap.elapsed_secs)),
-                )
-                .child(bars)
-                .child(div().flex_1())
-                .child(cancel_pill)
-                .child(done_pill),
-        )
+        .border_color(p.hairline_strong)
         .when(!interim.is_empty(), |col| {
             col.child(
                 div()
                     .w_full()
                     .min_w_0()
+                    .px(px(2.0))
                     .whitespace_normal()
-                    .text_size(px(11.5))
-                    .text_color(p.text_secondary)
-                    .child(format!("“{interim}”")),
+                    .text_size(px(12.0))
+                    .line_height(px(17.0))
+                    .text_color(p.accent)
+                    .child(interim.to_owned()),
             )
         })
+        .child(
+            h_flex()
+                .w_full()
+                .items_center()
+                .gap(px(8.0))
+                .child(
+                    h_flex()
+                        .id(SharedString::from(format!("ann-voice-cancel-{target_id}")))
+                        .size(px(26.0))
+                        .flex_shrink_0()
+                        .rounded_full()
+                        .bg(p.row_hover)
+                        .border_1()
+                        .border_color(p.hairline_strong)
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(row_selected))
+                        .tooltip(|window, cx| Tooltip::new("Cancel dictation").build(window, cx))
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            cancel_st.update(cx, |s, cx| s.cancel_annotation_voice_dictation(cx));
+                        })
+                        .child(
+                            Icon::new(IconName::Close)
+                                .size(px(12.0))
+                                .text_color(p.text_primary),
+                        ),
+                )
+                .child(render_scrolling_waveform(&snap.waveform_samples, 16.0, p))
+                .child(
+                    h_flex()
+                        .id(SharedString::from(format!("ann-voice-done-{target_id}")))
+                        .size(px(26.0))
+                        .flex_shrink_0()
+                        .rounded_full()
+                        .bg(p.row_selected)
+                        .border_1()
+                        .border_color(p.hairline_strong)
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(fill_active))
+                        .tooltip(|window, cx| Tooltip::new("Stop & keep text").build(window, cx))
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            done_st.update(cx, |s, cx| s.stop_annotation_voice_dictation(cx));
+                        })
+                        .child(div().size(px(8.5)).rounded(px(2.0)).bg(p.text_primary)),
+                ),
+        )
         .into_any_element()
 }
 
