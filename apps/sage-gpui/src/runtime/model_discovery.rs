@@ -128,7 +128,10 @@ pub(super) fn format_activation_error(
         };
         return AppError::InvalidRequest(detail);
     }
-    AppError::InvalidRequest(format!("activate session failed: {err_dbg}"))
+    tracing::warn!(binding_id, raw_error = %err_dbg, "activate session failed");
+    AppError::InvalidRequest(
+        "Could not start the harness session. Check Settings -> Harnesses and try again.".into(),
+    )
 }
 
 async fn wait_live_session_config(

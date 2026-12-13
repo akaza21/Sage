@@ -102,6 +102,33 @@ impl AcpService {
             .cloned()
     }
 
+    #[cfg(test)]
+    pub(crate) fn prepare_session_activation_override_args_for_test(
+        &self,
+        admitted: crate::service::registry::AdmittedBindingRecord<'_>,
+        command: ActivateSessionCommand,
+        project_root: crate::service::registry::BindingProjectRoot,
+        full_access_override: Option<bool>,
+    ) -> Result<(bool, Vec<String>), CodexSessionError> {
+        let (_, mut prepared) = self.prepare_session_activation_with_full_access(
+            admitted,
+            command,
+            project_root,
+            full_access_override,
+        )?;
+        let spec = prepared
+            .runtime
+            .launch_spec()
+            .map_err(CodexSessionError::from_launch_preparation)?;
+        let args = spec
+            .fixed_args
+            .as_slice()
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        Ok((prepared.launched_full_access, args))
+    }
+
     pub(super) fn prepare_session_activation_with_full_access(
         &self,
         admitted: crate::service::registry::AdmittedBindingRecord<'_>,

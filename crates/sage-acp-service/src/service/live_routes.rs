@@ -14,9 +14,25 @@ impl AcpService {
         command: ActivateSessionCommand,
         project_root: crate::service::registry::BindingProjectRoot,
     ) -> Result<RuntimeOwner, CodexSessionError> {
-        self.title_admission.foreground();
-        self.activate_head_session(admitted, command, project_root)
+        self.activate_session_with_full_access(admitted, command, project_root, None)
             .await
+    }
+
+    pub async fn activate_session_with_full_access(
+        &self,
+        admitted: crate::service::registry::AdmittedBindingRecord<'_>,
+        command: ActivateSessionCommand,
+        project_root: crate::service::registry::BindingProjectRoot,
+        full_access_override: Option<bool>,
+    ) -> Result<RuntimeOwner, CodexSessionError> {
+        self.title_admission.foreground();
+        self.activate_head_session_with_full_access(
+            admitted,
+            command,
+            project_root,
+            full_access_override,
+        )
+        .await
     }
 
     pub(in crate::service) async fn activate_head_session(
@@ -181,5 +197,46 @@ impl AcpService {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .is_some()
         })
+    }
+}
+
+impl super::SessionDispatchError {
+    pub fn user_message(&self) -> String {
+        match self {
+            Self::Binding => {
+                "The selected harness is unavailable. Check Settings -> Harnesses and try again."
+                    .into()
+            }
+            Self::Operation(op) => op.user_message(),
+        }
+    }
+}
+
+impl CodexSessionError {
+    pub fn user_message(&self) -> String {
+        match self {
+            Self::PromptRefused(msg) => (*msg).to_owned(),
+            Self::SignInRequired => "Sign-in required in Settings -> Harnesses.".into(),
+            Self::Capacity | Self::CapacityAnswering => {
+                "Another session is busy right now. Try again in a moment.".into()
+            }
+            Self::RepositoryBusy(pause) => pause.to_string(),
+            Self::RewindUnavailable => self.to_string(),
+            Self::Binding(_) => {
+                "The selected harness is unavailable. Check Settings -> Harnesses and try again."
+                    .into()
+            }
+            Self::Intent => "The chat session changed before sending. Try again.".into(),
+            Self::SteerOutcomeUnknown => {
+                "The message timed out; it may have already been delivered.".into()
+            }
+            Self::LaunchFailure(_) | Self::LaunchSetup(_) => {
+                "Could not start the harness process. Check Settings -> Harnesses and try again."
+                    .into()
+            }
+            Self::Recovery | Self::Session(_) => {
+                "The harness session had to reset before sending. Try sending again.".into()
+            }
+        }
     }
 }
