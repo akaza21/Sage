@@ -21,6 +21,15 @@ pub(super) fn launch_factory(
     root: BindingProjectRoot,
     mcp: sage_acp_core::McpAdmission,
 ) -> Box<dyn RuntimeFactory> {
+    launch_factory_with_full_access(binding, root, mcp, false)
+}
+
+pub(super) fn launch_factory_with_full_access(
+    binding: AdmittedBinding,
+    root: BindingProjectRoot,
+    mcp: sage_acp_core::McpAdmission,
+    full_access: bool,
+) -> Box<dyn RuntimeFactory> {
     let (AdmittedBinding::StandardAcp { source, binding }, BindingProjectRoot::StandardAcp(roots)) =
         (binding, root)
     else {
@@ -28,13 +37,16 @@ pub(super) fn launch_factory(
             "a standard ACP record receives only standard ACP admission and root authority"
         )
     };
-    Box::new(StandardAcpRuntimeFactory::with_mcp_and_additional_roots(
-        source,
-        binding,
-        roots.primary,
-        roots.additional,
-        mcp,
-    ))
+    Box::new(
+        StandardAcpRuntimeFactory::with_mcp_and_additional_roots(
+            source,
+            binding,
+            roots.primary,
+            roots.additional,
+            mcp,
+        )
+        .with_full_access(full_access),
+    )
 }
 
 pub(super) fn capabilities(

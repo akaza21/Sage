@@ -216,6 +216,11 @@ impl AdmittedBindingRecord<'_> {
         }
     }
 
+    pub(crate) fn has_full_access_launch_arg(&self) -> bool {
+        self.standard_acp_binding()
+            .is_some_and(|binding| binding.profile().full_access_arg.is_some())
+    }
+
     #[cfg(all(any(test, feature = "test-support"), windows))]
     pub(crate) fn codex_binding(
         &self,
@@ -247,7 +252,25 @@ impl AdmittedBindingRecord<'_> {
         root: BindingProjectRoot,
         mcp: sage_acp_core::McpAdmission,
     ) -> Box<dyn RuntimeFactory> {
-        (self.record.launch_factory)(self.binding, root, mcp)
+        self.into_factory_with_full_access(root, mcp, false)
+    }
+
+    pub(crate) fn into_factory_with_full_access(
+        self,
+        root: BindingProjectRoot,
+        mcp: sage_acp_core::McpAdmission,
+        full_access: bool,
+    ) -> Box<dyn RuntimeFactory> {
+        if matches!(self.binding, AdmittedBinding::StandardAcp { .. }) {
+            super::standard_acp::launch_factory_with_full_access(
+                self.binding,
+                root,
+                mcp,
+                full_access,
+            )
+        } else {
+            (self.record.launch_factory)(self.binding, root, mcp)
+        }
     }
 
     pub fn supported_capabilities(

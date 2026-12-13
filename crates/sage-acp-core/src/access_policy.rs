@@ -51,7 +51,13 @@ pub(crate) const ANTIGRAVITY_ACCESS_MODES: &[NativeAccessMode] = &[
     NativeAccessMode {
         id: SessionAccessMode::Auto,
         label: "Auto",
-        description: "Antigravity runs actions judged safe inside the OS sandbox and asks for the rest.",
+        description: "Approve edits and safe commands; asks before external MCP tools and irreversible actions.",
+        session_mode: "auto",
+    },
+    NativeAccessMode {
+        id: SessionAccessMode::FullAccess,
+        label: "Full access",
+        description: "Runs all tools, commands, and MCP calls without asking.",
         session_mode: "auto",
     },
 ];

@@ -97,6 +97,7 @@ pub struct StandardAcpProfile {
     pub http_mcp_arg: Option<&'static str>,
     pub sandbox_arg: Option<&'static str>,
     pub add_dir_arg: Option<&'static str>,
+    pub full_access_arg: Option<&'static str>,
     pub mode_governed_access: bool,
     pub capability_ceiling: StandardAcpCapabilityCeiling,
 }
@@ -149,6 +150,7 @@ pub const PROFILES: &[StandardAcpProfile] = &[
         http_mcp_arg: None,
         sandbox_arg: None,
         add_dir_arg: None,
+        full_access_arg: None,
         mode_governed_access: false,
         capability_ceiling: StandardAcpCapabilityCeiling::CORE_ONLY,
     },
@@ -178,6 +180,7 @@ pub const PROFILES: &[StandardAcpProfile] = &[
         http_mcp_arg: Some("--process-per-session"),
         sandbox_arg: Some("--sandbox"),
         add_dir_arg: Some("--add-dir"),
+        full_access_arg: Some("--dangerously-skip-permissions"),
         mode_governed_access: true,
         capability_ceiling: StandardAcpCapabilityCeiling::FULL,
     },

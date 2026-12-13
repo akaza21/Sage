@@ -19,18 +19,23 @@ use super::{
 };
 
 impl Lane<'_> {
-    pub(crate) async fn activate_session(
+    pub(crate) async fn activate_session_with_full_access(
         &self,
         admitted: crate::service::registry::AdmittedBindingRecord<'_>,
         command: ActivateSessionCommand,
         project_root: crate::service::registry::BindingProjectRoot,
         deadlines: (Instant, Instant),
+        full_access_override: Option<bool>,
     ) -> Result<(), CodexSessionError> {
         let title_capability = admitted.title_capability();
         let binding_id = admitted.binding_id().to_owned();
         let roots = project_root.configured_resource_roots();
-        let (command, mut prepared) =
-            self.prepare_session_activation(admitted, command, project_root)?;
+        let (command, mut prepared) = self.prepare_session_activation_with_full_access(
+            admitted,
+            command,
+            project_root,
+            full_access_override,
+        )?;
         let abort = ActivationAbortIntent::from_prepared(&prepared);
         let resources = NativeResourceMapper::new(roots).map_err(|_| CodexSessionError::Intent)?;
         let (operation_deadline, cleanup_deadline) = deadlines;
@@ -40,6 +45,8 @@ impl Lane<'_> {
         self.runtime
             .reserve_start(prepared.owner.clone())
             .map_err(map_slot_error)?;
+        self.runtime
+            .set_launched_full_access(prepared.launched_full_access);
         if matches!(
             prepared.intent.mode,
             sage_acp_core::ActivationMode::New { .. }

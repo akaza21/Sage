@@ -8,6 +8,8 @@ impl RuntimeSlot {
         self.commands.clear_all();
         self.mcp.clear_all();
         self.usage.clear_all();
+        self.launched_full_access
+            .store(false, std::sync::atomic::Ordering::Release);
         let retained = match &*state {
             State::Primed { owner, host }
             | State::Claimed { owner, host }
@@ -62,5 +64,7 @@ impl RuntimeSlot {
         self.commands.clear(owner);
         self.mcp.clear(owner);
         self.usage.clear(owner);
+        self.launched_full_access
+            .store(false, std::sync::atomic::Ordering::Release);
     }
 }

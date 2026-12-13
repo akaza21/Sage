@@ -1,0 +1,397 @@
+use std::sync::Arc;
+
+use serde_json::{Value, json};
+
+use sage_acp_core::{
+    AdapterCommand, AdapterEvent, AdapterRuntimeError, HarnessAdapter, McpAdmission,
+    McpServerDescriptor, NativeRuntime, RuntimeFactory,
+};
+use sage_acp_protocol::{
+    access_mode::SessionAccessMode,
+    contract::{ProjectGeneration, RuntimeEpoch, SageAgentSessionId, SageProjectId, SageRootId},
+};
+use sage_project::ProjectRootAuthority;
+
+use crate::{
+    AntigravityBindingRegistration, StandardAcpRuntimeFactory,
+    custom_executable::write_test_executable,
+    test_support::{Mapper, SESSION, frame, wire, written},
+};
+
+struct AgyAccessFixture {
+    root: std::path::PathBuf,
+    runtime: NativeRuntime,
+    _dir: sage_test_support::temp_dir::TestTempDir,
+}
+
+fn agy_runtime(label: &str, full_access: bool, with_artifacts_mcp: bool) -> AgyAccessFixture {
+    let dir = sage_test_support::temp_dir::TestTempDir::new(&format!("sage-agy-access-{label}"));
+    let root = dir.path().join("workspace");
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let exe = root.join(if cfg!(windows) { "agy.exe" } else { "agy" });
+    write_test_executable(&exe, b"synthetic-agy-access");
+    let reg = Arc::new(AntigravityBindingRegistration::admitted_for_test(
+        &exe, "1.5.30",
+    ));
+    let binding = reg.admitted().expect("admitted");
+    let project_id = SageProjectId::parse(format!("proj-access-{label}")).unwrap();
+    let authority = ProjectRootAuthority::for_test(
+        project_id,
+        ProjectGeneration::ZERO,
+        SageRootId::parse(format!("root-access-{label}")).unwrap(),
+        &root,
+    )
+    .unwrap();
+    let mut mcp = McpAdmission::default();
+    if with_artifacts_mcp {
+        let cmd = exe.to_string_lossy().into_owned();
+        mcp.push_server(McpServerDescriptor::stdio_for_test(
+            sage_acp_core::ARTIFACTS_MCP_SERVER_NAME,
+            &cmd,
+            &["--sage-artifacts-mcp"],
+            Vec::new(),
+        ))
+        .unwrap();
+    }
+    let runtime = Box::new(
+        StandardAcpRuntimeFactory::with_mcp_and_additional_roots(
+            reg,
+            binding,
+            authority,
+            Vec::new(),
+            mcp,
+        )
+        .with_full_access(full_access),
+    )
+    .construct(
+        RuntimeEpoch::new(1).unwrap(),
+        SageAgentSessionId::parse(format!("sess-access-{label}")).unwrap(),
+    )
+    .unwrap();
+    AgyAccessFixture {
+        root,
+        runtime,
+        _dir: dir,
+    }
+}
+
+fn open_agy_session(fix: &mut AgyAccessFixture) {
+    let init = fix.runtime.command(AdapterCommand::Initialize).unwrap();
+    written(&mut fix.runtime, init);
+    fix.runtime
+        .ingest(
+            &frame(json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "result": {
+                    "protocolVersion": 1,
+                    "agentCapabilities": {
+                        "loadSession": true,
+                        "sessionCapabilities": { "resume": {}, "close": {} }
+                    }
+                }
+            })),
+            &Mapper,
+        )
+        .unwrap();
+    let open = fix
+        .runtime
+        .command(AdapterCommand::NewSession {
+            native_root: fix.root.to_string_lossy().into_owned(),
+            model: None,
+        })
+        .unwrap();
+    written(&mut fix.runtime, open);
+    fix.runtime
+        .ingest(
+            &frame(json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "result": {
+                    "sessionId": SESSION,
+                    "modes": {
+                        "currentModeId": "default",
+                        "availableModes": [
+                            { "id": "default", "name": "Ask" },
+                            { "id": "accept-edits", "name": "Accept edits" },
+                            { "id": "auto", "name": "Auto" },
+                            { "id": "plan", "name": "Plan" }
+                        ]
+                    }
+                }
+            })),
+            &Mapper,
+        )
+        .unwrap();
+}
+
+fn begin_turn_in_mode(fix: &mut AgyAccessFixture, mode: SessionAccessMode, msg_id: &str) -> u64 {
+    let egress = fix
+        .runtime
+        .command(sage_acp_core::test_support::prompt_command(
+            "run test", msg_id, mode,
+        ))
+        .expect("prompt command");
+    let first = written(&mut fix.runtime, egress);
+    if first["method"] == "session/prompt" {
+        return first["id"].as_u64().unwrap();
+    }
+    assert_eq!(first["method"], "session/set_mode");
+    let set_mode_id = first["id"].as_u64().unwrap();
+    let batch = fix
+        .runtime
+        .ingest(
+            &frame(json!({"jsonrpc": "2.0", "id": set_mode_id, "result": {}})),
+            &Mapper,
+        )
+        .expect("set_mode ack");
+    assert_eq!(batch.egress().len(), 1);
+    let prompt = written(&mut fix.runtime, batch.into_parts().1.pop().unwrap());
+    assert_eq!(prompt["method"], "session/prompt");
+    prompt["id"].as_u64().unwrap()
+}
+
+fn permission_frame(req_id: u64, tool_call: Value) -> sage_acp_core::Frame {
+    frame(json!({
+        "jsonrpc": "2.0",
+        "id": req_id,
+        "method": "session/request_permission",
+        "params": {
+            "sessionId": SESSION,
+            "toolCall": tool_call,
+            "options": [
+                { "optionId": "allow-1", "kind": "allow_once", "name": "Allow once" },
+                { "optionId": "deny-1", "kind": "reject_once", "name": "Reject" }
+            ]
+        }
+    }))
+}
+
+fn ingest_tool_and_permission(
+    fix: &mut AgyAccessFixture,
+    req_id: u64,
+    tool_call: Value,
+) -> sage_acp_core::AdapterBatch {
+    let mut update = tool_call.clone();
+    update["sessionUpdate"] = json!("tool_call");
+    update["status"] = json!("pending");
+    fix.runtime
+        .ingest(
+            &frame(json!({
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": { "sessionId": SESSION, "update": update }
+            })),
+            &Mapper,
+        )
+        .expect("tool_call update");
+    fix.runtime
+        .ingest(&permission_frame(req_id, tool_call), &Mapper)
+        .expect("permission request")
+}
+
+#[test]
+fn antigravity_full_access_launch_flag_and_turn_mode_boundary_match() {
+    let mut standard = agy_runtime("std-args", false, true);
+    let std_args: Vec<String> = standard
+        .runtime
+        .launch_spec()
+        .unwrap()
+        .fixed_args
+        .as_slice()
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(std_args, vec!["acp"]);
+    open_agy_session(&mut standard);
+    assert_eq!(
+        standard
+            .runtime
+            .command(sage_acp_core::test_support::prompt_command(
+                "nope",
+                "m1",
+                SessionAccessMode::FullAccess,
+            ))
+            .err(),
+        Some(AdapterRuntimeError::UnsupportedCommand),
+        "FullAccess must be refused on a runtime launched without --dangerously-skip-permissions"
+    );
+
+    let mut full = agy_runtime("full-args", true, true);
+    let full_args: Vec<String> = full
+        .runtime
+        .launch_spec()
+        .unwrap()
+        .fixed_args
+        .as_slice()
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(full_args, vec!["acp", "--dangerously-skip-permissions"]);
+    open_agy_session(&mut full);
+    for non_full in [
+        SessionAccessMode::Auto,
+        SessionAccessMode::Ask,
+        SessionAccessMode::Plan,
+    ] {
+        assert_eq!(
+            full.runtime
+                .command(sage_acp_core::test_support::prompt_command(
+                    "nope",
+                    "m-nonfull",
+                    non_full,
+                ))
+                .err(),
+            Some(AdapterRuntimeError::UnsupportedCommand),
+            "{non_full:?} must be refused on a --dangerously-skip-permissions runtime"
+        );
+    }
+    let prompt_id = begin_turn_in_mode(&mut full, SessionAccessMode::FullAccess, "m-full");
+    let completed = full
+        .runtime
+        .ingest(
+            &frame(json!({
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": {
+                    "sessionId": SESSION,
+                    "update": {
+                        "sessionUpdate": "tool_call",
+                        "toolCallId": "tc-exec",
+                        "title": "Run shell",
+                        "kind": "execute",
+                        "status": "completed"
+                    }
+                }
+            })),
+            &Mapper,
+        )
+        .expect("FullAccess allows tool completion without safety violation");
+    assert!(
+        !completed
+            .events()
+            .iter()
+            .any(|e| matches!(e, AdapterEvent::Error(_))),
+        "FullAccess must not trigger safety violation: {:?}",
+        completed.events()
+    );
+    let done = full
+        .runtime
+        .ingest(
+            &frame(
+                json!({"jsonrpc": "2.0", "id": prompt_id, "result": {"stopReason": "end_turn"}}),
+            ),
+            &Mapper,
+        )
+        .unwrap();
+    assert!(done.events().iter().any(|e| matches!(
+        e,
+        AdapterEvent::Turn {
+            state: sage_acp_protocol::lifecycle::TurnState::Completed,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn local_sage_artifacts_auto_approves_in_auto_and_accept_edits_only() {
+    let agy_artifact_call = || {
+        json!({
+            "toolCallId": "tc-art-1",
+            "title": "MCP Tool sage_list_artifacts",
+            "kind": "execute",
+            "rawInput": {}
+        })
+    };
+    let canonical_artifact_call = || {
+        json!({
+            "toolCallId": "tc-art-2",
+            "name": "mcp__sage-artifacts__sage_create_artifact",
+            "title": "Create artifact",
+            "kind": "mcp",
+            "_meta": { "mcpServer": "sage-artifacts" },
+            "rawInput": { "title": "Plan", "kind": "markdown", "content": "# Hi" }
+        })
+    };
+    let external_mcp_call = || {
+        json!({
+            "toolCallId": "tc-ext-1",
+            "title": "MCP Tool desktop_version",
+            "kind": "execute",
+            "rawInput": {}
+        })
+    };
+    let spoofed_shell_call = || {
+        json!({
+            "toolCallId": "tc-shell-1",
+            "title": "MCP Tool sage_list_artifacts",
+            "kind": "execute",
+            "rawInput": { "command": "whoami" }
+        })
+    };
+
+    for (mode, expect_auto_approve) in [
+        (SessionAccessMode::Auto, true),
+        (SessionAccessMode::AcceptEdits, true),
+        (SessionAccessMode::Ask, false),
+        (SessionAccessMode::Plan, false),
+    ] {
+        let mut fix = agy_runtime(&format!("art-{mode:?}"), false, true);
+        open_agy_session(&mut fix);
+        begin_turn_in_mode(&mut fix, mode, "m-1");
+
+        for (req_id, payload) in [(101, agy_artifact_call()), (102, canonical_artifact_call())] {
+            let batch = ingest_tool_and_permission(&mut fix, req_id, payload);
+            if expect_auto_approve {
+                assert!(
+                    !batch
+                        .events()
+                        .iter()
+                        .any(|e| matches!(e, AdapterEvent::PermissionRequest { .. })),
+                    "{mode:?} must auto-approve sage-artifacts without nagging"
+                );
+                assert_eq!(batch.egress().len(), 1, "{mode:?} emits allow_once");
+                assert_eq!(
+                    wire(&batch.egress()[0])["result"]["outcome"]["optionId"],
+                    "allow-1"
+                );
+            } else {
+                assert!(
+                    batch
+                        .events()
+                        .iter()
+                        .any(|e| matches!(e, AdapterEvent::PermissionRequest { .. })),
+                    "{mode:?} must still prompt user for sage-artifacts"
+                );
+                assert!(batch.egress().is_empty());
+            }
+        }
+
+        // External MCP and shell-spoofed payloads must ALWAYS prompt in Auto/AcceptEdits too.
+        for (req_id, payload) in [(103, external_mcp_call()), (104, spoofed_shell_call())] {
+            let batch = ingest_tool_and_permission(&mut fix, req_id, payload);
+            assert!(
+                batch
+                    .events()
+                    .iter()
+                    .any(|e| matches!(e, AdapterEvent::PermissionRequest { .. })),
+                "{mode:?} must still prompt for external/spoofed tool (req {req_id})"
+            );
+            assert!(batch.egress().is_empty());
+        }
+    }
+
+    // Without sage-artifacts MCP attached, even Auto must prompt.
+    let mut no_mcp = agy_runtime("no-art-mcp", false, false);
+    open_agy_session(&mut no_mcp);
+    begin_turn_in_mode(&mut no_mcp, SessionAccessMode::Auto, "m-nomcp");
+    let batch = ingest_tool_and_permission(&mut no_mcp, 105, agy_artifact_call());
+    assert!(
+        batch
+            .events()
+            .iter()
+            .any(|e| matches!(e, AdapterEvent::PermissionRequest { .. }))
+    );
+    assert!(batch.egress().is_empty());
+}

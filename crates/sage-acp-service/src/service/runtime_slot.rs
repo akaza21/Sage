@@ -54,6 +54,7 @@ pub(super) struct RuntimeSlot {
     pub goal: Arc<sage_acp_core::GoalChannel>,
     pub usage: Arc<sage_acp_protocol::usage::UsageChannel>,
     pub harness_access: super::harness_access::HarnessAccessSlot,
+    pub(super) launched_full_access: std::sync::atomic::AtomicBool,
 }
 
 impl RuntimeSlot {
@@ -66,6 +67,7 @@ impl RuntimeSlot {
             goal: Arc::new(sage_acp_core::GoalChannel::default()),
             usage: Arc::default(),
             harness_access: Default::default(),
+            launched_full_access: std::sync::atomic::AtomicBool::new(false),
         }
     }
 

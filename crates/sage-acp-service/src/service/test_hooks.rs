@@ -16,6 +16,16 @@ impl AcpService {
             .expect("empty test slot");
     }
 
+    pub fn reserve_tree_for_test(
+        &self,
+        owner: RuntimeOwner,
+    ) -> sage_acp_protocol::scheduler::TreeLease {
+        self.lane_at(0)
+            .scheduler
+            .reserve_tree(owner)
+            .expect("reserve test lane tree")
+    }
+
     pub(crate) fn claim_lane_activation_for_test(
         &self,
         owner: &RuntimeOwner,
@@ -101,6 +111,16 @@ impl PreparedActivationProbe {
     pub fn mode(&self) -> &sage_acp_core::ActivationMode {
         &self.0.intent.mode
     }
+
+    pub fn launched_full_access(&self) -> bool {
+        self.0.launched_full_access
+    }
+
+    pub fn launch_spec(
+        &mut self,
+    ) -> Result<sage_acp_core::LaunchSpec, sage_acp_core::AdapterRuntimeError> {
+        self.0.runtime.launch_spec()
+    }
 }
 
 impl AcpService {
@@ -110,7 +130,7 @@ impl AcpService {
         command: sage_acp_store::ActivateSessionCommand,
         project_root: super::registry::BindingProjectRoot,
     ) -> Result<PreparedActivationProbe, super::CodexSessionError> {
-        self.prepare_session_activation(admitted, command, project_root)
+        self.prepare_session_activation_with_full_access(admitted, command, project_root, None)
             .map(|(_, prepared)| PreparedActivationProbe(prepared))
     }
 }

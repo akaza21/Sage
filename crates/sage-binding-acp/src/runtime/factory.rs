@@ -26,6 +26,7 @@ pub struct StandardAcpRuntimeFactory {
     project_root: ProjectRootAuthority,
     additional_roots: Vec<ProjectRootAuthority>,
     mcp: McpAdmission,
+    full_access: bool,
 }
 
 impl StandardAcpRuntimeFactory {
@@ -61,7 +62,13 @@ impl StandardAcpRuntimeFactory {
             project_root,
             additional_roots,
             mcp,
+            full_access: false,
         }
+    }
+
+    pub fn with_full_access(mut self, full_access: bool) -> Self {
+        self.full_access = full_access;
+        self
     }
 }
 
@@ -77,16 +84,20 @@ impl RuntimeFactory for StandardAcpRuntimeFactory {
             project_root,
             additional_roots,
             mcp,
+            full_access,
         } = *self;
-        Ok(NativeRuntime::new(StandardAcpRuntime::new(
-            binding.profile(),
-            source,
-            binding.binding_digest(),
-            runtime_epoch,
-            session_id,
-            (project_root, additional_roots),
-            mcp,
-        )))
+        Ok(NativeRuntime::new(
+            StandardAcpRuntime::new(
+                binding.profile(),
+                source,
+                binding.binding_digest(),
+                runtime_epoch,
+                session_id,
+                (project_root, additional_roots),
+                mcp,
+            )
+            .with_full_access(full_access),
+        ))
     }
 }
 
@@ -104,15 +115,19 @@ impl StandardAcpRuntimeFactory {
             project_root,
             additional_roots,
             mcp,
+            full_access,
         } = self;
-        NativeRuntime::new(StandardAcpRuntime::new(
-            profile,
-            source,
-            binding.binding_digest(),
-            runtime_epoch,
-            session_id,
-            (project_root, additional_roots),
-            mcp,
-        ))
+        NativeRuntime::new(
+            StandardAcpRuntime::new(
+                profile,
+                source,
+                binding.binding_digest(),
+                runtime_epoch,
+                session_id,
+                (project_root, additional_roots),
+                mcp,
+            )
+            .with_full_access(full_access),
+        )
     }
 }
