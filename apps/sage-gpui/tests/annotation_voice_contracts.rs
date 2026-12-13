@@ -1,0 +1,409 @@
+//! Black-box contract tests for Wave 3 Lane 4 (`annotate-voice`):
+//!
+//! Contracts locked in:
+//! 1. `VoiceTarget::Annotation` routing vs `VoiceTarget::Composer` isolation: wire-key round-trip,
+//!    Settings -> Voice deep-link when models are missing, live interim + multi-utterance final
+//!    transcript streaming into `AnnotationComposerView` with zero leakage to `composer_drafts`,
+//!    flush-on-stop fallback, and clean `Cancel` discard.
+//! 2. Structured annotation Markdown feedback formatting (`compose_annotations_feedback` and
+//!    `compose_transcript_quotes_feedback`) with quoted anchors, resolved-item filtering, `Ask Sage`
+//!    composer quoting, and viewport-clamped floating popover placement.
+//! 3. `AnnotationStore` state machine transitions (`Add`, `Resolve`, `Reopen`, `Toggle`, `Edit`,
+//!    `Delete`) and bounded capacity enforcement.
+
+use std::cell::RefCell;
+use std::fs;
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use gpui::{AppContext as _, TestAppContext};
+use sage_gpui::agent::annotations::{
+    AnnotationComposerCallbacks, AnnotationComposerView, AnnotationStatus, AnnotationStore,
+    MAX_ANNOTATIONS_PER_TARGET, NewAnnotation, SELECTION_POPOVER_HEIGHT, SELECTION_POPOVER_WIDTH,
+    SelectionSource, TextSelectionAnchor, clamp_selection_popover, compose_annotations_feedback,
+    compose_transcript_quotes_feedback, format_ask_sage_quote, quote_selection_to_active_composer,
+};
+use sage_gpui::runtime::{BackendEvent, BackendRuntime};
+use sage_gpui::state::{
+    ActiveOverlay, DRAFT_CHAT_KEY, SettingsSection, VoiceTarget, WorkbenchState,
+};
+use uuid::Uuid;
+
+fn temp_dir(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("sage-w3-ann-{tag}-{}", Uuid::new_v4()));
+    fs::create_dir_all(&dir).expect("create temp dir");
+    dir
+}
+
+#[gpui::test]
+fn voice_target_annotation_routing_is_isolated_from_composer(cx: &mut TestAppContext) {
+    cx.update(gpui_component::init);
+    let profile = temp_dir("voice-iso-profile");
+    let repo = temp_dir("voice-iso-repo");
+    let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let snap = runtime.create_project(&repo).expect("create project");
+    let pid = snap.project.expect("project").id;
+    let cid = runtime.create_chat(&pid).expect("create chat");
+
+    // 1. Typed VoiceTarget wire-key round-trip never collides with Composer keys.
+    for target in [
+        VoiceTarget::Composer {
+            chat_key: cid.clone(),
+        },
+        VoiceTarget::Composer {
+            chat_key: DRAFT_CHAT_KEY.into(),
+        },
+        VoiceTarget::Annotation {
+            target_id: "art-1:ann-composer".into(),
+        },
+    ] {
+        let decoded = VoiceTarget::from_wire_key(&target.to_wire_key());
+        assert_eq!(decoded, target);
+    }
+
+    let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
+    state.update(cx, |s, cx| {
+        s.select_chat(cid.clone(), cx);
+        s.composer_drafts
+            .insert(cid.clone(), "Existing composer draft".into());
+    });
+
+    // 2. Missing voice models deep-links directly to Settings -> Voice with helpful toast.
+    state.update(cx, |s, cx| {
+        s.start_annotation_voice_dictation("art-1".into(), cx);
+        assert_eq!(s.requested_settings_section, Some(SettingsSection::Voice));
+        assert_eq!(s.overlay, Some(ActiveOverlay::SettingsModal));
+        assert!(
+            s.toasts
+                .last()
+                .is_some_and(|t| !t.is_error && t.message.contains("Settings -> Voice"))
+        );
+        s.overlay = None;
+        cx.notify();
+    });
+
+    // 3. Annotation dictation streams into AnnotationComposerView with zero Composer leakage.
+    let saved: Rc<RefCell<Vec<(TextSelectionAnchor, String)>>> = Rc::new(RefCell::new(Vec::new()));
+    let saved_clone = Rc::clone(&saved);
+    let anchor = TextSelectionAnchor {
+        source: SelectionSource::ArtifactPreview,
+        target_id: "art-1".into(),
+        quote: "Use a single worker process".into(),
+        anchor_label: "Architecture".into(),
+        anchor_x: 320.0,
+        anchor_y: 180.0,
+    };
+    let (composer_view, vcx) = cx.add_window_view(|win, cx| {
+        AnnotationComposerView::new(
+            state.clone(),
+            "art-1".into(),
+            anchor.clone(),
+            AnnotationComposerCallbacks {
+                on_save: Rc::new(move |a, body, _, _| {
+                    saved_clone.borrow_mut().push((a, body));
+                }),
+                on_cancel: Rc::new(|_, _| {}),
+            },
+            win,
+            cx,
+        )
+    });
+
+    let ann_wire = VoiceTarget::Annotation {
+        target_id: "art-1".into(),
+    }
+    .to_wire_key();
+    vcx.update(|_, cx| {
+        state.update(cx, |s, cx| {
+            s.annotation_voice.active_target_id = Some("art-1".into());
+            assert_eq!(
+                s.active_voice_target(),
+                Some(VoiceTarget::Annotation {
+                    target_id: "art-1".into()
+                })
+            );
+            s.handle_backend_event(
+                BackendEvent::VoiceDictationEvent {
+                    target_chat_id: ann_wire.clone(),
+                    text: "clarify the retry".into(),
+                    is_final: false,
+                },
+                cx,
+            );
+            let snap = s.annotation_voice_snapshot(Some("art-1"));
+            assert!(snap.active);
+            assert_eq!(snap.interim_text, "clarify the retry");
+            assert!(s.voice_state.partial_text.is_empty());
+            assert!(s.voice_dictation_insert.is_none());
+
+            s.handle_backend_event(
+                BackendEvent::VoiceDictationEvent {
+                    target_chat_id: ann_wire.clone(),
+                    text: "Clarify the retry backoff".into(),
+                    is_final: true,
+                },
+                cx,
+            );
+            s.handle_backend_event(
+                BackendEvent::VoiceDictationEvent {
+                    target_chat_id: ann_wire.clone(),
+                    text: "in section two".into(),
+                    is_final: false,
+                },
+                cx,
+            );
+            s.stop_annotation_voice_dictation(cx);
+            s.handle_backend_event(BackendEvent::VoiceDictationEnded { error: None }, cx);
+        });
+    });
+    vcx.run_until_parked();
+
+    vcx.update(|win, cx| {
+        assert_eq!(
+            composer_view.read(cx).draft_text(cx),
+            "Clarify the retry backoff in section two"
+        );
+        // Composer draft and Composer voice queue remained 100% untouched.
+        let s = state.read(cx);
+        assert_eq!(
+            s.composer_drafts.get(&cid).map(String::as_str),
+            Some("Existing composer draft")
+        );
+        assert!(s.voice_dictation_insert.is_none());
+        assert!(s.voice_state.partial_text.is_empty());
+
+        composer_view.update(cx, |view, cx| view.submit(win, cx));
+    });
+    assert_eq!(saved.borrow().len(), 1);
+    assert_eq!(
+        saved.borrow()[0].1,
+        "Clarify the retry backoff in section two"
+    );
+
+    // 4. Cancel discards interim annotation speech; Composer voice never leaks into Annotation.
+    vcx.update(|_, cx| {
+        state.update(cx, |s, cx| {
+            s.annotation_voice.active_target_id = Some("art-1".into());
+            s.handle_backend_event(
+                BackendEvent::VoiceDictationEvent {
+                    target_chat_id: ann_wire.clone(),
+                    text: "discard this speech".into(),
+                    is_final: false,
+                },
+                cx,
+            );
+            s.cancel_annotation_voice_dictation(cx);
+            s.handle_backend_event(BackendEvent::VoiceDictationEnded { error: None }, cx);
+            assert!(s.take_annotation_voice_insert("art-1").is_none());
+
+            // Composer event routes strictly to Composer, never to annotation snapshot.
+            s.voice_state.dictating_chat_id = Some(cid.clone());
+            s.handle_backend_event(
+                BackendEvent::VoiceDictationEvent {
+                    target_chat_id: cid.clone(),
+                    text: "composer only".into(),
+                    is_final: true,
+                },
+                cx,
+            );
+            assert!(!s.annotation_voice_snapshot(Some("art-1")).active);
+            assert!(s.take_annotation_voice_insert("art-1").is_none());
+            assert_eq!(
+                s.voice_dictation_insert.as_ref().map(|(_, t)| t.as_str()),
+                Some("composer only")
+            );
+        });
+    });
+
+    let _ = fs::remove_dir_all(&profile);
+    let _ = fs::remove_dir_all(&repo);
+}
+
+#[test]
+fn annotation_store_state_machine_and_markdown_formatter_contracts() {
+    let mut store = AnnotationStore::new();
+
+    // Validation rejects empty quotes or comments.
+    assert!(
+        store
+            .add(NewAnnotation {
+                target_id: "art-1".into(),
+                source: SelectionSource::ArtifactPreview,
+                version: Some(2),
+                quote: "   ".into(),
+                anchor: "L1".into(),
+                comment: "fix".into(),
+                now_ms: 100,
+            })
+            .is_err()
+    );
+    assert!(
+        store
+            .add(NewAnnotation {
+                target_id: "art-1".into(),
+                source: SelectionSource::ArtifactPreview,
+                version: Some(2),
+                quote: "quote".into(),
+                anchor: "L1".into(),
+                comment: "   ".into(),
+                now_ms: 100,
+            })
+            .is_err()
+    );
+
+    let first = store
+        .add(NewAnnotation {
+            target_id: "art-1".into(),
+            source: SelectionSource::ArtifactPreview,
+            version: Some(2),
+            quote: "First line\nSecond line".into(),
+            anchor: "Section: API".into(),
+            comment: "Split into two endpoints".into(),
+            now_ms: 100,
+        })
+        .expect("add first");
+    let second = store
+        .add(NewAnnotation {
+            target_id: "art-1".into(),
+            source: SelectionSource::ArtifactPreview,
+            version: Some(2),
+            quote: "timeout = 30".into(),
+            anchor: "L42".into(),
+            comment: "Make timeout configurable".into(),
+            now_ms: 200,
+        })
+        .expect("add second");
+    assert_eq!(store.counts_for("art-1"), (2, 0));
+
+    // Edit comment updates body and rejects blank input.
+    assert!(store.edit_comment(&second.id, "  ".into()).is_err());
+    assert_eq!(
+        store.edit_comment(&second.id, "Use 15s default timeout".into()),
+        Ok(true)
+    );
+    assert_eq!(
+        store.get(&second.id).unwrap().comment,
+        "Use 15s default timeout"
+    );
+
+    // Resolve -> Reopen -> Resolve transitions update timestamps, counts, and ordering.
+    assert!(store.resolve(&first.id, 300));
+    assert_eq!(
+        store.get(&first.id).unwrap().status,
+        AnnotationStatus::Resolved
+    );
+    assert_eq!(store.get(&first.id).unwrap().resolved_at_ms, Some(300));
+    assert_eq!(store.counts_for("art-1"), (1, 1));
+    let ordered: Vec<&str> = store
+        .items_for("art-1")
+        .into_iter()
+        .map(|i| i.id.as_str())
+        .collect();
+    assert_eq!(ordered, vec![second.id.as_str(), first.id.as_str()]);
+
+    // Feedback formatter excludes resolved annotations and formats multi-line quotes cleanly.
+    let all_items: Vec<_> = store.items_for("art-1").into_iter().cloned().collect();
+    let md_one = compose_annotations_feedback("Architecture Plan", &all_items);
+    assert!(md_one.contains("Review feedback on \"Architecture Plan\" (1 open annotation):"));
+    assert!(md_one.contains("[v2 · L42 · id=ann-2]"));
+    assert!(md_one.contains("> timeout = 30"));
+    assert!(md_one.contains("Comment: Use 15s default timeout"));
+    assert!(!md_one.contains("Split into two endpoints"));
+
+    // Reopen brings first back into open set & formatted output with multi-line blockquote.
+    assert!(store.reopen(&first.id));
+    assert_eq!(store.get(&first.id).unwrap().resolved_at_ms, None);
+    assert_eq!(store.counts_for("art-1"), (2, 0));
+    let both_items: Vec<_> = store.items_for("art-1").into_iter().cloned().collect();
+    let md_two = compose_annotations_feedback("Architecture Plan", &both_items);
+    assert!(md_two.contains("(2 open annotations)"));
+    assert!(md_two.contains("> First line\n> Second line\n"));
+    assert!(md_two.contains("Comment: Split into two endpoints"));
+
+    // Transcript quote formatter numbers open quotes cleanly as Annotation 1..N.
+    let tx_md = compose_transcript_quotes_feedback(&both_items);
+    assert!(tx_md.contains("Annotation 1 (Section: API):"));
+    assert!(tx_md.contains("Annotation 2 (L42):"));
+
+    // Delete removes item permanently; resolving remaining item yields empty feedback.
+    assert!(store.delete(&first.id));
+    assert!(store.get(&first.id).is_none());
+    assert_eq!(
+        store.toggle_resolved(&second.id, 400),
+        Some(AnnotationStatus::Resolved)
+    );
+    let remaining: Vec<_> = store.items_for("art-1").into_iter().cloned().collect();
+    assert!(compose_annotations_feedback("Architecture Plan", &remaining).is_empty());
+
+    // Bounded capacity cap enforced per target.
+    for idx in 0..MAX_ANNOTATIONS_PER_TARGET {
+        store
+            .add(NewAnnotation {
+                target_id: "cap-target".into(),
+                source: SelectionSource::ChatTranscript,
+                version: None,
+                quote: format!("q{idx}"),
+                anchor: String::new(),
+                comment: format!("c{idx}"),
+                now_ms: idx as i64,
+            })
+            .expect("within cap");
+    }
+    assert!(
+        store
+            .add(NewAnnotation {
+                target_id: "cap-target".into(),
+                source: SelectionSource::ChatTranscript,
+                version: None,
+                quote: "overflow".into(),
+                anchor: String::new(),
+                comment: "overflow".into(),
+                now_ms: 999,
+            })
+            .is_err()
+    );
+}
+
+#[gpui::test]
+fn selection_popover_clamping_and_ask_sage_quote_contracts(cx: &mut TestAppContext) {
+    // Table-driven viewport clamp checks: top-edge flips below, corners stay within bounds.
+    let cases = [
+        (10.0, 12.0, 600.0, 400.0, true),
+        (595.0, 200.0, 600.0, 400.0, false),
+        (300.0, 395.0, 600.0, 400.0, false),
+        (300.0, 120.0, 600.0, 400.0, false),
+    ];
+    for (ax, ay, vw, vh, expect_below) in cases {
+        let pos = clamp_selection_popover(ax, ay, vw, vh);
+        assert_eq!(pos.placed_below, expect_below);
+        assert!(pos.left >= 8.0 && pos.left + SELECTION_POPOVER_WIDTH <= vw - 8.0 + 0.01);
+        assert!(pos.top >= 8.0 && pos.top + SELECTION_POPOVER_HEIGHT <= vh - 8.0 + 0.01);
+    }
+
+    assert_eq!(
+        format_ask_sage_quote("line a\nline b", Some("Spec.md")),
+        "Regarding `Spec.md`:\n> line a\n> line b\n\n"
+    );
+
+    // Ask Sage injects exact quoted highlight into the active chat's composer draft.
+    let profile = temp_dir("ask-sage-profile");
+    let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let state = cx.new(|_| WorkbenchState::new(runtime));
+    cx.update(|cx| {
+        quote_selection_to_active_composer(
+            &state,
+            "bounded queue invariant",
+            Some("AGENTS.md"),
+            cx,
+        );
+        let draft = state
+            .read(cx)
+            .composer_drafts
+            .get(DRAFT_CHAT_KEY)
+            .cloned()
+            .unwrap_or_default();
+        assert!(draft.contains("Regarding `AGENTS.md`:"));
+        assert!(draft.contains("> bounded queue invariant"));
+    });
+    let _ = fs::remove_dir_all(&profile);
+}

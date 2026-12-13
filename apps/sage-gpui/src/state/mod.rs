@@ -53,7 +53,10 @@ pub use pending_send::{
     MAX_PENDING_SENDS, PendingSendImagePreview, PendingSendTurn, pending_turn_reconciled,
 };
 pub use types::*;
-pub use voice_ops::{VoiceLiveMetrics, append_voice_transcript};
+pub use voice_ops::{
+    AnnotationVoiceSnapshot, AnnotationVoiceState, VoiceLiveMetrics, VoiceTarget,
+    append_voice_transcript,
+};
 pub use workbench_extras::{
     DONE_TRAY_DEFAULT_HEIGHT, DONE_TRAY_MAX_HEIGHT, DONE_TRAY_MIN_HEIGHT, SubagentTranscriptRequest,
 };
@@ -156,6 +159,7 @@ pub struct WorkbenchState {
     pub voice_started_at: Option<Instant>,
     pub(super) voice_last_partial: Option<(String, String)>,
     pub(super) voice_flush_on_stop: bool,
+    pub annotation_voice: AnnotationVoiceState,
     pub toasts: Vec<ToastMessage>,
     pub(super) last_rail_refresh: Option<Instant>,
     pub(super) rail_refresh_task: Option<Task<()>>,
@@ -313,6 +317,7 @@ impl WorkbenchState {
             voice_started_at: None,
             voice_last_partial: None,
             voice_flush_on_stop: true,
+            annotation_voice: AnnotationVoiceState::default(),
             toasts: Vec::new(),
             last_rail_refresh: None,
             rail_refresh_task: None,

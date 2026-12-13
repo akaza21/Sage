@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
 use sage_voice::{
@@ -19,6 +19,28 @@ use super::BackendEvent;
 
 const SPEAKING_RMS_THRESHOLD: f32 = 0.015;
 const WAVEFORM_BARS: usize = 12;
+const ANNOTATION_VOICE_WIRE_PREFIX: &str = "\x1fannotation:";
+
+fn lock_or_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum RuntimeVoiceTarget {
+    Composer(String),
+    Annotation(String),
+}
+
+impl RuntimeVoiceTarget {
+    fn wire_key(&self) -> String {
+        match self {
+            Self::Composer(chat_key) => chat_key.clone(),
+            Self::Annotation(target_id) => format!("{ANNOTATION_VOICE_WIRE_PREFIX}{target_id}"),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Default)]
 struct LiveVoiceTelemetry {
@@ -32,7 +54,7 @@ struct LiveVoiceTelemetry {
 
 struct ActiveDictation {
     session_id: String,
-    target_chat_id: String,
+    target: RuntimeVoiceTarget,
     child: Child,
     stdin: ChildStdin,
 }
@@ -60,10 +82,7 @@ impl VoiceManager {
     }
 
     pub(super) fn live_snapshot(&self) -> (bool, f32, bool, [f32; WAVEFORM_BARS], Option<Instant>) {
-        let t = self
-            .telemetry
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let t = lock_or_recover(&self.telemetry);
         (
             t.model_loaded,
             t.rms,
@@ -85,18 +104,25 @@ impl VoiceManager {
     }
 
     pub(super) fn is_downloading(&self) -> bool {
-        self.download_cancel
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .is_some()
+        lock_or_recover(&self.download_cancel).is_some()
     }
 
     pub(super) fn active_dictation_chat_id(&self) -> Option<String> {
-        self.dictation
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock_or_recover(&self.dictation)
             .as_ref()
-            .map(|d| d.target_chat_id.clone())
+            .and_then(|d| match &d.target {
+                RuntimeVoiceTarget::Composer(chat_key) => Some(chat_key.clone()),
+                RuntimeVoiceTarget::Annotation(_) => None,
+            })
+    }
+
+    pub(super) fn active_annotation_target_id(&self) -> Option<String> {
+        lock_or_recover(&self.dictation)
+            .as_ref()
+            .and_then(|d| match &d.target {
+                RuntimeVoiceTarget::Annotation(target_id) => Some(target_id.clone()),
+                RuntimeVoiceTarget::Composer(_) => None,
+            })
     }
 
     pub(super) fn list_devices(&self) -> Vec<VoiceInputDevice> {
@@ -108,10 +134,7 @@ impl VoiceManager {
             .ok_or_else(|| "Voice dictation is not supported on this platform.".to_owned())?;
         let cancel = Arc::new(AtomicBool::new(false));
         {
-            let mut slot = self
-                .download_cancel
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut slot = lock_or_recover(&self.download_cancel);
             if slot.is_some() {
                 return Err("Voice model download is already in progress.".into());
             }
@@ -128,9 +151,7 @@ impl VoiceManager {
                     let _ = ev.send(BackendEvent::VoiceProgress(progress));
                 })
                 .map_err(|err| err.to_string());
-                *mgr.download_cancel
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+                *lock_or_recover(&mgr.download_cancel) = None;
                 let _ = mgr.events.send(BackendEvent::VoiceDownloadFinished(res));
             })
             .map_err(|err| format!("Failed to start download thread: {err}"))?;
@@ -138,12 +159,7 @@ impl VoiceManager {
     }
 
     pub(super) fn cancel_download(&self) {
-        if let Some(flag) = self
-            .download_cancel
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-        {
+        if let Some(flag) = lock_or_recover(&self.download_cancel).as_ref() {
             flag.store(true, Ordering::Relaxed);
         }
     }
@@ -157,7 +173,7 @@ impl VoiceManager {
 
     pub(super) fn start_dictation(
         self: &Arc<Self>,
-        target_chat_id: String,
+        target: RuntimeVoiceTarget,
         device_id: Option<String>,
     ) -> Result<(), String> {
         let ort = current_ort_runtime_spec()
@@ -210,19 +226,14 @@ impl VoiceManager {
         )
         .map_err(|err| format!("Failed to start voice capture: {err}"))?;
 
-        *self
-            .dictation
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(ActiveDictation {
+        let wire_key = target.wire_key();
+        *lock_or_recover(&self.dictation) = Some(ActiveDictation {
             session_id: session_id.clone(),
-            target_chat_id: target_chat_id.clone(),
+            target,
             child,
             stdin,
         });
-        *self
-            .telemetry
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = LiveVoiceTelemetry {
+        *lock_or_recover(&self.telemetry) = LiveVoiceTelemetry {
             session_id: Some(session_id.clone()),
             model_loaded: false,
             rms: 0.0,
@@ -239,10 +250,7 @@ impl VoiceManager {
                 while let Ok(Some(event)) = read_frame::<WorkerEvent>(&mut stdout) {
                     match event {
                         WorkerEvent::Loaded { .. } => {
-                            let mut t = mgr
-                                .telemetry
-                                .lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            let mut t = lock_or_recover(&mgr.telemetry);
                             if t.session_id.as_deref() == Some(session_id.as_str()) {
                                 t.model_loaded = true;
                             }
@@ -250,10 +258,7 @@ impl VoiceManager {
                         WorkerEvent::AudioLevel { rms } => {
                             let clamped = if rms.is_finite() { rms.max(0.0) } else { 0.0 };
                             let bar = (clamped * 12.0).sqrt().clamp(0.0, 1.0);
-                            let mut t = mgr
-                                .telemetry
-                                .lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            let mut t = lock_or_recover(&mgr.telemetry);
                             if t.session_id.as_deref() == Some(session_id.as_str()) {
                                 t.model_loaded = true;
                                 t.rms = clamped;
@@ -264,14 +269,14 @@ impl VoiceManager {
                         }
                         WorkerEvent::Partial { text, .. } => {
                             let _ = mgr.events.send(BackendEvent::VoiceDictationEvent {
-                                target_chat_id: target_chat_id.clone(),
+                                target_chat_id: wire_key.clone(),
                                 text,
                                 is_final: false,
                             });
                         }
                         WorkerEvent::Final { text, .. } => {
                             let _ = mgr.events.send(BackendEvent::VoiceDictationEvent {
-                                target_chat_id: target_chat_id.clone(),
+                                target_chat_id: wire_key.clone(),
                                 text,
                                 is_final: true,
                             });
@@ -284,18 +289,12 @@ impl VoiceManager {
                     }
                 }
                 {
-                    let mut t = mgr
-                        .telemetry
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let mut t = lock_or_recover(&mgr.telemetry);
                     if t.session_id.as_deref() == Some(session_id.as_str()) {
                         *t = LiveVoiceTelemetry::default();
                     }
                 }
-                let mut slot = mgr
-                    .dictation
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut slot = lock_or_recover(&mgr.dictation);
                 if slot.as_ref().is_some_and(|d| d.session_id == session_id)
                     && let Some(mut active) = slot.take()
                 {
@@ -312,15 +311,8 @@ impl VoiceManager {
     }
 
     pub(super) fn stop_dictation(&self, flush: bool) {
-        *self
-            .telemetry
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = LiveVoiceTelemetry::default();
-        let active = self
-            .dictation
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
+        *lock_or_recover(&self.telemetry) = LiveVoiceTelemetry::default();
+        let active = lock_or_recover(&self.dictation).take();
         if let Some(mut active) = active {
             let _ = write_frame(
                 &mut active.stdin,
@@ -365,6 +357,20 @@ impl super::BackendRuntime {
         self.inner.voice.active_dictation_chat_id()
     }
 
+    pub fn voice_active_annotation_id(&self) -> Option<String> {
+        self.inner.voice.active_annotation_target_id()
+    }
+
+    /// Canonical wire key encoding for `VoiceTarget::Annotation`.
+    pub fn encode_annotation_voice_wire_key(target_id: &str) -> String {
+        format!("{ANNOTATION_VOICE_WIRE_PREFIX}{target_id}")
+    }
+
+    /// Decodes a wire key back into an annotation target ID if prefixed as annotation voice.
+    pub fn decode_annotation_voice_wire_key(raw: &str) -> Option<&str> {
+        raw.strip_prefix(ANNOTATION_VOICE_WIRE_PREFIX)
+    }
+
     /// Returns `(model_loaded, rms, speaking, level_bars, started_at)` for live dictation UI.
     pub fn voice_live_snapshot(&self) -> (bool, f32, bool, [f32; 12], Option<Instant>) {
         self.inner.voice.live_snapshot()
@@ -386,14 +392,22 @@ impl super::BackendRuntime {
         self.inner.voice.delete_models()
     }
 
-    pub fn start_voice_dictation(&self, target_chat_id: String) -> Result<(), String> {
+    fn start_dictation_target(&self, target: RuntimeVoiceTarget) -> Result<(), String> {
         let device_id = self
             .inner
             .settings
             .voice_preferences()
             .ok()
             .and_then(|p| p.input_device_id);
-        self.inner.voice.start_dictation(target_chat_id, device_id)
+        self.inner.voice.start_dictation(target, device_id)
+    }
+
+    pub fn start_voice_dictation(&self, target_chat_id: String) -> Result<(), String> {
+        self.start_dictation_target(RuntimeVoiceTarget::Composer(target_chat_id))
+    }
+
+    pub fn start_annotation_voice_dictation(&self, target_id: String) -> Result<(), String> {
+        self.start_dictation_target(RuntimeVoiceTarget::Annotation(target_id))
     }
 
     pub fn stop_voice_dictation(&self, flush: bool) {
