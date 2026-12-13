@@ -1,22 +1,25 @@
 //! Black-box contract tests for `sage-voice`'s streaming dictation pipeline:
 //!
 //! Contracts locked in:
-//! 1. Word-by-word LocalAgreement stabilization promotes agreed prefix words to `stable_text`
-//!    while leaving only the newest 1–2 active words in `unstable_tail` (plus serde compatibility).
+//! 1. Word-by-word LocalAgreement stabilization locks agreed prefix words immutably in
+//!    `stable_text` while leaving only the newest active tail in `unstable_tail`, never
+//!    mutating or duplicating confirmed words on earlier revisions/shifts or `finalize()`.
 //! 2. Cold-start `PreLoadBuffer` preserves initial PCM frames while ONNX loads (bounded to 12 s),
 //!    generous VAD pre-roll (`>= 400 ms`) preserves leading onset frames, and `StreamResampler`
 //!    preserves exact phase continuity across callback boundaries.
-//! 3. Natural 450 ms mid-sentence pauses do NOT split the utterance, >1100 ms silence commits
-//!    `Final` cleanly, and `Stop` (`flush()`) flushes trailing speech into `Final`.
+//! 3. Natural 400–450 ms mid-sentence pauses do NOT split early in an utterance, ~864 ms silence
+//!    commits `Final` cleanly, long speech seals on a brief pause after 8 s (or hard-seals by
+//!    10 s) without dropping audio, and `Stop` (`flush()`) flushes trailing speech into `Final`.
 //! 4. Perceptual RMS scaling maps typical voice levels (`0.02..=0.10`) into visible waveform
 //!    amplitude (`0.35..=0.95`) while silence (`< 0.004`) maps strictly to `0.0`.
 
 use std::f32::consts::PI;
 
 use sage_voice::{
-    HANGOVER_FRAMES, LocalAgreementStabilizer, PARTIAL_CADENCE_SAMPLES, PRE_LOAD_MAX_SAMPLES,
-    PRE_ROLL_SAMPLES, PreLoadBuffer, SAMPLE_RATE, SegmentAction, SpeechSegmenter, StreamResampler,
-    VAD_FRAME_SAMPLES, WorkerEvent, scale_rms_to_waveform_level,
+    FORCED_SPLIT_SAMPLES, HANGOVER_FRAMES, LocalAgreementStabilizer, MAX_UTTERANCE_SAMPLES,
+    PARTIAL_CADENCE_SAMPLES, PRE_LOAD_MAX_SAMPLES, PRE_ROLL_SAMPLES, PreLoadBuffer, SAMPLE_RATE,
+    SegmentAction, SpeechSegmenter, StreamResampler, VAD_FRAME_SAMPLES, WorkerEvent,
+    scale_rms_to_waveform_level,
 };
 
 /// Generates deterministic pitch-modulated harmonic vocal-tract audio that triggers
@@ -165,9 +168,99 @@ fn preload_buffer_generous_preroll_and_resampler_continuity_preserve_initial_spe
 }
 
 #[test]
+fn locked_prefix_is_immutable_across_revisions_shifts_and_finalize() {
+    let cases = [
+        // (name, seed_partials, revised_partial, expected_stable, expected_tail, final_hyp, expected_final)
+        (
+            "earlier word revised same length",
+            ["we need to ship", "we need to ship this"],
+            "we want to ship this fix now",
+            "we need to ship this",
+            "fix now",
+            "we want to ship this fix now.",
+            "we need to ship this fix now.",
+        ),
+        (
+            "earlier words contracted (-1 shift)",
+            ["I am going home", "I am going home soon"],
+            "I'm going home soon today",
+            "I am going home soon",
+            "today",
+            "I'm going home soon today!",
+            "I am going home soon today!",
+        ),
+        (
+            "earlier word split (+1 shift)",
+            ["cannot ship this", "cannot ship this build"],
+            "can not ship this build yet",
+            "cannot ship this build",
+            "yet",
+            "can not ship this build yet.",
+            "cannot ship this build yet.",
+        ),
+        (
+            "last locked word revised in place without stealing later repeat",
+            ["the fix is done", "the fix is done right"],
+            "the fix is down right and done",
+            "the fix is done right",
+            "and done",
+            "the fix is down right and done.",
+            "the fix is done right and done.",
+        ),
+    ];
+
+    for (name, [p1, p2], revised, want_stable, want_tail, final_hyp, want_final) in cases {
+        let mut stab = LocalAgreementStabilizer::new();
+        let _ = stab.update(p1);
+        let seeded = stab.update(p2);
+        let locked_prefix = seeded.stable_text.clone();
+        assert!(!locked_prefix.is_empty(), "{name}: expected locked prefix");
+
+        let after = stab.update(revised);
+        assert!(
+            after.stable_text.starts_with(&locked_prefix),
+            "{name}: stable_text mutated locked prefix {:?} -> {:?}",
+            locked_prefix,
+            after.stable_text
+        );
+        assert_eq!(after.stable_text, want_stable, "{name}: stable_text");
+        assert_eq!(after.unstable_tail, want_tail, "{name}: unstable_tail");
+        assert_eq!(
+            after.full_text,
+            format!("{want_stable} {want_tail}"),
+            "{name}: full_text must stay monotonic"
+        );
+
+        let final_text = stab.finalize(final_hyp);
+        assert_eq!(final_text, want_final, "{name}: finalize");
+
+        // Finalize resets state cleanly for the next utterance.
+        let fresh = stab.update("Next utterance");
+        assert_eq!(fresh.stable_text, "");
+        assert_eq!(fresh.unstable_tail, "Next utterance");
+    }
+
+    // Transient empty or truncated decode never erases locked words.
+    let mut stab = LocalAgreementStabilizer::new();
+    let _ = stab.update("Keep locked words");
+    let _ = stab.update("Keep locked words safe");
+    let empty_partial = stab.update("   ");
+    assert_eq!(empty_partial.stable_text, "Keep locked words");
+    assert_eq!(empty_partial.full_text, "Keep locked words");
+    assert_eq!(stab.finalize(""), "Keep locked words");
+}
+
+#[test]
 fn mid_sentence_pause_does_not_split_while_long_silence_and_stop_flush_commit_cleanly() {
     const { assert!(PARTIAL_CADENCE_SAMPLES <= (SAMPLE_RATE * 220) / 1000) };
-    const { assert!(HANGOVER_FRAMES * VAD_FRAME_SAMPLES >= SAMPLE_RATE) };
+    const {
+        assert!(
+            HANGOVER_FRAMES * VAD_FRAME_SAMPLES >= (SAMPLE_RATE * 800) / 1000
+                && HANGOVER_FRAMES * VAD_FRAME_SAMPLES <= SAMPLE_RATE
+        )
+    };
+    const { assert!(FORCED_SPLIT_SAMPLES == SAMPLE_RATE * 10) };
+    const { assert!(MAX_UTTERANCE_SAMPLES == SAMPLE_RATE * 12) };
 
     let mut seg = SpeechSegmenter::new();
 
@@ -215,8 +308,8 @@ fn mid_sentence_pause_does_not_split_while_long_silence_and_stop_flush_commit_cl
             .any(|a| matches!(a, SegmentAction::Final { .. }))
     );
 
-    // >1150 ms silence commits Final for utterance 1 cleanly.
-    let trailing_silence = seg.push_samples(&synth_silence(1300));
+    // >950 ms silence commits Final for utterance 1 cleanly.
+    let trailing_silence = seg.push_samples(&synth_silence(1050));
     let finals: Vec<_> = trailing_silence
         .iter()
         .filter(|a| {
@@ -229,7 +322,7 @@ fn mid_sentence_pause_does_not_split_while_long_silence_and_stop_flush_commit_cl
             )
         })
         .collect();
-    assert_eq!(finals.len(), 1, ">1100 ms silence must emit one Final");
+    assert_eq!(finals.len(), 1, ">950 ms silence must emit one Final");
     assert_eq!(seg.current_utterance_id(), 2);
 
     // Stop flush during active speech captures trailing words into Final without dropping them.
@@ -244,6 +337,83 @@ fn mid_sentence_pause_does_not_split_while_long_silence_and_stop_flush_commit_cl
             ref audio
         } if audio.len() >= (SAMPLE_RATE * 300) / 1000
     ));
+}
+
+#[test]
+fn long_speech_seals_at_brief_pause_after_8s_or_hard_splits_by_10s_without_losing_audio() {
+    // 1. Soft clause-break seal: after >= 8 s of speech, a brief ~250 ms dip seals cleanly
+    //    well before the 10 s hard split.
+    let mut soft = SpeechSegmenter::new();
+    let body = soft.push_samples(&synth_voiced(8_200));
+    assert!(
+        !body
+            .iter()
+            .any(|a| matches!(a, SegmentAction::Final { .. })),
+        "8.2 s of continuous speech should not split before a pause or 10 s cap"
+    );
+    let dip = soft.push_samples(&synth_silence(280));
+    let soft_final = dip
+        .iter()
+        .find_map(|a| match a {
+            SegmentAction::Final {
+                utterance_id: 1,
+                audio,
+            } => Some(audio.len()),
+            _ => None,
+        })
+        .expect("brief dip after 8 s must seal utterance 1 cleanly");
+    assert!(
+        (SAMPLE_RATE * 8..FORCED_SPLIT_SAMPLES).contains(&soft_final),
+        "soft seal audio length {soft_final} should fall between 8 s and 10 s"
+    );
+    assert_eq!(soft.current_utterance_id(), 2);
+
+    // Resuming speech after soft seal captures audio into utterance 2 without loss.
+    let _ = soft.push_samples(&synth_voiced(400));
+    let next_final = soft
+        .flush()
+        .expect("speech after soft seal must flush as utterance 2");
+    assert!(matches!(
+        next_final,
+        SegmentAction::Final {
+            utterance_id: 2,
+            ref audio
+        } if audio.len() >= (SAMPLE_RATE * 350) / 1000
+    ));
+
+    // 2. Hard forced split: unbroken 10.6 s monologue seals at 10 s and preserves trailing audio.
+    let mut hard = SpeechSegmenter::new();
+    let mut actions = hard.push_samples(&synth_voiced(10_600));
+    if let Some(tail) = hard.flush() {
+        actions.push(tail);
+    }
+    let finals: Vec<(u64, usize)> = actions
+        .iter()
+        .filter_map(|a| match a {
+            SegmentAction::Final {
+                utterance_id,
+                audio,
+            } => Some((*utterance_id, audio.len())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        finals.len(),
+        2,
+        "10.6 s unbroken speech must hard-split into utterance 1 and trailing utterance 2"
+    );
+    assert_eq!(finals[0].0, 1);
+    assert!(
+        (FORCED_SPLIT_SAMPLES..=FORCED_SPLIT_SAMPLES + VAD_FRAME_SAMPLES).contains(&finals[0].1),
+        "hard split must seal right at 10 s, got {} samples",
+        finals[0].1
+    );
+    assert_eq!(finals[1].0, 2);
+    assert!(
+        finals[1].1 >= (SAMPLE_RATE * 400) / 1000,
+        "trailing audio after 10 s hard split must not be lost, got {} samples",
+        finals[1].1
+    );
 }
 
 #[test]

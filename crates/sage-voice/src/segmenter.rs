@@ -9,16 +9,21 @@ pub const SAMPLE_RATE: usize = 16_000;
 /// 480 ms pre-roll ring (30 VAD frames of 16 ms) kept before speech onset so initial
 /// consonants, plosives, and short acronyms ("ASAP", "I'm") are never clipped.
 pub const PRE_ROLL_SAMPLES: usize = (SAMPLE_RATE * 480) / 1000;
-/// ~1152 ms trailing silence (72 frames of 16 ms) closes an utterance cleanly without
-/// splitting mid-sentence on natural 300–500 ms breathing pauses.
-pub const HANGOVER_FRAMES: usize = 72;
+/// ~864 ms trailing silence (54 frames of 16 ms) closes finished utterances snappily
+/// without splitting mid-sentence on natural 300–500 ms breathing pauses.
+pub const HANGOVER_FRAMES: usize = 54;
 /// Minimum 160 ms of voiced audio before emitting a partial or final decode.
 pub const MIN_SPEECH_SAMPLES: usize = (SAMPLE_RATE * 160) / 1000;
 /// Emit streaming partial decode every ~180 ms while actively speaking for word-by-word UX.
 pub const PARTIAL_CADENCE_SAMPLES: usize = (SAMPLE_RATE * 180) / 1000;
-/// Forced utterance split at 18 s (hard buffer cap 20 s) so memory & latency stay bounded.
-pub const FORCED_SPLIT_SAMPLES: usize = SAMPLE_RATE * 18;
-pub const MAX_UTTERANCE_SAMPLES: usize = SAMPLE_RATE * 20;
+/// After 8 s of active speech, seal naturally on any brief ~192 ms pause (12 frames) so
+/// long monologues commit between clauses before global mel-normalization drifts.
+const SOFT_SPLIT_SAMPLES: usize = SAMPLE_RATE * 8;
+const SOFT_SPLIT_SILENCE_FRAMES: usize = 12;
+/// Hard utterance split at 10 s (hard buffer cap 12 s) to bound `nemo128` global
+/// mel-normalization drift, memory, and decode latency.
+pub const FORCED_SPLIT_SAMPLES: usize = SAMPLE_RATE * 10;
+pub const MAX_UTTERANCE_SAMPLES: usize = SAMPLE_RATE * 12;
 /// Hard single-session cap: 5 minutes (300 s).
 pub const MAX_SESSION_SAMPLES: usize = SAMPLE_RATE * 300;
 /// VAD frame size in samples (16 ms at 16 kHz).
@@ -143,7 +148,10 @@ impl SpeechSegmenter {
             self.silence_frames += 1;
         }
 
-        if self.active_audio.len() >= FORCED_SPLIT_SAMPLES {
+        if self.active_audio.len() >= FORCED_SPLIT_SAMPLES
+            || (self.active_audio.len() >= SOFT_SPLIT_SAMPLES
+                && self.silence_frames >= SOFT_SPLIT_SILENCE_FRAMES)
+        {
             if let Some(action) = self.finalize_active() {
                 actions.push(action);
             }
