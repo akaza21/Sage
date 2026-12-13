@@ -235,7 +235,11 @@ pub fn render_zoom_stage(
             div()
                 .relative()
                 .when(vp.fit_mode && opts.fit_padding_px > 0.0, |d| {
-                    d.size_full().p(px(opts.fit_padding_px))
+                    d.size_full()
+                        .p(px(opts.fit_padding_px))
+                        .flex()
+                        .items_center()
+                        .justify_center()
                 })
                 .when(!vp.fit_mode, |d| d.left(px(vp.pan_x)).top(px(vp.pan_y)))
                 .child(content),
