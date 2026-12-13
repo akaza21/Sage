@@ -1,21 +1,18 @@
-//! Source Control top chrome: header with Tree/Flat toggle, pinned filter input, summary strip, and cap banner.
+//! Source Control top chrome: header with Tree/Flat toggle, pinned filter input, and cap banner.
 
-use gpui::{AnyElement, Context, FontWeight, MouseButton, div, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
-use sage_domain::file_operations::GitFileMutationAction;
-use sage_domain::resource::ResourceRef;
 
 use crate::runtime::MAX_GIT_CHANGES;
 use crate::theme::SagePalette;
 
-use super::git_rules::PartitionedChanges;
 use super::rail::EditorRail;
 use super::rail_git::GitRailState;
-use super::rail_git_tree::{ScmViewMode, format_group_count, truncated_cap_banner_text};
+use super::rail_git_tree::{ScmViewMode, truncated_cap_banner_text};
 
 pub(super) fn render_scm_header(
     header_title: String,
@@ -60,7 +57,6 @@ pub(super) fn render_scm_header(
                             d.bg(palette.row_selected)
                         })
                         .hover(move |s| s.bg(palette.row_hover))
-                        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                         .tooltip(move |window, cx| Tooltip::new(mode_tip).build(window, cx))
                         .child(
                             Icon::new(if view_mode == ScmViewMode::Tree {
@@ -90,7 +86,6 @@ pub(super) fn render_scm_header(
                         .justify_center()
                         .cursor_pointer()
                         .hover(move |s| s.bg(palette.row_hover))
-                        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                         .tooltip(|window, cx| Tooltip::new("Refresh Git status").build(window, cx))
                         .child(
                             Icon::new(AssetIcon::RefreshCw)
@@ -168,128 +163,6 @@ pub(super) fn render_truncated_cap_strip(p: SagePalette) -> AnyElement {
                 .text_color(p.text_muted)
                 .child(truncated_cap_banner_text(MAX_GIT_CHANGES)),
         )
-        .into_any_element()
-}
-
-#[expect(clippy::too_many_arguments, reason = "SCM summary strip renderer")]
-pub(super) fn render_summary_strip(
-    git: &GitRailState,
-    root_idx: usize,
-    root_id: &str,
-    part: &PartitionedChanges<'_>,
-    trunc_flags: (bool, bool, bool, bool),
-    root_truncated: bool,
-    p: SagePalette,
-    cx: &mut Context<EditorRail>,
-) -> AnyElement {
-    let (t_conf, t_staged, t_unstaged, t_untracked) = trunc_flags;
-    let stage_res: Vec<ResourceRef> = part
-        .unstaged_tracked
-        .iter()
-        .chain(part.untracked.iter())
-        .map(|c| c.resource.clone())
-        .collect();
-    let unstage_res: Vec<ResourceRef> = part.staged.iter().map(|c| c.resource.clone()).collect();
-    let rid_stage = root_id.to_owned();
-    let rid_unstage = root_id.to_owned();
-
-    let pill = |label: String, color: gpui::Hsla| {
-        div()
-            .px(px(6.0))
-            .py(px(2.0))
-            .rounded(px(5.0))
-            .bg(p.subcard)
-            .border_1()
-            .border_color(p.hairline)
-            .text_size(px(10.5))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(color)
-            .child(label)
-    };
-
-    let mut counts = h_flex().flex_1().min_w_0().flex_wrap().gap(px(4.0));
-    if !part.conflicts.is_empty() {
-        let n = format_group_count(part.conflicts.len(), part.conflicts.len(), t_conf, false);
-        counts = counts.child(pill(format!("Conflicts {n}"), p.danger));
-    }
-    if !part.staged.is_empty() {
-        let n = format_group_count(part.staged.len(), part.staged.len(), t_staged, false);
-        counts = counts.child(pill(format!("Staged {n}"), p.success));
-    }
-    if !part.unstaged_tracked.is_empty() {
-        let n = format_group_count(
-            part.unstaged_tracked.len(),
-            part.unstaged_tracked.len(),
-            t_unstaged,
-            false,
-        );
-        counts = counts.child(pill(format!("Modified {n}"), p.warning));
-    }
-    if !part.untracked.is_empty() {
-        let n = format_group_count(
-            part.untracked.len(),
-            part.untracked.len(),
-            t_untracked,
-            false,
-        );
-        counts = counts.child(pill(format!("Untracked {n}"), p.text_secondary));
-    }
-
-    let mut actions = h_flex().gap(px(2.0)).flex_shrink_0();
-    if !stage_res.is_empty() {
-        let tip = if root_truncated {
-            "Stage loaded changes"
-        } else {
-            "Stage all changes"
-        };
-        actions = actions.child(
-            Button::new(("scm-sum-stage", root_idx))
-                .xsmall()
-                .ghost()
-                .compact()
-                .disabled(git.busy)
-                .icon(IconName::Plus)
-                .tooltip(tip)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.git.git_batch_mutate(
-                        &this.state,
-                        rid_stage.clone(),
-                        stage_res.clone(),
-                        GitFileMutationAction::Stage,
-                        cx,
-                    );
-                })),
-        );
-    }
-    if !unstage_res.is_empty() {
-        actions = actions.child(
-            Button::new(("scm-sum-unstage", root_idx))
-                .xsmall()
-                .ghost()
-                .compact()
-                .disabled(git.busy)
-                .icon(IconName::Minus)
-                .tooltip("Unstage all changes")
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.git.git_batch_mutate(
-                        &this.state,
-                        rid_unstage.clone(),
-                        unstage_res.clone(),
-                        GitFileMutationAction::Unstage,
-                        cx,
-                    );
-                })),
-        );
-    }
-
-    h_flex()
-        .px_2()
-        .pb_1p5()
-        .gap_1()
-        .items_center()
-        .justify_between()
-        .child(counts)
-        .child(actions)
         .into_any_element()
 }
 

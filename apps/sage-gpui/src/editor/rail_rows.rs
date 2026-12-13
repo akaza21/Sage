@@ -1,8 +1,7 @@
 //! Row renderers for the Explorer rail panel.
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, FontWeight, Hsla, MouseButton, Window, div,
-    prelude::*, px,
+    AnyElement, App, ClickEvent, Context, Entity, FontWeight, Hsla, Window, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::tooltip::Tooltip;
@@ -62,7 +61,6 @@ pub(super) fn section_header(
                 .justify_center()
                 .cursor_pointer()
                 .hover(move |s| s.bg(palette.row_hover))
-                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                 .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
                 .child(
                     Icon::new(AssetIcon::RefreshCw)

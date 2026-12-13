@@ -306,14 +306,27 @@ pub(super) fn render_group(
                             p.text_muted
                         })
                         .truncate()
-                        .child(format!(
-                            "{title} ({})",
-                            format_group_count(
-                                entries.len(),
-                                total_count,
-                                group_truncated,
-                                filter_active
-                            )
+                        .child(title.to_owned()),
+                )
+                .child(
+                    div()
+                        .px(px(6.0))
+                        .py(px(1.0))
+                        .rounded_full()
+                        .bg(p.row_selected)
+                        .text_size(px(10.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(if kind == ChangeGroupKind::Conflicts {
+                            p.danger
+                        } else {
+                            p.text_secondary
+                        })
+                        .flex_shrink_0()
+                        .child(format_group_count(
+                            entries.len(),
+                            total_count,
+                            group_truncated,
+                            filter_active,
                         )),
                 ),
         )
@@ -388,7 +401,7 @@ pub(super) fn render_group(
         } else {
             for (idx, ch) in entries.iter().enumerate() {
                 grp = grp.child(render_change_row(
-                    git, root_idx, group_key, idx, ch, kind, false, active_res, p, cx,
+                    git, root_idx, group_key, idx, ch, kind, 0, active_res, p, cx,
                 ));
             }
         }

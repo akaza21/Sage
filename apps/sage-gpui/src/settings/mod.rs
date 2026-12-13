@@ -16,6 +16,8 @@ mod harness_actions;
 mod harness_card;
 mod harness_drawer;
 mod harness_readiness;
+#[cfg(test)]
+mod harness_readiness_tests;
 mod harness_strip;
 mod harnesses;
 mod init;
@@ -41,10 +43,19 @@ pub use self::curated_themes::{
 };
 pub use self::harness_actions::{join_multiline_args, parse_multiline_args};
 pub use self::harness_readiness::{
-    HarnessCardState, HarnessReadinessGroup, card_status_summary, classify_harness_readiness,
-    default_selector_harnesses, format_unavailable_reason, is_harness_visible_in_settings,
-    readiness_group, visible_harnesses_grouped,
+    HarnessAuthDisplay, HarnessCardState, HarnessReadinessGroup, HarnessSummaryCounts,
+    card_status_summary, classify_harness_auth, classify_harness_readiness,
+    default_selector_harnesses, format_unavailable_reason, harness_has_live_quota,
+    is_default_eligible, is_harness_visible_in_settings, readiness_group,
+    resolve_displayed_default_harness_id, summarize_harnesses, visible_harnesses_grouped,
 };
+
+/// Responsive `(width, height)` for the centered Agent-mode Settings modal at any viewport size.
+pub fn settings_modal_dimensions(viewport_width: f32, viewport_height: f32) -> (f32, f32) {
+    let width = (viewport_width * 0.78).round().clamp(760.0, 1120.0);
+    let height = (viewport_height * 0.84).round().clamp(560.0, 920.0);
+    (width, height)
+}
 pub use self::onboarding_flow::OnboardingStep;
 pub use self::probes::RESOURCES_AUTO_POLL_INTERVAL_SECS;
 pub use self::shortcuts::{EDITOR_SHORTCUTS, TERMINAL_SHORTCUTS, WORKBENCH_SHORTCUTS};
@@ -94,6 +105,7 @@ pub struct SettingsView {
     pub(super) harness_models_loaded: bool,
     pub(super) harness_models_loading: bool,
     pub(super) rediscovering_harnesses: bool,
+    pub(super) configured_default_harness_id: Option<String>,
     pub(super) harness_update_check: bool,
     pub(super) models_seq: u64,
     pub(super) harness_overrides: Vec<HarnessOverride>,
@@ -207,6 +219,7 @@ impl SettingsView {
             harness_models_loaded: false,
             harness_models_loading: false,
             rediscovering_harnesses: false,
+            configured_default_harness_id: snap.configured_default_harness_id,
             harness_update_check: snap.harness_update_check,
             models_seq: 0,
             harness_overrides: snap.harness_overrides,
@@ -351,7 +364,7 @@ impl Render for SettingsView {
                             .child(
                                 v_flex()
                                     .w_full()
-                                    .max_w(px(680.0))
+                                    .max_w(px(740.0))
                                     .mx_auto()
                                     .min_w_0()
                                     .px(px(32.0))

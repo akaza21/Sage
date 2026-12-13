@@ -132,6 +132,37 @@ pub(super) fn action_button(
         .child(label.into())
 }
 
+/// Calm text-only action button (used for `"Make default"` so it never looks like a checked badge).
+pub(super) fn subtle_action_button(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    palette: SagePalette,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    h_flex()
+        .id(id.into())
+        .h(px(26.0))
+        .px(px(9.0))
+        .items_center()
+        .flex_shrink_0()
+        .whitespace_nowrap()
+        .rounded(px(6.0))
+        .bg(if palette.is_dark {
+            palette.card
+        } else {
+            palette.window
+        })
+        .border_1()
+        .border_color(palette.hairline_strong)
+        .text_size(px(11.5))
+        .font_medium()
+        .text_color(palette.text_secondary)
+        .cursor_pointer()
+        .hover(move |s| s.bg(palette.row_hover).text_color(palette.text_primary))
+        .on_click(on_click)
+        .child(label.into())
+}
+
 /// Understated icon-only Linear control button (e.g. Resources refresh).
 pub(super) fn icon_action_button(
     id: impl Into<SharedString>,

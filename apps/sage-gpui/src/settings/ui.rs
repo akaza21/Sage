@@ -9,7 +9,7 @@ use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_fle
 
 pub(super) use super::ui_controls::{
     action_button, chevron_button, icon_action_button, meta_kv, segment_pill, segmented_bar,
-    status_badge, switch_control,
+    status_badge, subtle_action_button, switch_control,
 };
 pub(super) use super::ui_metrics::{format_mb, metric_tile, utilization_bar};
 use crate::theme::{SagePalette, density_px};

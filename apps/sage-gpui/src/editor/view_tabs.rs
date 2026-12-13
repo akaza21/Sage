@@ -74,7 +74,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> (AnyElement, ActiveTabMeta) {
         let Some(tab) = active_tab else {
-            self.pending_jump_line = None;
+            self.pending_jump = None;
             return (
                 render_empty_state(&self.state, palette, cx),
                 ActiveTabMeta::default(),
@@ -88,7 +88,7 @@ impl EditorView {
                 ..
             } => {
                 if let Some(format) = image_format_for_path(&resource.relative_path) {
-                    self.pending_jump_line = None;
+                    self.pending_jump = None;
                     let view = self
                         .image_tabs
                         .entry(tab.id)
@@ -124,8 +124,8 @@ impl EditorView {
                     self.code_tabs.insert(tab.id, (created.clone(), sub));
                     created
                 };
-                if let Some(line) = self.pending_jump_line.take() {
-                    view.update(cx, |code, cx| code.go_to_line(line, window, cx));
+                if let Some(target) = self.pending_jump.take() {
+                    view.update(cx, |code, cx| code.go_to_match(target, window, cx));
                 }
                 let meta = {
                     let v = view.read(cx);
@@ -142,7 +142,7 @@ impl EditorView {
                 resource,
                 ..
             } => {
-                self.pending_jump_line = None;
+                self.pending_jump = None;
                 let tid = tab.id.clone();
                 let initial_scope = self
                     .pending_diff_scope
@@ -174,7 +174,7 @@ impl EditorView {
                 )
             }
             EditorTabKind::Settings => {
-                self.pending_jump_line = None;
+                self.pending_jump = None;
                 let view = self
                     .settings_view
                     .get_or_insert_with(|| cx.new(|cx| SettingsView::new(state, window, cx)))

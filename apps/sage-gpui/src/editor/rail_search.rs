@@ -1,23 +1,31 @@
-//! Async bounded multi-root workspace search panel with Case / Whole-Word / Regex toggles.
+//! Async bounded multi-root workspace search panel with Case / Whole-Word / Regex toggles,
+//! collapsible filename-first file groups, right-aligned line numbers, and match highlights.
+
+use std::collections::HashSet;
 
 use gpui::{AnyElement, Context, Entity, FontWeight, Task, Window, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputState};
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 
 use crate::runtime::{MAX_SEARCH_MATCHES, SearchHit};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
-use super::rail::{EditorRail, EditorRailEvent, active_tab_resource};
+use super::rail::EditorRail;
+use super::rail_search_model::{SearchFileGroup, SearchQueryOptions, group_search_hits};
+use super::rail_search_rows::{render_file_group_header, render_match_row};
 
 pub(super) struct SearchState {
     pub(super) search_input: Entity<InputState>,
     case_sensitive: bool,
     whole_word: bool,
     use_regex: bool,
+    active_query: Option<SearchQueryOptions>,
     hits: Vec<SearchHit>,
+    groups: Vec<SearchFileGroup>,
+    collapsed_files: HashSet<String>,
     truncated: bool,
     ran: bool,
     loading: bool,
@@ -35,7 +43,10 @@ impl SearchState {
             case_sensitive: false,
             whole_word: false,
             use_regex: false,
+            active_query: None,
             hits: Vec::new(),
+            groups: Vec::new(),
+            collapsed_files: HashSet::new(),
             truncated: false,
             ran: false,
             loading: false,
@@ -45,14 +56,29 @@ impl SearchState {
         }
     }
 
+    pub(super) fn focus_input(&self, window: &mut Window, cx: &mut Context<EditorRail>) {
+        self.search_input
+            .update(cx, |inp, cx| inp.focus(window, cx));
+    }
+
     pub(super) fn clear(&mut self) {
+        self.active_query = None;
         self.hits.clear();
+        self.groups.clear();
+        self.collapsed_files.clear();
         self.truncated = false;
         self.ran = false;
         self.loading = false;
         self.error = None;
         self.search_task = None;
         self.seq = self.seq.wrapping_add(1);
+    }
+
+    pub(super) fn toggle_file_collapsed(&mut self, key: String, cx: &mut Context<EditorRail>) {
+        if !self.collapsed_files.remove(&key) {
+            self.collapsed_files.insert(key);
+        }
+        cx.notify();
     }
 
     pub(super) fn run_search(
@@ -80,12 +106,19 @@ impl SearchState {
         };
         let (case_sensitive, whole_word, use_regex) =
             (self.case_sensitive, self.whole_word, self.use_regex);
+        let captured_query = SearchQueryOptions {
+            query: query.clone(),
+            case_sensitive,
+            whole_word,
+            use_regex,
+        };
         self.seq = self.seq.wrapping_add(1);
         let req_seq = self.seq;
         self.ran = true;
         self.loading = true;
         self.error = None;
         self.truncated = false;
+        self.collapsed_files.clear();
         self.search_task = Some(cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -111,12 +144,16 @@ impl SearchState {
                     Ok(mut hits) => {
                         let truncated = hits.len() >= MAX_SEARCH_MATCHES;
                         hits.truncate(MAX_SEARCH_MATCHES);
+                        rail.search.groups = group_search_hits(&hits);
                         rail.search.hits = hits;
+                        rail.search.active_query = Some(captured_query);
                         rail.search.truncated = truncated;
                         rail.search.error = None;
                     }
                     Err(err) => {
+                        rail.search.active_query = None;
                         rail.search.hits.clear();
+                        rail.search.groups.clear();
                         rail.search.truncated = false;
                         rail.search.error = Some(err);
                     }
@@ -146,18 +183,31 @@ impl SearchState {
     }
 
     pub(super) fn render(&self, palette: SagePalette, cx: &mut Context<EditorRail>) -> AnyElement {
+        let mono = cx.theme().mono_font_family.clone();
+        let file_count = self.groups.len();
         let status_label = if self.loading {
             "Searching workspace…".to_owned()
         } else if let Some(err) = &self.error {
             err.clone()
         } else if self.ran {
+            let file_noun = if file_count == 1 { "file" } else { "files" };
+            let match_noun = if self.hits.len() == 1 {
+                "match"
+            } else {
+                "matches"
+            };
             if self.truncated {
                 format!(
-                    "{}+ matches (capped at {MAX_SEARCH_MATCHES})",
+                    "{}+ {match_noun} in {file_count} {file_noun} (capped at {MAX_SEARCH_MATCHES})",
                     self.hits.len()
                 )
+            } else if self.hits.is_empty() {
+                "No matches found".to_owned()
             } else {
-                format!("{} matches", self.hits.len())
+                format!(
+                    "{} {match_noun} in {file_count} {file_noun}",
+                    self.hits.len()
+                )
             }
         } else {
             "Search files across all roots (.gitignore respected)".to_owned()
@@ -170,46 +220,27 @@ impl SearchState {
             palette.text_muted
         };
 
-        let items = self.hits.iter().enumerate().map(|(idx, hit)| {
-            let res = hit.resource.clone();
-            let line = hit.line_number;
-            v_flex()
-                .id(("search-hit", idx))
-                .px_3()
-                .py_1p5()
-                .gap_0p5()
-                .border_b_1()
-                .border_color(palette.hairline)
-                .cursor_pointer()
-                .hover(move |s| s.bg(palette.row_hover))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let r = res.clone();
-                    let activated = this.state.update(cx, |st, cx| {
-                        st.open_file_tab(r.clone(), cx);
-                        active_tab_resource(st).as_ref() == Some(&r)
-                    });
-                    if activated {
-                        cx.emit(EditorRailEvent::JumpToLine(line));
-                    }
-                }))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(palette.accent_text)
-                        .truncate()
-                        .child(format!(
-                            "{}:{}",
-                            hit.resource.relative_path, hit.line_number
-                        )),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(palette.text_secondary)
-                        .truncate()
-                        .child(hit.preview.clone()),
-                )
-        });
+        let mut rows: Vec<AnyElement> = Vec::new();
+        let mut hit_idx = 0usize;
+        for (group_idx, group) in self.groups.iter().enumerate() {
+            let collapsed = self.collapsed_files.contains(&group.key);
+            rows.push(render_file_group_header(
+                group_idx, group, collapsed, palette, cx,
+            ));
+            if !collapsed {
+                for hit in &group.matches {
+                    rows.push(render_match_row(
+                        hit_idx,
+                        hit,
+                        self.active_query.as_ref(),
+                        &mono,
+                        palette,
+                        cx,
+                    ));
+                    hit_idx += 1;
+                }
+            }
+        }
 
         let toggle_btn =
             |id: &'static str, lbl: &'static str, tip: &'static str, on: bool, idx: u8| {
@@ -330,7 +361,8 @@ impl SearchState {
                 v_flex()
                     .flex_1()
                     .min_h_0()
-                    .children(items)
+                    .pb_2()
+                    .children(rows)
                     .when(self.truncated, |this| {
                         this.child(
                             div()
