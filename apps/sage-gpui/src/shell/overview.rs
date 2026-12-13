@@ -9,6 +9,8 @@
 //! 6. `Referenced Threads` (clickable -> jump with return pill)
 //! 7. `Git & GitHub` (repos, branches, linked PRs).
 
+use std::collections::HashSet;
+
 use gpui::{
     AnyElement, App, ClickEvent, Entity, FontWeight, InteractiveElement as _, IntoElement,
     MouseButton, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div,
@@ -17,16 +19,19 @@ use gpui::{
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
+use sage_acp_protocol::intent::SafeResourceLocation;
 use sage_acp_protocol::lifecycle::ToolState;
 use sage_acp_store::{ItemContent, ToolPresentation};
 use sage_domain::harness::HarnessBrand;
 
+use crate::agent::chat_pane::resolve_subagent_child_binding;
 use crate::agent::transcript_format::format_work_duration;
-use crate::state::WorkbenchState;
+use crate::state::{RightPaneLens, WorkbenchState};
 use crate::theme::SagePalette;
 
 use super::overview_git::{
-    render_artifacts_section, render_git_github_section, render_referenced_threads_section,
+    OverviewArtifactRow, render_artifacts_section, render_git_github_section,
+    render_referenced_threads_section,
 };
 use super::overview_goal::{extract_overview_goal, render_goal_section};
 use super::overview_sections::{
@@ -54,8 +59,9 @@ pub(super) fn render_overview_scrim(
                 .absolute()
                 .top(px(46.0))
                 .right(px(12.0))
+                .max_h(relative(0.84))
                 .occlude()
-                .child(render_overview_popover(state, palette, on_close, cx)),
+                .child(render_overview_popover(state, palette, 520.0, on_close, cx)),
         )
         .into_any_element()
 }
@@ -63,6 +69,7 @@ pub(super) fn render_overview_scrim(
 pub(crate) fn render_overview_popover(
     state: &Entity<WorkbenchState>,
     palette: SagePalette,
+    max_h_px: f32,
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> impl IntoElement {
@@ -87,13 +94,15 @@ pub(crate) fn render_overview_popover(
 
     let mut plan_steps = Vec::new();
     let mut subagents: Vec<OverviewSubagent> = Vec::new();
-    let mut touched_files = 0usize;
+    let mut seen_subagent_keys: HashSet<String> = HashSet::new();
+    let mut touched_set: HashSet<(String, String)> = HashSet::new();
 
     if let Some(chat) = active_chat {
         // `page.turns` is ordered newest-first; read latest agent-owned Tasks from newest turn with a Plan.
         for turn in chat.page.turns.as_slice() {
+            let turn_items = turn.items.as_slice();
             if plan_steps.is_empty() {
-                for item in turn.items.as_slice() {
+                for item in turn_items {
                     if let ItemContent::Plan { entries } = &item.content
                         && !entries.as_slice().is_empty()
                     {
@@ -101,7 +110,7 @@ pub(crate) fn render_overview_popover(
                     }
                 }
             }
-            for item in turn.items.as_slice() {
+            for item in turn_items {
                 match &item.content {
                     ItemContent::Collaboration {
                         label,
@@ -123,6 +132,11 @@ pub(crate) fn render_overview_popover(
                                 .or_else(|| {
                                     agent_keys.as_slice().first().map(|k| k.as_str().to_owned())
                                 });
+                        if let Some(cid) = &child_id {
+                            seen_subagent_keys.insert(cid.clone());
+                        }
+                        seen_subagent_keys.insert(item.id.as_str().to_owned());
+                        let running = item.terminal_at.is_none();
                         let dur = format_work_duration(
                             item.created_at,
                             item.terminal_at.unwrap_or(item.updated_at),
@@ -132,12 +146,30 @@ pub(crate) fn render_overview_popover(
                             child_thread_id: child_id,
                             role_label: role,
                             brand: harness_brand,
-                            status_tag: dur.unwrap_or_else(|| "done".to_owned()),
-                            running: item.terminal_at.is_none(),
+                            status_tag: if running {
+                                "running".to_owned()
+                            } else {
+                                dur.unwrap_or_else(|| "done".to_owned())
+                            },
+                            running,
                         });
                     }
                     ItemContent::ToolCall { presentation, .. } => match presentation {
-                        ToolPresentation::Subagent { label, .. } => {
+                        ToolPresentation::Subagent {
+                            label, activity_id, ..
+                        } => {
+                            let resolved = resolve_subagent_child_binding(
+                                turn_items,
+                                item,
+                                activity_id.as_ref(),
+                                label.as_str(),
+                            );
+                            if let Some((col_id, child_id)) = resolved
+                                && (seen_subagent_keys.contains(child_id)
+                                    || seen_subagent_keys.contains(col_id))
+                            {
+                                continue;
+                            }
                             let running = matches!(
                                 item.tool_state,
                                 Some(ToolState::InProgress | ToolState::Pending)
@@ -146,9 +178,17 @@ pub(crate) fn render_overview_popover(
                                 item.created_at,
                                 item.terminal_at.unwrap_or(item.updated_at),
                             );
+                            let (item_id, child_thread_id) = match resolved {
+                                Some((col_id, child_id)) => {
+                                    seen_subagent_keys.insert(child_id.to_owned());
+                                    seen_subagent_keys.insert(col_id.to_owned());
+                                    (col_id.to_owned(), Some(child_id.to_owned()))
+                                }
+                                None => (item.id.as_str().to_owned(), None),
+                            };
                             subagents.push(OverviewSubagent {
-                                item_id: item.id.as_str().to_owned(),
-                                child_thread_id: None,
+                                item_id,
+                                child_thread_id,
                                 role_label: label.as_str().to_owned(),
                                 brand: harness_brand,
                                 status_tag: if running {
@@ -159,8 +199,18 @@ pub(crate) fn render_overview_popover(
                                 running,
                             });
                         }
-                        ToolPresentation::Read { resources, .. } => {
-                            touched_files += resources.as_slice().len();
+                        ToolPresentation::Read { resources, .. }
+                        | ToolPresentation::Edit { resources, .. }
+                        | ToolPresentation::Delete { resources, .. }
+                        | ToolPresentation::Move { resources, .. } => {
+                            for loc in resources.as_slice() {
+                                if let SafeResourceLocation::Resource { resource } = loc {
+                                    touched_set.insert((
+                                        resource.root_id.as_str().to_owned(),
+                                        resource.relative_path.as_str().to_owned(),
+                                    ));
+                                }
+                            }
                         }
                         _ => {}
                     },
@@ -169,14 +219,6 @@ pub(crate) fn render_overview_popover(
             }
         }
     }
-
-    let mut artifact_labels: Vec<String> = active_chat
-        .map(crate::agent::collect_chat_artifacts)
-        .unwrap_or_default()
-        .into_iter()
-        .take(5)
-        .map(|a| format!("{} · {}", a.kind, a.title))
-        .collect();
 
     let active_terminals =
         if snap.overview_terminals_chat_id.as_deref() == snap.active_chat_id.as_deref() {
@@ -190,9 +232,30 @@ pub(crate) fn render_overview_popover(
     let total_add: u64 = chat_files.iter().filter_map(|f| f.additions).sum();
     let total_del: u64 = chat_files.iter().filter_map(|f| f.deletions).sum();
     let changed_count = chat_files.len();
-    touched_files += changed_count;
-    if changed_count > 0 && artifact_labels.is_empty() {
-        artifact_labels.push(format!("{changed_count} Changed Files"));
+    for f in &chat_files {
+        touched_set.insert((f.resource.root_id.clone(), f.resource.relative_path.clone()));
+    }
+    let touched_files = touched_set.len();
+
+    let max_real_artifacts = if changed_count > 0 { 4 } else { 5 };
+    let mut artifact_rows: Vec<OverviewArtifactRow> = active_chat
+        .map(crate::agent::collect_chat_artifacts)
+        .unwrap_or_default()
+        .into_iter()
+        .take(max_real_artifacts)
+        .map(|a| OverviewArtifactRow {
+            label: format!("{} · {}", a.kind, a.title),
+            lens: RightPaneLens::Artifacts,
+        })
+        .collect();
+    if changed_count > 0 {
+        artifact_rows.push(OverviewArtifactRow {
+            label: format!(
+                "{changed_count} Changed {}",
+                if changed_count == 1 { "File" } else { "Files" }
+            ),
+            lens: RightPaneLens::Changes,
+        });
     }
 
     // Collect only genuinely referenced threads (e.g. fork parent), never arbitrary sibling chats.
@@ -222,7 +285,7 @@ pub(crate) fn render_overview_popover(
     v_flex()
         .w(px(336.0))
         .max_w(relative(0.92))
-        .max_h(px(580.0))
+        .max_h(px(max_h_px))
         .rounded(px(12.0))
         .bg(palette.popover)
         .border_1()
@@ -313,8 +376,8 @@ pub(crate) fn render_overview_popover(
                 .when(!bg_tasks.is_empty(), |el| {
                     el.child(render_bg_tasks_section(state, &bg_tasks, palette))
                 })
-                .when(!artifact_labels.is_empty(), |el| {
-                    el.child(render_artifacts_section(state, &artifact_labels, palette))
+                .when(!artifact_rows.is_empty(), |el| {
+                    el.child(render_artifacts_section(state, &artifact_rows, palette))
                 })
                 .when(!ref_threads.is_empty(), |el| {
                     el.child(render_referenced_threads_section(

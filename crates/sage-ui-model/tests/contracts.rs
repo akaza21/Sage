@@ -7,6 +7,8 @@
 //! 4. `project_chat_page` + `ChatViewModelCache` enforce G10 `editing_fallback`, adjacent tool rollups (cap 64), and atomic `apply_delta` validation.
 //! 5. `project_composer_view` enforces disabled-reason priority, transient-wait flags, 100 KB byte cap, send/queue/steer gating, and harness status.
 //! 6. `reduce_editor_review` deduplicates and caps files at 300, picks fallback `active_path`, and restores `last_expanded_popover_mode` on toggle.
+//! 7. `ItemContent::UserPrompt` projects initial prompts into `prompt_item_ids`, mid-turn steers into `working_item_ids`, and never blocks `final_answer_id`.
+//! 8. `project_chat_page` and `ChatViewModelCache` treat `turns[0]` (newest-first) as latest, not `turns.last()`.
 
 use sage_acp_core::{AccessDowngradeReason, GoalState, Unavailable, admitted_modes};
 use sage_acp_protocol::{
@@ -454,4 +456,76 @@ fn chat_turn_composer_and_editor_review_contracts() {
     assert_eq!(s2.session.as_ref().unwrap().popover_mode, Pop::Pill);
     assert_eq!(s3.session.as_ref().unwrap().popover_mode, Pop::Docked);
     assert!(reduce_editor_review(&s3, RevI::Clear).session.is_none());
+}
+
+#[test]
+fn user_prompt_projection_and_newest_first_is_latest_contracts() {
+    let user_prompt = |id: &str, ord: u64, text: &str| {
+        item(
+            id,
+            ord,
+            L::Completed,
+            None,
+            IC::UserPrompt {
+                text: SafeText::new("text", text).unwrap(),
+            },
+        )
+    };
+    let turn_items = vec![
+        user_prompt("up-init", 1, "Initial task"),
+        asst("a1", 2, L::Completed, "Working reply"),
+        user_prompt("up-steer", 3, "Also check edge case"),
+    ];
+    let vm = project_chat_page(&page(T::Completed, turn_items));
+    let t0 = &vm.turns[0];
+    assert_eq!(
+        t0.prompt_item_ids
+            .iter()
+            .map(|id| id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["up-init"]
+    );
+    assert_eq!(
+        t0.working_item_ids
+            .iter()
+            .map(|id| id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["up-steer"]
+    );
+    assert_eq!(
+        t0.final_answer_id.as_ref().map(|id| id.as_str()),
+        Some("a1")
+    );
+
+    // Multi-turn newest-first page: `turns[0]` is newest (gets `is_latest` -> `has_footer`),
+    // while older non-terminal `turns[1]` with no final text/fallback does not.
+    let mut multi = page(T::Running, vec![]);
+    let mut older_turn = multi.turns.as_slice()[0].clone();
+    older_turn.id = SageTurnId::parse("t0").unwrap();
+    older_turn.ordinal = 0;
+    let mut newest_turn = multi.turns.as_slice()[0].clone();
+    newest_turn.id = SageTurnId::parse("t2").unwrap();
+    newest_turn.ordinal = 1;
+    multi.turns = BoundedVec::new("turns", vec![newest_turn, older_turn]).unwrap();
+
+    let direct = project_chat_page(&multi);
+    assert!(
+        direct.turns[0].has_footer,
+        "newest turn (index 0) must be latest"
+    );
+    assert!(
+        !direct.turns[1].has_footer,
+        "older turn (index 1) must not be latest"
+    );
+
+    let mut cache = ChatViewModelCache::new();
+    let cached = cache.apply_page(&multi);
+    assert!(
+        cached.turns[0].has_footer,
+        "cached newest turn (index 0) must be latest"
+    );
+    assert!(
+        !cached.turns[1].has_footer,
+        "cached older turn (index 1) must not be latest"
+    );
 }

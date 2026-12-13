@@ -104,6 +104,20 @@ fn is_text_role(item: &ItemProjection, expected: TextRole) -> bool {
     matches!(item.content, ItemContent::Text { role, .. } if role == expected)
 }
 
+fn is_user_prompt(item: &ItemProjection) -> bool {
+    is_text_role(item, TextRole::User) || matches!(item.content, ItemContent::UserPrompt { .. })
+}
+
+fn is_user_image(item: &ItemProjection) -> bool {
+    matches!(
+        item.content,
+        ItemContent::Image {
+            source: ImageSource::User,
+            ..
+        }
+    )
+}
+
 pub(crate) fn project_turn(
     turn: &TurnProjection,
     editing_files: bool,
@@ -125,15 +139,25 @@ pub(crate) fn project_turn(
     );
     let failed = turn.state == TurnState::Failed;
 
+    let first_agent_ord = primary
+        .iter()
+        .filter(|i| !is_user_prompt(i) && !is_user_image(i))
+        .map(|i| i.ordinal)
+        .min();
     let prompt_item_ids: Vec<SageItemId> = primary
         .iter()
-        .filter(|i| is_text_role(i, TextRole::User))
+        .filter(|i| {
+            is_text_role(i, TextRole::User)
+                || (matches!(i.content, ItemContent::UserPrompt { .. })
+                    && first_agent_ord.is_none_or(|ord| i.ordinal < ord))
+        })
         .map(|i| i.id.clone())
         .collect();
+    let prompt_set: HashSet<&SageItemId> = prompt_item_ids.iter().collect();
     let last_prompt_ord = primary
         .iter()
         .rev()
-        .find(|i| is_text_role(i, TextRole::User))
+        .find(|i| prompt_set.contains(&i.id))
         .map(|i| i.ordinal);
     let first_answer_ord = primary
         .iter()
@@ -142,13 +166,8 @@ pub(crate) fn project_turn(
     let attachment_item_ids: Vec<SageItemId> = primary
         .iter()
         .filter(|i| {
-            matches!(
-                i.content,
-                ItemContent::Image {
-                    source: ImageSource::User,
-                    ..
-                }
-            ) && last_prompt_ord.is_none_or(|ord| i.ordinal > ord)
+            is_user_image(i)
+                && last_prompt_ord.is_none_or(|ord| i.ordinal > ord)
                 && first_answer_ord.is_none_or(|ord| i.ordinal < ord)
         })
         .map(|i| i.id.clone())
@@ -163,15 +182,19 @@ pub(crate) fn project_turn(
         .into_iter()
         .filter(|item| {
             !attachment_set.contains(&item.id)
+                && !prompt_set.contains(&item.id)
                 && !(hide_compaction && matches!(item.content, ItemContent::CompactionNotice {}))
                 && !matches!(
                     &item.content,
                     ItemContent::ThoughtSummary { summary }
                         if item.lifecycle.is_terminal() && summary.as_str().trim().is_empty()
                 )
-                && !is_text_role(item, TextRole::User)
                 && !(terminal
-                    && matches!(&item.content, ItemContent::Text { text, .. } if text.as_str().trim().is_empty()))
+                    && matches!(
+                        &item.content,
+                        ItemContent::Text { text, .. } | ItemContent::UserPrompt { text }
+                            if text.as_str().trim().is_empty()
+                    ))
         })
         .collect();
     chrono.sort_by_key(|item| item.ordinal);
@@ -191,6 +214,7 @@ pub(crate) fn project_turn(
                 ItemContent::Plan { .. }
                     | ItemContent::ThoughtSummary { .. }
                     | ItemContent::Error { .. }
+                    | ItemContent::UserPrompt { .. }
             )
         {
             tail_item = Some(item);
@@ -380,30 +404,7 @@ fn build_tool_rollups(working_items: &[&ItemProjection], turn_ended: bool) -> Ve
             && slice
                 .iter()
                 .any(|item| item.tool_state.is_some_and(|s| !s.is_terminal()));
-        let label = match family {
-            ToolRollupFamily::Edit => if live {
-                "Editing files"
-            } else {
-                "Edited files"
-            }
-            .to_owned(),
-            ToolRollupFamily::Explore => if live {
-                "Exploring files"
-            } else {
-                "Explored files"
-            }
-            .to_owned(),
-            ToolRollupFamily::WebSearch => if live {
-                "Searching the web"
-            } else {
-                "Searched the web"
-            }
-            .to_owned(),
-            ToolRollupFamily::Subagent if slice.len() > 1 => {
-                format!("Ran {} subagents", slice.len())
-            }
-            _ => presentation_label(first_pres).to_owned(),
-        };
+        let label = family.rollup_label(live, slice.len(), presentation_label(first_pres));
         rollups.push(ToolRollupView {
             family,
             label,

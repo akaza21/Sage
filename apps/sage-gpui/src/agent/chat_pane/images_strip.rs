@@ -117,65 +117,63 @@ pub(super) fn collect_turn_images(
                     resource: None,
                 });
             }
-            ItemContent::ToolCall { presentation, .. } => match presentation {
-                ToolPresentation::ImageView { label, resources } => {
-                    for loc in resources.as_slice() {
-                        if out.len() >= MAX_VIEWED_IMAGES {
-                            break;
-                        }
-                        if let SafeResourceLocation::Resource { resource } = loc {
-                            let rel = resource.relative_path.as_str();
-                            if raster_format_for_ext(rel).is_some() {
-                                let name = rel.rsplit('/').next().unwrap_or(rel).to_owned();
-                                out.push(CollectedImage {
-                                    cache_key: format!(
-                                        "img-res-{}:{rel}",
-                                        resource.root_id.as_str()
-                                    ),
-                                    label: name,
-                                    caption: label.as_str().to_owned(),
-                                    data_url: None,
-                                    resource: Some(ResourceRef {
-                                        root_id: resource.root_id.as_str().to_owned(),
-                                        relative_path: rel.to_owned(),
-                                    }),
-                                });
-                            }
+            ItemContent::ToolCall {
+                presentation:
+                    ToolPresentation::ImageView { label, resources }
+                    | ToolPresentation::Read { label, resources },
+                ..
+            } => {
+                for loc in resources.as_slice() {
+                    if out.len() >= MAX_VIEWED_IMAGES {
+                        break;
+                    }
+                    if let SafeResourceLocation::Resource { resource } = loc {
+                        let rel = resource.relative_path.as_str();
+                        if raster_format_for_ext(rel).is_some() {
+                            let name = rel.rsplit('/').next().unwrap_or(rel).to_owned();
+                            out.push(CollectedImage {
+                                cache_key: format!("img-res-{}:{rel}", resource.root_id.as_str()),
+                                label: name,
+                                caption: label.as_str().to_owned(),
+                                data_url: None,
+                                resource: Some(ResourceRef {
+                                    root_id: resource.root_id.as_str().to_owned(),
+                                    relative_path: rel.to_owned(),
+                                }),
+                            });
                         }
                     }
                 }
-                ToolPresentation::Read { label, resources } => {
-                    for loc in resources.as_slice() {
-                        if out.len() >= MAX_VIEWED_IMAGES {
-                            break;
-                        }
-                        if let SafeResourceLocation::Resource { resource } = loc {
-                            let rel = resource.relative_path.as_str();
-                            if raster_format_for_ext(rel).is_some() {
-                                let name = rel.rsplit('/').next().unwrap_or(rel).to_owned();
-                                out.push(CollectedImage {
-                                    cache_key: format!(
-                                        "img-res-{}:{rel}",
-                                        resource.root_id.as_str()
-                                    ),
-                                    label: name,
-                                    caption: label.as_str().to_owned(),
-                                    data_url: None,
-                                    resource: Some(ResourceRef {
-                                        root_id: resource.root_id.as_str().to_owned(),
-                                        relative_path: rel.to_owned(),
-                                    }),
-                                });
-                            }
-                        }
-                    }
-                }
-                _ => {}
-            },
+            }
             _ => {}
         }
     }
     out
+}
+
+fn insert_cached_image(pane: &mut ChatPane, key: String, val: Option<Arc<Image>>) {
+    while pane.image_cache.len() >= MAX_IMAGE_CACHE {
+        if let Some(oldest) = pane.image_cache_order.pop_front() {
+            pane.image_cache.remove(&oldest);
+        } else {
+            break;
+        }
+    }
+    pane.image_cache.insert(key.clone(), val);
+    pane.image_cache_order.push_back(key);
+}
+
+pub(super) fn resolve_cached_data_url(
+    pane: &mut ChatPane,
+    key: &str,
+    data_url: &str,
+) -> Option<Arc<Image>> {
+    if let Some(hit) = pane.image_cache.get(key) {
+        return hit.clone();
+    }
+    let decoded = decode_data_url_image(data_url);
+    insert_cached_image(pane, key.to_owned(), decoded.clone());
+    decoded
 }
 
 pub(super) fn resolve_cached_image(
@@ -187,26 +185,14 @@ pub(super) fn resolve_cached_image(
     if let Some(hit) = pane.image_cache.get(&item.cache_key) {
         return hit.clone();
     }
-    while pane.image_cache.len() >= MAX_IMAGE_CACHE {
-        if let Some(oldest) = pane.image_cache_order.pop_front() {
-            pane.image_cache.remove(&oldest);
-        } else {
-            break;
-        }
-    }
     if let Some(url) = item.data_url.as_deref() {
-        let decoded = decode_data_url_image(url);
-        pane.image_cache
-            .insert(item.cache_key.clone(), decoded.clone());
-        pane.image_cache_order.push_back(item.cache_key.clone());
-        return decoded;
+        return resolve_cached_data_url(pane, &item.cache_key, url);
     }
     if let (Some(pid), Some(res)) = (project_id, item.resource.as_ref())
         && let Some(fmt) = raster_format_for_ext(&res.relative_path)
     {
         let key = item.cache_key.clone();
-        pane.image_cache.insert(key.clone(), None);
-        pane.image_cache_order.push_back(key.clone());
+        insert_cached_image(pane, key.clone(), None);
         let runtime = pane.state.read(cx).runtime.clone();
         let pid = pid.to_owned();
         let res = res.clone();
@@ -233,8 +219,7 @@ pub(super) fn resolve_cached_image(
         .detach();
         return None;
     }
-    pane.image_cache.insert(item.cache_key.clone(), None);
-    pane.image_cache_order.push_back(item.cache_key.clone());
+    insert_cached_image(pane, item.cache_key.clone(), None);
     None
 }
 

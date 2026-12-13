@@ -5,44 +5,36 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, hsla, px,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
-use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::lifecycle::ToolState;
-use sage_acp_store::{ItemContent, ToolPresentation};
+use sage_acp_store::{ItemContent, ItemProjection, ToolPresentation};
 use sage_domain::harness::HarnessBrand;
 
 use super::ChatPane;
-use super::format::{ToolFamily, ToolRunGroup, format_work_duration};
+use super::format::{ToolRunGroup, format_work_duration};
+use super::rollup::{family_icon, group_summary_label};
 use super::shell_card::{ShellRowProps, render_shell_row};
 use super::shimmer::render_shimmer_text;
 use super::subagent_view::{SubagentRowProps, render_subagent_row};
+use super::tool_extra::{
+    render_switch_mode_row, render_think_row, render_tool_output_summary,
+    resolve_subagent_child_binding,
+};
+use super::tool_net_rows::{render_mcp_row, render_web_row};
 use super::tool_rows::{
-    ToolRowEnv, is_tool_live, render_edit_row, render_mcp_row, render_read_row, render_search_row,
-    render_web_row,
+    ToolRowEnv, is_tool_live, render_edit_row, render_read_row, render_search_row,
 };
 use crate::agent::render_tool_row;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
-fn family_icon(family: ToolFamily) -> AssetIcon {
-    match family {
-        ToolFamily::Shell => AssetIcon::Terminal,
-        ToolFamily::Explored => AssetIcon::Eye,
-        ToolFamily::Edited => AssetIcon::FileDiff,
-        ToolFamily::Web => AssetIcon::Globe,
-        ToolFamily::Mcp | ToolFamily::Other => AssetIcon::Wrench,
-        ToolFamily::Subagents => AssetIcon::Bot,
-    }
-}
-
 pub(super) struct ToolItemProps<'a> {
     pub slot_tag: &'a str,
-    pub item_id: &'a str,
+    pub item: &'a ItemProjection,
     pub chat_id: Option<&'a str>,
     pub harness_brand: Option<HarnessBrand>,
-    pub created_at: i64,
-    pub ended_at: i64,
     pub presentation: &'a ToolPresentation,
-    pub tool_state: Option<ToolState>,
+    pub output_summary: Option<&'a str>,
+    pub turn_items: &'a [ItemProjection],
     pub shell_expanded: bool,
     pub shimmer_phase: f32,
 }
@@ -55,28 +47,50 @@ pub(super) fn render_tool_item(
 ) -> AnyElement {
     let ToolItemProps {
         slot_tag,
-        item_id,
+        item,
         chat_id,
         harness_brand,
-        created_at,
-        ended_at,
         presentation,
-        tool_state,
+        output_summary,
+        turn_items,
         shell_expanded,
         shimmer_phase,
     } = *props;
+    let item_id = item.id.as_str();
+    let created_at = item.created_at;
+    let ended_at = item.terminal_at.unwrap_or(item.updated_at);
+    let tool_state = item.tool_state;
+    let env = ToolRowEnv {
+        tool_state,
+        output_summary,
+        shimmer_phase,
+        state,
+        palette,
+    };
     match presentation {
-        ToolPresentation::Subagent { label, .. } => {
+        ToolPresentation::Subagent {
+            label, activity_id, ..
+        } => {
             let live = is_tool_live(tool_state);
             let dur = format_work_duration(created_at, ended_at);
+            let resolved = resolve_subagent_child_binding(
+                turn_items,
+                item,
+                activity_id.as_ref(),
+                label.as_str(),
+            );
+            let (target_item_id, child_thread_id) = match resolved {
+                Some((col_id, child_id)) => (col_id, Some(child_id)),
+                None => (item_id, None),
+            };
             render_subagent_row(
                 &SubagentRowProps {
                     id: format!("sub-tool-{slot_tag}-{item_id}"),
                     parent_chat_id: chat_id,
-                    item_id,
-                    child_thread_id: None,
+                    item_id: target_item_id,
+                    child_thread_id,
                     role_label: label.as_str(),
-                    summary: "",
+                    summary: output_summary.unwrap_or(""),
                     status_tag: if live {
                         Some("running")
                     } else {
@@ -103,6 +117,7 @@ pub(super) fn render_tool_item(
                 item_id,
                 label: label.as_str(),
                 summary: summary.as_ref().map(|s| s.as_str()),
+                output_summary,
                 exit_code: *exit_code,
                 output_head: output_head.as_ref().map(|s| s.as_str()),
                 output_tail: output_tail.as_ref().map(|s| s.as_str()),
@@ -118,36 +133,21 @@ pub(super) fn render_tool_item(
             format!("read-{slot_tag}-{item_id}"),
             label.as_str(),
             resources.as_slice(),
-            &ToolRowEnv {
-                tool_state,
-                shimmer_phase,
-                state,
-                palette,
-            },
+            &env,
         ),
         ToolPresentation::Edit { label, resources } => render_edit_row(
             format!("edit-{slot_tag}-{item_id}"),
             ("Edited", "Editing"),
             label.as_str(),
             resources.as_slice(),
-            &ToolRowEnv {
-                tool_state,
-                shimmer_phase,
-                state,
-                palette,
-            },
+            &env,
         ),
         ToolPresentation::Delete { label, resources } => render_edit_row(
             format!("del-{slot_tag}-{item_id}"),
             ("Deleted", "Deleting"),
             label.as_str(),
             resources.as_slice(),
-            &ToolRowEnv {
-                tool_state,
-                shimmer_phase,
-                state,
-                palette,
-            },
+            &env,
         ),
         ToolPresentation::Move {
             label, resources, ..
@@ -156,12 +156,7 @@ pub(super) fn render_tool_item(
             ("Moved", "Moving"),
             label.as_str(),
             resources.as_slice(),
-            &ToolRowEnv {
-                tool_state,
-                shimmer_phase,
-                state,
-                palette,
-            },
+            &env,
         ),
         ToolPresentation::Search {
             label,
@@ -175,31 +170,24 @@ pub(super) fn render_tool_item(
             query_summary.as_str(),
             resources.as_slice(),
             *match_count,
-            &ToolRowEnv {
-                tool_state,
-                shimmer_phase,
-                state,
-                palette,
-            },
+            &env,
         ),
         ToolPresentation::Mcp {
             server_label,
             tool_label,
             arguments_summary,
             result_summary,
+            progress,
             ..
         } => render_mcp_row(
             server_label.as_str(),
             tool_label.as_str(),
             arguments_summary.as_ref().map(|s| s.as_str()),
             result_summary.as_ref().map(|s| s.as_str()),
-            tool_state,
-            shimmer_phase,
-            palette,
+            progress.as_ref().map(|s| s.as_str()),
+            &env,
         ),
-        ToolPresentation::WebSearch { label } => {
-            render_web_row(label.as_str(), None, tool_state, shimmer_phase, palette)
-        }
+        ToolPresentation::WebSearch { label } => render_web_row(label.as_str(), None, &env),
         ToolPresentation::Fetch {
             label,
             url,
@@ -207,11 +195,41 @@ pub(super) fn render_tool_item(
         } => render_web_row(
             url.as_ref().map(|u| u.as_str()).unwrap_or(label.as_str()),
             summary.as_ref().map(|s| s.as_str()),
+            &env,
+        ),
+        ToolPresentation::Think { label, summary } => render_think_row(
+            label.as_str(),
+            summary.as_ref().map(|s| s.as_str()).or(output_summary),
             tool_state,
             shimmer_phase,
             palette,
         ),
-        _ => render_tool_row(presentation, tool_state, palette).into_any_element(),
+        ToolPresentation::SwitchMode {
+            label,
+            mode_id,
+            mode_label,
+        } => render_switch_mode_row(
+            label.as_str(),
+            mode_label.as_ref().map(|s| s.as_str()),
+            mode_id.as_ref().map(|s| s.as_str()),
+            tool_state,
+            palette,
+        ),
+        _ => {
+            let row = render_tool_row(presentation, tool_state, palette);
+            let failed = tool_state == Some(ToolState::Failed);
+            if let Some(sum) = output_summary.filter(|s| !s.trim().is_empty())
+                && failed
+            {
+                v_flex()
+                    .gap(px(3.0))
+                    .child(row)
+                    .child(render_tool_output_summary(sum, true, palette))
+                    .into_any_element()
+            } else {
+                row.into_any_element()
+            }
+        }
     }
 }
 
@@ -220,6 +238,7 @@ pub(super) struct ToolGroupRenderCtx<'a> {
     pub harness_brand: Option<HarnessBrand>,
     pub live: bool,
     pub shimmer_phase: f32,
+    pub turn_items: &'a [ItemProjection],
 }
 
 pub(super) fn render_tool_group(
@@ -231,20 +250,24 @@ pub(super) fn render_tool_group(
     palette: &SagePalette,
 ) -> AnyElement {
     let slot_tag = pane_ref.slot.tag();
-    let render_one = |item: &sage_acp_store::ItemProjection| {
-        if let ItemContent::ToolCall { presentation, .. } = &item.content {
+    let render_one = |item: &ItemProjection| {
+        if let ItemContent::ToolCall {
+            presentation,
+            output_summary,
+            ..
+        } = &item.content
+        {
             let sh_key = format!("{slot_tag}-sh-{}", item.id.as_str());
             let sh_open = pane_ref.expanded_shells.contains(&sh_key);
             render_tool_item(
                 &ToolItemProps {
                     slot_tag,
-                    item_id: item.id.as_str(),
+                    item,
                     chat_id: ctx.chat_id,
                     harness_brand: ctx.harness_brand,
-                    created_at: item.created_at,
-                    ended_at: item.terminal_at.unwrap_or(item.updated_at),
                     presentation,
-                    tool_state: item.tool_state,
+                    output_summary: output_summary.as_ref().map(|s| s.as_str()),
+                    turn_items: ctx.turn_items,
                     shell_expanded: sh_open,
                     shimmer_phase: ctx.shimmer_phase,
                 },
@@ -347,46 +370,4 @@ pub(super) fn render_tool_group(
         box_el = box_el.child(h_flex().w_full().min_w_0().pl(px(10.5)).child(inner));
     }
     box_el.into_any_element()
-}
-
-fn group_summary_label(group: &ToolRunGroup<'_>, live: bool) -> String {
-    if live {
-        return match group.family {
-            ToolFamily::Edited => format!("Editing {} files…", group.items.len()),
-            ToolFamily::Explored => format!("Exploring {} files…", group.items.len()),
-            ToolFamily::Web => format!("Searching the web ({})…", group.items.len()),
-            ToolFamily::Shell => format!("Running {} commands…", group.items.len()),
-            ToolFamily::Subagents => format!("Running {} subagents…", group.items.len()),
-            ToolFamily::Mcp => format!("Calling {} MCP tools…", group.items.len()),
-            ToolFamily::Other => format!("Running {} tools…", group.items.len()),
-        };
-    }
-    if group.family == ToolFamily::Explored {
-        let (mut reads, mut searches) = (0usize, 0usize);
-        for item in &group.items {
-            if let ItemContent::ToolCall { presentation, .. } = &item.content {
-                match presentation {
-                    ToolPresentation::Read { .. } | ToolPresentation::ImageView { .. } => {
-                        reads += 1;
-                    }
-                    ToolPresentation::Search { .. } => searches += 1,
-                    _ => {}
-                }
-            }
-        }
-        return match (reads, searches) {
-            (r, s) if r > 0 && s > 0 => format!(
-                "Read {} {}, searched workspace",
-                r,
-                if r == 1 { "file" } else { "files" }
-            ),
-            (r, 0) if r > 0 => format!("Read {} {}", r, if r == 1 { "file" } else { "files" }),
-            (0, s) if s > 0 => format!(
-                "Searched workspace ({s} {})",
-                if s == 1 { "query" } else { "queries" }
-            ),
-            _ => group.family.group_label(group.items.len()),
-        };
-    }
-    group.family.group_label(group.items.len())
 }

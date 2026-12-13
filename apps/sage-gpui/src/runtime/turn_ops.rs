@@ -2,20 +2,28 @@
 //! native mid-turn continuous steering (`dispatch_session_steer`), and native Goal mutations.
 
 use sage_acp_core::{
-    AvailableCommand, CommandDispatch, CommandMark, GoalAction, Prompt, SessionAction,
+    AvailableCommand, CommandDispatch, CommandMark, CommandSource, GoalAction, GoalCommand, Prompt,
+    SessionAction,
 };
+use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::contract::{
-    ClientIntentId, RequiredText, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId,
+    ClientIntentId, ProjectGeneration, RequiredText, SageAgentSessionId, SageChatId, SageProjectId,
+    SageTurnId,
 };
 use sage_acp_protocol::intent::{BindingId, ImageMediaType};
 use sage_acp_protocol::scheduler::RuntimeOwner;
-use sage_acp_runtime::{HostCancelIntent, HostSteerIntent};
+use sage_acp_runtime::{HostCancelIntent, HostPromptIntent, HostSteerIntent};
 use sage_acp_service::PermissionDecisionIntent;
+use sage_acp_store::PrepareTurnCommand;
 use sage_core::error::{AppError, AppResult};
 use sage_workbench_store::ProjectRegistryStore as _;
 
 use super::model_discovery::SteerTurnRequest;
 use super::{BackendEvent, BackendRuntime, RuntimeInner};
+
+fn bad_req(err: impl std::fmt::Display) -> AppError {
+    AppError::InvalidRequest(err.to_string())
+}
 
 /// Parses `/goal <objective>`, `/goal pause`, or `/goal clear` into a native `GoalAction`.
 pub(super) fn parse_slash_goal_action(raw: &str) -> Option<GoalAction> {
@@ -153,26 +161,21 @@ impl BackendRuntime {
         turn_id: &str,
         binding_id: &str,
     ) -> AppResult<()> {
-        let project_id = SageProjectId::parse(project_id)
-            .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
-        let chat_id =
-            SageChatId::parse(chat_id).map_err(|e| AppError::InvalidRequest(e.to_string()))?;
-        let session_id = SageAgentSessionId::parse(session_id)
-            .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
+        let project_id = SageProjectId::parse(project_id).map_err(bad_req)?;
+        let chat_id = SageChatId::parse(chat_id).map_err(bad_req)?;
+        let session_id = SageAgentSessionId::parse(session_id).map_err(bad_req)?;
         let page = self
             .inner
             .acp
             .load_chat_page(project_id.clone(), chat_id.clone(), None)
-            .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
+            .map_err(bad_req)?;
         let runtime_epoch = page
             .sessions
             .as_slice()
             .iter()
             .find(|s| s.id == session_id)
             .and_then(|s| s.runtime_epoch)
-            .ok_or_else(|| {
-                AppError::InvalidRequest("Session has no active runtime epoch to cancel.".into())
-            })?;
+            .ok_or_else(|| bad_req("Session has no active runtime epoch to cancel."))?;
         let owner = RuntimeOwner {
             project_id,
             chat_id,
@@ -181,13 +184,11 @@ impl BackendRuntime {
         };
         let intent = HostCancelIntent {
             owner,
-            turn_id: SageTurnId::parse(turn_id)
-                .map_err(|e| AppError::InvalidRequest(e.to_string()))?,
+            turn_id: SageTurnId::parse(turn_id).map_err(bad_req)?,
             client_intent_id: ClientIntentId::new(),
             now_millis: sage_core::time::now_millis(),
         };
-        let binding = BindingId::new("bindingId", binding_id)
-            .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
+        let binding = BindingId::new("bindingId", binding_id).map_err(bad_req)?;
         self.inner
             .acp
             .dispatch_session_cancel(&binding, intent)
@@ -265,26 +266,22 @@ impl BackendRuntime {
     }
 
     fn steer_turn_inner(&self, req: &SteerTurnRequest) -> AppResult<()> {
-        let project_id = SageProjectId::parse(&req.project_id)
-            .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
-        let chat_id =
-            SageChatId::parse(&req.chat_id).map_err(|e| AppError::InvalidRequest(e.to_string()))?;
-        let session_id = SageAgentSessionId::parse(&req.session_id)
-            .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
-        let turn_id =
-            SageTurnId::parse(&req.turn_id).map_err(|e| AppError::InvalidRequest(e.to_string()))?;
+        let project_id = SageProjectId::parse(&req.project_id).map_err(bad_req)?;
+        let chat_id = SageChatId::parse(&req.chat_id).map_err(bad_req)?;
+        let session_id = SageAgentSessionId::parse(&req.session_id).map_err(bad_req)?;
+        let turn_id = SageTurnId::parse(&req.turn_id).map_err(bad_req)?;
         let page = self
             .inner
             .acp
             .load_chat_page(project_id.clone(), chat_id.clone(), None)
-            .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
+            .map_err(bad_req)?;
         let runtime_epoch = page
             .sessions
             .as_slice()
             .iter()
             .find(|s| s.id == session_id)
             .and_then(|s| s.runtime_epoch)
-            .ok_or_else(|| AppError::InvalidRequest("No active epoch to steer.".into()))?;
+            .ok_or_else(|| bad_req("No active epoch to steer."))?;
         let owner = RuntimeOwner {
             project_id,
             chat_id,
@@ -298,11 +295,10 @@ impl BackendRuntime {
             &req.prompt_text,
             &req.images,
         )?;
-        let binding = BindingId::new("bindingId", &req.binding_id)
-            .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
+        let binding = BindingId::new("bindingId", &req.binding_id).map_err(bad_req)?;
         let client_message_id =
             RequiredText::new("clientMessageId", uuid::Uuid::new_v4().to_string())
-                .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
+                .map_err(bad_req)?;
         self.inner
             .acp
             .dispatch_session_steer(
@@ -318,7 +314,27 @@ impl BackendRuntime {
             .map_err(|_| AppError::InvalidRequest("steer unavailable".into()))
     }
 
-    /// Executes a native session Goal mutation (`PauseExisting` / `ClearExisting` / `Set`) off-thread.
+    /// Translates a `GoalCommand` returned by `mutate_goal` (Claude / Antigravity)
+    /// into a protocol `Prompt` with `command_revision` and builtin `CommandMark`.
+    pub fn build_goal_command_prompt(goal_cmd: &GoalCommand) -> AppResult<Prompt> {
+        let input = goal_cmd.input.as_str().trim();
+        let cmd_text = if input.is_empty() {
+            format!("/{}", goal_cmd.name.as_str())
+        } else {
+            format!("/{} {input}", goal_cmd.name.as_str())
+        };
+        let mut prompt = Prompt::new("command", cmd_text)
+            .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
+        prompt.command_revision = Some(goal_cmd.revision);
+        prompt.command = Some(CommandMark {
+            name: goal_cmd.name.as_str().to_owned(),
+            source: CommandSource::Builtin,
+        });
+        Ok(prompt)
+    }
+
+    /// Executes a native session Goal mutation (`PauseExisting` / `ClearExisting` / `Set`) off-thread,
+    /// dispatching the returned `GoalCommand` as a turn on harnesses that use slash-command goals.
     pub fn mutate_goal_async(
         &self,
         project_id: String,
@@ -329,34 +345,59 @@ impl BackendRuntime {
         let rt = self.clone();
         self.inner.tokio.spawn(async move {
             let res: AppResult<()> = (|| {
-                let pid = SageProjectId::parse(&project_id)
-                    .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
-                let cid = SageChatId::parse(&chat_id)
-                    .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
-                let sid = SageAgentSessionId::parse(&session_id)
-                    .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
+                let pid = SageProjectId::parse(&project_id).map_err(bad_req)?;
+                let cid = SageChatId::parse(&chat_id).map_err(bad_req)?;
+                let sid = SageAgentSessionId::parse(&session_id).map_err(bad_req)?;
                 let page = rt
                     .inner
                     .acp
                     .load_chat_page(pid.clone(), cid.clone(), None)
-                    .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
-                let epoch = page
+                    .map_err(bad_req)?;
+                let session = page
                     .sessions
                     .as_slice()
                     .iter()
                     .find(|s| s.id == sid)
-                    .and_then(|s| s.runtime_epoch)
-                    .ok_or_else(|| AppError::InvalidRequest("Session not active.".into()))?;
+                    .ok_or_else(|| bad_req("Session not found."))?;
+                let epoch = session
+                    .runtime_epoch
+                    .ok_or_else(|| bad_req("Session not active."))?;
+                let binding = session.binding_id.clone();
                 let owner = RuntimeOwner {
                     project_id: pid,
                     chat_id: cid,
                     session_id: sid,
                     runtime_epoch: epoch,
                 };
-                rt.inner
+                if let Some(goal_cmd) = rt
+                    .inner
                     .acp
-                    .mutate_goal(owner, action)
-                    .map_err(|e| AppError::InvalidRequest(format!("Goal update failed: {e}")))?;
+                    .mutate_goal(owner.clone(), action)
+                    .map_err(|e| bad_req(format!("Goal update failed: {e}")))?
+                {
+                    let prompt = Self::build_goal_command_prompt(&goal_cmd)?;
+                    let generation = ProjectGeneration::new(1).map_err(bad_req)?;
+                    let intent = HostPromptIntent {
+                        command: PrepareTurnCommand {
+                            project_id: owner.project_id,
+                            project_generation: generation,
+                            chat_id: owner.chat_id,
+                            session_id: owner.session_id,
+                            runtime_epoch: owner.runtime_epoch,
+                            expected_projection_revision: page.projection_revision,
+                            client_intent_id: ClientIntentId::new(),
+                            prompt,
+                            now_millis: sage_core::time::now_millis(),
+                        },
+                        access_mode: SessionAccessMode::Ask,
+                    };
+                    rt.inner
+                        .acp
+                        .dispatch_session_turn(&binding, intent)
+                        .map_err(|e| {
+                            AppError::InvalidRequest(format!("Goal command dispatch failed: {e:?}"))
+                        })?;
+                }
                 Ok(())
             })();
             match res {

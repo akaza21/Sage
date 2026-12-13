@@ -18,7 +18,8 @@ use sage_acp_protocol::permissions::PermissionDecision;
 
 use super::ChatPane;
 pub use super::approval::build_user_input_answers;
-use super::approval::{PermissionTarget, pending_question_for_chat, resolve_permission};
+use super::approval::{PermissionTarget, resolve_permission};
+use super::approval_ui::{pending_question_for_chat, render_question_url_row};
 use crate::agent::resolve_slot_chat_id;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
@@ -107,7 +108,9 @@ pub(super) fn submit_question_answers(
     };
     match build_user_input_answers(req, &choices, &texts) {
         Ok(answers) => {
-            if let Some(url) = &req.url {
+            if let Some(url) = &req.url
+                && req.questions.as_slice().is_empty()
+            {
                 cx.open_url(url.url.as_str());
             }
             if resolve_permission(state, target, PermissionDecision::Answer(answers), cx) {
@@ -125,15 +128,27 @@ pub(super) fn submit_question_answers(
     }
 }
 
+pub(super) struct QuestionCardProps<'a> {
+    pub item_id: &'a str,
+    pub heading: String,
+    pub req: &'a UserInputRequest,
+    pub target: PermissionTarget,
+    pub pending_count: usize,
+}
+
 pub(super) fn render_docked_question_card(
     pane_ref: &ChatPane,
-    item_id: &str,
-    heading: String,
-    req: &UserInputRequest,
-    target: PermissionTarget,
+    props: QuestionCardProps<'_>,
     pane: &Entity<ChatPane>,
     palette: &SagePalette,
 ) -> AnyElement {
+    let QuestionCardProps {
+        item_id,
+        heading,
+        req,
+        target,
+        pending_count,
+    } = props;
     let slot_tag = pane_ref.slot.tag();
     let wb = &pane_ref.state;
     let hover_bg = palette.row_hover;
@@ -144,43 +159,7 @@ pub(super) fn render_docked_question_card(
         .overflow_y_scrollbar()
         .gap(px(10.0));
     if let Some(url) = &req.url {
-        let url_open = url.url.as_str().to_owned();
-        body = body.child(
-            h_flex()
-                .id(SharedString::from(format!("q-url-{slot_tag}-{item_id}")))
-                .px(px(10.0))
-                .py(px(8.0))
-                .gap(px(8.0))
-                .items_center()
-                .rounded(px(8.0))
-                .bg(palette.card)
-                .border_1()
-                .border_color(palette.hairline)
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover_bg))
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    cx.open_url(&url_open);
-                })
-                .child(
-                    Icon::new(IconName::Globe)
-                        .size(px(13.0))
-                        .text_color(palette.accent_text),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .whitespace_normal()
-                        .text_size(px(12.0))
-                        .text_color(palette.accent_text)
-                        .child(format!(
-                            "External link ({}): {}",
-                            url.host.as_str(),
-                            url.url.as_str()
-                        )),
-                ),
-        );
+        body = body.child(render_question_url_row(slot_tag, item_id, url, palette));
     }
 
     for (q_idx, q) in req.questions.as_slice().iter().enumerate() {
@@ -364,7 +343,22 @@ pub(super) fn render_docked_question_card(
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(palette.text_primary)
                                 .child(heading),
-                        ),
+                        )
+                        .when(pending_count > 1, |row| {
+                            row.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .px(px(6.0))
+                                    .py(px(1.5))
+                                    .rounded(px(5.0))
+                                    .bg(palette.fill_soft)
+                                    .border_1()
+                                    .border_color(palette.hairline)
+                                    .text_size(px(10.5))
+                                    .text_color(palette.text_muted)
+                                    .child(format!("1 of {pending_count}")),
+                            )
+                        }),
                 )
                 .child(body)
                 .child(

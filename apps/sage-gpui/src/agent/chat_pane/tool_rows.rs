@@ -1,16 +1,17 @@
 //! Clickable Read/Edit/Search rows, structured MCP/Web rows, and Shell helpers with live shimmer.
 
 use gpui::{
-    AnyElement, Entity, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, div, prelude::*, px,
+    AnyElement, Entity, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
-use gpui_component::{Icon, IconName, h_flex};
+use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::intent::SafeResourceLocation;
 use sage_acp_protocol::lifecycle::ToolState;
 use sage_domain::resource::ResourceRef;
 
 use super::shimmer::render_shimmer_text;
+use super::tool_extra::{extract_resources, render_extra_resources, render_tool_output_summary};
 use crate::state::WorkbenchState;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 
@@ -18,7 +19,7 @@ pub(super) fn is_tool_live(state: Option<ToolState>) -> bool {
     matches!(state, Some(ToolState::InProgress | ToolState::Pending))
 }
 
-fn shimmer_glow(palette: &SagePalette) -> Hsla {
+pub(super) fn shimmer_glow(palette: &SagePalette) -> Hsla {
     if palette.is_dark {
         gpui::hsla(0.0, 0.0, 0.98, 1.0)
     } else {
@@ -26,18 +27,9 @@ fn shimmer_glow(palette: &SagePalette) -> Hsla {
     }
 }
 
-fn first_resource(resources: &[SafeResourceLocation]) -> Option<ResourceRef> {
-    resources.iter().find_map(|loc| match loc {
-        SafeResourceLocation::Resource { resource } => Some(ResourceRef {
-            root_id: resource.root_id.as_str().to_owned(),
-            relative_path: resource.relative_path.as_str().to_owned(),
-        }),
-        SafeResourceLocation::Unavailable { .. } => None,
-    })
-}
-
 pub(super) struct ToolRowEnv<'a> {
     pub tool_state: Option<ToolState>,
+    pub output_summary: Option<&'a str>,
     pub shimmer_phase: f32,
     pub state: &'a Entity<WorkbenchState>,
     pub palette: &'a SagePalette,
@@ -48,19 +40,24 @@ fn render_file_tool_row(
     icon: AssetIcon,
     icon_color: Hsla,
     display: &str,
-    first_res: Option<ResourceRef>,
+    all_res: &[ResourceRef],
     env: &ToolRowEnv<'_>,
 ) -> AnyElement {
+    let first_res = all_res.first().cloned();
+    let extras = all_res.get(1..).unwrap_or(&[]);
     let live = is_tool_live(env.tool_state);
+    let failed = env.tool_state == Some(ToolState::Failed);
     let hover = env.palette.row_hover;
     let (peek_st, peek_res) = (env.state.clone(), first_res.clone());
-    let base_color = if live {
+    let base_color = if failed {
+        env.palette.danger
+    } else if live {
         env.palette.text_muted
     } else {
         env.palette.text_body
     };
-    h_flex()
-        .id(SharedString::from(id))
+    let row = h_flex()
+        .id(SharedString::from(id.clone()))
         .h(px(24.0))
         .px(px(6.0))
         .gap(px(7.0))
@@ -92,6 +89,30 @@ fn render_file_tool_row(
                     shimmer_glow(env.palette),
                 )),
         )
+        .when(!extras.is_empty(), |r| {
+            r.child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(10.5))
+                    .text_color(env.palette.text_dim)
+                    .child(format!("+{} more", extras.len())),
+            )
+        });
+    let err_sum = failed
+        .then_some(env.output_summary.filter(|s| !s.trim().is_empty()))
+        .flatten();
+    if extras.is_empty() && err_sum.is_none() {
+        return row.into_any_element();
+    }
+    v_flex()
+        .gap(px(3.0))
+        .child(row)
+        .when(!extras.is_empty(), |col| {
+            col.child(render_extra_resources(&id, extras, env.state, env.palette))
+        })
+        .when_some(err_sum, |col, sum| {
+            col.child(render_tool_output_summary(sum, true, env.palette))
+        })
         .into_any_element()
 }
 
@@ -101,9 +122,9 @@ pub(super) fn render_read_row(
     resources: &[SafeResourceLocation],
     env: &ToolRowEnv<'_>,
 ) -> AnyElement {
-    let first_res = first_resource(resources);
-    let path_str = first_res
-        .as_ref()
+    let all_res = extract_resources(resources);
+    let path_str = all_res
+        .first()
         .map(|r| r.relative_path.as_str())
         .unwrap_or(label);
     let live = is_tool_live(env.tool_state);
@@ -112,12 +133,12 @@ pub(super) fn render_read_row(
     } else {
         format!("Read {path_str}")
     };
-    let icon_color = if live {
-        env.palette.accent
-    } else {
-        env.palette.text_muted
+    let icon_color = match env.tool_state {
+        Some(ToolState::InProgress | ToolState::Pending) => env.palette.accent,
+        Some(ToolState::Failed) => env.palette.danger,
+        _ => env.palette.text_muted,
     };
-    render_file_tool_row(id, AssetIcon::Eye, icon_color, &display, first_res, env)
+    render_file_tool_row(id, AssetIcon::Eye, icon_color, &display, &all_res, env)
 }
 
 pub(super) fn render_edit_row(
@@ -128,9 +149,9 @@ pub(super) fn render_edit_row(
     env: &ToolRowEnv<'_>,
 ) -> AnyElement {
     let (verb, live_verb) = verbs;
-    let first_res = first_resource(resources);
-    let path_str = first_res
-        .as_ref()
+    let all_res = extract_resources(resources);
+    let path_str = all_res
+        .first()
         .map(|r| r.relative_path.as_str())
         .unwrap_or(label);
     let live = is_tool_live(env.tool_state);
@@ -145,14 +166,7 @@ pub(super) fn render_edit_row(
         Some(ToolState::Failed) => env.palette.danger,
         _ => env.palette.text_muted,
     };
-    render_file_tool_row(
-        id,
-        AssetIcon::FileDiff,
-        icon_color,
-        &display,
-        first_res,
-        env,
-    )
+    render_file_tool_row(id, AssetIcon::FileDiff, icon_color, &display, &all_res, env)
 }
 
 pub(super) fn render_search_row(
@@ -163,7 +177,9 @@ pub(super) fn render_search_row(
     match_count: Option<u32>,
     env: &ToolRowEnv<'_>,
 ) -> AnyElement {
-    let first_res = first_resource(resources);
+    let all_res = extract_resources(resources);
+    let first_res = all_res.first().cloned();
+    let extras = all_res.get(1..).unwrap_or(&[]);
     let palette = env.palette;
     let hover = palette.row_hover;
     let (peek_st, peek_res) = (env.state.clone(), first_res.clone());
@@ -173,19 +189,22 @@ pub(super) fn render_search_row(
         label
     };
     let live = is_tool_live(env.tool_state);
+    let failed = env.tool_state == Some(ToolState::Failed);
     let text = if live {
         format!("Searching {raw}")
     } else {
         raw.to_owned()
     };
-    let base_color = if live {
+    let base_color = if failed {
+        palette.danger
+    } else if live {
         palette.text_muted
     } else {
         palette.text_body
     };
 
-    h_flex()
-        .id(SharedString::from(id))
+    let row = h_flex()
+        .id(SharedString::from(id.clone()))
         .h(px(24.0))
         .px(px(6.0))
         .gap(px(7.0))
@@ -203,7 +222,9 @@ pub(super) fn render_search_row(
         .child(
             Icon::new(IconName::Search)
                 .size(px(12.0))
-                .text_color(if live {
+                .text_color(if failed {
+                    palette.danger
+                } else if live {
                     palette.accent
                 } else {
                     palette.text_muted
@@ -233,166 +254,21 @@ pub(super) fn render_search_row(
                     .text_color(palette.text_dim)
                     .child(format!("{n} matches")),
             )
+        });
+    let err_sum = failed
+        .then_some(env.output_summary.filter(|s| !s.trim().is_empty()))
+        .flatten();
+    if extras.is_empty() && err_sum.is_none() {
+        return row.into_any_element();
+    }
+    v_flex()
+        .gap(px(3.0))
+        .child(row)
+        .when(!extras.is_empty(), |col| {
+            col.child(render_extra_resources(&id, extras, env.state, palette))
         })
-        .into_any_element()
-}
-
-pub(super) fn render_mcp_row(
-    server: &str,
-    tool: &str,
-    args: Option<&str>,
-    result: Option<&str>,
-    state: Option<ToolState>,
-    shimmer_phase: f32,
-    palette: &SagePalette,
-) -> AnyElement {
-    let name = if server.trim().is_empty() {
-        tool.to_owned()
-    } else {
-        format!("{server}/{tool}")
-    };
-    let live = is_tool_live(state);
-    let tail = result.filter(|s| !s.trim().is_empty()).or(match state {
-        Some(ToolState::Completed) => Some("ok"),
-        Some(ToolState::Failed) => Some("failed"),
-        Some(ToolState::InProgress | ToolState::Pending) => Some("running"),
-        _ => None,
-    });
-    h_flex()
-        .min_h(px(24.0))
-        .px(px(6.0))
-        .gap(px(7.0))
-        .items_center()
-        .child(
-            Icon::new(AssetIcon::Wrench)
-                .size(px(12.0))
-                .text_color(if live {
-                    palette.accent
-                } else {
-                    palette.text_muted
-                }),
-        )
-        .child(
-            div()
-                .flex_shrink_0()
-                .font_family(MONO_FONT_FAMILY)
-                .text_size(px(11.5))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(if live {
-                    palette.text_muted
-                } else {
-                    palette.text_primary
-                })
-                .child(render_shimmer_text(
-                    &name,
-                    live,
-                    shimmer_phase,
-                    if live {
-                        palette.text_muted
-                    } else {
-                        palette.text_primary
-                    },
-                    shimmer_glow(palette),
-                )),
-        )
-        .when_some(args.filter(|s| !s.trim().is_empty()), |r, a| {
-            r.child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(11.5))
-                    .text_color(palette.text_muted)
-                    .child(render_shimmer_text(
-                        a,
-                        live,
-                        shimmer_phase,
-                        palette.text_muted,
-                        shimmer_glow(palette),
-                    )),
-            )
-        })
-        .when(args.is_none_or(|s| s.trim().is_empty()), |r| {
-            r.child(div().flex_1())
-        })
-        .when_some(tail, |r, t| {
-            r.child(
-                div()
-                    .max_w(px(140.0))
-                    .truncate()
-                    .text_size(px(10.5))
-                    .text_color(if state == Some(ToolState::Completed) {
-                        palette.success
-                    } else if live {
-                        palette.accent
-                    } else {
-                        palette.text_dim
-                    })
-                    .child(t.to_owned()),
-            )
-        })
-        .into_any_element()
-}
-
-pub(super) fn render_web_row(
-    label: &str,
-    summary: Option<&str>,
-    state: Option<ToolState>,
-    shimmer_phase: f32,
-    palette: &SagePalette,
-) -> AnyElement {
-    let live = is_tool_live(state);
-    let base_color = if live {
-        palette.text_muted
-    } else {
-        palette.text_body
-    };
-    h_flex()
-        .min_h(px(24.0))
-        .px(px(6.0))
-        .gap(px(7.0))
-        .items_center()
-        .child(
-            Icon::new(AssetIcon::Globe)
-                .size(px(12.0))
-                .text_color(if live {
-                    palette.accent
-                } else {
-                    palette.text_muted
-                }),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(px(11.5))
-                .text_color(base_color)
-                .child(render_shimmer_text(
-                    label,
-                    live,
-                    shimmer_phase,
-                    base_color,
-                    shimmer_glow(palette),
-                )),
-        )
-        .when_some(summary.filter(|s| !s.trim().is_empty()), |r, s| {
-            r.child(
-                div()
-                    .max_w(px(150.0))
-                    .truncate()
-                    .text_size(px(10.5))
-                    .text_color(palette.text_dim)
-                    .child(s.to_owned()),
-            )
-        })
-        .when(live, |r| {
-            r.child(
-                div()
-                    .text_size(px(10.5))
-                    .text_color(palette.accent)
-                    .child("running"),
-            )
+        .when_some(err_sum, |col, sum| {
+            col.child(render_tool_output_summary(sum, true, palette))
         })
         .into_any_element()
 }

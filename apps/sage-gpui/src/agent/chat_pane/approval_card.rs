@@ -16,7 +16,8 @@ use sage_acp_store::{ItemContent, ItemProjection};
 
 use super::ChatPane;
 use super::approval::{
-    PermissionTarget, build_approval_options, deny_and_send_alternative, resolve_permission,
+    PermissionTarget, build_approval_options_with_scopes, deny_and_send_alternative,
+    resolve_permission,
 };
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 
@@ -37,6 +38,7 @@ fn category_icon(category: ToolCategory) -> Icon {
 pub(super) fn render_docked_approval_card(
     pane_ref: &ChatPane,
     item: &ItemProjection,
+    pending_count: usize,
     pane: &Entity<ChatPane>,
     palette: &SagePalette,
 ) -> AnyElement {
@@ -50,6 +52,8 @@ pub(super) fn render_docked_approval_card(
         label,
         summary,
         offered_option_kinds,
+        always_allow_scopes,
+        accepts_deny_reason,
         category,
         user_input,
         ..
@@ -64,6 +68,7 @@ pub(super) fn render_docked_approval_card(
         turn_id: item.turn_id.clone(),
         runtime_epoch: item.runtime_epoch,
         request_id: request_id.clone(),
+        accepts_deny_reason: *accepts_deny_reason,
     };
     if let Some(req) = user_input.as_deref().filter(|r| !r.is_confirmation()) {
         let heading = if label.as_str().trim().is_empty() {
@@ -73,16 +78,19 @@ pub(super) fn render_docked_approval_card(
         };
         return super::question_card::render_docked_question_card(
             pane_ref,
-            item.id.as_str(),
-            heading,
-            req,
-            target,
+            super::question_card::QuestionCardProps {
+                item_id: item.id.as_str(),
+                heading,
+                req,
+                target,
+                pending_count,
+            },
             pane,
             palette,
         );
     }
     let offered = offered_option_kinds.as_ref().map(|k| k.as_slice());
-    let specs = build_approval_options(offered);
+    let specs = build_approval_options_with_scopes(offered, always_allow_scopes.as_slice());
     let heading = if label.as_str().trim().is_empty() {
         "Allow this action?".to_owned()
     } else {
@@ -154,7 +162,7 @@ pub(super) fn render_docked_approval_card(
                         .flex_1()
                         .text_size(px(13.0))
                         .text_color(palette.text_primary)
-                        .child(opt.label),
+                        .child(opt.label.clone()),
                 )
                 .child(
                     div()
@@ -202,7 +210,7 @@ pub(super) fn render_docked_approval_card(
                             let fh = key_alt.focus_handle(cx);
                             win.focus(&fh, cx);
                         }
-                        "1" | "2" | "3" => {
+                        "1" | "2" | "3" | "4" | "5" | "6" => {
                             let idx = (ev.keystroke.key.as_bytes()[0] - b'1') as usize;
                             if idx < specs_len {
                                 cx.stop_propagation();
@@ -211,6 +219,18 @@ pub(super) fn render_docked_approval_card(
                                     cx.notify();
                                 });
                             }
+                        }
+                        "up" | "down" => {
+                            let next = if ev.keystroke.key == "up" {
+                                active_idx.saturating_sub(1)
+                            } else {
+                                (active_idx + 1).min(specs_len.saturating_sub(1))
+                            };
+                            cx.stop_propagation();
+                            key_pane.update(cx, |this, cx| {
+                                this.selected_approval_idx = next;
+                                cx.notify();
+                            });
                         }
                         "enter" => {
                             cx.stop_propagation();
@@ -252,7 +272,22 @@ pub(super) fn render_docked_approval_card(
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(palette.text_primary)
                                 .child(heading),
-                        ),
+                        )
+                        .when(pending_count > 1, |row| {
+                            row.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .px(px(6.0))
+                                    .py(px(1.5))
+                                    .rounded(px(5.0))
+                                    .bg(palette.fill_soft)
+                                    .border_1()
+                                    .border_color(palette.hairline)
+                                    .text_size(px(10.5))
+                                    .text_color(palette.text_muted)
+                                    .child(format!("1 of {pending_count}")),
+                            )
+                        }),
                 )
                 .when(!summary.as_str().is_empty(), |d| {
                     d.child(

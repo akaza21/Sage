@@ -1,4 +1,4 @@
-//! Real Pinned Apps and cross-project Active chats lists for the `New tab` launcher (`R07`).
+//! Real Pinned Apps and active-project chat lists for the `New tab` launcher (`R07`).
 
 use gpui::{
     Context, Div, InteractiveElement, ParentElement, SharedString, StatefulInteractiveElement,
@@ -76,16 +76,26 @@ pub(super) fn render_active_chats(
     s: &WorkbenchState,
     p: &SagePalette,
 ) -> Option<Div> {
-    let chats: Vec<(String, String, String)> = s
-        .all_chat_containers()
-        .flat_map(|proj| {
-            proj.rail_chats.iter().map(move |c| {
-                (
-                    proj.id.clone(),
-                    c.id.clone(),
-                    crate::shell::display_chat_title(&c.title),
-                )
-            })
+    let active_container = s
+        .active_project
+        .as_ref()
+        .map(|proj| proj.id.as_str())
+        .and_then(|pid| s.all_chat_containers().find(|c| c.id == pid))
+        .or_else(|| {
+            let cid = s.active_chat_id.as_deref()?;
+            s.all_chat_containers()
+                .find(|c| c.rail_chats.iter().any(|ch| ch.id == cid))
+        });
+    let proj = active_container?;
+    let chats: Vec<(String, String, String)> = proj
+        .rail_chats
+        .iter()
+        .map(|c| {
+            (
+                proj.id.clone(),
+                c.id.clone(),
+                crate::shell::display_chat_title(&c.title),
+            )
         })
         .take(5)
         .collect();
