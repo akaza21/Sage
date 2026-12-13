@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use gpui::{
     App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, Render, Styled as _, Subscription, Task, Window, div, hsla,
-    prelude::FluentBuilder as _, px, relative,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::scroll::ScrollableElement as _;
@@ -22,7 +22,8 @@ use super::commands::{CommandId, execute_command, filter_commands};
 use super::lightbox::render_image_lightbox;
 use super::onboarding::OnboardingView;
 use super::overlay_parts::{
-    empty_hint, modal_card, modal_header, palette_row, render_toasts, sync_toast_timers,
+    empty_hint, modal_card, modal_header, palette_row, render_toasts, settings_modal_shell,
+    sync_toast_timers,
 };
 use super::quick_open::QuickOpenState;
 
@@ -235,14 +236,26 @@ impl OverlayHost {
                 self.render_command_palette(palette, cx).into_any_element()
             }
             ActiveOverlay::ChatSearch => self.render_chat_search(palette, cx).into_any_element(),
-            ActiveOverlay::SettingsModal => {
-                self.render_settings_modal(palette, cx).into_any_element()
-            }
+            ActiveOverlay::SettingsModal => settings_modal_shell(
+                self.settings_view.clone(),
+                palette,
+                cx.listener(|this, _, _, cx| this.close_overlay(cx)),
+            )
+            .into_any_element(),
             ActiveOverlay::Onboarding => self.onboarding_view.clone().into_any_element(),
+            ActiveOverlay::ConfirmQuit => {
+                let s = self.state.read(cx);
+                let active = s.active_turn_count().max(s.confirm_quit_active_turns);
+                super::close_guard::render_confirm_quit_modal(&self.state, active, palette)
+                    .into_any_element()
+            }
             ActiveOverlay::Overview => unreachable!(),
         };
 
-        let is_settings = overlay == ActiveOverlay::SettingsModal;
+        let centered = matches!(
+            overlay,
+            ActiveOverlay::SettingsModal | ActiveOverlay::ConfirmQuit
+        );
         let scrim_alpha = if palette.is_dark { 0.64 } else { 0.32 };
         div()
             .id("overlay-backdrop")
@@ -251,8 +264,8 @@ impl OverlayHost {
             .occlude()
             .flex()
             .justify_center()
-            .when(is_settings, |d| d.items_center().py(px(24.0)))
-            .when(!is_settings, |d| d.items_start().pt(px(72.0)))
+            .when(centered, |d| d.items_center().py(px(24.0)))
+            .when(!centered, |d| d.items_start().pt(px(72.0)))
             .bg(hsla(0.0, 0.0, 0.0, scrim_alpha))
             .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                 backdrop_state.update(cx, |s, cx| {
@@ -372,33 +385,6 @@ impl OverlayHost {
                     .into_any_element()
             };
         self.render_palette_shell(600.0, "Search Chats", IconName::Inbox, body, palette, cx)
-    }
-
-    fn render_settings_modal(
-        &self,
-        palette: SagePalette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        modal_card(1024.0, palette)
-            .max_w(relative(0.94))
-            .h(px(704.0))
-            .max_h(relative(0.88))
-            .rounded(px(12.0))
-            .bg(palette.window)
-            .child(modal_header(
-                "Settings",
-                IconName::Settings,
-                palette,
-                cx.listener(|this, _, _, cx| this.close_overlay(cx)),
-            ))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .overflow_hidden()
-                    .child(self.settings_view.clone()),
-            )
     }
 }
 

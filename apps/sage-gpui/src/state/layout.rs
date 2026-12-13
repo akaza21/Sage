@@ -202,6 +202,25 @@ impl WorkbenchState {
             tracing::warn!(%err, "failed to persist split chat ratio");
         }
     }
+
+    pub fn set_keep_in_tray(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.keep_in_tray = enabled;
+        if let Err(err) = self.runtime.set_keep_in_tray(enabled) {
+            self.push_toast(format!("Failed to save system tray setting: {err}"), true);
+        }
+        cx.notify();
+    }
+
+    /// Ground-truth count of chats with an active non-terminal turn across all
+    /// projects (including inactive ones) plus any unpersisted cold-start sends.
+    pub fn active_turn_count(&self) -> usize {
+        let mut active: std::collections::HashSet<String> =
+            self.runtime.active_turn_chat_ids().into_iter().collect();
+        for chat_id in self.pending_send_turns.keys() {
+            active.insert(chat_id.clone());
+        }
+        active.len()
+    }
 }
 
 fn clamp_bounds(width: f32, (min, default, max): (u16, u16, u16)) -> f32 {

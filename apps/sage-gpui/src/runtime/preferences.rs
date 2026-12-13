@@ -83,6 +83,24 @@ impl BackendRuntime {
         self.inner.settings.set_done_tray_height(height)
     }
 
+    pub fn keep_in_tray(&self) -> bool {
+        self.inner.settings.keep_in_tray().unwrap_or(true)
+    }
+
+    pub fn set_keep_in_tray(&self, enabled: bool) -> AppResult<bool> {
+        self.inner.settings.set_keep_in_tray(enabled)
+    }
+
+    /// Returns distinct chat IDs with non-terminal turns across all projects (including inactive ones).
+    pub fn active_turn_chat_ids(&self) -> Vec<String> {
+        sage_workbench_store::active_turn_chat_ids(&self.inner.database).unwrap_or_default()
+    }
+
+    /// Ground-truth count of chats with an active non-terminal turn across all projects.
+    pub fn active_turn_count(&self) -> usize {
+        self.active_turn_chat_ids().len()
+    }
+
     pub fn pinned_apps(&self, project_id: Option<&str>) -> Vec<PinnedAppRecord> {
         let path = self
             .inner

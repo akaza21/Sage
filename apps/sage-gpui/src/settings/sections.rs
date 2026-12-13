@@ -32,13 +32,14 @@ pub(super) fn render_appearance(
     palette: SagePalette,
     cx: &mut Context<SettingsView>,
 ) -> AnyElement {
-    let (active_theme, dark_preset, detected_os, enrichment) = {
+    let (active_theme, dark_preset, detected_os, enrichment, keep_in_tray) = {
         let s = view.state.read(cx);
         (
             s.theme,
             s.dark_preset,
             s.device_prefs.detected_os_name.clone(),
             s.sidebar_enrichment,
+            s.keep_in_tray,
         )
     };
     let app = &view.ui_appearance;
@@ -139,6 +140,22 @@ pub(super) fn render_appearance(
                 palette,
                 cx.listener(move |this, _, _, cx| {
                     this.set_reduced_motion(!reduced_motion, cx);
+                }),
+            ),
+        ))
+        .child(divider(palette))
+        .child(setting_row(
+            "Keep running in system tray",
+            "Hide to the system tray when closing the window so active agents finish in the background.",
+            palette,
+            switch_control(
+                "ui-keep-in-tray",
+                keep_in_tray,
+                palette,
+                cx.listener(move |this, _, _, cx| {
+                    this.state.update(cx, |s, cx| {
+                        s.set_keep_in_tray(!keep_in_tray, cx);
+                    });
                 }),
             ),
         ));

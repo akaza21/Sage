@@ -153,6 +153,8 @@ pub struct WorkbenchState {
     pub terminal_open: bool,
     pub pending_terminal_command: Option<PendingTerminalCommand>,
     pub overlay: Option<ActiveOverlay>,
+    pub confirm_quit_active_turns: usize,
+    pub keep_in_tray: bool,
     pub requested_settings_section: Option<SettingsSection>,
     pub settings_section_rev: u64,
     pub onboarding_completed: bool,
@@ -199,6 +201,7 @@ impl WorkbenchState {
         );
         let rail_view = runtime.settings().agent_rail_view().unwrap_or_default();
         let onboarding_completed = runtime.settings().onboarding_completed().unwrap_or(false);
+        let keep_in_tray = runtime.keep_in_tray();
         let mut starred_models = HashSet::new();
         if let Ok(stored) = runtime.settings().starred_models() {
             for (hid, mids) in stored {
@@ -315,6 +318,8 @@ impl WorkbenchState {
             terminal_open: false,
             pending_terminal_command: None,
             overlay: None,
+            confirm_quit_active_turns: 0,
+            keep_in_tray,
             requested_settings_section: None,
             settings_section_rev: 0,
             onboarding_completed,

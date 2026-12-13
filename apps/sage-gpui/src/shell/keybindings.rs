@@ -25,6 +25,7 @@ actions!(
         ToggleTheme,
         NavigateBack,
         NavigateForward,
+        QuitApp,
     ]
 );
 
@@ -77,5 +78,6 @@ pub fn register_keybindings(cx: &mut App) {
         ),
         KeyBinding::new(platform_chord("cmd-[", "alt-left"), NavigateBack, ctx),
         KeyBinding::new(platform_chord("cmd-]", "alt-right"), NavigateForward, ctx),
+        KeyBinding::new(platform_chord("cmd-q", "ctrl-q"), QuitApp, ctx),
     ]);
 }

@@ -235,6 +235,7 @@ pub enum ActiveOverlay {
     SettingsModal,
     Overview,
     Onboarding,
+    ConfirmQuit,
 }
 
 #[derive(Debug, Clone)]
