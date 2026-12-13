@@ -135,3 +135,75 @@ fn sanitized_command_input(
     }
     SafeText::new("toolInput", text).ok()
 }
+
+pub(super) fn extract_raw_output_text(value: &Value) -> Option<String> {
+    let max_bytes = LIMITS.wire.frame_bytes as usize;
+    match value {
+        Value::Null => None,
+        Value::String(s) => (!s.trim().is_empty()).then(|| s.clone()),
+        Value::Array(items) => {
+            let joined = super::tool_snapshots::join_bounded_blocks(
+                items
+                    .iter()
+                    .filter_map(super::tool_snapshots::content_block_text),
+                max_bytes,
+            );
+            if !joined.trim().is_empty() {
+                return Some(joined);
+            }
+            (!items.is_empty()).then(|| bounded_json(value, max_bytes))?
+        }
+        Value::Object(obj) => {
+            if let Some(arr) = obj.get("content").and_then(Value::as_array) {
+                let joined = super::tool_snapshots::join_bounded_blocks(
+                    arr.iter()
+                        .filter_map(super::tool_snapshots::content_block_text),
+                    max_bytes,
+                );
+                if !joined.trim().is_empty() {
+                    return Some(joined);
+                }
+            }
+            if let Some(err) = obj.get("error")
+                && let Some(msg) = err
+                    .as_str()
+                    .or_else(|| err.get("message").and_then(Value::as_str))
+                    .filter(|s| !s.trim().is_empty())
+            {
+                return Some(msg.to_owned());
+            }
+            for key in [
+                "output", "result", "text", "message", "summary", "stderr", "stdout",
+            ] {
+                if let Some(text) = obj
+                    .get(key)
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.trim().is_empty())
+                {
+                    return Some(text.to_owned());
+                }
+            }
+            if let Some(structured) = obj.get("structuredContent").filter(|v| !v.is_null()) {
+                return bounded_json(structured, max_bytes);
+            }
+            (!obj.is_empty()).then(|| bounded_json(value, max_bytes))?
+        }
+        other => bounded_json(other, max_bytes),
+    }
+}
+
+fn bounded_json(value: &Value, max_bytes: usize) -> Option<String> {
+    let raw = serde_json::to_string(value).ok()?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed == "{}" || trimmed == "[]" {
+        return None;
+    }
+    if trimmed.len() <= max_bytes {
+        return Some(trimmed.to_owned());
+    }
+    let mut end = max_bytes;
+    while end > 0 && !trimmed.is_char_boundary(end) {
+        end -= 1;
+    }
+    Some(trimmed[..end].to_owned())
+}

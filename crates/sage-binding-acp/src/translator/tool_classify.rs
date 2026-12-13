@@ -1,11 +1,13 @@
 use serde_json::{Map, Value};
 
-use sage_acp_core::{normalized_label_text, sanitize_command_summary_with_roots};
+use sage_acp_core::{
+    normalized_label_text, sanitize_command_summary_with_roots, sanitized_content_output,
+};
 use sage_acp_protocol::{contract::SafeText, intent::ToolCategory};
 
 use super::ResourceMapper;
 use super::decode::structural_subagent;
-use super::structural_tools::{McpToolInfo, verified_write_file};
+use super::structural_tools::{McpToolInfo, mcp_tool_info, verified_write_file};
 use super::tool_input::web_search_query;
 
 pub(super) fn refine_category(
@@ -17,11 +19,13 @@ pub(super) fn refine_category(
     if base == ToolCategory::Fetch && web_search_query(update).is_some() {
         return ToolCategory::WebSearch;
     }
+    if matches!(base, ToolCategory::Other | ToolCategory::Execute)
+        && (mcp.is_some() || mcp_title_tool_name(update).is_some())
+    {
+        return ToolCategory::Mcp;
+    }
     if base != ToolCategory::Other {
         return base;
-    }
-    if mcp.is_some() {
-        return ToolCategory::Mcp;
     }
     if structural_subagent(update) {
         return ToolCategory::Subagent;
@@ -40,6 +44,46 @@ pub(super) fn refine_category(
         return ToolCategory::Execute;
     }
     ToolCategory::Other
+}
+
+pub(super) fn refine_permission_category(
+    requested: Option<ToolCategory>,
+    existing: Option<ToolCategory>,
+    tool: &Map<String, Value>,
+) -> ToolCategory {
+    let is_mcp = mcp_tool_info(tool, requested == Some(ToolCategory::Mcp)).is_some()
+        || mcp_title_tool_name(tool).is_some();
+    match requested {
+        Some(ToolCategory::Execute) if is_mcp || existing == Some(ToolCategory::Mcp) => {
+            ToolCategory::Mcp
+        }
+        Some(cat) => cat,
+        None if is_mcp => ToolCategory::Mcp,
+        None if tool
+            .get("title")
+            .and_then(Value::as_str)
+            .is_some_and(|title| title.eq_ignore_ascii_case("PowerShell")) =>
+        {
+            ToolCategory::Execute
+        }
+        None => existing.unwrap_or(ToolCategory::Other),
+    }
+}
+
+pub(super) fn mcp_title_tool_name(update: &Map<String, Value>) -> Option<&str> {
+    let title = update.get("title").and_then(Value::as_str)?.trim();
+    if title.len() >= 9 && title[..9].eq_ignore_ascii_case("mcp tool ") {
+        let rest = title[9..].trim();
+        return (!rest.is_empty()).then_some(rest);
+    }
+    if title.len() >= 5 && title[..5].eq_ignore_ascii_case("mcp: ") {
+        let rest = title[5..].trim();
+        return (!rest.is_empty()).then_some(rest);
+    }
+    if title.eq_ignore_ascii_case("mcp tool") {
+        return Some("MCP tool");
+    }
+    None
 }
 
 pub(super) fn tool_name_candidates(update: &Map<String, Value>) -> impl Iterator<Item = &str> {
@@ -188,6 +232,25 @@ pub(super) fn structured_input_summary(
             ],
         )
         .map(str::to_owned),
+        ToolCategory::Read
+        | ToolCategory::Edit
+        | ToolCategory::Delete
+        | ToolCategory::Move
+        | ToolCategory::ImageView => {
+            let path = raw_input_path(update)?;
+            if let Ok(res) = resources.map_existing(path) {
+                return SafeText::new("toolInput", res.relative_path.as_str()).ok();
+            }
+            if let Some(res) = resources.map_missing_display(path) {
+                return SafeText::new("toolInput", res.relative_path.as_str()).ok();
+            }
+            Some(
+                path.strip_prefix(r"\\?\")
+                    .or_else(|| path.strip_prefix("//?/"))
+                    .unwrap_or(path)
+                    .to_owned(),
+            )
+        }
         ToolCategory::Execute => first_non_empty(
             input,
             &[
@@ -199,14 +262,45 @@ pub(super) fn structured_input_summary(
             ],
         )
         .map(str::to_owned),
+        ToolCategory::Other | ToolCategory::Extension => first_non_empty(
+            input,
+            &[
+                "command",
+                "CommandLine",
+                "cmd",
+                "Path",
+                "path",
+                "file_path",
+                "Url",
+                "url",
+                "Query",
+                "query",
+                "toolSummary",
+            ],
+        )
+        .map(str::to_owned)
+        .or_else(|| compact_value_summary(&Value::Object(input.clone()))),
         _ => None,
     }?;
     let roots = resources.lexical_roots();
-    let shown = sanitize_command_summary_with_roots(&raw, &roots).ok()?;
-    let trimmed = shown.as_str().trim();
-    (!trimmed.is_empty())
-        .then(|| SafeText::new("toolInput", trimmed).ok())
-        .flatten()
+    if let Ok(shown) = sanitize_command_summary_with_roots(&raw, &roots) {
+        let trimmed = shown.as_str().trim();
+        return (!trimmed.is_empty())
+            .then(|| SafeText::new("toolInput", trimmed).ok())
+            .flatten();
+    }
+    if matches!(
+        category,
+        ToolCategory::Mcp | ToolCategory::Other | ToolCategory::Extension
+    ) && let Ok(sanitized) = sanitized_content_output(&raw)
+    {
+        let single = sanitized.replace(['\n', '\r'], " ");
+        let trimmed = single.trim();
+        return (!trimmed.is_empty())
+            .then(|| SafeText::new("toolInput", trimmed).ok())
+            .flatten();
+    }
+    None
 }
 
 pub(super) fn raw_input_path(update: &Map<String, Value>) -> Option<&str> {
@@ -217,9 +311,14 @@ pub(super) fn raw_input_path(update: &Map<String, Value>) -> Option<&str> {
             "Path",
             "path",
             "file_path",
+            "filePath",
+            "FilePath",
             "TargetFile",
+            "target_file",
             "AbsolutePath",
+            "absolute_path",
             "ImagePath",
+            "filepath",
         ],
     )
 }

@@ -12,7 +12,7 @@ use super::decode::{
 };
 use super::diff_records::FrameState;
 use super::structural_tools::{McpToolInfo, file_action_label, is_raw_mcp_title, mcp_tool_info};
-use super::tool_classify::{refine_category, structured_input_summary};
+use super::tool_classify::{mcp_title_tool_name, refine_category, structured_input_summary};
 use super::tool_input::command_input_patch;
 use super::tool_snapshots::{
     CommandPatch, command_update_payload, content_update_payload, path_locations,
@@ -331,6 +331,13 @@ impl StandardAcpTranslator {
             self.tool_labels
                 .insert(id.to_owned(), info.tool_label.clone());
             return Ok(info.tool_label.clone());
+        }
+        if category == ToolCategory::Mcp
+            && let Some(tool_name) = mcp_title_tool_name(update)
+        {
+            let label = normalized_label_text::<512>("toolLabel", tool_name)?;
+            self.tool_labels.insert(id.to_owned(), label.clone());
+            return Ok(label);
         }
         if let Some(title) = update
             .get("title")

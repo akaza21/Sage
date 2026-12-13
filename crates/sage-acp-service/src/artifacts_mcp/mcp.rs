@@ -35,7 +35,7 @@ impl std::error::Error for ArtifactsPortError {}
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub struct CreateArtifactArgs {
-    #[serde(default, alias = "id")]
+    #[serde(default, alias = "id", alias = "artifactId")]
     pub artifact_id: Option<String>,
     pub title: String,
     pub kind: String,
@@ -53,7 +53,7 @@ pub struct CreateArtifactArgs {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub struct UpdateArtifactArgs {
-    #[serde(alias = "id")]
+    #[serde(alias = "id", alias = "artifactId")]
     pub artifact_id: String,
     pub content: String,
     #[serde(default)]
@@ -67,7 +67,7 @@ pub struct UpdateArtifactArgs {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub struct PatchArtifactArgs {
-    #[serde(alias = "id")]
+    #[serde(alias = "id", alias = "artifactId")]
     pub artifact_id: String,
     #[serde(default)]
     pub find: Option<String>,
@@ -86,11 +86,15 @@ pub struct PatchArtifactArgs {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub struct ReadArtifactArgs {
-    #[serde(alias = "id")]
+    #[serde(alias = "id", alias = "artifactId")]
     pub artifact_id: String,
     #[serde(default)]
     pub version: Option<i64>,
 }
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct EmptyArtifactArgs {}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct CreateArtifactResult {
@@ -241,14 +245,6 @@ pub fn artifacts_mcp_tools() -> Vec<Value> {
     ]
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CallParams {
-    name: String,
-    #[serde(default)]
-    arguments: Value,
-}
-
 pub struct ArtifactsMcpServer<P: ArtifactsMcpPort> {
     port: Arc<P>,
 }
@@ -266,10 +262,7 @@ impl<P: ArtifactsMcpPort> ArtifactsMcpServer<P> {
             Ok(v) => v,
             Err(_) => return Some(rpc_error(&Value::Null, -32700, "Invalid JSON")),
         };
-        if value["jsonrpc"] == "2.0"
-            && value.get("id").is_none()
-            && value.get("method").and_then(Value::as_str).is_some()
-        {
+        if JsonRpcEnvelope::is_notification(&value) {
             return None;
         }
         let envelope: JsonRpcEnvelope = match serde_json::from_value(value) {
@@ -281,38 +274,37 @@ impl<P: ArtifactsMcpPort> ArtifactsMcpServer<P> {
         }
         let result = match envelope.method.as_str() {
             "initialize" => json!({
-                "protocolVersion": "2025-06-18",
+                "protocolVersion": envelope.negotiated_protocol_version(),
                 "capabilities": { "tools": {} },
                 "serverInfo": { "name": ARTIFACTS_MCP_SERVER_NAME, "version": env!("CARGO_PKG_VERSION") },
                 "instructions": SERVER_INSTRUCTIONS
             }),
+            "ping" => json!({}),
             "tools/list" => json!({ "tools": artifacts_mcp_tools() }),
             "tools/call" => self.handle_tool_call(envelope.params),
+            "resources/list" => json!({ "resources": [] }),
+            "prompts/list" => json!({ "prompts": [] }),
             _ => return Some(rpc_error(&envelope.id, -32601, "Method not found")),
         };
         serde_json::to_vec(&json!({"jsonrpc": "2.0", "id": envelope.id, "result": result})).ok()
     }
 
     fn handle_tool_call(&self, params: Value) -> Value {
-        let Ok(call) = serde_json::from_value::<CallParams>(params) else {
-            return tool_error("Invalid tool call parameters");
+        let (name, args) = match JsonRpcEnvelope::parse_tool_call_params(params) {
+            Ok(parsed) => parsed,
+            Err(err) => return tool_error(&err.to_string()),
         };
-        let args = if call.arguments.is_null() {
-            json!({})
-        } else {
-            call.arguments
-        };
-        let outcome: Result<Value, String> = match call.name.as_str() {
+        let outcome: Result<Value, String> = match name.as_str() {
             "sage_create_artifact" => decode_tool(args, |a| self.port.create_artifact(a)),
             "sage_update_artifact" => decode_tool(args, |a| self.port.update_artifact(a)),
             "sage_patch_artifact" => decode_tool(args, |a| self.port.patch_artifact(a)),
-            "sage_list_artifacts" => encode_tool(
+            "sage_list_artifacts" => decode_tool(args, |_: EmptyArtifactArgs| {
                 self.port
                     .list_artifacts()
-                    .map(|artifacts| json!({ "artifacts": artifacts })),
-            ),
+                    .map(|artifacts| json!({ "artifacts": artifacts }))
+            }),
             "sage_read_artifact" => decode_tool(args, |a| self.port.read_artifact(a)),
-            _ => Err(format!("Unknown tool: {}", call.name)),
+            _ => Err(format!("Unknown tool: {name}")),
         };
         match outcome {
             Ok(data) => json!({

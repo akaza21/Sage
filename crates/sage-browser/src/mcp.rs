@@ -17,7 +17,7 @@ mod developer;
 mod pinned;
 mod schema;
 pub(crate) use artifacts::read_bounded_line;
-use artifacts::{CallParams, call_artifact, json_rpc_error, valid_tools_list_params};
+use artifacts::{CallFailure, call_artifact, json_rpc_error, mcp_tool_ok, valid_tools_list_params};
 use schema::tools;
 
 pub struct BrowserMcpToken(String);
@@ -139,10 +139,7 @@ impl<P: BrowserCapability> BrowserMcpServer<P> {
         }
         let value: Value =
             serde_json::from_slice(frame).map_err(|_| BrowserMcpError::InvalidRequest)?;
-        if value["jsonrpc"] == "2.0"
-            && value.get("id").is_none()
-            && value.get("method").and_then(Value::as_str).is_some()
-        {
+        if JsonRpcEnvelope::is_notification(&value) {
             return Ok(Vec::new());
         }
         let envelope: JsonRpcEnvelope =
@@ -152,15 +149,19 @@ impl<P: BrowserCapability> BrowserMcpServer<P> {
         }
         let result = match envelope.method.as_str() {
             "initialize" => {
-                if !envelope.params.is_object() {
+                if !envelope.params.is_object() && !envelope.params.is_null() {
                     return json_rpc_error(&envelope.id, -32602, "Invalid params");
                 }
                 json!({
-                    "protocolVersion":"2025-06-18","capabilities":{"tools":{}},
-                    "serverInfo":{"name":"sage-browser","version":env!("CARGO_PKG_VERSION")},
-                    "instructions":pinned::SERVER_INSTRUCTIONS
+                    "protocolVersion": envelope.negotiated_protocol_version(),
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "sage-browser", "version": env!("CARGO_PKG_VERSION")},
+                    "instructions": pinned::SERVER_INSTRUCTIONS
                 })
             }
+            "ping" => json!({}),
+            "resources/list" => json!({"resources": []}),
+            "prompts/list" => json!({"prompts": []}),
             "tools/list" => {
                 if !valid_tools_list_params(&envelope.params) {
                     return json_rpc_error(&envelope.id, -32602, "Invalid params");
@@ -177,33 +178,36 @@ impl<P: BrowserCapability> BrowserMcpServer<P> {
             }
             "tools/call" => match self.call(envelope.params, frame.len()) {
                 Ok(result) => result,
-                Err(BrowserMcpError::InvalidRequest) => {
+                Err(CallFailure::InvalidParams(detail)) => {
+                    return json_rpc_error(&envelope.id, -32602, &detail);
+                }
+                Err(CallFailure::Protocol(BrowserMcpError::InvalidRequest)) => {
                     return json_rpc_error(&envelope.id, -32602, "Invalid params");
                 }
-                Err(BrowserMcpError::InvalidActionShape) => {
+                Err(CallFailure::Protocol(BrowserMcpError::InvalidActionShape)) => {
                     return json_rpc_error(
                         &envelope.id,
                         -32602,
                         "Invalid params: action.kind is required; use action.kind, action.handle, and action.value directly for fill",
                     );
                 }
-                Err(BrowserMcpError::OutcomeUnknown) => json!({
+                Err(CallFailure::Protocol(BrowserMcpError::OutcomeUnknown)) => json!({
                     "content":[{"type":"text","text":"The browser operation may have been issued, but its outcome is unknown. Do not retry automatically; inspect the page state first."}],
                     "isError":true
                 }),
-                Err(BrowserMcpError::Unavailable) => json!({
+                Err(CallFailure::Protocol(BrowserMcpError::Unavailable)) => json!({
                     "content":[{"type":"text","text":"The browser operation failed or is unavailable. Inspect the page state before retrying."}],
                     "isError":true
                 }),
-                Err(BrowserMcpError::Capacity) => json!({
+                Err(CallFailure::Protocol(BrowserMcpError::Capacity)) => json!({
                     "content":[{"type":"text","text":"The browser operation exceeded a configured limit."}],
                     "isError":true
                 }),
-                Err(BrowserMcpError::Unauthorized) => json!({
+                Err(CallFailure::Protocol(BrowserMcpError::Unauthorized)) => json!({
                     "content":[{"type":"text","text":"Browser scope is not authorized for this session."}],
                     "isError":true
                 }),
-                Err(error) => return Err(error),
+                Err(CallFailure::Protocol(error)) => return Err(error),
             },
             _ => return json_rpc_error(&envelope.id, -32601, "Method not found"),
         };
@@ -216,14 +220,14 @@ impl<P: BrowserCapability> BrowserMcpServer<P> {
         Ok(response)
     }
 
-    fn call(&mut self, params: Value, frame_len: usize) -> Result<Value, BrowserMcpError> {
+    fn call(&mut self, params: Value, frame_len: usize) -> Result<Value, CallFailure> {
         if let Some(name) = params.get("name").and_then(Value::as_str)
             && is_artifact_tool(name)
         {
             return call_artifact(self.artifact_capability.as_deref(), params);
         }
         if frame_len > BROWSER_LIMITS.request_bytes {
-            return Err(BrowserMcpError::Capacity);
+            return Err(BrowserMcpError::Capacity.into());
         }
         let refusal = developer::preflight_request(
             &params,
@@ -246,35 +250,33 @@ impl<P: BrowserCapability> BrowserMcpServer<P> {
         result
     }
 
-    fn call_inner(
-        &mut self,
-        params: Value,
-        dispatched: &mut bool,
-    ) -> Result<Value, BrowserMcpError> {
-        let call: CallParams =
-            serde_json::from_value(params).map_err(|_| BrowserMcpError::InvalidRequest)?;
-        if call.name == "listSurfaces" {
-            return pinned::dispatch_list_surfaces(&self.port, &call.arguments);
+    fn call_inner(&mut self, params: Value, dispatched: &mut bool) -> Result<Value, CallFailure> {
+        let (name, args_value) = JsonRpcEnvelope::parse_tool_call_params(params)
+            .map_err(|err| CallFailure::InvalidParams(err.to_string()))?;
+        if name == "listSurfaces" {
+            return pinned::dispatch_list_surfaces(&self.port, &args_value);
         }
-        let kind = match call.name.as_str() {
+        let kind = match name.as_str() {
             "openTab" | "navigate" | "snapshotPage" | "act" | "waitFor" | "screenshot"
-            | "readConsole" | "readNetwork" | "cdp" => call.name,
-            _ => return Err(BrowserMcpError::InvalidRequest),
+            | "readConsole" | "readNetwork" | "cdp" => name,
+            _ => return Err(CallFailure::InvalidParams(format!("Unknown tool: {name}"))),
         };
-        let mut arguments = call
-            .arguments
+        let mut arguments = args_value
             .as_object()
             .cloned()
             .ok_or(BrowserMcpError::InvalidRequest)?;
-        let supplied_scope: ToolScope =
-            serde_json::from_value(arguments.remove("scope").unwrap_or_else(|| json!({})))
-                .map_err(|_| BrowserMcpError::InvalidRequest)?;
+        let scope_value = match arguments.remove("scope") {
+            Some(Value::Null) | None => json!({}),
+            Some(other) => other,
+        };
+        let supplied_scope: ToolScope = serde_json::from_value(scope_value)
+            .map_err(|err| CallFailure::InvalidParams(format!("Invalid scope: {err}")))?;
         if supplied_scope
             .session_id
             .as_deref()
             .is_some_and(|supplied| supplied != self.session_id)
         {
-            return Err(BrowserMcpError::Unauthorized);
+            return Err(BrowserMcpError::Unauthorized.into());
         }
         if let Some(app_id) = supplied_scope.app_id {
             let req = pinned::PinnedDispatch {
@@ -289,7 +291,7 @@ impl<P: BrowserCapability> BrowserMcpServer<P> {
         }
         let tab_id = if kind == "openTab" {
             if supplied_scope.tab_id.is_some() {
-                return Err(BrowserMcpError::InvalidRequest);
+                return Err(BrowserMcpError::InvalidRequest.into());
             }
             0
         } else {
@@ -313,10 +315,10 @@ impl<P: BrowserCapability> BrowserMcpServer<P> {
             .as_ref()
             .is_some_and(|fixed| fixed != &scope)
         {
-            return Err(BrowserMcpError::Unauthorized);
+            return Err(BrowserMcpError::Unauthorized.into());
         }
         if arguments.contains_key("kind") {
-            return Err(BrowserMcpError::InvalidRequest);
+            return Err(BrowserMcpError::InvalidRequest.into());
         }
         if kind == "act"
             && arguments
@@ -324,22 +326,22 @@ impl<P: BrowserCapability> BrowserMcpServer<P> {
                 .and_then(Value::as_object)
                 .is_some_and(|action| !action.contains_key("kind"))
         {
-            return Err(BrowserMcpError::InvalidActionShape);
+            return Err(BrowserMcpError::InvalidActionShape.into());
         }
         arguments.insert("kind".into(), Value::String(kind));
         let bytes = serde_json::to_vec(&json!({"scope":scope,"command":arguments}))
             .map_err(|_| BrowserMcpError::InvalidRequest)?;
         if bytes.len() > BROWSER_LIMITS.request_bytes {
-            return Err(BrowserMcpError::Capacity);
+            return Err(BrowserMcpError::Capacity.into());
         }
-        let request: BrowserRequest =
-            serde_json::from_slice(&bytes).map_err(|_| BrowserMcpError::InvalidRequest)?;
+        let request: BrowserRequest = serde_json::from_slice(&bytes)
+            .map_err(|err| CallFailure::InvalidParams(format!("Invalid params: {err}")))?;
         if let Err(failure) = super::validate_request(&request) {
             *dispatched = true;
             self.port.refused(&request, failure);
             return Err(match failure {
-                BrowserFailure::Capacity => BrowserMcpError::Capacity,
-                _ => BrowserMcpError::InvalidRequest,
+                BrowserFailure::Capacity => BrowserMcpError::Capacity.into(),
+                _ => BrowserMcpError::InvalidRequest.into(),
             });
         }
         if let Some(observer) = self.operation_observer.as_mut() {
@@ -367,8 +369,8 @@ impl<P: BrowserCapability> BrowserMcpServer<P> {
                 BrowserMcpError::Unavailable
             }
         })?;
-        let text = serde_json::to_string(&response).map_err(|_| BrowserMcpError::Unavailable)?;
-        Ok(json!({"content":[{"type":"text","text":text}],"isError":false}))
+        let value = serde_json::to_value(&response).map_err(|_| BrowserMcpError::Unavailable)?;
+        mcp_tool_ok(&value).map_err(Into::into)
     }
 }
 

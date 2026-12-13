@@ -206,25 +206,13 @@ impl StandardAcpTranslator {
             .and_then(Value::as_str)
             .map(ToolCategory::from_wire)
             .filter(|category| *category != ToolCategory::Other);
-        let Some(requested) = requested else {
-            if tool
-                .get("title")
-                .and_then(Value::as_str)
-                .is_some_and(|title| title.eq_ignore_ascii_case("PowerShell"))
-            {
-                self.tool_categories
-                    .insert(tool_call_id.to_owned(), ToolCategory::Execute);
-                return ToolCategory::Execute;
-            }
-            return self
-                .tool_categories
-                .get(tool_call_id)
-                .copied()
-                .unwrap_or(ToolCategory::Other);
-        };
-        self.tool_categories
-            .insert(tool_call_id.to_owned(), requested);
-        requested
+        let existing = self.tool_categories.get(tool_call_id).copied();
+        let resolved = super::tool_classify::refine_permission_category(requested, existing, tool);
+        if resolved != ToolCategory::Other {
+            self.tool_categories
+                .insert(tool_call_id.to_owned(), resolved);
+        }
+        resolved
     }
 
     fn permission_card_label(

@@ -25,22 +25,23 @@ pub struct SpawnArgs {
     pub title: String,
     #[serde(default)]
     pub role: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "harness_id")]
     pub harness_id: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "model_id")]
     pub model_id: Option<String>,
     #[serde(default)]
     pub effort: Option<String>,
     pub prompt: String,
-    #[serde(default)]
+    #[serde(default, alias = "access_mode")]
     pub access_mode: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "workspace_mode")]
     pub workspace_mode: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MessageArgs {
+    #[serde(alias = "subthread_id")]
     pub subthread_id: String,
     pub prompt: String,
 }
@@ -48,19 +49,24 @@ pub struct MessageArgs {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct SubthreadIdArgs {
+    #[serde(alias = "subthread_id")]
     pub subthread_id: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WaitArgs {
-    #[serde(default)]
+    #[serde(default, alias = "subthread_ids")]
     pub subthread_ids: Option<Vec<String>>,
-    #[serde(default)]
+    #[serde(default, alias = "wait_for")]
     pub wait_for: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "timeout_secs")]
     pub timeout_secs: Option<u64>,
 }
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EmptyAgentsArgs {}
 
 pub trait AgentsOrchestrationPort: Send + Sync + 'static {
     fn list_harnesses(&self) -> Result<Vec<HarnessListing>, DelegationPortError>;
@@ -169,14 +175,6 @@ pub(crate) fn agents_mcp_tools() -> Vec<Value> {
 
 use sage_acp_core::JsonRpcEnvelope;
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CallParams {
-    name: String,
-    #[serde(default)]
-    arguments: Value,
-}
-
 pub struct AgentsMcpServer<P: AgentsOrchestrationPort> {
     port: Arc<P>,
 }
@@ -194,10 +192,7 @@ impl<P: AgentsOrchestrationPort> AgentsMcpServer<P> {
             Ok(v) => v,
             Err(_) => return Some(rpc_error(&Value::Null, -32700, "Invalid JSON")),
         };
-        if value["jsonrpc"] == "2.0"
-            && value.get("id").is_none()
-            && value.get("method").and_then(Value::as_str).is_some()
-        {
+        if JsonRpcEnvelope::is_notification(&value) {
             return None;
         }
         let envelope: JsonRpcEnvelope = match serde_json::from_value(value) {
@@ -209,40 +204,51 @@ impl<P: AgentsOrchestrationPort> AgentsMcpServer<P> {
         }
         let result = match envelope.method.as_str() {
             "initialize" => json!({
-                "protocolVersion": "2025-06-18",
+                "protocolVersion": envelope.negotiated_protocol_version(),
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": AGENTS_MCP_SERVER_NAME, "version": env!("CARGO_PKG_VERSION")},
                 "instructions": SERVER_INSTRUCTIONS
             }),
+            "ping" => json!({}),
             "tools/list" => json!({ "tools": agents_mcp_tools() }),
             "tools/call" => self.handle_tool_call(envelope.params),
+            "resources/list" => json!({ "resources": [] }),
+            "prompts/list" => json!({ "prompts": [] }),
             _ => return Some(rpc_error(&envelope.id, -32601, "Method not found")),
         };
         serde_json::to_vec(&json!({"jsonrpc": "2.0", "id": envelope.id, "result": result})).ok()
     }
 
     fn handle_tool_call(&self, params: Value) -> Value {
-        let Ok(call) = serde_json::from_value::<CallParams>(params) else {
-            return tool_error("Invalid tool call parameters");
+        let (name, args) = match JsonRpcEnvelope::parse_tool_call_params(params) {
+            Ok(parsed) => parsed,
+            Err(err) => return tool_error(&err.to_string()),
         };
-        let args = if call.arguments.is_null() {
-            json!({})
-        } else {
-            call.arguments
-        };
-        let outcome: Result<Value, String> = match call.name.as_str() {
-            "sage_list_harnesses" => encode_tool(self.port.list_harnesses()),
+        let outcome: Result<Value, String> = match name.as_str() {
+            "sage_list_harnesses" => decode_tool(args, |_: EmptyAgentsArgs| {
+                self.port
+                    .list_harnesses()
+                    .map(|harnesses| json!({ "harnesses": harnesses }))
+            }),
             "sage_spawn_subthread" => decode_tool(args, |a| self.port.spawn_subthread(a)),
             "sage_message_subthread" => decode_tool(args, |a| self.port.message_subthread(a)),
-            "sage_list_subthreads" => encode_tool(self.port.list_subthreads()),
+            "sage_list_subthreads" => decode_tool(args, |_: EmptyAgentsArgs| {
+                self.port
+                    .list_subthreads()
+                    .map(|subthreads| json!({ "subthreads": subthreads }))
+            }),
             "sage_read_subthread" => decode_tool(args, |a: SubthreadIdArgs| {
                 self.port.read_subthread(&a.subthread_id)
             }),
-            "sage_wait_subthread" => decode_tool(args, |a| self.port.wait_subthread(a)),
+            "sage_wait_subthread" => decode_tool(args, |a| {
+                self.port
+                    .wait_subthread(a)
+                    .map(|subthreads| json!({ "subthreads": subthreads }))
+            }),
             "sage_cancel_subthread" => decode_tool(args, |a: SubthreadIdArgs| {
                 self.port.cancel_subthread(&a.subthread_id)
             }),
-            _ => Err(format!("Unknown tool: {}", call.name)),
+            _ => Err(format!("Unknown tool: {name}")),
         };
         match outcome {
             Ok(data) => json!({

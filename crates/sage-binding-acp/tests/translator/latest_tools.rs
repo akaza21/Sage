@@ -219,3 +219,330 @@ fn antigravity_1_5_30_tools_classify_and_preserve_structured_inputs() {
         }
     }
 }
+
+#[test]
+fn mcp_tools_classify_as_mcp_and_project_sanitized_inputs_and_outputs() {
+    let profile = profile_for("antigravity").expect("antigravity profile");
+    let mut translator = StandardAcpTranslator::new(profile, "session-1").expect("translator");
+    translator.begin_prompt("prompt-1").expect("prompt");
+
+    // 1. agy sends MCP calls with kind="execute" and title="MCP Tool <name>".
+    let start_events = translator
+        .translate_notification_value(
+            json!({
+                "method": "session/update",
+                "params": {
+                    "sessionId": "session-1",
+                    "update": {
+                        "sessionUpdate": "tool_call",
+                        "toolCallId": "mcp-1",
+                        "kind": "execute",
+                        "title": "MCP Tool sage_create_artifact",
+                        "status": "pending",
+                        "rawInput": {
+                            "artifact_id": "arch-flow",
+                            "title": "Bob's System Diagram",
+                            "token": "sk-secret123456"
+                        }
+                    }
+                }
+            }),
+            &ForeignResources,
+        )
+        .expect("translate tool_call");
+    let (category, label, input_summary) = start_events
+        .iter()
+        .find_map(|e| match e {
+            AdapterEvent::Item {
+                payload:
+                    NormalizedPayload::ToolCall {
+                        category,
+                        label,
+                        input_summary,
+                        ..
+                    },
+                ..
+            } => Some((*category, label.as_str().to_owned(), input_summary.clone())),
+            _ => None,
+        })
+        .expect("ToolCall event");
+    assert_eq!(category, ToolCategory::Mcp);
+    assert_eq!(label, "sage_create_artifact");
+    let input = input_summary
+        .expect("MCP input_summary")
+        .as_str()
+        .to_owned();
+    assert!(input.contains("arch-flow"), "input={input}");
+    assert!(input.contains("Bob's System Diagram"), "input={input}");
+    assert!(!input.contains("sk-secret123456"), "secret leaked: {input}");
+
+    // 2. Permission request carrying kind="execute" must not downgrade MCP back to Execute.
+    let perm_events = translator
+        .translate_permission_request_value(json!({
+            "jsonrpc": "2.0",
+            "id": 42,
+            "method": "session/request_permission",
+            "params": {
+                "sessionId": "session-1",
+                "toolCall": {
+                    "toolCallId": "mcp-1",
+                    "kind": "execute",
+                    "title": "MCP Tool sage_create_artifact"
+                },
+                "options": [{ "optionId": "allow", "name": "Allow", "kind": "allow_once" }]
+            }
+        }))
+        .expect("translate permission");
+    assert!(perm_events.iter().any(|e| matches!(
+        e,
+        AdapterEvent::Item {
+            payload: NormalizedPayload::PermissionRequest {
+                category: ToolCategory::Mcp,
+                ..
+            },
+            ..
+        }
+    )));
+
+    // 3. tool_call_update carrying MCP rawOutput with isError=true extracts outputSummary.
+    let done_events = translator
+        .translate_notification_value(
+            json!({
+                "method": "session/update",
+                "params": {
+                    "sessionId": "session-1",
+                    "update": {
+                        "sessionUpdate": "tool_call_update",
+                        "toolCallId": "mcp-1",
+                        "status": "failed",
+                        "rawOutput": {
+                            "content": [{ "type": "text", "text": "Invalid arguments: unknown field 'bogus'" }],
+                            "isError": true
+                        }
+                    }
+                }
+            }),
+            &ForeignResources,
+        )
+        .expect("translate tool_call_update");
+    let output = done_events
+        .iter()
+        .find_map(|e| match e {
+            AdapterEvent::Item {
+                payload:
+                    NormalizedPayload::ToolCall {
+                        category: ToolCategory::Mcp,
+                        output_summary,
+                        ..
+                    },
+                ..
+            } => output_summary.as_ref().map(|s| s.as_str().to_owned()),
+            _ => None,
+        })
+        .expect("output_summary from rawOutput");
+    assert!(
+        output.contains("Invalid arguments: unknown field 'bogus'"),
+        "{output}"
+    );
+
+    // 4. Direct MCP content blocks [{type:"text", text:...}] also populate outputSummary.
+    let direct_events = translator
+        .translate_notification_value(
+            json!({
+                "method": "session/update",
+                "params": {
+                    "sessionId": "session-1",
+                    "update": {
+                        "sessionUpdate": "tool_call",
+                        "toolCallId": "mcp-2",
+                        "kind": "execute",
+                        "title": "MCP Tool sage_list_artifacts",
+                        "status": "completed",
+                        "content": [{ "type": "text", "text": "{\"artifacts\":[]}" }]
+                    }
+                }
+            }),
+            &ForeignResources,
+        )
+        .expect("translate direct content");
+    assert!(direct_events.iter().any(|e| matches!(
+        e,
+        AdapterEvent::Item {
+            payload: NormalizedPayload::ToolCall {
+                category: ToolCategory::Mcp,
+                output_summary: Some(out),
+                ..
+            },
+            ..
+        } if out.as_str().contains("\"artifacts\":[]")
+    )));
+}
+
+#[test]
+fn read_file_falls_back_to_raw_input_locations_and_sanitized_input_summary() {
+    use sage_acp_core::{ConfiguredResourceRoot, NativeResourceMapper};
+    use sage_acp_protocol::{
+        contract::SageRootId,
+        intent::{SafeResourceLocation, UnavailableResourceReason},
+    };
+
+    let root = std::env::temp_dir().join(format!(
+        "sage-read-loc-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    let existing = root.join("src").join("lib.rs");
+    std::fs::write(&existing, "pub fn hi() {}\n").unwrap();
+    let canonical_root = root.canonicalize().unwrap();
+    let existing_canon = existing.canonicalize().unwrap();
+    let missing_path = root.join("src").join("missing.rs");
+    let missing_display = missing_path.to_string_lossy().into_owned();
+    let mapper = NativeResourceMapper::new([ConfiguredResourceRoot {
+        root_id: SageRootId::new(),
+        canonical_native_root: canonical_root.clone(),
+    }])
+    .unwrap();
+
+    let profile = profile_for("antigravity").expect("antigravity profile");
+    let mut translator = StandardAcpTranslator::new(profile, "session-1").expect("translator");
+    translator.begin_prompt("prompt-1").expect("prompt");
+
+    // 1. Existing file with empty locations: [] falls back to rawInput.Path.
+    let ev_existing = translator
+        .translate_notification_value(
+            json!({
+                "method": "session/update",
+                "params": {
+                    "sessionId": "session-1",
+                    "update": {
+                        "sessionUpdate": "tool_call",
+                        "toolCallId": "read-1",
+                        "kind": "read",
+                        "title": "Read file",
+                        "status": "completed",
+                        "locations": [],
+                        "rawInput": { "Path": existing_canon.to_string_lossy() }
+                    }
+                }
+            }),
+            &mapper,
+        )
+        .expect("translate existing read");
+    let (label, input, locs) = ev_existing
+        .iter()
+        .find_map(|e| match e {
+            AdapterEvent::Item {
+                payload:
+                    NormalizedPayload::ToolCall {
+                        label,
+                        input_summary,
+                        locations,
+                        ..
+                    },
+                ..
+            } => Some((
+                label.as_str().to_owned(),
+                input_summary.clone(),
+                locations.clone(),
+            )),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(label, "Read src/lib.rs");
+    assert_eq!(input.as_ref().map(|s| s.as_str()), Some("src/lib.rs"));
+    assert!(matches!(
+        locs.as_slice(),
+        [SafeResourceLocation::Resource { resource }] if resource.relative_path.as_str() == "src/lib.rs"
+    ));
+
+    // 2. Missing workspace file preserves relative display path instead of blank "Read file".
+    let ev_missing = translator
+        .translate_notification_value(
+            json!({
+                "method": "session/update",
+                "params": {
+                    "sessionId": "session-1",
+                    "update": {
+                        "sessionUpdate": "tool_call",
+                        "toolCallId": "read-2",
+                        "kind": "read",
+                        "title": "Read file",
+                        "status": "failed",
+                        "rawInput": { "file_path": missing_display }
+                    }
+                }
+            }),
+            &mapper,
+        )
+        .expect("translate missing read");
+    assert!(ev_missing.iter().any(|e| matches!(
+        e,
+        AdapterEvent::Item {
+            payload: NormalizedPayload::ToolCall {
+                label,
+                input_summary: Some(input),
+                locations,
+                ..
+            },
+            ..
+        } if label.as_str() == "Read src/missing.rs"
+            && input.as_str() == "src/missing.rs"
+            && matches!(
+                locations.as_slice(),
+                [SafeResourceLocation::Unavailable {
+                    reason: UnavailableResourceReason::Missing,
+                    display_resource: Some(res),
+                    ..
+                }] if res.relative_path.as_str() == "src/missing.rs"
+            )
+    )));
+
+    // 3. Foreign non-home path fails closed on input_summary.
+    let foreign_path = if cfg!(windows) {
+        r"C:\Windows\win.ini"
+    } else {
+        "/etc/passwd"
+    };
+    let ev_foreign = translator
+        .translate_notification_value(
+            json!({
+                "method": "session/update",
+                "params": {
+                    "sessionId": "session-1",
+                    "update": {
+                        "sessionUpdate": "tool_call",
+                        "toolCallId": "read-3",
+                        "kind": "read",
+                        "title": "Read file",
+                        "status": "completed",
+                        "rawInput": { "Path": foreign_path }
+                    }
+                }
+            }),
+            &mapper,
+        )
+        .expect("translate foreign read");
+    assert!(ev_foreign.iter().any(|e| matches!(
+        e,
+        AdapterEvent::Item {
+            payload: NormalizedPayload::ToolCall {
+                input_summary: None,
+                locations,
+                ..
+            },
+            ..
+        } if matches!(
+            locations.as_slice(),
+            [SafeResourceLocation::Unavailable {
+                reason: UnavailableResourceReason::Foreign | UnavailableResourceReason::Missing,
+                display_resource: None,
+                ..
+            }]
+        )
+    )));
+
+    let _ = std::fs::remove_dir_all(root);
+}

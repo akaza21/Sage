@@ -1,4 +1,4 @@
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{
     Arc,
@@ -10,6 +10,9 @@ use sha2::{Digest, Sha256};
 
 use super::mcp::{AgentsMcpServer, AgentsOrchestrationPort};
 use super::{AGENTS_MCP_ADDR_ENV, AGENTS_MCP_BRIDGE_ARG, AGENTS_MCP_TOKEN_ENV};
+
+const MAX_AUTH_LINE_BYTES: usize = 256;
+const MAX_LINE_BYTES: usize = 131_072 + 1024;
 
 pub struct AgentsMcpTcpHost {
     listener: TcpListener,
@@ -75,6 +78,23 @@ impl AgentsMcpTcpHost {
     }
 }
 
+fn read_bounded_line<R: BufRead>(
+    reader: &mut R,
+    buf: &mut String,
+    limit: usize,
+) -> std::io::Result<Option<usize>> {
+    buf.clear();
+    let mut limited = reader.take(limit as u64 + 1);
+    let read = limited.read_line(buf)?;
+    if read == 0 {
+        return Ok(Some(0));
+    }
+    if buf.len() > limit {
+        return Ok(None);
+    }
+    Ok(Some(read))
+}
+
 fn handle_tcp_connection<P: AgentsOrchestrationPort>(
     stream: TcpStream,
     server: Arc<AgentsMcpServer<P>>,
@@ -88,8 +108,9 @@ fn handle_tcp_connection<P: AgentsOrchestrationPort>(
     };
     let mut reader = BufReader::new(stream);
     let mut auth_line = String::new();
-    if reader.read_line(&mut auth_line).unwrap_or(0) == 0 {
-        return;
+    match read_bounded_line(&mut reader, &mut auth_line, MAX_AUTH_LINE_BYTES) {
+        Ok(Some(n)) if n > 0 => {}
+        _ => return,
     }
     let got: [u8; 32] = Sha256::digest(auth_line.trim_end_matches(['\r', '\n']).as_bytes()).into();
     if got != expected_digest {
@@ -97,10 +118,9 @@ fn handle_tcp_connection<P: AgentsOrchestrationPort>(
     }
     let mut line = String::new();
     while !stop.load(Ordering::Acquire) {
-        line.clear();
-        match reader.read_line(&mut line) {
-            Ok(0) => break,
-            Ok(_) => {
+        match read_bounded_line(&mut reader, &mut line, MAX_LINE_BYTES) {
+            Ok(Some(0)) | Ok(None) => break,
+            Ok(Some(_)) => {
                 let trimmed = line.trim_end_matches(['\r', '\n']);
                 if trimmed.is_empty() {
                     continue;
@@ -150,21 +170,20 @@ fn run_bridge_inner() -> std::io::Result<()> {
         let stdout = std::io::stdout();
         let mut out = stdout.lock();
         let mut line = String::new();
-        while reader.read_line(&mut line).unwrap_or(0) > 0 {
+        while matches!(read_bounded_line(&mut reader, &mut line, MAX_LINE_BYTES), Ok(Some(n)) if n > 0)
+        {
             if out.write_all(line.as_bytes()).is_err() || out.flush().is_err() {
                 break;
             }
-            line.clear();
         }
     });
 
     let stdin = std::io::stdin();
     let mut input = stdin.lock();
     let mut line = String::new();
-    while input.read_line(&mut line)? > 0 {
+    while matches!(read_bounded_line(&mut input, &mut line, MAX_LINE_BYTES)?, Some(n) if n > 0) {
         tcp_write.write_all(line.as_bytes())?;
         tcp_write.flush()?;
-        line.clear();
     }
     let _ = tcp_write.shutdown(std::net::Shutdown::Write);
     let _ = reader_thread.join();

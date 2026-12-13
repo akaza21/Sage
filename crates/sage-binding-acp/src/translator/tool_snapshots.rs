@@ -3,7 +3,7 @@ use serde_json::{Map, Value};
 use sage_acp_protocol::{
     command_output::{join_command_output_blocks, retain_command_output},
     contract::{BoundedVec, SafeText},
-    intent::{SafeResourceLocation, ToolCategory},
+    intent::{SafeResourceLocation, ToolCategory, UnavailableResourceReason},
 };
 use sage_core::limits::COMMAND_RESOURCE_LIMIT;
 use sage_core::limits::LIMITS;
@@ -122,6 +122,46 @@ impl CommandPatch {
     }
 }
 
+fn map_location(path: &str, resources: &impl ResourceMapper) -> SafeResourceLocation {
+    match resources.map_existing(path) {
+        Ok(resource) => SafeResourceLocation::Resource { resource },
+        Err(UnavailableResourceReason::Missing) => match resources.map_missing_display(path) {
+            Some(display) => SafeResourceLocation::unavailable_with_display(
+                UnavailableResourceReason::Missing,
+                display,
+            ),
+            None => SafeResourceLocation::unavailable(UnavailableResourceReason::Missing),
+        },
+        Err(reason) => SafeResourceLocation::unavailable(reason),
+    }
+}
+
+fn fallback_input_location(
+    category: ToolCategory,
+    update: &Map<String, Value>,
+    resources: &impl ResourceMapper,
+) -> Result<Option<BoundedVec<SafeResourceLocation, COMMAND_RESOURCE_LIMIT>>, TranslationError> {
+    if matches!(
+        category,
+        ToolCategory::Read
+            | ToolCategory::Edit
+            | ToolCategory::Delete
+            | ToolCategory::Move
+            | ToolCategory::Search
+            | ToolCategory::ImageView
+    ) && let Some(path) = super::tool_classify::raw_input_path(update)
+    {
+        return Ok(Some(BoundedVec::<
+            SafeResourceLocation,
+            { COMMAND_RESOURCE_LIMIT },
+        >::new(
+            "toolLocations",
+            vec![map_location(path, resources)],
+        )?));
+    }
+    Ok(None)
+}
+
 pub(super) fn path_locations(
     category: ToolCategory,
     update: &Map<String, Value>,
@@ -140,28 +180,14 @@ pub(super) fn path_locations(
         return Ok(None);
     }
     match update.get("locations") {
-        None => {
-            if matches!(
-                category,
-                ToolCategory::Read
-                    | ToolCategory::Edit
-                    | ToolCategory::Delete
-                    | ToolCategory::Move
-                    | ToolCategory::ImageView
-            ) && let Some(path) = super::tool_classify::raw_input_path(update)
-            {
-                let loc = match resources.map_existing(path) {
-                    Ok(resource) => SafeResourceLocation::Resource { resource },
-                    Err(reason) => SafeResourceLocation::unavailable(reason),
-                };
-                return Ok(Some(BoundedVec::<
-                    SafeResourceLocation,
-                    { COMMAND_RESOURCE_LIMIT },
-                >::new("toolLocations", vec![loc])?));
-            }
-            Ok(None)
-        }
+        None => fallback_input_location(category, update, resources),
         Some(Value::Null) => Ok(Some(Default::default())),
+        Some(Value::Array(locations)) if locations.is_empty() => {
+            if let Some(fallback) = fallback_input_location(category, update, resources)? {
+                return Ok(Some(fallback));
+            }
+            Ok(Some(Default::default()))
+        }
         Some(Value::Array(locations)) => {
             let cap = locations.len().min(COMMAND_RESOURCE_LIMIT);
             let mut mapped = Vec::with_capacity(cap);
@@ -170,10 +196,7 @@ pub(super) fn path_locations(
                     .get("path")
                     .and_then(Value::as_str)
                     .ok_or(TranslationError::MalformedFrame)?;
-                mapped.push(match resources.map_existing(path) {
-                    Ok(resource) => SafeResourceLocation::Resource { resource },
-                    Err(reason) => SafeResourceLocation::unavailable(reason),
-                });
+                mapped.push(map_location(path, resources));
             }
             Ok(Some(BoundedVec::<
                 SafeResourceLocation,
@@ -233,36 +256,62 @@ pub(super) fn command_update_payload(
             locations,
         });
     }
-    output_patch(update, locations, command_block_text, retained_output, true)
+    let patch = output_patch(update, locations, command_block_text, retained_output, true)?;
+    if patch.output.as_ref().is_some_and(Option::is_some) {
+        return Ok(patch);
+    }
+    if let Some(raw) = update
+        .get("rawOutput")
+        .and_then(super::tool_input::extract_raw_output_text)
+    {
+        return Ok(CommandPatch {
+            output: Some(Some(retained_output(&raw)?)),
+            locations: patch.locations,
+        });
+    }
+    Ok(patch)
 }
 
 pub(super) fn content_update_payload(
     update: &Map<String, Value>,
     locations: Option<BoundedVec<SafeResourceLocation, COMMAND_RESOURCE_LIMIT>>,
 ) -> Result<CommandPatch, TranslationError> {
-    output_patch(
+    let patch = output_patch(
         update,
         locations,
         content_block_text,
         retained_content,
         false,
-    )
+    )?;
+    if patch.output.as_ref().is_some_and(Option::is_some) {
+        return Ok(patch);
+    }
+    if let Some(raw) = update
+        .get("rawOutput")
+        .and_then(super::tool_input::extract_raw_output_text)
+    {
+        return Ok(CommandPatch {
+            output: Some(Some(retained_content(&raw)?)),
+            locations: patch.locations,
+        });
+    }
+    Ok(patch)
 }
 
 fn command_block_text(entry: &Value) -> Option<&str> {
-    (entry.get("type").and_then(Value::as_str) == Some("text"))
-        .then(|| entry.get("text").and_then(Value::as_str))
-        .flatten()
-        .or_else(|| {
-            content_block_text(entry).map(|text| {
-                text.strip_prefix("```console\n")
-                    .and_then(|body| body.strip_suffix("\n```"))
-                    .unwrap_or(text)
-            })
-        })
+    content_block_text(entry).map(|text| {
+        text.strip_prefix("```console\n")
+            .and_then(|body| body.strip_suffix("\n```"))
+            .unwrap_or(text)
+    })
 }
 
-fn content_block_text(entry: &Value) -> Option<&str> {
+pub(super) fn content_block_text(entry: &Value) -> Option<&str> {
+    if entry.get("type").and_then(Value::as_str) == Some("text")
+        && let Some(text) = entry.get("text").and_then(Value::as_str)
+    {
+        return Some(text);
+    }
     let content = (entry.get("type").and_then(Value::as_str)
         == Some(ToolCallContentKind::Content.as_wire()))
     .then(|| entry.get("content"))
@@ -318,7 +367,10 @@ fn retained_sanitized_output(sanitized: &str) -> Result<SafeText<65536>, Transla
     SafeText::new("toolOutput", text).map_err(Into::into)
 }
 
-fn join_bounded_blocks<'a>(blocks: impl Iterator<Item = &'a str>, max_bytes: usize) -> String {
+pub(super) fn join_bounded_blocks<'a>(
+    blocks: impl Iterator<Item = &'a str>,
+    max_bytes: usize,
+) -> String {
     let mut joined = String::new();
     for block in blocks {
         if !joined.is_empty() {

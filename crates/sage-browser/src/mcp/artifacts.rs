@@ -1,45 +1,50 @@
 use std::io::BufRead;
 
-use serde::Deserialize;
 use serde_json::{Value, json};
 
-use sage_acp_core::{ArtifactCapability, ArtifactToolError};
+use sage_acp_core::{ArtifactCapability, ArtifactToolError, JsonRpcEnvelope};
+use sage_core::limits::BROWSER_LIMITS;
 
 use super::BrowserMcpError;
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct CallParams {
-    pub(super) name: String,
-    #[serde(default = "empty_object")]
-    pub(super) arguments: Value,
-    #[serde(default, rename = "_meta")]
-    pub(super) _meta: Option<Value>,
+pub(super) enum CallFailure {
+    Protocol(BrowserMcpError),
+    InvalidParams(String),
 }
 
-pub(super) fn empty_object() -> Value {
-    json!({})
+impl From<BrowserMcpError> for CallFailure {
+    fn from(error: BrowserMcpError) -> Self {
+        Self::Protocol(error)
+    }
+}
+
+pub(super) fn mcp_tool_ok(value: &Value) -> Result<Value, BrowserMcpError> {
+    let text = serde_json::to_string(value).map_err(|_| BrowserMcpError::Unavailable)?;
+    let mut out = json!({"content":[{"type":"text","text":text}],"isError":false});
+    if value.is_object()
+        && text.len().saturating_mul(2).saturating_add(512) <= BROWSER_LIMITS.result_bytes
+    {
+        out["structuredContent"] = value.clone();
+    }
+    Ok(out)
 }
 
 pub(super) fn call_artifact(
     capability: Option<&dyn ArtifactCapability>,
     params: Value,
-) -> Result<Value, BrowserMcpError> {
+) -> Result<Value, CallFailure> {
     let Some(handler) = capability else {
-        return Err(BrowserMcpError::InvalidRequest);
+        return Err(BrowserMcpError::InvalidRequest.into());
     };
-    let call: CallParams =
-        serde_json::from_value(params).map_err(|_| BrowserMcpError::InvalidRequest)?;
-    match handler.call(&call.name, call.arguments) {
-        Ok(result) => {
-            let text = serde_json::to_string(&result).map_err(|_| BrowserMcpError::Unavailable)?;
-            Ok(json!({"content":[{"type":"text","text":text}],"isError":false}))
-        }
+    let (name, arguments) = JsonRpcEnvelope::parse_tool_call_params(params)
+        .map_err(|err| CallFailure::InvalidParams(err.to_string()))?;
+    match handler.call(&name, arguments) {
+        Ok(result) => mcp_tool_ok(&result).map_err(Into::into),
         Err(ArtifactToolError::InvalidParams(msg)) => {
             Ok(json!({"content":[{"type":"text","text":msg}],"isError":true}))
         }
-        Err(ArtifactToolError::Capacity(_)) => Err(BrowserMcpError::Capacity),
-        Err(ArtifactToolError::Unavailable(_)) => Err(BrowserMcpError::Unavailable),
+        Err(ArtifactToolError::Capacity(_)) => Err(BrowserMcpError::Capacity.into()),
+        Err(ArtifactToolError::Unavailable(_)) => Err(BrowserMcpError::Unavailable.into()),
     }
 }
 
@@ -47,11 +52,11 @@ pub(super) fn valid_tools_list_params(params: &Value) -> bool {
     let Some(object) = params.as_object() else {
         return params.is_null();
     };
-    object.iter().all(|(name, value)| match name.as_str() {
-        "cursor" => value.is_null(),
-        "_meta" => value.is_object(),
-        _ => false,
-    })
+    let cursor_ok = object.get("cursor").is_none_or(Value::is_null);
+    let meta_ok = object
+        .get("_meta")
+        .is_none_or(|v| v.is_null() || v.is_object());
+    cursor_ok && meta_ok
 }
 
 pub(super) fn json_rpc_error(

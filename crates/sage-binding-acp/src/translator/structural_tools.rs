@@ -209,7 +209,8 @@ pub(super) fn mcp_tool_info(
         }
     }
 
-    if !explicit_mcp {
+    let title_mcp_tool = super::tool_classify::mcp_title_tool_name(update);
+    if !explicit_mcp && title_mcp_tool.is_none() {
         return None;
     }
     let raw_server = update
@@ -221,13 +222,19 @@ pub(super) fn mcp_tool_info(
             update
                 .get("rawInput")
                 .and_then(Value::as_object)
-                .and_then(|input| input.get("server"))
+                .and_then(|input| {
+                    input
+                        .get("ServerName")
+                        .or_else(|| input.get("server_name"))
+                        .or_else(|| input.get("server"))
+                })
                 .and_then(Value::as_str)
         })
         .map(str::trim)
         .filter(|text| !text.is_empty())?;
     let server = normalized_label_text::<128>("mcpServer", raw_server).ok()?;
     let raw_label = summary
+        .or(title_mcp_tool)
         .or_else(|| {
             update
                 .get("title")

@@ -5,30 +5,49 @@ use super::super::{
     PinnedAppCallError, redact::redact_result, validate_request, validate_result,
 };
 use super::BrowserMcpError;
+use super::artifacts::{CallFailure, mcp_tool_ok};
 
 pub(super) const SERVER_INSTRUCTIONS: &str = "Sage provides an authenticated in-app browser and sidebar Pinned Web Apps (such as Gmail, GitHub, Jira, Slack, LinkedIn, or Linear) that share the user's persisted login session. Before opening a new browser tab or asking the user to copy data from a web app, call listSurfaces (zero-RAM metadata query) to see which pinned apps and chat tabs are available. After openTab or navigate, call snapshotPage to read the page's text and interactive element handles. Pass scope: { appId } to snapshotPage, screenshot, waitFor, readConsole, readNetwork, or (when the app is marked interactive) act and same-origin navigate to work in the background without stealing UI focus. Never try to drive SSO or login pages—if a pinned app requires sign-in, ask the user to open it from the left sidebar and sign in manually.";
 
 pub(super) fn dispatch_list_surfaces<P: BrowserCapability>(
     port: &P,
     arguments: &Value,
-) -> Result<Value, BrowserMcpError> {
-    let args = arguments
-        .as_object()
-        .ok_or(BrowserMcpError::InvalidRequest)?;
+) -> Result<Value, CallFailure> {
+    let args = arguments.as_object().ok_or_else(|| {
+        CallFailure::InvalidParams("Invalid params: arguments must be an object".into())
+    })?;
     handle_list_surfaces(port, args)
 }
 
 pub(super) fn handle_list_surfaces<P: BrowserCapability>(
     port: &P,
     arguments: &Map<String, Value>,
-) -> Result<Value, BrowserMcpError> {
+) -> Result<Value, CallFailure> {
     let mut include_chat_tabs = true;
     let mut include_pinned_apps = true;
     for (key, value) in arguments {
-        match (key.as_str(), value.as_bool()) {
-            ("includeChatTabs", Some(flag)) => include_chat_tabs = flag,
-            ("includePinnedApps", Some(flag)) => include_pinned_apps = flag,
-            _ => return Err(BrowserMcpError::InvalidRequest),
+        match key.as_str() {
+            "includeChatTabs" if value.is_null() => {}
+            "includePinnedApps" if value.is_null() => {}
+            "includeChatTabs" => {
+                include_chat_tabs = value.as_bool().ok_or_else(|| {
+                    CallFailure::InvalidParams(
+                        "Invalid params: 'includeChatTabs' must be a boolean".into(),
+                    )
+                })?;
+            }
+            "includePinnedApps" => {
+                include_pinned_apps = value.as_bool().ok_or_else(|| {
+                    CallFailure::InvalidParams(
+                        "Invalid params: 'includePinnedApps' must be a boolean".into(),
+                    )
+                })?;
+            }
+            unknown => {
+                return Err(CallFailure::InvalidParams(format!(
+                    "Invalid params: unknown field '{unknown}' for listSurfaces"
+                )));
+            }
         }
     }
     let payload = port
@@ -38,8 +57,8 @@ pub(super) fn handle_list_surfaces<P: BrowserCapability>(
             BrowserFailure::Capacity => BrowserMcpError::Capacity,
             _ => BrowserMcpError::Unavailable,
         })?;
-    let text = serde_json::to_string(&payload).map_err(|_| BrowserMcpError::Unavailable)?;
-    Ok(json!({"content":[{"type":"text","text":text}],"isError":false}))
+    let value = serde_json::to_value(&payload).map_err(|_| BrowserMcpError::Unavailable)?;
+    mcp_tool_ok(&value).map_err(Into::into)
 }
 
 pub(super) struct PinnedDispatch<'a> {
@@ -55,12 +74,12 @@ pub(super) fn dispatch_pinned_scope<P: BrowserCapability>(
     port: &mut P,
     req: PinnedDispatch<'_>,
     dispatched: &mut bool,
-) -> Result<Value, BrowserMcpError> {
+) -> Result<Value, CallFailure> {
     if req.kind == "openTab" || req.tab_id_supplied {
-        return Err(BrowserMcpError::InvalidRequest);
+        return Err(BrowserMcpError::InvalidRequest.into());
     }
     if req.fixed_scope {
-        return Err(BrowserMcpError::Unauthorized);
+        return Err(BrowserMcpError::Unauthorized.into());
     }
     *dispatched = true;
     handle_pinned_app_call(port, req.session_id, req.app_id, req.arguments, req.kind)
@@ -72,12 +91,12 @@ pub(super) fn handle_pinned_app_call<P: BrowserCapability>(
     app_id: &str,
     mut arguments: Map<String, Value>,
     kind: String,
-) -> Result<Value, BrowserMcpError> {
+) -> Result<Value, CallFailure> {
     if app_id.is_empty() || app_id.len() > 64 || app_id.chars().any(char::is_control) {
-        return Err(BrowserMcpError::InvalidRequest);
+        return Err(BrowserMcpError::InvalidRequest.into());
     }
     if arguments.contains_key("kind") {
-        return Err(BrowserMcpError::InvalidRequest);
+        return Err(BrowserMcpError::InvalidRequest.into());
     }
     if kind == "act"
         && arguments
@@ -85,11 +104,11 @@ pub(super) fn handle_pinned_app_call<P: BrowserCapability>(
             .and_then(Value::as_object)
             .is_some_and(|action| !action.contains_key("kind"))
     {
-        return Err(BrowserMcpError::InvalidActionShape);
+        return Err(BrowserMcpError::InvalidActionShape.into());
     }
     arguments.insert("kind".into(), Value::String(kind));
     let command: BrowserCommand = serde_json::from_value(Value::Object(arguments))
-        .map_err(|_| BrowserMcpError::InvalidRequest)?;
+        .map_err(|err| CallFailure::InvalidParams(format!("Invalid params: {err}")))?;
     let synthetic = BrowserRequest {
         scope: BrowserScope {
             session_id: session_id.to_owned(),
@@ -99,8 +118,8 @@ pub(super) fn handle_pinned_app_call<P: BrowserCapability>(
     };
     if let Err(failure) = validate_request(&synthetic) {
         return Err(match failure {
-            BrowserFailure::Capacity => BrowserMcpError::Capacity,
-            _ => BrowserMcpError::InvalidRequest,
+            BrowserFailure::Capacity => BrowserMcpError::Capacity.into(),
+            _ => BrowserMcpError::InvalidRequest.into(),
         });
     }
     let outcome = port.perform_pinned_app(app_id, &command);
@@ -143,18 +162,18 @@ pub(super) fn handle_pinned_app_call<P: BrowserCapability>(
             }));
         }
         Err(PinnedAppCallError::Failure(BrowserFailure::Denied)) => {
-            return Err(BrowserMcpError::Unauthorized);
+            return Err(BrowserMcpError::Unauthorized.into());
         }
         Err(PinnedAppCallError::Failure(BrowserFailure::Capacity)) => {
-            return Err(BrowserMcpError::Capacity);
+            return Err(BrowserMcpError::Capacity.into());
         }
         Err(PinnedAppCallError::Failure(
             BrowserFailure::InvalidRequest | BrowserFailure::StaleHandle,
         )) => {
-            return Err(BrowserMcpError::InvalidRequest);
+            return Err(BrowserMcpError::InvalidRequest.into());
         }
         Err(PinnedAppCallError::Failure(_)) => {
-            return Err(BrowserMcpError::Unavailable);
+            return Err(BrowserMcpError::Unavailable.into());
         }
     };
     redact_result(&mut result);
@@ -163,6 +182,5 @@ pub(super) fn handle_pinned_app_call<P: BrowserCapability>(
         "scope": { "sessionId": session_id, "appId": app_id },
         "result": result
     });
-    let text = serde_json::to_string(&payload).map_err(|_| BrowserMcpError::Unavailable)?;
-    Ok(json!({"content":[{"type":"text","text":text}],"isError":false}))
+    mcp_tool_ok(&payload).map_err(Into::into)
 }

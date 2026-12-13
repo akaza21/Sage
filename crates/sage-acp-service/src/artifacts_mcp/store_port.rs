@@ -12,7 +12,8 @@ use serde_json::Value;
 
 use super::mcp::{
     ArtifactsMcpPort, ArtifactsPortError, CreateArtifactArgs, CreateArtifactResult,
-    PatchArtifactArgs, ReadArtifactArgs, UpdateArtifactArgs, UpdateArtifactResult,
+    EmptyArtifactArgs, PatchArtifactArgs, ReadArtifactArgs, UpdateArtifactArgs,
+    UpdateArtifactResult,
 };
 use super::sanitize::validate_artifact_payload;
 use super::{ArtifactsChangedNotice, ArtifactsNoticeSink};
@@ -227,6 +228,11 @@ impl ArtifactsMcpPort for StoreArtifactsPort {
 
 impl ArtifactCapability for StoreArtifactsPort {
     fn call(&self, tool_name: &str, arguments: Value) -> Result<Value, ArtifactToolError> {
+        let arguments = if arguments.is_null() {
+            serde_json::json!({})
+        } else {
+            arguments
+        };
         match tool_name {
             "sage_create_artifact" => {
                 let args: CreateArtifactArgs = serde_json::from_value(arguments)
@@ -250,6 +256,8 @@ impl ArtifactCapability for StoreArtifactsPort {
                     .map_err(|err| ArtifactToolError::Unavailable(err.to_string()))
             }
             "sage_list_artifacts" => {
+                let _: EmptyArtifactArgs = serde_json::from_value(arguments)
+                    .map_err(|err| ArtifactToolError::InvalidParams(err.to_string()))?;
                 let items = self.list_artifacts().map_err(map_cap_error)?;
                 Ok(serde_json::json!({ "artifacts": items }))
             }
