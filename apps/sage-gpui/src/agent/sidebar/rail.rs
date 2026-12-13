@@ -6,12 +6,12 @@
 //! and `Settings`.
 
 use gpui::{
-    Div, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div,
-    hsla, prelude::FluentBuilder as _, px, rgb, svg,
+    Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div, hsla,
+    prelude::FluentBuilder as _, px, rgb, svg,
 };
-use gpui_component::tooltip::Tooltip;
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::{Icon, IconName, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_service::ProviderUsageSummaryDto;
 use sage_domain::harness::{HarnessBrand, HarnessDefinition};
@@ -67,7 +67,8 @@ const QUOTA_RING_BRANDS: [HarnessBrand; 3] = [
     HarnessBrand::Antigravity,
 ];
 
-/// Optical-size-preserving `32×32` left icon rail button (`rounded(8)`, exact `16px` glyph).
+/// Optical-size-preserving `32×32` left icon rail button (`rounded(8)`, exact `16px` glyph)
+/// using `gpui_component::Button` managed tooltips so hover labels always dismiss on click/leave.
 fn rail_btn(
     id: &'static str,
     icon: Icon,
@@ -75,20 +76,15 @@ fn rail_btn(
     active: bool,
     tip: impl Into<SharedString>,
     palette: SagePalette,
-) -> Stateful<Div> {
-    let tip: SharedString = tip.into();
-    h_flex()
-        .id(id)
+) -> Button {
+    Button::new(id)
+        .ghost()
+        .compact()
+        .p_0()
         .size(px(32.0))
         .rounded(px(8.0))
-        .items_center()
-        .justify_center()
-        .flex_shrink_0()
-        .cursor_pointer()
-        .when(active, |d| d.bg(palette.row_selected))
-        .when(!active, |d| d.hover(move |s| s.bg(palette.row_hover)))
-        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        .when(active, |b| b.bg(palette.row_selected))
+        .tooltip(tip)
         .child(icon.text_color(color))
 }
 
@@ -180,21 +176,19 @@ pub(super) fn render_icon_rail(
             .to_string();
         let tip: SharedString = format!("{} · {}", app.title, app.url).into();
         rail = rail.child(
-            h_flex()
-                .id(SharedString::from(format!("rail-app-{}", app.id)))
+            Button::new(SharedString::from(format!("rail-app-{}", app.id)))
+                .ghost()
+                .compact()
+                .p_0()
                 .size(px(30.0))
                 .rounded(px(8.0))
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
                 .bg(palette.row_hover)
                 .border_1()
                 .border_color(palette.hairline)
-                .hover(move |s| s.bg(palette.fill_soft))
                 .text_size(px(11.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(palette.text_secondary)
-                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                .tooltip(tip)
                 .child(initial)
                 .on_click(move |_, _, cx| {
                     let target = app_url.clone();
@@ -267,11 +261,7 @@ fn render_split_quota_ring(
         HarnessBrand::Antigravity => "antigravity",
         _ => "other",
     };
-    let logo_tint = if available {
-        brand_color(Some(brand), &palette)
-    } else {
-        palette.text_dim
-    };
+    let logo_tint = brand_color(Some(brand), &palette);
     let track_color: Hsla = if palette.is_dark {
         hsla(0.0, 0.0, 1.0, 0.20)
     } else {
@@ -394,8 +384,8 @@ fn render_split_quota_ring(
                         .flex()
                         .items_center()
                         .justify_center()
-                        .when(!available, |d| d.opacity(0.45))
-                        .child(harness_brand_icon(Some(brand), 12.0, logo_tint)),
+                        .when(!available, |d| d.opacity(0.62))
+                        .child(harness_brand_icon(Some(brand), 13.0, logo_tint)),
                 ),
         )
 }

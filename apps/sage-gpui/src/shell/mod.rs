@@ -4,8 +4,9 @@
 //! All global shortcuts are registered as idiomatic GPUI `actions!` bound to the
 //! `"Workbench"` key context so focused inputs/editors/terminals handle keys first.
 
+pub mod chat_search;
 pub mod close_guard;
-mod commands;
+pub mod commands;
 mod keybindings;
 mod lightbox;
 mod onboarding;
@@ -41,6 +42,8 @@ use crate::state::{ActiveOverlay, WorkbenchState};
 use crate::terminal::TerminalDock;
 use crate::theme::UI_FONT_FAMILY;
 
+pub use self::chat_search::{ChatSearchHitRow, search_chats_full_text};
+pub use self::commands::{COMMANDS, CommandId, CommandSpec, filter_commands};
 use self::keybindings::WORKBENCH_KEY_CONTEXT;
 pub(crate) use self::keybindings::platform_chord;
 pub use self::keybindings::{
@@ -52,7 +55,7 @@ pub use self::keybindings::{
 use self::overlays::OverlayHost;
 pub(crate) use self::overview::render_overview_popover;
 use self::shell_sig::ShellRenderSig;
-pub(crate) use self::titlebar_parts::display_chat_title;
+pub use self::titlebar_parts::display_chat_title;
 
 const TERMINAL_DOCK_HEIGHT: f32 = 240.0;
 
@@ -293,13 +296,15 @@ impl WorkbenchView {
 }
 
 impl Render for WorkbenchView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let snap = self.state.read(cx);
         let palette = snap.palette();
         let mode = snap.window_mode;
         let terminal_open = snap.terminal_open;
-        let show_overlay_layer =
-            snap.overlay.is_some() || snap.lightbox.is_some() || !snap.toasts.is_empty();
+        let show_overlay_layer = snap.overlay.is_some()
+            || snap.lightbox.is_some()
+            || !snap.toasts.is_empty()
+            || snap.undo_archive.is_some();
 
         v_flex()
             .size_full()
@@ -374,7 +379,7 @@ impl Render for WorkbenchView {
             .on_action(cx.listener(|this, _: &QuitApp, window, cx| {
                 close_guard::handle_explicit_quit(&this.state, window, cx)
             }))
-            .child(titlebar::render_titlebar(&self.state, cx))
+            .child(titlebar::render_titlebar(&self.state, window, cx))
             .child(
                 div()
                     .flex_1()

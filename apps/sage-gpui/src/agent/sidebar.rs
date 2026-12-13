@@ -25,7 +25,8 @@ use std::collections::{HashMap, HashSet};
 
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    KeyDownEvent, ParentElement as _, Render, Styled as _, Subscription, Task, Window, px,
+    KeyDownEvent, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Task, Window, px,
 };
 use gpui_component::input::{Escape, InputEvent, InputState};
 use gpui_component::{h_flex, v_flex};
@@ -36,12 +37,12 @@ use sage_ui_model::ChatRailStatusViewModel;
 use sage_workbench_store::PinnedAppRecord;
 
 use crate::shell::splitter::{SplitterDrag, SplitterKind};
-use crate::state::{SidebarRailTab, WorkbenchState};
+use crate::state::{ActiveOverlay, SidebarRailTab, WorkbenchState};
 
 use self::archived::render_archived_view;
 use self::footer::{DoneTrayProps, render_done_footer};
-use self::header::render_undo_archive_banner;
 use self::inbox_projection::collect_done_rows;
+pub use self::inbox_projection::{InboxStatusBucket, classify_chat_bucket, is_empty_unsent_draft};
 use self::list::ListViewParams;
 use self::menus::{PopoverRenderCtx, SidebarPopover, render_popover};
 use self::rail::{RailProps, render_icon_rail};
@@ -61,6 +62,7 @@ pub(super) struct AgentSidebar {
     pub(super) confirm_delete_chat: Option<(String, String)>,
     pub(super) hovered_chat_id: Option<String>,
     pub(super) hovered_pr_chat_id: Option<String>,
+    pub(super) hovered_project_id: Option<String>,
     pub(super) hovered_usage_brand: Option<HarnessBrand>,
     pub(super) dismissed_hover_brand: Option<HarnessBrand>,
     pub(super) dismissed_usage_by_out: Option<HarnessBrand>,
@@ -85,7 +87,10 @@ pub(super) struct AgentSidebar {
     pub(super) last_pinned_project_id: Option<String>,
     pub(super) status_refresh_gen: u64,
     pub(super) status_refresh_task: Option<Task<()>>,
-    was_agent_mode: bool,
+    pub(super) was_agent_mode: bool,
+    pub(super) last_overlay: Option<ActiveOverlay>,
+    pub(super) last_rail_tab: SidebarRailTab,
+    pub(super) last_active_cid: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -99,51 +104,29 @@ impl AgentSidebar {
         let archive_filter =
             cx.new(|cx| InputState::new(window, cx).placeholder("Filter archived chats…"));
         let rename_input = cx.new(|cx| InputState::new(window, cx).placeholder("Chat title…"));
-        let (initial_rev, initial_pinned_rev, initial_git_rev, was_agent_mode) = {
+        let (
+            initial_rev,
+            initial_pinned_rev,
+            initial_git_rev,
+            was_agent_mode,
+            last_overlay,
+            last_rail_tab,
+            last_active_cid,
+        ) = {
             let s = state.read(cx);
             (
                 s.rail_revision,
                 s.pinned_apps_rev,
                 s.git_revision,
                 s.window_mode == WorkbenchWindowMode::Agent,
+                s.overlay,
+                s.sidebar_rail_tab,
+                s.active_chat_id.clone(),
             )
         };
 
         let _subscriptions = vec![
-            cx.observe(&state, |this, state, cx| {
-                let (in_agent, rev, pinned_rev, git_rev, show_branches, proj_id) = {
-                    let s = state.read(cx);
-                    (
-                        s.window_mode == WorkbenchWindowMode::Agent,
-                        s.rail_revision,
-                        s.pinned_apps_rev,
-                        s.git_revision,
-                        s.sidebar_inbox_prefs().3,
-                        s.active_project.as_ref().map(|p| p.id.clone()),
-                    )
-                };
-                if !in_agent {
-                    this.was_agent_mode = false;
-                    return;
-                }
-                let became_visible = !this.was_agent_mode;
-                this.was_agent_mode = true;
-                let needs_branch_probe = show_branches
-                    && state.read(cx).projects.iter().any(|p| {
-                        proj_id.as_deref() != Some(p.id.as_str())
-                            && !this.project_branches.contains_key(&p.id)
-                    });
-                let needs_refresh = rev != this.last_rail_revision
-                    || pinned_rev != this.last_pinned_apps_rev
-                    || git_rev != this.last_git_revision
-                    || proj_id != this.last_pinned_project_id
-                    || needs_branch_probe
-                    || (became_visible && this.rail_statuses.is_empty());
-                if needs_refresh {
-                    this.refresh_chat_statuses(cx);
-                }
-                cx.notify();
-            }),
+            cx.observe(&state, |this, state, cx| this.sync_from_state(&state, cx)),
             cx.subscribe(&archive_filter, |_, _, ev: &InputEvent, cx| {
                 if matches!(ev, InputEvent::Change) {
                     cx.notify();
@@ -165,6 +148,7 @@ impl AgentSidebar {
             confirm_delete_chat: None,
             hovered_chat_id: None,
             hovered_pr_chat_id: None,
+            hovered_project_id: None,
             hovered_usage_brand: None,
             dismissed_hover_brand: None,
             dismissed_usage_by_out: None,
@@ -190,6 +174,9 @@ impl AgentSidebar {
             status_refresh_gen: 0,
             status_refresh_task: None,
             was_agent_mode,
+            last_overlay,
+            last_rail_tab,
+            last_active_cid,
             _subscriptions,
         };
         if was_agent_mode {
@@ -218,10 +205,16 @@ impl Render for AgentSidebar {
         };
 
         let mut root = h_flex()
+            .id("agent-sidebar-root")
             .size_full()
             .relative()
             .bg(snap.palette.window)
             .track_focus(&self.focus_handle)
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                if !*hovered && this.clear_hover_state() {
+                    cx.notify();
+                }
+            }))
             .on_drag_move::<SplitterDrag>(cx.listener(|this, ev, _, cx| {
                 this.handle_done_tray_drag(ev, cx);
             }))
@@ -337,10 +330,6 @@ impl Render for AgentSidebar {
                 }
             }
 
-            if let Some(undo) = &snap.undo_archive {
-                panel = panel.child(render_undo_archive_banner(&self.state, undo, snap.palette));
-            }
-
             root = root.child(panel);
         }
 
@@ -366,6 +355,7 @@ impl Render for AgentSidebar {
                 harnesses: &snap.harnesses,
                 provider_usage: snap.provider_usage.as_ref(),
                 proj_chat_counts: &proj_chat_counts,
+                split_pair: snap.split_pair.as_ref(),
                 now_ms,
             };
             root = root.child(render_popover(
@@ -376,7 +366,9 @@ impl Render for AgentSidebar {
                 &proj_pairs,
                 snap.palette,
             ));
-        } else if let Some(brand) = effective_hover_brand {
+        } else if !snap.has_overlay
+            && let Some(brand) = effective_hover_brand
+        {
             root = root.child(self.render_usage_hover_overlay(
                 brand,
                 &snap,
@@ -384,7 +376,8 @@ impl Render for AgentSidebar {
                 now_ms,
                 &this_entity,
             ));
-        } else if !snap.collapsed
+        } else if !snap.has_overlay
+            && !snap.collapsed
             && !narrow
             && snap.rail_tab != SidebarRailTab::Archived
             && snap.enrichment.show_hover_overview

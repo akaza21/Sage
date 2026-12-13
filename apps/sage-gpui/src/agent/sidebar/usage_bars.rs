@@ -76,9 +76,10 @@ pub(super) fn render_usage_bars(
                 )
                 .child(
                     h_flex()
-                        .w(px(56.0))
+                        .w(px(62.0))
                         .flex_shrink_0()
                         .justify_end()
+                        .whitespace_nowrap()
                         .text_size(px(12.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(if low {
@@ -89,14 +90,21 @@ pub(super) fn render_usage_bars(
                         .child(format!("{}% left", row.remaining_pct)),
                 )
                 .when(has_any_reset, |r| {
+                    let has_reset = row.reset_label.is_some();
+                    let label = row.reset_label.clone().unwrap_or_else(|| "—".to_owned());
                     r.child(
                         h_flex()
-                            .w(px(46.0))
+                            .w(px(54.0))
                             .flex_shrink_0()
                             .justify_end()
+                            .whitespace_nowrap()
                             .text_size(px(11.0))
-                            .text_color(palette.text_dim)
-                            .child(row.reset_label.clone().unwrap_or_default()),
+                            .text_color(if has_reset {
+                                palette.text_dim
+                            } else {
+                                palette.text_disabled
+                            })
+                            .child(label),
                     )
                 }),
         );

@@ -8,6 +8,7 @@ use gpui::{
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use sage_acp_service::ProviderUsageSummaryDto;
+use sage_domain::chat::AgentChatSplit;
 use sage_domain::harness::{HarnessBrand, HarnessDefinition};
 use sage_workbench_store::SidebarEnrichment;
 
@@ -68,6 +69,7 @@ pub(super) struct PopoverRenderCtx<'a> {
     pub(super) harnesses: &'a [HarnessDefinition],
     pub(super) provider_usage: Option<&'a ProviderUsageSummaryDto>,
     pub(super) proj_chat_counts: &'a std::collections::HashMap<String, usize>,
+    pub(super) split_pair: Option<&'a AgentChatSplit>,
     pub(super) now_ms: i64,
 }
 
@@ -119,9 +121,18 @@ pub(super) fn render_popover(
             let can_split = ctx
                 .proj_chat_counts
                 .get(&target.project_id)
-                .copied()
-                .unwrap_or(0)
-                >= 2;
+                .is_some_and(|&n| n >= 2);
+            let side_action = match ctx.split_pair {
+                Some(p)
+                    if p.primary_chat_id == target.chat_id
+                        || p.secondary_chat_id == target.chat_id =>
+                {
+                    Some(("Close split pane", ChatOp::CloseSide))
+                }
+                Some(_) if can_split => Some(("Replace side chat", ChatOp::OpenSide)),
+                None if can_split => Some(("Open to the side", ChatOp::OpenSide)),
+                _ => None,
+            };
             (
                 render_chat_menu(
                     &ChatMenuCtx {
@@ -129,7 +140,7 @@ pub(super) fn render_popover(
                         submenu: *submenu,
                         anchor: (*ax, *ay),
                         narrow: ctx.narrow,
-                        can_split,
+                        side_action,
                         enrichment: ctx.enrichment,
                         show_branches: ctx.inbox_prefs.3,
                         projects,
@@ -313,6 +324,7 @@ pub(super) fn switch_row(
 #[derive(Clone, Copy)]
 pub(super) enum ChatOp {
     OpenSide,
+    CloseSide,
     Pin,
     Done,
     Move,
@@ -337,6 +349,7 @@ pub(super) fn run_chat_op(
         ChatOp::OpenSide => {
             open_chat_to_side_in_project(state, &target.project_id, &target.chat_id, cx);
         }
+        ChatOp::CloseSide => state.update(cx, |s, cx| s.close_split_slot(&target.chat_id, cx)),
         ChatOp::Pin => toggle_pin_chat(state, &target.project_id, &target.chat_id, cx),
         ChatOp::Done => state.update(cx, |s, cx| s.toggle_done_chat(&target.chat_id, cx)),
         ChatOp::CopyTitle => {
@@ -346,27 +359,18 @@ pub(super) fn run_chat_op(
                 cx.notify();
             });
         }
-        ChatOp::Move => {
+        ChatOp::Move | ChatOp::Enrichment => {
             close = false;
+            let submenu = if matches!(op, ChatOp::Move) {
+                ChatSubmenu::Move
+            } else {
+                ChatSubmenu::Enrichment
+            };
             sidebar.update(cx, |sb, cx| {
                 sb.set_popover(
                     Some(SidebarPopover::ChatActions {
                         target: target.clone(),
-                        submenu: ChatSubmenu::Move,
-                        anchor,
-                    }),
-                    window,
-                    cx,
-                );
-            });
-        }
-        ChatOp::Enrichment => {
-            close = false;
-            sidebar.update(cx, |sb, cx| {
-                sb.set_popover(
-                    Some(SidebarPopover::ChatActions {
-                        target: target.clone(),
-                        submenu: ChatSubmenu::Enrichment,
+                        submenu,
                         anchor,
                     }),
                     window,

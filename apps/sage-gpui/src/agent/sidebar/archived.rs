@@ -10,6 +10,7 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use sage_domain::project::ProjectListItem;
 
+use crate::shell::display_chat_title;
 use crate::state::{SettingsSection, WorkbenchState};
 use crate::theme::SagePalette;
 
@@ -38,15 +39,16 @@ pub(super) fn render_archived_view(
             if rows.len() >= MAX_RAIL_CHATS {
                 break;
             }
+            let title = display_chat_title(&chat.title);
             if needle.is_empty()
-                || chat.title.to_lowercase().contains(&needle)
+                || title.to_lowercase().contains(&needle)
                 || project_label.to_lowercase().contains(&needle)
             {
                 rows.push((
                     project.id.clone(),
                     project_label.clone(),
                     chat.id.clone(),
-                    chat.title.clone(),
+                    title,
                 ));
             }
         }

@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use sage_domain::harness::{HarnessBrand, HarnessDefinition};
 use sage_domain::project::{AgentRailChat, ProjectListItem};
-use sage_ui_model::{ChatRailStatusViewModel, RailAttention, RailSessionStatus};
+use sage_ui_model::{ChatRailStatusViewModel, RailSessionStatus};
 use sage_workbench_store::{ChatPullRequest, SidebarEnrichment};
 
 use crate::state::{SidebarSortBy, sort_rail_chats};
@@ -68,17 +68,25 @@ impl InboxFilter {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum InboxStatusBucket {
+pub enum InboxStatusBucket {
     NeedsAttention,
     Working,
     ReadyToReview,
 }
 
-pub(super) fn classify_chat_bucket(
+/// True for an unsent placeholder `"New chat"` draft that has never run a turn or session.
+pub fn is_empty_unsent_draft(chat: &AgentRailChat, vm: Option<ChatRailStatusViewModel>) -> bool {
+    chat.finished_at.is_none()
+        && chat.last_binding_id.is_none()
+        && crate::shell::display_chat_title(&chat.title) == "New chat"
+        && vm.is_none_or(|v| v.status == RailSessionStatus::Idle && v.attention.is_none())
+}
+
+pub fn classify_chat_bucket(
     vm: Option<ChatRailStatusViewModel>,
     unread: bool,
 ) -> InboxStatusBucket {
-    if vm.and_then(|v| v.attention) == Some(RailAttention::Approval) {
+    if vm.is_some_and(|v| v.status == RailSessionStatus::Failed || v.attention.is_some()) {
         InboxStatusBucket::NeedsAttention
     } else if vm.is_some_and(|v| v.status == RailSessionStatus::Working) {
         InboxStatusBucket::Working

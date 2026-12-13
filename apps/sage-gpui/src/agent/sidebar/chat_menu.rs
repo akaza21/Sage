@@ -23,7 +23,7 @@ pub(super) struct ChatMenuCtx<'a> {
     pub(super) submenu: ChatSubmenu,
     pub(super) anchor: (f32, f32),
     pub(super) narrow: bool,
-    pub(super) can_split: bool,
+    pub(super) side_action: Option<(&'static str, ChatOp)>,
     pub(super) enrichment: SidebarEnrichment,
     pub(super) show_branches: bool,
     pub(super) projects: &'a [(String, String)],
@@ -70,15 +70,20 @@ pub(super) fn render_chat_menu(
         "Mark as done"
     };
 
-    let rows = [
-        (
+    if let Some((side_label, side_op)) = menu.side_action {
+        let (st, sb, t) = (state.clone(), sidebar.clone(), target.clone());
+        box_el = box_el.child(menu_row(
             "ca-side",
             IconName::PanelRightOpen,
-            "Open to the side",
+            side_label,
             "",
-            ChatOp::OpenSide,
-            false,
-        ),
+            palette.text_body,
+            palette,
+            move |_, win, cx| run_chat_op(side_op, &t, anchor, &st, &sb, win, cx),
+        ));
+    }
+
+    let rows = [
         ("ca-pin", pin_icon, pin_label, "", ChatOp::Pin, false),
         (
             "ca-done",
@@ -139,27 +144,19 @@ pub(super) fn render_chat_menu(
     ];
 
     for (id, icon, label, tail, op, has_sep) in rows {
-        if matches!(op, ChatOp::OpenSide) && !menu.can_split {
-            continue;
-        }
         if has_sep {
             box_el = box_el.child(sep(palette));
         }
-        let st = state.clone();
-        let sb = sidebar.clone();
-        let t = target.clone();
-        let row = menu_row(
+        let (st, sb, t) = (state.clone(), sidebar.clone(), target.clone());
+        box_el = box_el.child(menu_row(
             id,
             icon,
             label,
             tail,
             palette.text_body,
             palette,
-            move |_, win, cx| {
-                run_chat_op(op, &t, anchor, &st, &sb, win, cx);
-            },
-        );
-        box_el = box_el.child(row);
+            move |_, win, cx| run_chat_op(op, &t, anchor, &st, &sb, win, cx),
+        ));
     }
 
     if let Some(sub) = sub_card {

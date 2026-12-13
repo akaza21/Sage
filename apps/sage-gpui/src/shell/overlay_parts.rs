@@ -5,13 +5,13 @@ use std::time::Duration;
 
 use gpui::{
     App, ClickEvent, Context, Div, ElementId, Entity, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Task, Window,
-    div, prelude::FluentBuilder as _, px,
+    MouseButton, ParentElement as _, Pixels, Size, StatefulInteractiveElement as _, Styled as _,
+    Task, Window, div, prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 
-use crate::state::{ToastMessage, WorkbenchState};
+use crate::state::{ArchivedUndo, ToastMessage, WorkbenchState};
 use crate::theme::SagePalette;
 
 pub(super) fn sync_toast_timers<V: 'static>(
@@ -95,6 +95,7 @@ pub(super) fn palette_row(
     icon: IconName,
     title: String,
     subtitle: String,
+    selected: bool,
     palette: SagePalette,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
@@ -107,6 +108,7 @@ pub(super) fn palette_row(
         .px_2p5()
         .rounded(px(8.0))
         .cursor_pointer()
+        .when(selected, |d| d.bg(palette.row_selected))
         .hover(move |s| s.bg(palette.fill_soft))
         .on_click(on_click)
         .child(
@@ -149,13 +151,18 @@ pub(super) fn empty_hint(text: &'static str, palette: SagePalette) -> impl IntoE
 
 pub(super) fn settings_modal_shell(
     content: impl IntoElement,
+    viewport: Size<Pixels>,
     palette: SagePalette,
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    modal_card(1024.0, palette)
-        .max_w(gpui::relative(0.94))
-        .h(px(704.0))
-        .max_h(gpui::relative(0.88))
+    let vp_w = f32::from(viewport.width);
+    let vp_h = f32::from(viewport.height);
+    let modal_w = (vp_w * 0.78).clamp(760.0, 1120.0);
+    let modal_h = (vp_h * 0.84).clamp(560.0, 920.0);
+    modal_card(modal_w, palette)
+        .max_w(relative(0.94))
+        .h(px(modal_h))
+        .max_h(relative(0.92))
         .rounded(px(12.0))
         .bg(palette.window)
         .child(modal_header(
@@ -177,14 +184,83 @@ pub(super) fn settings_modal_shell(
 pub(super) fn render_toasts(
     state: &Entity<WorkbenchState>,
     toasts: &[ToastMessage],
+    undo_archive: Option<&ArchivedUndo>,
     palette: SagePalette,
 ) -> impl IntoElement {
+    let undo_row = undo_archive.map(|undo| {
+        let (restore_st, dismiss_st) = (state.clone(), state.clone());
+        h_flex()
+            .id("toast-undo-archive")
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .px_3()
+            .py_2()
+            .rounded(px(10.0))
+            .bg(palette.row_selected)
+            .border_1()
+            .border_color(palette.hairline_strong)
+            .shadow_md()
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_2()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        Icon::new(IconName::Inbox)
+                            .small()
+                            .flex_shrink_0()
+                            .text_color(palette.accent),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_xs()
+                            .text_color(palette.text_primary)
+                            .child(format!("Archived {}", undo.title)),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_1()
+                    .flex_shrink_0()
+                    .child(
+                        Button::new("toast-undo-archive-btn")
+                            .ghost()
+                            .xsmall()
+                            .label("Undo")
+                            .bg(palette.fill_soft)
+                            .on_click(move |_, _, cx| {
+                                restore_st.update(cx, |s, cx| s.restore_last_archived(cx));
+                            }),
+                    )
+                    .child(
+                        Button::new("toast-undo-archive-dismiss")
+                            .ghost()
+                            .xsmall()
+                            .compact()
+                            .icon(IconName::Close)
+                            .on_click(move |_, _, cx| {
+                                dismiss_st.update(cx, |s, cx| {
+                                    s.undo_archive = None;
+                                    cx.notify();
+                                });
+                            }),
+                    ),
+            )
+    });
+
     v_flex()
         .absolute()
         .top(px(52.0))
         .right_4()
         .w(px(360.0))
         .gap_2()
+        .when_some(undo_row, |col, row| col.child(row))
         .children(toasts.iter().map(|toast| {
             let id = toast.id;
             let dismiss_state = state.clone();

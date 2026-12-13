@@ -1,11 +1,72 @@
 //! Shared backend actions and formatting helpers for the Agent left sidebar.
 
-use gpui::{App, Entity};
+use gpui::{App, Context, Entity};
 use sage_core::time::now_millis;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_workbench_store::{ChatReadMark, CleanupScope, DataCleanupStore as _, mark_read};
 
 use crate::state::{ArchivedUndo, WorkbenchState};
+
+use super::AgentSidebar;
+
+impl AgentSidebar {
+    pub(super) fn sync_from_state(
+        &mut self,
+        state: &Entity<WorkbenchState>,
+        cx: &mut Context<Self>,
+    ) {
+        let (in_agent, rev, pinned_rev, git_rev, show_branches, proj_id, overlay, rail_tab, cid) = {
+            let s = state.read(cx);
+            (
+                s.window_mode == WorkbenchWindowMode::Agent,
+                s.rail_revision,
+                s.pinned_apps_rev,
+                s.git_revision,
+                s.sidebar_inbox_prefs().3,
+                s.active_project.as_ref().map(|p| p.id.clone()),
+                s.overlay,
+                s.sidebar_rail_tab,
+                s.active_chat_id.clone(),
+            )
+        };
+        let transient_reset = overlay != self.last_overlay
+            || rail_tab != self.last_rail_tab
+            || cid != self.last_active_cid;
+        self.last_overlay = overlay;
+        self.last_rail_tab = rail_tab;
+        self.last_active_cid = cid;
+        if !in_agent {
+            if self.was_agent_mode {
+                self.clear_transient(cx);
+            }
+            self.was_agent_mode = false;
+            return;
+        }
+        if transient_reset {
+            self.clear_hover_state();
+            if overlay.is_some() {
+                self.open_popover = None;
+            }
+        }
+        let became_visible = !self.was_agent_mode;
+        self.was_agent_mode = true;
+        let needs_branch_probe = show_branches
+            && state.read(cx).projects.iter().any(|p| {
+                proj_id.as_deref() != Some(p.id.as_str())
+                    && !self.project_branches.contains_key(&p.id)
+            });
+        let needs_refresh = rev != self.last_rail_revision
+            || pinned_rev != self.last_pinned_apps_rev
+            || git_rev != self.last_git_revision
+            || proj_id != self.last_pinned_project_id
+            || needs_branch_probe
+            || (became_visible && self.rail_statuses.is_empty());
+        if needs_refresh {
+            self.refresh_chat_statuses(cx);
+        }
+        cx.notify();
+    }
+}
 
 pub(super) fn format_relative_age(updated_at: Option<i64>, now_ms: i64) -> String {
     let Some(ts) = updated_at else {

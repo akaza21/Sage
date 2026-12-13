@@ -12,7 +12,7 @@ use gpui_component::input::Input;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::harness::HarnessBrand;
-use sage_ui_model::{RailAttention, RailSessionStatus};
+use sage_ui_model::RailSessionStatus;
 
 use super::AgentSidebar;
 use super::actions::format_relative_age;
@@ -203,7 +203,9 @@ impl AgentSidebar {
         let vm = self.rail_statuses.get(&chat.id).copied();
         let status_label = if snap.done_ids.contains(&chat.id) {
             "Done"
-        } else if vm.and_then(|v| v.attention) == Some(RailAttention::Approval) {
+        } else if vm.is_some_and(|v| v.status == RailSessionStatus::Failed) {
+            "Failed"
+        } else if vm.and_then(|v| v.attention).is_some() {
             "Needs input"
         } else if vm.is_some_and(|v| v.status == RailSessionStatus::Working) {
             "Working"

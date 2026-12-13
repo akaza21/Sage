@@ -161,13 +161,20 @@ impl WorkbenchState {
             {
                 self.composer_context_chips.insert(chat_id.clone(), chips);
             }
-            if let Some(sel) = self.chat_selections.remove(DRAFT_CHAT_KEY) {
-                self.insert_chat_selection(chat_id.clone(), sel);
-            }
         }
+        let had_draft_sel = from_draft
+            && if let Some(sel) = self.chat_selections.remove(DRAFT_CHAT_KEY) {
+                self.insert_chat_selection(chat_id.clone(), sel);
+                true
+            } else {
+                false
+            };
         self.reload_bootstrap_selecting(Some(chat_id.clone()));
         self.set_window_mode(WorkbenchWindowMode::Agent, cx);
         self.select_chat(chat_id.clone(), cx);
+        if !had_draft_sel {
+            self.apply_new_chat_defaults_to_chat(&chat_id, cx);
+        }
         chat_id
     }
 

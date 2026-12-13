@@ -121,6 +121,7 @@ impl QuickOpenState {
                     IconName::File,
                     entry.name.clone(),
                     entry.resource.relative_path.clone(),
+                    ix == 0,
                     palette,
                     move |_, _, cx| {
                         let res = resource.clone();

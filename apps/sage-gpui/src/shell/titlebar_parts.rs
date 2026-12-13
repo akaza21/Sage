@@ -2,17 +2,18 @@
 //! Editor Command Center pill, and `[ Agent | Editor ]` mode radiogroup.
 
 use gpui::{
-    App, Div, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
-    Window, div, prelude::FluentBuilder as _, px,
+    App, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    WindowControlArea, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::tooltip::Tooltip;
-use gpui_component::{Icon, IconName, h_flex};
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, h_flex};
 use sage_acp_protocol::lifecycle::ServerRequestState;
 use sage_acp_store::ItemContent;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_workbench_store::UiTheme;
 
+use super::close_guard;
 use crate::state::{ActiveOverlay, WorkbenchState};
 use crate::theme::SagePalette;
 
@@ -35,9 +36,9 @@ pub(crate) fn toggle_theme(state: &Entity<WorkbenchState>, window: &mut Window, 
 }
 
 /// Normalizes an internal chat title for clean user-facing display across the
-/// TitleBar, Chat pane header, and Sidebar rows (strips `"Chat: "` prefix and
-/// replaces empty / bare `"Chat"` placeholders with `"New chat"`).
-pub(crate) fn display_chat_title(raw: &str) -> String {
+/// TitleBar, Chat pane header, Archive view, Search Chats, and Sidebar rows (strips
+/// `"Chat: "` prefix and replaces empty / bare `"Chat"` placeholders with `"New chat"`).
+pub fn display_chat_title(raw: &str) -> String {
     let trimmed = raw.trim();
     let stripped = trimmed
         .strip_prefix("Chat:")
@@ -103,8 +104,8 @@ pub(super) fn overview_count(snap: &WorkbenchState) -> usize {
         + usize::from(loaded.view.cancellable_turn_id.is_some())
 }
 
-/// Optical-size-preserving icon button for the `40px` TitleBar (`28×28`, `rounded(7)`).
-/// Avoids `Button::small()` which shrinks icons below their optical pixel size.
+/// Optical-size-preserving icon button for the `40px` TitleBar (`28×28`, `rounded(7)`)
+/// using `gpui_component::Button` managed tooltips so labels never stick after click/leave.
 pub(super) fn chrome_icon_btn(
     id: &'static str,
     icon: Icon,
@@ -113,23 +114,16 @@ pub(super) fn chrome_icon_btn(
     disabled: bool,
     tooltip: impl Into<SharedString>,
     palette: SagePalette,
-) -> Stateful<Div> {
-    let tip: SharedString = tooltip.into();
-    h_flex()
-        .id(id)
+) -> Button {
+    Button::new(id)
+        .ghost()
+        .compact()
+        .p_0()
         .size(px(28.0))
         .rounded(px(7.0))
-        .items_center()
-        .justify_center()
-        .flex_shrink_0()
-        .when(selected, |d| d.bg(palette.row_hover))
-        .when(disabled, |d| d.opacity(0.38))
-        .when(!disabled, |d| {
-            d.cursor_pointer()
-                .hover(move |s| s.bg(palette.row_hover))
-                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-        })
-        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        .when(selected, |b| b.bg(palette.row_hover))
+        .disabled(disabled)
+        .tooltip(tooltip)
         .child(icon.text_color(color))
 }
 
@@ -140,7 +134,7 @@ pub(super) fn svg_chrome_btn(
     selected: bool,
     tooltip: impl Into<SharedString>,
     palette: SagePalette,
-) -> Stateful<Div> {
+) -> Button {
     let color = if selected {
         palette.text_primary
     } else {
@@ -257,4 +251,88 @@ pub(super) fn render_mode_toggle(
             "Editor",
             WorkbenchWindowMode::Editor,
         ))
+}
+
+pub(super) fn render_window_controls(
+    state: &Entity<WorkbenchState>,
+    window: &Window,
+    palette: SagePalette,
+) -> impl IntoElement {
+    let supported = window.window_controls();
+    let maximized = window.is_maximized();
+    let close_st = state.clone();
+
+    let ctrl_btn = |id: &'static str, icon: IconName, area: WindowControlArea, danger: bool| {
+        let hover_bg = if danger {
+            palette.danger
+        } else {
+            palette.row_hover
+        };
+        let hover_fg = if danger {
+            palette.text_inverse
+        } else {
+            palette.text_primary
+        };
+        h_flex()
+            .id(id)
+            .w(px(36.0))
+            .h_full()
+            .flex_shrink_0()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .text_color(palette.text_secondary)
+            .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+            .when(cfg!(target_os = "windows"), |d| d.window_control_area(area))
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .child(Icon::new(icon).small())
+    };
+
+    h_flex()
+        .id("window-controls")
+        .flex_shrink_0()
+        .h_full()
+        .items_center()
+        .occlude()
+        .when(supported.minimize, |row| {
+            row.child(
+                ctrl_btn(
+                    "win-ctrl-minimize",
+                    IconName::WindowMinimize,
+                    WindowControlArea::Min,
+                    false,
+                )
+                .on_click(|_, window, cx| {
+                    cx.stop_propagation();
+                    window.minimize_window();
+                }),
+            )
+        })
+        .when(supported.maximize, |row| {
+            let icon = if maximized {
+                IconName::WindowRestore
+            } else {
+                IconName::WindowMaximize
+            };
+            row.child(
+                ctrl_btn("win-ctrl-maximize", icon, WindowControlArea::Max, false).on_click(
+                    |_, window, cx| {
+                        cx.stop_propagation();
+                        window.zoom_window();
+                    },
+                ),
+            )
+        })
+        .child(
+            ctrl_btn(
+                "win-ctrl-close",
+                IconName::WindowClose,
+                WindowControlArea::Close,
+                true,
+            )
+            .on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                close_guard::handle_window_should_close(&close_st, window, cx);
+            }),
+        )
 }

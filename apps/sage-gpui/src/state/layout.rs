@@ -11,6 +11,52 @@ use super::WorkbenchState;
 const AGENT_RIGHT_PANE_MIN_PX: f32 = 280.0;
 const AGENT_RIGHT_PANE_MAX_PX: f32 = 1200.0;
 const AGENT_RIGHT_PANE_DEFAULT_CAP_PX: f32 = 1046.0;
+const ICON_RAIL_PX: f32 = 48.0;
+const AGENT_CENTER_MIN_PX: f32 = 320.0;
+const RIGHT_INLINE_MIN_PX: f32 = 360.0;
+const RIGHT_DRAWER_MIN_PX: f32 = 420.0;
+const RIGHT_DRAWER_MAX_PX: f32 = 560.0;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum AgentRightPaneMode {
+    Hidden,
+    Expanded,
+    Inline { width: f32 },
+    OverlaySheet { width: f32 },
+}
+
+/// Pure narrow-viewport layout resolver for Agent mode's right pane:
+/// never lets an inline right pane crush the center chat below `AGENT_CENTER_MIN_PX`
+/// or render an unguarded floating overlap without a dismissible scrim sheet.
+pub fn resolve_agent_right_pane_mode(
+    viewport_w: f32,
+    sidebar_w: f32,
+    splitter_w: f32,
+    right_open: bool,
+    right_expanded: bool,
+    has_split: bool,
+    preferred_right_w: f32,
+) -> AgentRightPaneMode {
+    if !right_open {
+        return AgentRightPaneMode::Hidden;
+    }
+    if right_expanded && !has_split {
+        return AgentRightPaneMode::Expanded;
+    }
+    let available_for_right = viewport_w - sidebar_w - 8.0 - splitter_w * 2.0 - AGENT_CENTER_MIN_PX;
+    let narrow = viewport_w < 1080.0 || available_for_right < RIGHT_INLINE_MIN_PX;
+    if narrow || has_split {
+        let max_sheet = (viewport_w - ICON_RAIL_PX - 20.0).max(280.0);
+        let width = preferred_right_w
+            .clamp(RIGHT_DRAWER_MIN_PX, RIGHT_DRAWER_MAX_PX)
+            .min(max_sheet);
+        AgentRightPaneMode::OverlaySheet { width }
+    } else {
+        AgentRightPaneMode::Inline {
+            width: preferred_right_w.clamp(RIGHT_INLINE_MIN_PX, available_for_right),
+        }
+    }
+}
 
 pub(super) struct InitialLayout {
     pub window_mode: WorkbenchWindowMode,
