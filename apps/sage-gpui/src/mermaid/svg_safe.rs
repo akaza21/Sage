@@ -5,6 +5,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use gpui::{DevicePixels, RenderImage, SvgRenderer, SvgSize, size};
 
+use super::sanitize::{contains_unsafe_uri_or_path, has_inline_event_handler};
+
 const DEFAULT_SVG_SIZE: (f32, f32) = (640.0, 360.0);
 pub(super) const MAX_SVG_DIMENSION: f32 = 4096.0;
 pub(super) const MAX_DISPLAY_W: f32 = 1040.0;
@@ -162,6 +164,12 @@ fn scan_unsafe_svg_tags(text: &str, is_raw_svg: bool) -> Result<(), String> {
             saw_root_svg = true;
         }
         let attrs = &after_lt[name_end..];
+        if has_inline_event_handler(attrs) {
+            return Err("SVG preview blocked inline `on*` event handler.".into());
+        }
+        if contains_unsafe_uri_or_path(attrs) {
+            return Err("SVG preview blocked unsafe URI or local/UNC path.".into());
+        }
         if is_raw_svg && (attrs.contains('&') || attrs.contains('\\')) {
             return Err("SVG preview blocked entity or escape inside element attributes.".into());
         }
@@ -237,6 +245,9 @@ pub(super) fn validate_diagram_svg(bytes: &[u8], is_raw_svg: bool) -> Result<(),
     crate::runtime::validate_safe_svg_bytes(bytes).map_err(|err| err.to_string())?;
     let text =
         std::str::from_utf8(bytes).map_err(|_| "SVG payload is not valid UTF-8.".to_owned())?;
+    if contains_unsafe_uri_or_path(text) {
+        return Err("SVG preview blocked unsafe URI or local/UNC path.".into());
+    }
     scan_unsafe_svg_tags(text, is_raw_svg)
 }
 
