@@ -371,18 +371,26 @@ fn emit_final(
     utterance_id: u64,
     audio: &[f32],
 ) -> Result<(), VoiceError> {
-    active.stabilizer.reset();
     active.last_partial_emitted = None;
     match engine.transcribe(audio) {
-        Ok(text) if !text.is_empty() => emit(&WorkerEvent::Final {
-            session_id: active.session_id.clone(),
-            utterance_id,
-            text,
-        }),
-        Ok(_) => Ok(()),
-        Err(err) => emit(&WorkerEvent::Error {
-            session_id: Some(active.session_id.clone()),
-            message: err.to_string(),
-        }),
+        Ok(raw_text) => {
+            let text = active.stabilizer.finalize(&raw_text);
+            if text.is_empty() {
+                Ok(())
+            } else {
+                emit(&WorkerEvent::Final {
+                    session_id: active.session_id.clone(),
+                    utterance_id,
+                    text,
+                })
+            }
+        }
+        Err(err) => {
+            active.stabilizer.reset();
+            emit(&WorkerEvent::Error {
+                session_id: Some(active.session_id.clone()),
+                message: err.to_string(),
+            })
+        }
     }
 }
