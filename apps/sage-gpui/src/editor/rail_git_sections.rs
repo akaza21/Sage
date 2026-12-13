@@ -16,7 +16,9 @@ use super::git_rules::{
 };
 use super::rail::EditorRail;
 use super::rail_git::GitRailState;
+use super::rail_git_folder_rows::render_tree_group_body;
 use super::rail_git_rows::{ChangeGroupKind, render_change_row};
+use super::rail_git_tree::{ScmViewMode, format_group_count};
 
 pub(super) fn render_commit_and_transport(
     git: &GitRailState,
@@ -95,39 +97,62 @@ pub(super) fn render_commit_and_transport(
         } else {
             "Commit"
         };
-        box_el = box_el.child(Input::new(inp).small()).child(
-            h_flex()
-                .id(("scm-commit-btn", root_idx))
-                .h(px(26.0))
-                .w_full()
-                .rounded(px(6.0))
-                .items_center()
-                .justify_center()
-                .text_xs()
-                .font_weight(FontWeight::MEDIUM)
-                .when(ready, |b| {
-                    b.bg(p.accent)
-                        .text_color(p.text_inverse)
-                        .cursor_pointer()
-                        .hover(move |s| s.opacity(0.92))
-                })
-                .when(!ready, |b| {
-                    b.bg(p.row_selected)
-                        .border_1()
-                        .border_color(p.hairline_strong)
-                        .text_color(p.text_secondary)
-                        .when(!git.busy && has_msg, |d| {
-                            d.cursor_pointer().hover(move |s| s.bg(p.fill_soft))
-                        })
-                })
-                .when(!git.busy && has_msg, |b| {
-                    b.on_click(cx.listener(move |this, _, _, cx| {
-                        this.git
-                            .commit_root(&this.state, rid_commit.clone(), false, cx);
-                    }))
-                })
-                .child(label),
-        );
+        box_el = box_el
+            .child(
+                h_flex()
+                    .min_h(px(36.0))
+                    .w_full()
+                    .px(px(10.0))
+                    .py(px(4.0))
+                    .items_center()
+                    .rounded(px(8.0))
+                    .bg(p.composer)
+                    .border_1()
+                    .border_color(p.hairline_strong)
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            Input::new(inp)
+                                .small()
+                                .appearance(false)
+                                .bordered(false)
+                                .text_size(px(13.0))
+                                .p_0(),
+                        ),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .id(("scm-commit-btn", root_idx))
+                    .h(px(32.0))
+                    .w_full()
+                    .rounded(px(8.0))
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .when(ready, |b| {
+                        b.bg(p.accent)
+                            .text_color(p.text_inverse)
+                            .cursor_pointer()
+                            .hover(move |s| s.opacity(0.92))
+                    })
+                    .when(!ready, |b| {
+                        b.bg(p.row_selected)
+                            .border_1()
+                            .border_color(p.hairline_strong)
+                            .text_color(p.text_secondary)
+                            .when(!git.busy && has_msg, |d| {
+                                d.cursor_pointer().hover(move |s| s.bg(p.fill_soft))
+                            })
+                    })
+                    .when(!git.busy && has_msg, |b| {
+                        b.on_click(cx.listener(move |this, _, _, cx| {
+                            this.git
+                                .commit_root(&this.state, rid_commit.clone(), false, cx);
+                        }))
+                    })
+                    .child(label),
+            );
     }
 
     if git.confirm_smart_commit_root.as_deref() == Some(rid.as_str()) {
@@ -225,6 +250,10 @@ pub(super) fn render_group(
     title: &str,
     kind: ChangeGroupKind,
     entries: &[&FileChange],
+    total_count: usize,
+    group_truncated: bool,
+    view_mode: ScmViewMode,
+    filter_active: bool,
     active_res: Option<&ResourceRef>,
     p: SagePalette,
     cx: &mut Context<EditorRail>,
@@ -277,7 +306,15 @@ pub(super) fn render_group(
                             p.text_muted
                         })
                         .truncate()
-                        .child(format!("{title} ({})", entries.len())),
+                        .child(format!(
+                            "{title} ({})",
+                            format_group_count(
+                                entries.len(),
+                                total_count,
+                                group_truncated,
+                                filter_active
+                            )
+                        )),
                 ),
         )
         .child(
@@ -335,10 +372,25 @@ pub(super) fn render_group(
 
     let mut grp = v_flex().w_full().child(hdr);
     if !collapsed {
-        for (idx, ch) in entries.iter().enumerate() {
-            grp = grp.child(render_change_row(
-                git, root_idx, group_key, idx, ch, kind, active_res, p, cx,
+        if view_mode == ScmViewMode::Tree {
+            grp = grp.children(render_tree_group_body(
+                git,
+                root_idx,
+                root_id,
+                group_key,
+                kind,
+                entries,
+                filter_active,
+                active_res,
+                p,
+                cx,
             ));
+        } else {
+            for (idx, ch) in entries.iter().enumerate() {
+                grp = grp.child(render_change_row(
+                    git, root_idx, group_key, idx, ch, kind, false, active_res, p, cx,
+                ));
+            }
         }
     }
     grp.into_any_element()

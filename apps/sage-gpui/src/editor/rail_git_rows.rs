@@ -33,6 +33,7 @@ pub(super) fn render_change_row(
     idx: usize,
     ch: &FileChange,
     kind: ChangeGroupKind,
+    nested_in_folder: bool,
     active_res: Option<&ResourceRef>,
     p: SagePalette,
     cx: &mut Context<EditorRail>,
@@ -104,7 +105,7 @@ pub(super) fn render_change_row(
                 .truncate()
                 .child(name.to_owned()),
         )
-        .when(!dir.is_empty(), |r| {
+        .when(!nested_in_folder && !dir.is_empty(), |r| {
             r.child(
                 div()
                     .flex_1()
@@ -180,6 +181,7 @@ pub(super) fn render_change_row(
     let actions = render_row_actions(git, ch, kind, &id_prefix, &key, res_act, res_file, cx);
     h_flex()
         .mx_1()
+        .when(nested_in_folder, |d| d.ml(px(18.0)))
         .px_2()
         .py_0p5()
         .gap_1()

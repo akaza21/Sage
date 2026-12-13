@@ -9,8 +9,105 @@ use crate::state::WorkbenchState;
 use super::git_rules::{ExclusiveSequence, admit_local_branch_name, is_safe_discard};
 use super::rail::{EditorRail, project_and_runtime};
 use super::rail_git::{GitRailState, GitWorkMeta};
+use super::rail_git_tree::ScmViewMode;
 
 impl GitRailState {
+    pub(super) fn toggle_group(
+        &mut self,
+        root_id: String,
+        group: &'static str,
+        cx: &mut Context<EditorRail>,
+    ) {
+        let key = (root_id, group);
+        if !self.collapsed_groups.remove(&key) {
+            self.collapsed_groups.insert(key);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn toggle_view_mode(&mut self, current: ScmViewMode, cx: &mut Context<EditorRail>) {
+        self.view_mode_override = Some(if current == ScmViewMode::Tree {
+            ScmViewMode::Flat
+        } else {
+            ScmViewMode::Tree
+        });
+        cx.notify();
+    }
+
+    pub(super) fn toggle_folder(
+        &mut self,
+        root_id: String,
+        group: &'static str,
+        dir: String,
+        currently_collapsed: bool,
+        cx: &mut Context<EditorRail>,
+    ) {
+        self.folder_collapse_overrides
+            .insert((root_id, group, dir), !currently_collapsed);
+        cx.notify();
+    }
+
+    pub(super) fn toggle_branch_picker(&mut self, root_id: String, cx: &mut Context<EditorRail>) {
+        if self.branch_picker_root.as_deref() == Some(root_id.as_str()) {
+            self.branch_picker_root = None;
+            self.branch_create_mode = false;
+            self.branch_confirm_switch = None;
+        } else {
+            self.branch_picker_root = Some(root_id);
+            self.branch_create_mode = false;
+            self.branch_confirm_switch = None;
+            self.more_menu_root = None;
+            self.clear_branch_input_pending = true;
+        }
+        cx.notify();
+    }
+
+    pub(super) fn toggle_more_menu(&mut self, root_id: String, cx: &mut Context<EditorRail>) {
+        if self.more_menu_root.as_deref() == Some(root_id.as_str()) {
+            self.more_menu_root = None;
+            self.recent_commits_root = None;
+        } else {
+            self.more_menu_root = Some(root_id);
+            self.recent_commits_root = None;
+            self.branch_picker_root = None;
+        }
+        cx.notify();
+    }
+
+    pub(super) fn trash_untracked_files(
+        &mut self,
+        state: &Entity<WorkbenchState>,
+        resources: Vec<ResourceRef>,
+        cx: &mut Context<EditorRail>,
+    ) {
+        if self.busy || resources.is_empty() {
+            return;
+        }
+        self.confirm_discard = None;
+        self.confirm_discard_folder = None;
+        let Some((pid, runtime)) = project_and_runtime(state, cx) else {
+            return;
+        };
+        let count = resources.len();
+        let meta = GitWorkMeta {
+            expected_pid: pid.clone(),
+            success_toast: Some(format!("Moved {count} files to Trash")),
+            err_prefix: "Trash folder failed",
+            clear_commit_root: None,
+        };
+        self.spawn_git_work(
+            meta,
+            move || {
+                for resource in &resources {
+                    if let Err(err) = runtime.trash_workspace_resource(&pid, resource, false) {
+                        return Err((err.to_string(), runtime.git_status(&pid).ok()));
+                    }
+                }
+                runtime.git_status(&pid).map_err(|e| (e.to_string(), None))
+            },
+            cx,
+        );
+    }
     pub(super) fn trash_untracked_file(
         &mut self,
         state: &Entity<WorkbenchState>,

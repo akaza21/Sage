@@ -157,24 +157,28 @@ pub(super) fn render_new_tab(
         .overflow_y_scrollbar()
         .child(
             h_flex()
-                .h(px(40.0))
-                .px(px(12.0))
+                .h(px(36.0))
+                .px(px(10.0))
                 .gap(px(8.0))
-                .rounded(px(12.0))
+                .rounded(px(8.0))
                 .bg(p.composer)
                 .border_1()
-                .border_color(p.accent)
+                .border_color(p.hairline_strong)
                 .items_center()
                 .child(
                     Icon::new(IconName::Globe)
                         .size(px(14.0))
-                        .text_color(p.text_placeholder),
+                        .flex_shrink_0()
+                        .text_color(p.text_muted),
                 )
                 .child(
                     div().flex_1().min_w_0().child(
                         Input::new(&pane.new_tab_url_input)
                             .small()
-                            .appearance(false),
+                            .appearance(false)
+                            .bordered(false)
+                            .text_size(px(13.0))
+                            .p_0(),
                     ),
                 ),
         )

@@ -17,6 +17,7 @@ use crate::theme::SagePalette;
 
 use super::rail::{EditorRail, project_and_runtime};
 use super::rail_git_groups::render_git_rail;
+use super::rail_git_tree::ScmViewMode;
 
 pub(super) fn discard_key(res: &ResourceRef) -> String {
     format!("{}:{}", res.root_id, res.relative_path)
@@ -32,6 +33,10 @@ pub(super) struct GitWorkMeta {
 pub(super) struct GitRailState {
     pub(super) commit_inputs: HashMap<String, Entity<InputState>>,
     commit_subs: HashMap<String, Subscription>,
+    pub(super) filter_input: Entity<InputState>,
+    _filter_sub: Subscription,
+    pub(super) view_mode_override: Option<ScmViewMode>,
+    pub(super) folder_collapse_overrides: HashMap<(String, &'static str, String), bool>,
     pub(super) branch_input: Entity<InputState>,
     pub(super) branch_picker_root: Option<String>,
     pub(super) branch_create_mode: bool,
@@ -40,6 +45,7 @@ pub(super) struct GitRailState {
     pub(super) recent_commits_root: Option<String>,
     pub(super) collapsed_groups: HashSet<(String, &'static str)>,
     pub(super) confirm_discard: Option<String>,
+    pub(super) confirm_discard_folder: Option<String>,
     pub(super) confirm_discard_all_root: Option<String>,
     pub(super) confirm_smart_commit_root: Option<String>,
     pub(super) busy: bool,
@@ -50,11 +56,21 @@ pub(super) struct GitRailState {
 
 impl GitRailState {
     pub(super) fn new(window: &mut Window, cx: &mut Context<EditorRail>) -> Self {
+        let filter_input = cx.new(|cx| InputState::new(window, cx).placeholder("Filter files…"));
+        let _filter_sub = cx.subscribe_in(&filter_input, window, |_, _, ev: &InputEvent, _, cx| {
+            if matches!(ev, InputEvent::Change) {
+                cx.notify();
+            }
+        });
         let branch_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Filter or create branch…"));
         Self {
             commit_inputs: HashMap::new(),
             commit_subs: HashMap::new(),
+            filter_input,
+            _filter_sub,
+            view_mode_override: None,
+            folder_collapse_overrides: HashMap::new(),
             branch_input,
             branch_picker_root: None,
             branch_create_mode: false,
@@ -63,6 +79,7 @@ impl GitRailState {
             recent_commits_root: None,
             collapsed_groups: HashSet::new(),
             confirm_discard: None,
+            confirm_discard_folder: None,
             confirm_discard_all_root: None,
             confirm_smart_commit_root: None,
             busy: false,
@@ -74,8 +91,10 @@ impl GitRailState {
 
     pub(super) fn reset_ephemeral(&mut self) {
         self.confirm_discard = None;
+        self.confirm_discard_folder = None;
         self.confirm_discard_all_root = None;
         self.confirm_smart_commit_root = None;
+        self.folder_collapse_overrides.clear();
         self.branch_picker_root = None;
         self.branch_create_mode = false;
         self.branch_confirm_switch = None;
@@ -115,46 +134,6 @@ impl GitRailState {
             self.branch_input
                 .update(cx, |i, cx| i.set_value("", window, cx));
         }
-    }
-
-    pub(super) fn toggle_group(
-        &mut self,
-        root_id: String,
-        group: &'static str,
-        cx: &mut Context<EditorRail>,
-    ) {
-        let key = (root_id, group);
-        if !self.collapsed_groups.remove(&key) {
-            self.collapsed_groups.insert(key);
-        }
-        cx.notify();
-    }
-
-    pub(super) fn toggle_branch_picker(&mut self, root_id: String, cx: &mut Context<EditorRail>) {
-        if self.branch_picker_root.as_deref() == Some(root_id.as_str()) {
-            self.branch_picker_root = None;
-            self.branch_create_mode = false;
-            self.branch_confirm_switch = None;
-        } else {
-            self.branch_picker_root = Some(root_id);
-            self.branch_create_mode = false;
-            self.branch_confirm_switch = None;
-            self.more_menu_root = None;
-            self.clear_branch_input_pending = true;
-        }
-        cx.notify();
-    }
-
-    pub(super) fn toggle_more_menu(&mut self, root_id: String, cx: &mut Context<EditorRail>) {
-        if self.more_menu_root.as_deref() == Some(root_id.as_str()) {
-            self.more_menu_root = None;
-            self.recent_commits_root = None;
-        } else {
-            self.more_menu_root = Some(root_id);
-            self.recent_commits_root = None;
-            self.branch_picker_root = None;
-        }
-        cx.notify();
     }
 
     pub(super) fn spawn_git_work(
@@ -218,6 +197,7 @@ impl GitRailState {
         cx: &mut Context<EditorRail>,
     ) {
         self.confirm_discard = None;
+        self.confirm_discard_folder = None;
         self.confirm_discard_all_root = None;
         self.confirm_smart_commit_root = None;
         let Some((pid, runtime)) = project_and_runtime(state, cx) else {
@@ -355,6 +335,7 @@ impl GitRailState {
             return;
         }
         self.confirm_discard = None;
+        self.confirm_discard_folder = None;
         self.confirm_discard_all_root = None;
         let Some((pid, runtime)) = project_and_runtime(state, cx) else {
             return;

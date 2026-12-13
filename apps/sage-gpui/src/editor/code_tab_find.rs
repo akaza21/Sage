@@ -3,10 +3,10 @@
 use std::ops::Range;
 use std::time::Duration;
 
-use gpui::{AnyElement, Context, Window, div, prelude::*, px};
+use gpui::{AnyElement, Context, Entity, Window, div, prelude::*, px};
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::input::{Input, Position, RangeDecoration, RangeDecorationStyle};
-use gpui_component::{Disableable as _, IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::input::{Input, InputState, Position, RangeDecoration, RangeDecorationStyle};
+use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 
 use crate::theme::SagePalette;
 
@@ -146,6 +146,45 @@ impl CodeTabView {
     }
 }
 
+fn find_input_box(
+    input: &Entity<InputState>,
+    with_search_icon: bool,
+    cleanable: bool,
+    palette: SagePalette,
+) -> AnyElement {
+    h_flex()
+        .flex_1()
+        .min_w_0()
+        .h(px(34.0))
+        .px(px(10.0))
+        .gap(px(8.0))
+        .items_center()
+        .rounded(px(8.0))
+        .bg(palette.composer)
+        .border_1()
+        .border_color(palette.hairline_strong)
+        .when(with_search_icon, |r| {
+            r.child(
+                Icon::new(IconName::Search)
+                    .size(px(14.0))
+                    .flex_shrink_0()
+                    .text_color(palette.text_muted),
+            )
+        })
+        .child(
+            div().flex_1().min_w_0().child(
+                Input::new(input)
+                    .small()
+                    .appearance(false)
+                    .bordered(false)
+                    .cleanable(cleanable)
+                    .text_size(px(13.0))
+                    .p_0(),
+            ),
+        )
+        .into_any_element()
+}
+
 pub(super) fn render_floating_find(
     view: &CodeTabView,
     palette: SagePalette,
@@ -167,7 +206,8 @@ pub(super) fn render_floating_find(
 
     v_flex()
         .occlude()
-        .w(px(340.0))
+        .w(px(380.0))
+        .max_w_full()
         .p(px(8.0))
         .gap(px(6.0))
         .rounded(px(10.0))
@@ -178,18 +218,15 @@ pub(super) fn render_floating_find(
         .when(view.find_open, |this| {
             this.child(
                 h_flex()
-                    .gap(px(4.0))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(Input::new(&view.find_input).xsmall()),
-                    )
+                    .gap(px(6.0))
+                    .items_center()
+                    .child(find_input_box(&view.find_input, true, true, palette))
                     .when(!count_text.is_empty(), |r| {
                         r.child(
                             div()
                                 .text_xs()
                                 .text_color(palette.text_muted)
+                                .flex_shrink_0()
                                 .child(count_text),
                         )
                     })
@@ -222,13 +259,9 @@ pub(super) fn render_floating_find(
             )
             .child(
                 h_flex()
-                    .gap(px(4.0))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(Input::new(&view.replace_input).xsmall()),
-                    )
+                    .gap(px(6.0))
+                    .items_center()
+                    .child(find_input_box(&view.replace_input, false, false, palette))
                     .child(
                         Button::new(("code-replace-one", eid))
                             .xsmall()
@@ -250,13 +283,9 @@ pub(super) fn render_floating_find(
         .when(view.goto_open, |this| {
             this.child(
                 h_flex()
-                    .gap(px(4.0))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(Input::new(&view.goto_input).xsmall()),
-                    )
+                    .gap(px(6.0))
+                    .items_center()
+                    .child(find_input_box(&view.goto_input, false, false, palette))
                     .child(
                         Button::new(("code-goto-submit", eid))
                             .xsmall()

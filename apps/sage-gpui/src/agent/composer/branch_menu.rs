@@ -19,6 +19,8 @@ use sage_workbench_store::ChatPullRequest;
 use super::ComposerView;
 use super::location_menus::popover_header;
 use super::popovers::popover_shell;
+use crate::editor::rail_git_tree::{format_branch_changed_label, is_root_truncated};
+use crate::runtime::MAX_GIT_CHANGES;
 use crate::state::{EditorRailTab, WorkbenchState};
 use crate::theme::SagePalette;
 
@@ -67,6 +69,8 @@ pub(super) fn render_branch_popover(
     } else if let Some(primary) = props.repositories.roots.first() {
         let cur_branch = primary.branch.as_deref().unwrap_or("detached");
         let dirty = primary.changes.len();
+        let dirty_truncated = props.repositories.truncated || is_root_truncated(primary);
+        let dirty_label = format_branch_changed_label(dirty, MAX_GIT_CHANGES, dirty_truncated);
         let repo_label = resolve_repo_name(props.active_project, &primary.root_id);
         let root_id = primary.root_id.clone();
 
@@ -93,41 +97,18 @@ pub(super) fn render_branch_popover(
                         .text_color(palette.text_primary)
                         .child(repo_label),
                 )
-                .when(dirty > 0, |r| {
+                .when(dirty > 0 || dirty_truncated, |r| {
                     r.child(
                         div()
                             .flex_shrink_0()
                             .text_size(px(11.0))
                             .text_color(palette.warning)
-                            .child(format!("{dirty} changed")),
+                            .child(dirty_label),
                     )
                 }),
         );
 
-        // Borderless search bar for local branches
-        pop = pop.child(
-            h_flex()
-                .h(px(32.0))
-                .px(px(8.0))
-                .gap(px(6.0))
-                .items_center()
-                .border_b_1()
-                .border_color(palette.hairline)
-                .child(
-                    Icon::new(IconName::Search)
-                        .size(px(13.5))
-                        .text_color(palette.text_muted),
-                )
-                .child(
-                    div().flex_1().min_w_0().child(
-                        Input::new(filter_input)
-                            .small()
-                            .appearance(false)
-                            .bordered(false)
-                            .cleanable(true),
-                    ),
-                ),
-        );
+        pop = pop.child(branch_input_box(filter_input, true, true, palette));
 
         let mut list = v_flex()
             .id(SharedString::from(format!("br-list-{slot_tag}")))
@@ -231,20 +212,17 @@ pub(super) fn render_branch_popover(
             let rid = root_id;
             pop = pop.child(
                 h_flex()
-                    .px(px(6.0))
-                    .py(px(4.0))
-                    .gap(px(4.0))
+                    .pt(px(6.0))
+                    .gap(px(6.0))
                     .items_center()
                     .border_t_1()
                     .border_color(palette.hairline)
-                    .child(
-                        div().flex_1().min_w_0().child(
-                            Input::new(new_branch_input)
-                                .small()
-                                .appearance(false)
-                                .bordered(false),
-                        ),
-                    )
+                    .child(div().flex_1().min_w_0().child(branch_input_box(
+                        new_branch_input,
+                        false,
+                        false,
+                        palette,
+                    )))
                     .child(
                         div()
                             .id(SharedString::from(format!("br-create-ok-{slot_tag}")))
@@ -380,6 +358,43 @@ pub(super) fn render_branch_popover(
             ),
     )
     .into_any_element()
+}
+
+fn branch_input_box(
+    input: &Entity<InputState>,
+    with_search_icon: bool,
+    cleanable: bool,
+    palette: &SagePalette,
+) -> AnyElement {
+    h_flex()
+        .h(px(34.0))
+        .px(px(10.0))
+        .gap(px(8.0))
+        .items_center()
+        .rounded(px(8.0))
+        .bg(palette.composer)
+        .border_1()
+        .border_color(palette.hairline_strong)
+        .when(with_search_icon, |r| {
+            r.child(
+                Icon::new(IconName::Search)
+                    .size(px(14.0))
+                    .flex_shrink_0()
+                    .text_color(palette.text_muted),
+            )
+        })
+        .child(
+            div().flex_1().min_w_0().child(
+                Input::new(input)
+                    .small()
+                    .appearance(false)
+                    .bordered(false)
+                    .cleanable(cleanable)
+                    .text_size(px(13.0))
+                    .p_0(),
+            ),
+        )
+        .into_any_element()
 }
 
 fn resolve_repo_name(active_project: Option<&ProjectSummary>, root_id: &str) -> String {

@@ -4,7 +4,7 @@ use gpui::{AnyElement, Context, Entity, FontWeight, Task, Window, div, prelude::
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputState};
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 
 use crate::runtime::{MAX_SEARCH_MATCHES, SearchHit};
 use crate::state::WorkbenchState;
@@ -250,12 +250,37 @@ impl SearchState {
                     .border_color(palette.hairline)
                     .child(
                         h_flex()
-                            .gap_1()
+                            .gap_1p5()
+                            .items_center()
                             .child(
-                                div()
+                                h_flex()
                                     .flex_1()
                                     .min_w_0()
-                                    .child(Input::new(&self.search_input).small()),
+                                    .h(px(34.0))
+                                    .px(px(10.0))
+                                    .gap(px(8.0))
+                                    .items_center()
+                                    .rounded(px(8.0))
+                                    .bg(palette.composer)
+                                    .border_1()
+                                    .border_color(palette.hairline_strong)
+                                    .child(
+                                        Icon::new(IconName::Search)
+                                            .size(px(14.0))
+                                            .flex_shrink_0()
+                                            .text_color(palette.text_muted),
+                                    )
+                                    .child(
+                                        div().flex_1().min_w_0().child(
+                                            Input::new(&self.search_input)
+                                                .small()
+                                                .appearance(false)
+                                                .bordered(false)
+                                                .cleanable(true)
+                                                .text_size(px(13.0))
+                                                .p_0(),
+                                        ),
+                                    ),
                             )
                             .child(
                                 Button::new("rail-search-go")
