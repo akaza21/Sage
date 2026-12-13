@@ -154,6 +154,7 @@ pub(super) fn render_settings_nav_rail(
     search_input: &gpui::Entity<gpui_component::input::InputState>,
     visible_sections: &[SettingsSection],
     display_section: Option<SettingsSection>,
+    in_modal: bool,
     palette: crate::theme::SagePalette,
     cx: &mut gpui::Context<super::SettingsView>,
 ) -> impl IntoElement {
@@ -244,7 +245,7 @@ pub(super) fn render_settings_nav_rail(
         .w(px(220.0))
         .h_full()
         .flex_shrink_0()
-        .bg(palette.window)
+        .when(!in_modal, |el| el.bg(palette.window))
         .border_r_1()
         .border_color(palette.hairline)
         .px(px(12.0))

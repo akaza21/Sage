@@ -50,7 +50,8 @@ pub use self::probes::RESOURCES_AUTO_POLL_INTERVAL_SECS;
 pub use self::shortcuts::{EDITOR_SHORTCUTS, TERMINAL_SHORTCUTS, WORKBENCH_SHORTCUTS};
 
 use gpui::{
-    Context, Entity, IntoElement, ParentElement, Render, Styled, Subscription, Task, Window, px,
+    Context, Entity, IntoElement, ParentElement, Render, Styled, Subscription, Task, Window,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     h_flex,
@@ -74,7 +75,7 @@ use self::init::{InitialSettingsSnapshot, SettingsInputs, render_section_body};
 use self::nav::{ALL_SECTIONS, SettingsSection, render_settings_nav_rail, section_matches_query};
 use self::voice::VoiceRuntimeStatus;
 use crate::runtime::{ExternalCliStatus, ExternalVaultProvider, VerifiedHarnessBinary};
-use crate::state::WorkbenchState;
+use crate::state::{ActiveOverlay, WorkbenchState};
 
 /// Interactive Settings view rendered inside Editor's `Settings` tab or Agent's `SettingsModal`.
 pub struct SettingsView {
@@ -303,7 +304,10 @@ impl SettingsView {
 
 impl Render for SettingsView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = self.state.read(cx).palette();
+        let (palette, in_modal) = {
+            let s = self.state.read(cx);
+            (s.palette(), s.overlay == Some(ActiveOverlay::SettingsModal))
+        };
         let query = self.search_input.read(cx).value().to_string();
         let visible_sections: Vec<SettingsSection> = ALL_SECTIONS
             .into_iter()
@@ -319,13 +323,13 @@ impl Render for SettingsView {
             .items_start()
             .size_full()
             .min_h_0()
-            .bg(palette.card)
             .overflow_hidden()
             .text_color(palette.text_primary)
             .child(render_settings_nav_rail(
                 &self.search_input,
                 &visible_sections,
                 display_section,
+                in_modal,
                 palette,
                 cx,
             ))
@@ -335,6 +339,7 @@ impl Render for SettingsView {
                     .min_w_0()
                     .h_full()
                     .bg(palette.card)
+                    .when(in_modal, |el| el.rounded_br(px(11.0)))
                     .py(px(6.0))
                     .pr(px(4.0))
                     .child(

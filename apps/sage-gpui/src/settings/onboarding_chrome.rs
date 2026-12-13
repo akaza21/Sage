@@ -100,6 +100,7 @@ pub(crate) fn render_onboarding_header(
         .justify_between()
         .gap_2()
         .bg(palette.window)
+        .rounded_t(px(13.0))
         .border_b_1()
         .border_color(palette.hairline)
         .child(
@@ -185,6 +186,7 @@ pub(crate) fn render_onboarding_footer(
         .items_center()
         .justify_between()
         .bg(palette.window)
+        .rounded_b(px(13.0))
         .border_t_1()
         .border_color(palette.hairline)
         .child(left_btn)

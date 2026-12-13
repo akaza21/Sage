@@ -35,7 +35,7 @@ pub const CURATED_THEMES: &[CuratedTheme] = &[
         ui_theme: UiTheme::Dark,
         dark_preset: DarkThemePreset::Warm,
         dark_accent_hex: "#5E6AD2",
-        light_accent_hex: "#4F46E5",
+        light_accent_hex: "#4F5BD5",
         shell_rgb: 0x09090A,
         surface_rgb: 0x1A1A1B,
         accent_rgb: 0x5E6AD2,
@@ -62,8 +62,8 @@ pub const CURATED_THEMES: &[CuratedTheme] = &[
         dark_preset: DarkThemePreset::Warm,
         dark_accent_hex: "#34D399",
         light_accent_hex: "#059669",
-        shell_rgb: 0x151514,
-        surface_rgb: 0x20201E,
+        shell_rgb: 0x09090A,
+        surface_rgb: 0x1A1A1B,
         accent_rgb: 0x34D399,
         is_split_preview: false,
     },
@@ -73,11 +73,11 @@ pub const CURATED_THEMES: &[CuratedTheme] = &[
         caption: "Crisp daylight paper",
         ui_theme: UiTheme::Light,
         dark_preset: DarkThemePreset::Warm,
-        dark_accent_hex: "#3898EC",
-        light_accent_hex: "#2563EB",
+        dark_accent_hex: "#5E6AD2",
+        light_accent_hex: "#4F5BD5",
         shell_rgb: 0xF4F4F5,
         surface_rgb: 0xFFFFFF,
-        accent_rgb: 0x2563EB,
+        accent_rgb: 0x4F5BD5,
         is_split_preview: false,
     },
     CuratedTheme {
@@ -87,7 +87,7 @@ pub const CURATED_THEMES: &[CuratedTheme] = &[
         ui_theme: UiTheme::System,
         dark_preset: DarkThemePreset::Warm,
         dark_accent_hex: "#5E6AD2",
-        light_accent_hex: "#4F46E5",
+        light_accent_hex: "#4F5BD5",
         shell_rgb: 0x09090A,
         surface_rgb: 0xF4F4F5,
         accent_rgb: 0x5E6AD2,
@@ -198,7 +198,7 @@ fn render_theme_tile(
                             .h(px(5.0))
                             .w(px(14.0))
                             .rounded_full()
-                            .bg(rgb(0x2563EB)),
+                            .bg(rgb(0x4F5BD5)),
                     ),
             )
             .into_any_element()

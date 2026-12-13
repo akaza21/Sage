@@ -151,7 +151,11 @@ pub(super) fn apply_active_accent(palette: &mut SagePalette) {
     if raw & ACCENT_SET_BIT == 0 {
         return;
     }
-    apply_accent_rgb(palette, raw & 0x00FF_FFFF);
+    let rgb_val = raw & 0x00FF_FFFF;
+    if palette.accent == rgb(rgb_val).into() {
+        return;
+    }
+    apply_accent_rgb(palette, rgb_val);
 }
 
 pub fn apply_accent_hex(palette: &mut SagePalette, hex: &str) -> bool {

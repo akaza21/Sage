@@ -13,6 +13,7 @@
 
 use gpui::{Hsla, Rgba, TestAppContext, rgb};
 use gpui_component::Theme;
+use sage_gpui::settings::CURATED_THEMES;
 use sage_gpui::theme::{
     ACCENT_SWATCHES, DarkThemePreset, SagePalette, apply_sage_theme_preset,
     reset_appearance_tokens, swatch_for_hex, sync_appearance_tokens,
@@ -149,6 +150,31 @@ fn legacy_profiles_upgrade_to_linear_charcoal_while_preserving_preset_parsing() 
     sync_appearance_tokens(&custom);
     let customized = SagePalette::for_ui_theme(UiTheme::Dark);
     assert_hex(customized.accent, 0x34d399, "explicit custom accent");
+
+    // Clicking every Curated Theme applies its exact calibrated palette cleanly.
+    for (id, exp_card, exp_accent, exp_hover) in [
+        ("linear-charcoal", 0x121213, 0x5e6ad2, Some(0x6e7ae2)),
+        ("obsidian", 0x070708, 0xa78bfa, None),
+        ("warm-slate", 0x121213, 0x34d399, None),
+        ("light", 0xffffff, 0x4f5bd5, Some(0x434ec2)),
+        ("system", 0x121213, 0x5e6ad2, Some(0x6e7ae2)),
+    ] {
+        let curated = CURATED_THEMES.iter().find(|t| t.id == id).expect(id);
+        let mut app = UiAppearance {
+            theme: curated.ui_theme,
+            ..UiAppearance::default()
+        };
+        app.dark_theme.preset = curated.dark_preset.as_preset_str().to_owned();
+        app.dark_theme.accent = curated.dark_accent_hex.to_owned();
+        app.light_theme.accent = curated.light_accent_hex.to_owned();
+        sync_appearance_tokens(&app);
+        let pal = SagePalette::for_theme_and_preset(curated.ui_theme, curated.dark_preset);
+        assert_hex(pal.card, exp_card, id);
+        assert_hex(pal.accent, exp_accent, id);
+        if let Some(hover_hex) = exp_hover {
+            assert_hex(pal.accent_hover, hover_hex, id);
+        }
+    }
     reset_appearance_tokens();
 }
 
