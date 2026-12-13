@@ -25,12 +25,13 @@ use crate::theme::SagePalette;
 use self::chat_pane::ChatPane;
 pub use self::chat_pane::{
     ApprovalOptionSpec, FollowBottomState, build_approval_options, build_user_input_answers,
-    display_prefs as transcript_display_prefs, format as transcript_format,
+    display_prefs as transcript_display_prefs, format as transcript_format, selectable_md,
 };
 pub use self::composer::composer_bar_harnesses;
 pub use self::composer::dispatch::resolve_composer_slash_commands;
 pub use self::composer::ranked_slash_entries;
 use self::right_pane::AgentRightPane;
+pub use self::right_pane::artifact_model as artifact_surface;
 pub(crate) use self::right_pane::collect_chat_artifacts;
 use self::sidebar::AgentSidebar;
 pub(crate) use self::widgets::{render_failure_banner, render_tool_row};

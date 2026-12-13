@@ -16,6 +16,7 @@ mod pending_turn;
 mod question_card;
 mod return_banner;
 mod rollup;
+pub mod selectable_md;
 mod shell_card;
 mod shimmer;
 mod subagent_view;

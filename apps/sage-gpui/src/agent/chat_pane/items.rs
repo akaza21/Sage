@@ -7,11 +7,11 @@ use gpui::{
     Styled, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::text::TextView;
 use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use super::format::format_relative_clock;
+use super::selectable_md::{ChatScopeSlot, SelectableMarkdown, SelectionScope};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
@@ -162,13 +162,11 @@ pub(super) fn render_assistant_markdown(
         })
         .when(props.hl.is_active, |d| d.border_2())
         .when(props.hl.is_match && !props.hl.is_active, |d| d.border_1())
-        .child(
-            TextView::markdown(
-                SharedString::from(format!("md-{}-{}", props.slot_tag, props.item_id)),
-                props.text.to_owned(),
-            )
-            .selectable(true),
-        );
+        .child(SelectableMarkdown::new(
+            SharedString::from(format!("md-{}-{}", props.slot_tag, props.item_id)),
+            props.text.to_owned(),
+            SelectionScope::ChatPane(ChatScopeSlot::from_tag(props.slot_tag)),
+        ));
 
     v_flex()
         .w_full()
@@ -203,13 +201,11 @@ pub(super) fn render_working_markdown(
         .when(hl.is_match, |d| {
             d.child(h_flex().child(match_pill(hl.is_active, palette)))
         })
-        .child(
-            TextView::markdown(
-                SharedString::from(format!("wmd-{slot_tag}-{item_id}")),
-                text,
-            )
-            .selectable(true),
-        )
+        .child(SelectableMarkdown::new(
+            SharedString::from(format!("wmd-{slot_tag}-{item_id}")),
+            text,
+            SelectionScope::ChatPane(ChatScopeSlot::from_tag(slot_tag)),
+        ))
         .into_any_element()
 }
 
