@@ -8,12 +8,24 @@ use gpui::{
     Context, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
-use gpui_component::{Icon, IconName, h_flex};
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::{Icon, IconName, Sizable as _, h_flex};
 
 use crate::state::{RightPaneLens, WorkbenchState};
 use crate::theme::SagePalette;
 
-use super::{AgentRightPane, icon_btn, split_path};
+use super::header_model::{RightPaneTabSpec, build_right_pane_tabs, right_pane_toolbar_tooltips};
+use super::{AgentRightPane, split_path};
+
+fn icon_for_lens(lens: RightPaneLens) -> IconName {
+    match lens {
+        RightPaneLens::Changes => IconName::Replace,
+        RightPaneLens::File => IconName::File,
+        RightPaneLens::Preview => IconName::Globe,
+        RightPaneLens::Artifacts => IconName::LayoutDashboard,
+        RightPaneLens::NewTab => IconName::Plus,
+    }
+}
 
 pub(super) fn render_tab_strip(
     pane: &AgentRightPane,
@@ -24,60 +36,30 @@ pub(super) fn render_tab_strip(
     let active = s.right_pane_lens;
     let follow = s.right_pane_follow_latest;
     let expanded = s.right_pane_expanded;
+    let file_name = s
+        .right_pane_file
+        .as_ref()
+        .map(|res| split_path(&res.relative_path).0);
+    let preview_title = pane
+        .browser
+        .as_ref()
+        .and_then(|b| b.read(cx).tab_title().map(str::to_owned));
+    let pills = build_right_pane_tabs(
+        &s.right_pane_tabs,
+        active,
+        file_name,
+        preview_title.as_deref(),
+        pane.focus_tracker.unread_artifacts,
+    );
 
-    let mut pills = Vec::with_capacity(s.right_pane_tabs.len());
-    for &lens in &s.right_pane_tabs {
-        match lens {
-            RightPaneLens::Changes => {
-                pills.push((
-                    RightPaneLens::Changes,
-                    IconName::Replace,
-                    "Changes".to_owned(),
-                ));
-            }
-            RightPaneLens::File => {
-                if let Some(res) = &s.right_pane_file {
-                    pills.push((
-                        RightPaneLens::File,
-                        IconName::File,
-                        split_path(&res.relative_path).0.to_owned(),
-                    ));
-                }
-            }
-            RightPaneLens::Preview => {
-                let title = pane
-                    .browser
-                    .as_ref()
-                    .and_then(|b| b.read(cx).tab_title().map(str::to_owned))
-                    .unwrap_or_else(|| "Preview".to_owned());
-                pills.push((RightPaneLens::Preview, IconName::Globe, title));
-            }
-            RightPaneLens::Artifacts => {
-                pills.push((
-                    RightPaneLens::Artifacts,
-                    IconName::LayoutDashboard,
-                    "Artifacts".to_owned(),
-                ));
-            }
-            RightPaneLens::NewTab => {}
-        }
-    }
-
-    let show_follow = pills.len() > 1 || s.split_chats.is_some();
+    let show_follow = s.right_pane_tabs.len() > 1 || s.split_chats.is_some();
     let is_split = s.split_chats.is_some();
-    let has_open_tabs = !pills.is_empty();
+    let has_open_tabs = !s.right_pane_tabs.is_empty();
+    let tips = right_pane_toolbar_tooltips(expanded, follow);
 
     let mut tabs = h_flex().flex_1().min_w_0().gap(px(2.0)).overflow_hidden();
-    for (lens, icon, label) in pills {
-        tabs = tabs.child(render_tab_pill(
-            pane,
-            lens,
-            icon,
-            label,
-            lens == active,
-            p,
-            cx,
-        ));
+    for spec in pills {
+        tabs = tabs.child(render_tab_pill(pane, spec, p, cx));
     }
 
     let new_st = pane.state.clone();
@@ -85,26 +67,25 @@ pub(super) fn render_tab_strip(
     let exp_st = pane.state.clone();
     let close_st = pane.state.clone();
     let new_on = active == RightPaneLens::NewTab;
-    let new_btn = icon_btn(
-        "rp-tab-new",
-        IconName::Plus,
-        13.0,
-        if new_on { p.text_primary } else { p.text_muted },
-        p.row_hover,
-    )
-    .when(new_on, |d| d.bg(p.row_selected))
-    .on_click(move |_, _, cx| {
-        new_st.update(cx, |st, cx| {
-            if st.right_pane_lens == RightPaneLens::NewTab && has_open_tabs {
-                if let Some(&last) = st.right_pane_tabs.last() {
-                    st.right_pane_lens = last;
+    let new_btn = Button::new("rp-tab-new")
+        .ghost()
+        .xsmall()
+        .compact()
+        .icon(IconName::Plus)
+        .tooltip(tips.new_tab)
+        .when(new_on, |d| d.bg(p.row_selected))
+        .on_click(move |_, _, cx| {
+            new_st.update(cx, |st, cx| {
+                if st.right_pane_lens == RightPaneLens::NewTab && has_open_tabs {
+                    if let Some(&last) = st.right_pane_tabs.last() {
+                        st.right_pane_lens = last;
+                    }
+                } else {
+                    st.right_pane_lens = RightPaneLens::NewTab;
                 }
-            } else {
-                st.right_pane_lens = RightPaneLens::NewTab;
-            }
-            cx.notify();
+                cx.notify();
+            });
         });
-    });
 
     h_flex()
         .h(px(44.0))
@@ -119,69 +100,66 @@ pub(super) fn render_tab_strip(
         .child(new_btn)
         .when(show_follow, |bar| {
             bar.child(
-                icon_btn(
-                    "rp-follow-toggle",
-                    IconName::Eye,
-                    14.0,
-                    if follow { p.accent } else { p.text_muted },
-                    p.row_hover,
-                )
-                .on_click(move |_, _, cx| {
-                    follow_st.update(cx, |st, cx| {
-                        st.right_pane_follow_latest = !st.right_pane_follow_latest;
-                        cx.notify();
-                    });
-                }),
+                Button::new("rp-follow-toggle")
+                    .ghost()
+                    .xsmall()
+                    .compact()
+                    .icon(IconName::Eye)
+                    .tooltip(tips.follow)
+                    .when(follow, |b| b.text_color(p.accent))
+                    .on_click(move |_, _, cx| {
+                        follow_st.update(cx, |st, cx| {
+                            st.right_pane_follow_latest = !st.right_pane_follow_latest;
+                            cx.notify();
+                        });
+                    }),
             )
         })
         .when(!is_split, |bar| {
             bar.child(
-                icon_btn(
-                    "rp-expand-toggle",
-                    if expanded {
+                Button::new("rp-expand-toggle")
+                    .ghost()
+                    .xsmall()
+                    .compact()
+                    .icon(if expanded {
                         IconName::Minimize
                     } else {
                         IconName::Maximize
-                    },
-                    14.0,
-                    p.text_secondary,
-                    p.row_hover,
-                )
-                .on_click(move |_, _, cx| {
-                    exp_st.update(cx, |st, cx| {
-                        let next_expanded = !st.right_pane_expanded;
-                        st.set_right_pane(st.right_pane_open, next_expanded, cx);
-                    });
-                }),
+                    })
+                    .tooltip(tips.expand)
+                    .on_click(move |_, _, cx| {
+                        exp_st.update(cx, |st, cx| {
+                            let next_expanded = !st.right_pane_expanded;
+                            st.set_right_pane(st.right_pane_open, next_expanded, cx);
+                        });
+                    }),
             )
         })
         .when(is_split, |bar| {
             bar.child(
-                icon_btn(
-                    "rp-drawer-close",
-                    IconName::Close,
-                    14.0,
-                    p.text_secondary,
-                    p.row_hover,
-                )
-                .on_click(move |_, _, cx| {
-                    close_st.update(cx, |st, cx| {
-                        st.set_right_pane(false, false, cx);
-                    });
-                }),
+                Button::new("rp-drawer-close")
+                    .ghost()
+                    .xsmall()
+                    .compact()
+                    .icon(IconName::Close)
+                    .tooltip(tips.close)
+                    .on_click(move |_, _, cx| {
+                        close_st.update(cx, |st, cx| {
+                            st.set_right_pane(false, false, cx);
+                        });
+                    }),
             )
         })
 }
 
 fn render_tab_pill(
     pane: &AgentRightPane,
-    lens: RightPaneLens,
-    icon: IconName,
-    label: String,
-    on: bool,
+    spec: RightPaneTabSpec,
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
 ) -> impl IntoElement {
+    let lens = spec.lens;
+    let on = spec.active;
     let st_sel = pane.state.clone();
     let st_cls = pane.state.clone();
     let ent = cx.entity();
@@ -207,39 +185,63 @@ fn render_tab_pill(
             });
             ent.update(cx, |pane, cx| {
                 pane.open_popover = None;
+                if lens == RightPaneLens::Artifacts {
+                    pane.focus_tracker.unread_artifacts = false;
+                }
                 cx.notify();
             });
         })
-        .child(Icon::new(icon).size(px(13.0)).text_color(fg))
+        .child(Icon::new(icon_for_lens(lens)).size(px(13.0)).text_color(fg))
         .child(
             div()
                 .max_w(px(108.0))
                 .truncate()
                 .text_size(px(12.0))
                 .text_color(fg)
-                .child(label),
+                .child(spec.label),
         )
-        .child(
-            div()
-                .id(SharedString::from(format!("{tag}-x")))
-                .size(px(16.0))
-                .rounded(px(4.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .when(!on, |d| {
-                    d.invisible().group_hover(group_name, |s| s.visible())
-                })
-                .hover(|h| h.bg(p.fill_soft))
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    st_cls.update(cx, |st, cx| st.close_right_pane_tab(lens, cx));
-                })
-                .child(
-                    Icon::new(IconName::Close)
-                        .size(px(10.0))
-                        .text_color(p.text_muted),
-                ),
-        )
+        .when(spec.has_unread_badge, |d| {
+            d.child(
+                div()
+                    .id("rp-art-unread-dot")
+                    .size(px(6.0))
+                    .rounded_full()
+                    .flex_shrink_0()
+                    .bg(p.accent),
+            )
+        })
+        .when(spec.closable, |d| {
+            d.child(
+                div()
+                    .id(SharedString::from(format!("{tag}-x")))
+                    .size(px(16.0))
+                    .rounded(px(4.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .when(!on, |d| {
+                        d.invisible().group_hover(group_name, |s| s.visible())
+                    })
+                    .hover(|h| h.bg(p.fill_soft))
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        st_cls.update(cx, |st, cx| {
+                            if lens == RightPaneLens::NewTab {
+                                if let Some(&last) = st.right_pane_tabs.last() {
+                                    st.right_pane_lens = last;
+                                    cx.notify();
+                                }
+                            } else {
+                                st.close_right_pane_tab(lens, cx);
+                            }
+                        });
+                    })
+                    .child(
+                        Icon::new(IconName::Close)
+                            .size(px(10.0))
+                            .text_color(p.text_muted),
+                    ),
+            )
+        })
 }

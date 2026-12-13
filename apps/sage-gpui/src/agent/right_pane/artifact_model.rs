@@ -8,6 +8,11 @@ use std::path::Path;
 use gpui_kit_assets::IconName as AssetIcon;
 use similar::TextDiff;
 
+pub use super::header_model::{
+    ArtifactFocusResolution, RightPaneTabSpec, RightPaneToolbarTooltips, build_right_pane_tabs,
+    resolve_artifact_update_focus, right_pane_toolbar_tooltips,
+};
+
 /// Exact single-row Claude Artifacts header height (zero empty vertical gap).
 pub const ARTIFACT_HEADER_HEIGHT_PX: f32 = 40.0;
 

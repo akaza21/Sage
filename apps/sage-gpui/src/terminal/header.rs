@@ -50,11 +50,16 @@ pub(super) fn render_header(
                     .on_click(cx.listener(|this, _, _, cx| this.copy_visible_output(cx))),
                 )
                 .child(
-                    action_button("term-paste", "Paste", has_session, "Paste (Ctrl+Shift+V)")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.paste_clipboard(cx);
-                            window.focus(&this.focus_handle, cx);
-                        })),
+                    action_button(
+                        "term-paste",
+                        "Paste",
+                        has_session,
+                        "Paste (Ctrl+V / Shift+Insert)",
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.paste_clipboard(cx);
+                        window.focus(&this.focus_handle, cx);
+                    })),
                 )
                 .child(
                     action_button("term-clear", "Clear", has_session, "Clear terminal").on_click(

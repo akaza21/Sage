@@ -99,6 +99,16 @@ pub fn render_zoom_stage(
     };
     let (base_w, base_h) = opts.base_size;
     let (def_vw, def_vh) = opts.default_viewport;
+    let (eff_w, eff_h) = if vp.fit_mode {
+        (base_w, base_h)
+    } else {
+        (base_w * vp.zoom, base_h * vp.zoom)
+    };
+    let (cur_vw, cur_vh) = bounds_cell
+        .get()
+        .map(|b| (f32::from(b.size.width), f32::from(b.size.height)))
+        .unwrap_or((def_vw, def_vh));
+    let overflows = eff_w > cur_vw + 1.0 || eff_h > cur_vh + 1.0;
     let (s_scroll, s_down, s_move, s_up, s_out) = (
         stage_state.clone(),
         stage_state.clone(),
@@ -106,6 +116,7 @@ pub fn render_zoom_stage(
         stage_state.clone(),
         stage_state.clone(),
     );
+    let b_scroll = bounds_cell.clone();
     let b_move = bounds_cell.clone();
     let overlay = opts.show_floating_controls.then(|| {
         let (v_out, v_100, v_in, v_fit) = (
@@ -171,6 +182,40 @@ pub fn render_zoom_stage(
                     cx.notify();
                 });
                 cx.stop_propagation();
+                return;
+            }
+            let (vw, vh) = b_scroll
+                .get()
+                .map(|b| (f32::from(b.size.width), f32::from(b.size.height)))
+                .unwrap_or((def_vw, def_vh));
+            let (raw_dx, raw_dy) = match ev.delta {
+                gpui::ScrollDelta::Lines(pt) => (pt.x * 48.0, pt.y * 48.0),
+                gpui::ScrollDelta::Pixels(pt) => (f32::from(pt.x), f32::from(pt.y)),
+            };
+            let panned = s_scroll.update(cx, |s, cx| {
+                let (cw, ch) = if s.viewport.fit_mode {
+                    (base_w, base_h)
+                } else {
+                    (base_w * s.viewport.zoom, base_h * s.viewport.zoom)
+                };
+                let over_x = cw > vw + 1.0;
+                let over_y = ch > vh + 1.0;
+                if !over_x && !over_y {
+                    return false;
+                }
+                let (dx, dy) = if ev.modifiers.shift || (over_x && !over_y && raw_dx.abs() < 0.5) {
+                    (raw_dy + raw_dx, 0.0)
+                } else {
+                    (raw_dx, raw_dy)
+                };
+                let moved = s.viewport.pan_by(dx, dy, base_w, base_h, vw, vh);
+                if moved {
+                    cx.notify();
+                }
+                moved
+            });
+            if panned {
+                cx.stop_propagation();
             }
         })
         .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, _, cx| {
@@ -234,14 +279,19 @@ pub fn render_zoom_stage(
         .child(
             div()
                 .relative()
-                .when(vp.fit_mode && opts.fit_padding_px > 0.0, |d| {
-                    d.size_full()
-                        .p(px(opts.fit_padding_px))
-                        .flex()
-                        .items_center()
-                        .justify_center()
+                .when(
+                    vp.fit_mode && !overflows && opts.fit_padding_px > 0.0,
+                    |d| {
+                        d.size_full()
+                            .p(px(opts.fit_padding_px))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                    },
+                )
+                .when(!vp.fit_mode || overflows, |d| {
+                    d.left(px(vp.pan_x)).top(px(vp.pan_y))
                 })
-                .when(!vp.fit_mode, |d| d.left(px(vp.pan_x)).top(px(vp.pan_y)))
                 .child(content),
         )
         .when_some(overlay, |d, ov| d.child(ov));

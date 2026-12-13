@@ -29,10 +29,15 @@ pub(super) enum WorkerCommand {
     GoForward,
     Reload,
     SetViewport(ViewportSpec),
+    SetColorScheme(bool),
     Click(f64, f64),
     Key(KeyInputSpec),
     Find(String),
-    Inspect(f64, f64),
+    Inspect {
+        x: f64,
+        y: f64,
+        chat_key: String,
+    },
     SetScreencast(bool),
     Autofill {
         expected_origin: String,
@@ -47,7 +52,7 @@ pub(super) struct WorkerBatch {
     pub frame: Option<(u64, LiveFrame)>,
     pub fallback: Option<(u64, PreviewState, Option<String>)>,
     pub find: Option<(u64, usize)>,
-    pub inspect: Option<(u64, Result<InspectedElement, String>)>,
+    pub inspect: Option<(u64, String, Result<InspectedElement, String>)>,
     pub error: Option<(u64, String, bool)>,
     pub closed: bool,
     dirty: bool,
@@ -110,6 +115,7 @@ impl SessionWorker {
         seq: u64,
         url: Option<String>,
         vp: ViewportSpec,
+        dark_mode: bool,
         visible: bool,
         svg: SvgRenderer,
     ) -> Result<(Self, WorkerOutbox), String> {
@@ -124,7 +130,7 @@ impl SessionWorker {
         );
         thread::Builder::new()
             .name("sage-browser-cdp".to_owned())
-            .spawn(move || run_worker(seq, url, vp, visible, ts, ctx))
+            .spawn(move || run_worker(seq, url, vp, dark_mode, visible, ts, ctx))
             .map_err(|e| format!("Failed to spawn browser worker thread: {e}"))?;
         Ok((Self { id, shared }, out))
     }
@@ -146,13 +152,19 @@ impl SessionWorker {
                 s.pending_cmds.retain(|(_, existing)| {
                     matches!(
                         existing,
-                        C::Autofill { .. } | C::SetScreencast(_) | C::SetViewport(_)
+                        C::Autofill { .. }
+                            | C::SetScreencast(_)
+                            | C::SetViewport(_)
+                            | C::SetColorScheme(_)
                     )
                 });
             }
             C::SetViewport(_) => s
                 .pending_cmds
                 .retain(|(_, c)| !matches!(c, C::SetViewport(_))),
+            C::SetColorScheme(_) => s
+                .pending_cmds
+                .retain(|(_, c)| !matches!(c, C::SetColorScheme(_))),
             C::Find(_) => s.pending_cmds.retain(|(_, c)| !matches!(c, C::Find(_))),
             C::SetScreencast(_) => s
                 .pending_cmds
@@ -267,6 +279,7 @@ impl WorkerCtx {
             C::GoForward => self.frame(seq, s.go_forward()),
             C::Reload => self.frame(seq, s.reload()),
             C::SetViewport((w, h, sc, m)) => self.frame(seq, s.set_viewport(w, h, sc, m)),
+            C::SetColorScheme(dark) => self.frame(seq, s.set_color_scheme(dark)),
             C::Click(x, y) => self.frame(seq, s.click_at(x, y)),
             C::Key(spec) => self.frame(seq, s.dispatch_key(&spec)),
             C::Find(q) => match s.find_in_page(&q) {
@@ -274,10 +287,10 @@ impl WorkerCtx {
                 Err(e) if e.is_transport() => self.err(seq, e),
                 Err(_) => true,
             },
-            C::Inspect(x, y) => match s.inspect_at(x, y) {
-                Ok(el) => self.ok(|b| b.inspect = Some((seq, Ok(el)))),
+            C::Inspect { x, y, chat_key } => match s.inspect_at(x, y) {
+                Ok(el) => self.ok(|b| b.inspect = Some((seq, chat_key, Ok(el)))),
                 Err(e) if e.is_transport() => self.err(seq, e),
-                Err(e) => self.ok(|b| b.inspect = Some((seq, Err(e.into_message())))),
+                Err(e) => self.ok(|b| b.inspect = Some((seq, chat_key, Err(e.into_message())))),
             },
             C::SetScreencast(enable) => {
                 *screencast_enabled = enable;
@@ -326,12 +339,13 @@ fn run_worker(
     seq: u64,
     url: Option<String>,
     (w, h, sc, m): ViewportSpec,
+    dark_mode: bool,
     mut screencast_enabled: bool,
     shared: Arc<(Mutex<Slot>, Condvar)>,
     ctx: WorkerCtx,
 ) {
     let _guard = DoneGuard(shared.clone(), ctx.out.clone());
-    let mut session = match ChromiumSession::launch(w, h, sc, m) {
+    let mut session = match ChromiumSession::launch(w, h, sc, m, dark_mode) {
         Ok(s) => s,
         Err(err) => {
             if let Some(u) = url {

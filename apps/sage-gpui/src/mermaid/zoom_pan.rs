@@ -126,10 +126,35 @@ impl ZoomPanState {
             return;
         }
         self.drag_anchor = Some((x, y));
-        self.fit_mode = false;
+        let overflows_fit =
+            self.fit_mode && (content_w > viewport_w + 1.0 || content_h > viewport_h + 1.0);
+        if !overflows_fit {
+            self.fit_mode = false;
+        }
         self.pan_x += dx;
         self.pan_y += dy;
         self.clamp_pan(content_w, content_h, viewport_w, viewport_h);
+    }
+
+    /// Pans by `(dx, dy)` pixels (used for smooth 2D scroll-wheel / trackpad panning on wide
+    /// charts) and returns `true` if pan offset changed.
+    pub fn pan_by(
+        &mut self,
+        dx: f32,
+        dy: f32,
+        content_w: f32,
+        content_h: f32,
+        viewport_w: f32,
+        viewport_h: f32,
+    ) -> bool {
+        if !dx.is_finite() || !dy.is_finite() || (dx.abs() < 0.01 && dy.abs() < 0.01) {
+            return false;
+        }
+        let (prev_x, prev_y) = (self.pan_x, self.pan_y);
+        self.pan_x += dx;
+        self.pan_y += dy;
+        self.clamp_pan(content_w, content_h, viewport_w, viewport_h);
+        (self.pan_x - prev_x).abs() > 0.01 || (self.pan_y - prev_y).abs() > 0.01
     }
 
     /// Ends the active drag-to-pan gesture.
@@ -140,15 +165,40 @@ impl ZoomPanState {
 
     /// Clamps `pan_x` / `pan_y` so content can reach every edge without ever vanishing off-screen.
     pub fn clamp_pan(&mut self, content_w: f32, content_h: f32, viewport_w: f32, viewport_h: f32) {
-        if self.fit_mode || viewport_w <= 0.0 || viewport_h <= 0.0 {
+        if viewport_w <= 0.0 || viewport_h <= 0.0 {
             self.pan_x = 0.0;
             self.pan_y = 0.0;
             return;
         }
-        let sw = content_w.max(1.0) * self.zoom;
-        let sh = content_h.max(1.0) * self.zoom;
-        let max_x = ((sw - viewport_w).max(0.0) * 0.5 + viewport_w * 0.25).max(0.0);
-        let max_y = ((sh - viewport_h).max(0.0) * 0.5 + viewport_h * 0.25).max(0.0);
+        let sw = if self.fit_mode {
+            content_w.max(1.0)
+        } else {
+            content_w.max(1.0) * self.zoom
+        };
+        let sh = if self.fit_mode {
+            content_h.max(1.0)
+        } else {
+            content_h.max(1.0) * self.zoom
+        };
+        if self.fit_mode && sw <= viewport_w + 1.0 && sh <= viewport_h + 1.0 {
+            self.pan_x = 0.0;
+            self.pan_y = 0.0;
+            return;
+        }
+        let pad_x = if self.fit_mode {
+            24.0
+        } else {
+            viewport_w * 0.25
+        };
+        let pad_y = if self.fit_mode {
+            24.0
+        } else {
+            viewport_h * 0.25
+        };
+        let max_x =
+            ((sw - viewport_w).max(0.0) * 0.5 + if sw > viewport_w { pad_x } else { 0.0 }).max(0.0);
+        let max_y =
+            ((sh - viewport_h).max(0.0) * 0.5 + if sh > viewport_h { pad_y } else { 0.0 }).max(0.0);
         self.pan_x = self.pan_x.clamp(-max_x, max_x);
         self.pan_y = self.pan_y.clamp(-max_y, max_y);
     }

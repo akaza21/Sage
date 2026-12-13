@@ -20,6 +20,7 @@ use gpui::{
 use crate::state::WorkbenchState;
 
 use self::ansi::extract_visible_text;
+pub use self::pty::TerminalProjectAuthority;
 use self::session::TerminalTab;
 use self::vt_keys::{
     encode_keystroke_with_mode, is_copy_shortcut, is_paste_shortcut, is_toggle_dock_shortcut,
@@ -34,6 +35,7 @@ const DEFAULT_ROWS: u16 = 12;
 pub struct TerminalDock {
     pub(super) state: Entity<WorkbenchState>,
     pub(super) focus_handle: FocusHandle,
+    pub(super) project_authority: TerminalProjectAuthority,
     sessions: Vec<TerminalTab>,
     pub(super) active_tab_id: Option<usize>,
     pub(super) status_note: Option<String>,
@@ -68,10 +70,28 @@ impl TerminalDock {
         let focus_sub = cx.on_focus(&focus_handle, window, |_, _, cx| cx.notify());
         let blur_sub = cx.on_blur(&focus_handle, window, |_, _, cx| cx.notify());
         let state_sub = cx.observe(&state, |this, state, cx| {
-            let (terminal_open, has_pending_cmd) = {
+            let (terminal_open, has_pending_cmd, active_pid, runtime) = {
                 let snap = state.read(cx);
-                (snap.terminal_open, snap.pending_terminal_command.is_some())
+                let pid = snap
+                    .active_project
+                    .as_ref()
+                    .filter(|p| !p.roots.is_empty())
+                    .map(|p| p.id.clone());
+                (
+                    snap.terminal_open,
+                    snap.pending_terminal_command.is_some(),
+                    pid,
+                    snap.runtime.clone(),
+                )
             };
+            if let Some((next_project, next_gen)) =
+                this.project_authority.sync_project(active_pid.as_deref())
+            {
+                let _ = runtime.terminals().project_changed(&next_project, next_gen);
+                this.sessions.clear();
+                this.active_tab_id = None;
+                this.spawning = false;
+            }
             if has_pending_cmd {
                 let taken = state.update(cx, |s, _| s.pending_terminal_command.take());
                 if let Some(pending) = taken {
@@ -88,10 +108,19 @@ impl TerminalDock {
             cx.notify();
         });
 
-        let was_open = state.read(cx).terminal_open;
+        let (was_open, initial_pid) = {
+            let snap = state.read(cx);
+            let pid = snap
+                .active_project
+                .as_ref()
+                .filter(|p| !p.roots.is_empty())
+                .map(|p| p.id.clone());
+            (snap.terminal_open, pid)
+        };
         Self {
             state,
             focus_handle,
+            project_authority: TerminalProjectAuthority::new(initial_pid.as_deref()),
             sessions: Vec::new(),
             active_tab_id: None,
             status_note: None,

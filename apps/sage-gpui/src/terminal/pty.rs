@@ -1,7 +1,7 @@
 //! Tokio PTY bridge between `sage_terminal::TerminalSessionPort` and GPUI `TerminalDock`.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId, SageRootId};
 use sage_project::ProjectRootAuthority;
@@ -17,6 +17,81 @@ const OUTPUT_CHANNEL_CAP: usize = 64;
 const COMMAND_CHANNEL_CAP: usize = 64;
 pub(super) const HOME_TERMINAL_PROJECT_ID: &str = "sage-home-terminal";
 const HOME_TERMINAL_ROOT_ID: &str = "sage-home-root";
+
+/// Shared active-project & generation guard enforced by `GpuiTerminalAuthority::lock_project`.
+#[derive(Clone, Debug)]
+pub struct TerminalProjectAuthority {
+    inner: Arc<Mutex<(String, u64)>>,
+}
+
+impl TerminalProjectAuthority {
+    pub fn new(initial_project_id: Option<&str>) -> Self {
+        let project = initial_project_id
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(HOME_TERMINAL_PROJECT_ID)
+            .to_owned();
+        Self {
+            inner: Arc::new(Mutex::new((project, 0))),
+        }
+    }
+
+    /// Updates the active project, bumping the generation when the project changes.
+    /// Returns `Some((project, generation))` when a switch occurred.
+    pub fn sync_project(
+        &self,
+        next_project_id: Option<&str>,
+    ) -> Option<(SageProjectId, ProjectGeneration)> {
+        let target = next_project_id
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(HOME_TERMINAL_PROJECT_ID);
+        let mut guard = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if guard.0 == target {
+            return None;
+        }
+        guard.0 = target.to_owned();
+        guard.1 = guard.1.saturating_add(1);
+        let pid = SageProjectId::parse(guard.0.clone()).ok()?;
+        let generation = ProjectGeneration::new(guard.1).ok()?;
+        Some((pid, generation))
+    }
+
+    pub fn current_scope(&self) -> Result<TerminalScope, TerminalError> {
+        let guard = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let project =
+            SageProjectId::parse(guard.0.clone()).map_err(|_| TerminalError::InvalidScope)?;
+        let generation =
+            ProjectGeneration::new(guard.1).map_err(|_| TerminalError::InvalidScope)?;
+        Ok(TerminalScope {
+            project,
+            generation,
+            chat: None,
+        })
+    }
+
+    pub fn authorize(
+        &self,
+        project: &SageProjectId,
+        generation: ProjectGeneration,
+    ) -> Result<(), TerminalError> {
+        let guard = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let expected_gen =
+            ProjectGeneration::new(guard.1).map_err(|_| TerminalError::InvalidScope)?;
+        if guard.0 == project.as_str() && expected_gen == generation {
+            Ok(())
+        } else {
+            Err(TerminalError::InvalidScope)
+        }
+    }
+}
 
 fn resolve_home_dir(fallback: &std::path::Path) -> std::path::PathBuf {
     #[cfg(windows)]
@@ -57,6 +132,7 @@ enum PtyCommand {
 pub(super) struct PtyClient {
     tx: mpsc::Sender<PtyCommand>,
     runtime: BackendRuntime,
+    authority: TerminalProjectAuthority,
     scope: TerminalScope,
     handle: TerminalHandle,
     closed: Arc<AtomicBool>,
@@ -65,34 +141,31 @@ pub(super) struct PtyClient {
 impl PtyClient {
     pub(super) fn spawn(
         runtime: BackendRuntime,
+        authority: TerminalProjectAuthority,
         scope: TerminalScope,
         handle: TerminalHandle,
     ) -> Self {
         let (tx, mut rx) = mpsc::channel(COMMAND_CHANNEL_CAP);
         let worker_runtime = runtime.clone();
+        let worker_authority = authority.clone();
         let worker_scope = scope.clone();
         runtime.tokio_handle().spawn(async move {
-            let authority = GpuiTerminalAuthority {
+            let auth = GpuiTerminalAuthority {
                 runtime: worker_runtime.clone(),
+                authority: worker_authority,
             };
             while let Some(cmd) = rx.recv().await {
                 match cmd {
                     PtyCommand::Write(bytes) => {
-                        write_bytes_chunked(
-                            &worker_runtime,
-                            &authority,
-                            &worker_scope,
-                            handle,
-                            bytes,
-                        )
-                        .await;
+                        write_bytes_chunked(&worker_runtime, &auth, &worker_scope, handle, bytes)
+                            .await;
                     }
                     PtyCommand::Resize { cols, rows } => {
                         let cols = cols.clamp(1, MAX_COLUMNS);
                         let rows = rows.clamp(1, MAX_ROWS);
                         let _ = worker_runtime
                             .terminals()
-                            .resize(&authority, &worker_scope, handle, cols, rows)
+                            .resize(&auth, &worker_scope, handle, cols, rows)
                             .await;
                     }
                 }
@@ -101,6 +174,7 @@ impl PtyClient {
         Self {
             tx,
             runtime,
+            authority,
             scope,
             handle,
             closed: Arc::new(AtomicBool::new(false)),
@@ -129,13 +203,15 @@ impl PtyClient {
             return;
         }
         let runtime = self.runtime.clone();
+        let authority = self.authority.clone();
         let scope = self.scope.clone();
         let handle = self.handle;
         self.runtime.tokio_handle().spawn(async move {
-            let authority = GpuiTerminalAuthority {
+            let auth = GpuiTerminalAuthority {
                 runtime: runtime.clone(),
+                authority,
             };
-            let _ = runtime.terminals().close(&authority, &scope, handle).await;
+            let _ = runtime.terminals().close(&auth, &scope, handle).await;
         });
     }
 }
@@ -148,15 +224,20 @@ impl Drop for PtyClient {
 
 struct GpuiTerminalAuthority {
     runtime: BackendRuntime,
+    authority: TerminalProjectAuthority,
 }
 
 impl TerminalAuthority for GpuiTerminalAuthority {
     fn lock_project<'a>(
         &'a self,
-        _project: &'a SageProjectId,
-        _generation: ProjectGeneration,
+        project: &'a SageProjectId,
+        generation: ProjectGeneration,
     ) -> TerminalAuthorityFuture<'a, ProjectLeaseGuard<'a>> {
-        Box::pin(async move { Ok(Box::new(()) as ProjectLeaseGuard<'a>) })
+        let auth = self.authority.clone();
+        Box::pin(async move {
+            auth.authorize(project, generation)?;
+            Ok(Box::new(()) as ProjectLeaseGuard<'a>)
+        })
     }
 
     fn resolve_launch_root<'a>(
@@ -164,9 +245,11 @@ impl TerminalAuthority for GpuiTerminalAuthority {
         scope: &'a TerminalScope,
     ) -> TerminalAuthorityFuture<'a, (ProjectLeaseGuard<'a>, ProjectRootAuthority)> {
         let runtime = self.runtime.clone();
+        let auth = self.authority.clone();
         let project_id = scope.project.clone();
         let generation = scope.generation;
         Box::pin(async move {
+            auth.authorize(&project_id, generation)?;
             let workspace = if project_id.as_str() == HOME_TERMINAL_PROJECT_ID {
                 let home = resolve_home_dir(runtime.profile_dir());
                 sage_workspace::Workspace::open(project_id.as_str(), HOME_TERMINAL_ROOT_ID, &home)
@@ -197,6 +280,7 @@ impl TerminalAuthority for GpuiTerminalAuthority {
 
 pub(super) fn spawn_pty(
     runtime: BackendRuntime,
+    authority: TerminalProjectAuthority,
     scope: TerminalScope,
     cols: u16,
     rows: u16,
@@ -205,12 +289,13 @@ pub(super) fn spawn_pty(
     let rows = rows.clamp(1, MAX_ROWS);
     let (tx, rx) = mpsc::channel(1);
     runtime.tokio_handle().spawn(async move {
-        let authority = GpuiTerminalAuthority {
+        let auth = GpuiTerminalAuthority {
             runtime: runtime.clone(),
+            authority,
         };
         let res = runtime
             .terminals()
-            .create(&authority, &scope, cols, rows, None)
+            .create(&auth, &scope, cols, rows, None)
             .await
             .map(|created| SpawnedSession {
                 scope,
@@ -227,19 +312,21 @@ pub(super) fn spawn_pty(
 
 pub(super) fn spawn_output_reader(
     runtime: BackendRuntime,
+    authority: TerminalProjectAuthority,
     scope: TerminalScope,
     handle: TerminalHandle,
 ) -> mpsc::Receiver<PtyChunk> {
     let (tx, rx) = mpsc::channel(OUTPUT_CHANNEL_CAP);
     runtime.tokio_handle().spawn(async move {
-        let authority = GpuiTerminalAuthority {
+        let auth = GpuiTerminalAuthority {
             runtime: runtime.clone(),
+            authority,
         };
         let mut cursor = 0_u64;
         loop {
             match runtime
                 .terminals()
-                .read_output(&authority, &scope, handle, cursor, true)
+                .read_output(&auth, &scope, handle, cursor, true)
                 .await
             {
                 Ok(page) => {

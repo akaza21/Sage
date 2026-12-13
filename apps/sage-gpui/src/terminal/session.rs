@@ -5,13 +5,9 @@ use alacritty_terminal::event::VoidListener;
 use alacritty_terminal::term::Config as TermConfig;
 use alacritty_terminal::vte::ansi::Processor;
 use gpui::{Context, Task};
-use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId};
-use sage_terminal::TerminalScope;
 
 use super::ansi::{SCROLLBACK_HISTORY, TermDimensions};
-use super::pty::{
-    HOME_TERMINAL_PROJECT_ID, PtyChunk, PtyClient, SpawnedSession, spawn_output_reader, spawn_pty,
-};
+use super::pty::{PtyChunk, PtyClient, SpawnedSession, spawn_output_reader, spawn_pty};
 use super::{MAX_TERMINAL_TABS, TerminalDock};
 
 pub(super) struct TerminalTab {
@@ -31,32 +27,24 @@ impl TerminalDock {
         if self.spawning || self.sessions.len() >= MAX_TERMINAL_TABS {
             return;
         }
-        let (project_id_str, runtime) = {
-            let snap = self.state.read(cx);
-            let pid = snap
-                .active_project
-                .as_ref()
-                .filter(|p| !p.roots.is_empty())
-                .map(|p| p.id.clone())
-                .unwrap_or_else(|| HOME_TERMINAL_PROJECT_ID.to_owned());
-            (pid, snap.runtime.clone())
-        };
-        let Ok(project) = SageProjectId::parse(project_id_str) else {
+        let runtime = self.state.read(cx).runtime.clone();
+        let Ok(scope) = self.project_authority.current_scope() else {
             self.status_note = Some("Invalid active project identifier.".into());
             cx.notify();
             return;
-        };
-
-        let scope = TerminalScope {
-            project,
-            generation: ProjectGeneration::ZERO,
-            chat: None,
         };
         self.spawning = true;
         self.status_note = Some("Starting shell...".into());
         cx.notify();
 
-        let mut rx = spawn_pty(runtime, scope, self.viewport_cols, self.viewport_rows);
+        let authority = self.project_authority.clone();
+        let mut rx = spawn_pty(
+            runtime,
+            authority,
+            scope,
+            self.viewport_cols,
+            self.viewport_rows,
+        );
         cx.spawn(async move |weak, cx| {
             let result = rx.recv().await;
             let _ = weak.update(cx, |this, cx| {
@@ -94,12 +82,18 @@ impl TerminalDock {
         let term = Term::new(config, &dims, VoidListener);
 
         let runtime = self.state.read(cx).runtime.clone();
-        let pty = PtyClient::spawn(runtime.clone(), spawned.scope.clone(), spawned.handle);
+        let authority = self.project_authority.clone();
+        let pty = PtyClient::spawn(
+            runtime.clone(),
+            authority.clone(),
+            spawned.scope.clone(),
+            spawned.handle,
+        );
         if cols != spawned.cols || rows != spawned.rows {
             pty.resize(rows, cols);
         }
 
-        let mut rx = spawn_output_reader(runtime, spawned.scope, spawned.handle);
+        let mut rx = spawn_output_reader(runtime, authority, spawned.scope, spawned.handle);
         let reader_task = cx.spawn(async move |weak, cx| {
             while let Some(chunk) = rx.recv().await {
                 let keep = weak

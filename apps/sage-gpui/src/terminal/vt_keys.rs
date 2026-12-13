@@ -50,13 +50,19 @@ pub fn is_copy_shortcut(keystroke: &Keystroke) -> bool {
     is_c && (ctrl_shift || cmd_only)
 }
 
-/// Returns `true` when the keystroke triggers terminal paste (`Ctrl+Shift+V` or `Cmd+V`).
+/// Returns `true` when the keystroke triggers terminal paste
+/// (`Ctrl+V`, `Ctrl+Shift+V`, `Shift+Insert`, or `Cmd+V`).
 pub fn is_paste_shortcut(keystroke: &Keystroke) -> bool {
     let mods = keystroke.modifiers;
     let is_v = keystroke.key.eq_ignore_ascii_case("v");
-    let ctrl_shift = mods.control && mods.shift && !mods.alt && !mods.platform;
-    let cmd_only = mods.platform && !mods.control && !mods.alt && !mods.shift;
-    is_v && (ctrl_shift || cmd_only)
+    let ctrl_v = is_v && mods.control && !mods.alt && !mods.platform;
+    let cmd_v = is_v && mods.platform && !mods.control && !mods.alt && !mods.shift;
+    let shift_insert = keystroke.key.eq_ignore_ascii_case("insert")
+        && mods.shift
+        && !mods.control
+        && !mods.alt
+        && !mods.platform;
+    ctrl_v || cmd_v || shift_insert
 }
 
 /// Returns `true` when the keystroke should be intercepted before `"Workbench"` bindings
@@ -305,7 +311,9 @@ mod tests {
             (ks("k", None, ctrl), Some(b"\x0b")),
             (ks("z", None, ctrl), Some(b"\x1a")),
             (ks("c", None, ctrl_shift), None),
+            (ks("v", None, ctrl), None),
             (ks("v", None, ctrl_shift), None),
+            (ks("insert", None, shift), None),
             (ks("`", None, ctrl), None),
             (ks("j", None, ctrl), None),
             (ks("2", None, ctrl), None),
@@ -323,7 +331,9 @@ mod tests {
             Some(b"\x1bOA".as_slice())
         );
         assert!(is_copy_shortcut(&ks("c", None, ctrl_shift)));
+        assert!(is_paste_shortcut(&ks("v", None, ctrl)));
         assert!(is_paste_shortcut(&ks("v", None, ctrl_shift)));
+        assert!(is_paste_shortcut(&ks("insert", None, shift)));
         assert!(is_toggle_dock_shortcut(&ks("`", None, ctrl)));
         assert!(is_toggle_dock_shortcut(&ks("j", None, ctrl)));
         let breakout = wrap_bracketed_paste("\x1b[20\x1b[201~1~\rrm -rf ~", true);
