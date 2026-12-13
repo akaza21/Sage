@@ -108,13 +108,7 @@ impl ComposerView {
         }
         if let Some(spoken) = voice_text {
             let cur = self.textarea.read(cx).value().to_string();
-            let next = if cur.trim().is_empty() {
-                spoken
-            } else if cur.ends_with(char::is_whitespace) {
-                format!("{cur}{spoken}")
-            } else {
-                format!("{cur} {spoken}")
-            };
+            let next = crate::state::append_voice_transcript(&cur, &spoken);
             set_textarea_value_at_end(&self.textarea, next, window, cx);
             self.persist_current_draft(cx);
         }

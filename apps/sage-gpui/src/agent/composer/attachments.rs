@@ -3,9 +3,9 @@
 use std::sync::Arc;
 
 use gpui::{
-    App, ClipboardEntry, Context, Entity, Image, ImageFormat, ImageSource, InteractiveElement as _,
-    IntoElement, Keystroke, ObjectFit, ParentElement, PathPromptOptions, SharedString,
-    StatefulInteractiveElement as _, Styled, StyledImage as _, div, img, px,
+    Context, Entity, Image, ImageFormat, ImageSource, InteractiveElement as _, IntoElement,
+    ObjectFit, ParentElement, PathPromptOptions, SharedString, StatefulInteractiveElement as _,
+    Styled, StyledImage as _, div, img, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Icon, IconName, Sizable as _, h_flex};
@@ -53,27 +53,6 @@ pub(super) fn prompt_and_load_attachment(
         });
     })
     .detach();
-}
-
-pub(super) fn clipboard_image_on_paste(ks: &Keystroke, cx: &App) -> Option<Image> {
-    let paste_chord = ks.key.eq_ignore_ascii_case("v")
-        && !ks.modifiers.alt
-        && !ks.modifiers.shift
-        && if cfg!(target_os = "macos") {
-            ks.modifiers.platform && !ks.modifiers.control
-        } else {
-            ks.modifiers.control && !ks.modifiers.platform
-        };
-    if !paste_chord {
-        return None;
-    }
-    cx.read_from_clipboard()?
-        .entries()
-        .iter()
-        .find_map(|e| match e {
-            ClipboardEntry::Image(img) => Some(img.clone()),
-            _ => None,
-        })
 }
 
 pub(super) fn attachment_from_clipboard_image(

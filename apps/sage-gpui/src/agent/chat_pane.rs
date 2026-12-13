@@ -11,6 +11,7 @@ mod header;
 mod images_strip;
 mod items;
 mod pane_ops;
+mod pending_turn;
 mod question_card;
 mod return_banner;
 mod rollup;
@@ -86,6 +87,7 @@ pub(super) struct ChatPane {
     pub(super) image_cache: HashMap<String, Option<Arc<Image>>>,
     pub(super) image_cache_order: VecDeque<String>,
     pub(super) shimmer_task: Option<Task<()>>,
+    pub(super) pending_shimmer_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -107,6 +109,7 @@ impl ChatPane {
             let snap = st.read(cx);
             if snap.window_mode != WorkbenchWindowMode::Agent {
                 this.shimmer_task = None;
+                this.pending_shimmer_task = None;
                 return;
             }
             let is_split =
@@ -173,6 +176,7 @@ impl ChatPane {
             image_cache: HashMap::new(),
             image_cache_order: VecDeque::new(),
             shimmer_task: None,
+            pending_shimmer_task: None,
             _subscriptions: vec![state_sub, find_sub, approval_sub],
         }
     }
@@ -237,27 +241,24 @@ impl Render for ChatPane {
             .get(self.find_match_idx)
             .map(|m| m.item_idx);
 
-        let has_live_work = {
+        let (has_live_turn, has_pending_send, has_loaded_turns) = {
             let s = self.state.read(cx);
-            s.window_mode == WorkbenchWindowMode::Agent
-                && chat_id
-                    .as_deref()
-                    .and_then(|id| s.chat_pages.get(id))
-                    .is_some_and(chat_has_live_work)
+            let in_agent = s.window_mode == WorkbenchWindowMode::Agent;
+            let chat_key = chat_id.as_deref().unwrap_or(crate::state::DRAFT_CHAT_KEY);
+            let loaded = chat_id.as_deref().and_then(|id| s.chat_pages.get(id));
+            let pending = s.pending_send_turns.contains_key(chat_key);
+            (
+                in_agent && loaded.is_some_and(chat_has_live_work),
+                in_agent && pending,
+                loaded.is_some_and(|l| !l.view.turns.is_empty()),
+            )
         };
-        self.sync_shimmer_timer(has_live_work, cx);
-        let shimmer_phase = if has_live_work {
+        self.sync_shimmer_timer(has_live_turn, cx);
+        pending_turn::sync_pending_shimmer_timer(self, has_pending_send, cx);
+        let shimmer_phase = if has_live_turn || has_pending_send {
             shimmer_phase_now()
         } else {
             0.0
-        };
-
-        let has_loaded_turns = {
-            let s = self.state.read(cx);
-            chat_id
-                .as_deref()
-                .and_then(|id| s.chat_pages.get(id))
-                .is_some_and(|l| !l.view.turns.is_empty())
         };
         let (
             palette,
@@ -338,7 +339,7 @@ impl Render for ChatPane {
         };
         let body: AnyElement = if let Some(sub) = active_sub {
             render_subagent_transcript_view(&sub, &parent_title, &self.state, &palette)
-        } else if has_loaded_turns {
+        } else if has_loaded_turns || has_pending_send {
             render_loaded_chat_body(
                 self,
                 &LoadedChatBodyProps {

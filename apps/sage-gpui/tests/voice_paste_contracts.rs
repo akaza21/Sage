@@ -1,0 +1,593 @@
+//! Black-box contract tests for Wave 2 Lane C (`send-voice-paste`):
+//!
+//! Contracts locked in:
+//! 1. 0ms `PendingSendTurn` creation on Enter/Send (both existing chat and `DRAFT_CHAT_KEY`),
+//!    flicker-free survival across intermediate empty `ProjectionChanged`, seamless reconciliation
+//!    without duplicate turn once persisted, `SendFailed` draft/attachment restore, and cold-start cancel.
+//! 2. Voice dictation speaking lifecycle: `Settings -> Voice` deep-link when models are missing,
+//!    live partial tracking, multi-utterance + flush-fallback insertion into Composer textarea and
+//!    `composer_drafts`, and clean `Cancel` discard.
+//! 3. `Ctrl+V` / `Paste` clipboard classification & live Composer paste: text and rich text+image
+//!    never swallowed, image-only attaches thumbnail chip without binary garbage, and unsupported
+//!    image formats emit a clear error toast instead of failing silently.
+
+use std::fs;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use gpui::{
+    AppContext as _, ClipboardEntry, ClipboardItem, ClipboardString, Focusable as _, Image,
+    ImageFormat, TestAppContext,
+};
+use sage_acp_protocol::contract::{
+    BoundedVec, EntityRevision, ProjectionRevision, RuntimeEpoch, SafeText, SageAgentSessionId,
+    SageChatId, SageItemId, SageProjectId, SageTurnId,
+};
+use sage_acp_protocol::intent::ImageMediaType;
+use sage_acp_protocol::lifecycle::{ItemLifecycle, TurnState};
+use sage_acp_store::{AcpChatPage, ItemContent, ItemOrigin, ItemProjection, TurnProjection};
+use sage_domain::harness::{HarnessDefinition, HarnessTransport};
+use sage_gpui::runtime::{BackendEvent, BackendRuntime};
+use sage_gpui::shell::WorkbenchView;
+use sage_gpui::state::{
+    ActiveOverlay, ClipboardPastePayload, ComposerAttachment, DRAFT_CHAT_KEY, LoadedChat,
+    PendingSendSnapshot, SettingsSection, WorkbenchState, append_voice_transcript,
+    classify_clipboard_paste, pending_turn_reconciled,
+};
+use sage_ui_model::ChatViewModelCache;
+use uuid::Uuid;
+
+/// Minimal valid 1x1 transparent PNG payload.
+const TINY_PNG: &[u8] = &[
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+    0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x60, 0x00, 0x02, 0x00,
+    0x00, 0x05, 0x00, 0x01, 0xE2, 0x26, 0x05, 0x9B, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44,
+    0xAE, 0x42, 0x60, 0x82,
+];
+
+fn temp_dir(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("sage-w2c-{tag}-{}", Uuid::new_v4()));
+    fs::create_dir_all(&dir).expect("create temp dir");
+    dir
+}
+
+fn stub_available_harness() -> HarnessDefinition {
+    HarnessDefinition {
+        id: "test-harness".into(),
+        name: "Test Harness".into(),
+        description: "Test".into(),
+        install_state: "available".into(),
+        source: "builtin".into(),
+        transport: HarnessTransport::Acp,
+        binding_id: Some("test-binding".into()),
+        account_model_discovery: false,
+        access_modes: Vec::new(),
+        version: Some("1.0.0".into()),
+        version_checking: false,
+        bound_version: Some("1.0.0".into()),
+        characterisation: None,
+        unavailable_reason: None,
+        sign_in: None,
+        brand: None,
+        update: None,
+        latest_version: None,
+        requires_project_root: false,
+        resolved_path: None,
+        binary_source: None,
+        install_command: None,
+        config_dir_env_var: None,
+    }
+}
+
+fn synthetic_page(pid: &str, cid: &str, turn_ids: &[&str]) -> AcpChatPage {
+    let proj_id = SageProjectId::parse(pid).unwrap();
+    let chat_id = SageChatId::parse(cid).unwrap();
+    let sid = SageAgentSessionId::parse("sess-1").unwrap();
+    let turns: Vec<TurnProjection> = turn_ids
+        .iter()
+        .enumerate()
+        .map(|(idx, tid)| {
+            let turn_id = SageTurnId::parse(*tid).unwrap();
+            let item = ItemProjection {
+                id: SageItemId::parse(format!("item-{tid}")).unwrap(),
+                project_id: proj_id.clone(),
+                chat_id: chat_id.clone(),
+                session_id: sid.clone(),
+                turn_id: turn_id.clone(),
+                runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+                ordinal: 1,
+                origin: ItemOrigin::Primary,
+                activity_id: None,
+                lifecycle: ItemLifecycle::Completed,
+                revision: EntityRevision::new(1).unwrap(),
+                created_at: 100 + idx as i64,
+                updated_at: 100 + idx as i64,
+                terminal_at: Some(100 + idx as i64),
+                tool_state: None,
+                content: ItemContent::UserPrompt {
+                    text: SafeText::new("text", "hello").unwrap(),
+                },
+            };
+            TurnProjection {
+                conversation_target: true,
+                attached_context: Vec::new(),
+                session_action: None,
+                command: None,
+                id: turn_id,
+                session_id: sid.clone(),
+                runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+                ordinal: (turn_ids.len() - idx) as u64,
+                state: TurnState::Running,
+                revision: EntityRevision::new(1).unwrap(),
+                created_at: 100 + idx as i64,
+                updated_at: 100 + idx as i64,
+                terminal_at: None,
+                usage: None,
+                terminal_reason: None,
+                items: BoundedVec::new("items", vec![item]).unwrap(),
+                activities: BoundedVec::new("activities", Vec::new()).unwrap(),
+                browser_operations: BoundedVec::new("browserOperations", Vec::new()).unwrap(),
+                browser_operations_collapsed: 0,
+                session_activities: Vec::new(),
+            }
+        })
+        .collect();
+    AcpChatPage {
+        session_config: None,
+        restored_session_config: None,
+        session_config_notice: None,
+        goal: sage_acp_core::GoalState::NoGoal,
+        usage: false,
+        session_surface: None,
+        project_id: proj_id,
+        chat_id,
+        title: SafeText::new("title", "Test Chat").unwrap(),
+        projection_revision: ProjectionRevision::new(1).unwrap(),
+        current_session_id: Some(sid),
+        sessions: BoundedVec::new("sessions", Vec::new()).unwrap(),
+        turns: BoundedVec::new("turns", turns).unwrap(),
+        next_cursor: None,
+        forked_from: None,
+        forked_from_turn_id: None,
+        imported_history: false,
+        child_projection_epoch: 0,
+        session_notices: Vec::new(),
+    }
+}
+
+fn loaded_chat(page: AcpChatPage) -> LoadedChat {
+    let mut cache = ChatViewModelCache::new();
+    let view = cache.apply_page(&page).clone();
+    LoadedChat { page, cache, view }
+}
+
+#[gpui::test]
+fn pending_send_turn_renders_at_0ms_reconciles_without_duplicates_and_supports_cancel(
+    cx: &mut TestAppContext,
+) {
+    let profile = temp_dir("pending-send-profile");
+    let repo = temp_dir("pending-send-repo");
+    let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let snap = runtime.create_project(&repo).expect("create project");
+    let pid = snap.project.expect("project").id;
+    let cid = runtime.create_chat(&pid).expect("create chat");
+
+    let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
+    state.update(cx, |s, cx| {
+        s.harnesses = vec![stub_available_harness()];
+        s.selected_harness_id = Some("test-harness".into());
+        s.select_chat(cid.clone(), cx);
+        s.composer_drafts
+            .insert(cid.clone(), "Explain the send pipeline".into());
+
+        let img_att = ComposerAttachment {
+            id: "att-1".into(),
+            label: "diagram.png".into(),
+            kind: "image".into(),
+            content: String::new(),
+            byte_len: TINY_PNG.len(),
+            image_media_type: Some(ImageMediaType::Png),
+            image_bytes: Some(TINY_PNG.to_vec()),
+            image_preview: Some(Arc::new(Image::from_bytes(
+                ImageFormat::Png,
+                TINY_PNG.to_vec(),
+            ))),
+        };
+        let res = s.dispatch_prompt_with_snapshot(
+            Some(cid.clone()),
+            "Explain the send pipeline".into(),
+            false,
+            vec![(ImageMediaType::Png, TINY_PNG.to_vec())],
+            Some(PendingSendSnapshot {
+                raw_draft: "Explain the send pipeline".into(),
+                attachments: vec![img_att],
+                chips: Vec::new(),
+            }),
+            cx,
+        );
+        assert_eq!(res.as_deref(), Ok(cid.as_str()));
+
+        // 0ms synchronous check: PendingSendTurn is populated immediately with image preview.
+        let pending = s
+            .pending_send_turns
+            .get(&cid)
+            .expect("PendingSendTurn must exist synchronously at 0ms");
+        assert!(pending.sending);
+        assert_eq!(pending.display_text, "Explain the send pipeline");
+        assert_eq!(pending.images.len(), 1);
+        assert_eq!(pending.images[0].label, "diagram.png");
+        assert!(pending.images[0].decoded.is_some());
+        assert_eq!(pending.baseline_turn_count, 0);
+        assert!(s.is_chat_busy(&cid));
+        assert!(!s.composer_drafts.contains_key(&cid));
+
+        // Intermediate session-start ProjectionChanged (still 0 turns) must NOT clear PendingSendTurn.
+        let empty_page = synthetic_page(&pid, &cid, &[]);
+        assert!(!pending_turn_reconciled(pending, &empty_page));
+        s.chat_pages.insert(cid.clone(), loaded_chat(empty_page));
+        assert!(!s.reconcile_pending_send_for_chat(&cid));
+        assert!(s.pending_send_turns.contains_key(&cid));
+
+        // Real persisted turn arrives: PendingSendTurn reconciles cleanly with zero duplicate.
+        let persisted_page = synthetic_page(&pid, &cid, &["turn-1"]);
+        assert!(pending_turn_reconciled(
+            s.pending_send_turns.get(&cid).unwrap(),
+            &persisted_page
+        ));
+        s.chat_pages
+            .insert(cid.clone(), loaded_chat(persisted_page));
+        assert!(s.reconcile_pending_send_for_chat(&cid));
+        assert!(!s.pending_send_turns.contains_key(&cid));
+        assert!(!s.pending_sends.contains_key(&cid));
+
+        // Cold-start cancel during follow-up send restores draft & clears PendingSendTurn calmly.
+        let followup = s.dispatch_prompt_with_snapshot(
+            Some(cid.clone()),
+            "Follow-up question".into(),
+            false,
+            Vec::new(),
+            None,
+            cx,
+        );
+        assert!(followup.is_ok());
+        assert!(s.pending_send_turns.contains_key(&cid));
+        // Clear cancellable_turn_id to simulate idle prior turn while cold-starting follow-up.
+        s.chat_pages.get_mut(&cid).unwrap().view.cancellable_turn_id = None;
+        s.cancel_active_send_or_turn(&cid, cx);
+        assert!(!s.pending_send_turns.contains_key(&cid));
+        assert_eq!(
+            s.restored_drafts.get(&cid).map(String::as_str),
+            Some("Follow-up question")
+        );
+        assert!(
+            s.toasts
+                .last()
+                .is_some_and(|t| !t.is_error && t.message.contains("Cancelled"))
+        );
+
+        // SendFailed clears PendingSendTurn, restores draft + attachments, and pushes error toast.
+        let failed_res = s.dispatch_prompt_with_snapshot(
+            Some(cid.clone()),
+            "Retry me".into(),
+            false,
+            Vec::new(),
+            Some(PendingSendSnapshot {
+                raw_draft: "Retry me".into(),
+                attachments: Vec::new(),
+                chips: Vec::new(),
+            }),
+            cx,
+        );
+        assert!(failed_res.is_ok());
+        s.restored_drafts.clear();
+        s.handle_backend_event(
+            BackendEvent::SendFailed {
+                chat_id: cid.clone(),
+                prompt: "Retry me".into(),
+                error: "Send failed: offline".into(),
+            },
+            cx,
+        );
+        assert!(!s.pending_send_turns.contains_key(&cid));
+        assert_eq!(
+            s.restored_drafts.get(&cid).map(String::as_str),
+            Some("Retry me")
+        );
+        assert!(s.toasts.last().is_some_and(|t| t.is_error));
+
+        // Sending directly from DRAFT_CHAT_KEY populates 0ms PendingSendTurn without blocking UI.
+        s.active_chat_id = None;
+        let draft_res = s.dispatch_prompt_with_snapshot(
+            None,
+            "Instant draft message".into(),
+            false,
+            Vec::new(),
+            None,
+            cx,
+        );
+        assert_eq!(draft_res.as_deref(), Ok(DRAFT_CHAT_KEY));
+        assert!(s.pending_send_turns.contains_key(DRAFT_CHAT_KEY));
+        assert!(s.is_chat_busy(DRAFT_CHAT_KEY));
+        s.cancel_active_send_or_turn(DRAFT_CHAT_KEY, cx);
+        assert!(!s.pending_send_turns.contains_key(DRAFT_CHAT_KEY));
+    });
+
+    let _ = fs::remove_dir_all(&profile);
+    let _ = fs::remove_dir_all(&repo);
+}
+
+#[gpui::test]
+fn voice_dictation_deep_links_voice_settings_and_inserts_transcript_into_draft(
+    cx: &mut TestAppContext,
+) {
+    cx.update(gpui_component::init);
+    let profile = temp_dir("voice-profile");
+    let repo = temp_dir("voice-repo");
+    let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let snap = runtime.create_project(&repo).expect("create project");
+    let pid = snap.project.expect("project").id;
+    let cid = runtime.create_chat(&pid).expect("create chat");
+
+    let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
+    let (window, vcx) = cx.add_window_view(|win, cx| WorkbenchView::new(state.clone(), win, cx));
+
+    // 1. Missing voice models deep-links directly to Settings -> Voice (not Appearance).
+    vcx.update(|_, cx| {
+        state.update(cx, |s, cx| {
+            s.select_chat(cid.clone(), cx);
+            s.start_or_toggle_voice_dictation(cid.clone(), cx);
+            assert_eq!(s.requested_settings_section, Some(SettingsSection::Voice));
+            assert_eq!(s.overlay, Some(ActiveOverlay::SettingsModal));
+            assert!(
+                s.toasts
+                    .last()
+                    .is_some_and(|t| t.message.contains("Settings -> Voice"))
+            );
+            s.overlay = None;
+            cx.notify();
+        });
+    });
+
+    // 2. Partial + multi-utterance final dictation inserts cleanly into textarea & persists draft.
+    assert_eq!(append_voice_transcript("", "  hello "), "hello");
+    assert_eq!(append_voice_transcript("hello", "world"), "hello world");
+    assert_eq!(append_voice_transcript("hello ", "world"), "hello world");
+
+    vcx.update(|_, cx| {
+        state.update(cx, |s, cx| {
+            s.voice_state.dictating_chat_id = Some(cid.clone());
+            s.handle_backend_event(
+                BackendEvent::VoiceDictationEvent {
+                    target_chat_id: cid.clone(),
+                    text: "refactor the".into(),
+                    is_final: false,
+                },
+                cx,
+            );
+            assert_eq!(s.voice_state.partial_text, "refactor the");
+
+            s.handle_backend_event(
+                BackendEvent::VoiceDictationEvent {
+                    target_chat_id: cid.clone(),
+                    text: "refactor the composer".into(),
+                    is_final: true,
+                },
+                cx,
+            );
+            s.handle_backend_event(
+                BackendEvent::VoiceDictationEvent {
+                    target_chat_id: cid.clone(),
+                    text: "and add tests".into(),
+                    is_final: true,
+                },
+                cx,
+            );
+        });
+    });
+    vcx.run_until_parked();
+
+    vcx.update(|_, cx| {
+        let ta = window.read(cx).primary_composer_textarea(cx);
+        assert_eq!(
+            ta.read(cx).value().as_ref(),
+            "refactor the composer and add tests"
+        );
+        assert_eq!(
+            state.read(cx).composer_drafts.get(&cid).map(String::as_str),
+            Some("refactor the composer and add tests")
+        );
+    });
+
+    // 3. Stop & Insert flush fallback preserves unfinalized partial when worker exits cleanly.
+    vcx.update(|_, cx| {
+        state.update(cx, |s, cx| {
+            s.voice_state.dictating_chat_id = Some(cid.clone());
+            s.handle_backend_event(
+                BackendEvent::VoiceDictationEvent {
+                    target_chat_id: cid.clone(),
+                    text: "right now".into(),
+                    is_final: false,
+                },
+                cx,
+            );
+            s.stop_voice_dictation_with_mode(true, cx);
+            s.handle_backend_event(BackendEvent::VoiceDictationEnded { error: None }, cx);
+        });
+    });
+    vcx.run_until_parked();
+    vcx.update(|_, cx| {
+        let ta = window.read(cx).primary_composer_textarea(cx);
+        assert_eq!(
+            ta.read(cx).value().as_ref(),
+            "refactor the composer and add tests right now"
+        );
+    });
+
+    // 4. Cancel discards unfinalized partial text without touching the draft.
+    vcx.update(|_, cx| {
+        state.update(cx, |s, cx| {
+            s.voice_state.dictating_chat_id = Some(cid.clone());
+            s.handle_backend_event(
+                BackendEvent::VoiceDictationEvent {
+                    target_chat_id: cid.clone(),
+                    text: "discard me".into(),
+                    is_final: false,
+                },
+                cx,
+            );
+            s.stop_voice_dictation_with_mode(false, cx);
+            s.handle_backend_event(BackendEvent::VoiceDictationEnded { error: None }, cx);
+        });
+    });
+    vcx.run_until_parked();
+    vcx.update(|_, cx| {
+        let ta = window.read(cx).primary_composer_textarea(cx);
+        assert_eq!(
+            ta.read(cx).value().as_ref(),
+            "refactor the composer and add tests right now"
+        );
+    });
+
+    let _ = fs::remove_dir_all(&profile);
+    let _ = fs::remove_dir_all(&repo);
+}
+
+#[gpui::test]
+fn composer_ctrl_v_paste_handles_text_rich_clipboard_and_images_cleanly(cx: &mut TestAppContext) {
+    cx.update(gpui_component::init);
+
+    // Table-driven clipboard classification contracts.
+    let png = Image::from_bytes(ImageFormat::Png, TINY_PNG.to_vec());
+    assert!(matches!(
+        classify_clipboard_paste(&ClipboardItem::new_string("hello paste".into())),
+        ClipboardPastePayload::Text(ref t) if t == "hello paste"
+    ));
+    let rich_text_and_img = ClipboardItem {
+        entries: vec![
+            ClipboardEntry::Image(png.clone()),
+            ClipboardEntry::String(ClipboardString::new("spreadsheet cell".into())),
+        ],
+    };
+    assert!(matches!(
+        classify_clipboard_paste(&rich_text_and_img),
+        ClipboardPastePayload::Text(ref t) if t == "spreadsheet cell"
+    ));
+    let empty_text_and_img = ClipboardItem {
+        entries: vec![
+            ClipboardEntry::String(ClipboardString::new(String::new())),
+            ClipboardEntry::Image(png.clone()),
+        ],
+    };
+    assert!(matches!(
+        classify_clipboard_paste(&empty_text_and_img),
+        ClipboardPastePayload::Image(_)
+    ));
+    let img_only = ClipboardItem {
+        entries: vec![ClipboardEntry::Image(png.clone())],
+    };
+    assert!(matches!(
+        classify_clipboard_paste(&img_only),
+        ClipboardPastePayload::Image(_)
+    ));
+    assert!(matches!(
+        classify_clipboard_paste(&ClipboardItem {
+            entries: Vec::new()
+        }),
+        ClipboardPastePayload::Empty
+    ));
+
+    // Live ComposerView Paste action integration via focused textarea.
+    let profile = temp_dir("paste-profile");
+    let repo = temp_dir("paste-repo");
+    let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let snap = runtime.create_project(&repo).expect("create project");
+    let pid = snap.project.expect("project").id;
+    let cid = runtime.create_chat(&pid).expect("create chat");
+
+    let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
+    state.update(cx, |s, cx| s.select_chat(cid.clone(), cx));
+    let (window, vcx) = cx.add_window_view(|win, cx| WorkbenchView::new(state.clone(), win, cx));
+    vcx.run_until_parked();
+
+    // 1. Plain text Paste registers in textarea and persists to composer_drafts immediately.
+    vcx.update(|win, cx| {
+        let ta = window.read(cx).primary_composer_textarea(cx);
+        let fh = ta.read(cx).focus_handle(cx);
+        win.focus(&fh, cx);
+        cx.write_to_clipboard(ClipboardItem::new_string("pasted from clipboard".into()));
+        win.dispatch_action(Box::new(gpui_component::input::Paste), cx);
+    });
+    vcx.run_until_parked();
+    vcx.update(|_, cx| {
+        let ta = window.read(cx).primary_composer_textarea(cx);
+        assert_eq!(ta.read(cx).value().as_ref(), "pasted from clipboard");
+        assert_eq!(
+            state.read(cx).composer_drafts.get(&cid).map(String::as_str),
+            Some("pasted from clipboard")
+        );
+        assert!(state.read(cx).attachments_for(&cid).is_empty());
+    });
+
+    // 2. Rich clipboard (text + image preview) pastes text and NEVER swallows it as an image.
+    vcx.update(|win, cx| {
+        cx.write_to_clipboard(ClipboardItem {
+            entries: vec![
+                ClipboardEntry::Image(png.clone()),
+                ClipboardEntry::String(ClipboardString::new(" + rich text".into())),
+            ],
+        });
+        win.dispatch_action(Box::new(gpui_component::input::Paste), cx);
+    });
+    vcx.run_until_parked();
+    vcx.update(|_, cx| {
+        let ta = window.read(cx).primary_composer_textarea(cx);
+        assert_eq!(
+            ta.read(cx).value().as_ref(),
+            "pasted from clipboard + rich text"
+        );
+        assert!(state.read(cx).attachments_for(&cid).is_empty());
+    });
+
+    // 3. Image-only clipboard attaches thumbnail chip without binary garbage in textarea.
+    vcx.update(|win, cx| {
+        cx.write_to_clipboard(ClipboardItem {
+            entries: vec![ClipboardEntry::Image(png.clone())],
+        });
+        win.dispatch_action(Box::new(gpui_component::input::Paste), cx);
+    });
+    vcx.run_until_parked();
+    vcx.update(|_, cx| {
+        let ta = window.read(cx).primary_composer_textarea(cx);
+        assert_eq!(
+            ta.read(cx).value().as_ref(),
+            "pasted from clipboard + rich text"
+        );
+        let atts = state.read(cx).attachments_for(&cid);
+        assert_eq!(atts.len(), 1);
+        assert_eq!(atts[0].label, "pasted-image.png");
+        assert!(atts[0].image_preview.is_some());
+    });
+
+    // 4. Unsupported clipboard image format emits an explicit error toast (no silent failure).
+    vcx.update(|win, cx| {
+        let bad_gif = Image::from_bytes(ImageFormat::Gif, b"GIF89a".to_vec());
+        cx.write_to_clipboard(ClipboardItem {
+            entries: vec![ClipboardEntry::Image(bad_gif)],
+        });
+        win.dispatch_action(Box::new(gpui_component::input::Paste), cx);
+    });
+    vcx.run_until_parked();
+    vcx.update(|_, cx| {
+        assert!(
+            state
+                .read(cx)
+                .toasts
+                .last()
+                .is_some_and(|t| t.is_error && t.message.contains("Unsupported clipboard image"))
+        );
+    });
+
+    let _ = fs::remove_dir_all(&profile);
+    let _ = fs::remove_dir_all(&repo);
+}

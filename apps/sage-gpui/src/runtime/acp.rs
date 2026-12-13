@@ -1,5 +1,8 @@
 //! ACP harness session lifecycle, prompt dispatch, cancel, and permission operations.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use sage_acp_core::{CommandMark, CommandSource, Prompt};
 use sage_acp_protocol::contract::{ClientIntentId, ProjectGeneration, SageChatId, SageProjectId};
 use sage_acp_protocol::intent::{BindingId, ModelId};
@@ -15,6 +18,9 @@ use super::model_discovery::{DirectProjectRoots, SendPromptRequest};
 use super::session_lifecycle::{SessionReusePlan, apply_session_model, plan_session_reuse};
 use super::turn_ops::{build_session_prompt, parse_slash_goal_action};
 use super::{BackendEvent, BackendRuntime};
+
+#[path = "pending_send_cancel.rs"]
+mod cancel_reg;
 
 impl BackendRuntime {
     pub fn models_for_harness(&self, harness_id: &str) -> Vec<ModelOption> {
@@ -40,11 +46,29 @@ impl BackendRuntime {
             .map_err(|err| AppError::InvalidRequest(err.to_string()))
     }
 
+    /// Cancels an in-flight cold-start `send_prompt_async` task for `chat_id` if one is running.
+    pub fn cancel_pending_send(&self, chat_id: &str) -> bool {
+        cancel_reg::cancel_in_flight_send(Arc::as_ptr(&self.inner) as usize, chat_id)
+    }
+
     /// Starts (if needed), activates, and dispatches a live user prompt turn to the selected harness.
     pub fn send_prompt_async(&self, req: SendPromptRequest) {
         let rt = self.clone();
-        self.inner.tokio.spawn(async move {
-            if let Err(err) = rt.send_prompt_inner(&req).await {
+        let rt_ptr = Arc::as_ptr(&self.inner) as usize;
+        let chat_id = req.chat_id.clone();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let cancel_task = Arc::clone(&cancelled);
+        let guard_cid = chat_id.clone();
+        let handle = self.inner.tokio.spawn(async move {
+            let _guard =
+                cancel_reg::InFlightSendGuard::new(rt_ptr, guard_cid, Arc::clone(&cancel_task));
+            if cancel_task.load(Ordering::Acquire) {
+                return;
+            }
+            if let Err(err) = rt.send_prompt_inner(&req, &cancel_task).await {
+                if cancel_task.load(Ordering::Acquire) {
+                    return;
+                }
                 tracing::warn!(
                     project_id = %req.project_id,
                     chat_id = %req.chat_id,
@@ -57,16 +81,21 @@ impl BackendRuntime {
                     prompt: req.prompt_text,
                     error: format!("Send failed: {err}"),
                 });
-            } else {
+            } else if !cancel_task.load(Ordering::Acquire) {
                 rt.emit(BackendEvent::ProjectionChanged {
                     project_id: req.project_id,
                     chat_id: req.chat_id,
                 });
             }
         });
+        cancel_reg::register_in_flight_send(rt_ptr, chat_id, cancelled, handle.abort_handle());
     }
 
-    async fn send_prompt_inner(&self, req: &SendPromptRequest) -> AppResult<()> {
+    async fn send_prompt_inner(
+        &self,
+        req: &SendPromptRequest,
+        cancelled: &AtomicBool,
+    ) -> AppResult<()> {
         self.sync_active_project_to_acp();
         let proj_id = SageProjectId::parse(&req.project_id)
             .map_err(|e| AppError::InvalidRequest(e.to_string()))?;
@@ -336,6 +365,9 @@ impl BackendRuntime {
             &req.prompt_text,
             &req.images,
         )?;
+        if cancelled.load(Ordering::Acquire) {
+            return Ok(());
+        }
         let intent = HostPromptIntent {
             command: PrepareTurnCommand {
                 project_id: owner.project_id,

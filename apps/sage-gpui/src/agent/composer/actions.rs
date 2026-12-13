@@ -1,14 +1,17 @@
 //! Draft submission, attachment loading, slash-command routing, and cancel actions for `ComposerView`.
 
+use std::path::PathBuf;
+
 use gpui::{Context, Window};
 
+use super::attachment_io::read_bounded_attachment;
 use super::attachments::{attachment_from_clipboard_image, prompt_and_load_attachment};
 use super::dispatch::{execute_send_or_queue, execute_slash_action};
 use super::inline_popovers::SlashAction;
 use super::queued::replace_mention_in_draft;
 use super::{ComposerPopover, ComposerView, ModelFlyout};
 use crate::agent::resolve_slot_chat_id;
-use crate::state::DRAFT_CHAT_KEY;
+use crate::state::{DRAFT_CHAT_KEY, MAX_ATTACHMENTS};
 
 impl ComposerView {
     pub(super) fn toggle_plan_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -60,6 +63,56 @@ impl ComposerView {
                     Err(err) => {
                         s.push_toast(err, true);
                         cx.notify();
+                    }
+                });
+            });
+        })
+        .detach();
+        true
+    }
+
+    pub(super) fn attach_clipboard_files(
+        &mut self,
+        paths: Vec<PathBuf>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if paths.is_empty() {
+            return false;
+        }
+        let jobs: Vec<(String, String, PathBuf)> = self.state.update(cx, |s, _| {
+            let key =
+                resolve_slot_chat_id(s, self.slot).unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
+            let remaining = MAX_ATTACHMENTS.saturating_sub(s.attachments_for(&key).len());
+            paths
+                .into_iter()
+                .take(remaining.max(1))
+                .map(|path| (key.clone(), s.next_attachment_id(), path))
+                .collect()
+        });
+        let st = self.state.clone();
+        cx.spawn(async move |_, cx| {
+            let loaded = cx
+                .background_executor()
+                .spawn(async move {
+                    jobs.into_iter()
+                        .map(|(key, id, path)| (key, read_bounded_attachment(id, path)))
+                        .collect::<Vec<_>>()
+                })
+                .await;
+            cx.update(|cx| {
+                st.update(cx, |s, cx| {
+                    for (key, res) in loaded {
+                        match res {
+                            Ok(att) => {
+                                if !s.push_attachment(&key, att, cx) {
+                                    break;
+                                }
+                            }
+                            Err(err) => {
+                                s.push_toast(err, true);
+                                cx.notify();
+                            }
+                        }
                     }
                 });
             });
@@ -151,9 +204,9 @@ impl ComposerView {
 
     pub(super) fn cancel_active_turn(&mut self, cx: &mut Context<Self>) {
         self.state.update(cx, |s, cx| {
-            if let Some(cid) = resolve_slot_chat_id(s, self.slot) {
-                s.cancel_turn_for_chat(&cid, cx);
-            }
+            let key =
+                resolve_slot_chat_id(s, self.slot).unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
+            s.cancel_active_send_or_turn(&key, cx);
         });
     }
 }
