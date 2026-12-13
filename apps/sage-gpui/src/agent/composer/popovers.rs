@@ -240,6 +240,7 @@ pub(super) fn render_access_popover(
         div()
             .px(px(10.0))
             .py(px(6.0))
+            .whitespace_normal()
             .text_size(px(12.0))
             .text_color(palette.text_muted)
             .child(format!("How should {harness_name} actions be approved?")),
@@ -258,7 +259,7 @@ pub(super) fn render_access_popover(
             .into_any_element();
     }
 
-    for cap in admitted {
+    for (idx, cap) in admitted.iter().enumerate() {
         let is_sel = cap.id == current_mode;
         let is_full = cap.id == SessionAccessMode::FullAccess;
         let cap_id = cap.id;
@@ -266,6 +267,15 @@ pub(super) fn render_access_popover(
         let st = state.clone();
         let comp = composer.clone();
         let ckey = chat_key.to_owned();
+        if is_full && idx > 0 {
+            pop = pop.child(
+                div()
+                    .h(px(1.0))
+                    .mx(px(8.0))
+                    .my(px(4.0))
+                    .bg(palette.hairline),
+            );
+        }
         pop = pop.child(
             h_flex()
                 .id(SharedString::from(format!("acc-{slot_tag}-{key}")))
@@ -273,9 +283,15 @@ pub(super) fn render_access_popover(
                 .py(px(8.0))
                 .gap(px(10.0))
                 .items_start()
-                .rounded(px(9.0))
+                .rounded(px(8.0))
                 .cursor_pointer()
-                .when(is_sel, |d| d.bg(palette.fill_soft))
+                .when(is_sel, |d| {
+                    d.bg(if is_full {
+                        palette.warning.opacity(0.12)
+                    } else {
+                        palette.fill_soft
+                    })
+                })
                 .hover(move |s| s.bg(hover))
                 .on_click(move |_, win, cx| {
                     if is_full && !is_sel {
@@ -291,7 +307,7 @@ pub(super) fn render_access_popover(
                     comp.update(cx, |c, cx| c.close_popover(win, cx));
                 })
                 .child(
-                    div().pt(px(2.0)).child(
+                    div().flex_shrink_0().pt(px(2.0)).child(
                         Icon::new(access_mode_icon(cap_id))
                             .size(px(14.0))
                             .text_color(if is_full {
@@ -307,11 +323,14 @@ pub(super) fn render_access_popover(
                     v_flex()
                         .flex_1()
                         .min_w_0()
-                        .gap(px(1.0))
+                        .gap(px(2.0))
                         .child(
                             div()
                                 .w_full()
+                                .min_w_0()
+                                .whitespace_normal()
                                 .text_size(px(13.0))
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(if is_full {
                                     palette.warning
                                 } else {
@@ -322,18 +341,24 @@ pub(super) fn render_access_popover(
                         .child(
                             div()
                                 .w_full()
+                                .min_w_0()
                                 .whitespace_normal()
                                 .text_size(px(11.5))
+                                .line_height(px(16.0))
                                 .text_color(palette.text_muted)
                                 .child(cap.description.clone()),
                         ),
                 )
                 .when(is_sel, |row| {
                     row.child(
-                        div().pt(px(2.0)).child(
+                        div().flex_shrink_0().pt(px(2.0)).child(
                             Icon::new(IconName::Check)
                                 .size(px(12.0))
-                                .text_color(palette.accent),
+                                .text_color(if is_full {
+                                    palette.warning
+                                } else {
+                                    palette.accent
+                                }),
                         ),
                     )
                 }),

@@ -11,14 +11,13 @@ use sage_domain::harness::HarnessBrand;
 use sage_workbench_store::TranscriptDisplayPrefs;
 
 use super::ChatPane;
-use super::display_prefs::{
-    default_shell_expanded, default_tool_group_expanded, resolve_disclosure, toggle_disclosure,
-};
-use super::format::{ToolRunGroup, format_work_duration};
+use super::display_prefs::{default_tool_group_expanded, resolve_disclosure, toggle_disclosure};
+use super::format::{ToolRunGroup, format_work_duration, is_mcp_tool_label};
 use super::rollup::{family_icon, group_summary_label};
 use super::shell_card::{ShellRowProps, render_shell_row};
 use super::shimmer::render_shimmer_text;
 use super::subagent_view::{SubagentRowProps, render_subagent_row};
+use super::tool_detail::default_tool_expanded;
 use super::tool_extra::{render_switch_mode_row, render_think_row, resolve_subagent_child_binding};
 use super::tool_net_rows::{render_mcp_row, render_other_row, render_web_row};
 use super::tool_rows::{
@@ -71,9 +70,15 @@ pub(super) fn render_tool_item(
     let ended_at = item.terminal_at.unwrap_or(item.updated_at);
     let tool_state = item.tool_state;
     let env = ToolRowEnv {
+        slot_tag,
+        item_id,
         tool_state,
+        input_summary,
         output_summary,
+        detail_expanded: shell_expanded,
+        detail_default_expanded: shell_default_expanded,
         shimmer_phase,
+        pane,
         state,
         palette,
     };
@@ -126,6 +131,7 @@ pub(super) fn render_tool_item(
                 slot_tag,
                 item_id,
                 label: effective_shell_label(label.as_str(), input_summary),
+                input_summary,
                 summary: summary.as_ref().map(|s| s.as_str()),
                 output_summary,
                 exit_code: *exit_code,
@@ -250,6 +256,7 @@ pub(super) fn render_tool_item(
         } => {
             let out = opt_str(summary).or(output_summary);
             if raw_kind.is_none()
+                && !is_mcp_tool_label(label.as_str())
                 && input_summary.is_none_or(|s| s.trim().is_empty())
                 && out.is_none_or(|s| s.trim().is_empty())
                 && !is_tool_live(tool_state)
@@ -288,7 +295,8 @@ pub(super) fn render_tool_group(
         } = &item.content
         {
             let sh_key = format!("{slot_tag}-sh-{}", item.id.as_str());
-            let sh_default = default_shell_expanded(ctx.transcript_display);
+            let sh_default =
+                default_tool_expanded(presentation, item.tool_state, ctx.transcript_display);
             let sh_open = resolve_disclosure(&pane_ref.shell_overrides, &sh_key, sh_default);
             render_tool_item(
                 &ToolItemProps {

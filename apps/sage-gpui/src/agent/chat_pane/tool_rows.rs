@@ -10,8 +10,11 @@ use sage_acp_protocol::intent::SafeResourceLocation;
 use sage_acp_protocol::lifecycle::ToolState;
 use sage_domain::resource::ResourceRef;
 
+use super::ChatPane;
+use super::display_prefs::toggle_disclosure;
 use super::shimmer::render_shimmer_text;
-use super::tool_extra::{extract_resources, render_extra_resources, render_tool_output_summary};
+use super::tool_detail::{format_file_tool_display, render_io_chevron, render_tool_io_drawer};
+use super::tool_extra::{extract_resources, render_extra_resources};
 use crate::state::WorkbenchState;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 
@@ -59,11 +62,23 @@ pub(super) fn shimmer_glow(palette: &SagePalette) -> Hsla {
 }
 
 pub(super) struct ToolRowEnv<'a> {
+    pub slot_tag: &'a str,
+    pub item_id: &'a str,
     pub tool_state: Option<ToolState>,
+    pub input_summary: Option<&'a str>,
     pub output_summary: Option<&'a str>,
+    pub detail_expanded: bool,
+    pub detail_default_expanded: bool,
     pub shimmer_phase: f32,
+    pub pane: &'a Entity<ChatPane>,
     pub state: &'a Entity<WorkbenchState>,
     pub palette: &'a SagePalette,
+}
+
+impl ToolRowEnv<'_> {
+    pub(super) fn toggle_key(&self) -> String {
+        format!("{}-sh-{}", self.slot_tag, self.item_id)
+    }
 }
 
 fn render_file_tool_row(
@@ -80,6 +95,14 @@ fn render_file_tool_row(
     let failed = env.tool_state == Some(ToolState::Failed);
     let hover = env.palette.row_hover;
     let (peek_st, peek_res) = (env.state.clone(), first_res.clone());
+    let has_io = env.input_summary.is_some_and(|s| !s.trim().is_empty())
+        || env.output_summary.is_some_and(|s| !s.trim().is_empty());
+    let (row_toggle_pane, row_toggle_key, default_open) = (
+        env.pane.clone(),
+        env.toggle_key(),
+        env.detail_default_expanded,
+    );
+    let row_toggles = first_res.is_none() && has_io;
     let base_color = if failed {
         env.palette.danger
     } else if live {
@@ -101,6 +124,16 @@ fn render_file_tool_row(
                     if let Some(res) = peek_res.clone() {
                         peek_st.update(cx, |s, cx| s.peek_file_in_right_pane(res, cx));
                     }
+                })
+        })
+        .when(row_toggles, |r| {
+            r.cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .on_click(move |_, _, cx| {
+                    row_toggle_pane.update(cx, |this, cx| {
+                        toggle_disclosure(&mut this.shell_overrides, &row_toggle_key, default_open);
+                        cx.notify();
+                    });
                 })
         })
         .child(Icon::new(icon).size(px(12.5)).text_color(icon_color))
@@ -128,11 +161,12 @@ fn render_file_tool_row(
                     .text_color(env.palette.text_dim)
                     .child(format!("+{} more", extras.len())),
             )
+        })
+        .when(has_io, |r| {
+            r.child(render_io_chevron(&id, env, first_res.is_some()))
         });
-    let err_sum = failed
-        .then_some(env.output_summary.filter(|s| !s.trim().is_empty()))
-        .flatten();
-    if extras.is_empty() && err_sum.is_none() {
+    let show_drawer = has_io && env.detail_expanded;
+    if extras.is_empty() && !show_drawer {
         return row.into_any_element();
     }
     v_flex()
@@ -141,8 +175,13 @@ fn render_file_tool_row(
         .when(!extras.is_empty(), |col| {
             col.child(render_extra_resources(&id, extras, env.state, env.palette))
         })
-        .when_some(err_sum, |col, sum| {
-            col.child(render_tool_output_summary(sum, true, env.palette))
+        .when(show_drawer, |col| {
+            col.child(render_tool_io_drawer(
+                env.input_summary,
+                env.output_summary,
+                failed,
+                env.palette,
+            ))
         })
         .into_any_element()
 }
@@ -155,11 +194,12 @@ pub(super) fn render_read_row(
 ) -> AnyElement {
     let all_res = extract_resources(resources);
     let live = is_tool_live(env.tool_state);
-    let display = match all_res.first().map(|r| r.relative_path.as_str()) {
-        Some(path) if live => format!("Reading {path}"),
-        Some(path) => format!("Read {path}"),
-        None => format_file_label(label, if live { "Reading" } else { "Read" }),
-    };
+    let display = format_file_tool_display(
+        label,
+        if live { "Reading" } else { "Read" },
+        resources,
+        env.input_summary,
+    );
     let icon_color = match env.tool_state {
         Some(ToolState::InProgress | ToolState::Pending) => env.palette.accent,
         Some(ToolState::Failed) => env.palette.danger,
@@ -178,11 +218,12 @@ pub(super) fn render_edit_row(
     let (verb, live_verb) = verbs;
     let all_res = extract_resources(resources);
     let live = is_tool_live(env.tool_state);
-    let display = match all_res.first().map(|r| r.relative_path.as_str()) {
-        Some(path) if live => format!("{live_verb} {path}"),
-        Some(path) => format!("{verb} {path}"),
-        None => format_file_label(label, if live { live_verb } else { verb }),
-    };
+    let display = format_file_tool_display(
+        label,
+        if live { live_verb } else { verb },
+        resources,
+        env.input_summary,
+    );
     let icon_color = match env.tool_state {
         Some(ToolState::InProgress | ToolState::Pending) => env.palette.accent,
         Some(ToolState::Completed) => env.palette.success,
@@ -200,51 +241,27 @@ pub(super) fn render_image_view_row(
 ) -> AnyElement {
     let all_res = extract_resources(resources);
     let live = is_tool_live(env.tool_state);
-    let display = match all_res.first().map(|r| r.relative_path.as_str()) {
-        Some(path) if live => format!("Viewing {path}"),
-        Some(path) => format!("Viewed {path}"),
-        None if !label.trim().is_empty() => label.to_owned(),
-        None if live => "Viewing image".to_owned(),
-        None => "Viewed image".to_owned(),
+    let fallback_label = if label.trim().is_empty() {
+        if live {
+            "Viewing image"
+        } else {
+            "Viewed image"
+        }
+    } else {
+        label
     };
+    let display = format_file_tool_display(
+        fallback_label,
+        if live { "Viewing" } else { "Viewed" },
+        resources,
+        env.input_summary,
+    );
     let icon_color = match env.tool_state {
         Some(ToolState::InProgress | ToolState::Pending) => env.palette.accent,
         Some(ToolState::Failed) => env.palette.danger,
         _ => env.palette.text_muted,
     };
     render_file_tool_row(id, AssetIcon::Images, icon_color, &display, &all_res, env)
-}
-
-fn format_file_label(label: &str, verb: &str) -> String {
-    let trimmed = label.trim();
-    if trimmed.is_empty() {
-        return verb.to_owned();
-    }
-    let lower = trimmed.to_ascii_lowercase();
-    let has_verb = [
-        "read ",
-        "reading ",
-        "edit ",
-        "edited ",
-        "editing ",
-        "write ",
-        "wrote ",
-        "writing ",
-        "created ",
-        "delete ",
-        "deleted ",
-        "deleting ",
-        "move ",
-        "moved ",
-        "moving ",
-    ]
-    .iter()
-    .any(|prefix| lower.starts_with(prefix));
-    if has_verb {
-        trimmed.to_owned()
-    } else {
-        format!("{verb} {trimmed}")
-    }
 }
 
 pub(super) fn render_search_row(
@@ -281,6 +298,14 @@ pub(super) fn render_search_row(
         palette.text_body
     };
 
+    let has_io = env.input_summary.is_some_and(|s| !s.trim().is_empty())
+        || env.output_summary.is_some_and(|s| !s.trim().is_empty());
+    let (row_toggle_pane, row_toggle_key, default_open) = (
+        env.pane.clone(),
+        env.toggle_key(),
+        env.detail_default_expanded,
+    );
+    let row_toggles = first_res.is_none() && has_io;
     let row = h_flex()
         .id(SharedString::from(id.clone()))
         .h(px(24.0))
@@ -295,6 +320,16 @@ pub(super) fn render_search_row(
                     if let Some(res) = peek_res.clone() {
                         peek_st.update(cx, |s, cx| s.peek_file_in_right_pane(res, cx));
                     }
+                })
+        })
+        .when(row_toggles, |r| {
+            r.cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .on_click(move |_, _, cx| {
+                    row_toggle_pane.update(cx, |this, cx| {
+                        toggle_disclosure(&mut this.shell_overrides, &row_toggle_key, default_open);
+                        cx.notify();
+                    });
                 })
         })
         .child(
@@ -332,11 +367,12 @@ pub(super) fn render_search_row(
                     .text_color(palette.text_dim)
                     .child(format!("{n} matches")),
             )
+        })
+        .when(has_io, |r| {
+            r.child(render_io_chevron(&id, env, first_res.is_some()))
         });
-    let err_sum = failed
-        .then_some(env.output_summary.filter(|s| !s.trim().is_empty()))
-        .flatten();
-    if extras.is_empty() && err_sum.is_none() {
+    let show_drawer = has_io && env.detail_expanded;
+    if extras.is_empty() && !show_drawer {
         return row.into_any_element();
     }
     v_flex()
@@ -345,8 +381,13 @@ pub(super) fn render_search_row(
         .when(!extras.is_empty(), |col| {
             col.child(render_extra_resources(&id, extras, env.state, palette))
         })
-        .when_some(err_sum, |col, sum| {
-            col.child(render_tool_output_summary(sum, true, palette))
+        .when(show_drawer, |col| {
+            col.child(render_tool_io_drawer(
+                env.input_summary,
+                env.output_summary,
+                failed,
+                palette,
+            ))
         })
         .into_any_element()
 }

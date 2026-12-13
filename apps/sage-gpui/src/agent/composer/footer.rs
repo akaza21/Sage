@@ -205,7 +205,11 @@ pub(super) fn render_composer_footer(
                 .rounded_full()
                 .bg(pill_bg)
                 .border_1()
-                .border_color(border_for(ComposerPopover::Access))
+                .border_color(if is_full_access {
+                    palette.warning.opacity(0.38)
+                } else {
+                    border_for(ComposerPopover::Access)
+                })
                 .when(active_turn, |b| b.opacity(0.45))
                 .when(!active_turn, |b| {
                     b.cursor_pointer().hover(move |s| s.bg(hover))

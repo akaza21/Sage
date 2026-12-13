@@ -19,7 +19,10 @@ use sage_acp_protocol::permissions::PermissionDecision;
 use super::ChatPane;
 pub use super::approval::build_user_input_answers;
 use super::approval::{PermissionTarget, resolve_permission};
-use super::approval_ui::{pending_question_for_chat, render_question_url_row};
+use super::approval_ui::{
+    pending_question_for_chat, render_primary_submit_button, render_question_url_row,
+    render_secondary_action_button,
+};
 use crate::agent::resolve_slot_chat_id;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
@@ -206,13 +209,15 @@ pub(super) fn render_docked_question_card(
                         .py(px(5.0))
                         .gap(px(8.0))
                         .items_center()
-                        .rounded(px(8.0))
-                        .cursor_pointer()
-                        .when(is_sel, |d| {
-                            d.bg(palette.accent_surface)
-                                .border_1()
-                                .border_color(palette.accent)
+                        .rounded(px(6.0))
+                        .border_1()
+                        .border_color(if is_sel {
+                            palette.accent.opacity(0.8)
+                        } else {
+                            gpui::transparent_black()
                         })
+                        .cursor_pointer()
+                        .when(is_sel, |d| d.bg(palette.accent_surface))
                         .when(!is_sel, |d| d.hover(move |s| s.bg(hover_bg)))
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();
@@ -296,17 +301,11 @@ pub(super) fn render_docked_question_card(
 
     let (deny_st, deny_tgt) = (wb.clone(), target.clone());
     let (ans_st, ans_tgt, ans_pane, ans_req) = (wb.clone(), target, pane.clone(), req.clone());
-    let has_text_input = req
-        .questions
-        .as_slice()
-        .iter()
-        .any(|q| q.options.is_none() || q.allows_other || q.secret);
-    let submit_label = if req.url.is_some() && req.questions.as_slice().is_empty() {
-        "Open link"
-    } else if has_text_input {
-        "Submit answer ↵"
+    let is_url_only = req.url.is_some() && req.questions.as_slice().is_empty();
+    let (submit_label, submit_icon) = if is_url_only {
+        ("Open link", Some(AssetIcon::ExternalLink))
     } else {
-        "Submit answer"
+        ("Submit answer", Some(AssetIcon::CornerDownLeft))
     };
 
     v_flex()
@@ -320,7 +319,7 @@ pub(super) fn render_docked_question_card(
             v_flex()
                 .p(px(14.0))
                 .gap(px(10.0))
-                .rounded(px(16.0))
+                .rounded(px(12.0))
                 .bg(palette.composer)
                 .border_1()
                 .border_color(palette.hairline_strong)
@@ -366,50 +365,30 @@ pub(super) fn render_docked_question_card(
                         .justify_end()
                         .gap(px(8.0))
                         .pt(px(2.0))
-                        .child(
-                            div()
-                                .id(SharedString::from(format!("q-deny-{slot_tag}-{item_id}")))
-                                .h(px(28.0))
-                                .px(px(12.0))
-                                .rounded(px(8.0))
-                                .flex()
-                                .items_center()
-                                .cursor_pointer()
-                                .text_size(px(12.0))
-                                .text_color(palette.text_secondary)
-                                .hover(move |s| s.bg(hover_bg))
-                                .on_click(move |_, _, cx| {
-                                    cx.stop_propagation();
-                                    resolve_permission(
-                                        &deny_st,
-                                        &deny_tgt,
-                                        PermissionDecision::DENY,
-                                        cx,
-                                    );
-                                })
-                                .child("Dismiss"),
-                        )
-                        .child(
-                            div()
-                                .id(SharedString::from(format!("q-submit-{slot_tag}-{item_id}")))
-                                .h(px(28.0))
-                                .px(px(14.0))
-                                .rounded(px(8.0))
-                                .bg(palette.accent)
-                                .flex()
-                                .items_center()
-                                .cursor_pointer()
-                                .text_size(px(12.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(palette.text_inverse)
-                                .on_click(move |_, win, cx| {
-                                    cx.stop_propagation();
-                                    submit_question_answers(
-                                        &ans_st, &ans_pane, &ans_req, &ans_tgt, win, cx,
-                                    );
-                                })
-                                .child(submit_label),
-                        ),
+                        .child(render_secondary_action_button(
+                            format!("q-deny-{slot_tag}-{item_id}"),
+                            "Dismiss",
+                            palette,
+                            move |_, cx| {
+                                resolve_permission(
+                                    &deny_st,
+                                    &deny_tgt,
+                                    PermissionDecision::DENY,
+                                    cx,
+                                );
+                            },
+                        ))
+                        .child(render_primary_submit_button(
+                            format!("q-submit-{slot_tag}-{item_id}"),
+                            submit_label,
+                            submit_icon,
+                            palette,
+                            move |win, cx| {
+                                submit_question_answers(
+                                    &ans_st, &ans_pane, &ans_req, &ans_tgt, win, cx,
+                                );
+                            },
+                        )),
                 ),
         )
         .into_any_element()
