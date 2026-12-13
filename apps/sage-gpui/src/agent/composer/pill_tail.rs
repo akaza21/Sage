@@ -5,6 +5,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
     px,
 };
+use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, IconName, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
@@ -14,10 +15,8 @@ use crate::theme::SagePalette;
 
 pub(super) struct PillTailProps<'a> {
     pub slot_tag: &'a str,
-    pub chat_key: &'a str,
     pub narrow: bool,
     pub active_turn: bool,
-    pub dictating: bool,
     pub has_content: bool,
     pub send_ok: bool,
     pub disabled_reason: Option<String>,
@@ -31,15 +30,13 @@ pub(super) fn render_composer_pill_tail(
 ) -> AnyElement {
     let slot_tag = props.slot_tag;
     let hover = palette.row_hover;
-    let (send_c, queue_c, stop_c, mic_st, reason_st) = (
+    let (send_c, queue_c, stop_c, mic_c, reason_st) = (
         composer.clone(),
         composer.clone(),
         composer.clone(),
-        state.clone(),
+        composer.clone(),
         state.clone(),
     );
-    let mic_chat_key = props.chat_key.to_owned();
-    let dictating = props.dictating;
     let send_ok = props.send_ok;
     let disabled_reason = props.disabled_reason.clone();
     let active_turn = props.active_turn;
@@ -49,35 +46,24 @@ pub(super) fn render_composer_pill_tail(
         .items_center()
         .flex_shrink_0()
         .when(!props.narrow || !active_turn, |row| {
-            let mic_key = mic_chat_key.clone();
             row.child(
                 h_flex()
                     .id(SharedString::from(format!("comp-mic-{slot_tag}")))
                     .size(px(26.0))
                     .flex_shrink_0()
                     .rounded_full()
-                    .when(dictating, |d| {
-                        d.bg(palette.danger_surface)
-                            .border_1()
-                            .border_color(palette.danger)
-                    })
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
                     .hover(move |d| d.bg(hover))
-                    .on_click(move |_, _, cx| {
-                        mic_st.update(cx, |st, cx| {
-                            st.start_or_toggle_voice_dictation(mic_key.clone(), cx);
-                        });
+                    .tooltip(|window, cx| Tooltip::new("Dictate").build(window, cx))
+                    .on_click(move |_, win, cx| {
+                        mic_c.update(cx, |c, cx| c.start_voice_dictation(win, cx));
                     })
                     .child(
                         Icon::new(AssetIcon::Mic)
                             .size(px(14.0))
-                            .text_color(if dictating {
-                                palette.danger
-                            } else {
-                                palette.text_muted
-                            }),
+                            .text_color(palette.text_muted),
                     ),
             )
         })

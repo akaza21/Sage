@@ -2,6 +2,7 @@
 //!
 //! Zero RAM / zero child processes at startup; spawns `--voice-worker` only while dictating.
 
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,8 +19,29 @@ use tokio::sync::broadcast;
 use super::BackendEvent;
 
 const SPEAKING_RMS_THRESHOLD: f32 = 0.015;
-const WAVEFORM_BARS: usize = 12;
+pub(crate) const WAVEFORM_HISTORY_LEN: usize = 96;
 const ANNOTATION_VOICE_WIRE_PREFIX: &str = "\x1fannotation:";
+
+/// Live voice capture telemetry snapshot consumed by Composer and Annotation waveform views.
+#[derive(Debug, Clone)]
+pub(crate) struct VoiceLiveSnapshot {
+    pub model_loaded: bool,
+    pub rms: f32,
+    pub speaking: bool,
+    pub waveform_samples: Vec<f32>,
+    pub started_at: Option<Instant>,
+}
+
+fn normalize_waveform_sample(rms: f32, prev: f32) -> f32 {
+    let clamped = if rms.is_finite() { rms.max(0.0) } else { 0.0 };
+    let raw = if clamped < 0.004 {
+        0.0
+    } else {
+        ((clamped - 0.004) * 14.0).sqrt().clamp(0.0, 1.0)
+    };
+    let weight = if raw >= prev { 0.75 } else { 0.55 };
+    (prev * (1.0 - weight) + raw * weight).clamp(0.0, 1.0)
+}
 
 fn lock_or_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
@@ -42,14 +64,42 @@ impl RuntimeVoiceTarget {
     }
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 struct LiveVoiceTelemetry {
     session_id: Option<String>,
     model_loaded: bool,
     rms: f32,
     speaking: bool,
-    level_bars: [f32; WAVEFORM_BARS],
+    waveform_samples: VecDeque<f32>,
     started_at: Option<Instant>,
+}
+
+impl Default for LiveVoiceTelemetry {
+    fn default() -> Self {
+        Self {
+            session_id: None,
+            model_loaded: false,
+            rms: 0.0,
+            speaking: false,
+            waveform_samples: VecDeque::from(vec![0.0; WAVEFORM_HISTORY_LEN]),
+            started_at: None,
+        }
+    }
+}
+
+impl LiveVoiceTelemetry {
+    fn push_audio_level(&mut self, rms: f32) {
+        let clamped = if rms.is_finite() { rms.max(0.0) } else { 0.0 };
+        let prev = self.waveform_samples.back().copied().unwrap_or(0.0);
+        let sample = normalize_waveform_sample(clamped, prev);
+        self.model_loaded = true;
+        self.rms = clamped;
+        self.speaking = clamped >= SPEAKING_RMS_THRESHOLD;
+        if self.waveform_samples.len() >= WAVEFORM_HISTORY_LEN {
+            self.waveform_samples.pop_front();
+        }
+        self.waveform_samples.push_back(sample);
+    }
 }
 
 struct ActiveDictation {
@@ -65,6 +115,7 @@ pub(super) struct VoiceManager {
     download_cancel: Mutex<Option<Arc<AtomicBool>>>,
     dictation: Mutex<Option<ActiveDictation>>,
     telemetry: Mutex<LiveVoiceTelemetry>,
+    pre_dictation_draft: Mutex<Option<(String, String)>>,
 }
 
 impl VoiceManager {
@@ -78,55 +129,23 @@ impl VoiceManager {
             download_cancel: Mutex::new(None),
             dictation: Mutex::new(None),
             telemetry: Mutex::new(LiveVoiceTelemetry::default()),
+            pre_dictation_draft: Mutex::new(None),
         }
     }
 
-    pub(super) fn live_snapshot(&self) -> (bool, f32, bool, [f32; WAVEFORM_BARS], Option<Instant>) {
+    pub(super) fn live_snapshot(&self) -> VoiceLiveSnapshot {
         let t = lock_or_recover(&self.telemetry);
-        (
-            t.model_loaded,
-            t.rms,
-            t.speaking,
-            t.level_bars,
-            t.started_at,
-        )
+        VoiceLiveSnapshot {
+            model_loaded: t.model_loaded,
+            rms: t.rms,
+            speaking: t.speaking,
+            waveform_samples: t.waveform_samples.iter().copied().collect(),
+            started_at: t.started_at,
+        }
     }
 
     pub(super) fn paths(&self) -> VoicePaths {
         VoicePaths::new(self.voice_root.clone())
-    }
-
-    pub(super) fn is_ready(&self) -> bool {
-        let Some(ort) = current_ort_runtime_spec() else {
-            return false;
-        };
-        self.paths().is_ready_fast(ort)
-    }
-
-    pub(super) fn is_downloading(&self) -> bool {
-        lock_or_recover(&self.download_cancel).is_some()
-    }
-
-    pub(super) fn active_dictation_chat_id(&self) -> Option<String> {
-        lock_or_recover(&self.dictation)
-            .as_ref()
-            .and_then(|d| match &d.target {
-                RuntimeVoiceTarget::Composer(chat_key) => Some(chat_key.clone()),
-                RuntimeVoiceTarget::Annotation(_) => None,
-            })
-    }
-
-    pub(super) fn active_annotation_target_id(&self) -> Option<String> {
-        lock_or_recover(&self.dictation)
-            .as_ref()
-            .and_then(|d| match &d.target {
-                RuntimeVoiceTarget::Annotation(target_id) => Some(target_id.clone()),
-                RuntimeVoiceTarget::Composer(_) => None,
-            })
-    }
-
-    pub(super) fn list_devices(&self) -> Vec<VoiceInputDevice> {
-        list_input_devices().unwrap_or_default()
     }
 
     pub(super) fn start_download(self: &Arc<Self>) -> Result<(), String> {
@@ -156,19 +175,6 @@ impl VoiceManager {
             })
             .map_err(|err| format!("Failed to start download thread: {err}"))?;
         Ok(())
-    }
-
-    pub(super) fn cancel_download(&self) {
-        if let Some(flag) = lock_or_recover(&self.download_cancel).as_ref() {
-            flag.store(true, Ordering::Relaxed);
-        }
-    }
-
-    pub(super) fn delete_models(&self) -> Result<(), String> {
-        self.cancel_download();
-        self.stop_dictation(false);
-        delete_all_artifacts(&self.paths())
-            .map_err(|err| format!("Failed to remove voice models: {err}"))
     }
 
     pub(super) fn start_dictation(
@@ -235,11 +241,8 @@ impl VoiceManager {
         });
         *lock_or_recover(&self.telemetry) = LiveVoiceTelemetry {
             session_id: Some(session_id.clone()),
-            model_loaded: false,
-            rms: 0.0,
-            speaking: false,
-            level_bars: [0.0; WAVEFORM_BARS],
             started_at: Some(Instant::now()),
+            ..LiveVoiceTelemetry::default()
         };
 
         let mgr = Arc::clone(self);
@@ -256,15 +259,9 @@ impl VoiceManager {
                             }
                         }
                         WorkerEvent::AudioLevel { rms } => {
-                            let clamped = if rms.is_finite() { rms.max(0.0) } else { 0.0 };
-                            let bar = (clamped * 12.0).sqrt().clamp(0.0, 1.0);
                             let mut t = lock_or_recover(&mgr.telemetry);
                             if t.session_id.as_deref() == Some(session_id.as_str()) {
-                                t.model_loaded = true;
-                                t.rms = clamped;
-                                t.speaking = clamped >= SPEAKING_RMS_THRESHOLD;
-                                t.level_bars.copy_within(1.., 0);
-                                t.level_bars[WAVEFORM_BARS - 1] = bar;
+                                t.push_audio_level(rms);
                             }
                         }
                         WorkerEvent::Partial { text, .. } => {
@@ -337,28 +334,33 @@ impl VoiceManager {
                 });
         }
     }
-
-    pub(super) fn shutdown(&self) {
-        self.cancel_download();
-        self.stop_dictation(false);
-    }
 }
 
 impl super::BackendRuntime {
     pub fn voice_is_ready(&self) -> bool {
-        self.inner.voice.is_ready()
+        current_ort_runtime_spec().is_some_and(|ort| self.inner.voice.paths().is_ready_fast(ort))
     }
 
     pub fn voice_is_downloading(&self) -> bool {
-        self.inner.voice.is_downloading()
+        lock_or_recover(&self.inner.voice.download_cancel).is_some()
     }
 
     pub fn voice_active_chat_id(&self) -> Option<String> {
-        self.inner.voice.active_dictation_chat_id()
+        lock_or_recover(&self.inner.voice.dictation)
+            .as_ref()
+            .and_then(|d| match &d.target {
+                RuntimeVoiceTarget::Composer(key) => Some(key.clone()),
+                RuntimeVoiceTarget::Annotation(_) => None,
+            })
     }
 
     pub fn voice_active_annotation_id(&self) -> Option<String> {
-        self.inner.voice.active_annotation_target_id()
+        lock_or_recover(&self.inner.voice.dictation)
+            .as_ref()
+            .and_then(|d| match &d.target {
+                RuntimeVoiceTarget::Annotation(id) => Some(id.clone()),
+                RuntimeVoiceTarget::Composer(_) => None,
+            })
     }
 
     /// Canonical wire key encoding for `VoiceTarget::Annotation`.
@@ -371,13 +373,32 @@ impl super::BackendRuntime {
         raw.strip_prefix(ANNOTATION_VOICE_WIRE_PREFIX)
     }
 
-    /// Returns `(model_loaded, rms, speaking, level_bars, started_at)` for live dictation UI.
-    pub fn voice_live_snapshot(&self) -> (bool, f32, bool, [f32; 12], Option<Instant>) {
+    /// Returns live capture telemetry including rolling 96-sample waveform history.
+    pub(crate) fn voice_live_snapshot(&self) -> VoiceLiveSnapshot {
         self.inner.voice.live_snapshot()
     }
 
+    /// Pushes an audio RMS sample into the rolling 96-sample live waveform history.
+    pub fn record_voice_audio_level(&self, rms: f32) {
+        lock_or_recover(&self.inner.voice.telemetry).push_audio_level(rms);
+    }
+
+    pub(crate) fn set_voice_pre_dictation_draft(&self, draft: Option<(String, String)>) {
+        *lock_or_recover(&self.inner.voice.pre_dictation_draft) = draft;
+    }
+
+    pub(crate) fn has_voice_pre_dictation_draft(&self, chat_key: &str) -> bool {
+        lock_or_recover(&self.inner.voice.pre_dictation_draft)
+            .as_ref()
+            .is_some_and(|(k, _)| k == chat_key)
+    }
+
+    pub(crate) fn take_voice_pre_dictation_draft(&self) -> Option<(String, String)> {
+        lock_or_recover(&self.inner.voice.pre_dictation_draft).take()
+    }
+
     pub fn voice_input_devices(&self) -> Vec<VoiceInputDevice> {
-        self.inner.voice.list_devices()
+        list_input_devices().unwrap_or_default()
     }
 
     pub fn start_voice_download(&self) -> Result<(), String> {
@@ -385,11 +406,16 @@ impl super::BackendRuntime {
     }
 
     pub fn cancel_voice_download(&self) {
-        self.inner.voice.cancel_download();
+        if let Some(flag) = lock_or_recover(&self.inner.voice.download_cancel).as_ref() {
+            flag.store(true, Ordering::Relaxed);
+        }
     }
 
     pub fn delete_voice_models(&self) -> Result<(), String> {
-        self.inner.voice.delete_models()
+        self.cancel_voice_download();
+        self.inner.voice.stop_dictation(false);
+        delete_all_artifacts(&self.inner.voice.paths())
+            .map_err(|err| format!("Failed to remove voice models: {err}"))
     }
 
     fn start_dictation_target(&self, target: RuntimeVoiceTarget) -> Result<(), String> {
@@ -415,7 +441,8 @@ impl super::BackendRuntime {
     }
 
     pub fn shutdown_background_workers(&self) {
-        self.inner.voice.shutdown();
+        self.cancel_voice_download();
+        self.inner.voice.stop_dictation(false);
         let _ = self.inner.acp.shutdown_blocking();
     }
 }
