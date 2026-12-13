@@ -1,8 +1,17 @@
-//! Pure-Rust multi-diagram Mermaid & SVG engine and GPU-native GPUI diagram cards.
+//! Pure-Rust multi-diagram Mermaid & SVG engine, interactive `DiagramCanvas`,
+//! and zero-overhead multi-format `ArtifactViewer` registry.
 
+pub mod canvas;
+mod canvas_header;
 mod card;
+pub mod export;
+pub mod highlight;
 mod markdown;
+mod sanitize;
 mod svg_safe;
+pub mod viewers;
+pub mod zoom_pan;
+pub mod zoom_stage;
 
 use std::fmt;
 
@@ -10,11 +19,20 @@ use mermaid_rs_renderer::{
     DiagramKind, LayoutConfig, Theme, compute_layout, parse_mermaid_strict, render_svg,
 };
 
-pub use card::{render_mermaid_card, render_svg_card};
-pub use markdown::{has_mermaid_blocks, render_markdown_with_mermaid};
+pub use canvas::{
+    DiagramCanvasOptions, DiagramCanvasState, DiagramMode, render_diagram_canvas,
+    render_diagram_canvas_with_options, render_mermaid_card, render_svg_card,
+};
+pub use export::{encode_bgra_png, export_diagram_png, export_diagram_svg, prepare_export_svg};
+pub use markdown::{has_mermaid_blocks, render_markdown_with_mermaid, split_mermaid_blocks};
+pub use sanitize::{contains_local_or_unc_path, contains_unsafe_uri_or_path};
 #[cfg(test)]
 use svg_safe::MAX_SVG_DIMENSION;
 use svg_safe::{ensure_svg_xmlns, find_svg_open_tag, parse_svg_dimensions, validate_diagram_svg};
+pub use viewers::{
+    ArtifactViewerInput, ArtifactViewerKind, ArtifactViewerOptions, render_artifact_viewer,
+};
+pub use zoom_pan::ZoomPanState;
 
 pub const MAX_INPUT_BYTES: usize = 32 * 1024;
 pub const MAX_DIAGRAMS_PER_MESSAGE: usize = 8;
@@ -190,9 +208,30 @@ fn first_header_line(raw: &str) -> Option<&str> {
 }
 
 /// Detects the human-readable Mermaid diagram kind from the first active header line.
+/// Rejects ASCII / box-drawing diagrams and prose lines that are not valid Mermaid headers.
 pub fn detect_mermaid_kind(raw: &str) -> Option<&'static str> {
-    let lower = first_header_line(raw)?.to_ascii_lowercase();
+    let header = first_header_line(raw)?;
+    if header.contains("+---")
+        || header
+            .chars()
+            .any(|c| matches!(c, '┌' | '┐' | '└' | '┘' | '│' | '─' | '┼' | '┬' | '┴'))
+    {
+        return None;
+    }
+    let lower = header.to_ascii_lowercase();
     let tok = lower.split(|c: char| !c.is_ascii_alphanumeric()).next()?;
+    if matches!(tok, "flowchart" | "graph") {
+        let rest = lower[tok.len()..].trim_start();
+        if rest.starts_with(':') {
+            return None;
+        }
+        if let Some(dir) = rest.split_whitespace().next() {
+            let dir_clean = dir.trim_end_matches(';');
+            if !matches!(dir_clean, "td" | "tb" | "lr" | "rl" | "bt") {
+                return None;
+            }
+        }
+    }
     Some(match tok {
         "flowchart" | "graph" => "Flowchart",
         "sequencediagram" => "Sequence",
@@ -314,74 +353,34 @@ pub fn render_svg_diagram(source: &str) -> Result<RenderedDiagram, String> {
     })
 }
 
-/// Splits Markdown around fenced ```` ```mermaid ```` and ```` ```svg ```` blocks (capped at 8).
-pub fn split_mermaid_blocks(markdown: &str) -> Vec<MarkdownSegment> {
-    let (mut segments, mut prose, mut diagrams) = (Vec::new(), String::new(), 0usize);
-    let mut outer_fence: Option<(char, usize)> = None;
-    let mut in_diagram: Option<(bool, usize, String, String)> = None;
-    let is_close = |t: &str, ch: char, min: usize| t.len() >= min && t.chars().all(|c| c == ch);
-
-    for raw_line in markdown.split_inclusive('\n') {
-        let trimmed = raw_line.trim();
-        if let Some((is_svg, flen, open_line, mut buf)) = in_diagram.take() {
-            if is_close(trimmed, '`', flen) {
-                if !prose.trim().is_empty() {
-                    segments.push(MarkdownSegment::Prose(std::mem::take(&mut prose)));
-                } else {
-                    prose.clear();
-                }
-                segments.push(if is_svg {
-                    MarkdownSegment::Svg(buf)
-                } else {
-                    MarkdownSegment::Mermaid(buf)
-                });
-                diagrams += 1;
-            } else {
-                buf.push_str(raw_line);
-                in_diagram = Some((is_svg, flen, open_line, buf));
-            }
-            continue;
-        }
-        if let Some((fch, flen)) = outer_fence {
-            prose.push_str(raw_line);
-            if is_close(trimmed, fch, flen) {
-                outer_fence = None;
-            }
-            continue;
-        }
-        if let Some((fch, flen, info)) = parse_opening_fence(trimmed) {
-            let lang = info.split_whitespace().next().unwrap_or("");
-            if fch == '`'
-                && diagrams < MAX_DIAGRAMS_PER_MESSAGE
-                && (lang.eq_ignore_ascii_case("mermaid") || lang.eq_ignore_ascii_case("svg"))
-            {
-                in_diagram = Some((
-                    lang.eq_ignore_ascii_case("svg"),
-                    flen,
-                    raw_line.to_owned(),
-                    String::new(),
-                ));
-                continue;
-            }
-            outer_fence = Some((fch, flen));
-        }
-        prose.push_str(raw_line);
+/// Validates and normalizes an SVG payload for safe rendering or export.
+/// Fails closed on `<script>`, `<foreignObject>`, `on*` handlers, `javascript:`, `file://`, and UNC paths.
+pub fn sanitize_svg(raw: &str) -> Result<String, String> {
+    if raw.len() > MAX_INPUT_BYTES {
+        return Err(format!(
+            "SVG diagram exceeds the {} KiB input limit.",
+            MAX_INPUT_BYTES / 1024
+        ));
     }
-    if let Some((_, _, open_line, buf)) = in_diagram {
-        prose.push_str(&open_line);
-        prose.push_str(&buf);
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("SVG diagram is empty.".into());
     }
-    if !prose.trim().is_empty() || (segments.is_empty() && !prose.is_empty()) {
-        segments.push(MarkdownSegment::Prose(prose));
+    if find_svg_open_tag(trimmed).is_none() {
+        return Err("SVG diagram must contain an `<svg>` element.".into());
     }
-    segments
+    validate_diagram_svg(trimmed.as_bytes(), false)?;
+    Ok(ensure_svg_xmlns(trimmed))
 }
 
-fn parse_opening_fence(trimmed: &str) -> Option<(char, usize, &str)> {
-    let first = trimmed.chars().next().filter(|&c| c == '`' || c == '~')?;
-    let count = trimmed.chars().take_while(|&c| c == first).count();
-    let rest = (count >= 3).then(|| trimmed[count..].trim())?;
-    (first != '`' || !rest.contains('`')).then_some((first, count, rest))
+/// Strips `<script>`, `<foreignObject>`, and inline `on*` attributes from an SVG string,
+/// then validates fail-closed against `file://`, UNC paths, `javascript:`, and unsafe SVG tags.
+pub fn strip_and_sanitize_svg(raw: &str) -> Result<String, String> {
+    if contains_unsafe_uri_or_path(raw) {
+        return Err("SVG blocked unsafe URI or local/UNC path.".into());
+    }
+    let stripped = sanitize::strip_unsafe_svg_markup(raw);
+    sanitize_svg(&stripped)
 }
 
 #[cfg(test)]

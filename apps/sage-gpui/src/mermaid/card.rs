@@ -1,22 +1,16 @@
-//! GPU-native GPUI diagram cards (Mermaid + raw SVG) with async background rasterization,
-//! byte- and frame-bounded LRU RenderImage cache, deterministic GPU atlas eviction, and fallback.
+//! GPU-native diagram rasterization cache (byte- and frame-bounded LRU `RenderImage` cache
+//! with deterministic GPU atlas eviction) and shared clipboard toast helper.
 
 use std::collections::VecDeque;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use gpui::{
-    AnyElement, App, ClipboardItem, Entity, FontWeight, ImageSource, ObjectFit, RenderImage,
-    SharedString, ViewElement, Window, div, img, prelude::*, px,
-};
-use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
+use gpui::{App, ClipboardItem, Entity, RenderImage};
 
-use super::svg_safe::{MAX_DISPLAY_H, MAX_DISPLAY_W, rasterize_svg_bytes};
+use super::svg_safe::rasterize_svg_bytes;
 use super::{render_mermaid_svg, render_svg_diagram};
-use crate::state::{LightboxImageItem, WorkbenchState};
-use crate::theme::{MONO_FONT_FAMILY, SagePalette};
+use crate::state::WorkbenchState;
 
 const CACHE_CAP: usize = 24;
 const MAX_FRAME_CACHE_CAP: usize = 64;
@@ -27,16 +21,16 @@ type CacheKey = (u64, usize, bool, bool);
 type Dropped = Vec<Arc<RenderImage>>;
 
 #[derive(Clone)]
-struct CachedDiagram {
-    render_image: Arc<RenderImage>,
-    width: f32,
-    height: f32,
-    byte_size: usize,
-    kind: &'static str,
+pub(super) struct CachedDiagram {
+    pub(super) render_image: Arc<RenderImage>,
+    pub(super) width: f32,
+    pub(super) height: f32,
+    pub(super) byte_size: usize,
+    pub(super) kind: &'static str,
 }
 
 #[derive(Clone)]
-enum EntryState {
+pub(super) enum EntryState {
     Pending,
     Ready(Result<CachedDiagram, String>),
 }
@@ -169,7 +163,7 @@ fn advance_frame_gen(cx: &mut App) {
     drop_all(dropped, cx);
 }
 
-fn cached_diagram(
+pub(super) fn cached_diagram(
     src: &str,
     dark: bool,
     raw: bool,
@@ -224,7 +218,7 @@ fn cached_diagram(
     result
 }
 
-pub(super) fn copy_toast(
+pub(crate) fn copy_toast(
     text: String,
     toast: &'static str,
     st: Entity<WorkbenchState>,
@@ -235,179 +229,4 @@ pub(super) fn copy_toast(
         s.push_toast(toast, false);
         cx.notify();
     });
-}
-
-struct DiagramCard {
-    id: String,
-    source: String,
-    is_raw_svg: bool,
-    state: Entity<WorkbenchState>,
-    palette: SagePalette,
-}
-
-impl RenderOnce for DiagramCard {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let (p, raw) = (self.palette, self.is_raw_svg);
-        let rendered = cached_diagram(&self.source, p.is_dark, raw, &self.state, cx);
-        let badge = if raw { "SVG" } else { "Mermaid" };
-        let kind_label = match &rendered {
-            EntryState::Pending => "Rendering",
-            EntryState::Ready(Ok(_)) if raw => "Vector",
-            EntryState::Ready(Ok(e)) if e.kind == "Mermaid" => "Diagram",
-            EntryState::Ready(Ok(e)) => e.kind,
-            EntryState::Ready(Err(_)) => "Source",
-        };
-        let (copy_text, st_copy, st_expand) = (self.source.clone(), self.state.clone(), self.state);
-        let toast = if raw {
-            "Copied SVG source"
-        } else {
-            "Copied Mermaid source"
-        };
-        let cid = SharedString::from(format!("{}-copy", self.id));
-        let btn = Button::new(cid).xsmall().ghost();
-        let btn = btn.icon(IconName::Copy).label("Copy source");
-        let copy_btn = btn.on_click(move |_, _, cx| {
-            copy_toast(copy_text.clone(), toast, st_copy.clone(), cx);
-        });
-        let lb_entry = match &rendered {
-            EntryState::Ready(Ok(e)) => Some(LightboxImageItem {
-                label: format!("{badge} · {kind_label}"),
-                caption: "Click outside or press Esc to close".to_owned(),
-                data_url: None,
-                resource: None,
-                decoded: None,
-                render_image: Some(e.render_image.clone()),
-                diagram_source: Some(self.source.clone()),
-            }),
-            _ => None,
-        };
-        let expand_btn = lb_entry.clone().map(|item| {
-            let (st_exp, eid) = (
-                st_expand.clone(),
-                SharedString::from(format!("{}-expand", self.id)),
-            );
-            Button::new(eid)
-                .xsmall()
-                .ghost()
-                .icon(IconName::Maximize)
-                .label("Expand")
-                .on_click(move |_, _, cx| {
-                    let it = item.clone();
-                    st_exp.update(cx, |s, cx| s.open_lightbox(vec![it], 0, cx));
-                })
-        });
-        let b_el = div()
-            .text_size(px(11.0))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(p.accent_text)
-            .child(badge);
-        let k_el = div()
-            .text_size(px(11.0))
-            .text_color(p.text_muted)
-            .child(kind_label);
-        let title = h_flex().gap(px(6.0)).items_center().child(b_el).child(k_el);
-        let actions = h_flex()
-            .gap(px(4.0))
-            .items_center()
-            .when_some(expand_btn, |r, eb| r.child(eb))
-            .child(copy_btn);
-        let header = h_flex()
-            .w_full()
-            .items_center()
-            .justify_between()
-            .px(px(10.0))
-            .py(px(6.0))
-            .border_b_1()
-            .border_color(p.hairline)
-            .child(title)
-            .child(actions);
-        let body = match rendered {
-            EntryState::Pending => div()
-                .w_full()
-                .h(px(96.0))
-                .flex()
-                .justify_center()
-                .items_center()
-                .text_xs()
-                .text_color(p.text_muted)
-                .child("Rendering diagram...")
-                .into_any_element(),
-            EntryState::Ready(Ok(entry)) => {
-                const CHAT_COLUMN_DISPLAY_W: f32 = 680.0;
-                let (w, h) = (entry.width.max(1.0), entry.height.max(1.0));
-                let max_w = MAX_DISPLAY_W.min(CHAT_COLUMN_DISPLAY_W);
-                let fit = (max_w / w).min(MAX_DISPLAY_H / h).min(1.0);
-                let pic = img(ImageSource::Render(entry.render_image))
-                    .w(px((w * fit).max(160.0)))
-                    .h(px((h * fit).max(96.0)))
-                    .max_w_full()
-                    .object_fit(ObjectFit::Contain);
-                let b = div()
-                    .id(SharedString::from(format!("{}-canvas", self.id)))
-                    .w_full()
-                    .p(px(12.0))
-                    .flex()
-                    .justify_center()
-                    .items_center()
-                    .overflow_hidden()
-                    .when_some(lb_entry, |el, item| {
-                        let st_click = st_expand.clone();
-                        el.cursor_pointer().on_click(move |_, _, cx| {
-                            let it = item.clone();
-                            st_click.update(cx, |s, cx| s.open_lightbox(vec![it], 0, cx));
-                        })
-                    });
-                b.child(pic).into_any_element()
-            }
-            EntryState::Ready(Err(reason)) => {
-                let c = div().w_full().p(px(10.0)).rounded(px(6.0));
-                let c = c.bg(p.card).border_1().border_color(p.hairline);
-                let c = c.font_family(MONO_FONT_FAMILY).text_xs();
-                let c = c.text_color(p.text_secondary).child(self.source);
-                let err = div().text_xs().text_color(p.text_muted).child(reason);
-                let v = v_flex().w_full().gap(px(8.0)).p(px(10.0));
-                v.child(err).child(c).into_any_element()
-            }
-        };
-        let card = v_flex().w_full().rounded(px(10.0)).bg(p.subcard);
-        let card = card.border_1().border_color(p.hairline).overflow_hidden();
-        card.child(header).child(body)
-    }
-}
-
-fn render_diagram_card(
-    id: impl Into<String>,
-    src: &str,
-    raw: bool,
-    state: Entity<WorkbenchState>,
-    p: &SagePalette,
-) -> AnyElement {
-    let card = DiagramCard {
-        id: id.into(),
-        source: src.to_owned(),
-        is_raw_svg: raw,
-        state,
-        palette: *p,
-    };
-    ViewElement::new(card).into_any_element()
-}
-
-/// Renders a Mermaid diagram as a GPU-rasterized SVG card with header, copy action, and fallback.
-pub fn render_mermaid_card(
-    id: impl Into<String>,
-    src: &str,
-    state: Entity<WorkbenchState>,
-    p: &SagePalette,
-) -> AnyElement {
-    render_diagram_card(id, src, false, state, p)
-}
-
-/// Renders a raw fenced SVG diagram as a GPU-rasterized card with header, copy action, and fallback.
-pub fn render_svg_card(
-    id: impl Into<String>,
-    src: &str,
-    state: Entity<WorkbenchState>,
-    p: &SagePalette,
-) -> AnyElement {
-    render_diagram_card(id, src, true, state, p)
 }

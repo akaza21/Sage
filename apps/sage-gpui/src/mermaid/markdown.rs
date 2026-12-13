@@ -1,4 +1,4 @@
-//! Segmented Markdown + inline Mermaid/SVG renderer extracted from `mermaid/card.rs`.
+//! Segmented Markdown + inline Mermaid/SVG renderer and raw `<svg>` prose splitter.
 
 use gpui::{
     AnyElement, Entity, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px,
@@ -7,19 +7,167 @@ use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::text::TextView;
 use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 
-use super::MarkdownSegment;
-use super::card::{copy_toast, render_mermaid_card, render_svg_card};
+use super::canvas::{render_mermaid_card, render_svg_card};
+use super::card::copy_toast;
+use super::{MAX_DIAGRAMS_PER_MESSAGE, MarkdownSegment};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
-/// Returns `true` when `segments` contain at least one fenced Mermaid or SVG block.
+/// Returns `true` when `segments` contain at least one Mermaid or SVG diagram block.
 pub fn has_mermaid_blocks(segments: &[MarkdownSegment]) -> bool {
     segments
         .iter()
         .any(|s| matches!(s, MarkdownSegment::Mermaid(_) | MarkdownSegment::Svg(_)))
 }
 
-/// Renders segmented Markdown prose + inline Mermaid/SVG diagram cards with optional copy footer.
+/// Splits Markdown around fenced ```` ```mermaid ````, ```` ```svg ````, and standalone raw
+/// `<svg ...>...</svg>` blocks (capped at 8). Code fences in other languages stay untouched prose.
+pub fn split_mermaid_blocks(markdown: &str) -> Vec<MarkdownSegment> {
+    let (mut segments, mut prose, mut diagrams) = (Vec::new(), String::new(), 0usize);
+    let mut outer_fence: Option<(char, usize, String)> = None;
+    let mut in_diagram: Option<(bool, usize, String, String)> = None;
+    let is_close = |t: &str, ch: char, min: usize| t.len() >= min && t.chars().all(|c| c == ch);
+
+    for raw_line in markdown.split_inclusive('\n') {
+        let trimmed = raw_line.trim();
+        if let Some((is_svg, flen, open_line, mut buf)) = in_diagram.take() {
+            if is_close(trimmed, '`', flen) {
+                push_prose_with_raw_svgs(&mut prose, &mut segments, &mut diagrams);
+                segments.push(if is_svg {
+                    MarkdownSegment::Svg(buf)
+                } else {
+                    MarkdownSegment::Mermaid(buf)
+                });
+                diagrams += 1;
+            } else {
+                buf.push_str(raw_line);
+                in_diagram = Some((is_svg, flen, open_line, buf));
+            }
+            continue;
+        }
+        if let Some((fch, flen, mut fence_buf)) = outer_fence.take() {
+            fence_buf.push_str(raw_line);
+            if is_close(trimmed, fch, flen) {
+                push_or_merge_prose(&mut segments, fence_buf);
+            } else {
+                outer_fence = Some((fch, flen, fence_buf));
+            }
+            continue;
+        }
+        if let Some((fch, flen, info)) = parse_opening_fence(trimmed) {
+            let lang = info.split_whitespace().next().unwrap_or("");
+            if fch == '`'
+                && diagrams < MAX_DIAGRAMS_PER_MESSAGE
+                && (lang.eq_ignore_ascii_case("mermaid") || lang.eq_ignore_ascii_case("svg"))
+            {
+                in_diagram = Some((
+                    lang.eq_ignore_ascii_case("svg"),
+                    flen,
+                    raw_line.to_owned(),
+                    String::new(),
+                ));
+                continue;
+            }
+            push_prose_with_raw_svgs(&mut prose, &mut segments, &mut diagrams);
+            outer_fence = Some((fch, flen, raw_line.to_owned()));
+            continue;
+        }
+        prose.push_str(raw_line);
+    }
+    if !prose.is_empty() {
+        let before_len = segments.len();
+        let had_non_ws = !prose.trim().is_empty();
+        push_prose_with_raw_svgs(&mut prose, &mut segments, &mut diagrams);
+        if !had_non_ws && segments.len() == before_len && segments.is_empty() {
+            segments.push(MarkdownSegment::Prose(prose));
+        }
+    }
+    if let Some((_, _, fence_buf)) = outer_fence {
+        push_or_merge_prose(&mut segments, fence_buf);
+    }
+    if let Some((_, _, open_line, buf)) = in_diagram {
+        let mut unclosed = open_line;
+        unclosed.push_str(&buf);
+        push_or_merge_prose(&mut segments, unclosed);
+    }
+    segments
+}
+
+fn push_or_merge_prose(segments: &mut Vec<MarkdownSegment>, text: String) {
+    if let Some(MarkdownSegment::Prose(prev)) = segments.last_mut() {
+        prev.push_str(&text);
+    } else if !text.is_empty() {
+        segments.push(MarkdownSegment::Prose(text));
+    }
+}
+
+fn parse_opening_fence(trimmed: &str) -> Option<(char, usize, &str)> {
+    let first = trimmed.chars().next().filter(|&c| c == '`' || c == '~')?;
+    let count = trimmed.chars().take_while(|&c| c == first).count();
+    let rest = (count >= 3).then(|| trimmed[count..].trim())?;
+    (first != '`' || !rest.contains('`')).then_some((first, count, rest))
+}
+
+/// Splits standalone `<svg ...>...</svg>` blocks out of unfenced prose while respecting
+/// `MAX_DIAGRAMS_PER_MESSAGE`. Unclosed `<svg` or inline fragments stay prose.
+fn push_prose_with_raw_svgs(
+    prose: &mut String,
+    segments: &mut Vec<MarkdownSegment>,
+    diagrams: &mut usize,
+) {
+    let text = std::mem::take(prose);
+    if text.trim().is_empty() {
+        return;
+    }
+    if *diagrams >= MAX_DIAGRAMS_PER_MESSAGE || !text.to_ascii_lowercase().contains("<svg") {
+        segments.push(MarkdownSegment::Prose(text));
+        return;
+    }
+    let mut pos = 0usize;
+    while pos < text.len() && *diagrams < MAX_DIAGRAMS_PER_MESSAGE {
+        let lower_rem = text[pos..].to_ascii_lowercase();
+        let Some(rel_open) = find_svg_tag_start(&lower_rem) else {
+            break;
+        };
+        let open_start = pos + rel_open;
+        let close_rem = text[open_start..].to_ascii_lowercase();
+        let Some(rel_close) = close_rem.find("</svg>") else {
+            break;
+        };
+        let close_end = open_start + rel_close + "</svg>".len();
+        let before = &text[pos..open_start];
+        if !before.trim().is_empty() {
+            segments.push(MarkdownSegment::Prose(before.to_owned()));
+        }
+        segments.push(MarkdownSegment::Svg(text[open_start..close_end].to_owned()));
+        *diagrams += 1;
+        pos = close_end;
+    }
+    let tail = &text[pos..];
+    if !tail.trim().is_empty() {
+        segments.push(MarkdownSegment::Prose(tail.to_owned()));
+    }
+}
+
+fn find_svg_tag_start(lower: &str) -> Option<usize> {
+    let mut pos = 0usize;
+    while let Some(rel) = lower[pos..].find("<svg") {
+        let start = pos + rel;
+        let after = start + 4;
+        let boundary = lower
+            .as_bytes()
+            .get(after)
+            .is_some_and(|b| b.is_ascii_whitespace() || matches!(b, b'>' | b'/'));
+        let not_in_backtick = start == 0 || lower.as_bytes()[start - 1] != b'`';
+        if boundary && not_in_backtick {
+            return Some(start);
+        }
+        pos = after;
+    }
+    None
+}
+
+/// Renders segmented Markdown prose + inline interactive Mermaid/SVG `DiagramCanvas` cards.
 pub fn render_markdown_with_mermaid(
     id_prefix: &str,
     segments: Vec<MarkdownSegment>,

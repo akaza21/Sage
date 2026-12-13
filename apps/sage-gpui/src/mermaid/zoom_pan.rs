@@ -1,0 +1,234 @@
+//! Pure zoom and drag-to-pan math shared across `DiagramCanvas`, `Lightbox`, and `MediaViewer`.
+
+use gpui::{
+    AnyElement, App, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, ScrollDelta, ScrollEvent, SharedString, StatefulInteractiveElement as _,
+    Styled as _, prelude::FluentBuilder as _, px,
+};
+use gpui_component::h_flex;
+
+use crate::theme::SagePalette;
+
+pub const MIN_ZOOM: f32 = 0.25;
+pub const MAX_ZOOM: f32 = 4.0;
+pub const ZOOM_STEP: f32 = 0.25;
+
+/// Interactive zoom & pan viewport state (`25%`..=`400%`, fit mode, bounded drag-to-pan).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ZoomPanState {
+    pub zoom: f32,
+    pub fit_mode: bool,
+    pub pan_x: f32,
+    pub pan_y: f32,
+    pub dragging: bool,
+    pub drag_anchor: Option<(f32, f32)>,
+}
+
+impl Default for ZoomPanState {
+    fn default() -> Self {
+        Self::fit()
+    }
+}
+
+impl ZoomPanState {
+    /// Initial state fitted cleanly to the viewport with zero pan offset.
+    pub const fn fit() -> Self {
+        Self {
+            zoom: 1.0,
+            fit_mode: true,
+            pan_x: 0.0,
+            pan_y: 0.0,
+            dragging: false,
+            drag_anchor: None,
+        }
+    }
+
+    /// Returns the displayed zoom percentage (25..=400).
+    pub fn zoom_percent(&self) -> u32 {
+        (self.zoom * 100.0).round().clamp(25.0, 400.0) as u32
+    }
+
+    /// Sets zoom clamped to `MIN_ZOOM..=MAX_ZOOM`, exiting fit mode.
+    pub fn set_zoom(&mut self, next: f32) {
+        if !next.is_finite() {
+            return;
+        }
+        let clamped = next.clamp(MIN_ZOOM, MAX_ZOOM);
+        self.zoom = (clamped * 100.0).round() / 100.0;
+        self.fit_mode = false;
+    }
+
+    /// Increases zoom by `+25%`, clamped to `400%`.
+    pub fn zoom_in(&mut self) {
+        let base = if self.fit_mode { 1.0 } else { self.zoom };
+        self.set_zoom(base + ZOOM_STEP);
+    }
+
+    /// Decreases zoom by `-25%`, clamped to `25%`.
+    pub fn zoom_out(&mut self) {
+        let base = if self.fit_mode { 1.0 } else { self.zoom };
+        self.set_zoom(base - ZOOM_STEP);
+    }
+
+    /// Smooth multiplicative zoom for `Ctrl + Scroll Wheel` gestures (positive = zoom in).
+    pub fn apply_wheel_zoom(&mut self, delta_lines: f32) {
+        if !delta_lines.is_finite() || delta_lines.abs() < 0.001 {
+            return;
+        }
+        let base = if self.fit_mode { 1.0 } else { self.zoom };
+        let factor = 1.0 + (delta_lines * 0.12).clamp(-0.35, 0.35);
+        self.set_zoom(base * factor);
+    }
+
+    /// Resets zoom to 100% actual scale with centered pan.
+    pub fn reset_to_100(&mut self) {
+        self.zoom = 1.0;
+        self.fit_mode = false;
+        self.pan_x = 0.0;
+        self.pan_y = 0.0;
+        self.dragging = false;
+        self.drag_anchor = None;
+    }
+
+    /// Resets zoom and pan back to Fit mode (also invoked on double-click).
+    pub fn reset_fit(&mut self) {
+        *self = Self::fit();
+    }
+
+    /// Starts a drag-to-pan gesture at window pointer coordinates `(x, y)`.
+    pub fn begin_drag(&mut self, x: f32, y: f32) {
+        if !x.is_finite() || !y.is_finite() {
+            return;
+        }
+        self.dragging = true;
+        self.drag_anchor = Some((x, y));
+    }
+
+    /// Applies pointer movement during drag-to-pan and clamps pan offsets sensibly.
+    pub fn update_drag(
+        &mut self,
+        x: f32,
+        y: f32,
+        content_w: f32,
+        content_h: f32,
+        viewport_w: f32,
+        viewport_h: f32,
+    ) {
+        if !self.dragging || !x.is_finite() || !y.is_finite() {
+            return;
+        }
+        let Some((ax, ay)) = self.drag_anchor else {
+            self.drag_anchor = Some((x, y));
+            return;
+        };
+        let (dx, dy) = (x - ax, y - ay);
+        if dx.abs() < 0.01 && dy.abs() < 0.01 {
+            return;
+        }
+        self.drag_anchor = Some((x, y));
+        self.fit_mode = false;
+        self.pan_x += dx;
+        self.pan_y += dy;
+        self.clamp_pan(content_w, content_h, viewport_w, viewport_h);
+    }
+
+    /// Ends the active drag-to-pan gesture.
+    pub fn end_drag(&mut self) {
+        self.dragging = false;
+        self.drag_anchor = None;
+    }
+
+    /// Clamps `pan_x` / `pan_y` so content can reach every edge without ever vanishing off-screen.
+    pub fn clamp_pan(&mut self, content_w: f32, content_h: f32, viewport_w: f32, viewport_h: f32) {
+        if self.fit_mode || viewport_w <= 0.0 || viewport_h <= 0.0 {
+            self.pan_x = 0.0;
+            self.pan_y = 0.0;
+            return;
+        }
+        let sw = content_w.max(1.0) * self.zoom;
+        let sh = content_h.max(1.0) * self.zoom;
+        let max_x = ((sw - viewport_w).max(0.0) * 0.5 + viewport_w * 0.25).max(0.0);
+        let max_y = ((sh - viewport_h).max(0.0) * 0.5 + viewport_h * 0.25).max(0.0);
+        self.pan_x = self.pan_x.clamp(-max_x, max_x);
+        self.pan_y = self.pan_y.clamp(-max_y, max_y);
+    }
+}
+
+/// Extracts normalized vertical wheel lines from a GPUI `ScrollEvent` (positive = zoom in).
+pub fn scroll_event_zoom_lines(ev: &ScrollEvent) -> f32 {
+    match ev.delta {
+        ScrollDelta::Lines(pt) => pt.y,
+        ScrollDelta::Pixels(pt) => f32::from(pt.y) / 48.0,
+    }
+}
+
+/// Renders a reusable compact zoom toolbar (`-` / `100%` / `+` / `Fit`) shared by
+/// `DiagramCanvas`, `Lightbox`, and `ImageViewer`.
+pub fn render_zoom_controls(
+    id: &str,
+    vp: ZoomPanState,
+    p: SagePalette,
+    on_out: impl Fn(&mut App) + 'static,
+    on_reset_100: impl Fn(&mut App) + 'static,
+    on_in: impl Fn(&mut App) + 'static,
+    on_fit: impl Fn(&mut App) + 'static,
+) -> AnyElement {
+    let pct_label = format!("{}%", vp.zoom_percent());
+    h_flex()
+        .p(px(2.0))
+        .gap(px(2.0))
+        .items_center()
+        .rounded(px(7.0))
+        .bg(p.popover)
+        .border_1()
+        .border_color(p.hairline_strong)
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(zoom_pill(format!("{id}-zout"), "−", false, p, on_out))
+        .child(zoom_pill(
+            format!("{id}-zpct"),
+            &pct_label,
+            !vp.fit_mode && vp.zoom_percent() == 100,
+            p,
+            on_reset_100,
+        ))
+        .child(zoom_pill(format!("{id}-zin"), "+", false, p, on_in))
+        .child(zoom_pill(
+            format!("{id}-zfit"),
+            "Fit",
+            vp.fit_mode,
+            p,
+            on_fit,
+        ))
+        .into_any_element()
+}
+
+fn zoom_pill(
+    id: String,
+    label: &str,
+    active: bool,
+    p: SagePalette,
+    on_click: impl Fn(&mut App) + 'static,
+) -> AnyElement {
+    h_flex()
+        .id(SharedString::from(id))
+        .h(px(22.0))
+        .min_w(px(24.0))
+        .px(px(6.0))
+        .items_center()
+        .justify_center()
+        .rounded(px(5.0))
+        .cursor_pointer()
+        .text_size(px(11.0))
+        .text_color(if active {
+            p.text_primary
+        } else {
+            p.text_secondary
+        })
+        .when(active, |d| {
+            d.bg(p.row_selected).font_weight(FontWeight::MEDIUM)
+        })
+        .when(!active, |d| d.hover(|h| h.bg(p.row_hover)))
+        .on_click(move |_, _, cx| on_click(cx))
+        .child(label.to_owned())
+        .into_any_element()
+}
