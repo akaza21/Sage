@@ -212,20 +212,16 @@ impl Render for AgentView {
                 .max(280.0);
         let effective_right_w = right_w.min(max_right);
 
-        let chat_card = |child: gpui::AnyElement, join_right: bool| {
-            let card = div()
+        let chat_card = |child: gpui::AnyElement| {
+            div()
                 .h_full()
                 .min_w_0()
+                .rounded(px(10.0))
                 .bg(palette.card)
                 .border_1()
-                .border_color(palette.card_edge)
+                .border_color(palette.hairline)
                 .overflow_hidden()
-                .child(child);
-            if join_right {
-                card.rounded_l(px(12.0))
-            } else {
-                card.rounded(px(12.0))
-            }
+                .child(child)
         };
 
         let mut root = h_flex()
@@ -290,7 +286,7 @@ impl Render for AgentView {
                 let secondary_grow = f32::from(100u8.saturating_sub(split_pct).max(1));
                 root = root
                     .child(
-                        chat_card(self.primary_chat.clone().into_any_element(), false)
+                        chat_card(self.primary_chat.clone().into_any_element())
                             .flex_grow(primary_grow)
                             .flex_basis(px(0.0)),
                     )
@@ -301,14 +297,12 @@ impl Render for AgentView {
                         palette,
                     ))
                     .child(
-                        chat_card(self.secondary_chat.clone().into_any_element(), false)
+                        chat_card(self.secondary_chat.clone().into_any_element())
                             .flex_grow(secondary_grow)
                             .flex_basis(px(0.0)),
                     );
             } else {
-                root = root.child(
-                    chat_card(self.primary_chat.clone().into_any_element(), joined_right).flex_1(),
-                );
+                root = root.child(chat_card(self.primary_chat.clone().into_any_element()).flex_1());
             }
         }
 
@@ -332,18 +326,16 @@ impl Render for AgentView {
         if right_open && !right_drawer {
             let right_card = div()
                 .h_full()
+                .rounded(px(10.0))
                 .bg(palette.card)
                 .border_1()
-                .border_color(palette.card_edge)
+                .border_color(palette.hairline)
                 .overflow_hidden()
                 .child(self.right_pane.clone());
             let right_card = if right_expanded {
-                right_card.rounded(px(12.0)).flex_1().min_w_0()
+                right_card.flex_1().min_w_0()
             } else {
-                right_card
-                    .rounded_r(px(12.0))
-                    .w(px(effective_right_w))
-                    .flex_shrink_0()
+                right_card.w(px(effective_right_w)).flex_shrink_0()
             };
             root = root.child(right_card);
         }
@@ -358,7 +350,7 @@ impl Render for AgentView {
                     .bottom(px(8.0))
                     .right(px(8.0))
                     .w(px(drawer_w))
-                    .rounded(px(12.0))
+                    .rounded(px(10.0))
                     .bg(palette.card)
                     .border_1()
                     .border_color(palette.hairline_strong)
