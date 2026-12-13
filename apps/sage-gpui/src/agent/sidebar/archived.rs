@@ -89,11 +89,31 @@ pub(super) fn render_archived_view(
         .gap(px(6.0))
         .pt(px(4.0))
         .child(
-            div().px(px(4.0)).child(
-                Input::new(filter)
-                    .prefix(Icon::new(IconName::Search).size(px(12.0)))
-                    .cleanable(true)
-                    .xsmall(),
+            div().px(px(6.0)).child(
+                h_flex()
+                    .id("sb-arch-search-box")
+                    .h(px(34.0))
+                    .px(px(10.0))
+                    .gap(px(8.0))
+                    .items_center()
+                    .rounded(px(8.0))
+                    .bg(palette.composer)
+                    .border_1()
+                    .border_color(palette.hairline_strong)
+                    .child(
+                        Icon::new(IconName::Search)
+                            .size(px(14.0))
+                            .text_color(palette.text_muted),
+                    )
+                    .child(
+                        div().flex_1().min_w_0().text_size(px(13.0)).child(
+                            Input::new(filter)
+                                .text_size(px(13.0))
+                                .appearance(false)
+                                .bordered(false)
+                                .cleanable(true),
+                        ),
+                    ),
             ),
         )
         .child(list)

@@ -16,6 +16,90 @@ const fn default_true() -> bool {
     true
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum InboxGroupBy {
+    #[default]
+    Status,
+    Project,
+    None,
+}
+
+impl InboxGroupBy {
+    const fn as_key(self) -> &'static str {
+        match self {
+            Self::Status => SidebarEnrichment::GROUP_STATUS,
+            Self::Project => SidebarEnrichment::GROUP_PROJECT,
+            Self::None => SidebarEnrichment::GROUP_NONE,
+        }
+    }
+
+    fn from_key(raw: &str) -> Option<Self> {
+        match raw {
+            SidebarEnrichment::GROUP_STATUS => Some(Self::Status),
+            SidebarEnrichment::GROUP_PROJECT => Some(Self::Project),
+            SidebarEnrichment::GROUP_NONE => Some(Self::None),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum InboxSortBy {
+    #[default]
+    LastActivity,
+    Created,
+}
+
+impl InboxSortBy {
+    const fn as_key(self) -> &'static str {
+        match self {
+            Self::LastActivity => SidebarEnrichment::SORT_LAST_ACTIVITY,
+            Self::Created => SidebarEnrichment::SORT_CREATED,
+        }
+    }
+
+    fn from_key(raw: &str) -> Option<Self> {
+        match raw {
+            SidebarEnrichment::SORT_LAST_ACTIVITY => Some(Self::LastActivity),
+            SidebarEnrichment::SORT_CREATED => Some(Self::Created),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum InboxFilter {
+    #[default]
+    All,
+    NeedsAttention,
+    Working,
+    HasPr,
+}
+
+impl InboxFilter {
+    const fn as_key(self) -> &'static str {
+        match self {
+            Self::All => SidebarEnrichment::FILTER_ALL,
+            Self::NeedsAttention => SidebarEnrichment::FILTER_NEEDS_ATTENTION,
+            Self::Working => SidebarEnrichment::FILTER_WORKING,
+            Self::HasPr => SidebarEnrichment::FILTER_HAS_PR,
+        }
+    }
+
+    fn from_key(raw: &str) -> Option<Self> {
+        match raw {
+            SidebarEnrichment::FILTER_ALL => Some(Self::All),
+            SidebarEnrichment::FILTER_NEEDS_ATTENTION => Some(Self::NeedsAttention),
+            SidebarEnrichment::FILTER_WORKING => Some(Self::Working),
+            SidebarEnrichment::FILTER_HAS_PR => Some(Self::HasPr),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SidebarEnrichment {
@@ -46,6 +130,33 @@ impl Default for SidebarEnrichment {
     }
 }
 
+impl SidebarEnrichment {
+    pub const GROUP_STATUS: &'static str = "status";
+    pub const GROUP_PROJECT: &'static str = "project";
+    pub const GROUP_NONE: &'static str = "none";
+
+    pub const SORT_LAST_ACTIVITY: &'static str = "lastActivity";
+    pub const SORT_CREATED: &'static str = "created";
+
+    pub const FILTER_ALL: &'static str = "all";
+    pub const FILTER_NEEDS_ATTENTION: &'static str = "needsAttention";
+    pub const FILTER_WORKING: &'static str = "working";
+    pub const FILTER_HAS_PR: &'static str = "hasPr";
+
+    pub const DEFAULT_INBOX_PREFS: (&'static str, &'static str, &'static str, bool) = (
+        Self::GROUP_STATUS,
+        Self::SORT_LAST_ACTIVITY,
+        Self::FILTER_ALL,
+        true,
+    );
+
+    pub fn is_non_default_inbox_view(group_by: &str, sort_by: &str, filter: &str) -> bool {
+        group_by != Self::GROUP_STATUS
+            || sort_by != Self::SORT_LAST_ACTIVITY
+            || filter != Self::FILTER_ALL
+    }
+}
+
 pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
     connection
         .execute_batch(
@@ -53,10 +164,14 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
                show_project INTEGER NOT NULL DEFAULT 1 CHECK (show_project IN (0, 1)),
                show_device INTEGER NOT NULL DEFAULT 1 CHECK (show_device IN (0, 1)),
+               show_branches INTEGER NOT NULL DEFAULT 1 CHECK (show_branches IN (0, 1)),
                show_pr INTEGER NOT NULL DEFAULT 1 CHECK (show_pr IN (0, 1)),
                show_harness INTEGER NOT NULL DEFAULT 1 CHECK (show_harness IN (0, 1)),
                show_diff_stats INTEGER NOT NULL DEFAULT 1 CHECK (show_diff_stats IN (0, 1)),
                show_hover_overview INTEGER NOT NULL DEFAULT 1 CHECK (show_hover_overview IN (0, 1)),
+               inbox_group_by TEXT NOT NULL DEFAULT 'status' CHECK (inbox_group_by IN ('status', 'project', 'none')),
+               inbox_sort_by TEXT NOT NULL DEFAULT 'lastActivity' CHECK (inbox_sort_by IN ('lastActivity', 'created')),
+               inbox_filter TEXT NOT NULL DEFAULT 'all' CHECK (inbox_filter IN ('all', 'needsAttention', 'working', 'hasPr')),
                done_tray_height REAL NOT NULL DEFAULT 148.0
              ) STRICT;
              CREATE TABLE IF NOT EXISTS done_chats (
@@ -66,14 +181,16 @@ pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
         )
         .db()?;
     // Additive column upgrades for existing profiles created before these fields existed.
-    let _ = connection.execute(
+    for sql in [
         "ALTER TABLE sidebar_enrichment ADD COLUMN show_hover_overview INTEGER NOT NULL DEFAULT 1 CHECK (show_hover_overview IN (0, 1))",
-        [],
-    );
-    let _ = connection.execute(
         "ALTER TABLE sidebar_enrichment ADD COLUMN done_tray_height REAL NOT NULL DEFAULT 148.0",
-        [],
-    );
+        "ALTER TABLE sidebar_enrichment ADD COLUMN show_branches INTEGER NOT NULL DEFAULT 1 CHECK (show_branches IN (0, 1))",
+        "ALTER TABLE sidebar_enrichment ADD COLUMN inbox_group_by TEXT NOT NULL DEFAULT 'status' CHECK (inbox_group_by IN ('status', 'project', 'none'))",
+        "ALTER TABLE sidebar_enrichment ADD COLUMN inbox_sort_by TEXT NOT NULL DEFAULT 'lastActivity' CHECK (inbox_sort_by IN ('lastActivity', 'created'))",
+        "ALTER TABLE sidebar_enrichment ADD COLUMN inbox_filter TEXT NOT NULL DEFAULT 'all' CHECK (inbox_filter IN ('all', 'needsAttention', 'working', 'hasPr'))",
+    ] {
+        let _ = connection.execute(sql, []);
+    }
     Ok(())
 }
 
@@ -132,6 +249,81 @@ impl SettingsStore {
             )
             .db()?;
         Ok(value)
+    }
+
+    /// Reads persisted Inbox display prefs: `(group_by, sort_by, filter, show_branches)`.
+    pub fn sidebar_inbox_prefs(
+        &self,
+    ) -> AppResult<(&'static str, &'static str, &'static str, bool)> {
+        let connection = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let row = connection
+            .query_row(
+                "SELECT inbox_group_by, inbox_sort_by, inbox_filter, show_branches
+                 FROM sidebar_enrichment WHERE singleton = 1",
+                [],
+                |r| {
+                    let g: String = r.get(0)?;
+                    let s: String = r.get(1)?;
+                    let f: String = r.get(2)?;
+                    let br = r.get::<_, i64>(3)? != 0;
+                    Ok((
+                        InboxGroupBy::from_key(&g).unwrap_or_default().as_key(),
+                        InboxSortBy::from_key(&s).unwrap_or_default().as_key(),
+                        InboxFilter::from_key(&f).unwrap_or_default().as_key(),
+                        br,
+                    ))
+                },
+            )
+            .optional()
+            .db()?;
+        Ok(row.unwrap_or((
+            SidebarEnrichment::GROUP_STATUS,
+            SidebarEnrichment::SORT_LAST_ACTIVITY,
+            SidebarEnrichment::FILTER_ALL,
+            true,
+        )))
+    }
+
+    /// Partially updates persisted Inbox display prefs (ignoring unknown keys) and returns the stored tuple.
+    pub fn update_sidebar_inbox_prefs(
+        &self,
+        group_by: Option<&str>,
+        sort_by: Option<&str>,
+        filter: Option<&str>,
+        show_branches: Option<bool>,
+    ) -> AppResult<(&'static str, &'static str, &'static str, bool)> {
+        let (cur_g, cur_s, cur_f, cur_br) = self.sidebar_inbox_prefs()?;
+        let next_g = group_by
+            .and_then(InboxGroupBy::from_key)
+            .map_or(cur_g, InboxGroupBy::as_key);
+        let next_s = sort_by
+            .and_then(InboxSortBy::from_key)
+            .map_or(cur_s, InboxSortBy::as_key);
+        let next_f = filter
+            .and_then(InboxFilter::from_key)
+            .map_or(cur_f, InboxFilter::as_key);
+        let next_br = show_branches.unwrap_or(cur_br);
+        let connection = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        connection
+            .execute(
+                "INSERT INTO sidebar_enrichment(
+                   singleton, inbox_group_by, inbox_sort_by, inbox_filter, show_branches
+                 ) VALUES (1, ?1, ?2, ?3, ?4)
+                 ON CONFLICT(singleton) DO UPDATE SET
+                   inbox_group_by = excluded.inbox_group_by,
+                   inbox_sort_by = excluded.inbox_sort_by,
+                   inbox_filter = excluded.inbox_filter,
+                   show_branches = excluded.show_branches",
+                params![next_g, next_s, next_f, i64::from(next_br)],
+            )
+            .db()?;
+        Ok((next_g, next_s, next_f, next_br))
     }
 
     pub fn done_tray_height(&self) -> AppResult<f32> {

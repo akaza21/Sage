@@ -6,7 +6,9 @@
 //!    and returns `None` when blank.
 //! 2. `SettingsStore` persists custom local device names and bounded remote devices across
 //!    reopens and resets cleanly to the OS-detected name on `None`.
-//! 3. `SettingsStore` persists all 5 `SidebarEnrichment` toggles durably in SQLite.
+//! 3. `SettingsStore` persists all `SidebarEnrichment` metadata toggles plus Inbox
+//!    `group_by`, `sort_by`, and `filter` preferences durably across reopens and
+//!    upgrades legacy `sidebar_enrichment` tables additively without data loss.
 
 use std::fs;
 use std::path::PathBuf;
@@ -97,6 +99,48 @@ fn device_name_sanitization_and_store_persistence_contract() {
     store
         .set_sidebar_enrichment(custom_enrich)
         .expect("persist sidebar enrichment");
+    assert_eq!(
+        store.sidebar_inbox_prefs().expect("default inbox prefs"),
+        (
+            SidebarEnrichment::GROUP_STATUS,
+            SidebarEnrichment::SORT_LAST_ACTIVITY,
+            SidebarEnrichment::FILTER_ALL,
+            true,
+        )
+    );
+    assert_eq!(
+        store
+            .update_sidebar_inbox_prefs(Some("invalid"), Some("invalid"), Some("invalid"), None)
+            .expect("ignore invalid keys"),
+        (
+            SidebarEnrichment::GROUP_STATUS,
+            SidebarEnrichment::SORT_LAST_ACTIVITY,
+            SidebarEnrichment::FILTER_ALL,
+            true,
+        )
+    );
+    let updated_prefs = store
+        .update_sidebar_inbox_prefs(
+            Some(SidebarEnrichment::GROUP_PROJECT),
+            Some(SidebarEnrichment::SORT_CREATED),
+            Some(SidebarEnrichment::FILTER_HAS_PR),
+            Some(false),
+        )
+        .expect("persist inbox prefs");
+    assert_eq!(
+        updated_prefs,
+        (
+            SidebarEnrichment::GROUP_PROJECT,
+            SidebarEnrichment::SORT_CREATED,
+            SidebarEnrichment::FILTER_HAS_PR,
+            false,
+        )
+    );
+    assert!(SidebarEnrichment::is_non_default_inbox_view(
+        updated_prefs.0,
+        updated_prefs.1,
+        updated_prefs.2,
+    ));
     store
         .set_done_tray_height(212.0)
         .expect("persist done tray height");
@@ -108,6 +152,10 @@ fn device_name_sanitization_and_store_persistence_contract() {
         .sidebar_enrichment()
         .expect("reload sidebar enrichment");
     assert_eq!(loaded_enrich, custom_enrich);
+    assert_eq!(
+        reopened.sidebar_inbox_prefs().expect("reload inbox prefs"),
+        updated_prefs
+    );
     assert!((reopened.done_tray_height().expect("reload tray height") - 212.0).abs() < 0.5);
     assert!(
         reopened

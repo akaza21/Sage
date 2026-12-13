@@ -6,9 +6,11 @@
 mod actions;
 mod archived;
 mod chat_menu;
+mod filter_popover;
 mod footer;
 mod header;
 mod hover_popover;
+mod inbox_projection;
 mod list;
 mod menus;
 mod project_menu;
@@ -22,61 +24,32 @@ mod usage_popover;
 use std::collections::{HashMap, HashSet};
 
 use gpui::{
-    AppContext as _, Context, DragMoveEvent, Entity, FocusHandle, InteractiveElement as _,
-    IntoElement, KeyDownEvent, ParentElement as _, Render, Styled as _, Subscription, Task, Window,
-    px,
+    AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    KeyDownEvent, ParentElement as _, Render, Styled as _, Subscription, Task, Window, px,
 };
 use gpui_component::input::{Escape, InputEvent, InputState};
 use gpui_component::{h_flex, v_flex};
-use sage_acp_service::ProviderUsageSummaryDto;
 use sage_core::time::now_millis;
-use sage_domain::chat::{AgentChatSplit, WorkbenchWindowMode};
-use sage_domain::harness::{HarnessBrand, HarnessDefinition};
-use sage_domain::project::ProjectListItem;
+use sage_domain::chat::WorkbenchWindowMode;
+use sage_domain::harness::HarnessBrand;
 use sage_ui_model::ChatRailStatusViewModel;
-use sage_workbench_store::{ChatPullRequest, PinnedAppRecord, SidebarEnrichment};
+use sage_workbench_store::PinnedAppRecord;
 
 use crate::shell::splitter::{SplitterDrag, SplitterKind};
-use crate::state::{
-    ArchivedUndo, DONE_TRAY_MAX_HEIGHT, DONE_TRAY_MIN_HEIGHT, SidebarRailTab, SidebarSortBy,
-    WorkbenchState,
-};
-use crate::theme::SagePalette;
+use crate::state::{SidebarRailTab, WorkbenchState};
 
 use self::archived::render_archived_view;
 use self::footer::{DoneTrayProps, render_done_footer};
 use self::header::render_undo_archive_banner;
-use self::list::{ListViewParams, collect_done_rows};
+use self::inbox_projection::collect_done_rows;
+use self::list::ListViewParams;
 use self::menus::{PopoverRenderCtx, SidebarPopover, render_popover};
 use self::rail::{RailProps, render_icon_rail};
+use self::state_ops::SidebarSnapshot;
 
 pub(super) const MAX_RAIL_CHATS: usize = 100;
 pub(super) const PROJECT_PREVIEW_LIMIT: usize = 6;
 const NARROW_VIEWPORT_PX: f32 = 960.0;
-
-pub(super) struct SidebarSnapshot {
-    pub(super) palette: SagePalette,
-    pub(super) collapsed: bool,
-    pub(super) sidebar_width: f32,
-    pub(super) rail_tab: SidebarRailTab,
-    pub(super) sort_by: SidebarSortBy,
-    pub(super) show_timestamps: bool,
-    pub(super) show_badges: bool,
-    pub(super) enrichment: SidebarEnrichment,
-    pub(super) device_name: String,
-    pub(super) done_tray_height: f32,
-    pub(super) projects: Vec<ProjectListItem>,
-    pub(super) unscoped_chats: Vec<ProjectListItem>,
-    pub(super) harnesses: Vec<HarnessDefinition>,
-    pub(super) chat_brands: HashMap<String, HarnessBrand>,
-    pub(super) chat_diff_stats: HashMap<String, (u64, u64)>,
-    pub(super) provider_usage: Option<ProviderUsageSummaryDto>,
-    pub(super) pull_requests: HashMap<String, Vec<ChatPullRequest>>,
-    pub(super) active_cid: Option<String>,
-    pub(super) split_pair: Option<AgentChatSplit>,
-    pub(super) done_ids: HashSet<String>,
-    pub(super) undo_archive: Option<ArchivedUndo>,
-}
 
 pub(super) struct AgentSidebar {
     pub(super) state: Entity<WorkbenchState>,
@@ -90,19 +63,24 @@ pub(super) struct AgentSidebar {
     pub(super) hovered_usage_brand: Option<HarnessBrand>,
     pub(super) dismissed_hover_brand: Option<HarnessBrand>,
     pub(super) dismissed_usage_by_out: Option<HarnessBrand>,
+    pub(super) dismissed_filter_by_out: bool,
     pub(super) expanded_projects: HashSet<String>,
     pub(super) expanded_all: HashSet<String>,
     pub(super) collapsed_buckets: HashSet<&'static str>,
+    pub(super) collapsed_inbox_projects: HashSet<String>,
     pub(super) done_expanded: bool,
     pub(super) done_show_all: bool,
-    dragging_done_tray: bool,
-    drag_done_tray_height: Option<f32>,
+    pub(super) dragging_done_tray: bool,
+    pub(super) drag_done_tray_height: Option<f32>,
     open_popover: Option<SidebarPopover>,
     pub(super) rail_statuses: HashMap<String, ChatRailStatusViewModel>,
     pub(super) read_marks: HashMap<String, i64>,
+    pub(super) chat_created_at: HashMap<String, i64>,
+    pub(super) project_branches: HashMap<String, String>,
     pub(super) pinned_apps: Vec<PinnedAppRecord>,
     pub(super) last_rail_revision: u64,
     pub(super) last_pinned_apps_rev: u64,
+    pub(super) last_git_revision: u64,
     pub(super) last_pinned_project_id: Option<String>,
     pub(super) status_refresh_gen: u64,
     pub(super) status_refresh_task: Option<Task<()>>,
@@ -120,23 +98,26 @@ impl AgentSidebar {
         let archive_filter =
             cx.new(|cx| InputState::new(window, cx).placeholder("Filter archived chats…"));
         let rename_input = cx.new(|cx| InputState::new(window, cx).placeholder("Chat title…"));
-        let (initial_rev, initial_pinned_rev, was_agent_mode) = {
+        let (initial_rev, initial_pinned_rev, initial_git_rev, was_agent_mode) = {
             let s = state.read(cx);
             (
                 s.rail_revision,
                 s.pinned_apps_rev,
+                s.git_revision,
                 s.window_mode == WorkbenchWindowMode::Agent,
             )
         };
 
         let _subscriptions = vec![
             cx.observe(&state, |this, state, cx| {
-                let (in_agent, rev, pinned_rev, proj_id) = {
+                let (in_agent, rev, pinned_rev, git_rev, show_branches, proj_id) = {
                     let s = state.read(cx);
                     (
                         s.window_mode == WorkbenchWindowMode::Agent,
                         s.rail_revision,
                         s.pinned_apps_rev,
+                        s.git_revision,
+                        s.sidebar_inbox_prefs().3,
                         s.active_project.as_ref().map(|p| p.id.clone()),
                     )
                 };
@@ -146,9 +127,16 @@ impl AgentSidebar {
                 }
                 let became_visible = !this.was_agent_mode;
                 this.was_agent_mode = true;
+                let needs_branch_probe = show_branches
+                    && state.read(cx).projects.iter().any(|p| {
+                        proj_id.as_deref() != Some(p.id.as_str())
+                            && !this.project_branches.contains_key(&p.id)
+                    });
                 let needs_refresh = rev != this.last_rail_revision
                     || pinned_rev != this.last_pinned_apps_rev
+                    || git_rev != this.last_git_revision
                     || proj_id != this.last_pinned_project_id
+                    || needs_branch_probe
                     || (became_visible && this.rail_statuses.is_empty());
                 if needs_refresh {
                     this.refresh_chat_statuses(cx);
@@ -179,9 +167,11 @@ impl AgentSidebar {
             hovered_usage_brand: None,
             dismissed_hover_brand: None,
             dismissed_usage_by_out: None,
+            dismissed_filter_by_out: false,
             expanded_projects: HashSet::new(),
             expanded_all: HashSet::new(),
             collapsed_buckets: HashSet::new(),
+            collapsed_inbox_projects: HashSet::new(),
             done_expanded: false,
             done_show_all: false,
             dragging_done_tray: false,
@@ -189,9 +179,12 @@ impl AgentSidebar {
             open_popover: None,
             rail_statuses: HashMap::new(),
             read_marks: HashMap::new(),
+            chat_created_at: HashMap::new(),
+            project_branches: HashMap::new(),
             pinned_apps: Vec::new(),
             last_rail_revision: initial_rev,
             last_pinned_apps_rev: initial_pinned_rev,
+            last_git_revision: initial_git_rev,
             last_pinned_project_id: None,
             status_refresh_gen: 0,
             status_refresh_task: None,
@@ -202,38 +195,6 @@ impl AgentSidebar {
             this.refresh_chat_statuses(cx);
         }
         this
-    }
-
-    fn finish_done_tray_drag(&mut self, cx: &mut Context<Self>) {
-        self.dragging_done_tray = false;
-        if let Some(height) = self.drag_done_tray_height.take() {
-            self.state
-                .update(cx, |s, cx| s.set_done_tray_height(height, cx));
-        }
-        cx.notify();
-    }
-
-    fn handle_done_tray_drag(
-        &mut self,
-        event: &DragMoveEvent<SplitterDrag>,
-        cx: &mut Context<Self>,
-    ) {
-        if event.drag(cx).kind != SplitterKind::DoneTray {
-            return;
-        }
-        self.dragging_done_tray = true;
-        let bottom_y = f32::from(event.bounds.origin.y + event.bounds.size.height);
-        let cur_y = f32::from(event.event.position.y);
-        let desired = (bottom_y - cur_y - 68.0)
-            .round()
-            .clamp(DONE_TRAY_MIN_HEIGHT, DONE_TRAY_MAX_HEIGHT);
-        if self
-            .drag_done_tray_height
-            .is_none_or(|prev| (prev - desired).abs() >= 0.5)
-        {
-            self.drag_done_tray_height = Some(desired);
-            cx.notify();
-        }
     }
 }
 
@@ -307,7 +268,7 @@ impl Render for AgentSidebar {
                 .h_full()
                 .pr(px(4.0))
                 .pl(px(2.0))
-                .child(self.render_header(snap.rail_tab, snap.palette, cx));
+                .child(self.render_header(snap.rail_tab, snap.inbox_prefs, snap.palette, cx));
 
             if snap.rail_tab == SidebarRailTab::Archived {
                 panel = panel.child(render_archived_view(
@@ -320,6 +281,10 @@ impl Render for AgentSidebar {
                     cx,
                 ));
             } else {
+                let mut merged_branches = self.project_branches.clone();
+                if let Some((pid, br)) = &snap.active_project_branch {
+                    merged_branches.insert(pid.clone(), br.clone());
+                }
                 let params = ListViewParams {
                     rail_tab: snap.rail_tab,
                     sort_by: snap.sort_by,
@@ -328,11 +293,13 @@ impl Render for AgentSidebar {
                     harnesses: &snap.harnesses,
                     chat_brands: &snap.chat_brands,
                     chat_diff_stats: &snap.chat_diff_stats,
+                    project_branches: &merged_branches,
                     active_cid: snap.active_cid.as_deref(),
                     split_ids,
                     done_ids: &snap.done_ids,
                     device_name: &snap.device_name,
                     enrichment: snap.enrichment,
+                    inbox_prefs: snap.inbox_prefs,
                     pull_requests: &snap.pull_requests,
                     show_badges: snap.show_badges,
                     show_timestamps: snap.show_timestamps,
@@ -391,6 +358,9 @@ impl Render for AgentSidebar {
                 narrow,
                 viewport_h: f32::from(window.viewport_size().height),
                 enrichment: snap.enrichment,
+                inbox_prefs: snap.inbox_prefs,
+                show_timestamps: snap.show_timestamps,
+                show_badges: snap.show_badges,
                 harnesses: &snap.harnesses,
                 provider_usage: snap.provider_usage.as_ref(),
                 proj_chat_counts: &proj_chat_counts,

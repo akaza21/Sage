@@ -1,23 +1,52 @@
 //! Hover `More` menu trigger, inline rename row, and hover overlays for sidebar chat rows.
 
 use gpui::{
-    AnyElement, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    SharedString, StatefulInteractiveElement as _, Styled as _, deferred, div, px,
+    AnyElement, Context, Entity, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
+    Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, deferred, div, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::harness::HarnessBrand;
 use sage_ui_model::{RailAttention, RailSessionStatus};
 
 use super::AgentSidebar;
-use super::SidebarSnapshot;
 use super::actions::format_relative_age;
 use super::hover_popover::{ThreadHoverInfo, render_thread_hover_popover};
-use super::list::resolve_chat_brand;
+use super::inbox_projection::resolve_chat_brand;
 use super::menus::{ChatActionTarget, ChatSubmenu, SidebarPopover};
+use super::state_ops::SidebarSnapshot;
 use super::usage_popover::{build_provider_quota_view, render_provider_usage_popover};
 use crate::theme::SagePalette;
+
+pub(super) fn render_branch_pill(
+    branch: &str,
+    meta_fg: Hsla,
+    palette: SagePalette,
+) -> impl IntoElement {
+    h_flex()
+        .gap(px(3.0))
+        .px(px(4.5))
+        .py(px(0.5))
+        .rounded(px(4.0))
+        .bg(palette.fill_soft)
+        .items_center()
+        .min_w_0()
+        .max_w(px(92.0))
+        .child(
+            Icon::new(AssetIcon::GitBranch)
+                .size(px(10.0))
+                .text_color(meta_fg),
+        )
+        .child(
+            div()
+                .truncate()
+                .text_size(px(10.0))
+                .text_color(palette.text_secondary)
+                .child(branch.to_owned()),
+        )
+}
 
 pub(super) fn render_equalizer(palette: SagePalette) -> impl IntoElement {
     h_flex()

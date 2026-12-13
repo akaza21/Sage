@@ -87,6 +87,46 @@ impl WorkbenchState {
         cx.notify();
     }
 
+    pub fn sidebar_inbox_prefs(&self) -> (&'static str, &'static str, &'static str, bool) {
+        let d = SidebarEnrichment::DEFAULT_INBOX_PREFS;
+        self.runtime.settings().sidebar_inbox_prefs().unwrap_or(d)
+    }
+
+    pub fn set_sidebar_row_flags(
+        &mut self,
+        ts: Option<bool>,
+        badges: Option<bool>,
+        cx: &mut Context<Self>,
+    ) {
+        self.sidebar_show_timestamps = ts.unwrap_or(self.sidebar_show_timestamps);
+        self.sidebar_show_badges = badges.unwrap_or(self.sidebar_show_badges);
+        self.persist_agent_rail_view();
+        cx.notify();
+    }
+
+    pub fn set_inbox_display_option(
+        &mut self,
+        g: Option<&str>,
+        s: Option<&str>,
+        f: Option<&str>,
+        b: Option<bool>,
+        cx: &mut Context<Self>,
+    ) {
+        let res = self
+            .runtime
+            .settings()
+            .update_sidebar_inbox_prefs(g, s, f, b);
+        if let Err(e) = res {
+            self.push_toast(format!("Save inbox options failed: {e}"), true);
+        }
+        cx.notify();
+    }
+
+    pub fn reset_inbox_display_defaults(&mut self, cx: &mut Context<Self>) {
+        let (g, s, f, _) = SidebarEnrichment::DEFAULT_INBOX_PREFS;
+        self.set_inbox_display_option(Some(g), Some(s), Some(f), None, cx);
+    }
+
     pub fn set_done_tray_height_live(&mut self, height: f32, cx: &mut Context<Self>) {
         let clamped = if height.is_finite() {
             height
@@ -125,9 +165,7 @@ impl WorkbenchState {
     pub fn complete_onboarding(&mut self, cx: &mut Context<Self>) {
         self.onboarding_completed = true;
         let _ = self.runtime.settings().set_onboarding_completed(true);
-        if self.overlay == Some(ActiveOverlay::Onboarding) {
-            self.overlay = None;
-        }
+        self.overlay.take_if(|o| *o == ActiveOverlay::Onboarding);
         cx.notify();
     }
 
@@ -143,12 +181,8 @@ impl WorkbenchState {
             command: command.clone(),
             hint: hint.clone(),
         });
-        if matches!(
-            self.overlay,
-            Some(ActiveOverlay::SettingsModal | ActiveOverlay::Onboarding)
-        ) {
-            self.overlay = None;
-        }
+        self.overlay
+            .take_if(|o| matches!(o, ActiveOverlay::SettingsModal | ActiveOverlay::Onboarding));
         let msg = if hint.trim().is_empty() {
             format!("Running `{command}` in Terminal…")
         } else {

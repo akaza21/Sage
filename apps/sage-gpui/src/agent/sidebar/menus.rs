@@ -19,6 +19,7 @@ use super::actions::{
     archive_chat_with_undo, mark_chat_unread_action, open_chat_to_side_in_project, toggle_pin_chat,
 };
 use super::chat_menu::{ChatMenuCtx, render_chat_menu};
+use super::filter_popover::{FilterPopoverProps, render_inbox_filter_popover};
 use super::project_menu::render_project_menu;
 use super::usage_popover::{build_provider_quota_view, render_provider_usage_popover};
 
@@ -54,12 +55,16 @@ pub(super) enum SidebarPopover {
     ProviderUsage {
         brand: HarnessBrand,
     },
+    InboxFilter,
 }
 
 pub(super) struct PopoverRenderCtx<'a> {
     pub(super) narrow: bool,
     pub(super) viewport_h: f32,
     pub(super) enrichment: SidebarEnrichment,
+    pub(super) inbox_prefs: (&'static str, &'static str, &'static str, bool),
+    pub(super) show_timestamps: bool,
+    pub(super) show_badges: bool,
     pub(super) harnesses: &'a [HarnessDefinition],
     pub(super) provider_usage: Option<&'a ProviderUsageSummaryDto>,
     pub(super) proj_chat_counts: &'a std::collections::HashMap<String, usize>,
@@ -126,6 +131,7 @@ pub(super) fn render_popover(
                         narrow: ctx.narrow,
                         can_split,
                         enrichment: ctx.enrichment,
+                        show_branches: ctx.inbox_prefs.3,
                         projects,
                     },
                     state,
@@ -164,6 +170,21 @@ pub(super) fn render_popover(
                 div().absolute().top(px(top_px)).left(px(left_px)),
             )
         }
+        SidebarPopover::InboxFilter => (
+            render_inbox_filter_popover(
+                &FilterPopoverProps {
+                    enrichment: ctx.enrichment,
+                    inbox_prefs: ctx.inbox_prefs,
+                    show_timestamps: ctx.show_timestamps,
+                    show_badges: ctx.show_badges,
+                    viewport_h: ctx.viewport_h,
+                },
+                state,
+                palette,
+            )
+            .into_any_element(),
+            div().absolute().top(px(44.0)).left(px(52.0)),
+        ),
     };
 
     deferred(
@@ -172,8 +193,14 @@ pub(super) fn render_popover(
             .occlude()
             .on_mouse_down_out(move |_, _, cx| {
                 close_sb.update(cx, |this, cx| {
-                    if let Some(SidebarPopover::ProviderUsage { brand }) = this.open_popover {
-                        this.dismissed_usage_by_out = Some(brand);
+                    match this.open_popover {
+                        Some(SidebarPopover::ProviderUsage { brand }) => {
+                            this.dismissed_usage_by_out = Some(brand);
+                        }
+                        Some(SidebarPopover::InboxFilter) => {
+                            this.dismissed_filter_by_out = true;
+                        }
+                        _ => {}
                     }
                     this.close_popover(cx);
                 });

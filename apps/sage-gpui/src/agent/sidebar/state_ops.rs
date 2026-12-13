@@ -2,19 +2,55 @@
 //! Escape dismissal, and cross-platform folder picking via GPUI's native prompt.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
-use gpui::{Context, Window};
+use gpui::{Context, DragMoveEvent, Window};
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
+use sage_acp_service::ProviderUsageSummaryDto;
 use sage_acp_store::load_chat_statuses;
-use sage_domain::harness::HarnessBrand;
-use sage_domain::project::AgentRailChat;
+use sage_domain::chat::AgentChatSplit;
+use sage_domain::harness::{HarnessBrand, HarnessDefinition};
+use sage_domain::project::{AgentRailChat, ProjectListItem};
 use sage_ui_model::{ChatRailStatusViewModel, project_chat_status};
+use sage_workbench_store::{ChatPullRequest, SidebarEnrichment, chat_tab_attached_at};
 
 use super::actions::{create_chat_in_project, select_chat_in_project};
 use super::menus::SidebarPopover;
-use super::{AgentSidebar, MAX_RAIL_CHATS, SidebarSnapshot};
-use crate::state::{WorkbenchState, prompt_open_project_folder};
+use super::{AgentSidebar, MAX_RAIL_CHATS};
+use crate::shell::splitter::{SplitterDrag, SplitterKind};
+use crate::state::{
+    ArchivedUndo, DONE_TRAY_MAX_HEIGHT, DONE_TRAY_MIN_HEIGHT, SidebarRailTab, SidebarSortBy,
+    WorkbenchState, prompt_open_project_folder,
+};
+use crate::theme::SagePalette;
+
+const MAX_BRANCH_PROBED_PROJECTS: usize = 16;
+
+pub(super) struct SidebarSnapshot {
+    pub(super) palette: SagePalette,
+    pub(super) collapsed: bool,
+    pub(super) sidebar_width: f32,
+    pub(super) rail_tab: SidebarRailTab,
+    pub(super) sort_by: SidebarSortBy,
+    pub(super) show_timestamps: bool,
+    pub(super) show_badges: bool,
+    pub(super) enrichment: SidebarEnrichment,
+    pub(super) inbox_prefs: (&'static str, &'static str, &'static str, bool),
+    pub(super) device_name: String,
+    pub(super) done_tray_height: f32,
+    pub(super) projects: Vec<ProjectListItem>,
+    pub(super) unscoped_chats: Vec<ProjectListItem>,
+    pub(super) harnesses: Vec<HarnessDefinition>,
+    pub(super) chat_brands: HashMap<String, HarnessBrand>,
+    pub(super) chat_diff_stats: HashMap<String, (u64, u64)>,
+    pub(super) active_project_branch: Option<(String, String)>,
+    pub(super) provider_usage: Option<ProviderUsageSummaryDto>,
+    pub(super) pull_requests: HashMap<String, Vec<ChatPullRequest>>,
+    pub(super) active_cid: Option<String>,
+    pub(super) split_pair: Option<AgentChatSplit>,
+    pub(super) done_ids: HashSet<String>,
+    pub(super) undo_archive: Option<ArchivedUndo>,
+}
 
 impl SidebarSnapshot {
     pub(super) fn capture(state: &WorkbenchState) -> Self {
@@ -57,6 +93,7 @@ impl SidebarSnapshot {
             show_timestamps: state.sidebar_show_timestamps,
             show_badges: state.sidebar_show_badges,
             enrichment: state.sidebar_enrichment,
+            inbox_prefs: state.sidebar_inbox_prefs(),
             device_name: state.local_device_name().to_owned(),
             done_tray_height: state.done_tray_height,
             projects: state.projects.clone(),
@@ -74,6 +111,13 @@ impl SidebarSnapshot {
                     (add > 0 || del > 0).then(|| (cid.clone(), (add, del)))
                 })
                 .collect(),
+            active_project_branch: state.active_project.as_ref().and_then(|proj| {
+                let branch =
+                    state.repositories.roots.iter().find_map(|r| {
+                        r.branch.as_deref().map(str::trim).filter(|b| !b.is_empty())
+                    })?;
+                Some((proj.id.clone(), branch.to_owned()))
+            }),
             provider_usage: state.provider_usage.clone(),
             pull_requests: state.chat_pull_requests.clone(),
             active_cid: state.active_chat_id.clone(),
@@ -88,7 +132,7 @@ impl AgentSidebar {
     /// Refreshes sidebar chat statuses, read marks, and pinned apps off the UI thread,
     /// prioritizing the 100-chat budget by `updated_at DESC` across all projects.
     pub(super) fn refresh_chat_statuses(&mut self, cx: &mut Context<Self>) {
-        let (runtime, rail_rev, pinned_rev, active_pid, grouped_ids) = {
+        let (runtime, rail_rev, pinned_rev, git_rev, active_pid, probe_pids, grouped_ids) = {
             let s = self.state.read(cx);
             let active_pid = s.active_project.as_ref().map(|p| p.id.clone());
             let mut candidates: Vec<(i64, String, String)> =
@@ -110,11 +154,27 @@ impl AgentSidebar {
                     by_project.entry(pid).or_default().push(parsed);
                 }
             }
+            let show_branches = s.sidebar_inbox_prefs().3;
+            let probe_pids: Vec<String> = if show_branches {
+                s.projects
+                    .iter()
+                    .filter(|p| {
+                        active_pid.as_deref() != Some(p.id.as_str())
+                            && !self.project_branches.contains_key(&p.id)
+                    })
+                    .take(MAX_BRANCH_PROBED_PROJECTS)
+                    .map(|p| p.id.clone())
+                    .collect()
+            } else {
+                Vec::new()
+            };
             (
                 s.runtime.clone(),
                 s.rail_revision,
                 s.pinned_apps_rev,
+                s.git_revision,
                 active_pid,
+                probe_pids,
                 by_project,
             )
         };
@@ -126,12 +186,13 @@ impl AgentSidebar {
             || self.status_refresh_gen == 0;
         self.last_rail_revision = rail_rev;
         self.last_pinned_apps_rev = pinned_rev;
+        self.last_git_revision = git_rev;
         self.last_pinned_project_id = active_pid.clone();
         self.status_refresh_gen = self.status_refresh_gen.wrapping_add(1);
         let refresh_gen = self.status_refresh_gen;
 
         self.status_refresh_task = Some(cx.spawn(async move |this, cx| {
-            let (rail_statuses, read_marks, pinned_apps) = cx
+            let (rail_statuses, read_marks, created_at, branches, pinned_apps) = cx
                 .background_executor()
                 .spawn(async move {
                     let pinned = reload_pinned.then(|| runtime.pinned_apps(active_pid.as_deref()));
@@ -145,7 +206,15 @@ impl AgentSidebar {
                         );
                     }
                     let mut statuses: HashMap<String, ChatRailStatusViewModel> = HashMap::new();
+                    let mut created: HashMap<String, i64> = HashMap::new();
                     for (pid_str, ids) in grouped_ids {
+                        for cid in &ids {
+                            if let Ok(Some(ts)) =
+                                chat_tab_attached_at(runtime.database(), &pid_str, cid.as_str())
+                            {
+                                created.insert(cid.as_str().to_owned(), ts);
+                            }
+                        }
                         let Ok(pid) = SageProjectId::parse(&pid_str) else {
                             continue;
                         };
@@ -156,7 +225,19 @@ impl AgentSidebar {
                             }
                         }
                     }
-                    (statuses, marks, pinned)
+                    let mut probed_branches = HashMap::new();
+                    for pid in probe_pids {
+                        if let Ok(status) = runtime.git_status(&pid)
+                            && let Some(br) = status.roots.into_iter().find_map(|r| {
+                                r.branch
+                                    .map(|b| b.trim().to_owned())
+                                    .filter(|b| !b.is_empty())
+                            })
+                        {
+                            probed_branches.insert(pid, br);
+                        }
+                    }
+                    (statuses, marks, created, probed_branches, pinned)
                 })
                 .await;
             let _ = this.update(cx, |sidebar, cx| {
@@ -166,6 +247,8 @@ impl AgentSidebar {
                 sidebar.status_refresh_task = None;
                 sidebar.rail_statuses = rail_statuses;
                 sidebar.read_marks = read_marks;
+                sidebar.chat_created_at = created_at;
+                sidebar.project_branches.extend(branches);
                 if let Some(pinned) = pinned_apps {
                     sidebar.pinned_apps = pinned;
                 }
@@ -303,5 +386,37 @@ impl AgentSidebar {
             && chat
                 .finished_at
                 .is_some_and(|fin| self.read_marks.get(&chat.id).copied().unwrap_or(0) < fin)
+    }
+
+    pub(super) fn finish_done_tray_drag(&mut self, cx: &mut Context<Self>) {
+        self.dragging_done_tray = false;
+        if let Some(height) = self.drag_done_tray_height.take() {
+            self.state
+                .update(cx, |s, cx| s.set_done_tray_height(height, cx));
+        }
+        cx.notify();
+    }
+
+    pub(super) fn handle_done_tray_drag(
+        &mut self,
+        event: &DragMoveEvent<SplitterDrag>,
+        cx: &mut Context<Self>,
+    ) {
+        if event.drag(cx).kind != SplitterKind::DoneTray {
+            return;
+        }
+        self.dragging_done_tray = true;
+        let bottom_y = f32::from(event.bounds.origin.y + event.bounds.size.height);
+        let cur_y = f32::from(event.event.position.y);
+        let desired = (bottom_y - cur_y - 68.0)
+            .round()
+            .clamp(DONE_TRAY_MIN_HEIGHT, DONE_TRAY_MAX_HEIGHT);
+        if self
+            .drag_done_tray_height
+            .is_none_or(|prev| (prev - desired).abs() >= 0.5)
+        {
+            self.drag_done_tray_height = Some(desired);
+            cx.notify();
+        }
     }
 }

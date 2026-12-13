@@ -1,0 +1,264 @@
+//! Pure Inbox grouping, sorting, filtering, and git-branch resolution helpers
+//! driven by persisted `SidebarEnrichment` preferences.
+
+use std::cmp::Reverse;
+use std::collections::HashMap;
+
+use sage_domain::harness::{HarnessBrand, HarnessDefinition};
+use sage_domain::project::{AgentRailChat, ProjectListItem};
+use sage_ui_model::{ChatRailStatusViewModel, RailAttention, RailSessionStatus};
+use sage_workbench_store::{ChatPullRequest, SidebarEnrichment};
+
+use crate::state::{SidebarSortBy, sort_rail_chats};
+
+use super::MAX_RAIL_CHATS;
+use super::actions::format_relative_age;
+use super::footer::DoneRowInfo;
+use super::state_ops::SidebarSnapshot;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum InboxGroupBy {
+    Status,
+    Project,
+    None,
+}
+
+impl InboxGroupBy {
+    pub(super) fn from_key(key: &str) -> Self {
+        match key {
+            SidebarEnrichment::GROUP_PROJECT => Self::Project,
+            SidebarEnrichment::GROUP_NONE => Self::None,
+            _ => Self::Status,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum InboxSortBy {
+    LastActivity,
+    Created,
+}
+
+impl InboxSortBy {
+    pub(super) fn from_key(key: &str) -> Self {
+        match key {
+            SidebarEnrichment::SORT_CREATED => Self::Created,
+            _ => Self::LastActivity,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum InboxFilter {
+    All,
+    NeedsAttention,
+    Working,
+    HasPr,
+}
+
+impl InboxFilter {
+    pub(super) fn from_key(key: &str) -> Self {
+        match key {
+            SidebarEnrichment::FILTER_NEEDS_ATTENTION => Self::NeedsAttention,
+            SidebarEnrichment::FILTER_WORKING => Self::Working,
+            SidebarEnrichment::FILTER_HAS_PR => Self::HasPr,
+            _ => Self::All,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum InboxStatusBucket {
+    NeedsAttention,
+    Working,
+    ReadyToReview,
+}
+
+pub(super) fn classify_chat_bucket(
+    vm: Option<ChatRailStatusViewModel>,
+    unread: bool,
+) -> InboxStatusBucket {
+    if vm.and_then(|v| v.attention) == Some(RailAttention::Approval) {
+        InboxStatusBucket::NeedsAttention
+    } else if vm.is_some_and(|v| v.status == RailSessionStatus::Working) {
+        InboxStatusBucket::Working
+    } else if unread {
+        InboxStatusBucket::NeedsAttention
+    } else {
+        InboxStatusBucket::ReadyToReview
+    }
+}
+
+pub(super) fn matches_inbox_filter(
+    filter: InboxFilter,
+    bucket: InboxStatusBucket,
+    has_pr: bool,
+) -> bool {
+    match filter {
+        InboxFilter::All => true,
+        InboxFilter::NeedsAttention => bucket == InboxStatusBucket::NeedsAttention,
+        InboxFilter::Working => bucket == InboxStatusBucket::Working,
+        InboxFilter::HasPr => has_pr,
+    }
+}
+
+pub(super) fn sort_inbox_entries(
+    entries: &mut [(&ProjectListItem, &AgentRailChat)],
+    sort_by: InboxSortBy,
+    created_at: &HashMap<String, i64>,
+) {
+    match sort_by {
+        InboxSortBy::LastActivity => {
+            entries.sort_by(|(_, a), (_, b)| {
+                (!a.pinned)
+                    .cmp(&!b.pinned)
+                    .then_with(|| {
+                        Reverse(a.updated_at.unwrap_or(0)).cmp(&Reverse(b.updated_at.unwrap_or(0)))
+                    })
+                    .then_with(|| Reverse(a.position).cmp(&Reverse(b.position)))
+                    .then_with(|| a.id.cmp(&b.id))
+            });
+        }
+        InboxSortBy::Created => {
+            entries.sort_by(|(_, a), (_, b)| {
+                let a_created = created_at.get(&a.id).copied().or(a.updated_at).unwrap_or(0);
+                let b_created = created_at.get(&b.id).copied().or(b.updated_at).unwrap_or(0);
+                (!a.pinned)
+                    .cmp(&!b.pinned)
+                    .then_with(|| Reverse(a_created).cmp(&Reverse(b_created)))
+                    .then_with(|| Reverse(a.position).cmp(&Reverse(b.position)))
+                    .then_with(|| a.id.cmp(&b.id))
+            });
+        }
+    }
+}
+
+pub(super) struct ProjectInboxGroup<'a> {
+    pub(super) project_id: &'a str,
+    pub(super) label: &'a str,
+    pub(super) entries: Vec<(&'a ProjectListItem, &'a AgentRailChat)>,
+}
+
+pub(super) fn group_entries_by_project<'a>(
+    entries: Vec<(&'a ProjectListItem, &'a AgentRailChat)>,
+) -> Vec<ProjectInboxGroup<'a>> {
+    let mut index_by_pid: HashMap<&'a str, usize> = HashMap::new();
+    let mut groups: Vec<ProjectInboxGroup<'a>> = Vec::new();
+    for (project, chat) in entries {
+        if let Some(&idx) = index_by_pid.get(project.id.as_str()) {
+            groups[idx].entries.push((project, chat));
+        } else {
+            let label = if project.name.trim().is_empty() {
+                "No project"
+            } else {
+                project.name.as_str()
+            };
+            let idx = groups.len();
+            index_by_pid.insert(project.id.as_str(), idx);
+            groups.push(ProjectInboxGroup {
+                project_id: project.id.as_str(),
+                label,
+                entries: vec![(project, chat)],
+            });
+        }
+    }
+    groups
+}
+
+pub(super) fn resolve_chat_branch<'a>(
+    project_id: &str,
+    project_branches: &'a HashMap<String, String>,
+    linked_pr: Option<&'a ChatPullRequest>,
+) -> Option<&'a str> {
+    project_branches
+        .get(project_id)
+        .map(String::as_str)
+        .map(str::trim)
+        .filter(|b| !b.is_empty())
+        .or_else(|| {
+            linked_pr
+                .and_then(|pr| pr.head_ref.as_deref())
+                .map(str::trim)
+                .filter(|b| !b.is_empty())
+        })
+}
+
+/// Resolves a chat's true harness brand from loaded sessions or SQLite `last_binding_id`,
+/// returning `None` (generic icon) when unknown — never inheriting the composer's selected harness.
+pub(super) fn resolve_chat_brand(
+    chat: &AgentRailChat,
+    chat_brands: &HashMap<String, HarnessBrand>,
+    harnesses: &[HarnessDefinition],
+) -> Option<HarnessBrand> {
+    if let Some(brand) = chat_brands.get(&chat.id).copied() {
+        return Some(brand);
+    }
+    let bid = chat.last_binding_id.as_deref()?;
+    harnesses
+        .iter()
+        .find(|h| h.binding_id.as_deref() == Some(bid) || h.id == bid)
+        .and_then(|h| h.brand)
+        .or(match bid {
+            "claude-code-sdk" | "claude-code" | "claude-acp" => Some(HarnessBrand::Claude),
+            "codex-app-server" | "codex" => Some(HarnessBrand::Codex),
+            "antigravity-acp" | "antigravity" => Some(HarnessBrand::Antigravity),
+            "pi-rpc" | "pi" => Some(HarnessBrand::Pi),
+            "opencode-acp" | "opencode" => Some(HarnessBrand::OpenCode),
+            _ => None,
+        })
+}
+
+pub(super) fn sorted_chats<'a>(
+    projects: &'a [ProjectListItem],
+    unscoped_chats: &'a [ProjectListItem],
+    sort_by: SidebarSortBy,
+) -> Vec<(&'a ProjectListItem, &'a AgentRailChat)> {
+    let mut all: Vec<(&ProjectListItem, &AgentRailChat)> = projects
+        .iter()
+        .chain(unscoped_chats.iter())
+        .flat_map(|p| p.rail_chats.iter().map(move |c| (p, c)))
+        .collect();
+    sort_rail_chats(&mut all, sort_by, |(_, c)| c);
+    all.truncate(MAX_RAIL_CHATS);
+    all
+}
+
+pub(super) fn collect_done_rows(snap: &SidebarSnapshot, now_ms: i64) -> Vec<DoneRowInfo> {
+    let mut rows: Vec<(&ProjectListItem, &AgentRailChat)> = snap
+        .projects
+        .iter()
+        .chain(snap.unscoped_chats.iter())
+        .flat_map(|p| {
+            p.rail_chats
+                .iter()
+                .filter(|c| snap.done_ids.contains(&c.id))
+                .map(move |c| (p, c))
+        })
+        .collect();
+    rows.sort_by_key(|(_, c)| Reverse(c.updated_at));
+    rows.into_iter()
+        .take(MAX_RAIL_CHATS)
+        .map(|(p, c)| {
+            let title = crate::shell::display_chat_title(&c.title);
+            let age = if snap.show_timestamps {
+                format_relative_age(c.updated_at, now_ms)
+            } else {
+                String::new()
+            };
+            DoneRowInfo {
+                project_id: p.id.clone(),
+                chat_id: c.id.clone(),
+                title,
+                pinned: c.pinned,
+                project_name: (!p.name.trim().is_empty()).then(|| p.name.clone()),
+                harness_brand: resolve_chat_brand(c, &snap.chat_brands, &snap.harnesses),
+                linked_pr: snap
+                    .pull_requests
+                    .get(&c.id)
+                    .and_then(|v| v.first())
+                    .cloned(),
+                age,
+            }
+        })
+        .collect()
+}

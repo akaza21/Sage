@@ -22,17 +22,19 @@ use super::AgentSidebar;
 use super::actions::format_relative_age;
 use super::hover_popover::pr_state_style;
 use super::menus::{ChatActionTarget, ChatSubmenu, SidebarPopover};
-use super::row_actions::{render_equalizer, render_row_more_button};
+use super::row_actions::{render_branch_pill, render_equalizer, render_row_more_button};
 
 pub(super) struct RowCtx<'a> {
     pub(super) scope: &'static str,
     pub(super) project_id: &'a str,
     pub(super) project_name: Option<&'a str>,
+    pub(super) branch_name: Option<&'a str>,
     pub(super) device_name: &'a str,
     pub(super) harness_brand: Option<HarnessBrand>,
     pub(super) linked_pr: Option<&'a ChatPullRequest>,
     pub(super) diff_stats: Option<(u64, u64)>,
     pub(super) enrichment: SidebarEnrichment,
+    pub(super) show_branches: bool,
     pub(super) indent: bool,
     pub(super) active_cid: Option<&'a str>,
     pub(super) split_ids: Option<(&'a str, &'a str)>,
@@ -99,8 +101,10 @@ impl AgentSidebar {
             .show_diff_stats
             .then_some(row.diff_stats)
             .flatten();
+        let branch_name = row.show_branches.then_some(row.branch_name).flatten();
         let show_meta = (row.enrichment.show_project && row.project_name.is_some())
             || (row.enrichment.show_device && !row.device_name.is_empty())
+            || branch_name.is_some()
             || (row.enrichment.show_pr && row.linked_pr.is_some())
             || diff_stats.is_some()
             || (row.enrichment.show_harness && row.harness_brand.is_some());
@@ -174,6 +178,9 @@ impl AgentSidebar {
                             )
                             .child(div().truncate().max_w(px(68.0)).child(dev_label)),
                     )
+                })
+                .when_some(branch_name, |m, br| {
+                    m.child(render_branch_pill(br, meta_fg, palette))
                 })
                 .when_some(diff_stats, |m, (add, del)| {
                     m.child(

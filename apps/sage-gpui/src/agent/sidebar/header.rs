@@ -1,5 +1,5 @@
-//! Clean finalized `44px` sidebar header (`Inbox` + `Search` + `New chat`, NO sliders icon)
-//! plus crisp section labels and project rows for the `Projects` tab.
+//! Clean `44px` sidebar header (`Inbox` + `Filter/Display` + `Search` + `New chat`)
+//! plus crisp section labels and project rows for Inbox project groups and `Projects` tab.
 
 use gpui::{
     App, ClickEvent, Context, Div, FontWeight, Hsla, InteractiveElement as _, IntoElement,
@@ -11,6 +11,7 @@ use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::project::ProjectListItem;
+use sage_workbench_store::SidebarEnrichment;
 
 use crate::state::{ActiveOverlay, SidebarRailTab};
 use crate::theme::SagePalette;
@@ -98,10 +99,11 @@ fn hdr_icon_btn(
 }
 
 impl AgentSidebar {
-    /// Clean `44px` aligned sidebar header (`Inbox` + `Search` + `New chat`, zero sliders icon).
+    /// Clean `44px` aligned sidebar header (`Inbox` + `Filter / Display` + `Search` + `New chat`).
     pub(super) fn render_header(
         &self,
         tab: SidebarRailTab,
+        inbox_prefs: (&'static str, &'static str, &'static str, bool),
         palette: SagePalette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -113,6 +115,12 @@ impl AgentSidebar {
         };
         let search_st = self.state.clone();
         let new_st = self.state.clone();
+        let filter_open = matches!(self.open_popover, Some(SidebarPopover::InboxFilter));
+        let filter_active = SidebarEnrichment::is_non_default_inbox_view(
+            inbox_prefs.0,
+            inbox_prefs.1,
+            inbox_prefs.2,
+        );
 
         h_flex()
             .h(px(44.0))
@@ -131,10 +139,52 @@ impl AgentSidebar {
                     .text_color(palette.text_primary)
                     .child(heading),
             )
+            .when(tab == SidebarRailTab::Home, |row| {
+                row.child(
+                    hdr_icon_btn(
+                        "sb-inbox-filter-btn",
+                        Icon::new(IconName::Settings2).size(px(16.0)),
+                        if filter_open || filter_active {
+                            palette.text_primary
+                        } else {
+                            palette.text_muted
+                        },
+                        "Filter & display options",
+                        palette,
+                    )
+                    .relative()
+                    .when(filter_open, |b| b.bg(palette.row_selected))
+                    .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    })
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        let just_closed = std::mem::take(&mut this.dismissed_filter_by_out);
+                        if just_closed
+                            || matches!(this.open_popover, Some(SidebarPopover::InboxFilter))
+                        {
+                            this.set_popover(None, window, cx);
+                        } else {
+                            this.set_popover(Some(SidebarPopover::InboxFilter), window, cx);
+                        }
+                    }))
+                    .when(filter_active, |b| {
+                        b.child(
+                            div()
+                                .absolute()
+                                .top(px(4.0))
+                                .right(px(4.0))
+                                .size(px(5.5))
+                                .rounded_full()
+                                .bg(palette.accent),
+                        )
+                    }),
+                )
+            })
             .child(
                 hdr_icon_btn(
                     "sb-search-btn",
-                    Icon::new(IconName::Search).size(px(15.0)),
+                    Icon::new(IconName::Search).size(px(16.0)),
                     palette.text_muted,
                     "Search chats (Ctrl+K)",
                     palette,
@@ -150,7 +200,7 @@ impl AgentSidebar {
                 row.child(
                     hdr_icon_btn(
                         "sb-hdr-add-proj",
-                        Icon::new(AssetIcon::FolderPlus).size(px(15.0)),
+                        Icon::new(AssetIcon::FolderPlus).size(px(16.0)),
                         palette.text_muted,
                         "Open project folder",
                         palette,
@@ -161,7 +211,7 @@ impl AgentSidebar {
             .child(
                 hdr_icon_btn(
                     "sb-new-chat-btn",
-                    Icon::new(AssetIcon::SquarePen).size(px(15.0)),
+                    Icon::new(AssetIcon::SquarePen).size(px(16.0)),
                     palette.text_secondary,
                     "New chat (Ctrl+N)",
                     palette,

@@ -25,6 +25,7 @@ pub(super) struct ChatMenuCtx<'a> {
     pub(super) narrow: bool,
     pub(super) can_split: bool,
     pub(super) enrichment: SidebarEnrichment,
+    pub(super) show_branches: bool,
     pub(super) projects: &'a [(String, String)],
 }
 
@@ -58,15 +59,10 @@ pub(super) fn render_chat_menu(
             .child(target.title.clone()),
     );
 
-    let pin_icon = if target.pinned {
-        IconName::StarFill
+    let (pin_icon, pin_label) = if target.pinned {
+        (IconName::StarFill, "Unpin chat")
     } else {
-        IconName::Star
-    };
-    let pin_label = if target.pinned {
-        "Unpin chat"
-    } else {
-        "Pin chat"
+        (IconName::Star, "Pin chat")
     };
     let done_label = if target.done {
         "Reopen"
@@ -278,6 +274,18 @@ fn render_enrichment_submenu(
             });
         }));
     }
+    let (br_st, br_on) = (state.clone(), menu.show_branches);
+    box_el = box_el.child(switch_row(
+        "ce-br",
+        "Branches / Worktrees",
+        br_on,
+        palette,
+        move |_, _, cx| {
+            br_st.update(cx, |s, cx| {
+                s.set_inbox_display_option(None, None, None, Some(!br_on), cx)
+            });
+        },
+    ));
 
     let settings_st = state.clone();
     let settings_sb = sidebar.clone();
