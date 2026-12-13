@@ -14,6 +14,7 @@ mod location_menus;
 mod model_flyouts;
 mod model_menu;
 mod model_menu_parts;
+pub(in crate::agent) mod native_picker;
 mod pill;
 mod pill_tail;
 mod popover_router;
@@ -40,6 +41,7 @@ use crate::state::{DRAFT_CHAT_KEY, WorkbenchState};
 
 pub use self::inline_popovers::ranked_slash_entries;
 pub use self::model_flyouts::composer_bar_harnesses;
+pub(in crate::agent) use self::project_menu::render_hero_project_popover;
 pub(in crate::agent) use self::voice_bar::render_scrolling_waveform;
 pub use self::voice_bar::{split_voice_display_segments, voice_active_word_color};
 
@@ -93,6 +95,8 @@ pub(super) struct ComposerView {
     pub(super) model_flyout: ModelFlyout,
     pub(super) flyout_from_hover: bool,
     pub(super) confirm_full_access: bool,
+    pub(super) access_change_notice: Option<String>,
+    pub(super) project_anchor_hero: bool,
     pub(super) focused: bool,
     pub(super) plan_mode: bool,
     pub(super) inline_selected_idx: usize,
@@ -254,6 +258,8 @@ impl ComposerView {
             model_flyout: ModelFlyout::None,
             flyout_from_hover: false,
             confirm_full_access: false,
+            access_change_notice: None,
+            project_anchor_hero: false,
             focused: false,
             plan_mode: false,
             inline_selected_idx: 0,
@@ -336,6 +342,7 @@ impl ComposerView {
 
     pub(super) fn close_popover_silent(&mut self, cx: &mut Context<Self>) {
         self.active_popover = None;
+        self.project_anchor_hero = false;
         self.model_flyout = ModelFlyout::None;
         self.flyout_from_hover = false;
         self.confirm_full_access = false;
@@ -346,6 +353,7 @@ impl ComposerView {
 
     pub(super) fn dismiss_popover_outside(&mut self, button: MouseButton, cx: &mut Context<Self>) {
         if let Some(prev) = self.active_popover.take() {
+            self.project_anchor_hero = false;
             self.model_flyout = ModelFlyout::None;
             self.flyout_from_hover = false;
             self.confirm_full_access = false;
@@ -354,54 +362,5 @@ impl ComposerView {
             self.dismissed_popover = (button == MouseButton::Left).then_some(prev);
             cx.notify();
         }
-    }
-
-    pub(in crate::agent) fn toggle_popover(
-        &mut self,
-        target: ComposerPopover,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.dismissed_popover == Some(target) {
-            self.dismissed_popover = None;
-            let fh = self.textarea.focus_handle(cx);
-            window.focus(&fh, cx);
-            return;
-        }
-        self.focus_slot_chat(cx);
-        self.dismissed_popover = None;
-        self.model_flyout = ModelFlyout::None;
-        self.confirm_full_access = false;
-        self.active_popover = if self.active_popover == Some(target) {
-            let fh = self.textarea.focus_handle(cx);
-            window.focus(&fh, cx);
-            None
-        } else {
-            if target == ComposerPopover::Model {
-                let ckey = resolve_slot_chat_id(self.state.read(cx), self.slot)
-                    .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
-                self.state.update(cx, |s, cx| {
-                    if let Some(hid) = s.harness_for_chat(&ckey).map(|h| h.id.clone()) {
-                        if s.cached_models_for_harness(&hid).is_empty() {
-                            s.request_harness_models_async(hid, cx);
-                        }
-                    } else {
-                        s.ensure_selected_models_cached(cx);
-                    }
-                });
-                window.focus(&self.focus_handle, cx);
-            } else if target == ComposerPopover::Project {
-                self.project_filter_input.update(cx, |inp, cx| {
-                    inp.set_value("", window, cx);
-                    inp.focus(window, cx);
-                });
-            } else if target == ComposerPopover::Branch {
-                self.open_branch_popover(window, cx);
-            } else {
-                window.focus(&self.focus_handle, cx);
-            }
-            Some(target)
-        };
-        cx.notify();
     }
 }

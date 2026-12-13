@@ -4,9 +4,9 @@
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Entity, FontWeight, Image, ImageSource, InteractiveElement, IntoElement, ObjectFit,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage as _, div, img,
-    prelude::*, px, relative,
+    AnyElement, Entity, FontWeight, HighlightStyle, Image, ImageSource, InteractiveElement,
+    IntoElement, ObjectFit, ParentElement, SharedString, StatefulInteractiveElement, Styled,
+    StyledImage as _, StyledText, div, hsla, img, prelude::*, px, relative,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -14,6 +14,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 use super::ChatPane;
 use super::format::{clamp_prompt_preview, format_relative_clock};
 use super::items::{FindHighlight, copy_button, match_pill, retry_button};
+use super::md_style::find_case_insensitive_ranges;
 use crate::state::{LightboxImageItem, QueuedPrompt, WorkbenchState};
 use crate::theme::SagePalette;
 
@@ -31,8 +32,54 @@ pub(super) struct UserBubbleProps<'a> {
     pub expanded: bool,
     pub chat_id: Option<&'a str>,
     pub can_retry: bool,
-    pub hl: FindHighlight,
+    pub hl: FindHighlight<'a>,
     pub attached_images: &'a [UserImageChip],
+}
+
+fn highlighted_text_el(
+    text: String,
+    hl: FindHighlight<'_>,
+    occ_offset: usize,
+    is_dark: bool,
+) -> AnyElement {
+    let Some(needle) = hl.query.filter(|q| !q.is_empty()) else {
+        return text.into_any_element();
+    };
+    let ranges = find_case_insensitive_ranges(&text, needle);
+    if ranges.is_empty() {
+        return text.into_any_element();
+    }
+    let inactive_bg = if is_dark {
+        hsla(42.0 / 360.0, 0.85, 0.55, 0.28)
+    } else {
+        hsla(45.0 / 360.0, 0.95, 0.55, 0.36)
+    };
+    let active_bg = if is_dark {
+        hsla(32.0 / 360.0, 0.95, 0.55, 0.62)
+    } else {
+        hsla(32.0 / 360.0, 0.95, 0.52, 0.58)
+    };
+    let runs: Vec<_> = ranges
+        .into_iter()
+        .enumerate()
+        .map(|(i, range)| {
+            let bg = if hl.active_occurrence == Some(occ_offset + i) {
+                active_bg
+            } else {
+                inactive_bg
+            };
+            (
+                range,
+                HighlightStyle {
+                    background_color: Some(bg),
+                    ..Default::default()
+                },
+            )
+        })
+        .collect();
+    StyledText::new(text)
+        .with_highlights(runs)
+        .into_any_element()
 }
 
 /// Renders a right-aligned `20px` radius user bubble (`max-width: 80%`, soft-fade 6-line clamp
@@ -79,6 +126,10 @@ pub(super) fn render_user_bubble(
             Some((last, rest)) if !rest.is_empty() => (rest.join("\n"), (*last).to_owned()),
             _ => (String::new(), preview.clone()),
         };
+        let head_matches = props
+            .hl
+            .query
+            .map_or(0, |q| find_case_insensitive_ranges(&head, q).len());
         v_flex()
             .w_full()
             .min_w_0()
@@ -91,7 +142,7 @@ pub(super) fn render_user_bubble(
                         .text_size(px(14.0))
                         .line_height(px(20.0))
                         .text_color(palette.text_primary)
-                        .child(head),
+                        .child(highlighted_text_el(head, props.hl, 0, palette.is_dark)),
                 )
             })
             .child(
@@ -102,7 +153,12 @@ pub(super) fn render_user_bubble(
                     .text_size(px(14.0))
                     .line_height(px(20.0))
                     .text_color(palette.text_muted)
-                    .child(tail),
+                    .child(highlighted_text_el(
+                        tail,
+                        props.hl,
+                        head_matches,
+                        palette.is_dark,
+                    )),
             )
             .into_any_element()
     } else {
@@ -113,7 +169,7 @@ pub(super) fn render_user_bubble(
             .text_size(px(14.0))
             .line_height(px(20.0))
             .text_color(palette.text_primary)
-            .child(preview)
+            .child(highlighted_text_el(preview, props.hl, 0, palette.is_dark))
             .into_any_element()
     };
 

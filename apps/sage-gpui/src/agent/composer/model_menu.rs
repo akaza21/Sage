@@ -13,8 +13,8 @@ use gpui_component::{Icon, IconName, h_flex, v_flex};
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 
 use super::model_flyouts::{
-    HarnessBarProps, ModelRowProps, MoreModelsProps, cap_effort, render_harness_bar,
-    render_model_row, render_more_models_card, render_older_models_card,
+    HarnessBarProps, ModelRowProps, MoreModelsProps, cap_effort, menu_row_hover,
+    render_harness_bar, render_model_row, render_more_models_card, render_older_models_card,
 };
 use super::model_menu_parts::{
     render_effort_bar, render_effort_card, render_manage_bar, render_model_empty_state,
@@ -48,7 +48,7 @@ pub(super) fn render_model_popover(
     state: &Entity<WorkbenchState>,
     composer: &Entity<ComposerView>,
 ) -> AnyElement {
-    let hover = palette.row_hover;
+    let hover = menu_row_hover(palette);
     let slot_tag = props.slot_tag;
 
     let harness_bar = render_harness_bar(
@@ -66,6 +66,7 @@ pub(super) fn render_model_popover(
 
     let hid_cur = props.selected_harness_id.unwrap_or("");
     let selected_harness = props.harnesses.iter().find(|h| h.id == hid_cur);
+    let is_not_installed = selected_harness.is_some_and(|h| h.install_state == "notInstalled");
     let harness_full = selected_harness
         .map(|h| h.name.as_str())
         .unwrap_or("Harness");
@@ -74,7 +75,11 @@ pub(super) fn render_model_popover(
         .or(props.selected_model_id);
     let close_flyout_on_hover = !props.narrow && props.flyout_from_hover;
 
-    let mut ranked: Vec<&ModelOption> = props.models.iter().collect();
+    let mut ranked: Vec<&ModelOption> = if is_not_installed {
+        Vec::new()
+    } else {
+        props.models.iter().collect()
+    };
     ranked.sort_by_key(|m| {
         let is_starred = props
             .starred_models
@@ -96,19 +101,24 @@ pub(super) fn render_model_popover(
     let in_older = older_models
         .iter()
         .any(|m| effective_model_id == Some(m.id.as_str()));
-    let more_open =
-        matches!(props.flyout, ModelFlyout::More | ModelFlyout::Older) && !more_models.is_empty();
-    let older_open = props.flyout == ModelFlyout::Older && !older_models.is_empty();
+    let more_open = !is_not_installed
+        && matches!(props.flyout, ModelFlyout::More | ModelFlyout::Older)
+        && !more_models.is_empty();
+    let older_open =
+        !is_not_installed && props.flyout == ModelFlyout::Older && !older_models.is_empty();
 
-    let mut models_sec = v_flex().p(px(6.0)).gap(px(1.0)).child(
-        div()
-            .px(px(8.0))
-            .py(px(4.0))
-            .text_size(px(11.0))
-            .text_color(palette.text_dim)
-            .child(format!("{harness_full} · most used")),
-    );
-    if most_used.is_empty() {
+    let mut models_sec = v_flex().p(px(6.0)).gap(px(1.0));
+    if !is_not_installed {
+        models_sec = models_sec.child(
+            div()
+                .px(px(8.0))
+                .py(px(4.0))
+                .text_size(px(11.0))
+                .text_color(palette.text_dim)
+                .child(format!("{harness_full} · most used")),
+        );
+    }
+    if is_not_installed || most_used.is_empty() {
         models_sec = models_sec.child(render_model_empty_state(
             selected_harness,
             props.models_loading,
@@ -195,11 +205,15 @@ pub(super) fn render_model_popover(
         );
     }
 
-    let effort_levels: Vec<String> = ModelOption::launched(props.models, props.selected_model_id)
-        .and_then(|m| m.effort_levels.clone())
-        .filter(|v| !v.is_empty())
-        .unwrap_or_default();
-    let supports_effort = !effort_levels.is_empty();
+    let effort_levels: Vec<String> = if is_not_installed {
+        Vec::new()
+    } else {
+        ModelOption::launched(props.models, props.selected_model_id)
+            .and_then(|m| m.effort_levels.clone())
+            .filter(|v| !v.is_empty())
+            .unwrap_or_default()
+    };
+    let supports_effort = !is_not_installed && !effort_levels.is_empty();
     let effort_open = props.flyout == ModelFlyout::Effort && supports_effort;
     let effort_label = if supports_effort {
         props
@@ -211,14 +225,16 @@ pub(super) fn render_model_popover(
         "Auto".to_owned()
     };
 
-    let effort_sec = render_effort_bar(
-        supports_effort,
-        effort_open,
-        effort_label,
-        slot_tag,
-        palette,
-        composer,
-    );
+    let effort_sec = (!is_not_installed).then(|| {
+        render_effort_bar(
+            supports_effort,
+            effort_open,
+            effort_label,
+            slot_tag,
+            palette,
+            composer,
+        )
+    });
     let manage_sec = render_manage_bar(
         hid_cur,
         close_flyout_on_hover,
@@ -229,7 +245,7 @@ pub(super) fn render_model_popover(
     );
 
     let main_card = v_flex()
-        .w(px(276.0))
+        .w(px(296.0))
         .bg(palette.popover)
         .rounded(px(13.0))
         .border_1()
@@ -240,7 +256,7 @@ pub(super) fn render_model_popover(
         .child(harness_bar)
         .child(div().h(px(1.0)).bg(palette.hairline).mx(px(8.0)))
         .child(models_sec)
-        .child(effort_sec)
+        .when_some(effort_sec, |d, sec| d.child(sec))
         .child(manage_sec);
 
     let more_card = more_open.then(|| {

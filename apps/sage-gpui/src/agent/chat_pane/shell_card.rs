@@ -83,9 +83,7 @@ pub(super) fn render_shell_row(
     } else {
         palette.accent
     };
-    let cmd_base = if failed {
-        palette.danger
-    } else if live {
+    let cmd_base = if live {
         palette.text_muted
     } else if is_mcp {
         palette.text_primary
@@ -166,7 +164,7 @@ pub(super) fn render_shell_row(
                     .text_color(if exit_code == Some(0) {
                         palette.success
                     } else if exit_code.is_some() || tool_state == Some(ToolState::Failed) {
-                        palette.danger
+                        palette.danger.opacity(0.75)
                     } else if live {
                         palette.accent
                     } else {
@@ -208,12 +206,12 @@ fn shell_status(
 ) -> (Hsla, String) {
     match (exit_code, tool_state) {
         (Some(0), _) => (palette.success, "exit 0".to_owned()),
-        (Some(c), _) => (palette.danger, format!("exit {c}")),
+        (Some(c), _) => (palette.danger.opacity(0.75), format!("exit {c}")),
         (None, Some(ToolState::Completed)) => (palette.success, String::new()),
         (None, Some(ToolState::InProgress | ToolState::Pending)) => {
             (palette.accent, "running".to_owned())
         }
-        (None, Some(ToolState::Failed)) => (palette.danger, "failed".to_owned()),
+        (None, Some(ToolState::Failed)) => (palette.danger.opacity(0.75), "failed".to_owned()),
         (None, Some(ToolState::WaitingForApproval)) => (palette.warning, "approval".to_owned()),
         _ => (palette.text_muted, String::new()),
     }

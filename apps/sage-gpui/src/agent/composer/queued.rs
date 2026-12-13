@@ -249,7 +249,10 @@ pub(super) fn render_full_access_confirm(
                                     cx,
                                 );
                             });
-                            ok_c.update(cx, |c, cx| c.close_popover(win, cx));
+                            ok_c.update(cx, |c, cx| {
+                                c.access_change_notice = None;
+                                c.close_popover(win, cx);
+                            });
                         })
                         .child("Enable Full Access"),
                 ),

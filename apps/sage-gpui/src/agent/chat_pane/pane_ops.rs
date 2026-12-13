@@ -7,7 +7,7 @@ use sage_domain::chat::WorkbenchWindowMode;
 
 use super::ChatPane;
 use super::approval::{deny_and_send_alternative, latest_pending_permission};
-use super::header::collect_find_matches;
+use super::header::{FindMatch, collect_find_matches};
 use super::items::FindHighlight;
 use super::return_banner::chat_has_live_work;
 use crate::agent::resolve_slot_chat_id;
@@ -109,18 +109,24 @@ impl ChatPane {
         cx.notify();
     }
 
-    pub(super) fn highlight_for(
+    pub(super) fn highlight_for<'a>(
         &self,
         item_idx: usize,
-        active_item_idx: Option<usize>,
-    ) -> FindHighlight {
+        active_find: Option<FindMatch>,
+        query: Option<&'a str>,
+    ) -> FindHighlight<'a> {
         if self.find_matches.is_empty() {
             return FindHighlight::default();
         }
         let is_match = self.find_matches.iter().any(|m| m.item_idx == item_idx);
+        let active_occurrence = active_find
+            .filter(|m| m.item_idx == item_idx)
+            .map(|m| m.occurrence_in_item);
         FindHighlight {
             is_match,
-            is_active: is_match && active_item_idx == Some(item_idx),
+            is_active: is_match && active_occurrence.is_some(),
+            query: is_match.then_some(query).flatten(),
+            active_occurrence,
         }
     }
 

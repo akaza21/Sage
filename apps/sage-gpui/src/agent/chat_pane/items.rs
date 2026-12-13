@@ -16,9 +16,11 @@ use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
 #[derive(Debug, Clone, Copy, Default)]
-pub(super) struct FindHighlight {
+pub(super) struct FindHighlight<'a> {
     pub is_match: bool,
     pub is_active: bool,
+    pub query: Option<&'a str>,
+    pub active_occurrence: Option<usize>,
 }
 
 pub(super) fn subcard_box(palette: &SagePalette) -> Div {
@@ -100,7 +102,7 @@ pub(super) struct AssistantMdProps<'a> {
     pub completed_at: i64,
     pub retry_prompt: Option<&'a str>,
     pub chat_id: Option<&'a str>,
-    pub hl: FindHighlight,
+    pub hl: FindHighlight<'a>,
 }
 
 pub(super) fn render_assistant_footer(
@@ -162,11 +164,17 @@ pub(super) fn render_assistant_markdown(
         })
         .when(props.hl.is_active, |d| d.border_2())
         .when(props.hl.is_match && !props.hl.is_active, |d| d.border_1())
-        .child(SelectableMarkdown::new(
-            SharedString::from(format!("md-{}-{}", props.slot_tag, props.item_id)),
-            props.text.to_owned(),
-            SelectionScope::ChatPane(ChatScopeSlot::from_tag(props.slot_tag)),
-        ));
+        .child(
+            SelectableMarkdown::new(
+                SharedString::from(format!("md-{}-{}", props.slot_tag, props.item_id)),
+                props.text.to_owned(),
+                SelectionScope::ChatPane(ChatScopeSlot::from_tag(props.slot_tag)),
+            )
+            .find_highlight(
+                props.hl.query.map(|q| SharedString::from(q.to_owned())),
+                props.hl.active_occurrence,
+            ),
+        );
 
     v_flex()
         .w_full()
@@ -181,7 +189,7 @@ pub(super) fn render_working_markdown(
     slot_tag: &str,
     item_id: &str,
     text: String,
-    hl: FindHighlight,
+    hl: FindHighlight<'_>,
     palette: &SagePalette,
 ) -> AnyElement {
     v_flex()
@@ -201,11 +209,17 @@ pub(super) fn render_working_markdown(
         .when(hl.is_match, |d| {
             d.child(h_flex().child(match_pill(hl.is_active, palette)))
         })
-        .child(SelectableMarkdown::new(
-            SharedString::from(format!("wmd-{slot_tag}-{item_id}")),
-            text,
-            SelectionScope::ChatPane(ChatScopeSlot::from_tag(slot_tag)),
-        ))
+        .child(
+            SelectableMarkdown::new(
+                SharedString::from(format!("wmd-{slot_tag}-{item_id}")),
+                text,
+                SelectionScope::ChatPane(ChatScopeSlot::from_tag(slot_tag)),
+            )
+            .find_highlight(
+                hl.query.map(|q| SharedString::from(q.to_owned())),
+                hl.active_occurrence,
+            ),
+        )
         .into_any_element()
 }
 

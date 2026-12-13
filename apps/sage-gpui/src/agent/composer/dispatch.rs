@@ -10,7 +10,7 @@ use sage_ui_model::{
 
 #[path = "dispatch_model.rs"]
 mod dispatch_model;
-pub(super) use dispatch_model::format_model_parts;
+pub(super) use dispatch_model::{format_model_parts, resolve_harness_switch_access_mode};
 
 use super::inline_popovers::{SlashAction, parse_sage_builtin_slash};
 use crate::agent::{ChatSlot, resolve_slot_chat_id};
@@ -270,7 +270,11 @@ pub(super) fn execute_send_or_queue(
         let chips = s.context_chips_for(&chat_key).to_vec();
         let images: Vec<_> = attachments
             .iter()
-            .filter_map(|a| Some((a.image_media_type?, a.image_bytes.clone()?)))
+            .filter_map(|a| {
+                let bytes = a.image_bytes.as_ref()?;
+                super::native_picker::remember_attached_image_name(bytes, &a.label);
+                Some((a.image_media_type?, bytes.clone()))
+            })
             .collect();
         let has_images = !images.is_empty();
         let mut composed = compose_prompt(raw, &attachments, &chips);

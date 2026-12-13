@@ -16,7 +16,7 @@ use super::shimmer::render_shimmer_text;
 use super::tool_detail::{format_file_tool_display, render_io_chevron, render_tool_io_drawer};
 use super::tool_extra::{extract_resources, render_extra_resources};
 use crate::state::WorkbenchState;
-use crate::theme::{MONO_FONT_FAMILY, SagePalette};
+use crate::theme::SagePalette;
 
 pub(super) fn is_tool_live(state: Option<ToolState>) -> bool {
     matches!(state, Some(ToolState::InProgress | ToolState::Pending))
@@ -103,12 +103,10 @@ fn render_file_tool_row(
         env.detail_default_expanded,
     );
     let row_toggles = first_res.is_none() && has_io;
-    let base_color = if failed {
-        env.palette.danger
-    } else if live {
+    let base_color = if live {
         env.palette.text_muted
     } else {
-        env.palette.text_body
+        env.palette.text_secondary
     };
     let row = h_flex()
         .id(SharedString::from(id.clone()))
@@ -142,8 +140,7 @@ fn render_file_tool_row(
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .font_family(MONO_FONT_FAMILY)
-                .text_size(px(11.5))
+                .text_size(px(12.0))
                 .text_color(base_color)
                 .child(render_shimmer_text(
                     display,
@@ -153,6 +150,15 @@ fn render_file_tool_row(
                     shimmer_glow(env.palette),
                 )),
         )
+        .when(failed, |r| {
+            r.child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(10.5))
+                    .text_color(env.palette.danger.opacity(0.75))
+                    .child("failed"),
+            )
+        })
         .when(!extras.is_empty(), |r| {
             r.child(
                 div()
@@ -202,7 +208,7 @@ pub(super) fn render_read_row(
     );
     let icon_color = match env.tool_state {
         Some(ToolState::InProgress | ToolState::Pending) => env.palette.accent,
-        Some(ToolState::Failed) => env.palette.danger,
+        Some(ToolState::Failed) => env.palette.danger.opacity(0.75),
         _ => env.palette.text_muted,
     };
     render_file_tool_row(id, AssetIcon::Eye, icon_color, &display, &all_res, env)
@@ -227,7 +233,7 @@ pub(super) fn render_edit_row(
     let icon_color = match env.tool_state {
         Some(ToolState::InProgress | ToolState::Pending) => env.palette.accent,
         Some(ToolState::Completed) => env.palette.success,
-        Some(ToolState::Failed) => env.palette.danger,
+        Some(ToolState::Failed) => env.palette.danger.opacity(0.75),
         _ => env.palette.text_muted,
     };
     render_file_tool_row(id, AssetIcon::FileDiff, icon_color, &display, &all_res, env)
@@ -258,7 +264,7 @@ pub(super) fn render_image_view_row(
     );
     let icon_color = match env.tool_state {
         Some(ToolState::InProgress | ToolState::Pending) => env.palette.accent,
-        Some(ToolState::Failed) => env.palette.danger,
+        Some(ToolState::Failed) => env.palette.danger.opacity(0.75),
         _ => env.palette.text_muted,
     };
     render_file_tool_row(id, AssetIcon::Images, icon_color, &display, &all_res, env)
@@ -290,12 +296,10 @@ pub(super) fn render_search_row(
     } else {
         raw.to_owned()
     };
-    let base_color = if failed {
-        palette.danger
-    } else if live {
+    let base_color = if live {
         palette.text_muted
     } else {
-        palette.text_body
+        palette.text_secondary
     };
 
     let has_io = env.input_summary.is_some_and(|s| !s.trim().is_empty())
@@ -336,7 +340,7 @@ pub(super) fn render_search_row(
             Icon::new(IconName::Search)
                 .size(px(12.0))
                 .text_color(if failed {
-                    palette.danger
+                    palette.danger.opacity(0.75)
                 } else if live {
                     palette.accent
                 } else {
@@ -348,8 +352,7 @@ pub(super) fn render_search_row(
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .font_family(MONO_FONT_FAMILY)
-                .text_size(px(11.5))
+                .text_size(px(12.0))
                 .text_color(base_color)
                 .child(render_shimmer_text(
                     &text,
@@ -359,6 +362,15 @@ pub(super) fn render_search_row(
                     shimmer_glow(palette),
                 )),
         )
+        .when(failed, |r| {
+            r.child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(10.5))
+                    .text_color(palette.danger.opacity(0.75))
+                    .child("failed"),
+            )
+        })
         .when_some(match_count, |r, n| {
             r.child(
                 div()

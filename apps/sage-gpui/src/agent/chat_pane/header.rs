@@ -10,6 +10,7 @@ use gpui_component::{Icon, IconName, Sizable as _, h_flex};
 
 use super::super::ChatSlot;
 use super::ChatPane;
+use super::md_style::find_case_insensitive_ranges;
 use crate::state::{LoadedChat, WorkbenchState};
 use crate::theme::SagePalette;
 
@@ -162,19 +163,16 @@ pub(super) fn render_find_bar(
 
     h_flex()
         .id("chat-find-bar")
-        .absolute()
-        .top(px(10.0))
-        .right(px(14.0))
-        .h(px(36.0))
-        .pl(px(10.0))
-        .pr(px(6.0))
+        .w_full()
+        .flex_shrink_0()
+        .h(px(38.0))
+        .px(px(14.0))
         .gap(px(8.0))
         .items_center()
-        .rounded(px(8.0))
-        .bg(palette.popover)
-        .border_1()
-        .border_color(palette.hairline_strong)
-        .shadow_lg()
+        .justify_end()
+        .bg(palette.surface_elevated)
+        .border_b_1()
+        .border_color(palette.hairline)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
             Icon::new(IconName::Search)
@@ -183,7 +181,7 @@ pub(super) fn render_find_bar(
                 .text_color(palette.text_muted),
         )
         .child(
-            div().w(px(176.0)).child(
+            div().flex_1().max_w(px(280.0)).min_w(px(120.0)).child(
                 Input::new(find_input)
                     .small()
                     .appearance(false)
@@ -196,6 +194,7 @@ pub(super) fn render_find_bar(
         .child(
             div()
                 .px(px(4.0))
+                .flex_shrink_0()
                 .text_size(px(12.0))
                 .text_color(palette.text_muted)
                 .child(label),
@@ -238,16 +237,20 @@ pub(super) fn render_find_bar(
         )
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct FindMatch {
     pub turn_idx: usize,
     pub item_idx: usize,
+    pub occurrence_in_item: usize,
 }
 
 pub(super) fn collect_find_matches(loaded: Option<&LoadedChat>, needle: &str) -> Vec<FindMatch> {
     let Some(chat) = loaded else {
         return Vec::new();
     };
+    if needle.is_empty() {
+        return Vec::new();
+    }
     let mut matches = Vec::new();
     let mut item_idx = 0usize;
     // `page.turns` is stored newest-first; iterate chronologically (`.rev()`) to match rendered turn indices.
@@ -256,9 +259,15 @@ pub(super) fn collect_find_matches(loaded: Option<&LoadedChat>, needle: &str) ->
             if let sage_acp_store::ItemContent::UserPrompt { text }
             | sage_acp_store::ItemContent::Text { text, .. } = &item.content
                 && !text.as_str().is_empty()
-                && text.as_str().to_lowercase().contains(needle)
             {
-                matches.push(FindMatch { turn_idx, item_idx });
+                let count = find_case_insensitive_ranges(text.as_str(), needle).len();
+                for occurrence_in_item in 0..count {
+                    matches.push(FindMatch {
+                        turn_idx,
+                        item_idx,
+                        occurrence_in_item,
+                    });
+                }
             }
             item_idx += 1;
         }

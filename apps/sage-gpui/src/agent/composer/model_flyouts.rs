@@ -14,6 +14,14 @@ use crate::agent::brand_color;
 use crate::state::WorkbenchState;
 use crate::theme::{SagePalette, harness_brand_icon};
 
+pub(super) fn menu_row_hover(palette: &SagePalette) -> gpui::Hsla {
+    if palette.is_dark {
+        palette.fill_soft
+    } else {
+        palette.row_hover
+    }
+}
+
 pub fn composer_bar_harnesses<'a>(
     harnesses: &'a [HarnessDefinition],
     disabled_harnesses: &[String],
@@ -56,7 +64,7 @@ pub(super) fn render_harness_bar(
     palette: &SagePalette,
     state: &Entity<WorkbenchState>,
     composer: &Entity<ComposerView>,
-) -> Div {
+) -> gpui::Stateful<Div> {
     let HarnessBarProps {
         harnesses,
         disabled_harnesses,
@@ -64,15 +72,18 @@ pub(super) fn render_harness_bar(
         chat_key,
         slot_tag,
     } = *props;
-    let hover = palette.row_hover;
+    let hover = menu_row_hover(palette);
     let ordered = composer_bar_harnesses(harnesses, disabled_harnesses, selected_harness_id);
+    let scrollable = ordered.len() > 5;
 
     let mut bar = h_flex()
-        .flex_wrap()
+        .id(SharedString::from(format!("h-bar-{slot_tag}")))
+        .w_full()
+        .overflow_x_scroll()
         .px(px(6.0))
         .pt(px(6.0))
         .pb(px(6.0))
-        .gap(px(3.0));
+        .gap(px(2.0));
     for h in ordered {
         let is_sel = selected_harness_id == Some(h.id.as_str());
         let is_avail = h.install_state == "available";
@@ -87,12 +98,8 @@ pub(super) fn render_harness_bar(
             "gemini-cli" => "Gemini",
             _ => h.name.split_whitespace().next().unwrap_or(&h.name),
         };
-        let (st, comp, hid, ckey) = (
-            state.clone(),
-            composer.clone(),
-            h.id.clone(),
-            chat_key.to_owned(),
-        );
+        let (comp, hid, ckey) = (composer.clone(), h.id.clone(), chat_key.to_owned());
+        let _ = state;
         let dot = if is_avail {
             brand_color(h.brand, palette)
         } else {
@@ -101,10 +108,10 @@ pub(super) fn render_harness_bar(
         bar = bar.child(
             v_flex()
                 .id(SharedString::from(format!("h-tab-{slot_tag}-{}", h.id)))
-                .flex_1()
-                .min_w(px(60.0))
+                .when(!scrollable, |d| d.flex_1().min_w(px(50.0)))
+                .when(scrollable, |d| d.flex_shrink_0().w(px(56.0)))
                 .h(px(46.0))
-                .px(px(3.0))
+                .px(px(2.0))
                 .gap(px(3.0))
                 .items_center()
                 .justify_center()
@@ -114,9 +121,9 @@ pub(super) fn render_harness_bar(
                 .when(!is_avail, |d| d.opacity(0.55))
                 .hover(move |s| s.bg(hover))
                 .on_click(move |_, _, cx| {
-                    comp.update(cx, |c, cx| c.set_model_flyout(ModelFlyout::None, false, cx));
-                    st.update(cx, |s, cx| {
-                        s.select_harness_for_chat(&ckey, hid.clone(), cx);
+                    let (target_hid, target_key) = (hid.clone(), ckey.clone());
+                    comp.update(cx, |c, cx| {
+                        c.switch_harness_preserving_access(&target_key, target_hid, cx);
                     });
                 })
                 .child(harness_brand_icon(h.brand, 15.0, dot))
@@ -186,7 +193,7 @@ pub(super) fn render_model_row(
     state: &Entity<WorkbenchState>,
     composer: &Entity<ComposerView>,
 ) -> impl IntoElement {
-    let hover = palette.row_hover;
+    let hover = menu_row_hover(palette);
     let mid = props.model.id.clone();
     let ckey = props.chat_key.to_owned();
     let selected = props.selected;
@@ -270,7 +277,7 @@ pub(super) fn render_more_models_card(
     state: &Entity<WorkbenchState>,
     composer: &Entity<ComposerView>,
 ) -> Div {
-    let hover = palette.row_hover;
+    let hover = menu_row_hover(palette);
     let mut card = card_shell(196.0, palette);
     for (j, m) in props.more_models.iter().enumerate() {
         let back_c = composer.clone();

@@ -7,15 +7,15 @@
 //!   icon, Sentence-case title, concise body, and expandable `Details` + `Copy` / `Retry` actions.
 
 use gpui::{
-    AnyElement, App, ClickEvent, ClipboardItem, Entity, FontWeight, Hsla, InteractiveElement as _,
-    IntoElement as _, ParentElement as _, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, ClipboardItem, Entity, FontWeight, Hsla, IntoElement as _, ParentElement as _,
+    Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use super::chat_pane::ChatPane;
 use super::chat_pane::error_format::{FormattedTurnError, TurnErrorSeverity};
+use super::widgets::{BannerActionStyle, render_banner_action_button};
 use crate::state::{SettingsSection, WorkbenchState};
 use crate::theme::SagePalette;
 
@@ -27,13 +27,6 @@ pub(super) struct TurnErrorBannerProps<'a> {
     pub retry_prompt: Option<&'a str>,
     pub chat_id: Option<&'a str>,
     pub can_retry: bool,
-}
-
-#[derive(Clone, Copy)]
-enum ActionStyle {
-    Pill,
-    GhostPrimary,
-    GhostMuted,
 }
 
 /// Renders either a quiet inline interrupted row or a calm Linear semantic error card.
@@ -145,13 +138,48 @@ fn render_semantic_card(
     };
 
     let details = props.formatted.details.as_deref();
+    let sign_in_el = (props.formatted.severity == TurnErrorSeverity::AuthRequired).then(|| {
+        let (st, cid) = (state.clone(), props.chat_id.map(str::to_owned));
+        render_banner_action_button(
+            format!("err-signin-{}-{}", props.slot_tag, props.turn_id),
+            Icon::new(AssetIcon::Lock)
+                .size(px(11.5))
+                .text_color(palette.text_secondary)
+                .into_any_element(),
+            "Sign in",
+            BannerActionStyle::Pill,
+            palette,
+            move |_, _, cx| {
+                let target_cid = cid.clone();
+                st.update(cx, |s, cx| {
+                    let key = target_cid
+                        .as_deref()
+                        .unwrap_or(crate::state::DRAFT_CHAT_KEY);
+                    if let Some(hid) = s
+                        .harness_for_chat(key)
+                        .or_else(|| s.selected_harness())
+                        .map(|h| h.id.clone())
+                    {
+                        s.start_harness_sign_in_async(hid, cx);
+                    } else {
+                        s.open_settings_section(SettingsSection::Harnesses, cx);
+                    }
+                });
+            },
+        )
+    });
     let settings_el = props.formatted.show_open_settings.then(|| {
         let st = state.clone();
-        action_button(
+        let style = if sign_in_el.is_some() {
+            BannerActionStyle::GhostPrimary
+        } else {
+            BannerActionStyle::Pill
+        };
+        render_banner_action_button(
             format!("err-settings-{}-{}", props.slot_tag, props.turn_id),
             small_icon(IconName::Settings, 11.5, palette.text_secondary),
             "Open Settings",
-            ActionStyle::Pill,
+            style,
             palette,
             move |_, _, cx| {
                 st.update(cx, |s, cx| {
@@ -163,8 +191,11 @@ fn render_semantic_card(
     let retry_el = build_retry_action(props, state, palette);
     let details_el = details.map(|_| build_details_toggle(props, pane, palette));
     let copy_el = details.map(|raw| build_copy_action(props, raw, state, palette));
-    let has_actions =
-        settings_el.is_some() || retry_el.is_some() || details_el.is_some() || copy_el.is_some();
+    let has_actions = sign_in_el.is_some()
+        || settings_el.is_some()
+        || retry_el.is_some()
+        || details_el.is_some()
+        || copy_el.is_some();
 
     v_flex()
         .w_full()
@@ -227,6 +258,7 @@ fn render_semantic_card(
                         h_flex()
                             .items_center()
                             .gap(px(6.0))
+                            .when_some(sign_in_el, |r, el| r.child(el))
                             .when_some(settings_el, |r, el| r.child(el))
                             .when_some(retry_el, |r, el| r.child(el)),
                     )
@@ -247,58 +279,6 @@ fn render_semantic_card(
         .into_any_element()
 }
 
-fn action_button(
-    id: String,
-    icon: AnyElement,
-    label: &'static str,
-    style: ActionStyle,
-    palette: &SagePalette,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> AnyElement {
-    let (fg, hover_fg, hover_bg, weight, is_pill) = match style {
-        ActionStyle::Pill => (
-            palette.text_primary,
-            palette.text_primary,
-            palette.fill_active,
-            FontWeight::MEDIUM,
-            true,
-        ),
-        ActionStyle::GhostPrimary => (
-            palette.text_secondary,
-            palette.text_primary,
-            palette.row_hover,
-            FontWeight::MEDIUM,
-            false,
-        ),
-        ActionStyle::GhostMuted => (
-            palette.text_muted,
-            palette.text_secondary,
-            palette.row_hover,
-            FontWeight::NORMAL,
-            false,
-        ),
-    };
-    h_flex()
-        .id(SharedString::from(id))
-        .h(px(24.0))
-        .px(px(if is_pill { 8.0 } else { 6.5 }))
-        .gap(px(4.0))
-        .items_center()
-        .rounded(px(6.0))
-        .when(is_pill, |b| {
-            b.bg(palette.fill_soft)
-                .border_1()
-                .border_color(palette.hairline_strong)
-        })
-        .cursor_pointer()
-        .text_color(fg)
-        .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
-        .on_click(on_click)
-        .child(icon)
-        .child(div().text_size(px(11.5)).font_weight(weight).child(label))
-        .into_any_element()
-}
-
 fn build_retry_action(
     props: &TurnErrorBannerProps<'_>,
     state: &Entity<WorkbenchState>,
@@ -309,14 +289,14 @@ fn build_retry_action(
     }
     let (prompt, cid) = props.retry_prompt.zip(props.chat_id)?;
     let (prompt_owned, cid_owned, st) = (prompt.to_owned(), cid.to_owned(), state.clone());
-    Some(action_button(
+    Some(render_banner_action_button(
         format!("err-retry-{}-{}", props.slot_tag, props.turn_id),
         Icon::new(AssetIcon::RefreshCw)
             .size(px(11.5))
             .text_color(palette.text_muted)
             .into_any_element(),
         "Retry",
-        ActionStyle::GhostPrimary,
+        BannerActionStyle::GhostPrimary,
         palette,
         move |_, _, cx| {
             let (text, target) = (prompt_owned.clone(), cid_owned.clone());
@@ -341,11 +321,11 @@ fn build_details_toggle(
     } else {
         IconName::ChevronRight
     };
-    action_button(
+    render_banner_action_button(
         format!("err-details-{}-{}", props.slot_tag, props.turn_id),
         small_icon(chevron, 11.0, palette.text_muted),
         "Details",
-        ActionStyle::GhostMuted,
+        BannerActionStyle::GhostMuted,
         palette,
         move |_, _, cx| {
             pane_ent.update(cx, |this, cx| {
@@ -365,11 +345,11 @@ fn build_copy_action(
     palette: &SagePalette,
 ) -> AnyElement {
     let (text, st) = (raw.to_owned(), state.clone());
-    action_button(
+    render_banner_action_button(
         format!("err-copy-{}-{}", props.slot_tag, props.turn_id),
         small_icon(IconName::Copy, 11.5, palette.text_muted),
         "Copy",
-        ActionStyle::GhostMuted,
+        BannerActionStyle::GhostMuted,
         palette,
         move |_, _, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));

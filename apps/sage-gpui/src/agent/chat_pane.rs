@@ -13,6 +13,8 @@ pub mod format;
 mod header;
 mod images_strip;
 mod items;
+mod md_preprocess;
+mod md_style;
 mod pane_ops;
 mod pending_turn;
 mod question_card;
@@ -247,10 +249,9 @@ impl Render for ChatPane {
             self.find_matches.clear();
             self.find_cache_key = None;
         }
-        let active_item_idx = self
-            .find_matches
-            .get(self.find_match_idx)
-            .map(|m| m.item_idx);
+        let active_find = self.find_matches.get(self.find_match_idx).copied();
+        let active_find_query =
+            (show_find && !find_query.is_empty()).then_some(find_query.as_str());
 
         let (has_live_turn, has_pending_send, has_loaded_turns) = {
             let s = self.state.read(cx);
@@ -359,7 +360,8 @@ impl Render for ChatPane {
                     chat_id: chat_id.as_deref(),
                     harness_brand,
                     active_pid: active_pid.as_deref(),
-                    active_item_idx,
+                    active_find,
+                    find_query: active_find_query,
                     shimmer_phase,
                 },
                 &palette,
@@ -367,7 +369,7 @@ impl Render for ChatPane {
                 cx,
             )
         } else {
-            render_draft_view(&draft_props, &self.state, &self.composer, &palette)
+            render_draft_view(&draft_props, &self.state, &self.composer, &palette, cx)
         };
         let overview_el = owns_overview
             .then(|| render_chat_overview_overlay(&self.state, slot_tag, viewport_h, palette, cx));
@@ -388,23 +390,24 @@ impl Render for ChatPane {
                     &palette,
                 ))
             })
+            .when(show_find, |this| {
+                this.child(render_find_bar(
+                    &self.state,
+                    &self.find_input,
+                    self.find_match_idx,
+                    self.find_matches.len(),
+                    &palette,
+                    &pane,
+                ))
+            })
             .child(
                 v_flex()
                     .flex_1()
                     .min_h_0()
                     .w_full()
                     .relative()
+                    .overflow_hidden()
                     .child(body)
-                    .when(show_find, |d| {
-                        d.child(render_find_bar(
-                            &self.state,
-                            &self.find_input,
-                            self.find_match_idx,
-                            self.find_matches.len(),
-                            &palette,
-                            &pane,
-                        ))
-                    })
                     .when_some(overview_el, |d, ov| d.child(ov)),
             )
     }

@@ -16,6 +16,7 @@ use super::ChatPane;
 use super::approval::latest_pending_permission_item;
 use super::approval_card::render_docked_approval_card;
 use super::approval_ui::pending_permission_count;
+use super::header::FindMatch;
 use super::images_strip::{collect_turn_images, resolve_cached_data_url, resolve_cached_image};
 use super::pending_turn::{render_pending_send_turn, render_session_notices_strip};
 use super::selection_overlay::wrap_chat_scroll_with_selection_scope;
@@ -29,7 +30,8 @@ pub(super) struct LoadedChatBodyProps<'a> {
     pub chat_id: Option<&'a str>,
     pub harness_brand: Option<HarnessBrand>,
     pub active_pid: Option<&'a str>,
-    pub active_item_idx: Option<usize>,
+    pub active_find: Option<FindMatch>,
+    pub find_query: Option<&'a str>,
     pub shimmer_phase: f32,
 }
 
@@ -40,11 +42,12 @@ pub(super) fn render_loaded_chat_body(
     pane: &Entity<ChatPane>,
     cx: &mut Context<ChatPane>,
 ) -> AnyElement {
-    let (chat_id, harness_brand, active_pid, active_item_idx) = (
+    let (chat_id, harness_brand, active_pid, active_find, find_query) = (
         props.chat_id,
         props.harness_brand,
         props.active_pid,
-        props.active_item_idx,
+        props.active_find,
+        props.find_query,
     );
     let slot_tag = pane_ref.slot.tag();
     let chat_key = chat_id.unwrap_or(DRAFT_CHAT_KEY);
@@ -158,7 +161,8 @@ pub(super) fn render_loaded_chat_body(
                             is_latest_turn: display_idx + 1 == total_turns
                                 && pending_send.is_none(),
                             base_item_idx,
-                            active_item_idx,
+                            active_find,
+                            find_query,
                             shimmer_phase: props.shimmer_phase,
                             transcript_display: state_snap.transcript_display,
                             viewed_images,
@@ -361,7 +365,13 @@ pub(super) fn render_chat_overview_overlay(
         .id(SharedString::from(format!("overview-scrim-{slot_tag}")))
         .absolute()
         .inset_0()
+        .overflow_hidden()
         .bg(scrim_bg)
+        .pt(px(8.0))
+        .px(px(12.0))
+        .flex()
+        .justify_end()
+        .items_start()
         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
             cx.stop_propagation();
             scrim_st.update(cx, |st, cx| st.dismiss_overview_for_active_turn(cx));
@@ -369,9 +379,7 @@ pub(super) fn render_chat_overview_overlay(
         .child(
             div()
                 .id(SharedString::from(format!("overview-host-{slot_tag}")))
-                .absolute()
-                .top(px(8.0))
-                .right(px(12.0))
+                .max_w_full()
                 .occlude()
                 .child(pop),
         )

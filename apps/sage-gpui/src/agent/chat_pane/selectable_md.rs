@@ -21,11 +21,17 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
-    App, AppContext as _, Div, ElementId, Entity, Global, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement as _, Pixels, Point, RenderOnce, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div,
+    App, Div, ElementId, Entity, Global, InteractiveElement as _, IntoElement, MouseButton, Pixels,
+    Point, RenderOnce, SharedString, Stateful, StatefulInteractiveElement as _, WeakEntity, Window,
+    div,
 };
-use gpui_component::text::{TextView, TextViewState};
+use gpui_component::text::TextViewState;
+
+pub use super::md_preprocess::{
+    ParsedPlanChecklist, PlanStepKind, parse_plan_checklist_markdown, preprocess_chat_markdown,
+};
+pub use super::md_style::find_case_insensitive_ranges;
+use super::md_style::{SelectableMarkdownRenderInput, render_selectable_markdown};
 
 /// Identifies which split pane owns text selection in the Agent workspace.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -383,17 +389,14 @@ pub fn scope_container(
         })
 }
 
-struct RetainedMarkdown {
-    text: SharedString,
-    state: Entity<TextViewState>,
-}
-
 /// Scope-isolated rich Markdown element backed by a retained `Entity<TextViewState>`.
 #[derive(IntoElement)]
 pub struct SelectableMarkdown {
     id: ElementId,
     text: SharedString,
     scope: SelectionScope,
+    find_query: Option<SharedString>,
+    active_find_occurrence: Option<usize>,
     on_selection_change: Option<SelectionCaptureCallback>,
 }
 
@@ -407,8 +410,20 @@ impl SelectableMarkdown {
             id: id.into(),
             text: text.into(),
             scope,
+            find_query: None,
+            active_find_occurrence: None,
             on_selection_change: None,
         }
+    }
+
+    pub fn find_highlight(
+        mut self,
+        query: Option<SharedString>,
+        active_occurrence: Option<usize>,
+    ) -> Self {
+        self.find_query = query.filter(|q| !q.is_empty());
+        self.active_find_occurrence = active_occurrence;
+        self
     }
 
     pub fn on_selection_change(mut self, callback: SelectionCaptureCallback) -> Self {
@@ -419,35 +434,17 @@ impl SelectableMarkdown {
 
 impl RenderOnce for SelectableMarkdown {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let _ = ActiveSelectionScope::ensure(cx);
-        let state_key = SharedString::from(format!("smd-state/{}", self.id));
-        let initial_text = self.text.clone();
-        let retained = window.use_keyed_state(state_key, cx, move |_, cx| {
-            let state = cx.new(|cx| TextViewState::markdown(initial_text.as_str(), cx));
-            RetainedMarkdown {
-                text: initial_text,
-                state,
-            }
-        });
-        let tv_state = {
-            let needs_update = retained.read(cx).text != self.text;
-            if needs_update {
-                let next = self.text.clone();
-                let tv = retained.update(cx, |r, _| {
-                    r.text = next.clone();
-                    r.state.clone()
-                });
-                tv.update(cx, |state, cx| state.set_text(next.as_str(), cx));
-                tv
-            } else {
-                retained.read(cx).state.clone()
-            }
-        };
-
-        ActiveSelectionScope::register_view(self.scope, tv_state.downgrade(), cx);
-        let selectable = ActiveSelectionScope::is_scope_selectable(self.scope, cx);
-        scope_container(self.id, self.scope, self.on_selection_change)
-            .w_full()
-            .child(TextView::new(&tv_state).selectable(selectable))
+        render_selectable_markdown(
+            SelectableMarkdownRenderInput {
+                id: self.id,
+                text: self.text,
+                scope: self.scope,
+                find_query: self.find_query,
+                active_find_occurrence: self.active_find_occurrence,
+                on_selection_change: self.on_selection_change,
+            },
+            window,
+            cx,
+        )
     }
 }

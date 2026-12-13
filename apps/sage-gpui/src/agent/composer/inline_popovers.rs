@@ -16,6 +16,7 @@ mod slash_format;
 
 use self::slash_format::{format_slash_display_title, slash_semantic_icon, slash_shows_chevron};
 use super::ComposerView;
+use super::location_menus::render_mention_no_project_row;
 use super::popovers::{popover_shell, section_head};
 use crate::runtime::SlashCommandEntry;
 use crate::state::WorkbenchState;
@@ -265,20 +266,39 @@ fn render_slash_row(
         })
 }
 
+pub(super) struct MentionPopoverProps<'a> {
+    pub query: &'a str,
+    pub has_project: bool,
+    pub files: &'a [WorkspaceEntry],
+    pub loading: bool,
+    pub selected_idx: usize,
+    pub slot_tag: &'a str,
+}
+
 pub(super) fn render_mention_popover(
-    query: &str,
-    files: &[WorkspaceEntry],
-    loading: bool,
-    selected_idx: usize,
-    slot_tag: &str,
+    props: &MentionPopoverProps<'_>,
     palette: &SagePalette,
     composer: &Entity<ComposerView>,
 ) -> AnyElement {
+    let MentionPopoverProps {
+        query,
+        has_project,
+        files,
+        loading,
+        selected_idx,
+        slot_tag,
+    } = *props;
     let hover = palette.row_hover;
     let mut box_el = popover_shell(palette)
         .w(px(380.0))
         .max_w_full()
         .child(section_head("Mention a file", palette));
+
+    if !has_project {
+        return box_el
+            .child(render_mention_no_project_row(slot_tag, palette, composer))
+            .into_any_element();
+    }
 
     if loading && files.is_empty() {
         return box_el
