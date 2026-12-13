@@ -28,6 +28,7 @@ use sage_acp_protocol::intent::ImageMediaType;
 use sage_acp_protocol::lifecycle::{ItemLifecycle, TurnState};
 use sage_acp_store::{AcpChatPage, ItemContent, ItemOrigin, ItemProjection, TurnProjection};
 use sage_domain::harness::{HarnessDefinition, HarnessTransport};
+use sage_gpui::agent::{split_voice_display_segments, voice_active_word_color};
 use sage_gpui::runtime::{BackendEvent, BackendRuntime};
 use sage_gpui::shell::WorkbenchView;
 use sage_gpui::state::{
@@ -35,6 +36,7 @@ use sage_gpui::state::{
     PendingSendSnapshot, SettingsSection, WorkbenchState, append_voice_transcript,
     classify_clipboard_paste, pending_turn_reconciled,
 };
+use sage_gpui::theme::SagePalette;
 use sage_ui_model::ChatViewModelCache;
 use uuid::Uuid;
 
@@ -362,24 +364,34 @@ fn voice_dictation_deep_links_voice_settings_and_inserts_transcript_into_draft(
                 BackendEvent::VoiceDictationEvent {
                     target_chat_id: cid.clone(),
                     text: "refactor the".into(),
+                    stable_text: "refactor".into(),
+                    unstable_tail: "the".into(),
                     is_final: false,
                 },
                 cx,
             );
             assert_eq!(s.voice_state.partial_text, "refactor the");
+            assert_eq!(s.voice_state.stable_partial_text, "refactor");
+            assert_eq!(s.voice_state.unstable_tail_text, "the");
 
             s.handle_backend_event(
                 BackendEvent::VoiceDictationEvent {
                     target_chat_id: cid.clone(),
                     text: "refactor the composer".into(),
+                    stable_text: String::new(),
+                    unstable_tail: String::new(),
                     is_final: true,
                 },
                 cx,
             );
+            assert!(s.voice_state.stable_partial_text.is_empty());
+            assert!(s.voice_state.unstable_tail_text.is_empty());
             s.handle_backend_event(
                 BackendEvent::VoiceDictationEvent {
                     target_chat_id: cid.clone(),
                     text: "and add tests".into(),
+                    stable_text: String::new(),
+                    unstable_tail: String::new(),
                     is_final: true,
                 },
                 cx,
@@ -408,6 +420,8 @@ fn voice_dictation_deep_links_voice_settings_and_inserts_transcript_into_draft(
                 BackendEvent::VoiceDictationEvent {
                     target_chat_id: cid.clone(),
                     text: "right now".into(),
+                    stable_text: "right".into(),
+                    unstable_tail: "now".into(),
                     is_final: false,
                 },
                 cx,
@@ -433,6 +447,8 @@ fn voice_dictation_deep_links_voice_settings_and_inserts_transcript_into_draft(
                 BackendEvent::VoiceDictationEvent {
                     target_chat_id: cid.clone(),
                     text: "discard me".into(),
+                    stable_text: "discard".into(),
+                    unstable_tail: "me".into(),
                     is_final: false,
                 },
                 cx,
@@ -535,6 +551,8 @@ fn voice_waveform_history_cancel_restore_stop_keep_and_stop_send_contracts(
                 BackendEvent::VoiceDictationEvent {
                     target_chat_id: cid.clone(),
                     text: "plus spoken words".into(),
+                    stable_text: String::new(),
+                    unstable_tail: String::new(),
                     is_final: true,
                 },
                 cx,
@@ -543,6 +561,8 @@ fn voice_waveform_history_cancel_restore_stop_keep_and_stop_send_contracts(
                 BackendEvent::VoiceDictationEvent {
                     target_chat_id: cid.clone(),
                     text: "and live tail".into(),
+                    stable_text: "and live".into(),
+                    unstable_tail: "tail".into(),
                     is_final: false,
                 },
                 cx,
@@ -567,6 +587,8 @@ fn voice_waveform_history_cancel_restore_stop_keep_and_stop_send_contracts(
                 BackendEvent::VoiceDictationEvent {
                     target_chat_id: cid.clone(),
                     text: "stale late final".into(),
+                    stable_text: String::new(),
+                    unstable_tail: String::new(),
                     is_final: true,
                 },
                 cx,
@@ -603,6 +625,8 @@ fn voice_waveform_history_cancel_restore_stop_keep_and_stop_send_contracts(
                 BackendEvent::VoiceDictationEvent {
                     target_chat_id: cid.clone(),
                     text: "with tests".into(),
+                    stable_text: String::new(),
+                    unstable_tail: String::new(),
                     is_final: true,
                 },
                 cx,
@@ -611,11 +635,26 @@ fn voice_waveform_history_cancel_restore_stop_keep_and_stop_send_contracts(
                 BackendEvent::VoiceDictationEvent {
                     target_chat_id: cid.clone(),
                     text: "please".into(),
+                    stable_text: String::new(),
+                    unstable_tail: "please".into(),
                     is_final: false,
                 },
                 cx,
             );
             s.stop_voice_dictation_with_mode(true, cx);
+            assert!(s.voice_state.stopping);
+            // Worker finishes final decode pass and emits trailing words in Final before SessionEnded:
+            // must supersede the older partial cleanly without losing or duplicating words.
+            s.handle_backend_event(
+                BackendEvent::VoiceDictationEvent {
+                    target_chat_id: cid.clone(),
+                    text: "please ASAP".into(),
+                    stable_text: String::new(),
+                    unstable_tail: String::new(),
+                    is_final: true,
+                },
+                cx,
+            );
             s.handle_backend_event(BackendEvent::VoiceDictationEnded { error: None }, cx);
         });
     });
@@ -624,12 +663,47 @@ fn voice_waveform_history_cancel_restore_stop_keep_and_stop_send_contracts(
         let ta = window.read(cx).primary_composer_textarea(cx);
         assert_eq!(
             ta.read(cx).value().as_ref(),
-            "Keep this draft with tests please"
+            "Keep this draft with tests please ASAP"
         );
         assert!(state.read(cx).pending_send_turns.is_empty());
+        assert!(!state.read(cx).voice_state.stopping);
     });
 
-    // 4. Stop & Send stops dictation, commits finalized + interim text, and immediately dispatches.
+    // 3b. Word-by-word stable vs active_tail split + high-contrast sky-blue highlight contracts.
+    assert_eq!(
+        split_voice_display_segments(
+            "Hello",
+            "we should fix",
+            "this ASAP",
+            "we should fix this ASAP"
+        ),
+        ("Hello we should fix".to_owned(), "this ASAP".to_owned())
+    );
+    assert_eq!(
+        split_voice_display_segments("", "", "never highlight an entire five word clause", ""),
+        (
+            "never highlight an entire five".to_owned(),
+            "word clause".to_owned()
+        )
+    );
+    let dark_p = SagePalette::dark();
+    let light_p = SagePalette::light();
+    let dark_hi = voice_active_word_color(&dark_p);
+    let light_hi = voice_active_word_color(&light_p);
+    assert_ne!(
+        dark_hi, dark_p.accent,
+        "active word highlight must use bright sky-blue, not dark indigo accent"
+    );
+    assert!(
+        dark_hi.l >= 0.62 && dark_hi.h >= 0.55 && dark_hi.h <= 0.65,
+        "dark sky-blue highlight must stay bright and readable: {dark_hi:?}"
+    );
+    assert!(
+        light_hi.l <= 0.58 && light_hi.h >= 0.55 && light_hi.h <= 0.66,
+        "light blue highlight must maintain clear contrast on white: {light_hi:?}"
+    );
+
+    // 4. Lossless Stop & Send awaits worker Final flush before dispatching PendingSendTurn.
     vcx.update(|_, cx| {
         state.update(cx, |s, cx| {
             s.composer_drafts.insert(cid.clone(), "Ship".into());
@@ -639,30 +713,40 @@ fn voice_waveform_history_cancel_restore_stop_keep_and_stop_send_contracts(
                 BackendEvent::VoiceDictationEvent {
                     target_chat_id: cid.clone(),
                     text: "the waveform".into(),
-                    is_final: true,
-                },
-                cx,
-            );
-            s.handle_backend_event(
-                BackendEvent::VoiceDictationEvent {
-                    target_chat_id: cid.clone(),
-                    text: "now".into(),
+                    stable_text: "the".into(),
+                    unstable_tail: "waveform".into(),
                     is_final: false,
                 },
                 cx,
             );
-            let res = s.stop_voice_dictation_and_send(&cid, false, cx);
-            assert_eq!(res.as_deref(), Ok(cid.as_str()));
+            s.begin_voice_stop_and_send(cid.clone(), false, cx);
+            assert!(s.voice_state.stopping);
+            assert!(
+                s.pending_send_turns.is_empty(),
+                "Stop & Send must wait for Final flush before dispatching"
+            );
+            s.handle_backend_event(
+                BackendEvent::VoiceDictationEvent {
+                    target_chat_id: cid.clone(),
+                    text: "the waveform ASAP".into(),
+                    stable_text: String::new(),
+                    unstable_tail: String::new(),
+                    is_final: true,
+                },
+                cx,
+            );
+            s.handle_backend_event(BackendEvent::VoiceDictationEnded { error: None }, cx);
             assert!(s.voice_state.dictating_chat_id.is_none());
+            assert!(!s.voice_state.stopping);
             assert!(s.voice_state.partial_text.is_empty());
             assert!(!s.composer_drafts.contains_key(&cid));
             let pending = s
                 .pending_send_turns
                 .get(&cid)
-                .expect("Stop & Send must create 0ms PendingSendTurn immediately");
-            assert_eq!(pending.display_text, "Ship the waveform now");
+                .expect("Stop & Send must dispatch once Final + SessionEnded arrive");
+            assert_eq!(pending.display_text, "Ship the waveform ASAP");
 
-            // Empty Stop & Send fails cleanly without creating a turn.
+            // Synchronous fallback when no worker is active also dispatches cleanly, and empty fails.
             s.cancel_active_send_or_turn(&cid, cx);
             s.restored_drafts.clear();
             s.composer_drafts.remove(&cid);

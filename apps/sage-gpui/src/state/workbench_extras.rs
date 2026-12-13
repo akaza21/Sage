@@ -220,29 +220,7 @@ impl WorkbenchState {
     /// Starts or stops offline voice dictation for `chat_key`, deep-linking to Settings -> Voice
     /// if the Parakeet ONNX models are not downloaded yet.
     pub fn toggle_voice_dictation(&mut self, chat_key: String, cx: &mut Context<Self>) {
-        if self.voice_state.dictating_chat_id.is_some() {
-            self.runtime.stop_voice_dictation(true);
-            self.voice_state.dictating_chat_id = None;
-            self.voice_state.partial_text.clear();
-            cx.notify();
-            return;
-        }
-        if !self.runtime.voice_is_ready() {
-            self.push_toast("Download offline voice models to enable dictation.", false);
-            self.open_settings_section(SettingsSection::Voice, cx);
-            return;
-        }
-        match self.runtime.start_voice_dictation(chat_key.clone()) {
-            Ok(()) => {
-                self.voice_state.dictating_chat_id = Some(chat_key);
-                self.voice_state.partial_text.clear();
-                cx.notify();
-            }
-            Err(err) => {
-                self.push_toast(err, true);
-                cx.notify();
-            }
-        }
+        self.start_or_toggle_voice_dictation(chat_key, cx);
     }
 
     /// Creates a projectless-by-default `New chat` (switching to Agent mode and reusing

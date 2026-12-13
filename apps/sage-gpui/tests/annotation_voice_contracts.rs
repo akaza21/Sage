@@ -126,6 +126,8 @@ fn voice_target_annotation_routing_is_isolated_from_composer(cx: &mut TestAppCon
                 BackendEvent::VoiceDictationEvent {
                     target_chat_id: ann_wire.clone(),
                     text: "clarify the retry".into(),
+                    stable_text: "clarify the".into(),
+                    unstable_tail: "retry".into(),
                     is_final: false,
                 },
                 cx,
@@ -133,6 +135,8 @@ fn voice_target_annotation_routing_is_isolated_from_composer(cx: &mut TestAppCon
             let snap = s.annotation_voice_snapshot(Some("art-1"));
             assert!(snap.active);
             assert_eq!(snap.interim_text, "clarify the retry");
+            assert_eq!(snap.stable_interim_text, "clarify the");
+            assert_eq!(snap.unstable_tail_text, "retry");
             assert!(s.voice_state.partial_text.is_empty());
             assert!(s.voice_dictation_insert.is_none());
 
@@ -140,6 +144,8 @@ fn voice_target_annotation_routing_is_isolated_from_composer(cx: &mut TestAppCon
                 BackendEvent::VoiceDictationEvent {
                     target_chat_id: ann_wire.clone(),
                     text: "Clarify the retry backoff".into(),
+                    stable_text: String::new(),
+                    unstable_tail: String::new(),
                     is_final: true,
                 },
                 cx,
@@ -148,6 +154,8 @@ fn voice_target_annotation_routing_is_isolated_from_composer(cx: &mut TestAppCon
                 BackendEvent::VoiceDictationEvent {
                     target_chat_id: ann_wire.clone(),
                     text: "in section two".into(),
+                    stable_text: "in section".into(),
+                    unstable_tail: "two".into(),
                     is_final: false,
                 },
                 cx,
@@ -188,6 +196,8 @@ fn voice_target_annotation_routing_is_isolated_from_composer(cx: &mut TestAppCon
                 BackendEvent::VoiceDictationEvent {
                     target_chat_id: ann_wire.clone(),
                     text: "discard this speech".into(),
+                    stable_text: "discard this".into(),
+                    unstable_tail: "speech".into(),
                     is_final: false,
                 },
                 cx,
@@ -202,6 +212,8 @@ fn voice_target_annotation_routing_is_isolated_from_composer(cx: &mut TestAppCon
                 BackendEvent::VoiceDictationEvent {
                     target_chat_id: cid.clone(),
                     text: "composer only".into(),
+                    stable_text: String::new(),
+                    unstable_tail: String::new(),
                     is_final: true,
                 },
                 cx,

@@ -156,7 +156,7 @@ impl AnnotationComposerView {
         self.voice_meter_task = Some(cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
-                    .timer(Duration::from_millis(80))
+                    .timer(Duration::from_millis(33))
                     .await;
                 let keep = this
                     .update(cx, |view, cx| {

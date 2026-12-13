@@ -101,6 +101,8 @@ pub enum BackendEvent {
     VoiceDictationEvent {
         target_chat_id: String,
         text: String,
+        stable_text: String,
+        unstable_tail: String,
         is_final: bool,
     },
     VoiceDictationEnded {

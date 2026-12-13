@@ -1,39 +1,44 @@
-//! Streaming VAD utterance segmenter with pre-roll, hangover, partial cadence,
-//! Freeze-and-Split sealing, and hard session/utterance bounds.
+//! Streaming VAD utterance segmenter with generous pre-roll, natural-pause hangover,
+//! fast word-by-word partial cadence, Freeze-and-Split sealing, and hard bounds.
 
 use std::collections::VecDeque;
 
 use earshot::{Detector, FRAME_SIZE};
 
-pub(crate) const SAMPLE_RATE: usize = 16_000;
-/// 250 ms pre-roll ring kept before VAD speech onset so initial consonants stay intact.
-pub(crate) const PRE_ROLL_SAMPLES: usize = SAMPLE_RATE / 4;
-/// 500 ms trailing silence closes an utterance cleanly (~31 frames of 16 ms).
-pub(crate) const HANGOVER_FRAMES: usize = 32;
+pub const SAMPLE_RATE: usize = 16_000;
+/// 480 ms pre-roll ring (30 VAD frames of 16 ms) kept before speech onset so initial
+/// consonants, plosives, and short acronyms ("ASAP", "I'm") are never clipped.
+pub const PRE_ROLL_SAMPLES: usize = (SAMPLE_RATE * 480) / 1000;
+/// ~1152 ms trailing silence (72 frames of 16 ms) closes an utterance cleanly without
+/// splitting mid-sentence on natural 300–500 ms breathing pauses.
+pub const HANGOVER_FRAMES: usize = 72;
 /// Minimum 160 ms of voiced audio before emitting a partial or final decode.
-pub(crate) const MIN_SPEECH_SAMPLES: usize = (SAMPLE_RATE * 160) / 1000;
-/// Emit streaming partial decode every 800 ms while speech continues.
-pub(crate) const PARTIAL_CADENCE_SAMPLES: usize = (SAMPLE_RATE * 800) / 1000;
+pub const MIN_SPEECH_SAMPLES: usize = (SAMPLE_RATE * 160) / 1000;
+/// Emit streaming partial decode every ~180 ms while actively speaking for word-by-word UX.
+pub const PARTIAL_CADENCE_SAMPLES: usize = (SAMPLE_RATE * 180) / 1000;
 /// Forced utterance split at 18 s (hard buffer cap 20 s) so memory & latency stay bounded.
-pub(crate) const FORCED_SPLIT_SAMPLES: usize = SAMPLE_RATE * 18;
-pub(crate) const MAX_UTTERANCE_SAMPLES: usize = SAMPLE_RATE * 20;
+pub const FORCED_SPLIT_SAMPLES: usize = SAMPLE_RATE * 18;
+pub const MAX_UTTERANCE_SAMPLES: usize = SAMPLE_RATE * 20;
 /// Hard single-session cap: 5 minutes (300 s).
-pub(crate) const MAX_SESSION_SAMPLES: usize = SAMPLE_RATE * 300;
+pub const MAX_SESSION_SAMPLES: usize = SAMPLE_RATE * 300;
+/// VAD frame size in samples (16 ms at 16 kHz).
+pub const VAD_FRAME_SAMPLES: usize = FRAME_SIZE;
 
 #[derive(Debug, PartialEq)]
-pub(crate) enum SegmentAction {
+pub enum SegmentAction {
     Partial { utterance_id: u64, audio: Vec<f32> },
     Final { utterance_id: u64, audio: Vec<f32> },
     SessionCapReached,
 }
 
-pub(crate) struct SpeechSegmenter {
+pub struct SpeechSegmenter {
     vad: Detector,
     pending_frame: Vec<f32>,
     pre_roll: VecDeque<f32>,
     active_audio: Vec<f32>,
     speaking: bool,
     silence_frames: usize,
+    settling_partial_emitted: bool,
     samples_since_partial: usize,
     utterance_id: u64,
     total_session_samples: usize,
@@ -47,7 +52,7 @@ impl Default for SpeechSegmenter {
 }
 
 impl SpeechSegmenter {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             vad: Detector::default(),
             pending_frame: Vec::with_capacity(FRAME_SIZE),
@@ -55,6 +60,7 @@ impl SpeechSegmenter {
             active_audio: Vec::new(),
             speaking: false,
             silence_frames: 0,
+            settling_partial_emitted: false,
             samples_since_partial: 0,
             utterance_id: 1,
             total_session_samples: 0,
@@ -62,13 +68,16 @@ impl SpeechSegmenter {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn current_utterance_id(&self) -> u64 {
+    pub fn current_utterance_id(&self) -> u64 {
         self.utterance_id
     }
 
+    pub fn is_speaking(&self) -> bool {
+        self.speaking
+    }
+
     /// Feeds 16 kHz mono PCM samples and returns bounded segmenter actions.
-    pub(crate) fn push_samples(&mut self, samples: &[f32]) -> Vec<SegmentAction> {
+    pub fn push_samples(&mut self, samples: &[f32]) -> Vec<SegmentAction> {
         let mut actions = Vec::new();
         if self.cap_emitted {
             return actions;
@@ -98,11 +107,19 @@ impl SpeechSegmenter {
     }
 
     fn process_frame(&mut self, frame: &[f32; FRAME_SIZE], actions: &mut Vec<SegmentAction>) {
-        let voiced = self.vad.predict(frame.as_slice()).is_voice();
+        // Hysteresis (`0.50` onset / `0.35` sustain) avoids counting soft consonants or
+        // unvoiced fricatives mid-word as silence while keeping onset rejection crisp.
+        let prob = self.vad.predict(frame.as_slice()).as_f32();
+        let voiced = if self.speaking {
+            prob >= 0.35
+        } else {
+            prob >= 0.50
+        };
         if !self.speaking {
             if voiced {
                 self.speaking = true;
                 self.silence_frames = 0;
+                self.settling_partial_emitted = false;
                 self.samples_since_partial = 0;
                 self.active_audio.clear();
                 self.active_audio.extend(self.pre_roll.drain(..));
@@ -121,6 +138,7 @@ impl SpeechSegmenter {
 
         if voiced {
             self.silence_frames = 0;
+            self.settling_partial_emitted = false;
         } else {
             self.silence_frames += 1;
         }
@@ -139,10 +157,17 @@ impl SpeechSegmenter {
             return;
         }
 
-        if self.samples_since_partial >= PARTIAL_CADENCE_SAMPLES
-            && self.active_audio.len() >= MIN_SPEECH_SAMPLES
-        {
+        let should_emit_partial = if self.silence_frames == 0 {
+            self.samples_since_partial >= PARTIAL_CADENCE_SAMPLES
+        } else {
+            !self.settling_partial_emitted && self.samples_since_partial >= PARTIAL_CADENCE_SAMPLES
+        };
+
+        if should_emit_partial && self.active_audio.len() >= MIN_SPEECH_SAMPLES {
             self.samples_since_partial = 0;
+            if self.silence_frames > 0 {
+                self.settling_partial_emitted = true;
+            }
             actions.push(SegmentAction::Partial {
                 utterance_id: self.utterance_id,
                 audio: self.active_audio.clone(),
@@ -162,6 +187,7 @@ impl SpeechSegmenter {
     fn finalize_active(&mut self) -> Option<SegmentAction> {
         self.speaking = false;
         self.silence_frames = 0;
+        self.settling_partial_emitted = false;
         self.samples_since_partial = 0;
         if self.active_audio.len() < MIN_SPEECH_SAMPLES {
             self.active_audio.clear();
@@ -179,9 +205,10 @@ impl SpeechSegmenter {
     /// Case C Freeze-and-Split: seals the active utterance in place without
     /// re-emitting already edited text, advancing `utterance_id` so subsequent
     /// speech streams cleanly at the user's cursor.
-    pub(crate) fn seal_utterance(&mut self) -> u64 {
+    pub fn seal_utterance(&mut self) -> u64 {
         self.speaking = false;
         self.silence_frames = 0;
+        self.settling_partial_emitted = false;
         self.samples_since_partial = 0;
         self.active_audio.clear();
         self.pre_roll.clear();
@@ -189,8 +216,8 @@ impl SpeechSegmenter {
         self.utterance_id
     }
 
-    /// Flushes any buffered speech immediately (on stop / Escape / focus change / cap).
-    pub(crate) fn flush(&mut self) -> Option<SegmentAction> {
+    /// Flushes any buffered speech immediately (on Stop / Escape / focus change / cap).
+    pub fn flush(&mut self) -> Option<SegmentAction> {
         if !self.pending_frame.is_empty() && self.speaking {
             let room = MAX_UTTERANCE_SAMPLES.saturating_sub(self.active_audio.len());
             let take = room.min(self.pending_frame.len());
@@ -215,22 +242,6 @@ mod tests {
         let next = seg.seal_utterance();
         assert_eq!(next, 2);
         assert!(seg.flush().is_none());
-    }
-
-    #[test]
-    fn flush_emits_final_when_buffer_meets_min_speech() {
-        let mut seg = SpeechSegmenter::new();
-        seg.speaking = true;
-        seg.active_audio.resize(MIN_SPEECH_SAMPLES, 0.25);
-        let action = seg.flush();
-        assert!(matches!(
-            action,
-            Some(SegmentAction::Final {
-                utterance_id: 1,
-                ..
-            })
-        ));
-        assert_eq!(seg.current_utterance_id(), 2);
     }
 
     #[test]

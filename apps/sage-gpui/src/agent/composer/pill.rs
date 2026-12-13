@@ -39,6 +39,8 @@ pub(super) struct PillProps<'a> {
     pub voice_metrics: VoiceLiveMetrics,
     pub draft_text: &'a str,
     pub voice_partial_text: &'a str,
+    pub voice_stable_partial_text: &'a str,
+    pub voice_unstable_tail_text: &'a str,
     pub has_content: bool,
     pub send_ok: bool,
     pub disabled_reason: Option<String>,
@@ -113,24 +115,18 @@ pub(super) fn render_composer_pill(
     let ghost_active = |target: ComposerPopover| props.active_popover == Some(target);
 
     let voice_body = dictating.then(|| {
+        let bar_props = VoiceBarProps {
+            slot_tag,
+            metrics: props.voice_metrics.clone(),
+            draft_text: props.draft_text,
+            partial_text: props.voice_partial_text,
+            stable_partial_text: props.voice_stable_partial_text,
+            unstable_tail_text: props.voice_unstable_tail_text,
+            has_content: props.has_content,
+        };
         (
-            render_voice_transcript_area(
-                slot_tag,
-                props.draft_text,
-                props.voice_partial_text,
-                palette,
-            ),
-            render_voice_dictation_footer(
-                &VoiceBarProps {
-                    slot_tag,
-                    metrics: props.voice_metrics.clone(),
-                    draft_text: props.draft_text,
-                    partial_text: props.voice_partial_text,
-                    has_content: props.has_content,
-                },
-                composer,
-                palette,
-            ),
+            render_voice_transcript_area(&bar_props, palette),
+            render_voice_dictation_footer(&bar_props, composer, palette),
         )
     });
 

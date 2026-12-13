@@ -241,14 +241,23 @@ impl ComposerView {
             .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
         self.state
             .update(cx, |s, cx| s.stop_voice_dictation_with_mode(true, cx));
-        self.sync_chat_draft_state(&key, win, cx);
-        let fh = self.textarea.focus_handle(cx);
-        win.focus(&fh, cx);
+        if self.state.read(cx).voice_state.dictating_chat_id.is_none() {
+            self.sync_chat_draft_state(&key, win, cx);
+            let fh = self.textarea.focus_handle(cx);
+            win.focus(&fh, cx);
+        }
     }
 
     pub(super) fn stop_voice_and_send(&mut self, win: &mut Window, cx: &mut Context<Self>) {
+        self.persist_current_draft(cx);
         let key = resolve_slot_chat_id(self.state.read(cx), self.slot)
             .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
+        if self.state.read(cx).runtime.has_active_voice_worker() {
+            let plan_mode = self.plan_mode;
+            self.state
+                .update(cx, |s, cx| s.begin_voice_stop_and_send(key, plan_mode, cx));
+            return;
+        }
         let trailing = self
             .state
             .update(cx, |s, cx| s.take_voice_text_for_send(&key, cx));

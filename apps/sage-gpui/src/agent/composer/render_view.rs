@@ -125,10 +125,14 @@ impl Render for ComposerView {
         } else {
             Default::default()
         };
-        let voice_partial = if dictating {
-            s.voice_state.partial_text.as_str()
+        let (voice_partial, voice_stable_partial, voice_unstable_tail) = if dictating {
+            (
+                s.voice_state.partial_text.as_str(),
+                s.voice_state.stable_partial_text.as_str(),
+                s.voice_state.unstable_tail_text.as_str(),
+            )
         } else {
-            ""
+            ("", "", "")
         };
 
         let popover_el = self.active_popover.map(|kind| {
@@ -197,6 +201,8 @@ impl Render for ComposerView {
                 voice_metrics,
                 draft_text: &draft,
                 voice_partial_text: voice_partial,
+                voice_stable_partial_text: voice_stable_partial,
+                voice_unstable_tail_text: voice_unstable_tail,
                 has_content: !composed.trim().is_empty() || has_images,
                 send_ok,
                 disabled_reason: vm.disabled_reason,

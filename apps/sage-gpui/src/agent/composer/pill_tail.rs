@@ -46,25 +46,23 @@ pub(super) fn render_composer_pill_tail(
         .items_center()
         .flex_shrink_0()
         .when(!props.narrow || !active_turn, |row| {
+            let text_primary = palette.text_primary;
             row.child(
                 h_flex()
                     .id(SharedString::from(format!("comp-mic-{slot_tag}")))
-                    .size(px(26.0))
+                    .size(px(28.0))
                     .flex_shrink_0()
                     .rounded_full()
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
-                    .hover(move |d| d.bg(hover))
+                    .text_color(palette.text_muted)
+                    .hover(move |d| d.bg(hover).text_color(text_primary))
                     .tooltip(|window, cx| Tooltip::new("Dictate").build(window, cx))
                     .on_click(move |_, win, cx| {
                         mic_c.update(cx, |c, cx| c.start_voice_dictation(win, cx));
                     })
-                    .child(
-                        Icon::new(AssetIcon::Mic)
-                            .size(px(14.0))
-                            .text_color(palette.text_muted),
-                    ),
+                    .child(Icon::new(AssetIcon::Mic).size(px(14.5))),
             )
         })
         .when(active_turn && props.has_content, |d| {

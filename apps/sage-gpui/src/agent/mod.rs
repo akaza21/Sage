@@ -28,9 +28,11 @@ pub use self::chat_pane::{
     build_user_input_answers, display_prefs as transcript_display_prefs,
     format as transcript_format, selectable_md,
 };
-pub use self::composer::composer_bar_harnesses;
 pub use self::composer::dispatch::resolve_composer_slash_commands;
-pub use self::composer::ranked_slash_entries;
+pub use self::composer::{
+    composer_bar_harnesses, ranked_slash_entries, split_voice_display_segments,
+    voice_active_word_color,
+};
 use self::right_pane::AgentRightPane;
 pub use self::right_pane::artifact_model as artifact_surface;
 pub(crate) use self::right_pane::collect_chat_artifacts;

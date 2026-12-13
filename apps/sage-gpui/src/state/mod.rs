@@ -54,7 +54,7 @@ pub use pending_send::{
 };
 pub use types::*;
 pub use voice_ops::{
-    AnnotationVoiceSnapshot, AnnotationVoiceState, VoiceLiveMetrics, VoiceTarget,
+    AnnotationVoiceSnapshot, AnnotationVoiceState, PendingVoiceStop, VoiceLiveMetrics, VoiceTarget,
     append_voice_transcript,
 };
 pub use workbench_extras::{
@@ -161,6 +161,8 @@ pub struct WorkbenchState {
     pub voice_started_at: Option<Instant>,
     pub(super) voice_last_partial: Option<(String, String)>,
     pub(super) voice_flush_on_stop: bool,
+    pub(super) voice_pending_stop: Option<PendingVoiceStop>,
+    pub(super) voice_stop_timeout_task: Option<Task<()>>,
     pub annotation_voice: AnnotationVoiceState,
     pub toasts: Vec<ToastMessage>,
     pub(super) last_rail_refresh: Option<Instant>,
@@ -321,6 +323,8 @@ impl WorkbenchState {
             voice_started_at: None,
             voice_last_partial: None,
             voice_flush_on_stop: true,
+            voice_pending_stop: None,
+            voice_stop_timeout_task: None,
             annotation_voice: AnnotationVoiceState::default(),
             toasts: Vec::new(),
             last_rail_refresh: None,

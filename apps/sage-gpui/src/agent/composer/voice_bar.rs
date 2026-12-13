@@ -1,112 +1,31 @@
 //! Calm inline live voice dictation UI for the Composer pill:
-//! - Inline wrapping live transcript (finalized text in `text_primary` + live interim tail in `accent`)
-//! - Full-width scrolling live audio waveform (`×` cancel | 96-sample dot-to-bar waveform | `■` keep | `↑` send)
+//! - Word-by-word inline live transcript: confirmed text in `text_primary`, ONLY the active
+//!   1–2 unstable words in crisp sky-blue (`#60A5FA` dark / `#2563EB` light) + live blinking caret
+//! - Full-width 30 fps scrolling waveform (`×` cancel | 96-sample dot-to-bar | `■` keep | `↑` send)
+
+#[path = "voice_waveform.rs"]
+mod waveform;
 
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, Bounds, Context, Corners, Entity, HighlightStyle, InteractiveElement as _,
-    IntoElement as _, ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _,
-    Styled as _, StyledText, canvas, div, fill, point, prelude::FluentBuilder as _, px, size,
+    AnyElement, Context, Entity, HighlightStyle, InteractiveElement as _, IntoElement as _,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, StyledText,
+    div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, IconName, h_flex};
 
+pub(crate) use self::waveform::render_scrolling_waveform;
+pub use self::waveform::{split_voice_display_segments, voice_active_word_color};
 use super::ComposerView;
 use crate::agent::resolve_slot_chat_id;
 use crate::state::{DRAFT_CHAT_KEY, VoiceLiveMetrics};
 use crate::theme::SagePalette;
 
-const SILENCE_FLOOR: f32 = 0.04;
-const MAX_VISIBLE_BARS: usize = 96;
+const WAVEFORM_TICK_MS: u64 = 33;
 
-/// Maps a normalized `[0.0, 1.0]` waveform sample to a centered bar height in pixels.
-/// Silence (`< 0.04`) renders as a crisp `2px` dot; speech scales smoothly up to `max_height`.
-pub(crate) fn waveform_bar_height(sample: f32, max_height: f32) -> f32 {
-    if !sample.is_finite() || sample < SILENCE_FLOOR {
-        2.0
-    } else {
-        (2.0 + sample.clamp(0.0, 1.0) * (max_height - 2.0)).clamp(3.0, max_height)
-    }
-}
-
-/// Renders a full-width scrolling neutral dot-to-bar waveform that adapts cleanly to container width.
-pub(crate) fn render_scrolling_waveform(
-    samples: &[f32],
-    max_height: f32,
-    palette: &SagePalette,
-) -> AnyElement {
-    let data: Vec<f32> = samples.to_vec();
-    let dot_color = palette.text_dim;
-    let soft_bar = palette.text_muted;
-    let strong_bar = palette.text_secondary;
-
-    div()
-        .flex_1()
-        .min_w_0()
-        .h(px(max_height + 4.0))
-        .overflow_hidden()
-        .child(
-            canvas(
-                |bounds, _, _| bounds,
-                move |bounds: Bounds<Pixels>, _, window, _| {
-                    let width = f32::from(bounds.size.width);
-                    let height = f32::from(bounds.size.height);
-                    if width < 16.0 || height < 4.0 {
-                        return;
-                    }
-                    let bar_w = 2.0_f32;
-                    let gap = 2.5_f32;
-                    let step = bar_w + gap;
-                    let visible = ((width / step).floor() as usize).clamp(8, MAX_VISIBLE_BARS);
-                    let total_w = visible as f32 * bar_w + (visible.saturating_sub(1) as f32) * gap;
-                    let start_x = f32::from(bounds.origin.x) + ((width - total_w) * 0.5).max(0.0);
-                    let center_y = f32::from(bounds.origin.y) + height * 0.5;
-                    let pad = visible.saturating_sub(data.len());
-                    let data_start = data.len().saturating_sub(visible);
-
-                    for idx in 0..visible {
-                        let sample = if idx < pad {
-                            0.0
-                        } else {
-                            data[data_start + (idx - pad)]
-                        };
-                        let left_fade = if idx < 6 {
-                            0.25 + 0.75 * (idx as f32 / 6.0)
-                        } else {
-                            1.0
-                        };
-                        let right_rem = visible.saturating_sub(1 + idx);
-                        let right_fade = if right_rem < 4 {
-                            0.45 + 0.55 * (right_rem as f32 / 4.0)
-                        } else {
-                            1.0
-                        };
-                        let edge = left_fade * right_fade;
-                        let h = waveform_bar_height(sample, max_height);
-                        let color = if sample < SILENCE_FLOOR {
-                            dot_color.opacity(0.45 * edge)
-                        } else {
-                            let base = if sample > 0.45 { strong_bar } else { soft_bar };
-                            base.opacity((0.68 + sample * 0.32).min(1.0) * edge)
-                        };
-                        let x = start_x + idx as f32 * step;
-                        let y = center_y - h * 0.5;
-                        let mut quad = fill(
-                            Bounds::new(point(px(x), px(y)), size(px(bar_w), px(h))),
-                            color,
-                        );
-                        quad.corner_radii = Corners::all(px(1.0));
-                        window.paint_quad(quad);
-                    }
-                },
-            )
-            .size_full(),
-        )
-        .into_any_element()
-}
-
-/// Runs a lightweight 50ms redraw timer ONLY while this composer slot is actively dictating.
+/// Runs a smooth 33 ms (~30 fps) redraw timer ONLY while this composer slot is actively dictating.
 pub(super) fn sync_voice_meter_timer(
     composer: &mut ComposerView,
     dictating: bool,
@@ -117,7 +36,7 @@ pub(super) fn sync_voice_meter_timer(
             composer.voice_meter_task = Some(cx.spawn(async move |this, cx| {
                 loop {
                     cx.background_executor()
-                        .timer(Duration::from_millis(50))
+                        .timer(Duration::from_millis(WAVEFORM_TICK_MS))
                         .await;
                     let keep = this
                         .update(cx, |comp, cx| {
@@ -150,20 +69,41 @@ pub(super) struct VoiceBarProps<'a> {
     pub metrics: VoiceLiveMetrics,
     pub draft_text: &'a str,
     pub partial_text: &'a str,
+    pub stable_partial_text: &'a str,
+    pub unstable_tail_text: &'a str,
     pub has_content: bool,
 }
 
-/// Renders the inline live transcript area at the top of the Composer pill while dictating:
-/// finalized text in `text_primary`, live unfinalized tail inline in `accent`, zero chrome box.
+fn caret_opacity(metrics: &VoiceLiveMetrics) -> f32 {
+    if metrics.stopping {
+        return 0.35;
+    }
+    if metrics.speaking {
+        return 0.92;
+    }
+    if (metrics.elapsed_ms / 530).is_multiple_of(2) {
+        0.88
+    } else {
+        0.16
+    }
+}
+
+/// Renders the inline live transcript at the top of the Composer pill while dictating:
+/// confirmed words in crisp `text_primary`, ONLY the last 1–2 active words in sky-blue,
+/// followed by a crisp inline vertical typing caret `|`.
 pub(super) fn render_voice_transcript_area(
-    slot_tag: &str,
-    draft_text: &str,
-    partial_text: &str,
+    props: &VoiceBarProps<'_>,
     palette: &SagePalette,
 ) -> AnyElement {
-    let base = draft_text.trim_end();
-    let interim = partial_text.trim();
-    let accent = palette.accent;
+    let slot_tag = props.slot_tag;
+    let (confirmed, active_tail) = split_voice_display_segments(
+        props.draft_text,
+        props.stable_partial_text,
+        props.unstable_tail_text,
+        props.partial_text,
+    );
+    let active_blue = voice_active_word_color(palette);
+    let caret_color = palette.text_primary.opacity(caret_opacity(&props.metrics));
 
     let body = div()
         .w_full()
@@ -172,29 +112,69 @@ pub(super) fn render_voice_transcript_area(
         .text_size(px(13.5))
         .line_height(px(21.0));
 
-    let content = if base.is_empty() && interim.is_empty() {
-        body.text_color(palette.text_placeholder)
-            .child("Listening...")
-    } else if interim.is_empty() {
-        body.text_color(palette.text_primary).child(base.to_owned())
-    } else if base.is_empty() {
-        body.text_color(accent).child(interim.to_owned())
-    } else {
-        let joined = if base.ends_with(char::is_whitespace) {
-            format!("{base}{interim}")
+    let content = if confirmed.is_empty() && active_tail.is_empty() {
+        let pulse_phase = ((props.metrics.elapsed_ms / 240) % 4) as f32;
+        let dot_opacity = 0.45 + 0.55 * (1.0 - ((pulse_phase - 1.5).abs() / 1.5));
+        let status_label = if props.metrics.stopping {
+            "Finishing..."
+        } else if !props.metrics.model_loaded && props.metrics.elapsed_ms > 450 {
+            "Listening (warming voice model)..."
         } else {
-            format!("{base} {interim}")
+            "Listening..."
         };
-        let tail_start = joined.len().saturating_sub(interim.len());
-        let tail_end = joined.len();
-        body.text_color(palette.text_primary)
-            .child(StyledText::new(joined).with_highlights(vec![(
+        h_flex()
+            .gap(px(8.0))
+            .items_center()
+            .child(div().size(px(7.0)).rounded_full().bg(active_blue.opacity(
+                if props.metrics.speaking {
+                    1.0
+                } else {
+                    dot_opacity
+                },
+            )))
+            .child(
+                div()
+                    .text_size(px(13.5))
+                    .line_height(px(21.0))
+                    .text_color(palette.text_placeholder)
+                    .child(status_label),
+            )
+            .into_any_element()
+    } else {
+        let mut text = String::new();
+        let mut highlights = Vec::new();
+        if !confirmed.is_empty() {
+            text.push_str(&confirmed);
+        }
+        if !active_tail.is_empty() {
+            if !text.is_empty() {
+                text.push(' ');
+            }
+            let tail_start = text.len();
+            text.push_str(&active_tail);
+            let tail_end = text.len();
+            highlights.push((
                 tail_start..tail_end,
                 HighlightStyle {
-                    color: Some(accent),
+                    color: Some(active_blue),
                     ..Default::default()
                 },
-            )]))
+            ));
+        }
+        text.push('\u{200A}');
+        let caret_start = text.len();
+        text.push('|');
+        let caret_end = text.len();
+        highlights.push((
+            caret_start..caret_end,
+            HighlightStyle {
+                color: Some(caret_color),
+                ..Default::default()
+            },
+        ));
+        body.text_color(palette.text_primary)
+            .child(StyledText::new(text).with_highlights(highlights))
+            .into_any_element()
     };
 
     div()
@@ -213,8 +193,8 @@ pub(super) fn render_voice_transcript_area(
         .into_any_element()
 }
 
-/// Renders the sleek bottom dictation bar replacing the composer toolbar while dictating:
-/// `[×]` cancel | full-width scrolling live waveform | `[■]` stop & keep | `[↑]` stop & send.
+/// Renders the bottom dictation bar replacing the composer toolbar while dictating:
+/// `[×]` cancel | full-width 30 fps live waveform | `[■]` stop & keep | `[↑]` stop & send.
 pub(super) fn render_voice_dictation_footer(
     props: &VoiceBarProps<'_>,
     composer: &Entity<ComposerView>,
@@ -222,9 +202,19 @@ pub(super) fn render_voice_dictation_footer(
 ) -> AnyElement {
     let slot_tag = props.slot_tag;
     let (cancel_c, stop_c, send_c) = (composer.clone(), composer.clone(), composer.clone());
-    let send_enabled = props.has_content
-        || !props.draft_text.trim().is_empty()
-        || !props.partial_text.trim().is_empty();
+    let stopping = props.metrics.stopping;
+    let send_enabled = !stopping
+        && (props.has_content
+            || !props.draft_text.trim().is_empty()
+            || !props.partial_text.trim().is_empty());
+    let active_blue = voice_active_word_color(palette);
+    let stop_border = if props.metrics.speaking && !stopping {
+        active_blue.opacity(0.65)
+    } else if !props.metrics.model_loaded && !stopping {
+        active_blue.opacity(0.35)
+    } else {
+        palette.hairline_strong
+    };
     let row_selected = palette.row_selected;
     let fill_active = palette.fill_active;
 
@@ -267,7 +257,7 @@ pub(super) fn render_voice_dictation_footer(
                 .items_center()
                 .child(render_scrolling_waveform(
                     &props.metrics.waveform_samples,
-                    22.0,
+                    26.0,
                     palette,
                 )),
         )
@@ -283,14 +273,18 @@ pub(super) fn render_voice_dictation_footer(
                         .rounded_full()
                         .bg(palette.row_selected)
                         .border_1()
-                        .border_color(palette.hairline_strong)
+                        .border_color(stop_border)
                         .items_center()
                         .justify_center()
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(fill_active))
+                        .when(stopping, |b| b.opacity(0.55))
+                        .when(!stopping, |b| {
+                            b.cursor_pointer().hover(move |s| s.bg(fill_active))
+                        })
                         .tooltip(|window, cx| Tooltip::new("Stop & keep text").build(window, cx))
                         .on_click(move |_, win, cx| {
-                            stop_c.update(cx, |c, cx| c.stop_voice_and_keep(win, cx));
+                            if !stopping {
+                                stop_c.update(cx, |c, cx| c.stop_voice_and_keep(win, cx));
+                            }
                         })
                         .child(
                             div()

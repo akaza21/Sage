@@ -1,13 +1,17 @@
 //! Out-of-process `sage-voice` model downloader and `--voice-worker` dictation controller.
 //!
 //! Zero RAM / zero child processes at startup; spawns `--voice-worker` only while dictating.
+//! Opens microphone capture at 0 ms before ONNX load finishes, streams 30 Hz perceptual waveform
+//! telemetry, and gives `Stop` (`flush = true`) a bounded window to drain and decode trailing speech.
 
-use std::collections::VecDeque;
+#[path = "voice_telemetry.rs"]
+mod telemetry;
+
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use sage_voice::{
     VOICE_WORKER_ARG, VoiceDownloadProgress, VoiceInputDevice, VoicePaths, WorkerCommand,
@@ -16,32 +20,14 @@ use sage_voice::{
 };
 use tokio::sync::broadcast;
 
+use self::telemetry::LiveVoiceTelemetry;
+pub(crate) use self::telemetry::VoiceLiveSnapshot;
 use super::BackendEvent;
 
-const SPEAKING_RMS_THRESHOLD: f32 = 0.015;
-pub(crate) const WAVEFORM_HISTORY_LEN: usize = 96;
 const ANNOTATION_VOICE_WIRE_PREFIX: &str = "\x1fannotation:";
-
-/// Live voice capture telemetry snapshot consumed by Composer and Annotation waveform views.
-#[derive(Debug, Clone)]
-pub(crate) struct VoiceLiveSnapshot {
-    pub model_loaded: bool,
-    pub rms: f32,
-    pub speaking: bool,
-    pub waveform_samples: Vec<f32>,
-    pub started_at: Option<Instant>,
-}
-
-fn normalize_waveform_sample(rms: f32, prev: f32) -> f32 {
-    let clamped = if rms.is_finite() { rms.max(0.0) } else { 0.0 };
-    let raw = if clamped < 0.004 {
-        0.0
-    } else {
-        ((clamped - 0.004) * 14.0).sqrt().clamp(0.0, 1.0)
-    };
-    let weight = if raw >= prev { 0.75 } else { 0.55 };
-    (prev * (1.0 - weight) + raw * weight).clamp(0.0, 1.0)
-}
+const REAP_POLL_INTERVAL: Duration = Duration::from_millis(25);
+const REAP_POLLS_FLUSH: usize = 72; // 1.8 s budget for lossless Stop final decode
+const REAP_POLLS_CANCEL: usize = 12; // 300 ms fast exit on Cancel
 
 fn lock_or_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
@@ -61,44 +47,6 @@ impl RuntimeVoiceTarget {
             Self::Composer(chat_key) => chat_key.clone(),
             Self::Annotation(target_id) => format!("{ANNOTATION_VOICE_WIRE_PREFIX}{target_id}"),
         }
-    }
-}
-
-#[derive(Debug, Clone)]
-struct LiveVoiceTelemetry {
-    session_id: Option<String>,
-    model_loaded: bool,
-    rms: f32,
-    speaking: bool,
-    waveform_samples: VecDeque<f32>,
-    started_at: Option<Instant>,
-}
-
-impl Default for LiveVoiceTelemetry {
-    fn default() -> Self {
-        Self {
-            session_id: None,
-            model_loaded: false,
-            rms: 0.0,
-            speaking: false,
-            waveform_samples: VecDeque::from(vec![0.0; WAVEFORM_HISTORY_LEN]),
-            started_at: None,
-        }
-    }
-}
-
-impl LiveVoiceTelemetry {
-    fn push_audio_level(&mut self, rms: f32) {
-        let clamped = if rms.is_finite() { rms.max(0.0) } else { 0.0 };
-        let prev = self.waveform_samples.back().copied().unwrap_or(0.0);
-        let sample = normalize_waveform_sample(clamped, prev);
-        self.model_loaded = true;
-        self.rms = clamped;
-        self.speaking = clamped >= SPEAKING_RMS_THRESHOLD;
-        if self.waveform_samples.len() >= WAVEFORM_HISTORY_LEN {
-            self.waveform_samples.pop_front();
-        }
-        self.waveform_samples.push_back(sample);
     }
 }
 
@@ -134,14 +82,11 @@ impl VoiceManager {
     }
 
     pub(super) fn live_snapshot(&self) -> VoiceLiveSnapshot {
-        let t = lock_or_recover(&self.telemetry);
-        VoiceLiveSnapshot {
-            model_loaded: t.model_loaded,
-            rms: t.rms,
-            speaking: t.speaking,
-            waveform_samples: t.waveform_samples.iter().copied().collect(),
-            started_at: t.started_at,
-        }
+        lock_or_recover(&self.telemetry).snapshot()
+    }
+
+    pub(super) fn has_active_worker(&self) -> bool {
+        lock_or_recover(&self.dictation).is_some()
     }
 
     pub(super) fn paths(&self) -> VoicePaths {
@@ -215,14 +160,8 @@ impl VoiceManager {
             .ok_or_else(|| "sage-voice worker stdout unavailable.".to_owned())?;
 
         let session_id = uuid::Uuid::new_v4().to_string();
-        write_frame(
-            &mut stdin,
-            &WorkerCommand::Load {
-                model_dir: paths.model_dir(),
-                ort_lib_path: paths.ort_library_path(ort),
-            },
-        )
-        .map_err(|err| format!("Failed to load voice model: {err}"))?;
+        // Send StartSession FIRST so the worker opens cpal capture at 0 ms while Load runs
+        // asynchronously on a background thread and replays buffered audio once ready.
         write_frame(
             &mut stdin,
             &WorkerCommand::StartSession {
@@ -231,6 +170,14 @@ impl VoiceManager {
             },
         )
         .map_err(|err| format!("Failed to start voice capture: {err}"))?;
+        write_frame(
+            &mut stdin,
+            &WorkerCommand::Load {
+                model_dir: paths.model_dir(),
+                ort_lib_path: paths.ort_library_path(ort),
+            },
+        )
+        .map_err(|err| format!("Failed to load voice model: {err}"))?;
 
         let wire_key = target.wire_key();
         *lock_or_recover(&self.dictation) = Some(ActiveDictation {
@@ -264,17 +211,36 @@ impl VoiceManager {
                                 t.push_audio_level(rms);
                             }
                         }
-                        WorkerEvent::Partial { text, .. } => {
+                        WorkerEvent::Partial {
+                            text,
+                            stable_text,
+                            unstable_tail,
+                            ..
+                        } => {
+                            let mut t = lock_or_recover(&mgr.telemetry);
+                            if t.session_id.as_deref() == Some(session_id.as_str()) {
+                                t.model_loaded = true;
+                            }
+                            drop(t);
                             let _ = mgr.events.send(BackendEvent::VoiceDictationEvent {
                                 target_chat_id: wire_key.clone(),
                                 text,
+                                stable_text,
+                                unstable_tail,
                                 is_final: false,
                             });
                         }
                         WorkerEvent::Final { text, .. } => {
+                            let mut t = lock_or_recover(&mgr.telemetry);
+                            if t.session_id.as_deref() == Some(session_id.as_str()) {
+                                t.model_loaded = true;
+                            }
+                            drop(t);
                             let _ = mgr.events.send(BackendEvent::VoiceDictationEvent {
                                 target_chat_id: wire_key.clone(),
                                 text,
+                                stable_text: String::new(),
+                                unstable_tail: String::new(),
                                 is_final: true,
                             });
                         }
@@ -308,7 +274,9 @@ impl VoiceManager {
     }
 
     pub(super) fn stop_dictation(&self, flush: bool) {
-        *lock_or_recover(&self.telemetry) = LiveVoiceTelemetry::default();
+        if !flush {
+            *lock_or_recover(&self.telemetry) = LiveVoiceTelemetry::default();
+        }
         let active = lock_or_recover(&self.dictation).take();
         if let Some(mut active) = active {
             let _ = write_frame(
@@ -320,14 +288,19 @@ impl VoiceManager {
             );
             let _ = write_frame(&mut active.stdin, &WorkerCommand::Shutdown);
             drop(active.stdin);
+            let polls = if flush {
+                REAP_POLLS_FLUSH
+            } else {
+                REAP_POLLS_CANCEL
+            };
             let _ = std::thread::Builder::new()
                 .name("sage-voice-reap".into())
                 .spawn(move || {
-                    for _ in 0..20 {
+                    for _ in 0..polls {
                         if active.child.try_wait().ok().flatten().is_some() {
                             return;
                         }
-                        std::thread::sleep(std::time::Duration::from_millis(25));
+                        std::thread::sleep(REAP_POLL_INTERVAL);
                     }
                     let _ = active.child.kill();
                     let _ = active.child.wait();
@@ -343,6 +316,10 @@ impl super::BackendRuntime {
 
     pub fn voice_is_downloading(&self) -> bool {
         lock_or_recover(&self.inner.voice.download_cancel).is_some()
+    }
+
+    pub fn has_active_voice_worker(&self) -> bool {
+        self.inner.voice.has_active_worker()
     }
 
     pub fn voice_active_chat_id(&self) -> Option<String> {

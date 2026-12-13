@@ -5,11 +5,16 @@ use std::time::{Duration, Instant};
 use crate::capture::{AudioCapture, list_input_devices};
 use crate::decoder::ParakeetEngine;
 use crate::error::VoiceError;
+use crate::pipeline::PreLoadBuffer;
 use crate::protocol::{VOICE_WORKER_ARG, WorkerCommand, WorkerEvent, read_frame, write_frame};
 use crate::segmenter::{SegmentAction, SpeechSegmenter};
+use crate::stabilizer::{LocalAgreementStabilizer, StabilizedPartial};
+use crate::worker_loader::{LoaderState, emit_event as emit};
 
-const TICK_INTERVAL: Duration = Duration::from_millis(20);
-const LEVEL_EMIT_INTERVAL: Duration = Duration::from_millis(66);
+const TICK_INTERVAL: Duration = Duration::from_millis(16);
+const LEVEL_EMIT_INTERVAL: Duration = Duration::from_millis(33);
+const STOP_LOAD_WAIT_BUDGET: Duration = Duration::from_millis(1200);
+const STOP_DRAIN_SETTLE: Duration = Duration::from_millis(24);
 const COMMAND_QUEUE_CAP: usize = 16;
 
 pub fn run_stdio_worker_if_requested() {
@@ -35,7 +40,10 @@ pub fn run_stdio_worker_if_requested() {
 struct ActiveSession {
     session_id: String,
     capture: AudioCapture,
+    pre_load: PreLoadBuffer,
     segmenter: SpeechSegmenter,
+    stabilizer: LocalAgreementStabilizer,
+    last_partial_emitted: Option<(u64, StabilizedPartial)>,
 }
 
 fn run_worker_loop() -> Result<(), VoiceError> {
@@ -61,14 +69,15 @@ fn run_worker_loop() -> Result<(), VoiceError> {
         })
         .map_err(VoiceError::StartStdinThread)?;
 
-    let mut engine: Option<ParakeetEngine> = None;
+    let mut loader = LoaderState::Idle;
     let mut session: Option<ActiveSession> = None;
     let mut mic_test: Option<AudioCapture> = None;
     let mut drain_buf = vec![0.0f32; 4096];
     let mut last_level_emit = Instant::now();
 
     loop {
-        let cmd = if session.is_some() || mic_test.is_some() {
+        let active_poll = session.is_some() || mic_test.is_some() || loader.is_loading();
+        let cmd = if active_poll {
             match cmd_rx.recv_timeout(TICK_INTERVAL) {
                 Ok(Some(cmd)) => Some(cmd),
                 Ok(None) => break,
@@ -100,25 +109,7 @@ fn run_worker_loop() -> Result<(), VoiceError> {
                     model_dir,
                     ort_lib_path,
                 } => {
-                    if engine.is_none() {
-                        match ParakeetEngine::load(&model_dir, &ort_lib_path) {
-                            Ok(loaded) => {
-                                let model_id = loaded.model_id().to_owned();
-                                engine = Some(loaded);
-                                emit(&WorkerEvent::Loaded { model_id })?;
-                            }
-                            Err(err) => {
-                                emit(&WorkerEvent::Error {
-                                    session_id: None,
-                                    message: err.to_string(),
-                                })?;
-                            }
-                        }
-                    } else if let Some(loaded) = engine.as_ref() {
-                        emit(&WorkerEvent::Loaded {
-                            model_id: loaded.model_id().to_owned(),
-                        })?;
-                    }
+                    loader.start_load(model_dir, ort_lib_path)?;
                 }
                 WorkerCommand::StartMicTest { device_id } => {
                     mic_test = None;
@@ -149,23 +140,17 @@ fn run_worker_loop() -> Result<(), VoiceError> {
                             reason: "replaced".into(),
                         })?;
                     }
-                    if engine.is_none() {
-                        emit(&WorkerEvent::Error {
-                            session_id: Some(session_id.clone()),
-                            message: "Voice model is not loaded yet.".into(),
-                        })?;
-                        emit(&WorkerEvent::SessionEnded {
-                            session_id,
-                            reason: "error".into(),
-                        })?;
-                        continue;
-                    }
+                    // Open microphone at 0 ms before/while ONNX loads so initial speech buffers
+                    // cleanly into `PreLoadBuffer` and is never dropped.
                     match AudioCapture::start(device_id.as_deref()) {
                         Ok(capture) => {
                             session = Some(ActiveSession {
                                 session_id,
                                 capture,
+                                pre_load: PreLoadBuffer::new(),
                                 segmenter: SpeechSegmenter::new(),
+                                stabilizer: LocalAgreementStabilizer::new(),
+                                last_partial_emitted: None,
                             });
                             last_level_emit = Instant::now();
                         }
@@ -186,27 +171,15 @@ fn run_worker_loop() -> Result<(), VoiceError> {
                         && active.session_id == session_id
                     {
                         active.segmenter.seal_utterance();
+                        active.stabilizer.reset();
+                        active.last_partial_emitted = None;
                     }
                 }
                 WorkerCommand::StopSession { session_id, flush } => {
                     if let Some(mut active) = session.take() {
                         if active.session_id == session_id {
                             if flush {
-                                drain_remaining(&mut active, &mut drain_buf);
-                                if let Some(SegmentAction::Final {
-                                    utterance_id,
-                                    audio,
-                                }) = active.segmenter.flush()
-                                    && let Some(eng) = engine.as_mut()
-                                {
-                                    emit_decode(
-                                        eng,
-                                        &active.session_id,
-                                        utterance_id,
-                                        &audio,
-                                        true,
-                                    )?;
-                                }
+                                flush_session_on_stop(&mut active, &mut loader, &mut drain_buf)?;
                             }
                             emit(&WorkerEvent::SessionEnded {
                                 session_id,
@@ -220,12 +193,14 @@ fn run_worker_loop() -> Result<(), VoiceError> {
             }
         }
 
+        let _ = loader.poll_ready()?;
+
         if let Some(test_cap) = mic_test.as_ref() {
             while test_cap.drain(&mut drain_buf) > 0 {}
             if last_level_emit.elapsed() >= LEVEL_EMIT_INTERVAL {
                 last_level_emit = Instant::now();
                 emit(&WorkerEvent::AudioLevel {
-                    rms: test_cap.current_rms(),
+                    rms: test_cap.take_peak_rms(),
                 })?;
             }
         }
@@ -240,48 +215,34 @@ fn run_worker_loop() -> Result<(), VoiceError> {
                 })?;
                 ended_reason = Some((id, "error"));
             } else {
-                let mut actions = Vec::new();
-                loop {
-                    let read = active.capture.drain(&mut drain_buf);
-                    if read == 0 {
-                        break;
-                    }
-                    actions.extend(active.segmenter.push_samples(&drain_buf[..read]));
-                }
                 if last_level_emit.elapsed() >= LEVEL_EMIT_INTERVAL {
                     last_level_emit = Instant::now();
                     emit(&WorkerEvent::AudioLevel {
-                        rms: active.capture.current_rms(),
+                        rms: active.capture.take_peak_rms(),
                     })?;
                 }
-                let mut latest_partial: Option<(u64, Vec<f32>)> = None;
-                for action in actions {
-                    match action {
-                        SegmentAction::Partial {
-                            utterance_id,
-                            audio,
-                        } => {
-                            latest_partial = Some((utterance_id, audio));
-                        }
-                        SegmentAction::Final {
-                            utterance_id,
-                            audio,
-                        } => {
-                            latest_partial = None;
-                            if let Some(eng) = engine.as_mut() {
-                                emit_decode(eng, &active.session_id, utterance_id, &audio, true)?;
-                            }
-                        }
-                        SegmentAction::SessionCapReached => {
-                            ended_reason = Some((active.session_id.clone(), "duration_cap"));
-                        }
+                if let Some(eng) = loader.engine_mut() {
+                    let mut actions = Vec::new();
+                    if !active.pre_load.is_empty() {
+                        let buffered = active.pre_load.drain_all();
+                        actions.extend(active.segmenter.push_samples(&buffered));
                     }
-                }
-                if ended_reason.is_none()
-                    && let Some((utterance_id, audio)) = latest_partial
-                    && let Some(eng) = engine.as_mut()
-                {
-                    emit_decode(eng, &active.session_id, utterance_id, &audio, false)?;
+                    loop {
+                        let read = active.capture.drain(&mut drain_buf);
+                        if read == 0 {
+                            break;
+                        }
+                        actions.extend(active.segmenter.push_samples(&drain_buf[..read]));
+                    }
+                    ended_reason = dispatch_segment_actions(active, eng, actions)?;
+                } else {
+                    loop {
+                        let read = active.capture.drain(&mut drain_buf);
+                        if read == 0 {
+                            break;
+                        }
+                        active.pre_load.push_slice(&drain_buf[..read]);
+                    }
                 }
             }
         }
@@ -297,50 +258,131 @@ fn run_worker_loop() -> Result<(), VoiceError> {
     Ok(())
 }
 
-fn drain_remaining(active: &mut ActiveSession, buf: &mut [f32]) {
+fn flush_session_on_stop(
+    active: &mut ActiveSession,
+    loader: &mut LoaderState,
+    drain_buf: &mut [f32],
+) -> Result<(), VoiceError> {
+    if loader.is_loading() {
+        let _ = loader.wait_ready_bounded(STOP_LOAD_WAIT_BUDGET)?;
+    }
+    std::thread::sleep(STOP_DRAIN_SETTLE);
+    let Some(eng) = loader.engine_mut() else {
+        return Ok(());
+    };
+    let mut actions = Vec::new();
+    if !active.pre_load.is_empty() {
+        let buffered = active.pre_load.drain_all();
+        actions.extend(active.segmenter.push_samples(&buffered));
+    }
     loop {
-        let read = active.capture.drain(buf);
+        let read = active.capture.drain(drain_buf);
         if read == 0 {
             break;
         }
-        let _ = active.segmenter.push_samples(&buf[..read]);
+        actions.extend(active.segmenter.push_samples(&drain_buf[..read]));
     }
+    if let Some(final_action) = active.segmenter.flush() {
+        actions.push(final_action);
+    }
+    for action in actions {
+        if let SegmentAction::Final {
+            utterance_id,
+            audio,
+        } = action
+        {
+            emit_final(active, eng, utterance_id, &audio)?;
+        }
+    }
+    Ok(())
 }
 
-fn emit_decode(
+fn dispatch_segment_actions(
+    active: &mut ActiveSession,
+    eng: &mut ParakeetEngine,
+    actions: Vec<SegmentAction>,
+) -> Result<Option<(String, &'static str)>, VoiceError> {
+    let mut latest_partial: Option<(u64, Vec<f32>)> = None;
+    let mut ended_reason = None;
+    for action in actions {
+        match action {
+            SegmentAction::Partial {
+                utterance_id,
+                audio,
+            } => {
+                latest_partial = Some((utterance_id, audio));
+            }
+            SegmentAction::Final {
+                utterance_id,
+                audio,
+            } => {
+                latest_partial = None;
+                emit_final(active, eng, utterance_id, &audio)?;
+            }
+            SegmentAction::SessionCapReached => {
+                ended_reason = Some((active.session_id.clone(), "duration_cap"));
+            }
+        }
+    }
+    if ended_reason.is_none()
+        && let Some((utterance_id, audio)) = latest_partial
+    {
+        emit_partial(active, eng, utterance_id, &audio)?;
+    }
+    Ok(ended_reason)
+}
+
+fn emit_partial(
+    active: &mut ActiveSession,
     engine: &mut ParakeetEngine,
-    session_id: &str,
     utterance_id: u64,
     audio: &[f32],
-    is_final: bool,
 ) -> Result<(), VoiceError> {
     match engine.transcribe(audio) {
         Ok(text) if !text.is_empty() => {
-            let event = if is_final {
-                WorkerEvent::Final {
-                    session_id: session_id.to_owned(),
-                    utterance_id,
-                    text,
-                }
-            } else {
-                WorkerEvent::Partial {
-                    session_id: session_id.to_owned(),
-                    utterance_id,
-                    text,
-                }
-            };
-            emit(&event)
+            let stabilized = active.stabilizer.update(&text);
+            if active
+                .last_partial_emitted
+                .as_ref()
+                .is_some_and(|(id, prev)| *id == utterance_id && prev == &stabilized)
+            {
+                return Ok(());
+            }
+            active.last_partial_emitted = Some((utterance_id, stabilized.clone()));
+            emit(&WorkerEvent::Partial {
+                session_id: active.session_id.clone(),
+                utterance_id,
+                text: stabilized.full_text,
+                stable_text: stabilized.stable_text,
+                unstable_tail: stabilized.unstable_tail,
+            })
         }
         Ok(_) => Ok(()),
         Err(err) => emit(&WorkerEvent::Error {
-            session_id: Some(session_id.to_owned()),
+            session_id: Some(active.session_id.clone()),
             message: err.to_string(),
         }),
     }
 }
 
-fn emit(event: &WorkerEvent) -> Result<(), VoiceError> {
-    let stdout = io::stdout();
-    let mut locked = stdout.lock();
-    write_frame(&mut locked, event).map_err(VoiceError::WriteStdoutFrame)
+fn emit_final(
+    active: &mut ActiveSession,
+    engine: &mut ParakeetEngine,
+    utterance_id: u64,
+    audio: &[f32],
+) -> Result<(), VoiceError> {
+    active.stabilizer.reset();
+    active.last_partial_emitted = None;
+    match engine.transcribe(audio) {
+        Ok(text) if !text.is_empty() => emit(&WorkerEvent::Final {
+            session_id: active.session_id.clone(),
+            utterance_id,
+            text,
+        }),
+        Ok(_) => Ok(()),
+        Err(err) => emit(&WorkerEvent::Error {
+            session_id: Some(active.session_id.clone()),
+            message: err.to_string(),
+        }),
+    }
 }

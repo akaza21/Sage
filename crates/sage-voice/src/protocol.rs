@@ -58,6 +58,10 @@ pub enum WorkerEvent {
         session_id: String,
         utterance_id: u64,
         text: String,
+        #[serde(default)]
+        stable_text: String,
+        #[serde(default)]
+        unstable_tail: String,
     },
     Final {
         session_id: String,
@@ -123,7 +127,9 @@ mod tests {
             &WorkerEvent::Partial {
                 session_id: "s-1".into(),
                 utterance_id: 2,
-                text: "hello".into(),
+                text: "hello world".into(),
+                stable_text: "hello".into(),
+                unstable_tail: "world".into(),
             },
         )
         .expect("write");

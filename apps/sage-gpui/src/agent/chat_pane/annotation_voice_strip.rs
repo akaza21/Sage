@@ -1,15 +1,17 @@
-//! Calm neutral live voice dictation strip (`×` cancel | scrolling neutral dot-to-bar waveform |
+//! Calm neutral live voice dictation strip (`×` cancel | 30 fps scrolling dot-to-bar waveform |
 //! `■` stop & keep) rendered inside the Annotation Composer while `VoiceTarget::Annotation` is active.
 
 use gpui::{
-    AnyElement, App, ClickEvent, Entity, FontWeight, Hsla, InteractiveElement as _,
+    AnyElement, App, ClickEvent, Entity, FontWeight, HighlightStyle, Hsla, InteractiveElement as _,
     IntoElement as _, ParentElement as _, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    Styled as _, StyledText, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 
-use crate::agent::composer::render_scrolling_waveform;
+use crate::agent::composer::{
+    render_scrolling_waveform, split_voice_display_segments, voice_active_word_color,
+};
 use crate::state::{AnnotationVoiceSnapshot, WorkbenchState};
 use crate::theme::SagePalette;
 
@@ -21,7 +23,19 @@ pub fn render_annotation_voice_strip(
     state: &Entity<WorkbenchState>,
     p: &SagePalette,
 ) -> AnyElement {
-    let interim = snap.interim_text.trim();
+    let (confirmed, active_tail) = split_voice_display_segments(
+        "",
+        &snap.stable_interim_text,
+        &snap.unstable_tail_text,
+        &snap.interim_text,
+    );
+    let has_text = !confirmed.is_empty() || !active_tail.is_empty();
+    let active_blue = voice_active_word_color(p);
+    let caret_alpha = if snap.speaking || (snap.elapsed_ms / 530).is_multiple_of(2) {
+        0.88
+    } else {
+        0.16
+    };
     let (cancel_st, done_st) = (state.clone(), state.clone());
     let row_selected = p.row_selected;
     let fill_active = p.fill_active;
@@ -36,7 +50,37 @@ pub fn render_annotation_voice_strip(
         .bg(p.composer)
         .border_1()
         .border_color(p.hairline_strong)
-        .when(!interim.is_empty(), |col| {
+        .when(has_text, |col| {
+            let mut text = String::new();
+            let mut highlights = Vec::new();
+            if !confirmed.is_empty() {
+                text.push_str(&confirmed);
+            }
+            if !active_tail.is_empty() {
+                if !text.is_empty() {
+                    text.push(' ');
+                }
+                let start = text.len();
+                text.push_str(&active_tail);
+                let end = text.len();
+                highlights.push((
+                    start..end,
+                    HighlightStyle {
+                        color: Some(active_blue),
+                        ..Default::default()
+                    },
+                ));
+            }
+            text.push('\u{200A}');
+            let c_start = text.len();
+            text.push('|');
+            highlights.push((
+                c_start..text.len(),
+                HighlightStyle {
+                    color: Some(p.text_primary.opacity(caret_alpha)),
+                    ..Default::default()
+                },
+            ));
             col.child(
                 div()
                     .w_full()
@@ -45,8 +89,8 @@ pub fn render_annotation_voice_strip(
                     .whitespace_normal()
                     .text_size(px(12.0))
                     .line_height(px(17.0))
-                    .text_color(p.accent)
-                    .child(interim.to_owned()),
+                    .text_color(p.text_primary)
+                    .child(StyledText::new(text).with_highlights(highlights)),
             )
         })
         .child(
@@ -78,7 +122,7 @@ pub fn render_annotation_voice_strip(
                                 .text_color(p.text_primary),
                         ),
                 )
-                .child(render_scrolling_waveform(&snap.waveform_samples, 16.0, p))
+                .child(render_scrolling_waveform(&snap.waveform_samples, 18.0, p))
                 .child(
                     h_flex()
                         .id(SharedString::from(format!("ann-voice-done-{target_id}")))
@@ -87,7 +131,11 @@ pub fn render_annotation_voice_strip(
                         .rounded_full()
                         .bg(p.row_selected)
                         .border_1()
-                        .border_color(p.hairline_strong)
+                        .border_color(if snap.speaking {
+                            active_blue.opacity(0.6)
+                        } else {
+                            p.hairline_strong
+                        })
                         .items_center()
                         .justify_center()
                         .cursor_pointer()

@@ -73,6 +73,7 @@ pub(crate) struct AudioCapture {
     _stream: Stream,
     consumer: AudioRingConsumer,
     rms_bits: Arc<AtomicU32>,
+    peak_rms_bits: Arc<AtomicU32>,
     stream_failed: Arc<AtomicBool>,
 }
 
@@ -88,6 +89,7 @@ impl AudioCapture {
         let channels = config.channels;
         let (producer, consumer) = audio_ring(MAX_AUDIO_RING_SAMPLES);
         let rms_bits = Arc::new(AtomicU32::new(0.0f32.to_bits()));
+        let peak_rms_bits = Arc::new(AtomicU32::new(0.0f32.to_bits()));
         let stream_failed = Arc::new(AtomicBool::new(false));
         let stream = build_stream(
             &device,
@@ -97,6 +99,7 @@ impl AudioCapture {
             channels,
             producer,
             Arc::clone(&rms_bits),
+            Arc::clone(&peak_rms_bits),
             Arc::clone(&stream_failed),
         )?;
         stream
@@ -106,6 +109,7 @@ impl AudioCapture {
             _stream: stream,
             consumer,
             rms_bits,
+            peak_rms_bits,
             stream_failed,
         })
     }
@@ -114,12 +118,44 @@ impl AudioCapture {
         self.consumer.pop_slice(out)
     }
 
-    pub(crate) fn current_rms(&self) -> f32 {
-        f32::from_bits(self.rms_bits.load(Ordering::Relaxed))
+    /// Returns the peak RMS observed since the previous call (falling back to the latest RMS
+    /// if no new callback fired in the current 33 ms window) so syllable peaks never drop out.
+    pub(crate) fn take_peak_rms(&self) -> f32 {
+        let peak = f32::from_bits(self.peak_rms_bits.swap(0.0f32.to_bits(), Ordering::Relaxed));
+        if peak > 0.0 {
+            peak
+        } else {
+            f32::from_bits(self.rms_bits.load(Ordering::Relaxed))
+        }
     }
 
     pub(crate) fn has_failed(&self) -> bool {
         self.stream_failed.load(Ordering::Relaxed)
+    }
+}
+
+fn update_rms_meters(rms_bits: &AtomicU32, peak_rms_bits: &AtomicU32, rms: f32) {
+    let clamped = if rms.is_finite() {
+        rms.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    rms_bits.store(clamped.to_bits(), Ordering::Relaxed);
+    let mut cur_bits = peak_rms_bits.load(Ordering::Relaxed);
+    loop {
+        let cur = f32::from_bits(cur_bits);
+        if clamped <= cur {
+            break;
+        }
+        match peak_rms_bits.compare_exchange_weak(
+            cur_bits,
+            clamped.to_bits(),
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        ) {
+            Ok(_) => break,
+            Err(next) => cur_bits = next,
+        }
     }
 }
 
@@ -135,6 +171,7 @@ fn build_stream(
     channels: u16,
     producer: AudioRingProducer,
     rms_bits: Arc<AtomicU32>,
+    peak_rms_bits: Arc<AtomicU32>,
     stream_failed: Arc<AtomicBool>,
 ) -> Result<Stream, VoiceError> {
     let err_flag = Arc::clone(&stream_failed);
@@ -151,7 +188,7 @@ fn build_stream(
             config,
             move |data: &[f32], _| {
                 let rms = resampler.process_f32(data, &mut scratch_out);
-                rms_bits.store(rms.to_bits(), Ordering::Relaxed);
+                update_rms_meters(&rms_bits, &peak_rms_bits, rms);
                 producer.push_slice(&scratch_out);
             },
             err_fn,
@@ -163,7 +200,7 @@ fn build_stream(
                 scratch_in.clear();
                 scratch_in.extend(data.iter().map(|&s| f32::from(s) / 32768.0));
                 let rms = resampler.process_f32(&scratch_in, &mut scratch_out);
-                rms_bits.store(rms.to_bits(), Ordering::Relaxed);
+                update_rms_meters(&rms_bits, &peak_rms_bits, rms);
                 producer.push_slice(&scratch_out);
             },
             err_fn,
@@ -175,7 +212,7 @@ fn build_stream(
                 scratch_in.clear();
                 scratch_in.extend(data.iter().map(|&s| (f32::from(s) - 32768.0) / 32768.0));
                 let rms = resampler.process_f32(&scratch_in, &mut scratch_out);
-                rms_bits.store(rms.to_bits(), Ordering::Relaxed);
+                update_rms_meters(&rms_bits, &peak_rms_bits, rms);
                 producer.push_slice(&scratch_out);
             },
             err_fn,
@@ -187,7 +224,7 @@ fn build_stream(
                 scratch_in.clear();
                 scratch_in.extend(data.iter().map(|&s| (s as f64 / 2_147_483_648.0) as f32));
                 let rms = resampler.process_f32(&scratch_in, &mut scratch_out);
-                rms_bits.store(rms.to_bits(), Ordering::Relaxed);
+                update_rms_meters(&rms_bits, &peak_rms_bits, rms);
                 producer.push_slice(&scratch_out);
             },
             err_fn,
