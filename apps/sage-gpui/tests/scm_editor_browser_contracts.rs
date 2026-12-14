@@ -7,8 +7,8 @@
 //!    and multi-root `.gitignore`-aware search spans all roots while excluding ignored files.
 //! 3. `resolve_post_save_dirty` keeps `dirty = true` when edits occur while an async save is in flight,
 //!    and `rebase_and_save_editor_document` resolves a save conflict by overwriting disk cleanly.
-//! 4. `collect_chat_artifact_summaries` does not turn plain >= 180-char assistant prose into an
-//!    artifact while still collecting plans, Mermaid diagrams, and heading/code-fenced docs.
+//! 4. `collect_chat_artifact_summaries` does not turn plain or heading-only assistant prose into
+//!    synthetic `"Doc"` artifacts while still collecting explicit plans and Mermaid diagrams (S-67).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -375,7 +375,8 @@ fn collect_artifacts_ignores_plain_long_prose_but_keeps_real_artifacts() {
         "plain 200+ char prose must not become a synthetic Doc artifact"
     );
 
-    // Case 2: Real Plan, Mermaid diagram, and heading markdown Doc ARE collected.
+    // Case 2: Real Plan and Mermaid diagram ARE collected; ordinary heading prose is NOT scraped
+    // into a synthetic Doc artifact (S-67).
     let plan_entries = BoundedVec::new(
         "entries",
         vec![PlanEntry {
@@ -424,8 +425,8 @@ fn collect_artifacts_ignores_plain_long_prose_but_keeps_real_artifacts() {
         "missing Mermaid Diagram artifact: {kinds:?}"
     );
     assert!(
-        kinds.contains(&"Doc"),
-        "missing markdown heading Doc artifact: {kinds:?}"
+        !kinds.contains(&"Doc"),
+        "ordinary heading prose must NOT be scraped into a synthetic Doc artifact: {kinds:?}"
     );
 
     let _ = fs::remove_dir_all(profile);

@@ -34,6 +34,7 @@ mod tool_rows;
 mod turn;
 mod turn_items;
 mod user_bubble;
+mod user_bubble_body;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -54,6 +55,10 @@ use self::earlier_turns::EarlierTurnsState;
 pub use self::header::FollowBottomState;
 use self::header::{FindMatch, render_find_bar, render_header};
 pub(crate) use self::images_strip::{decode_data_url_image, decode_workspace_image};
+pub use self::md_style::{
+    CODE_BLOCK_TOP_CLEARANCE_PX, CodeBlockCornerColors, chat_text_view_style,
+    code_block_corner_colors,
+};
 pub use self::question_card::build_user_input_answers;
 use self::return_banner::{
     LoadedChatBodyProps, chat_has_live_work, render_chat_overview_overlay, render_loaded_chat_body,
@@ -62,6 +67,7 @@ use self::return_banner::{
 use self::shimmer::shimmer_phase_now;
 use self::subagent_view::render_subagent_transcript_view;
 pub(crate) use self::tool_extra::resolve_subagent_child_binding;
+pub use self::user_bubble_body::{UserBubbleSegment, parse_user_bubble_segments};
 use super::composer::ComposerView;
 use super::composer::attachment_names::AttachmentNameCache;
 use super::{ChatSlot, resolve_slot_chat_id};

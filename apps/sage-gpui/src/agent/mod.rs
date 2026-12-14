@@ -26,14 +26,15 @@ use crate::theme::SagePalette;
 
 use self::chat_pane::ChatPane;
 pub use self::chat_pane::{
-    ApprovalOptionSpec, FollowBottomState, annotations, build_approval_options,
-    build_user_input_answers, display_prefs as transcript_display_prefs, error_format,
-    format as transcript_format, selectable_md,
+    ApprovalOptionSpec, CODE_BLOCK_TOP_CLEARANCE_PX, CodeBlockCornerColors, FollowBottomState,
+    UserBubbleSegment, annotations, build_approval_options, build_user_input_answers,
+    chat_text_view_style, code_block_corner_colors, display_prefs as transcript_display_prefs,
+    error_format, format as transcript_format, parse_user_bubble_segments, selectable_md,
 };
 pub use self::composer::dispatch::resolve_composer_slash_commands;
 pub use self::composer::{
-    composer_bar_harnesses, ranked_slash_entries, split_voice_display_segments,
-    voice_active_word_color,
+    FooterLayoutSpec, composer_bar_harnesses, ranked_slash_entries, resolve_footer_layout,
+    split_voice_display_segments, voice_active_word_color,
 };
 use self::error_banner::{TurnErrorBannerProps, render_turn_error_banner};
 use self::right_pane::AgentRightPane;
