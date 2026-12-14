@@ -4,8 +4,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use gpui::{Entity, IntoElement, ParentElement, Styled, hsla, px};
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui::{Entity, IntoElement, ParentElement, Styled, px};
+use gpui_component::{h_flex, v_flex};
 use sage_acp_protocol::lifecycle::TurnState;
 use sage_acp_store::{ItemContent, ItemProjection, PlanEntryState, TurnProjection};
 use sage_ui_model::TurnViewModel;
@@ -16,7 +16,7 @@ use super::display_prefs::{
     collapsed_turn_summary_label, is_working_item_visible, render_collapsed_turn_header,
     should_collapse_completed_turn,
 };
-use super::error_format::{format_turn_error_for_harness, should_render_turn_terminal_banner};
+use super::error_format::{format_turn_error_for_turn_state, should_render_turn_terminal_banner};
 use super::file_edits::{FileEditsProps, render_file_edits_card};
 use super::format::{
     PlanProceedGate, build_plan_proceed_prompt, collect_turn_file_changes,
@@ -25,7 +25,7 @@ use super::format::{
 use super::images_strip::{ViewedImagesProps, render_viewed_images_section};
 use super::items::AssistantMdProps;
 use super::rollup::{RollupRenderCtx, render_rollup};
-use super::shimmer::render_shimmer_text;
+use super::shimmer::render_working_turn_indicator;
 use super::turn_items::{
     CompactPlanProceedProps, TurnRenderCtx, render_compact_plan_proceed, render_final_md,
     render_working_item,
@@ -354,10 +354,16 @@ pub(super) fn render_turn(
                 ItemContent::Error { message, .. } => Some(message.as_str()),
                 _ => None,
             });
-        let formatted = format_turn_error_for_harness(
+        let formatted = format_turn_error_for_turn_state(
+            Some(
+                if vm.stopped && !matches!(turn.state, TurnState::Interrupted) {
+                    TurnState::Cancelled
+                } else {
+                    turn.state
+                },
+            ),
             turn.terminal_reason.as_ref(),
             item_error,
-            vm.stopped || turn.state == TurnState::Cancelled,
             sage_core::time::now_millis(),
             ctx.harness_display_name,
         );
@@ -387,31 +393,11 @@ pub(super) fn render_turn(
             turn.terminal_at,
             sage_core::time::now_millis(),
         );
-        let glow = if palette.is_dark {
-            hsla(0.0, 0.0, 0.98, 1.0)
-        } else {
-            palette.accent
-        };
-        let pulse = 0.4 + 0.6 * ((ctx.shimmer_phase * std::f32::consts::TAU).sin() * 0.5 + 0.5);
-        col = col.child(
-            h_flex()
-                .gap(px(6.0))
-                .items_center()
-                .text_size(px(13.0))
-                .text_color(palette.text_muted)
-                .child(
-                    Icon::new(IconName::LoaderCircle)
-                        .size(px(13.0))
-                        .text_color(palette.accent.opacity(pulse)),
-                )
-                .child(render_shimmer_text(
-                    &working_text,
-                    true,
-                    ctx.shimmer_phase,
-                    palette.text_muted,
-                    glow,
-                )),
-        );
+        col = col.child(render_working_turn_indicator(
+            &working_text,
+            ctx.shimmer_phase,
+            palette,
+        ));
     }
     col
 }

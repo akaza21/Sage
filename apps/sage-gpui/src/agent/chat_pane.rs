@@ -251,11 +251,12 @@ impl Render for ChatPane {
         let slot_tag = self.slot.tag();
         let find_query = self.find_debounced_query.clone();
 
+        let viewport_w = f32::from(window.viewport_size().width);
         let viewport_h = f32::from(window.viewport_size().height);
         let (chat_id, revision, is_split, show_find) = {
             let s = self.state.read(cx);
             let cid = resolve_slot_chat_id(s, self.slot);
-            let split = s.split_chats.is_some() && !s.split_temporarily_collapsed.get();
+            let split = s.resolve_agent_layout_for_viewport(viewport_w).show_split;
             let find = s.chat_find_open && slot_owns_chat_controls(s, self.slot, cid.as_deref());
             (cid, s.projection_revision, split, find)
         };

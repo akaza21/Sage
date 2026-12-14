@@ -19,6 +19,20 @@ use super::file_peek_menus::{render_open_file_empty, render_open_menu};
 use super::header_model::is_svg_path;
 use super::{AgentRightPane, FilePeekContent, notice_row};
 
+/// Returns `true` only when `res` has an active Git diff in its matching repository root (`S-138`).
+pub fn file_preview_has_changes(
+    roots: &[sage_domain::repository::RootRepositoryStatus],
+    res: &ResourceRef,
+) -> bool {
+    let target = res.relative_path.replace('\\', "/");
+    roots.iter().any(|r| {
+        r.changes.iter().any(|ch| {
+            ch.resource.root_id == res.root_id
+                && ch.resource.relative_path.replace('\\', "/") == target
+        })
+    })
+}
+
 pub(super) fn is_markdown_path(path: &str) -> bool {
     matches!(
         path.rsplit_once('.')
@@ -110,14 +124,7 @@ fn render_selected_file(
     let tree_open = pane.file_tree.open;
     let open_menu_visible = pane.file_open_menu;
 
-    let has_diff = {
-        let s = pane.state.read(cx);
-        s.repositories
-            .roots
-            .iter()
-            .flat_map(|r| r.changes.iter())
-            .any(|ch| ch.resource.relative_path == res.relative_path)
-    };
+    let has_diff = file_preview_has_changes(&pane.state.read(cx).repositories.roots, res);
     let diff_res = res.clone();
     let diff_st = pane.state.clone();
     let ent_diff = cx.entity();

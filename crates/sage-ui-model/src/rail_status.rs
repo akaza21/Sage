@@ -1,4 +1,4 @@
-use sage_acp_protocol::lifecycle::TurnState;
+use sage_acp_protocol::lifecycle::{TurnState, TurnTerminalReason};
 use sage_acp_store::{ChatStatus, TurnStatus};
 use serde::Serialize;
 
@@ -43,6 +43,29 @@ pub struct ChatStatusView {
     pub rail: ChatRailStatusViewModel,
 }
 
+/// Shared typed stop/failure classification used by both the sidebar rail and transcript banners
+/// (`S-109`) so neither surface disagrees on user-cancelled, app-closed, interrupted, or failed turns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TurnStopOutcome {
+    CancelledByUser,
+    AppClosed,
+    Interrupted,
+    Failed,
+}
+
+/// Classifies a non-completed terminal turn strictly from its typed `(TurnState, TurnTerminalReason)`.
+pub fn classify_turn_stop(state: TurnState, reason: Option<TurnTerminalReason>) -> TurnStopOutcome {
+    match reason {
+        Some(TurnTerminalReason::AppClosed) => TurnStopOutcome::AppClosed,
+        Some(TurnTerminalReason::CancelledByUser) => TurnStopOutcome::CancelledByUser,
+        _ => match state {
+            TurnState::Cancelled => TurnStopOutcome::CancelledByUser,
+            TurnState::Interrupted => TurnStopOutcome::Interrupted,
+            _ => TurnStopOutcome::Failed,
+        },
+    }
+}
+
 fn rail_status_for_turn(turn: Option<&TurnStatus>) -> RailSessionStatus {
     let Some(turn) = turn else {
         return RailSessionStatus::Idle;
@@ -52,10 +75,6 @@ fn rail_status_for_turn(turn: Option<&TurnStatus>) -> RailSessionStatus {
     }
     match turn.state {
         TurnState::Completed => RailSessionStatus::Complete,
-        TurnState::Interrupted => RailSessionStatus::Interrupted,
-        TurnState::Failed if turn.interrupted_on_close => RailSessionStatus::Interrupted,
-        TurnState::Failed | TurnState::DeliveryUnknown => RailSessionStatus::Failed,
-        TurnState::Cancelled => RailSessionStatus::Idle,
         TurnState::WaitingApproval | TurnState::WaitingUser => RailSessionStatus::Waiting,
         TurnState::Queued
         | TurnState::Sending
@@ -63,6 +82,22 @@ fn rail_status_for_turn(turn: Option<&TurnStatus>) -> RailSessionStatus {
         | TurnState::WaitingModel
         | TurnState::WaitingTool
         | TurnState::Cancelling => RailSessionStatus::Working,
+        TurnState::Cancelled
+        | TurnState::Interrupted
+        | TurnState::Failed
+        | TurnState::DeliveryUnknown => {
+            let reason = turn.terminal_reason.or_else(|| {
+                turn.interrupted_on_close
+                    .then_some(TurnTerminalReason::AppClosed)
+            });
+            match classify_turn_stop(turn.state, reason) {
+                TurnStopOutcome::CancelledByUser => RailSessionStatus::Idle,
+                TurnStopOutcome::AppClosed | TurnStopOutcome::Interrupted => {
+                    RailSessionStatus::Interrupted
+                }
+                TurnStopOutcome::Failed => RailSessionStatus::Failed,
+            }
+        }
     }
 }
 

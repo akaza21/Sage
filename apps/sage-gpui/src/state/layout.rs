@@ -228,6 +228,27 @@ impl WorkbenchState {
         base.clamp(AGENT_RIGHT_PANE_MIN_PX, AGENT_RIGHT_PANE_MAX_PX)
     }
 
+    /// Resolves Agent split/right-pane layout purely from state and viewport width (`S-111`),
+    /// avoiding render-time `Cell` mutation so both split panes keep their view state intact.
+    pub fn resolve_agent_layout_for_viewport(&self, viewport_w: f32) -> AgentLayoutPlan {
+        let sidebar_w = if self.sidebar_collapsed {
+            ICON_RAIL_PX
+        } else if viewport_w < 960.0 {
+            ICON_RAIL_PX + self.agent_sidebar_width.min(256.0)
+        } else {
+            ICON_RAIL_PX + self.agent_sidebar_width
+        };
+        resolve_agent_layout(
+            viewport_w,
+            sidebar_w,
+            crate::shell::splitter::SPLITTER_WIDTH_PX,
+            self.right_pane_open,
+            self.right_pane_open && self.right_pane_expanded,
+            self.split_chats.is_some(),
+            self.resolved_agent_right_pane_width(viewport_w),
+        )
+    }
+
     pub fn set_split_percent(&mut self, percent: u8, cx: &mut Context<Self>) {
         let clamped = percent.clamp(MIN_SPLIT_PERCENT, MAX_SPLIT_PERCENT);
         if let Some(split) = &mut self.split_chats

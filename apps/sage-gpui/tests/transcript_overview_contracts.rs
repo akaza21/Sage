@@ -119,3 +119,67 @@ fn mcp_and_file_tool_display_contracts() {
         "Reading src/lib.rs"
     );
 }
+
+#[test]
+fn s125_s126_s138_overview_tasks_files_and_file_preview_diff_gate_contracts() {
+    use sage_acp_store::{PlanEntry, PlanEntryState};
+    use sage_domain::repository::{FileChange, RootRepositoryStatus};
+    use sage_domain::resource::ResourceRef;
+    use sage_gpui::agent::file_preview_has_changes;
+    use sage_gpui::shell::{format_overview_tasks_pill, overview_files_surface_action};
+    use sage_gpui::state::RightPaneLens;
+
+    // S-125: a dead turn with step 1 InProgress renders Stopped, never active "1 of 4".
+    let step = |label: &str, state: PlanEntryState| PlanEntry {
+        label: SafeText::new("planStep", label).expect("plan label"),
+        state,
+    };
+    let steps = vec![
+        step("Inspect", PlanEntryState::InProgress),
+        step("Edit", PlanEntryState::Pending),
+        step("Verify", PlanEntryState::Pending),
+        step("Summarize", PlanEntryState::Pending),
+    ];
+    assert_eq!(format_overview_tasks_pill(&steps, false), "1 of 4");
+    assert_eq!(format_overview_tasks_pill(&steps, true), "0 of 4 · Stopped");
+
+    // S-126: Overview Files labels changed files ("N changed") and opens Changes (not empty Home).
+    assert_eq!(
+        overview_files_surface_action(3),
+        ("3 changed".to_owned(), RightPaneLens::Changes)
+    );
+    assert_eq!(
+        overview_files_surface_action(0),
+        ("Browse".to_owned(), RightPaneLens::File)
+    );
+
+    // S-138: "Show changes" shows only when the exact root+path has a Git diff.
+    let mut root = RootRepositoryStatus::unavailable("root-b", "");
+    root.changes.push(FileChange {
+        resource: ResourceRef {
+            root_id: "root-b".into(),
+            relative_path: "Cargo.toml".into(),
+        },
+        original_resource: None,
+        index_status: " ".into(),
+        worktree_status: "M".into(),
+        additions: Some(2),
+        deletions: Some(1),
+        blob_hash: None,
+    });
+    let roots = vec![root];
+    assert!(!file_preview_has_changes(
+        &roots,
+        &ResourceRef {
+            root_id: "root-a".into(),
+            relative_path: "Cargo.toml".into(),
+        }
+    ));
+    assert!(file_preview_has_changes(
+        &roots,
+        &ResourceRef {
+            root_id: "root-b".into(),
+            relative_path: "Cargo.toml".into(),
+        }
+    ));
+}

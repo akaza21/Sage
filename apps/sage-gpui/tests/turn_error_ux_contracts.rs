@@ -242,3 +242,65 @@ fn rate_limit_classifier_shell_header_and_approval_copy_contracts() {
         "Working for 42s"
     );
 }
+
+#[test]
+fn s109_transcript_and_sidebar_agree_on_every_stopped_interrupted_or_failed_turn() {
+    use sage_acp_protocol::lifecycle::TurnState;
+    use sage_acp_store::TurnStatus;
+    use sage_gpui::agent::error_format::format_turn_error_for_turn_state;
+    use sage_ui_model::{RailSessionStatus, project_chat_rail_status};
+
+    let cases = [
+        // Failed turn whose raw error says "canceled" must stay Failure/Failed in BOTH surfaces.
+        (
+            TurnState::Failed,
+            Some(TurnTerminalReason::Other),
+            Some("upstream request canceled by host"),
+            TurnErrorSeverity::Failure,
+            RailSessionStatus::Failed,
+        ),
+        // Failed turn with typed CancelledByUser must NOT read red Failed in sidebar.
+        (
+            TurnState::Failed,
+            Some(TurnTerminalReason::CancelledByUser),
+            None,
+            TurnErrorSeverity::Interrupted,
+            RailSessionStatus::Idle,
+        ),
+        // Interrupted turn without AppClosed must read Interrupted in BOTH transcript and sidebar.
+        (
+            TurnState::Interrupted,
+            None,
+            None,
+            TurnErrorSeverity::Interrupted,
+            RailSessionStatus::Interrupted,
+        ),
+        // AppClosed maps to Interrupted in BOTH surfaces.
+        (
+            TurnState::Failed,
+            Some(TurnTerminalReason::AppClosed),
+            Some("Sage closed"),
+            TurnErrorSeverity::Interrupted,
+            RailSessionStatus::Interrupted,
+        ),
+    ];
+    for (state, kind, msg, want_sev, want_rail) in cases {
+        let proj = kind.map(|k| reason(k, msg, None, None));
+        let banner = format_turn_error_for_turn_state(Some(state), proj.as_ref(), msg, 1_000, None);
+        let rail = project_chat_rail_status(Some(&TurnStatus {
+            state,
+            updated_at: 2_000,
+            created_at: 1_000,
+            terminal_at: Some(2_000),
+            sign_in: false,
+            background: false,
+            interrupted_on_close: kind == Some(TurnTerminalReason::AppClosed),
+            terminal_reason: kind,
+        }));
+        assert_eq!(
+            (banner.severity, rail.status),
+            (want_sev, want_rail),
+            "mismatch for state={state:?} kind={kind:?} msg={msg:?}"
+        );
+    }
+}

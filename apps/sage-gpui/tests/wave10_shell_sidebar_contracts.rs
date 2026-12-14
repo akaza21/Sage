@@ -142,6 +142,7 @@ fn s68_cancelled_turns_not_attention_and_hover_stable_inbox_buckets() {
             sign_in,
             background: false,
             interrupted_on_close,
+            terminal_reason: None,
         }));
         assert_eq!((vm.status, vm.attention), (want_status, want_attn));
     }

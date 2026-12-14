@@ -108,7 +108,9 @@ pub(crate) fn render_overview_popover(
                         && !entries.as_slice().is_empty()
                     {
                         plan_steps = entries.as_slice().to_vec();
-                        plan_turn_ended = turn.terminal_at.is_some() || turn.state.is_terminal();
+                        plan_turn_ended = turn.terminal_at.is_some()
+                            || turn.state.is_terminal()
+                            || turn.terminal_reason.is_some();
                     }
                 }
             }

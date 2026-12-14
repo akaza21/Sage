@@ -22,8 +22,8 @@ pub use editor_review::{
     EnterEditorReviewPayload, ExpandedPopoverMode, MAX_EDITOR_REVIEW_FILES, reduce_editor_review,
 };
 pub use rail_status::{
-    ChatRailStatusViewModel, ChatStatusView, RailAttention, RailSessionStatus,
-    project_chat_rail_status, project_chat_status,
+    ChatRailStatusViewModel, ChatStatusView, RailAttention, RailSessionStatus, TurnStopOutcome,
+    classify_turn_stop, project_chat_rail_status, project_chat_status,
 };
 pub use workbench_split::{
     AgentChatSplitIntent, AgentChatSplitTransition, normalize_agent_chat_split,

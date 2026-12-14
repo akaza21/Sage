@@ -28,19 +28,15 @@ pub(super) fn count_pill(text: impl Into<SharedString>, palette: SagePalette) ->
         .child(text.into())
 }
 
-/// Renders the Claude-Desktop-style agent-owned vertical `Tasks` timeline stepper.
-/// When `turn_ended` is true, any unfinished `InProgress` step is shown as stopped (`S-125`).
-pub(super) fn render_tasks_stepper(
-    steps: &[PlanEntry],
-    turn_ended: bool,
-    palette: SagePalette,
-) -> impl IntoElement {
+/// Formats the Overview `Tasks` progress pill, marking unfinished steps of a dead turn as
+/// `"Stopped"` instead of active in-progress (`S-125`).
+pub fn format_overview_tasks_pill(steps: &[PlanEntry], turn_ended: bool) -> String {
     let total = steps.len();
     let completed = steps
         .iter()
         .filter(|s| s.state == PlanEntryState::Completed)
         .count();
-    let pill_text = if turn_ended {
+    if turn_ended {
         let had_unfinished = steps.iter().any(|s| {
             matches!(
                 s.state,
@@ -59,7 +55,28 @@ pub(super) fn render_tasks_stepper(
             .map(|i| i + 1)
             .unwrap_or(completed);
         format!("{active_step} of {total}")
-    };
+    }
+}
+
+/// Returns the Overview `Files` row label and target right-pane lens (`S-126`): changed files
+/// open `RightPaneLens::Changes` (not empty Home) and report `"{n} changed"` rather than `"touched"`.
+pub fn overview_files_surface_action(changed_files: usize) -> (String, RightPaneLens) {
+    if changed_files > 0 {
+        (format!("{changed_files} changed"), RightPaneLens::Changes)
+    } else {
+        ("Browse".to_owned(), RightPaneLens::File)
+    }
+}
+
+/// Renders the Claude-Desktop-style agent-owned vertical `Tasks` timeline stepper.
+/// When `turn_ended` is true, any unfinished `InProgress` step is shown as stopped (`S-125`).
+pub(super) fn render_tasks_stepper(
+    steps: &[PlanEntry],
+    turn_ended: bool,
+    palette: SagePalette,
+) -> impl IntoElement {
+    let total = steps.len();
+    let pill_text = format_overview_tasks_pill(steps, turn_ended);
 
     let mut block = v_flex()
         .px(px(10.0))
@@ -322,14 +339,11 @@ pub(super) fn render_surfaces(
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
                 .on_click(move |_, _, cx| {
+                    let (files_label, files_target) = overview_files_surface_action(touched_files);
                     files_st.update(cx, |s, cx| {
                         s.dismiss_overview_for_active_turn(cx);
-                        let target = if touched_files > 0 {
-                            RightPaneLens::Changes
-                        } else {
-                            RightPaneLens::File
-                        };
-                        s.open_right_pane_lens(target, cx);
+                        let _ = &files_label;
+                        s.open_right_pane_lens(files_target, cx);
                     });
                 })
                 .child(
@@ -348,11 +362,7 @@ pub(super) fn render_surfaces(
                     div()
                         .text_size(px(11.0))
                         .text_color(palette.text_dim)
-                        .child(if touched_files > 0 {
-                            format!("{touched_files} changed")
-                        } else {
-                            "Browse".to_owned()
-                        }),
+                        .child(overview_files_surface_action(touched_files).0),
                 ),
         )
         .child(

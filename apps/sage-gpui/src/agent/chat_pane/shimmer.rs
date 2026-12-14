@@ -7,8 +7,12 @@ use std::f32::consts::PI;
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, HighlightStyle, Hsla, IntoElement as _, ParentElement as _, StyledText, div,
+    AnyElement, HighlightStyle, Hsla, IntoElement as _, ParentElement as _, Styled as _,
+    StyledText, div, hsla, px,
 };
+use gpui_component::{Icon, IconName, h_flex};
+
+use crate::theme::SagePalette;
 
 const CYCLE_MS: i64 = 1_650;
 const MAX_SHIMMER_CHARS: usize = 160;
@@ -103,5 +107,37 @@ pub(super) fn render_shimmer_text(
     }
     StyledText::new(text.to_owned())
         .with_highlights(highlights)
+        .into_any_element()
+}
+
+/// Renders the live `"Working for Xs"` spinner row at the bottom of an active turn.
+pub(super) fn render_working_turn_indicator(
+    working_text: &str,
+    shimmer_phase: f32,
+    palette: &SagePalette,
+) -> AnyElement {
+    let glow = if palette.is_dark {
+        hsla(0.0, 0.0, 0.98, 1.0)
+    } else {
+        palette.accent
+    };
+    let pulse = 0.4 + 0.6 * ((shimmer_phase * std::f32::consts::TAU).sin() * 0.5 + 0.5);
+    h_flex()
+        .gap(px(6.0))
+        .items_center()
+        .text_size(px(13.0))
+        .text_color(palette.text_muted)
+        .child(
+            Icon::new(IconName::LoaderCircle)
+                .size(px(13.0))
+                .text_color(palette.accent.opacity(pulse)),
+        )
+        .child(render_shimmer_text(
+            working_text,
+            true,
+            shimmer_phase,
+            palette.text_muted,
+            glow,
+        ))
         .into_any_element()
 }

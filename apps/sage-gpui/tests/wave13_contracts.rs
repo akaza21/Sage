@@ -113,6 +113,7 @@ fn s98_cold_start_read_marks_place_read_finished_chats_in_ready_to_review() {
         state: TurnState::Completed,
         sign_in: false,
         interrupted_on_close: false,
+        terminal_reason: None,
         background: false,
         updated_at: 4000,
         created_at: 1000,

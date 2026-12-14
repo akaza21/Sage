@@ -244,34 +244,19 @@ pub(super) fn load(
     .transpose()
 }
 
-pub(super) fn signed_out(
+pub(super) fn latest_kind(
     connection: &rusqlite::Connection,
     turn: &str,
     session: &str,
-) -> Result<bool, StoreError> {
-    Ok(connection
+) -> Result<Option<TurnTerminalReason>, StoreError> {
+    let raw: Option<String> = connection
         .query_row(
-            "SELECT 1 FROM acp_turn_terminal_reasons
-             WHERE session_id=?1 AND turn_id=?2 AND kind='authRequired' LIMIT 1",
+            "SELECT kind FROM acp_turn_terminal_reasons
+             WHERE session_id=?1 AND turn_id=?2
+             ORDER BY runtime_epoch DESC, created_at DESC LIMIT 1",
             params![session, turn],
-            |_| Ok(()),
+            |row| row.get(0),
         )
-        .optional()?
-        .is_some())
-}
-
-pub(super) fn interrupted_on_close(
-    connection: &rusqlite::Connection,
-    turn: &str,
-    session: &str,
-) -> Result<bool, StoreError> {
-    Ok(connection
-        .query_row(
-            "SELECT 1 FROM acp_turn_terminal_reasons
-             WHERE session_id=?1 AND turn_id=?2 AND kind='appClosed' LIMIT 1",
-            params![session, turn],
-            |_| Ok(()),
-        )
-        .optional()?
-        .is_some())
+        .optional()?;
+    raw.as_deref().map(parse_reason).transpose()
 }

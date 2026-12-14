@@ -4,7 +4,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use sage_acp_protocol::{
     contract::{SafeText, SageChatId, SageProjectId},
     intent::ExternalId,
-    lifecycle::TurnState,
+    lifecycle::{TurnState, TurnTerminalReason},
     scheduler::RuntimeOwner,
 };
 use sage_db::database::Database;
@@ -34,6 +34,8 @@ pub struct TurnStatus {
     pub background: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub interrupted_on_close: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_reason: Option<TurnTerminalReason>,
 }
 
 pub fn session_binding_id(
@@ -366,11 +368,13 @@ pub fn load_chat_status(
             let state = parse_turn_state(&state)?;
             let turn = row.5.as_deref().unwrap_or_default();
             let session = row.6.as_deref().unwrap_or_default();
+            let terminal_reason = terminal_reason::latest_kind(connection, turn, session)?;
             Ok::<_, StoreError>(TurnStatus {
                 sign_in: state == TurnState::Failed
-                    && terminal_reason::signed_out(connection, turn, session)?,
+                    && terminal_reason == Some(TurnTerminalReason::AuthRequired),
                 interrupted_on_close: state == TurnState::Failed
-                    && terminal_reason::interrupted_on_close(connection, turn, session)?,
+                    && terminal_reason == Some(TurnTerminalReason::AppClosed),
+                terminal_reason,
                 background: row.4.is_some()
                     && session_surface::runs_background_work_in(
                         connection,

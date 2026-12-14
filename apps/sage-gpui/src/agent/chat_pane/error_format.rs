@@ -8,6 +8,7 @@ use sage_acp_protocol::contract::SafeText;
 pub use sage_acp_protocol::intent::AuthExpired;
 use sage_acp_protocol::lifecycle::{TurnState, TurnTerminalReason};
 use sage_acp_store::TurnTerminalReasonProjection;
+use sage_ui_model::{TurnStopOutcome, classify_turn_stop};
 
 use super::error_match::{
     concise_human_summary, contains_any, detect_oauth_refresh_error, extract_exit_code,
@@ -73,6 +74,19 @@ pub fn format_turn_error_for_harness(
     now_ms: i64,
     harness_display_name: Option<&str>,
 ) -> FormattedTurnError {
+    let state = turn_stopped.then_some(TurnState::Cancelled);
+    format_turn_error_for_turn_state(state, reason, item_error, now_ms, harness_display_name)
+}
+
+/// Classifies a turn terminal banner strictly from the shared typed `classify_turn_stop`
+/// mapping (`S-109`), matching the sidebar rail so transcript and sidebar never disagree.
+pub fn format_turn_error_for_turn_state(
+    turn_state: Option<TurnState>,
+    reason: Option<&TurnTerminalReasonProjection>,
+    item_error: Option<&str>,
+    now_ms: i64,
+    harness_display_name: Option<&str>,
+) -> FormattedTurnError {
     let kind = reason.map(|r| r.kind);
     let raw_message = item_error
         .map(str::trim)
@@ -91,11 +105,13 @@ pub fn format_turn_error_for_harness(
     let details = raw_message.map(str::to_owned);
     let lower = raw_message.unwrap_or("").to_ascii_lowercase();
 
-    if kind == Some(TurnTerminalReason::AppClosed) {
-        return make_interrupted("Interrupted when Sage closed", details);
-    }
-    if kind == Some(TurnTerminalReason::CancelledByUser) {
-        return make_interrupted("Stopped", details);
+    match classify_turn_stop(turn_state.unwrap_or(TurnState::Failed), kind) {
+        TurnStopOutcome::AppClosed => {
+            return make_interrupted("Interrupted when Sage closed", details);
+        }
+        TurnStopOutcome::CancelledByUser => return make_interrupted("Stopped", details),
+        TurnStopOutcome::Interrupted => return make_interrupted("Interrupted", details),
+        TurnStopOutcome::Failed => {}
     }
 
     if let Some(auth_expired) =
@@ -147,7 +163,7 @@ pub fn format_turn_error_for_harness(
         );
     }
 
-    if turn_stopped || is_cancelled_message(&lower) {
+    if turn_state.is_none() && kind.is_none() && is_cancelled_message(&lower) {
         return make_interrupted("Stopped", details);
     }
 

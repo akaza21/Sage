@@ -48,7 +48,7 @@ use self::error_banner::{TurnErrorBannerProps, render_turn_error_banner};
 use self::right_pane::AgentRightPane;
 pub use self::right_pane::artifact_model as artifact_surface;
 pub(crate) use self::right_pane::collect_chat_artifacts;
-pub use self::right_pane::is_safe_external_open_path;
+pub use self::right_pane::{file_preview_has_changes, is_safe_external_open_path};
 use self::sidebar::AgentSidebar;
 pub use self::sidebar::{
     InboxBucketStabilizer, InboxStatusBucket, classify_chat_bucket, equalizer_bar_frames,
@@ -209,10 +209,6 @@ impl Render for AgentView {
         let has_split = layout_plan.show_split;
         let right_mode = layout_plan.right_mode;
         let right_expanded = matches!(right_mode, AgentRightPaneMode::Expanded);
-        self.state
-            .read(cx)
-            .split_temporarily_collapsed
-            .set(persisted_split && !has_split);
         let joined_right = matches!(right_mode, AgentRightPaneMode::Inline { .. });
 
         let chat_card = |child: gpui::AnyElement| {
