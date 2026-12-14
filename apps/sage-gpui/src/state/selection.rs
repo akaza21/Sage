@@ -5,11 +5,9 @@ use gpui::Context;
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::session_config::ConfigKind;
 use sage_domain::harness::{HarnessDefinition, ModelOption};
-use sage_workbench_store::{AgentRailOrdering, AgentRailOrganize, AgentRailView};
 
 use super::{
-    ChatComposerSelection, DRAFT_CHAT_KEY, LoadedChat, MAX_CHAT_SELECTIONS, SidebarGroupBy,
-    SidebarSortBy, WorkbenchState,
+    ChatComposerSelection, DRAFT_CHAT_KEY, LoadedChat, MAX_CHAT_SELECTIONS, WorkbenchState,
 };
 
 impl WorkbenchState {
@@ -267,7 +265,7 @@ impl WorkbenchState {
         };
         self.insert_chat_selection(chat_key.to_owned(), sel);
         if let Some(next_mode) = next_access {
-            self.push_live_chat_access_mode(chat_key, Some(harness_id.as_str()), next_mode);
+            self.push_live_chat_access_mode(chat_key, Some(harness_id.as_str()), next_mode, cx);
         }
         if self.active_chat_id.as_deref().unwrap_or(DRAFT_CHAT_KEY) == chat_key {
             self.selected_harness_id = Some(harness_id.clone());
@@ -336,14 +334,12 @@ impl WorkbenchState {
         chat_key: &str,
         harness_id: Option<&str>,
         mode: SessionAccessMode,
+        cx: &mut Context<Self>,
     ) {
         if chat_key == DRAFT_CHAT_KEY {
             return;
         }
-        let Some(project_id) = self
-            .project_id_for_chat(chat_key)
-            .or_else(|| self.active_project.as_ref().map(|p| p.id.clone()))
-        else {
+        let Some(project_id) = self.strict_project_id_for_chat(chat_key) else {
             return;
         };
         let binding_id = harness_id
@@ -351,15 +347,35 @@ impl WorkbenchState {
                 self.harnesses
                     .iter()
                     .find(|h| h.id == hid)
-                    .and_then(|h| h.binding_id.as_deref())
+                    .and_then(|h| h.binding_id.clone())
             })
             .or_else(|| {
                 self.harness_for_chat(chat_key)
-                    .and_then(|h| h.binding_id.as_deref())
+                    .and_then(|h| h.binding_id.clone())
             });
-        let _ = self
-            .runtime
-            .set_chat_access_mode(&project_id, chat_key, binding_id, mode);
+        self.runtime.update_live_chat_access_mode(
+            &project_id,
+            chat_key,
+            binding_id.as_deref(),
+            mode,
+        );
+        let rt = self.runtime.clone();
+        let chat_id = chat_key.to_owned();
+        cx.spawn(async move |weak, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    rt.set_chat_access_mode(&project_id, &chat_id, binding_id.as_deref(), mode)
+                })
+                .await;
+            if let Err(err) = res {
+                let _ = weak.update(cx, |s, cx| {
+                    s.push_toast(format!("Failed to save access mode: {err}"), true);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     pub fn select_access_mode_for_chat(
@@ -376,52 +392,7 @@ impl WorkbenchState {
         }
         self.insert_chat_selection(chat_key.to_owned(), sel);
         if let Some(next_mode) = mode {
-            self.push_live_chat_access_mode(chat_key, harness_id.as_deref(), next_mode);
-        }
-        cx.notify();
-    }
-
-    /// Marks `chat_id` as read in SQLite so switching away from a viewed chat never leaves an unread dot.
-    pub fn mark_chat_read(&mut self, _project_id: &str, chat_id: &str) {
-        let mark = sage_workbench_store::ChatReadMark {
-            chat_id: chat_id.to_owned(),
-            read_through: sage_core::time::now_millis(),
-        };
-        let _ = sage_workbench_store::mark_read(
-            self.runtime.database(),
-            self.runtime.settings(),
-            &mark,
-        );
-        self.rail_revision = self.rail_revision.wrapping_add(1);
-    }
-
-    /// Persists sidebar grouping, sorting, and display toggles (`Settings -> Chats`) to `settings.db`.
-    pub fn persist_agent_rail_view(&self) {
-        let view = AgentRailView {
-            organize: match self.sidebar_group_by {
-                SidebarGroupBy::Project => AgentRailOrganize::Project,
-                SidebarGroupBy::Status => AgentRailOrganize::Status,
-                SidebarGroupBy::None => AgentRailOrganize::List,
-            },
-            ordering: match self.sidebar_sort_by {
-                SidebarSortBy::LastUpdated => AgentRailOrdering::Recency,
-                SidebarSortBy::Manual => AgentRailOrdering::Manual,
-            },
-            show_subtitle: self.sidebar_show_subtitle,
-            show_timestamps: self.sidebar_show_timestamps,
-            show_status_badges: self.sidebar_show_badges,
-            auto_pin: self.sidebar_auto_pin,
-        };
-        let _ = self.runtime.settings().set_agent_rail_view(view);
-    }
-
-    pub fn set_show_editor_status_bar(&mut self, show: bool, cx: &mut Context<Self>) {
-        self.show_editor_status_bar = show;
-        let mut map = std::collections::BTreeMap::new();
-        map.insert("editor.statusBar".to_owned(), serde_json::Value::Bool(show));
-        if let Ok(updated) = self.runtime.settings().set_editor_settings(&map) {
-            self.editor_settings = updated;
-            self.editor_settings_revision = self.editor_settings_revision.wrapping_add(1);
+            self.push_live_chat_access_mode(chat_key, harness_id.as_deref(), next_mode, cx);
         }
         cx.notify();
     }

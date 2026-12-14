@@ -337,4 +337,51 @@ impl WorkbenchState {
             cx.notify();
         }
     }
+
+    /// Marks `chat_id` as read in SQLite so switching away from a viewed chat never leaves an unread dot.
+    pub fn mark_chat_read(&mut self, _project_id: &str, chat_id: &str) {
+        let mark = sage_workbench_store::ChatReadMark {
+            chat_id: chat_id.to_owned(),
+            read_through: sage_core::time::now_millis(),
+        };
+        let _ = sage_workbench_store::mark_read(
+            self.runtime.database(),
+            self.runtime.settings(),
+            &mark,
+        );
+        self.rail_revision = self.rail_revision.wrapping_add(1);
+    }
+
+    /// Persists sidebar grouping, sorting, and display toggles (`Settings -> Chats`) to `settings.db`.
+    pub fn persist_agent_rail_view(&self) {
+        let view = sage_workbench_store::AgentRailView {
+            organize: match self.sidebar_group_by {
+                super::SidebarGroupBy::Project => sage_workbench_store::AgentRailOrganize::Project,
+                super::SidebarGroupBy::Status => sage_workbench_store::AgentRailOrganize::Status,
+                super::SidebarGroupBy::None => sage_workbench_store::AgentRailOrganize::List,
+            },
+            ordering: match self.sidebar_sort_by {
+                super::SidebarSortBy::LastUpdated => {
+                    sage_workbench_store::AgentRailOrdering::Recency
+                }
+                super::SidebarSortBy::Manual => sage_workbench_store::AgentRailOrdering::Manual,
+            },
+            show_subtitle: self.sidebar_show_subtitle,
+            show_timestamps: self.sidebar_show_timestamps,
+            show_status_badges: self.sidebar_show_badges,
+            auto_pin: self.sidebar_auto_pin,
+        };
+        let _ = self.runtime.settings().set_agent_rail_view(view);
+    }
+
+    pub fn set_show_editor_status_bar(&mut self, show: bool, cx: &mut Context<Self>) {
+        self.show_editor_status_bar = show;
+        let mut map = std::collections::BTreeMap::new();
+        map.insert("editor.statusBar".to_owned(), serde_json::Value::Bool(show));
+        if let Ok(updated) = self.runtime.settings().set_editor_settings(&map) {
+            self.editor_settings = updated;
+            self.editor_settings_revision = self.editor_settings_revision.wrapping_add(1);
+        }
+        cx.notify();
+    }
 }

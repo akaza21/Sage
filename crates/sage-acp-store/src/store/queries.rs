@@ -32,6 +32,8 @@ pub struct TurnStatus {
     pub sign_in: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub background: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub interrupted_on_close: bool,
 }
 
 pub fn session_binding_id(
@@ -366,6 +368,8 @@ pub fn load_chat_status(
             let session = row.6.as_deref().unwrap_or_default();
             Ok::<_, StoreError>(TurnStatus {
                 sign_in: state == TurnState::Failed && signed_out(connection, turn, session)?,
+                interrupted_on_close: state == TurnState::Failed
+                    && interrupted_on_close(connection, turn, session)?,
                 background: row.4.is_some()
                     && session_surface::runs_background_work_in(
                         connection,
@@ -399,4 +403,28 @@ fn signed_out(connection: &Connection, turn: &str, session: &str) -> Result<bool
         )
         .optional()?
         .is_some())
+}
+
+fn interrupted_on_close(
+    connection: &Connection,
+    turn: &str,
+    session: &str,
+) -> Result<bool, StoreError> {
+    let row: Option<(String, Option<String>)> = connection
+        .query_row(
+            "SELECT kind, message FROM acp_turn_terminal_reasons
+             WHERE session_id=?1 AND turn_id=?2 LIMIT 1",
+            params![session, turn],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    Ok(row.is_some_and(|(kind, msg)| {
+        kind == "other"
+            && msg.as_deref().is_some_and(|m| {
+                let lower = m.to_ascii_lowercase();
+                lower.contains("sage closed before this turn finished")
+                    || lower.contains("stopped by sage before this turn finished")
+                    || lower.contains("terminated by sage")
+            })
+    }))
 }

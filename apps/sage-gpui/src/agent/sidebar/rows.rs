@@ -7,7 +7,7 @@ use gpui::{
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::harness::HarnessBrand;
 use sage_domain::project::AgentRailChat;
@@ -22,7 +22,9 @@ use super::AgentSidebar;
 use super::actions::format_relative_age;
 use super::hover_popover::pr_state_style;
 use super::menus::{ChatActionTarget, ChatSubmenu, SidebarPopover};
-use super::row_actions::{render_branch_pill, render_equalizer, render_row_more_button};
+use super::row_actions::{
+    RowStatusMark, render_branch_pill, render_row_more_button, render_row_status_mark,
+};
 
 pub(super) struct RowCtx<'a> {
     pub(super) scope: &'static str,
@@ -69,10 +71,12 @@ impl AgentSidebar {
             .is_some_and(|(a, b)| a == chat.id || b == chat.id);
         let vm = self.rail_statuses.get(&chat.id).copied();
         let failed = vm.is_some_and(|v| v.status == RailSessionStatus::Failed);
+        let interrupted = vm.is_some_and(|v| v.status == RailSessionStatus::Interrupted);
         let attention = row.show_badges && vm.and_then(|v| v.attention).is_some();
         let working = row.show_badges
             && !attention
             && !failed
+            && !interrupted
             && vm.is_some_and(|v| v.status == RailSessionStatus::Working);
         let unread = row.show_badges
             && !working
@@ -113,40 +117,20 @@ impl AgentSidebar {
             || diff_stats.is_some()
             || (row.enrichment.show_harness && row.harness_brand.is_some());
 
-        let status_mark: AnyElement = if failed {
-            Icon::new(IconName::CircleAlert)
-                .size(px(14.0))
-                .text_color(palette.danger)
-                .into_any_element()
-        } else if attention {
-            Icon::new(AssetIcon::ShieldAlert)
-                .size(px(14.0))
-                .text_color(palette.warning)
-                .into_any_element()
-        } else if working {
-            render_equalizer(&chat.id, palette).into_any_element()
-        } else if is_done {
-            Icon::new(IconName::CircleCheck)
-                .size(px(13.5))
-                .text_color(if is_active {
-                    palette.success
-                } else {
-                    palette.text_dim
-                })
-                .into_any_element()
-        } else if unread || row.show_badges {
-            div()
-                .size(px(6.0))
-                .rounded_full()
-                .bg(if unread || is_active {
-                    palette.accent
-                } else {
-                    palette.text_dim
-                })
-                .into_any_element()
-        } else {
-            div().size(px(6.0)).into_any_element()
-        };
+        let status_mark = render_row_status_mark(
+            &chat.id,
+            RowStatusMark {
+                failed,
+                attention,
+                interrupted,
+                working,
+                is_done,
+                is_active,
+                unread,
+                show_badges: row.show_badges,
+            },
+            palette,
+        );
 
         let meta_row = show_meta.then(|| {
             let dev_label = row.device_name.to_owned();

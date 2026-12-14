@@ -122,6 +122,7 @@ fn render_tab_strip(
     let other_count = dock.registry.other_project_tabs(active_project).len();
     let can_add_tab = spawn_capacity.is_ok();
     let global_full = matches!(spawn_capacity, Err(TerminalCapacityError::GlobalLimit));
+    let can_click_add = can_add_tab || (global_full && other_count > 0);
     let add_tooltip = match spawn_capacity {
         Ok(()) => "New Terminal Tab",
         Err(cap) => cap.message(),
@@ -185,7 +186,7 @@ fn render_tab_strip(
                 .xsmall()
                 .compact()
                 .icon(IconName::Plus)
-                .disabled(!can_add_tab)
+                .disabled(!can_click_add)
                 .tooltip(add_tooltip)
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.spawn_session(None, cx);
@@ -242,7 +243,11 @@ pub(super) fn render_other_projects_popover(
             .collect()
     };
 
-    let mut list = v_flex().gap(px(2.0));
+    let mut list = v_flex()
+        .id("term-other-projects-list")
+        .gap(px(2.0))
+        .max_h(px(154.0))
+        .overflow_y_scroll();
     for (tab_id, pid, is_pending, ended) in others {
         let proj_name = if pid == HOME_TERMINAL_PROJECT_ID {
             "Home".to_owned()

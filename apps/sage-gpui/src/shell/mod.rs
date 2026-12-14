@@ -65,7 +65,7 @@ pub use self::titlebar_parts::display_chat_title;
 const TERMINAL_DOCK_HEIGHT: f32 = 240.0;
 
 pub struct WorkbenchView {
-    state: Entity<WorkbenchState>,
+    pub(super) state: Entity<WorkbenchState>,
     agent_view: Entity<AgentView>,
     editor_view: Entity<EditorView>,
     terminal_dock: Entity<TerminalDock>,
@@ -83,7 +83,9 @@ pub struct WorkbenchView {
     last_shell_sig: ShellRenderSig,
     last_tray_turn_sig: (u64, u64, usize),
     last_tray_active_turns: usize,
-    last_window_placement: Option<sage_workbench_store::WindowPlacement>,
+    pub(super) last_window_placement: Option<sage_workbench_store::WindowPlacement>,
+    pub(super) pending_window_placement: Option<sage_workbench_store::WindowPlacement>,
+    pub(super) window_placement_save_task: Option<gpui::Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -107,12 +109,7 @@ impl WorkbenchView {
             sage_acp_core::visibility::set_window_minimized(!window.is_window_active());
         });
         let bounds_sub = cx.observe_window_bounds(window, |this, window, cx| {
-            let rt = this.state.read(cx).runtime.clone();
-            window_placement::persist_window_placement(
-                &rt,
-                window,
-                Some(&mut this.last_window_placement),
-            );
+            window_placement::schedule_debounced_window_placement(this, window, cx);
         });
         let appearance_sub = cx.observe_window_appearance(window, |this, window, cx| {
             crate::theme::sync_system_appearance(window);
@@ -278,6 +275,8 @@ impl WorkbenchView {
             last_tray_turn_sig,
             last_tray_active_turns,
             last_window_placement: None,
+            pending_window_placement: None,
+            window_placement_save_task: None,
             _subscriptions: vec![activation_sub, bounds_sub, appearance_sub, state_sub],
         }
     }

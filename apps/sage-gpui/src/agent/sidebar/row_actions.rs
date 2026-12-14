@@ -24,6 +24,67 @@ use super::state_ops::SidebarSnapshot;
 use super::usage_popover::{build_provider_quota_view, render_provider_usage_popover};
 use crate::theme::SagePalette;
 
+pub(super) struct RowStatusMark {
+    pub failed: bool,
+    pub attention: bool,
+    pub interrupted: bool,
+    pub working: bool,
+    pub is_done: bool,
+    pub is_active: bool,
+    pub unread: bool,
+    pub show_badges: bool,
+}
+
+pub(super) fn render_row_status_mark(
+    chat_id: &str,
+    flags: RowStatusMark,
+    palette: SagePalette,
+) -> AnyElement {
+    if flags.failed {
+        Icon::new(IconName::CircleAlert)
+            .size(px(14.0))
+            .text_color(palette.danger)
+            .into_any_element()
+    } else if flags.attention {
+        Icon::new(AssetIcon::ShieldAlert)
+            .size(px(14.0))
+            .text_color(palette.warning)
+            .into_any_element()
+    } else if flags.interrupted {
+        Icon::new(IconName::CircleAlert)
+            .size(px(14.0))
+            .text_color(if flags.unread || flags.is_active {
+                palette.text_secondary
+            } else {
+                palette.text_muted
+            })
+            .into_any_element()
+    } else if flags.working {
+        render_equalizer(chat_id, palette).into_any_element()
+    } else if flags.is_done {
+        Icon::new(IconName::CircleCheck)
+            .size(px(13.5))
+            .text_color(if flags.is_active {
+                palette.success
+            } else {
+                palette.text_dim
+            })
+            .into_any_element()
+    } else if flags.unread || flags.show_badges {
+        div()
+            .size(px(6.0))
+            .rounded_full()
+            .bg(if flags.unread || flags.is_active {
+                palette.accent
+            } else {
+                palette.text_dim
+            })
+            .into_any_element()
+    } else {
+        div().size(px(6.0)).into_any_element()
+    }
+}
+
 pub(super) fn render_branch_pill(
     branch: &str,
     meta_fg: Hsla,
@@ -208,6 +269,8 @@ impl AgentSidebar {
             "Failed"
         } else if vm.and_then(|v| v.attention).is_some() {
             "Needs input"
+        } else if vm.is_some_and(|v| v.status == RailSessionStatus::Interrupted) {
+            "Interrupted"
         } else if vm.is_some_and(|v| v.status == RailSessionStatus::Working) {
             "Working"
         } else {

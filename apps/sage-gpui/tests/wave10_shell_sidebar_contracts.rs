@@ -82,30 +82,53 @@ fn harness(id: &str, name: &str, state: &str, brand: HarnessBrand) -> HarnessDef
 #[test]
 fn s68_cancelled_turns_not_attention_and_hover_stable_inbox_buckets() {
     // Part A: Only user-cancelled turns project to Idle with no attention; interrupted turns
-    // (crash/restart mid-turn) project to Failed and raise attention (S-78).
-    for (state, sign_in, want_status, want_attn) in [
-        (TurnState::Cancelled, false, RailSessionStatus::Idle, None),
-        (TurnState::Cancelled, true, RailSessionStatus::Idle, None),
+    // project to neutral Interrupted (S-87), while real crashes/failures project to Failed.
+    for (state, sign_in, interrupted_on_close, want_status, want_attn) in [
+        (
+            TurnState::Cancelled,
+            false,
+            false,
+            RailSessionStatus::Idle,
+            None,
+        ),
+        (
+            TurnState::Cancelled,
+            true,
+            false,
+            RailSessionStatus::Idle,
+            None,
+        ),
         (
             TurnState::Interrupted,
             false,
-            RailSessionStatus::Failed,
+            false,
+            RailSessionStatus::Interrupted,
             None,
         ),
         (
             TurnState::Interrupted,
             true,
-            RailSessionStatus::Failed,
+            false,
+            RailSessionStatus::Interrupted,
             Some(RailAttention::SignIn),
         ),
         (
             TurnState::Failed,
+            false,
             true,
+            RailSessionStatus::Interrupted,
+            None,
+        ),
+        (
+            TurnState::Failed,
+            true,
+            false,
             RailSessionStatus::Failed,
             Some(RailAttention::SignIn),
         ),
         (
             TurnState::Completed,
+            false,
             false,
             RailSessionStatus::Complete,
             None,
@@ -118,6 +141,7 @@ fn s68_cancelled_turns_not_attention_and_hover_stable_inbox_buckets() {
             terminal_at: Some(2_000),
             sign_in,
             background: false,
+            interrupted_on_close,
         }));
         assert_eq!((vm.status, vm.attention), (want_status, want_attn));
     }

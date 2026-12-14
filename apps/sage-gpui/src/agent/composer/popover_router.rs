@@ -71,21 +71,7 @@ impl ComposerView {
         cx: &mut Context<Self>,
     ) {
         let notice = self.state.update(cx, |s, cx| {
-            let prev_mode = s.effective_access_mode_for(chat_key, false);
-            s.select_harness_for_chat(chat_key, harness_id.clone(), cx);
-            let (admitted, target_name) = s
-                .harnesses
-                .iter()
-                .find(|item| item.id == harness_id)
-                .map(|item| (item.access_modes.clone(), item.name.clone()))
-                .unwrap_or_default();
-            let outcome = super::dispatch::resolve_harness_switch_access_mode(
-                prev_mode,
-                &admitted,
-                &target_name,
-            );
-            s.select_access_mode_for_chat(chat_key, Some(outcome.resolved_mode), cx);
-            outcome.notice
+            s.select_harness_for_chat_with_notice(chat_key, harness_id, cx)
         });
         self.access_change_notice = notice;
         self.set_model_flyout(ModelFlyout::None, false, cx);

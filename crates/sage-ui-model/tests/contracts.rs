@@ -248,38 +248,49 @@ fn access_split_and_rail_status_contracts() {
     for (t, exp) in [
         (None, (S::Idle, None, "", false)),
         (
-            Some((T::Completed, false, true)),
+            Some((T::Completed, false, true, false)),
             (S::Working, None, "Working…", true),
         ),
         (
-            Some((T::WaitingApproval, false, false)),
+            Some((T::WaitingApproval, false, false, false)),
             (S::Waiting, Some(A::Approval), "Waiting", true),
         ),
         (
-            Some((T::WaitingUser, false, false)),
+            Some((T::WaitingUser, false, false, false)),
             (S::Waiting, Some(A::Input), "Waiting", true),
         ),
         (
-            Some((T::Failed, true, false)),
+            Some((T::Failed, true, false, false)),
             (S::Failed, Some(A::SignIn), "Sign in", false),
         ),
         (
-            Some((T::DeliveryUnknown, false, false)),
+            Some((T::DeliveryUnknown, false, false, false)),
             (S::Failed, None, "Failed", false),
         ),
         (
-            Some((T::Cancelled, false, false)),
+            Some((T::Cancelled, false, false, false)),
             (S::Idle, None, "", false),
         ),
+        (
+            Some((T::Interrupted, false, false, false)),
+            (S::Interrupted, None, "Interrupted", false),
+        ),
+        (
+            Some((T::Failed, false, false, true)),
+            (S::Interrupted, None, "Interrupted", false),
+        ),
     ] {
-        let ts = t.map(|(state, sign_in, background)| TurnStatus {
-            state,
-            updated_at: 1,
-            created_at: 1,
-            terminal_at: None,
-            sign_in,
-            background,
-        });
+        let ts = t.map(
+            |(state, sign_in, background, interrupted_on_close)| TurnStatus {
+                state,
+                updated_at: 1,
+                created_at: 1,
+                terminal_at: None,
+                sign_in,
+                background,
+                interrupted_on_close,
+            },
+        );
         let r = project_chat_rail_status(ts.as_ref());
         assert_eq!((r.status, r.attention, r.label, r.live), exp);
     }

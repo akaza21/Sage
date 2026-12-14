@@ -10,6 +10,7 @@ pub enum RailSessionStatus {
     Working,
     Waiting,
     Complete,
+    Interrupted,
     Failed,
 }
 
@@ -51,9 +52,9 @@ fn rail_status_for_turn(turn: Option<&TurnStatus>) -> RailSessionStatus {
     }
     match turn.state {
         TurnState::Completed => RailSessionStatus::Complete,
-        TurnState::Failed | TurnState::DeliveryUnknown | TurnState::Interrupted => {
-            RailSessionStatus::Failed
-        }
+        TurnState::Interrupted => RailSessionStatus::Interrupted,
+        TurnState::Failed if turn.interrupted_on_close => RailSessionStatus::Interrupted,
+        TurnState::Failed | TurnState::DeliveryUnknown => RailSessionStatus::Failed,
         TurnState::Cancelled => RailSessionStatus::Idle,
         TurnState::WaitingApproval | TurnState::WaitingUser => RailSessionStatus::Waiting,
         TurnState::Queued
@@ -83,6 +84,7 @@ fn rail_label(status: RailSessionStatus, attention: Option<RailAttention>) -> &'
     match status {
         RailSessionStatus::Working => "Working…",
         RailSessionStatus::Waiting => "Waiting",
+        RailSessionStatus::Interrupted => "Interrupted",
         RailSessionStatus::Failed => "Failed",
         RailSessionStatus::Complete => "Done",
         RailSessionStatus::Idle => "",

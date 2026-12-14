@@ -8,10 +8,21 @@ use super::pending_send::DraftSendRequest;
 use super::{DRAFT_CHAT_KEY, PendingSendSnapshot, WorkbenchState};
 
 impl WorkbenchState {
+    /// Resolves the owning project ID strictly from the chat's loaded view or rail listing,
+    /// without falling back to `active_project`.
+    pub fn strict_project_id_for_chat(&self, chat_id: &str) -> Option<String> {
+        self.chat_pages
+            .get(chat_id)
+            .map(|p| p.view.project_id.as_str().to_owned())
+            .or_else(|| {
+                self.all_chat_containers()
+                    .find(|p| p.rail_chats.iter().any(|c| c.id == chat_id))
+                    .map(|p| p.id.clone())
+            })
+    }
+
     pub fn project_id_for_chat(&self, chat_id: &str) -> Option<String> {
-        self.all_chat_containers()
-            .find(|p| p.rail_chats.iter().any(|c| c.id == chat_id))
-            .map(|p| p.id.clone())
+        self.strict_project_id_for_chat(chat_id)
             .or_else(|| self.active_project.as_ref().map(|p| p.id.clone()))
     }
 

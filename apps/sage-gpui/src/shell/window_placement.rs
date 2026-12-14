@@ -2,7 +2,7 @@
 //!
 //! Never persists minimized/iconic bounds and never launches minimized.
 
-use gpui::{App, Bounds, DisplayId, Window, WindowBounds, point, px, size};
+use gpui::{App, Bounds, Context, DisplayId, Task, Window, WindowBounds, point, px, size};
 use sage_workbench_store::WindowPlacement;
 
 use crate::runtime::BackendRuntime;
@@ -11,6 +11,7 @@ use super::tray::{extract_window_hwnd, is_native_window_minimized};
 
 pub const DEFAULT_WINDOW_WIDTH: f32 = 1360.0;
 pub const DEFAULT_WINDOW_HEIGHT: f32 = 860.0;
+pub const WINDOW_PLACEMENT_DEBOUNCE_MS: u64 = 500;
 const MIN_RESTORE_WIDTH: f32 = 640.0;
 const MIN_RESTORE_HEIGHT: f32 = 420.0;
 const STORE_MIN_WIDTH: f32 = 320.0;
@@ -174,14 +175,19 @@ pub fn load_startup_window_options(
     (WindowBounds::Windowed(bounds), None, false)
 }
 
+/// Captures the window's normal/maximized placement, returning `None` when minimized.
+pub fn capture_window_placement(window: &Window) -> Option<WindowPlacement> {
+    let minimized = is_native_window_minimized(extract_window_hwnd(window));
+    placement_from_window_bounds(window.window_bounds(), minimized)
+}
+
 /// Captures and persists the window's normal/maximized placement when not minimized.
 pub fn persist_window_placement(
     runtime: &BackendRuntime,
     window: &Window,
     last_saved: Option<&mut Option<WindowPlacement>>,
 ) {
-    let minimized = is_native_window_minimized(extract_window_hwnd(window));
-    let Some(placement) = placement_from_window_bounds(window.window_bounds(), minimized) else {
+    let Some(placement) = capture_window_placement(window) else {
         return;
     };
     if let Some(slot) = last_saved {
@@ -191,4 +197,44 @@ pub fn persist_window_placement(
         *slot = Some(placement);
     }
     let _ = runtime.settings().set_window_placement(placement);
+}
+
+/// Schedules a debounced (`WINDOW_PLACEMENT_DEBOUNCE_MS`) off-UI-thread placement write (`S-89`),
+/// coalescing rapid window move/resize bursts into a single SQLite write.
+pub(super) fn schedule_debounced_window_placement(
+    view: &mut super::WorkbenchView,
+    window: &Window,
+    cx: &mut Context<super::WorkbenchView>,
+) {
+    let Some(placement) = capture_window_placement(window) else {
+        return;
+    };
+    if view.pending_window_placement == Some(placement)
+        || (view.pending_window_placement.is_none()
+            && view.last_window_placement == Some(placement))
+    {
+        return;
+    }
+    view.pending_window_placement = Some(placement);
+    let rt = view.state.read(cx).runtime.clone();
+    let task: Task<()> = cx.spawn(async move |weak, cx| {
+        cx.background_executor()
+            .timer(std::time::Duration::from_millis(
+                WINDOW_PLACEMENT_DEBOUNCE_MS,
+            ))
+            .await;
+        let save_rt = rt.clone();
+        cx.background_executor()
+            .spawn(async move {
+                let _ = save_rt.settings().set_window_placement(placement);
+            })
+            .await;
+        let _ = weak.update(cx, |this, _| {
+            this.last_window_placement = Some(placement);
+            if this.pending_window_placement == Some(placement) {
+                this.pending_window_placement = None;
+            }
+        });
+    });
+    view.window_placement_save_task = Some(task);
 }

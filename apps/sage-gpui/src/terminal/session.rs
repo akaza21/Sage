@@ -14,7 +14,7 @@ use super::ansi::{SCROLLBACK_HISTORY, TermDimensions};
 use super::pty::{
     PtyChunk, PtyClient, SpawnedSession, spawn_output_reader, spawn_pty, terminate_spawned_session,
 };
-use super::registry::{CompleteSpawnOutcome, IDLE_BACKGROUND_REAP_MS, TerminalCapacityError};
+use super::registry::{CompleteSpawnOutcome, TerminalCapacityError};
 
 pub(super) struct TerminalTab {
     pub(super) label: String,
@@ -35,17 +35,15 @@ impl TerminalDock {
             return;
         };
         let active_key = scope.project.as_str().to_owned();
-        let now_ms = sage_core::time::now_millis().max(0) as u64;
-        self.reap_idle_background_sessions(&active_key, now_ms);
-        if matches!(
-            self.registry.can_spawn_for(&active_key),
-            Err(TerminalCapacityError::GlobalLimit)
-        ) {
-            self.evict_one_idle_background_session(&active_key, now_ms);
-        }
+        self.reap_exited_background_sessions(&active_key);
         let pending = match self.registry.begin_spawn(&scope, queued_command) {
             Ok(pending) => pending,
             Err(cap) => {
+                if cap == TerminalCapacityError::GlobalLimit
+                    && !self.registry.other_project_tabs(&active_key).is_empty()
+                {
+                    self.other_projects_menu_open = true;
+                }
                 let msg = cap.message().to_owned();
                 self.status_note = Some(msg.clone());
                 self.state.update(cx, |state, cx| {
@@ -164,8 +162,6 @@ impl TerminalDock {
                         match chunk {
                             PtyChunk::Bytes(bytes) => {
                                 tab.parser.advance(&mut tab.term, &bytes);
-                                let now_ms = sage_core::time::now_millis().max(0) as u64;
-                                this.registry.record_activity(tab_id, now_ms);
                             }
                             PtyChunk::Ended => {
                                 tab.ended = true;
@@ -195,8 +191,6 @@ impl TerminalDock {
                 _reader_task: reader_task,
             },
         );
-        let now_ms = sage_core::time::now_millis().max(0) as u64;
-        self.registry.record_activity(tab_id, now_ms);
         if project_id == self.active_project_key() {
             self.pending_focus = true;
         }
@@ -251,24 +245,11 @@ impl TerminalDock {
         cx.notify();
     }
 
-    pub(super) fn reap_idle_background_sessions(&mut self, active_key: &str, now_ms: u64) {
-        for tab_id in
-            self.registry
-                .reap_idle_background(active_key, now_ms, IDLE_BACKGROUND_REAP_MS)
-        {
+    pub(super) fn reap_exited_background_sessions(&mut self, active_key: &str) {
+        for tab_id in self.registry.reap_exited_background(active_key) {
             if let Some(tab) = self.sessions.remove(&tab_id) {
                 tab.pty.close();
             }
-        }
-    }
-
-    pub(super) fn evict_one_idle_background_session(&mut self, active_key: &str, now_ms: u64) {
-        if let Some(tab_id) = self
-            .registry
-            .evict_background_for_capacity(active_key, now_ms)
-            && let Some(tab) = self.sessions.remove(&tab_id)
-        {
-            tab.pty.close();
         }
     }
 

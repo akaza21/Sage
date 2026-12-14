@@ -60,8 +60,10 @@ pub(super) fn resolve_live_harness_turn_access(
     };
     let persisted_mode = session_override.or_else(|| draft_override.as_ref().map(|d| d.mode));
     let reg = grants();
-    let effective_mode =
-        persisted_mode.or_else(|| reg.lookup(key, project_id, chat_id).map(|(mode, _)| mode))?;
+    let effective_mode = reg
+        .lookup(key, project_id, chat_id)
+        .map(|(mode, _)| mode)
+        .or(persisted_mode)?;
 
     let binding_id = reg
         .lookup_binding(key, project_id, chat_id)
@@ -79,6 +81,20 @@ pub(super) fn resolve_live_harness_turn_access(
 }
 
 impl BackendRuntime {
+    /// Updates the in-memory live harness-turn access grant immediately on the caller thread
+    /// (zero I/O) so follow-up harness turns observe a lowered mode before async persistence completes.
+    pub fn update_live_chat_access_mode(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+        binding_id: Option<&str>,
+        mode: SessionAccessMode,
+    ) {
+        let key = Arc::as_ptr(&self.inner) as usize;
+        let binding = binding_id.filter(|b| !b.trim().is_empty());
+        grants().update_mode(key, project_id, chat_id, binding, mode);
+    }
+
     /// Persists the chat's live access mode and updates the in-memory harness-turn grant
     /// immediately so any harness-started follow-up turn observes the new (lowered) mode.
     pub fn set_chat_access_mode(
@@ -100,7 +116,16 @@ impl BackendRuntime {
         grants().update_mode(key, project_id, chat_id, resolved_binding.as_deref(), mode);
         if let Some((session_id, _)) = head {
             persist_session_access(&self.inner.settings, &session_id, mode)?;
-            let _ = self.inner.settings.clear_chat_draft_access(chat_id);
+            if self
+                .inner
+                .settings
+                .chat_draft_access(chat_id)
+                .ok()
+                .flatten()
+                .is_some()
+            {
+                let _ = self.inner.settings.clear_chat_draft_access(chat_id);
+            }
         } else if let Some(binding) = resolved_binding.as_deref() {
             self.inner.settings.set_chat_draft_access(
                 chat_id,
