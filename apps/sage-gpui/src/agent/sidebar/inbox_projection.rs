@@ -154,6 +154,14 @@ impl InboxBucketStabilizer {
         changed
     }
 
+    pub fn clear_pins(&mut self) {
+        self.pinned.clear();
+    }
+
+    pub fn invalidate_chat(&mut self, chat_id: &str) {
+        self.pinned.remove(chat_id);
+    }
+
     pub fn resolve(&mut self, chat_id: &str, live_bucket: InboxStatusBucket) -> InboxStatusBucket {
         let effective = if self.hovered {
             *self.pinned.entry(chat_id.to_owned()).or_insert(live_bucket)

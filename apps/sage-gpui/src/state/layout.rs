@@ -18,23 +18,90 @@ pub const AGENT_SPLIT_CENTER_MIN_PX: f32 = AGENT_SPLIT_CHAT_MIN_PX * 2.0;
 const RIGHT_INLINE_MIN_PX: f32 = 360.0;
 const RIGHT_DRAWER_MIN_PX: f32 = 420.0;
 const RIGHT_DRAWER_MAX_PX: f32 = 560.0;
-/// Bottom clearance reserved when the Agent right pane opens as a `FloatingDrawer` over split
-/// chats so the right chat's composer input and controls remain uncovered and usable (`S-90`).
-pub const FLOATING_DRAWER_COMPOSER_CLEARANCE_PX: f32 = 152.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum AgentRightPaneMode {
     Hidden,
     Expanded,
     Inline { width: f32 },
-    FloatingDrawer { width: f32 },
     OverlaySheet { width: f32 },
 }
 
-/// Pure viewport layout resolver for Agent mode's right pane:
-/// keeps the right pane docked inline (or a non-modal floating drawer when split at
-/// mid-desktop widths) so clicking/typing in split chats works uninterrupted, using a
-/// modal `OverlaySheet` scrim only when total viewport width is genuinely narrow.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AgentLayoutPlan {
+    pub show_split: bool,
+    pub right_mode: AgentRightPaneMode,
+}
+
+/// Pure viewport layout resolver for Agent mode (`S-71`, `S-90`, `S-99`):
+/// - Keeps both split chats (`>= 420px` each) + inline right pane (`>= 280px`) whenever they fit.
+/// - When two 420px chats + a 280px right pane don't fit, temporarily collapses the split to
+///   show the active chat + inline right pane (restoring the split when the pane closes) instead
+///   of overlaying a floating drawer that clips chats or covers composers.
+/// - Uses a modal `OverlaySheet` scrim only when total viewport width is genuinely narrow.
+pub fn resolve_agent_layout(
+    viewport_w: f32,
+    sidebar_w: f32,
+    splitter_w: f32,
+    right_open: bool,
+    right_expanded: bool,
+    has_split: bool,
+    preferred_right_w: f32,
+) -> AgentLayoutPlan {
+    let split_fits_viewport = has_split && viewport_w >= 1080.0;
+    if !right_open {
+        return AgentLayoutPlan {
+            show_split: split_fits_viewport,
+            right_mode: AgentRightPaneMode::Hidden,
+        };
+    }
+    if right_expanded && !split_fits_viewport {
+        return AgentLayoutPlan {
+            show_split: false,
+            right_mode: AgentRightPaneMode::Expanded,
+        };
+    }
+    if split_fits_viewport {
+        let avail_split =
+            viewport_w - sidebar_w - 8.0 - splitter_w * 3.0 - AGENT_SPLIT_CENTER_MIN_PX;
+        if avail_split >= AGENT_RIGHT_PANE_MIN_PX {
+            return AgentLayoutPlan {
+                show_split: true,
+                right_mode: AgentRightPaneMode::Inline {
+                    width: preferred_right_w.clamp(AGENT_RIGHT_PANE_MIN_PX, avail_split),
+                },
+            };
+        }
+        let avail_single = viewport_w - sidebar_w - 8.0 - splitter_w * 2.0 - AGENT_CENTER_MIN_PX;
+        if avail_single >= AGENT_RIGHT_PANE_MIN_PX {
+            return AgentLayoutPlan {
+                show_split: false,
+                right_mode: AgentRightPaneMode::Inline {
+                    width: preferred_right_w.clamp(AGENT_RIGHT_PANE_MIN_PX, avail_single),
+                },
+            };
+        }
+    } else {
+        let avail_single = viewport_w - sidebar_w - 8.0 - splitter_w * 2.0 - AGENT_CENTER_MIN_PX;
+        if viewport_w >= 1080.0 && avail_single >= RIGHT_INLINE_MIN_PX {
+            return AgentLayoutPlan {
+                show_split: false,
+                right_mode: AgentRightPaneMode::Inline {
+                    width: preferred_right_w.clamp(RIGHT_INLINE_MIN_PX, avail_single),
+                },
+            };
+        }
+    }
+    let max_sheet = (viewport_w - ICON_RAIL_PX - 20.0).max(280.0);
+    let width = preferred_right_w
+        .clamp(RIGHT_DRAWER_MIN_PX, RIGHT_DRAWER_MAX_PX)
+        .min(max_sheet);
+    AgentLayoutPlan {
+        show_split: false,
+        right_mode: AgentRightPaneMode::OverlaySheet { width },
+    }
+}
+
 pub fn resolve_agent_right_pane_mode(
     viewport_w: f32,
     sidebar_w: f32,
@@ -44,38 +111,16 @@ pub fn resolve_agent_right_pane_mode(
     has_split: bool,
     preferred_right_w: f32,
 ) -> AgentRightPaneMode {
-    if !right_open {
-        return AgentRightPaneMode::Hidden;
-    }
-    if right_expanded && !has_split {
-        return AgentRightPaneMode::Expanded;
-    }
-    let center_min = if has_split {
-        AGENT_SPLIT_CENTER_MIN_PX
-    } else {
-        AGENT_CENTER_MIN_PX
-    };
-    let splitters = if has_split { 3.0 } else { 2.0 };
-    let available_for_right = viewport_w - sidebar_w - 8.0 - splitter_w * splitters - center_min;
-    let inline_min = if has_split {
-        AGENT_RIGHT_PANE_MIN_PX
-    } else {
-        RIGHT_INLINE_MIN_PX
-    };
-    if viewport_w >= 1080.0 && available_for_right >= inline_min {
-        return AgentRightPaneMode::Inline {
-            width: preferred_right_w.clamp(inline_min, available_for_right),
-        };
-    }
-    let max_sheet = (viewport_w - ICON_RAIL_PX - 20.0).max(280.0);
-    let width = preferred_right_w
-        .clamp(RIGHT_DRAWER_MIN_PX, RIGHT_DRAWER_MAX_PX)
-        .min(max_sheet);
-    if has_split && viewport_w >= 1080.0 {
-        AgentRightPaneMode::FloatingDrawer { width }
-    } else {
-        AgentRightPaneMode::OverlaySheet { width }
-    }
+    resolve_agent_layout(
+        viewport_w,
+        sidebar_w,
+        splitter_w,
+        right_open,
+        right_expanded,
+        has_split,
+        preferred_right_w,
+    )
+    .right_mode
 }
 
 pub(super) struct InitialLayout {

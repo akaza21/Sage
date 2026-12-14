@@ -60,18 +60,18 @@ impl Render for ComposerView {
         } else {
             48.0
         };
-        let effective_split = s.split_chats.as_ref().filter(|_| vp_w >= 1080.0);
-        let split_active = effective_split.is_some();
-        let right_mode = crate::state::resolve_agent_right_pane_mode(
+        let layout_plan = crate::state::resolve_agent_layout(
             vp_w,
             sidebar_w,
             crate::shell::splitter::SPLITTER_WIDTH_PX,
             s.right_pane_open,
-            s.right_pane_open && s.right_pane_expanded && !split_active,
-            split_active,
+            s.right_pane_open && s.right_pane_expanded && s.split_chats.is_none(),
+            s.split_chats.is_some(),
             s.resolved_agent_right_pane_width(vp_w),
         );
-        let right_w = match right_mode {
+        let effective_split = s.split_chats.as_ref().filter(|_| layout_plan.show_split);
+        let split_active = effective_split.is_some();
+        let right_w = match layout_plan.right_mode {
             crate::state::AgentRightPaneMode::Inline { width } => width,
             _ => 0.0,
         };

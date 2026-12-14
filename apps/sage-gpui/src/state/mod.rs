@@ -55,8 +55,8 @@ pub use draft_ops::{
     resolve_default_agent_harness, resolve_default_model_for_harness,
 };
 pub use layout::{
-    AGENT_RIGHT_PANE_MIN_PX, AGENT_SPLIT_CENTER_MIN_PX, AGENT_SPLIT_CHAT_MIN_PX,
-    AgentRightPaneMode, FLOATING_DRAWER_COMPOSER_CLEARANCE_PX, resolve_agent_right_pane_mode,
+    AGENT_RIGHT_PANE_MIN_PX, AGENT_SPLIT_CENTER_MIN_PX, AGENT_SPLIT_CHAT_MIN_PX, AgentLayoutPlan,
+    AgentRightPaneMode, resolve_agent_layout, resolve_agent_right_pane_mode,
 };
 pub use navigation::prompt_open_project_folder;
 pub use overview_ops::extract_pending_github_pr_urls;
@@ -178,6 +178,7 @@ pub struct WorkbenchState {
     pub annotation_voice: AnnotationVoiceState,
     pub toasts: Vec<ToastMessage>,
     async_refresh: AsyncRefreshState,
+    pub(crate) split_temporarily_collapsed: std::cell::Cell<bool>,
     pub(super) next_chip_id: u64,
     pub(super) next_attach_id: u64,
     pub(super) next_queue_id: u64,
@@ -274,6 +275,7 @@ impl WorkbenchState {
             active_editor_tab_id: None,
             editor_rail_tab: EditorRailTab::Explorer,
             editor_review: EditorReviewState::default(),
+            split_temporarily_collapsed: std::cell::Cell::new(false),
             sidebar_collapsed: false,
             agent_sidebar_width: layout.agent_sidebar_width,
             agent_right_pane_width: None,

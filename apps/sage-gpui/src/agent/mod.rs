@@ -1,6 +1,6 @@
 //! Agent Mode GPUI seam: sidebar, bounded 1-2 split chat panes, composer, and right pane.
 
-pub mod chat_pane;
+pub(crate) mod chat_pane;
 mod composer;
 mod drag;
 mod error_banner;
@@ -20,17 +20,21 @@ use crate::shell::splitter::{
     SPLITTER_WIDTH_PX, SplitterDrag, SplitterKind, render_vertical_splitter,
     render_vertical_splitter_with_click,
 };
-use crate::state::{
-    AgentRightPaneMode, FLOATING_DRAWER_COMPOSER_CLEARANCE_PX, WorkbenchState,
-    resolve_agent_right_pane_mode,
-};
+use crate::state::{AgentRightPaneMode, WorkbenchState, resolve_agent_layout};
 use crate::theme::SagePalette;
 
 use self::chat_pane::ChatPane;
 pub use self::chat_pane::{
-    ApprovalOptionSpec, FollowBottomState, annotations, build_approval_options,
-    build_user_input_answers, display_prefs as transcript_display_prefs, error_format,
-    format as transcript_format, selectable_md,
+    ApprovalOptionSpec, CODE_BLOCK_BOTTOM_PADDING_PX, CODE_BLOCK_HEADER_CLEARANCE_PX,
+    CODE_BLOCK_HORIZONTAL_PADDING_PX, CodeBlockCornerColors, EarlierPageEntry, EarlierTurnsState,
+    FollowBottomState, LOAD_ERROR_BACKOFF_SECS, MAX_EARLIER_WINDOW_PAGES, MAX_FIND_PARSE_CACHE,
+    MAX_UNLOADED_NEWER_CURSORS, PendingScrollRestore, RenderedFindRegistry,
+    UnmountedFindParseCache, UserBubbleSegment, annotations, build_approval_options,
+    build_user_input_answers, chat_text_view_style, code_block_corner_colors,
+    compute_scroll_offset_after_top_change, count_loaded_turns_find_matches,
+    count_user_bubble_find_matches, display_prefs as transcript_display_prefs, error_format,
+    format as transcript_format, parse_user_bubble_segments, selectable_md,
+    should_reattach_live_for_activity,
 };
 pub use self::composer::dispatch::resolve_composer_slash_commands;
 pub use self::composer::{
@@ -68,6 +72,12 @@ impl ChatSlot {
 }
 
 pub(super) fn resolve_slot_chat_id(state: &WorkbenchState, slot: ChatSlot) -> Option<String> {
+    if state.split_temporarily_collapsed.get() {
+        return match slot {
+            ChatSlot::Primary => state.active_chat_id.clone(),
+            ChatSlot::Secondary => None,
+        };
+    }
     match (&state.split_chats, slot) {
         (Some(split), ChatSlot::Primary) => Some(split.primary_chat_id.clone()),
         (Some(split), ChatSlot::Secondary) => Some(split.secondary_chat_id.clone()),
@@ -174,19 +184,18 @@ impl Render for AgentView {
             self.finish_drag(cx);
         }
         let viewport_w = f32::from(window.viewport_size().width);
-        let narrow = viewport_w < 1080.0;
         let (
             palette,
             collapsed,
             panel_w,
             split_pct,
-            has_split,
+            persisted_split,
             right_open,
             right_expanded,
             right_w,
         ) = {
             let s = self.state.read(cx);
-            let split = s.split_chats.is_some() && !narrow;
+            let split = s.split_chats.is_some();
             let expanded = s.right_pane_open && s.right_pane_expanded && !split;
             let pct = s
                 .split_chats
@@ -213,15 +222,21 @@ impl Render for AgentView {
         } else {
             ICON_RAIL_PX + panel_w
         };
-        let right_mode = resolve_agent_right_pane_mode(
+        let layout_plan = resolve_agent_layout(
             viewport_w,
             sidebar_w,
             SPLITTER_WIDTH_PX,
             right_open,
             right_expanded,
-            has_split,
+            persisted_split,
             right_w,
         );
+        let has_split = layout_plan.show_split;
+        let right_mode = layout_plan.right_mode;
+        self.state
+            .read(cx)
+            .split_temporarily_collapsed
+            .set(persisted_split && !has_split);
         let joined_right = matches!(right_mode, AgentRightPaneMode::Inline { .. });
 
         let chat_card = |child: gpui::AnyElement| {
@@ -355,29 +370,6 @@ impl Render for AgentView {
             root = root.child(right_card);
         }
 
-        let drawer_card = |width: f32, bottom_px: f32| {
-            div()
-                .id("agent-right-drawer")
-                .absolute()
-                .top_0()
-                .bottom(px(bottom_px))
-                .right(px(8.0))
-                .w(px(width))
-                .rounded(px(10.0))
-                .bg(palette.card)
-                .border_1()
-                .border_color(palette.hairline_strong)
-                .shadow_lg()
-                .overflow_hidden()
-                .occlude()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(self.right_pane.clone())
-        };
-
-        if let AgentRightPaneMode::FloatingDrawer { width } = right_mode {
-            root = root.child(drawer_card(width, FLOATING_DRAWER_COMPOSER_CLEARANCE_PX));
-        }
-
         if let AgentRightPaneMode::OverlaySheet { width } = right_mode {
             let dismiss_st = self.state.clone();
             let scrim_alpha = if palette.is_dark { 0.48 } else { 0.24 };
@@ -391,7 +383,24 @@ impl Render for AgentView {
                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                         dismiss_st.update(cx, |s, cx| s.set_right_pane(false, false, cx));
                     })
-                    .child(drawer_card(width, 8.0)),
+                    .child(
+                        div()
+                            .id("agent-right-drawer")
+                            .absolute()
+                            .top_0()
+                            .bottom(px(8.0))
+                            .right(px(8.0))
+                            .w(px(width))
+                            .rounded(px(10.0))
+                            .bg(palette.card)
+                            .border_1()
+                            .border_color(palette.hairline_strong)
+                            .shadow_lg()
+                            .overflow_hidden()
+                            .occlude()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .child(self.right_pane.clone()),
+                    ),
             );
         }
 

@@ -63,8 +63,12 @@ impl AgentSidebar {
             .min_h_0()
             .w_full()
             .when(params.rail_tab == SidebarRailTab::Home, |d| {
-                d.on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                    if this.inbox_buckets.set_hovered(*hovered) {
+                d.on_hover(cx.listener(|this, hovered: &bool, window, cx| {
+                    let allow = *hovered
+                        && window.is_window_active()
+                        && this.read_marks_loaded
+                        && this.statuses_loaded;
+                    if this.inbox_buckets.set_hovered(allow) {
                         cx.notify();
                     }
                 }))

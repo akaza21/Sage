@@ -107,9 +107,8 @@ impl WorkbenchState {
                 }
                 None => None,
             };
-            if let Some(pref) = preferred_chat_id
-                && rail_ids.contains(pref.as_str())
-            {
+            let explicit_pref = preferred_chat_id.filter(|p| rail_ids.contains(p.as_str()));
+            if let Some(pref) = explicit_pref.clone() {
                 self.active_chat_id = Some(pref);
             }
             if self.active_chat_id.is_none()
@@ -125,6 +124,21 @@ impl WorkbenchState {
                     .find(|p| p.id == project.id)
                     .and_then(|p| p.rail_chats.first())
                     .map(|c| c.id.clone());
+            }
+            // S-94 invariant: whenever a split pair is active, `active_chat_id` must belong
+            // to that pair so panes, highlight, title bar, and sidebar logos always agree.
+            if let Some(split) = &mut self.split_chats {
+                let in_split = self.active_chat_id.as_deref().is_some_and(|cid| {
+                    cid == split.primary_chat_id || cid == split.secondary_chat_id
+                });
+                if !in_split {
+                    if let Some(pref) = explicit_pref {
+                        split.primary_chat_id = pref;
+                        let _ = self.runtime.settings().set_agent_chat_split(split.clone());
+                    } else {
+                        self.active_chat_id = Some(split.primary_chat_id.clone());
+                    }
+                }
             }
             self.ensure_nav_history_seeded();
         } else {

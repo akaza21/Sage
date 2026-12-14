@@ -1,0 +1,117 @@
+//! Immutable per-frame sidebar render snapshot captured from `WorkbenchState`.
+
+use std::collections::{HashMap, HashSet};
+
+use sage_acp_service::ProviderUsageSummaryDto;
+use sage_domain::chat::AgentChatSplit;
+use sage_domain::harness::{HarnessBrand, HarnessDefinition};
+use sage_domain::project::ProjectListItem;
+use sage_workbench_store::{ChatPullRequest, SidebarEnrichment};
+
+use crate::state::{SidebarRailTab, SidebarSortBy, WorkbenchState};
+use crate::theme::SagePalette;
+
+pub(super) struct SidebarSnapshot {
+    pub(super) palette: SagePalette,
+    pub(super) collapsed: bool,
+    pub(super) sidebar_width: f32,
+    pub(super) rail_tab: SidebarRailTab,
+    pub(super) sort_by: SidebarSortBy,
+    pub(super) show_timestamps: bool,
+    pub(super) show_badges: bool,
+    pub(super) enrichment: SidebarEnrichment,
+    pub(super) inbox_prefs: (&'static str, &'static str, &'static str, bool),
+    pub(super) device_name: String,
+    pub(super) done_tray_height: f32,
+    pub(super) projects: Vec<ProjectListItem>,
+    pub(super) unscoped_chats: Vec<ProjectListItem>,
+    pub(super) harnesses: Vec<HarnessDefinition>,
+    pub(super) chat_brands: HashMap<String, HarnessBrand>,
+    pub(super) chat_diff_stats: HashMap<String, (u64, u64)>,
+    pub(super) active_project_branch: Option<(String, String)>,
+    pub(super) provider_usage: Option<ProviderUsageSummaryDto>,
+    pub(super) pull_requests: HashMap<String, Vec<ChatPullRequest>>,
+    pub(super) active_cid: Option<String>,
+    pub(super) split_pair: Option<AgentChatSplit>,
+    pub(super) done_ids: HashSet<String>,
+    pub(super) has_overlay: bool,
+}
+
+impl SidebarSnapshot {
+    pub(super) fn capture(state: &WorkbenchState) -> Self {
+        let flat_changes = state.flattened_repo_changes();
+        let brand_for_harness = |hid: &str| {
+            state
+                .harnesses
+                .iter()
+                .find(|h| h.id == hid || h.binding_id.as_deref() == Some(hid))
+                .and_then(|h| h.brand)
+        };
+        let mut chat_brands: HashMap<String, HarnessBrand> = state
+            .chat_pages
+            .iter()
+            .filter_map(|(cid, loaded)| {
+                let bid = loaded.page.sessions.as_slice().last()?.binding_id.as_str();
+                Some((cid.clone(), brand_for_harness(bid)?))
+            })
+            .collect();
+        let has_binding: HashSet<&str> = state
+            .projects
+            .iter()
+            .chain(state.unscoped_chats.iter())
+            .flat_map(|p| p.rail_chats.iter())
+            .filter(|c| c.last_binding_id.is_some())
+            .map(|c| c.id.as_str())
+            .collect();
+        for (cid, sel) in &state.chat_selections {
+            if !chat_brands.contains_key(cid)
+                && !has_binding.contains(cid.as_str())
+                && let Some(hid) = sel.harness_id.as_deref()
+                && let Some(brand) = brand_for_harness(hid)
+            {
+                chat_brands.insert(cid.clone(), brand);
+            }
+        }
+        Self {
+            palette: state.palette(),
+            collapsed: state.sidebar_collapsed,
+            sidebar_width: state.agent_sidebar_width,
+            rail_tab: state.sidebar_rail_tab,
+            sort_by: state.sidebar_sort_by,
+            show_timestamps: state.sidebar_show_timestamps,
+            show_badges: state.sidebar_show_badges,
+            enrichment: state.sidebar_enrichment,
+            inbox_prefs: state.sidebar_inbox_prefs(),
+            device_name: state.local_device_name().to_owned(),
+            done_tray_height: state.done_tray_height,
+            projects: state.projects.clone(),
+            unscoped_chats: state.unscoped_chats.clone(),
+            harnesses: state.harnesses.clone(),
+            chat_brands,
+            chat_diff_stats: state
+                .chat_pages
+                .iter()
+                .filter_map(|(cid, loaded)| {
+                    let pid = loaded.view.project_id.as_str();
+                    let files = crate::state::chat_edited_files(pid, loaded, false, &flat_changes);
+                    let add: u64 = files.iter().filter_map(|f| f.additions).sum();
+                    let del: u64 = files.iter().filter_map(|f| f.deletions).sum();
+                    (add > 0 || del > 0).then(|| (cid.clone(), (add, del)))
+                })
+                .collect(),
+            active_project_branch: state.active_project.as_ref().and_then(|proj| {
+                let branch =
+                    state.repositories.roots.iter().find_map(|r| {
+                        r.branch.as_deref().map(str::trim).filter(|b| !b.is_empty())
+                    })?;
+                Some((proj.id.clone(), branch.to_owned()))
+            }),
+            provider_usage: state.provider_usage.clone(),
+            pull_requests: state.chat_pull_requests.clone(),
+            active_cid: state.active_chat_id.clone(),
+            split_pair: state.split_chats.clone(),
+            done_ids: state.done_chat_ids.clone(),
+            has_overlay: state.overlay.is_some(),
+        }
+    }
+}

@@ -17,6 +17,7 @@ mod project_menu;
 mod rail;
 mod row_actions;
 mod rows;
+mod snapshot;
 mod state_ops;
 mod usage_bars;
 mod usage_popover;
@@ -82,6 +83,8 @@ pub(super) struct AgentSidebar {
     open_popover: Option<SidebarPopover>,
     pub(super) rail_statuses: HashMap<String, ChatRailStatusViewModel>,
     pub(super) read_marks: HashMap<String, i64>,
+    pub(super) read_marks_loaded: bool,
+    pub(super) statuses_loaded: bool,
     pub(super) chat_created_at: HashMap<String, i64>,
     pub(super) project_branches: HashMap<String, String>,
     pub(super) pinned_apps: Vec<PinnedAppRecord>,
@@ -116,8 +119,20 @@ impl AgentSidebar {
             last_overlay,
             last_rail_tab,
             last_active_cid,
+            initial_read_marks,
+            read_marks_loaded,
         ) = {
             let s = state.read(cx);
+            let (marks, loaded) = match s.runtime.settings().chat_read_marks() {
+                Ok(m) => (
+                    m.marks
+                        .into_iter()
+                        .map(|r| (r.chat_id, r.read_through))
+                        .collect(),
+                    true,
+                ),
+                Err(_) => (HashMap::new(), false),
+            };
             (
                 s.rail_revision,
                 s.pinned_apps_rev,
@@ -126,6 +141,8 @@ impl AgentSidebar {
                 s.overlay,
                 s.sidebar_rail_tab,
                 s.active_chat_id.clone(),
+                marks,
+                loaded,
             )
         };
 
@@ -168,7 +185,9 @@ impl AgentSidebar {
             drag_done_tray_height: None,
             open_popover: None,
             rail_statuses: HashMap::new(),
-            read_marks: HashMap::new(),
+            read_marks: initial_read_marks,
+            read_marks_loaded,
+            statuses_loaded: false,
             chat_created_at: HashMap::new(),
             project_branches: HashMap::new(),
             pinned_apps: Vec::new(),
@@ -195,6 +214,9 @@ impl Render for AgentSidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.dragging_done_tray && !cx.has_active_drag() {
             self.finish_done_tray_drag(cx);
+        }
+        if !window.is_window_active() {
+            self.inbox_buckets.reset();
         }
         let this_entity = cx.entity();
         let snap = SidebarSnapshot::capture(self.state.read(cx));
