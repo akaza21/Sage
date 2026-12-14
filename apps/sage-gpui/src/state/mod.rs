@@ -43,7 +43,8 @@ use crate::runtime::BackendRuntime;
 use crate::theme::DarkThemePreset;
 
 pub use changes::{
-    chat_edited_files, git_status_is_staged, git_status_is_unstaged, git_status_letter,
+    GitStatusTone, chat_edited_files, git_status_badge, git_status_badge_for_field,
+    git_status_is_staged, git_status_is_unstaged, git_status_letter,
 };
 pub use clipboard::{ClipboardPastePayload, classify_clipboard_paste};
 pub use composer::{

@@ -16,6 +16,7 @@ pub(crate) mod validation;
 pub(crate) mod version_probe;
 pub(crate) mod windows_claude;
 
+pub use candidates::find_local_executable_in_path;
 pub use claude::cached_sha256_file;
 #[cfg(any(test, feature = "test-support"))]
 pub use display_versions::enrich_installed_harness_versions;

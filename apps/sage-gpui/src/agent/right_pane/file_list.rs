@@ -1,7 +1,7 @@
 //! Changed-file list rail and Git status badge for the `Changes` lens (`R01`).
 
 use gpui::{
-    AnyElement, Context, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
+    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
 use gpui_component::scroll::ScrollableElement as _;
@@ -35,7 +35,8 @@ pub(super) fn render_file_list(
 
     for (idx, ch) in changes.iter().enumerate() {
         let (name, dir) = split_path(&ch.resource.relative_path);
-        let (badge, badge_fg) = status_badge(&ch.worktree_status, &ch.index_status, p);
+        let (badge, tone) = crate::state::git_status_badge(&ch.worktree_status, &ch.index_status);
+        let badge_fg = tone.color(p);
         let ent = cx.entity();
         rail = rail.child(
             h_flex()
@@ -111,15 +112,4 @@ pub(super) fn render_file_list(
         );
     }
     rail.into_any_element()
-}
-
-fn status_badge(worktree: &str, index: &str, p: &SagePalette) -> (&'static str, Hsla) {
-    let letter = crate::state::git_status_letter(worktree, index);
-    let color = match letter {
-        "A" => p.success,
-        "D" | "U" => p.danger,
-        "R" | "C" => p.accent,
-        _ => p.warning,
-    };
-    (letter, color)
 }

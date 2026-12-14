@@ -1,14 +1,14 @@
 use std::{
     collections::{HashMap, HashSet},
     ffi::OsStr,
-    path::PathBuf,
+    path::{Component, Path, PathBuf},
 };
 
 use super::{
     DiscoverySource, InstallLayout, KNOWN_INSTALL_ROOT_CAP, KnownHarnessSpec,
     validation::{
         authentic_harness_file, basename_matches, expected_basenames, is_local_probe_root,
-        resolve_local_dir, validate_override_file,
+        resolve_local_dir, resolve_local_file, validate_override_file,
     },
 };
 
@@ -191,6 +191,32 @@ pub(crate) fn select_spec_candidates(
     #[cfg(not(any(unix, windows)))]
     let _ = native_claude;
     out
+}
+
+/// Resolves `name` (plus `.exe`/`.cmd`/`.bat` on Windows) strictly within local, non-UNC `PATH`
+/// directories, verifying both each directory and the resolved executable stay on local storage.
+pub fn find_local_executable_in_path(name: &str, path_var: Option<&OsStr>) -> Option<PathBuf> {
+    if name.is_empty()
+        || name.contains(['/', '\\', '\0'])
+        || Path::new(name)
+            .components()
+            .any(|component| !matches!(component, Component::Normal(_)))
+    {
+        return None;
+    }
+    #[cfg(windows)]
+    let names = [
+        format!("{name}.exe"),
+        format!("{name}.cmd"),
+        format!("{name}.bat"),
+        name.to_owned(),
+    ];
+    #[cfg(not(windows))]
+    let names = [name.to_owned()];
+    path_roots_from(path_var)
+        .into_iter()
+        .flat_map(|dir| names.iter().map(move |file| dir.join(file)))
+        .find_map(|candidate| resolve_local_file(&candidate))
 }
 
 pub(crate) fn path_candidates_for_basename(expected_basename: &str) -> Vec<PathBuf> {

@@ -11,8 +11,10 @@ use std::sync::atomic::{Ordering, compiler_fence};
 use std::time::{Duration, Instant};
 
 use sage_browser::{BwListItem, OpFieldValue, OpListItem, PasswordSecret, RbwRawItem};
+#[cfg(unix)]
+use sage_process::process_group::{self, ProcessGroup};
 #[cfg(windows)]
-use sage_process::job::JobBoundary;
+use sage_process::process_tree::ProcessTree;
 use url::Url;
 
 const CLI_TIMEOUT: Duration = Duration::from_secs(5);
@@ -171,43 +173,30 @@ fn read_bounded_wiped(mut reader: impl Read) -> WipeBytes {
 }
 
 pub(super) fn find_binary_on_path(name: &str) -> Option<PathBuf> {
-    let path_var = std::env::var_os("PATH")?;
-    #[cfg(windows)]
-    let names = [
-        format!("{name}.exe"),
-        format!("{name}.cmd"),
-        format!("{name}.bat"),
-        name.to_owned(),
-    ];
-    #[cfg(not(windows))]
-    let names = [name.to_owned()];
-    std::env::split_paths(&path_var)
-        .filter(|dir| dir.is_absolute())
-        .flat_map(|dir| names.iter().map(move |file| dir.join(file)))
-        .find(|full| full.is_file())
+    sage_acp_core::find_local_executable_in_path(name, std::env::var_os("PATH").as_deref())
 }
 
 struct ChildGuard {
     child: Child,
     #[cfg(windows)]
-    job: Option<JobBoundary>,
+    tree: Option<ProcessTree>,
+    #[cfg(unix)]
+    group: Option<ProcessGroup>,
     reaped: bool,
 }
 
 impl ChildGuard {
     fn terminate(&mut self) {
         #[cfg(windows)]
-        if let Some(job) = self.job.take() {
-            let _ = job.terminate();
+        if let Some(tree) = self.tree.take() {
+            let _ = tree.terminate();
+            tree.close();
         }
         #[cfg(unix)]
         if !self.reaped
-            && let Ok(pgid) = libc::pid_t::try_from(self.child.id())
-            && pgid > 0
+            && let Some(group) = self.group.take()
         {
-            // SAFETY: Child was spawned in its own process group (`process_group(0)`)
-            // and has not yet been reaped, so `pgid` belongs exclusively to this tree.
-            unsafe { libc::killpg(pgid, libc::SIGKILL) };
+            let _ = group.terminate();
         }
         if !self.reaped {
             let _ = (self.child.kill(), self.child.wait());
@@ -233,31 +222,28 @@ fn run_cli_bounded(binary: &Path, args: &[&str]) -> Result<WipeBytes, String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt as _;
-        cmd.creation_flags(0x0800_0000);
+        cmd.creation_flags(
+            sage_process::console::CREATION_FLAGS | sage_process::process_tree::CREATION_FLAGS,
+        );
     }
     #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt as _;
-        cmd.process_group(0);
-    }
+    process_group::isolate(&mut cmd);
     let child = cmd
         .spawn()
         .map_err(|_| "Failed to launch password manager CLI.".to_owned())?;
     let mut guard = ChildGuard {
+        #[cfg(unix)]
+        group: ProcessGroup::led_by(child.id()).ok(),
         child,
         #[cfg(windows)]
-        job: None,
+        tree: None,
         reaped: false,
     };
     #[cfg(windows)]
     {
-        use std::os::windows::io::AsRawHandle as _;
-        let job = JobBoundary::create(32)
-            .map_err(|_| "Failed to create password manager job boundary.".to_owned())?;
-        // SAFETY: `guard.child` is a live owned process handle valid for this call.
-        unsafe { job.assign(guard.child.as_raw_handle()) }
+        let tree = ProcessTree::contain_blocking(&guard.child)
             .map_err(|_| "Failed to contain password manager CLI process.".to_owned())?;
-        guard.job = Some(job);
+        guard.tree = Some(tree);
     }
     let stdout = guard.child.stdout.take().ok_or("CLI stdout unavailable.")?;
     let reader = std::thread::Builder::new()

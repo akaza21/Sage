@@ -2596,20 +2596,74 @@ fn multi_project_switch_syncs_acp_notifier_and_shown_chat_visibility() {
 #[gpui::test]
 fn step_0_to_100_selections_git_status_and_persisted_prefs_contract(cx: &mut TestAppContext) {
     use sage_acp_protocol::access_mode::SessionAccessMode;
-    use sage_gpui::state::{git_status_is_staged, git_status_is_unstaged, git_status_letter};
+    use sage_gpui::state::{
+        GitStatusTone, git_status_badge, git_status_badge_for_field, git_status_is_staged,
+        git_status_is_unstaged, git_status_letter,
+    };
     use sage_workbench_store::{
         AgentRailOrdering, AgentRailOrganize, AgentRailView, NewChatDefaults,
     };
 
-    // Contract 1: `sage-git` word-status classification maps staged/unstaged/badge consistently.
-    for (worktree, index, want_staged, want_unstaged, want_letter) in [
-        ("unchanged", "added", true, false, "A"),
-        ("modified", "unchanged", false, true, "M"),
-        ("untracked", "untracked", false, true, "A"),
-        ("modified", "modified", true, true, "M"),
-        ("deleted", "unchanged", false, true, "D"),
-        ("unchanged", "renamed", true, false, "R"),
-        ("conflicted", "conflicted", true, true, "U"),
+    // Contract 1: `sage-git` word-status classification maps staged/unstaged/badge+tone consistently
+    // across both Agent Changes and Editor Source Control (`U` green = untracked, `!` red = conflicted).
+    for (worktree, index, want_staged, want_unstaged, want_letter, want_tone) in [
+        (
+            "unchanged",
+            "added",
+            true,
+            false,
+            "A",
+            GitStatusTone::Success,
+        ),
+        (
+            "modified",
+            "unchanged",
+            false,
+            true,
+            "M",
+            GitStatusTone::Warning,
+        ),
+        (
+            "untracked",
+            "untracked",
+            false,
+            true,
+            "U",
+            GitStatusTone::Success,
+        ),
+        ("??", "unchanged", false, true, "U", GitStatusTone::Success),
+        (
+            "modified",
+            "modified",
+            true,
+            true,
+            "M",
+            GitStatusTone::Warning,
+        ),
+        (
+            "deleted",
+            "unchanged",
+            false,
+            true,
+            "D",
+            GitStatusTone::Danger,
+        ),
+        (
+            "unchanged",
+            "renamed",
+            true,
+            false,
+            "R",
+            GitStatusTone::Accent,
+        ),
+        (
+            "conflicted",
+            "conflicted",
+            true,
+            true,
+            "!",
+            GitStatusTone::Danger,
+        ),
     ] {
         assert_eq!(git_status_is_staged(index), want_staged, "staged {index}");
         assert_eq!(
@@ -2618,11 +2672,24 @@ fn step_0_to_100_selections_git_status_and_persisted_prefs_contract(cx: &mut Tes
             "unstaged {worktree}"
         );
         assert_eq!(
+            git_status_badge(worktree, index),
+            (want_letter, want_tone),
+            "badge {worktree}/{index}"
+        );
+        assert_eq!(
             git_status_letter(worktree, index),
             want_letter,
             "letter {worktree}/{index}"
         );
     }
+    assert_eq!(
+        git_status_badge_for_field("untracked"),
+        ("U", GitStatusTone::Success)
+    );
+    assert_eq!(
+        git_status_badge_for_field("conflicted"),
+        ("!", GitStatusTone::Danger)
+    );
 
     // Contract 2: Per-chat harness/model/effort/access selections stay isolated across split chats,
     // and split cleanup persists when a split chat is removed.

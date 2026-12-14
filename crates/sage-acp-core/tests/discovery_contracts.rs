@@ -228,3 +228,41 @@ fn multi_candidate_path_fallback_and_cache_retention_contract() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn local_path_lookup_rejects_unc_and_traversal_while_resolving_local_binary() {
+    use sage_acp_core::find_local_executable_in_path;
+
+    let root = temp_dir("local-path-vault");
+    let local_bin = root.join("bin");
+    fs::create_dir_all(&local_bin).unwrap();
+    #[cfg(windows)]
+    let shim = local_bin.join("op.cmd");
+    #[cfg(not(windows))]
+    let shim = local_bin.join("op");
+    fs::write(&shim, "ok").unwrap();
+
+    // UNC / network / relative PATH entries never resolve; local fallback still resolves.
+    let unc_only = std::env::join_paths([std::path::Path::new(r"\\evil-host\share\bin")]).unwrap();
+    assert_eq!(find_local_executable_in_path("op", Some(&unc_only)), None);
+    let rel_only = std::env::join_paths([std::path::Path::new("relative-bin")]).unwrap();
+    assert_eq!(find_local_executable_in_path("op", Some(&rel_only)), None);
+
+    let mixed = std::env::join_paths([
+        std::path::Path::new(r"\\evil-host\share\bin"),
+        local_bin.as_path(),
+    ])
+    .unwrap();
+    assert_eq!(
+        find_local_executable_in_path("op", Some(&mixed)),
+        Some(shim.canonicalize().unwrap())
+    );
+    for bad_name in ["", "../op", r"sub\op", "sub/op", "."] {
+        assert_eq!(
+            find_local_executable_in_path(bad_name, Some(&mixed)),
+            None,
+            "must reject non-basename {bad_name:?}"
+        );
+    }
+    let _ = fs::remove_dir_all(&root);
+}

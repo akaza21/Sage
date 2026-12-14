@@ -248,19 +248,6 @@ pub fn admit_local_branch_name(name: &str) -> bool {
     })
 }
 
-pub fn status_badge_for_field(status: &str) -> &'static str {
-    match status.trim().to_ascii_lowercase().as_str() {
-        "conflicted" => "!",
-        "added" | "a" => "A",
-        "deleted" | "d" => "D",
-        "renamed" | "r" => "R",
-        "copied" | "c" => "C",
-        "untracked" | "?" | "??" => "U",
-        "modified" | "typechanged" | "m" => "M",
-        _ => "M",
-    }
-}
-
 pub fn root_display_labels(roots: &[ProjectRootSummary]) -> HashMap<String, String> {
     let mut counts: HashMap<&str, usize> = HashMap::new();
     for r in roots {

@@ -3,12 +3,34 @@
 
 use std::collections::HashSet;
 
+use gpui::Hsla;
 use sage_acp_protocol::intent::SafeResourceLocation;
 use sage_acp_store::{FileOperation, ItemContent, ToolPresentation};
 use sage_domain::repository::FileChange;
 use sage_domain::resource::ResourceRef;
 
+use crate::theme::SagePalette;
+
 use super::LoadedChat;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GitStatusTone {
+    Success,
+    Danger,
+    Accent,
+    Warning,
+}
+
+impl GitStatusTone {
+    pub fn color(self, p: &SagePalette) -> Hsla {
+        match self {
+            Self::Success => p.success,
+            Self::Danger => p.danger,
+            Self::Accent => p.accent_text,
+            Self::Warning => p.warning,
+        }
+    }
+}
 
 /// True when a `sage-git` `index_status` represents a staged change (not empty, `"unchanged"`, `"untracked"`, or `"?"`).
 pub fn git_status_is_staged(index_status: &str) -> bool {
@@ -26,23 +48,39 @@ pub fn git_status_is_unstaged(worktree_status: &str) -> bool {
     !s.is_empty() && !s.eq_ignore_ascii_case("unchanged")
 }
 
-/// Normalizes a `sage-git` word or single-letter status into a single-letter Git badge (`A`/`D`/`R`/`M`/`C`/`U`).
-pub fn git_status_letter(worktree_status: &str, index_status: &str) -> &'static str {
+/// Maps a single `sage-git` word or porcelain status field to the shared Git badge letter and tone:
+/// `U` (green) = untracked, `A` (green) = added, `D` (red) = deleted, `!` (red) = conflicted,
+/// `R`/`C` (accent) = renamed/copied, `M` (warning) = modified.
+pub fn git_status_badge_for_field(status: &str) -> (&'static str, GitStatusTone) {
+    match status.trim().to_ascii_lowercase().as_str() {
+        "conflicted" | "u" | "!" => ("!", GitStatusTone::Danger),
+        "added" | "a" => ("A", GitStatusTone::Success),
+        "deleted" | "d" => ("D", GitStatusTone::Danger),
+        "renamed" | "r" => ("R", GitStatusTone::Accent),
+        "copied" | "c" => ("C", GitStatusTone::Accent),
+        "untracked" | "?" | "??" => ("U", GitStatusTone::Success),
+        _ => ("M", GitStatusTone::Warning),
+    }
+}
+
+/// Normalizes a `(worktree_status, index_status)` pair to the shared Git badge letter and tone.
+pub fn git_status_badge(
+    worktree_status: &str,
+    index_status: &str,
+) -> (&'static str, GitStatusTone) {
     let pick = if git_status_is_unstaged(worktree_status) {
-        worktree_status.trim()
+        worktree_status
     } else if git_status_is_staged(index_status) {
-        index_status.trim()
+        index_status
     } else {
         ""
     };
-    match pick.to_ascii_lowercase().as_str() {
-        "a" | "added" | "?" | "??" | "untracked" => "A",
-        "d" | "deleted" => "D",
-        "r" | "renamed" => "R",
-        "c" | "copied" => "C",
-        "u" | "conflicted" => "U",
-        _ => "M",
-    }
+    git_status_badge_for_field(pick)
+}
+
+/// Normalizes a `sage-git` word or single-letter status into the shared Git badge letter (`A`/`D`/`R`/`C`/`M`/`U`/`!`).
+pub fn git_status_letter(worktree_status: &str, index_status: &str) -> &'static str {
+    git_status_badge(worktree_status, index_status).0
 }
 
 /// Extracts file changes strictly edited by `loaded`'s turns (never repo-wide).

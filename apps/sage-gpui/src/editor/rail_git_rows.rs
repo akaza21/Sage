@@ -8,9 +8,10 @@ use sage_domain::repository::FileChange;
 use sage_domain::resource::ResourceRef;
 use sage_git::diff::GitDiffScope;
 
+use crate::state::{GitStatusTone, git_status_badge_for_field};
 use crate::theme::SagePalette;
 
-use super::git_rules::{is_safe_discard, status_badge_for_field};
+use super::git_rules::is_safe_discard;
 use super::rail::{EditorRail, EditorRailEvent};
 use super::rail_git::{GitRailState, discard_key};
 
@@ -42,19 +43,14 @@ pub(super) fn render_change_row(
     let key = format!("{group_key}:{}", discard_key(&ch.resource));
     let confirming = git.confirm_discard.as_deref() == Some(key.as_str());
     let is_active = active_res == Some(&ch.resource);
-    let badge = match kind {
-        ChangeGroupKind::Conflicts => "!",
-        ChangeGroupKind::Staged => status_badge_for_field(&ch.index_status),
+    let (badge, tone) = match kind {
+        ChangeGroupKind::Conflicts => ("!", GitStatusTone::Danger),
+        ChangeGroupKind::Staged => git_status_badge_for_field(&ch.index_status),
         ChangeGroupKind::UnstagedTracked | ChangeGroupKind::Untracked => {
-            status_badge_for_field(&ch.worktree_status)
+            git_status_badge_for_field(&ch.worktree_status)
         }
     };
-    let badge_color = match badge {
-        "A" | "U" => p.success,
-        "D" | "!" => p.danger,
-        "R" | "C" => p.accent_text,
-        _ => p.warning,
-    };
+    let badge_color = tone.color(&p);
     let (name, dir) = ch
         .resource
         .relative_path

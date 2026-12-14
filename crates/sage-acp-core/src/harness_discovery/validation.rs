@@ -182,7 +182,7 @@ pub(crate) fn resolve_local_dir(dir: &Path) -> Option<PathBuf> {
     Some(canonical)
 }
 
-fn resolve_local_file(path: &Path) -> Option<PathBuf> {
+pub(crate) fn resolve_local_file(path: &Path) -> Option<PathBuf> {
     if path.as_os_str().is_empty()
         || path_native_bytes(path.as_os_str()) > PATH_BYTES_MAX
         || has_aliased_segment(path)
