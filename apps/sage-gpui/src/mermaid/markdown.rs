@@ -176,6 +176,7 @@ pub struct SegmentedFindCtx<'a> {
     pub query: Option<&'a str>,
     pub active_seg: Option<usize>,
     pub active_occurrence: Option<usize>,
+    pub jump_nonce: u64,
     pub scroll_handle: ScrollHandle,
 }
 
@@ -211,6 +212,7 @@ pub fn render_markdown_with_mermaid(
                             fctx.active_occurrence
                                 .filter(|_| fctx.active_seg == Some(idx)),
                         )
+                        .find_jump_nonce(fctx.jump_nonce)
                         .reveal_in(fctx.scroll_handle.clone());
                 }
                 let d = div().w_full().text_size(px(14.0)).line_height(px(23.0));

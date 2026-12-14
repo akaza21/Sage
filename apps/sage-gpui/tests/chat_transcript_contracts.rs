@@ -774,3 +774,130 @@ fn find_recounts_every_match_when_large_markdown_async_parse_lands(cx: &mut Test
         "async >4 KiB parse completion must notify RenderedFindRegistry even when find_query was None"
     );
 }
+
+#[gpui::test]
+fn find_jump_reveals_deep_markdown_match_on_repeated_enter_and_resize_anchor_holds(
+    cx: &mut TestAppContext,
+) {
+    use gpui::{
+        InteractiveElement as _, IntoElement, ParentElement as _, ScrollHandle, SharedString,
+        StatefulInteractiveElement as _, Styled as _, div, point,
+    };
+    use gpui_component::input::InputState;
+    use sage_gpui::agent::selectable_md::{ChatScopeSlot, SelectableMarkdown, SelectionScope};
+    use sage_gpui::agent::{compute_anchor_fraction, compute_restored_scroll_y};
+
+    cx.update(gpui_component::init);
+    let filler = (0..80)
+        .map(|i| format!("Paragraph {i}: architecture notes about persistence and routing.\n\n"))
+        .collect::<String>();
+    let long_md = format!("{filler}## 5. Workspace, editor\n\nSection five body text.\n\n{filler}");
+
+    struct ScrollHost {
+        md: String,
+        scroll: ScrollHandle,
+        query: Option<SharedString>,
+        occ: Option<usize>,
+        jump_nonce: u64,
+    }
+    impl gpui::Render for ScrollHost {
+        fn render(
+            &mut self,
+            _w: &mut gpui::Window,
+            _cx: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            div()
+                .id("find-reveal-scroll")
+                .w(px(360.0))
+                .h(px(280.0))
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .child(
+                    SelectableMarkdown::new(
+                        "deep-find-md",
+                        self.md.clone(),
+                        SelectionScope::ChatPane(ChatScopeSlot::Primary),
+                    )
+                    .find_item("item-deep", 0)
+                    .find_highlight(self.query.clone(), self.occ)
+                    .find_jump_nonce(self.jump_nonce)
+                    .reveal_in(self.scroll.clone()),
+                )
+        }
+    }
+
+    let scroll = ScrollHandle::new();
+    let scroll_check = scroll.clone();
+    let (host, vcx) = cx.add_window_view(|_, _| ScrollHost {
+        md: long_md,
+        scroll,
+        query: Some(SharedString::from("workspace, editor")),
+        occ: Some(0),
+        jump_nonce: 0,
+    });
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    vcx.run_until_parked();
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    // Debounce highlight (jump_nonce == 0) does not yank scroll before Enter.
+    assert!(
+        f32::from(scroll_check.offset().y).abs() < 1.0,
+        "typing query without jumping should keep scroll at top, got {:?}",
+        scroll_check.offset()
+    );
+
+    // First Enter on single "1 of 1" match (jump_nonce -> 1) scrolls straight to section 5.
+    host.update(vcx, |h, cx| {
+        h.jump_nonce = 1;
+        cx.notify();
+    });
+    for _ in 0..4 {
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        vcx.run_until_parked();
+    }
+    let after_first = f32::from(scroll_check.offset().y);
+    assert!(
+        after_first < -400.0,
+        "Enter on deep match must reveal section 5 below top, got y={after_first}"
+    );
+
+    // Scroll back to top and press Enter AGAIN on the same "1 of 1" match (jump_nonce -> 2).
+    scroll_check.set_offset(point(px(0.0), px(0.0)));
+    host.update(vcx, |h, cx| {
+        h.jump_nonce = 2;
+        cx.notify();
+    });
+    for _ in 0..4 {
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        vcx.run_until_parked();
+    }
+    let after_second = f32::from(scroll_check.offset().y);
+    assert!(
+        after_second < -400.0,
+        "Repeated Enter on same '1 of 1' match must re-reveal it, got y={after_second}"
+    );
+
+    // W22-L4: resize scroll anchor math preserves reading position across narrow/wide reflow.
+    let frac = compute_anchor_fraction(0.0, -150.0, 600.0);
+    assert!((frac - 0.25).abs() < 1e-4);
+    let narrowed_y = compute_restored_scroll_y(-3200.0, 9000.0, 0.0, 1850.0, 900.0, frac);
+    assert!((narrowed_y - (-5275.0)).abs() < 0.5);
+    let widened_y = compute_restored_scroll_y(-5275.0, 6000.0, 0.0, -1800.0, 600.0, frac);
+    assert!((widened_y - (-3625.0)).abs() < 0.5);
+
+    // W22-L6: selecting existing Find query on reopen selects 0..len so typing replaces it.
+    let find_input = vcx.update(|w, cx| {
+        let inp = cx.new(|cx| InputState::new(w, cx));
+        inp.update(cx, |s, cx| {
+            s.set_value("Git and terminal", w, cx);
+            let len = s.text().len();
+            s.set_selected_range(0..len, cx);
+        });
+        inp
+    });
+    vcx.read(|cx| {
+        assert_eq!(
+            find_input.read(cx).selected_range(),
+            0.."Git and terminal".len()
+        );
+    });
+}

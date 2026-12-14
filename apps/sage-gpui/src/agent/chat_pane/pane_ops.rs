@@ -164,11 +164,13 @@ impl ChatPane {
         self.find_temp_expanded_turn = None;
         self.find_saved_scroll = None;
         self.find_has_jumped = false;
+        self.find_jump_nonce = 0;
         self.find_debounce_task = None;
         self.find_debounced_query.clear();
         self.last_live_turn_id = None;
         self.had_pending_send = false;
         self.scroll_turn_offset = 0;
+        self.resize_anchor.clear();
         self.question_choices.clear();
         self.question_inputs.clear();
         self.question_input_subs.clear();
@@ -267,27 +269,41 @@ impl ChatPane {
 
     fn jump_to_current_find_match(&mut self, cx: &mut Context<Self>) {
         if let Some(found) = self.find_matches.get(self.find_match_idx).copied() {
-            self.temp_expand_turn_for_find_match(found.turn_idx, cx);
+            self.temp_expand_turn_for_find_match(found, cx);
             self.follow_bottom.pause();
-            self.scroll_handle
-                .scroll_to_item(found.turn_idx + self.scroll_turn_offset);
+            self.find_jump_nonce = self.find_jump_nonce.wrapping_add(1);
+            if found.is_user_prompt {
+                self.scroll_handle
+                    .scroll_to_item(found.turn_idx + self.scroll_turn_offset);
+            }
         }
         cx.notify();
     }
 
-    fn temp_expand_turn_for_find_match(&mut self, turn_idx: usize, cx: &App) {
-        let turn_id = {
-            let s = self.state.read(cx);
-            self.last_chat_id
-                .as_deref()
-                .and_then(|cid| s.chat_pages.get(cid))
-                .and_then(|loaded| {
-                    let turns = self.earlier_turns.chronological_turns(loaded);
-                    turns
-                        .get(turn_idx)
-                        .map(|(_, p, _)| p.id.as_str().to_owned())
-                })
-        };
+    fn temp_expand_turn_for_find_match(&mut self, found: FindMatch, cx: &App) {
+        let turn_id = (!found.is_user_prompt)
+            .then(|| {
+                let s = self.state.read(cx);
+                let loaded = s.chat_pages.get(self.last_chat_id.as_deref()?)?;
+                let mut base = 0usize;
+                for (idx, (vm, p, _)) in self
+                    .earlier_turns
+                    .chronological_turns(loaded)
+                    .iter()
+                    .enumerate()
+                {
+                    let count = p.items.as_slice().len();
+                    if idx == found.turn_idx {
+                        let item = p.items.as_slice().get(found.item_idx.checked_sub(base)?)?;
+                        let in_working = vm.final_answer_id.as_ref() != Some(&item.id)
+                            && vm.working_item_ids.iter().any(|w| w == &item.id);
+                        return in_working.then(|| p.id.as_str().to_owned());
+                    }
+                    base += count;
+                }
+                None
+            })
+            .flatten();
         self.find_temp_expanded_turn = turn_id.map(|tid| format!("{}-turn-{tid}", self.slot.tag()));
     }
 
@@ -313,6 +329,7 @@ impl ChatPane {
             query: is_match.then_some(query).flatten(),
             active_seg,
             active_occurrence,
+            jump_nonce: self.find_jump_nonce,
         }
     }
 
@@ -379,6 +396,7 @@ impl ChatPane {
                             item_idx: miss.item_idx,
                             seg_idx,
                             occurrence_in_item,
+                            is_user_prompt: false,
                         });
                     }
                 }

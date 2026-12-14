@@ -36,6 +36,16 @@ pub(super) struct LoadedChatBodyProps<'a> {
     pub shimmer_phase: f32,
 }
 
+fn centered_turn_slot(child: impl IntoElement) -> gpui::Div {
+    div()
+        .flex_shrink_0()
+        .w_full()
+        .max_w(px(744.0))
+        .mx_auto()
+        .px(px(16.0))
+        .child(child)
+}
+
 pub(super) fn render_loaded_chat_body(
     pane_ref: &mut ChatPane,
     props: &LoadedChatBodyProps<'_>,
@@ -96,10 +106,17 @@ pub(super) fn render_loaded_chat_body(
         .overflow_y_scroll()
         .track_scroll(&pane_ref.scroll_handle)
         .on_scroll(cx.listener(|this, _, _, cx| {
+            this.resize_anchor.capture_if_stable(
+                &this.scroll_handle,
+                this.slot.tag(),
+                this.follow_bottom.is_following(),
+                cx,
+            );
             this.maybe_load_on_scroll(cx);
         }))
         .py(px(20.0))
         .gap(px(20.0));
+    let mut scroll_child_count = 0usize;
     let newest_turn_id = pending_send
         .map(|p| p.client_intent_id.as_str())
         .or_else(|| chat.and_then(|c| c.page.turns.as_slice().first().map(|t| t.id.as_str())));
@@ -113,6 +130,7 @@ pub(super) fn render_loaded_chat_body(
         let show_load_more = pane_ref.earlier_turns.has_load_button(&chat.page);
         if show_load_more {
             pane_ref.scroll_turn_offset = 1;
+            scroll_child_count += 1;
             let next_cur = pane_ref.earlier_turns.effective_next_cursor(&chat.page);
             scroll = scroll.child(render_load_earlier_turns_row(
                 LoadEarlierRowProps {
@@ -150,43 +168,37 @@ pub(super) fn render_loaded_chat_body(
                 .and_then(|hid| state_snap.harnesses.iter().find(|h| h.id == hid))
                 .or_else(|| state_snap.harness_for_chat(chat_key))
                 .map(|h| h.name.as_str());
-            scroll = scroll.child(
-                div()
-                    .flex_shrink_0()
-                    .w_full()
-                    .max_w(px(744.0))
-                    .mx_auto()
-                    .px(px(16.0))
-                    .child(render_turn(
-                        pane_ref,
-                        vm,
-                        proj,
-                        &TurnRenderCtx {
-                            chat_id,
-                            harness_brand,
-                            harness_display_name: turn_harness_name,
-                            chat_running,
-                            is_latest_turn: from_newest_page
-                                && display_idx + 1 == total_turns
-                                && pending_send.is_none(),
-                            base_item_idx,
-                            active_find,
-                            find_query,
-                            shimmer_phase: props.shimmer_phase,
-                            transcript_display: state_snap.transcript_display,
-                            viewed_images,
-                            resolved_images,
-                            resolved_attachments,
-                            resolved_attachment_names,
-                            turn_items: proj.items.as_slice(),
-                        },
-                        palette,
-                        pane,
-                    )),
-            );
+            scroll_child_count += 1;
+            scroll = scroll.child(centered_turn_slot(render_turn(
+                pane_ref,
+                vm,
+                proj,
+                &TurnRenderCtx {
+                    chat_id,
+                    harness_brand,
+                    harness_display_name: turn_harness_name,
+                    chat_running,
+                    is_latest_turn: from_newest_page
+                        && display_idx + 1 == total_turns
+                        && pending_send.is_none(),
+                    base_item_idx,
+                    active_find,
+                    find_query,
+                    shimmer_phase: props.shimmer_phase,
+                    transcript_display: state_snap.transcript_display,
+                    viewed_images,
+                    resolved_images,
+                    resolved_attachments,
+                    resolved_attachment_names,
+                    turn_items: proj.items.as_slice(),
+                },
+                palette,
+                pane,
+            )));
             base_item_idx += proj.items.as_slice().len();
         }
         if pane_ref.earlier_turns.has_newer_unloaded() {
+            scroll_child_count += 1;
             scroll = scroll.child(render_jump_to_latest_row(
                 slot_tag,
                 pane_ref.earlier_turns.loading_newer,
@@ -197,43 +209,30 @@ pub(super) fn render_loaded_chat_body(
         }
     }
     if let Some(pending) = pending_send {
-        scroll = scroll.child(
-            div()
-                .flex_shrink_0()
-                .w_full()
-                .max_w(px(744.0))
-                .mx_auto()
-                .px(px(16.0))
-                .child(render_pending_send_turn(
-                    pane_ref,
-                    pending,
-                    chat_id,
-                    props.shimmer_phase,
-                    palette,
-                    pane,
-                )),
-        );
+        scroll_child_count += 1;
+        scroll = scroll.child(centered_turn_slot(render_pending_send_turn(
+            pane_ref,
+            pending,
+            chat_id,
+            props.shimmer_phase,
+            palette,
+            pane,
+        )));
     }
     if let Some(cid) = chat_id {
         for pending in state_snap.queued_prompts_for(cid) {
-            scroll = scroll.child(
-                div()
-                    .flex_shrink_0()
-                    .w_full()
-                    .max_w(px(744.0))
-                    .mx_auto()
-                    .px(px(16.0))
-                    .child(render_pending_followup_bubble(
-                        pending,
-                        cid,
-                        slot_tag,
-                        chat_running,
-                        pane_ref.state.clone(),
-                        palette,
-                    )),
-            );
+            scroll_child_count += 1;
+            scroll = scroll.child(centered_turn_slot(render_pending_followup_bubble(
+                pending,
+                cid,
+                slot_tag,
+                chat_running,
+                pane_ref.state.clone(),
+                palette,
+            )));
         }
     }
+    pane_ref.resize_anchor.set_child_count(scroll_child_count);
     let visible_notices: Vec<_> = chat
         .map(|c| {
             c.page

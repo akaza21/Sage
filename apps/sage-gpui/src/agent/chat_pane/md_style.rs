@@ -146,11 +146,13 @@ pub(super) fn render_code_block_corner(
         .into_any_element()
 }
 
-/// Applies inline Find-in-chat `RangeHighlight` spans to `tv_state` and reveals the active match.
+/// Applies inline Find-in-chat `RangeHighlight` spans to `tv_state` and optionally reveals the
+/// active match line inside its enclosing scroll container.
 pub(super) fn sync_markdown_find_highlights(
     tv_state: &Entity<TextViewState>,
     query_lower: Option<&str>,
     active_occurrence: Option<usize>,
+    should_reveal: bool,
     cx: &mut App,
 ) {
     let Some(needle) = query_lower.filter(|q| !q.is_empty()) else {
@@ -189,7 +191,7 @@ pub(super) fn sync_markdown_find_highlights(
         .collect();
     tv_state.update(cx, |s, cx| {
         let _ = s.set_range_highlights(highlights, cx);
-        if let Some(range) = active_range {
+        if should_reveal && let Some(range) = active_range {
             let _ = s.reveal_range(range, cx);
         }
     });
@@ -197,7 +199,11 @@ pub(super) fn sync_markdown_find_highlights(
 
 /// Scrolls an enclosing `overflow_y_scroll` container so `line_bounds` (in window coordinates)
 /// lands comfortably in the upper third of the viewport.
-pub(super) fn scroll_handle_reveal_bounds(handle: &ScrollHandle, line_bounds: Bounds<Pixels>) {
+pub(super) fn scroll_handle_reveal_bounds(
+    handle: &ScrollHandle,
+    line_bounds: Bounds<Pixels>,
+    window: &mut Window,
+) {
     let viewport = handle.bounds();
     let vh = f32::from(viewport.size.height);
     if vh <= 1.0 {
@@ -216,7 +222,16 @@ pub(super) fn scroll_handle_reveal_bounds(handle: &ScrollHandle, line_bounds: Bo
     let cur = handle.offset();
     let max_y = f32::from(handle.max_offset().y).abs();
     let next_y = (f32::from(cur.y) - delta_y).clamp(-max_y, 0.0);
-    handle.set_offset(point(cur.x, px(next_y)));
+    if (next_y - f32::from(cur.y)).abs() > 0.5 {
+        handle.set_offset(point(cur.x, px(next_y)));
+        window.refresh();
+    }
+}
+
+pub(super) struct FindSyncSpec {
+    pub query: Option<SharedString>,
+    pub active_occurrence: Option<usize>,
+    pub jump_nonce: u64,
 }
 
 struct RetainedMarkdown {
@@ -224,6 +239,7 @@ struct RetainedMarkdown {
     preserve_soft_breaks: bool,
     last_find_query: Option<SharedString>,
     last_find_occurrence: Option<usize>,
+    last_find_jump_nonce: u64,
     last_find_rendered: Option<RenderedText>,
     state: Entity<TextViewState>,
     _parse_sub: Subscription,
@@ -242,17 +258,12 @@ fn prepare_markdown_source(raw: &str, preserve_soft_breaks: bool) -> String {
 /// Synchronizes a keyed retained `TextViewState`, doing zero `rendered_text()` hashing when
 /// Find is inactive (`S-74`) and using `gpui-base`'s O(1) `RenderedText` revision equality to
 /// refresh Find counts and highlights whenever an async >4 KiB Markdown parse finishes (`S-62`).
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Markdown renderer passes scoped palette, link, find, and soft-break state"
-)]
 pub(super) fn sync_retained_markdown(
     id: &ElementId,
     text: SharedString,
     scope: SelectionScope,
     preserve_soft_breaks: bool,
-    find_query: Option<SharedString>,
-    active_find_occurrence: Option<usize>,
+    find: FindSyncSpec,
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<TextViewState> {
@@ -271,10 +282,13 @@ pub(super) fn sync_retained_markdown(
                 }
                 retained.last_find_rendered = Some(cur_rendered);
                 if let Some(query) = retained.last_find_query.clone().filter(|q| !q.is_empty()) {
+                    let reveal = retained.last_find_jump_nonce != 0
+                        && retained.last_find_occurrence.is_some();
                     sync_markdown_find_highlights(
                         &tv_state,
                         Some(query.as_str()),
                         retained.last_find_occurrence,
+                        reveal,
                         cx,
                     );
                 }
@@ -286,21 +300,25 @@ pub(super) fn sync_retained_markdown(
             preserve_soft_breaks,
             last_find_query: None,
             last_find_occurrence: None,
+            last_find_jump_nonce: 0,
             last_find_rendered: Some(initial_rendered),
             state,
             _parse_sub: parse_sub,
         }
     });
 
-    let (tv_state, text_changed, find_changed, had_find_query, prev_rendered) = {
+    let (tv_state, text_changed, find_changed, jump_changed, had_find_query, prev_rendered) = {
         let cur = retained.read(cx);
         let text_changed = cur.raw_text != text || cur.preserve_soft_breaks != preserve_soft_breaks;
-        let find_changed =
-            cur.last_find_query != find_query || cur.last_find_occurrence != active_find_occurrence;
+        let jump_changed = cur.last_find_jump_nonce != find.jump_nonce;
+        let find_changed = cur.last_find_query != find.query
+            || cur.last_find_occurrence != find.active_occurrence
+            || jump_changed;
         (
             cur.state.clone(),
             text_changed,
             find_changed,
+            jump_changed,
             cur.last_find_query.is_some(),
             cur.last_find_rendered.clone(),
         )
@@ -315,28 +333,32 @@ pub(super) fn sync_retained_markdown(
         });
         tv_state.update(cx, |state, cx| state.set_text(processed.as_str(), cx));
     }
-    if find_query.is_none() {
+    if find.query.is_none() {
         if had_find_query {
             retained.update(cx, |r, _| {
                 r.last_find_query = None;
                 r.last_find_occurrence = None;
+                r.last_find_jump_nonce = 0;
                 r.last_find_rendered = None;
             });
-            sync_markdown_find_highlights(&tv_state, None, None, cx);
+            sync_markdown_find_highlights(&tv_state, None, None, false, cx);
         }
         return tv_state;
     }
     let cur_rendered = tv_state.read(cx).rendered_text();
     let parsed_changed = prev_rendered.as_ref() != Some(&cur_rendered);
     if text_changed || find_changed || parsed_changed {
-        let q = find_query.clone();
-        let occ = active_find_occurrence;
+        let q = find.query.clone();
+        let occ = find.active_occurrence;
+        let nonce = find.jump_nonce;
+        let should_reveal = nonce != 0 && occ.is_some() && (jump_changed || parsed_changed);
         retained.update(cx, |r, _| {
             r.last_find_query = q.clone();
             r.last_find_occurrence = occ;
+            r.last_find_jump_nonce = nonce;
             r.last_find_rendered = Some(cur_rendered);
         });
-        sync_markdown_find_highlights(&tv_state, q.as_deref(), occ, cx);
+        sync_markdown_find_highlights(&tv_state, q.as_deref(), occ, should_reveal, cx);
     }
     tv_state
 }
@@ -372,8 +394,8 @@ pub(super) fn build_markdown_text_view(
             })
         })
         .when_some(reveal_scroll, |tv, handle| {
-            tv.on_reveal(move |line_bounds, _, _| {
-                scroll_handle_reveal_bounds(&handle, line_bounds);
+            tv.on_reveal(move |line_bounds, window, _| {
+                scroll_handle_reveal_bounds(&handle, line_bounds, window);
             })
         })
         .into_any_element()

@@ -176,6 +176,28 @@ impl RenderedFindRegistry {
             .filter_map(|(idx, w)| w.upgrade().map(|e| (*idx, e)))
             .collect()
     }
+
+    /// Returns all currently mounted `(item_id, seg_idx, Entity<TextViewState>)` in `scope`.
+    pub fn all_views_in_scope(
+        scope: SelectionScope,
+        cx: &App,
+    ) -> Vec<(String, usize, Entity<TextViewState>)> {
+        let Some(reg) = cx.try_global::<Self>() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for ((sc, item_id), list) in &reg.views {
+            if *sc != scope {
+                continue;
+            }
+            for (seg_idx, weak) in list {
+                if let Some(tv) = weak.upgrade() {
+                    out.push((item_id.clone(), *seg_idx, tv));
+                }
+            }
+        }
+        out
+    }
 }
 
 /// Counts case-insensitive Find matches directly from `gpui-base`'s `TextViewState` rendered text.

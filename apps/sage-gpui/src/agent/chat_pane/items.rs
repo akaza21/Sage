@@ -22,6 +22,7 @@ pub(super) struct FindHighlight<'a> {
     pub query: Option<&'a str>,
     pub active_seg: Option<usize>,
     pub active_occurrence: Option<usize>,
+    pub jump_nonce: u64,
 }
 
 pub(super) fn subcard_box(palette: &SagePalette) -> Div {
@@ -158,6 +159,7 @@ pub(super) fn render_assistant_markdown(
                     .active_occurrence
                     .filter(|_| props.hl.active_seg == Some(0)),
             )
+            .find_jump_nonce(props.hl.jump_nonce)
             .reveal_in(scroll_handle),
         );
 
@@ -205,6 +207,7 @@ pub(super) fn render_working_markdown(
                 hl.query.map(|q| SharedString::from(q.to_owned())),
                 hl.active_occurrence.filter(|_| hl.active_seg == Some(0)),
             )
+            .find_jump_nonce(hl.jump_nonce)
             .reveal_in(scroll_handle),
         )
         .into_any_element()

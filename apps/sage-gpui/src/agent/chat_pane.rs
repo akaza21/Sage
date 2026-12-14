@@ -26,6 +26,7 @@ mod md_view;
 mod pane_ops;
 mod pending_turn;
 mod question_card;
+mod resize_anchor;
 mod return_banner;
 mod rollup;
 pub mod selectable_md;
@@ -69,7 +70,7 @@ pub use self::find_cache::{
 };
 pub use self::find_registry::RenderedFindRegistry;
 pub use self::header::FollowBottomState;
-use self::header::{FindMatch, render_find_bar};
+use self::header::{FindMatch, render_find_bar, slot_owns_chat_controls, sync_find_bar_visibility};
 pub(crate) use self::image_cache::{decode_data_url_image, decode_workspace_image};
 pub use self::md_style::{
     CODE_BLOCK_BOTTOM_PADDING_PX, CODE_BLOCK_HEADER_CLEARANCE_PX, CODE_BLOCK_HORIZONTAL_PADDING_PX,
@@ -77,6 +78,9 @@ pub use self::md_style::{
 };
 use self::pane_ops::register_chat_find_invalidator;
 pub use self::question_card::build_user_input_answers;
+pub use self::resize_anchor::{
+    ResizeScrollAnchor, ScrollAnchorTarget, compute_anchor_fraction, compute_restored_scroll_y,
+};
 use self::return_banner::{
     LoadedChatBodyProps, chat_has_live_work, render_chat_overview_overlay, render_loaded_chat_body,
     render_return_thread_banner,
@@ -100,19 +104,20 @@ pub(super) struct ChatPane {
     pub(super) slot: ChatSlot,
     pub(super) composer: Entity<ComposerView>,
     pub(super) scroll_handle: ScrollHandle,
-    find_input: Entity<InputState>,
-    find_debounced_query: String,
-    find_debounce_task: Option<Task<()>>,
+    pub(super) find_input: Entity<InputState>,
+    pub(super) find_debounced_query: String,
+    pub(super) find_debounce_task: Option<Task<()>>,
     find_match_idx: usize,
-    find_has_jumped: bool,
-    find_saved_scroll: Option<(gpui::Point<gpui::Pixels>, bool)>,
-    find_temp_expanded_turn: Option<String>,
+    pub(super) find_has_jumped: bool,
+    pub(super) find_jump_nonce: u64,
+    pub(super) find_saved_scroll: Option<(gpui::Point<gpui::Pixels>, bool)>,
+    pub(super) find_temp_expanded_turn: Option<String>,
     find_cache_key: Option<FindCacheKey>,
     find_matches: Vec<FindMatch>,
     find_match_items: HashSet<usize>,
     find_parse_cache: UnmountedFindParseCache,
     rendered_find_rev: u64,
-    was_find_open: bool,
+    pub(super) was_find_open: bool,
     pub(super) approval_focus: FocusHandle,
     pub(super) approval_input: Entity<InputState>,
     pub(super) selected_approval_idx: usize,
@@ -136,6 +141,7 @@ pub(super) struct ChatPane {
     last_live_turn_id: Option<String>,
     had_pending_send: bool,
     scroll_turn_offset: usize,
+    resize_anchor: resize_anchor::ResizeScrollTracker,
     pub(super) shimmer_task: Option<Task<()>>,
     pub(super) pending_shimmer_task: Option<Task<()>>,
     selection: selection_overlay::ChatSelectionState,
@@ -167,30 +173,10 @@ impl ChatPane {
                 this.pending_shimmer_task = None;
                 return;
             }
-            let is_split = snap.split_chats.is_some() && !snap.split_temporarily_collapsed.get();
             let cid = resolve_slot_chat_id(snap, this.slot);
-            let owns = if is_split {
-                cid.is_some() && snap.active_chat_id == cid
-            } else {
-                this.slot == ChatSlot::Primary
-            };
-            let open = snap.chat_find_open && owns;
-            if open && !this.was_find_open {
-                this.find_saved_scroll = Some((
-                    this.scroll_handle.offset(),
-                    this.follow_bottom.is_following(),
-                ));
-                this.find_has_jumped = false;
-                this.find_debounced_query = this.find_input.read(cx).value().trim().to_lowercase();
-                this.find_input.update(cx, |inp, cx| inp.focus(win, cx));
-            } else if !open && this.was_find_open {
-                this.find_debounce_task = None;
-                this.find_temp_expanded_turn = None;
-                this.restore_pre_find_scroll();
-                this.find_saved_scroll = None;
-                this.find_has_jumped = false;
-            }
-            this.was_find_open = open;
+            let open =
+                snap.chat_find_open && slot_owns_chat_controls(snap, this.slot, cid.as_deref());
+            sync_find_bar_visibility(this, open, win, cx);
             cx.notify();
         });
         let find_sub = cx.subscribe(&find_input, |this, _, event: &InputEvent, cx| match event {
@@ -218,6 +204,7 @@ impl ChatPane {
             find_debounce_task: None,
             find_match_idx: 0,
             find_has_jumped: false,
+            find_jump_nonce: 0,
             find_saved_scroll: None,
             find_temp_expanded_turn: None,
             find_cache_key: None,
@@ -249,6 +236,7 @@ impl ChatPane {
             last_live_turn_id: None,
             had_pending_send: false,
             scroll_turn_offset: 0,
+            resize_anchor: resize_anchor::ResizeScrollTracker::default(),
             shimmer_task: None,
             pending_shimmer_task: None,
             selection,
@@ -264,19 +252,11 @@ impl Render for ChatPane {
         let find_query = self.find_debounced_query.clone();
 
         let viewport_h = f32::from(window.viewport_size().height);
-        let slot = self.slot;
-        let is_owner_for_slot = |s: &WorkbenchState, cid: &Option<String>, split: bool| {
-            if split {
-                cid.is_some() && s.active_chat_id == *cid
-            } else {
-                slot == ChatSlot::Primary
-            }
-        };
         let (chat_id, revision, is_split, show_find) = {
             let s = self.state.read(cx);
             let cid = resolve_slot_chat_id(s, self.slot);
             let split = s.split_chats.is_some() && !s.split_temporarily_collapsed.get();
-            let find = s.chat_find_open && is_owner_for_slot(s, &cid, split);
+            let find = s.chat_find_open && slot_owns_chat_controls(s, self.slot, cid.as_deref());
             (cid, s.projection_revision, split, find)
         };
         if self.last_chat_id != chat_id {
@@ -287,6 +267,14 @@ impl Render for ChatPane {
         }
         self.earlier_turns
             .flush_scroll_restore(&self.scroll_handle, &pane, window);
+        self.resize_anchor.sync_on_render(
+            &self.scroll_handle,
+            slot_tag,
+            self.follow_bottom.is_following(),
+            &pane,
+            window,
+            cx,
+        );
         self.sync_pending_approval_state(chat_id.as_deref(), window, cx);
         if show_find {
             self.sync_find_cache(chat_id.as_deref(), revision, &find_query, cx);
@@ -321,7 +309,7 @@ impl Render for ChatPane {
         };
         let snap = {
             let s = self.state.read(cx);
-            let owns = is_owner_for_slot(s, &chat_id, is_split);
+            let owns = slot_owns_chat_controls(s, self.slot, chat_id.as_deref());
             ChatPaneRenderSnapshot::capture(
                 &self.state,
                 s,

@@ -248,6 +248,7 @@ pub(super) struct FindMatch {
     pub item_idx: usize,
     pub seg_idx: usize,
     pub occurrence_in_item: usize,
+    pub is_user_prompt: bool,
 }
 
 fn resolve_chat_title(
@@ -316,6 +317,10 @@ impl FollowBottomState {
         self.following
     }
 
+    pub fn sync_offset(&mut self, cur_y: f32) {
+        self.last_scroll_y = cur_y.max(0.0);
+    }
+
     /// Evaluates one frame given the current scroll position (`cur_y >= 0`, `max_y >= 0`)
     /// and newest turn id; returns `true` when the caller should invoke `scroll_to_bottom()`.
     pub fn step(&mut self, cur_y: f32, max_y: f32, newest_turn_id: Option<&str>) -> bool {
@@ -353,4 +358,52 @@ impl FollowBottomState {
             scroll_handle.scroll_to_bottom();
         }
     }
+}
+
+/// Returns whether `slot` owns chat-level transient controls (Find bar, Overview) for `cid`.
+/// When a split is active (even while temporarily collapsed), the pane bound to `active_chat_id`
+/// owns them so collapsing/restoring a split never drops Find or Overview on the secondary pane.
+pub(super) fn slot_owns_chat_controls(
+    s: &WorkbenchState,
+    slot: ChatSlot,
+    cid: Option<&str>,
+) -> bool {
+    if s.split_chats.is_some() {
+        cid.is_some() && s.active_chat_id.as_deref() == cid
+    } else {
+        slot == ChatSlot::Primary
+    }
+}
+
+/// Applies the Find-bar open/close transition: saves scroll + focuses + selects all existing query
+/// text on open (`W22-L6`), and restores pre-Find scroll + clears state on close.
+pub(super) fn sync_find_bar_visibility(
+    pane: &mut ChatPane,
+    open: bool,
+    window: &mut gpui::Window,
+    cx: &mut gpui::Context<ChatPane>,
+) {
+    if open && !pane.was_find_open {
+        pane.find_saved_scroll = Some((
+            pane.scroll_handle.offset(),
+            pane.follow_bottom.is_following(),
+        ));
+        pane.find_has_jumped = false;
+        pane.find_debounced_query = pane.find_input.read(cx).value().trim().to_lowercase();
+        pane.find_input.update(cx, |inp, cx| {
+            inp.focus(window, cx);
+            let len = inp.text().len();
+            if len > 0 {
+                inp.set_selected_range(0..len, cx);
+            }
+        });
+    } else if !open && pane.was_find_open {
+        pane.find_debounce_task = None;
+        pane.find_temp_expanded_turn = None;
+        pane.restore_pre_find_scroll();
+        pane.find_saved_scroll = None;
+        pane.find_has_jumped = false;
+        pane.find_jump_nonce = 0;
+    }
+    pane.was_find_open = open;
 }

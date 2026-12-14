@@ -216,6 +216,7 @@ pub(super) fn collect_find_pass_zero_clone(
                             item_idx,
                             seg_idx: 0,
                             occurrence_in_item,
+                            is_user_prompt: true,
                         });
                     }
                 }
@@ -229,6 +230,7 @@ pub(super) fn collect_find_pass_zero_clone(
                             item_idx,
                             seg_idx: 0,
                             occurrence_in_item,
+                            is_user_prompt: true,
                         });
                     }
                 }
@@ -244,6 +246,7 @@ pub(super) fn collect_find_pass_zero_clone(
                                     item_idx,
                                     seg_idx,
                                     occurrence_in_item,
+                                    is_user_prompt: false,
                                 });
                             }
                         }
@@ -258,6 +261,7 @@ pub(super) fn collect_find_pass_zero_clone(
                                     item_idx,
                                     seg_idx: *seg_idx,
                                     occurrence_in_item,
+                                    is_user_prompt: false,
                                 });
                             }
                         }
@@ -311,6 +315,7 @@ pub fn count_loaded_turns_find_matches(
                     item_idx: miss.item_idx,
                     seg_idx,
                     occurrence_in_item,
+                    is_user_prompt: false,
                 });
             }
         }
