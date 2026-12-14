@@ -27,12 +27,10 @@ use gpui::{
 };
 use gpui_component::text::TextViewState;
 
-pub use super::md_plain::{
-    count_rendered_markdown_find_matches, find_case_insensitive_ranges,
-    markdown_to_rendered_plain_text,
-};
+use super::find_registry::RenderedFindRegistry;
+pub use super::find_registry::{count_text_view_find_matches, find_case_insensitive_ranges};
 pub use super::md_preprocess::{
-    ParsedPlanChecklist, PlanStepKind, format_plan_checklist_markdown,
+    ParsedPlanChecklist, PlanStepKind, escape_markdown_inline, format_plan_checklist_markdown,
     parse_plan_checklist_markdown, preprocess_chat_markdown,
 };
 use super::md_style::{build_markdown_text_view, sync_retained_markdown};
@@ -140,32 +138,26 @@ impl ActiveSelectionScope {
         }
     }
 
-    /// Collects the selected text (and single-view source range if available) within `scope`.
     pub fn selected_text_in_scope(
         scope: SelectionScope,
         cx: &App,
     ) -> (String, Option<Range<usize>>) {
-        let Some(state) = cx.try_global::<Self>() else {
-            return (String::new(), None);
-        };
-        let Some(views) = state.views.get(&scope) else {
+        let Some(views) = cx.try_global::<Self>().and_then(|s| s.views.get(&scope)) else {
             return (String::new(), None);
         };
         let mut parts: Vec<String> = Vec::new();
         let mut single_range: Option<Range<usize>> = None;
-        for weak in views {
-            if let Some(entity) = weak.upgrade() {
-                let tv = entity.read(cx);
-                let text = tv.selected_text();
-                let trimmed = text.trim();
-                if !trimmed.is_empty() {
-                    if parts.is_empty() {
-                        single_range = tv.selected_source_range();
-                    } else {
-                        single_range = None;
-                    }
-                    parts.push(trimmed.to_owned());
-                }
+        for entity in views.iter().filter_map(WeakEntity::upgrade) {
+            let tv = entity.read(cx);
+            let text = tv.selected_text();
+            let trimmed = text.trim();
+            if !trimmed.is_empty() {
+                single_range = if parts.is_empty() {
+                    tv.selected_source_range()
+                } else {
+                    None
+                };
+                parts.push(trimmed.to_owned());
             }
         }
         (parts.join("\n"), single_range)
@@ -198,37 +190,30 @@ impl ActiveSelectionScope {
         }
     }
 
-    /// Pre-arms `scope` on pointer hover when no drag or active selection exists in another pane.
     pub fn hover_scope(scope: SelectionScope, window: &mut Window, cx: &mut App) {
         let current = Self::current(cx);
-        if current == scope {
-            return;
-        }
-        if cx
-            .try_global::<Self>()
-            .is_some_and(|s| s.dragging_scope.is_some())
+        if current == scope
+            || cx
+                .try_global::<Self>()
+                .is_some_and(|s| s.dragging_scope.is_some())
+            || !Self::selected_text_in_scope(current, cx).0.is_empty()
         {
-            return;
-        }
-        let (active_text, _) = Self::selected_text_in_scope(current, cx);
-        if !active_text.is_empty() {
             return;
         }
         Self::activate_scope(scope, window, cx);
     }
 
-    /// Claims selection ownership when a primary mouse press begins in `scope`.
     pub fn begin_press(scope: SelectionScope, window: &mut Window, cx: &mut App) {
         let prev = Self::current(cx);
         let to_clear = Self::collect_other_scope_views(scope, cx);
         let clear_cb = {
             let state = Self::ensure(cx);
             state.dragging_scope = Some(scope);
-            let cleared_capture = state.last_capture.take().is_some();
             state.active_scope = scope;
-            cleared_capture
-                .then(|| state.listeners.get(&prev).cloned())
-                .flatten()
+            state
+                .last_capture
+                .take()
+                .and_then(|_| state.listeners.get(&prev).cloned())
         };
         for view in to_clear {
             view.update(cx, |tv, cx| tv.clear_selection(cx));
@@ -241,7 +226,6 @@ impl ActiveSelectionScope {
         }
     }
 
-    /// Finalizes a selection gesture in `scope` and captures any non-empty highlight.
     pub fn finish_press(
         scope: SelectionScope,
         position: Point<Pixels>,
@@ -251,18 +235,16 @@ impl ActiveSelectionScope {
     ) {
         let should_capture = {
             let state = Self::ensure(cx);
-            if state.dragging_scope == Some(scope) {
+            let matched = state.dragging_scope == Some(scope);
+            if matched {
                 state.dragging_scope = None;
-                true
-            } else {
-                false
             }
+            matched
         };
         if !should_capture {
             return;
         }
-        let captured_now = Self::emit_capture(scope, position, on_selection.clone(), window, cx);
-        if !captured_now {
+        if !Self::emit_capture(scope, position, on_selection.clone(), window, cx) {
             window.refresh();
             window.on_next_frame(move |window, cx| {
                 let _ = Self::emit_capture(scope, position, on_selection, window, cx);
@@ -304,7 +286,6 @@ impl ActiveSelectionScope {
         capture.is_some()
     }
 
-    /// Clears selection state within a single `scope`.
     pub fn clear_scope(scope: SelectionScope, cx: &mut App) {
         let views: Vec<Entity<TextViewState>> = cx
             .try_global::<Self>()
@@ -329,14 +310,13 @@ impl ActiveSelectionScope {
         }
     }
 
-    /// Clears all tracked selections and cached capture across every scope.
     pub fn clear_all(cx: &mut App) {
         let views: Vec<Entity<TextViewState>> = cx
             .try_global::<Self>()
             .map(|s| {
                 s.views
                     .values()
-                    .flat_map(|list| list.iter().filter_map(WeakEntity::upgrade))
+                    .flat_map(|l| l.iter().filter_map(WeakEntity::upgrade))
                     .collect()
             })
             .unwrap_or_default();
@@ -356,11 +336,7 @@ impl ActiveSelectionScope {
         for (&scope, list) in &mut state.views {
             list.retain(|weak| weak.upgrade().is_some());
             if scope != keep {
-                for weak in list.iter() {
-                    if let Some(entity) = weak.upgrade() {
-                        out.push(entity);
-                    }
-                }
+                out.extend(list.iter().filter_map(WeakEntity::upgrade));
             }
         }
         out
@@ -401,6 +377,7 @@ pub struct SelectableMarkdown {
     scope: SelectionScope,
     find_query: Option<SharedString>,
     active_find_occurrence: Option<usize>,
+    find_item: Option<(SharedString, usize)>,
     reveal_scroll: Option<ScrollHandle>,
     on_selection_change: Option<SelectionCaptureCallback>,
 }
@@ -417,6 +394,7 @@ impl SelectableMarkdown {
             scope,
             find_query: None,
             active_find_occurrence: None,
+            find_item: None,
             reveal_scroll: None,
             on_selection_change: None,
         }
@@ -429,6 +407,11 @@ impl SelectableMarkdown {
     ) -> Self {
         self.find_query = query.filter(|q| !q.is_empty());
         self.active_find_occurrence = active_occurrence;
+        self
+    }
+
+    pub fn find_item(mut self, item_id: impl Into<SharedString>, seg_idx: usize) -> Self {
+        self.find_item = Some((item_id.into(), seg_idx));
         self
     }
 
@@ -446,14 +429,26 @@ impl SelectableMarkdown {
 impl RenderOnce for SelectableMarkdown {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let _ = ActiveSelectionScope::ensure(cx);
+        let has_find_query = self.find_query.is_some();
         let tv_state = sync_retained_markdown(
             &self.id,
             self.text,
+            self.scope,
             self.find_query,
             self.active_find_occurrence,
             window,
             cx,
         );
+        if let Some((item_id, seg_idx)) = self.find_item {
+            RenderedFindRegistry::register_view(
+                self.scope,
+                item_id.as_str(),
+                seg_idx,
+                tv_state.downgrade(),
+                has_find_query,
+                cx,
+            );
+        }
         ActiveSelectionScope::register_view(self.scope, tv_state.downgrade(), cx);
         let selectable = ActiveSelectionScope::is_scope_selectable(self.scope, cx);
         scope_container(self.id, self.scope, self.on_selection_change)

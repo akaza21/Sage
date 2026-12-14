@@ -11,8 +11,8 @@ use gpui::{
 };
 use gpui_component::v_flex;
 
+use super::find_registry::find_case_insensitive_ranges;
 use super::items::FindHighlight;
-use super::md_plain::find_case_insensitive_ranges;
 use super::md_style::{CODE_BLOCK_MONO_FONT, code_block_font_fallbacks};
 use crate::theme::SagePalette;
 
@@ -124,6 +124,25 @@ pub fn parse_user_bubble_segments(text: &str) -> Vec<UserBubbleSegment> {
     }
 
     out
+}
+
+/// Counts case-insensitive Find matches on the exact segments rendered by `render_user_bubble_body`
+/// (prose + code block language labels and code bodies, excluding stripped fence delimiter lines).
+pub fn count_user_bubble_find_matches(text: &str, needle_lower: &str) -> usize {
+    if needle_lower.is_empty() || text.is_empty() {
+        return 0;
+    }
+    parse_user_bubble_segments(text)
+        .into_iter()
+        .map(|seg| match seg {
+            UserBubbleSegment::Prose(s) => find_case_insensitive_ranges(&s, needle_lower).len(),
+            UserBubbleSegment::CodeBlock { lang, code } => {
+                lang.as_deref()
+                    .map_or(0, |l| find_case_insensitive_ranges(l, needle_lower).len())
+                    + find_case_insensitive_ranges(&code, needle_lower).len()
+            }
+        })
+        .sum()
 }
 
 fn count_matches(text: &str, query: Option<&str>) -> usize {

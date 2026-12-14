@@ -33,7 +33,9 @@ use super::subagent_view::{SubagentRowProps, render_subagent_row};
 use super::tool_detail::default_tool_expanded;
 use super::tool_extra::{render_compaction_notice, render_unsupported_pill};
 use super::user_bubble::{UserBubbleProps, render_user_bubble};
-use crate::mermaid::{has_mermaid_blocks, render_markdown_with_mermaid, split_mermaid_blocks};
+use crate::mermaid::{
+    SegmentedFindCtx, has_mermaid_blocks, render_markdown_with_mermaid, split_mermaid_blocks,
+};
 use crate::state::{ActiveOverlay, WorkbenchState};
 use crate::theme::SagePalette;
 
@@ -329,7 +331,6 @@ pub(super) fn render_final_md(
         let segs = split_mermaid_blocks(props.text);
         if has_mermaid_blocks(&segs) {
             let id_pre = format!("md-{}-{}", props.slot_tag, props.item_id);
-            let h = (props.hl.is_match, props.hl.is_active);
             let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(props.slot_tag));
             return v_flex()
                 .w_full()
@@ -338,7 +339,15 @@ pub(super) fn render_final_md(
                     &id_pre,
                     segs,
                     None,
-                    h,
+                    Some(SegmentedFindCtx {
+                        item_id: props.item_id,
+                        is_match: props.hl.is_match,
+                        is_active: props.hl.is_active,
+                        query: props.hl.query,
+                        active_seg: props.hl.active_seg,
+                        active_occurrence: props.hl.active_occurrence,
+                        scroll_handle: pane.scroll_handle.clone(),
+                    }),
                     scope,
                     pane.state.clone(),
                     p,
@@ -362,10 +371,24 @@ pub(super) fn render_working_md(
         let segs = split_mermaid_blocks(text);
         if has_mermaid_blocks(&segs) {
             let id_pre = format!("wmd-{tag}-{id}");
-            let h = (hl.is_match, hl.is_active);
             let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(tag));
-            let md =
-                render_markdown_with_mermaid(&id_pre, segs, None, h, scope, pane.state.clone(), p);
+            let md = render_markdown_with_mermaid(
+                &id_pre,
+                segs,
+                None,
+                Some(SegmentedFindCtx {
+                    item_id: id,
+                    is_match: hl.is_match,
+                    is_active: hl.is_active,
+                    query: hl.query,
+                    active_seg: hl.active_seg,
+                    active_occurrence: hl.active_occurrence,
+                    scroll_handle: pane.scroll_handle.clone(),
+                }),
+                scope,
+                pane.state.clone(),
+                p,
+            );
             if hl.is_match {
                 return v_flex()
                     .w_full()

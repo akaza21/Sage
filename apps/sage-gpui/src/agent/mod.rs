@@ -26,10 +26,13 @@ use crate::theme::SagePalette;
 
 use self::chat_pane::ChatPane;
 pub use self::chat_pane::{
-    ApprovalOptionSpec, CODE_BLOCK_TOP_CLEARANCE_PX, CodeBlockCornerColors, FollowBottomState,
-    UserBubbleSegment, annotations, build_approval_options, build_user_input_answers,
-    chat_text_view_style, code_block_corner_colors, display_prefs as transcript_display_prefs,
-    error_format, format as transcript_format, parse_user_bubble_segments, selectable_md,
+    ApprovalOptionSpec, CODE_BLOCK_RIGHT_CLEARANCE_PX, CODE_BLOCK_VERTICAL_PADDING_PX,
+    CodeBlockCornerColors, EarlierPageEntry, EarlierTurnsState, FollowBottomState,
+    MAX_EARLIER_WINDOW_PAGES, MAX_UNLOADED_NEWER_CURSORS, UserBubbleSegment, annotations,
+    build_approval_options, build_user_input_answers, chat_text_view_style,
+    code_block_corner_colors, count_user_bubble_find_matches,
+    display_prefs as transcript_display_prefs, error_format, format as transcript_format,
+    parse_user_bubble_segments, selectable_md,
 };
 pub use self::composer::dispatch::resolve_composer_slash_commands;
 pub use self::composer::{

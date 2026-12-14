@@ -81,11 +81,23 @@ fn harness(id: &str, name: &str, state: &str, brand: HarnessBrand) -> HarnessDef
 
 #[test]
 fn s68_cancelled_turns_not_attention_and_hover_stable_inbox_buckets() {
-    // Part A: Cancelled / Interrupted turns project to Idle with no attention even if sign_in was set.
+    // Part A: Only user-cancelled turns project to Idle with no attention; interrupted turns
+    // (crash/restart mid-turn) project to Failed and raise attention (S-78).
     for (state, sign_in, want_status, want_attn) in [
         (TurnState::Cancelled, false, RailSessionStatus::Idle, None),
         (TurnState::Cancelled, true, RailSessionStatus::Idle, None),
-        (TurnState::Interrupted, true, RailSessionStatus::Idle, None),
+        (
+            TurnState::Interrupted,
+            false,
+            RailSessionStatus::Failed,
+            None,
+        ),
+        (
+            TurnState::Interrupted,
+            true,
+            RailSessionStatus::Failed,
+            Some(RailAttention::SignIn),
+        ),
         (
             TurnState::Failed,
             true,

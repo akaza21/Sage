@@ -1,0 +1,171 @@
+//! Live renderer-backed Find-in-chat registry (`S-62`) and UTF-8 case-insensitive range finder.
+
+use std::collections::HashMap;
+use std::ops::Range;
+use std::rc::Rc;
+
+use gpui::{App, Entity, Global, WeakEntity};
+use gpui_component::text::TextViewState;
+
+use super::selectable_md::SelectionScope;
+
+/// Finds all non-overlapping case-insensitive UTF-8 byte ranges of `needle_lower` in `haystack`.
+///
+/// Maps each lowercased match back to valid byte boundaries in the original `haystack` so
+/// Unicode characters whose lowercase expands in UTF-8 length never slice mid-char.
+pub fn find_case_insensitive_ranges(haystack: &str, needle_lower: &str) -> Vec<Range<usize>> {
+    if needle_lower.is_empty() || haystack.is_empty() {
+        return Vec::new();
+    }
+    if haystack.is_ascii() && needle_lower.is_ascii() {
+        let lower = haystack.to_ascii_lowercase();
+        let mut out = Vec::new();
+        let mut pos = 0usize;
+        while let Some(rel) = lower[pos..].find(needle_lower) {
+            let start = pos + rel;
+            let end = start + needle_lower.len();
+            out.push(start..end);
+            pos = end;
+        }
+        return out;
+    }
+    let mut lowered = String::with_capacity(haystack.len());
+    let mut byte_map: Vec<usize> = Vec::with_capacity(haystack.len() + 1);
+    for (orig_idx, ch) in haystack.char_indices() {
+        for lc in ch.to_lowercase() {
+            let start_len = lowered.len();
+            lowered.push(lc);
+            for _ in start_len..lowered.len() {
+                byte_map.push(orig_idx);
+            }
+        }
+    }
+    byte_map.push(haystack.len());
+
+    let mut out = Vec::new();
+    let mut pos = 0usize;
+    while let Some(rel) = lowered[pos..].find(needle_lower) {
+        let l_start = pos + rel;
+        let l_end = l_start + needle_lower.len();
+        let o_start = byte_map[l_start];
+        let o_end = byte_map[l_end];
+        if o_start < o_end && haystack.is_char_boundary(o_start) && haystack.is_char_boundary(o_end)
+        {
+            out.push(o_start..o_end);
+        }
+        pos = l_end;
+    }
+    out
+}
+
+type SegmentViewList = Vec<(usize, WeakEntity<TextViewState>)>;
+type FindInvalidator = Rc<dyn Fn(&mut App)>;
+
+/// Live registry mapping `(SelectionScope, item_id)` -> mounted `(seg_idx, WeakEntity<TextViewState>)`
+/// so Find-in-chat counts matches on the exact `RenderedText` produced by `TextViewState` (`S-62`).
+#[derive(Default)]
+pub(super) struct RenderedFindRegistry {
+    views: HashMap<(SelectionScope, String), SegmentViewList>,
+    invalidators: HashMap<SelectionScope, FindInvalidator>,
+}
+
+impl Global for RenderedFindRegistry {}
+
+impl RenderedFindRegistry {
+    fn ensure(cx: &mut App) -> &mut Self {
+        if !cx.has_global::<Self>() {
+            cx.set_global(Self::default());
+        }
+        cx.global_mut::<Self>()
+    }
+
+    pub(super) fn set_invalidator(
+        scope: SelectionScope,
+        callback: Rc<dyn Fn(&mut App)>,
+        cx: &mut App,
+    ) {
+        Self::ensure(cx).invalidators.insert(scope, callback);
+    }
+
+    pub(super) fn register_view(
+        scope: SelectionScope,
+        item_id: &str,
+        seg_idx: usize,
+        view: WeakEntity<TextViewState>,
+        notify_if_changed: bool,
+        cx: &mut App,
+    ) {
+        let target_id = view.entity_id();
+        let (changed, cb) = {
+            let reg = Self::ensure(cx);
+            let entry = reg.views.entry((scope, item_id.to_owned())).or_default();
+            entry.retain(|(_, w)| w.upgrade().is_some());
+            let mut changed = false;
+            if let Some(slot) = entry.iter_mut().find(|(idx, _)| *idx == seg_idx) {
+                if slot.1.entity_id() != target_id {
+                    slot.1 = view;
+                    changed = true;
+                }
+            } else {
+                entry.push((seg_idx, view));
+                entry.sort_by_key(|(idx, _)| *idx);
+                changed = true;
+            }
+            let cb = (changed && notify_if_changed)
+                .then(|| reg.invalidators.get(&scope).cloned())
+                .flatten();
+            (changed, cb)
+        };
+        if changed && let Some(cb) = cb {
+            cb(cx);
+        }
+    }
+
+    pub(super) fn notify_scope_dirty(scope: SelectionScope, cx: &mut App) {
+        let cb = cx
+            .try_global::<Self>()
+            .and_then(|reg| reg.invalidators.get(&scope).cloned());
+        if let Some(cb) = cb {
+            cb(cx);
+        }
+    }
+
+    pub(super) fn clear_scope(scope: SelectionScope, cx: &mut App) {
+        if cx.has_global::<Self>() {
+            cx.global_mut::<Self>()
+                .views
+                .retain(|(sc, _), _| *sc != scope);
+        }
+    }
+
+    /// Returns all currently mounted `(seg_idx, Entity<TextViewState>)` for `(scope, item_id)`
+    /// ordered by `seg_idx`.
+    pub(super) fn views_for_item(
+        scope: SelectionScope,
+        item_id: &str,
+        cx: &App,
+    ) -> Vec<(usize, Entity<TextViewState>)> {
+        let Some(reg) = cx.try_global::<Self>() else {
+            return Vec::new();
+        };
+        let Some(list) = reg.views.get(&(scope, item_id.to_owned())) else {
+            return Vec::new();
+        };
+        list.iter()
+            .filter_map(|(idx, w)| w.upgrade().map(|e| (*idx, e)))
+            .collect()
+    }
+}
+
+/// Counts case-insensitive Find matches directly from `gpui-base`'s `TextViewState` rendered text.
+pub fn count_text_view_find_matches(
+    tv_state: &Entity<TextViewState>,
+    needle_lower: &str,
+    cx: &App,
+) -> usize {
+    if needle_lower.is_empty() {
+        return 0;
+    }
+    let rendered = tv_state.read(cx).rendered_text();
+    find_case_insensitive_ranges(rendered.as_str(), needle_lower).len()
+}

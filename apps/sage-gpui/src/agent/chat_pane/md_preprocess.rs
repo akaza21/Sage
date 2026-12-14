@@ -60,11 +60,27 @@ pub fn parse_plan_checklist_markdown(raw: &str) -> Option<ParsedPlanChecklist> {
     })
 }
 
+/// Escapes CommonMark inline punctuation so arbitrary plan titles and step labels
+/// render as literal text instead of accidental emphasis, links, code spans, or HTML.
+pub fn escape_markdown_inline(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if matches!(
+            ch,
+            '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '~' | '|' | '#' | '!'
+        ) {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
+}
+
 /// Formats a parsed Plan checklist into selectable Markdown using crisp Unicode status glyphs
 /// (`✓`, `◉`, `✕`, `○`) so Plan messages render through `TextView` + `ActiveSelectionScope`
 /// (preserving native drag-selection, Ctrl+C copy, Highlight-to-Annotate, and Find highlights).
 pub fn format_plan_checklist_markdown(plan: &ParsedPlanChecklist) -> String {
-    let mut out = format!("### {}\n\n", plan.heading);
+    let mut out = format!("### {}\n\n", escape_markdown_inline(&plan.heading));
     let last_idx = plan.steps.len().saturating_sub(1);
     for (i, (kind, label)) in plan.steps.iter().enumerate() {
         let glyph = match kind {
@@ -73,10 +89,11 @@ pub fn format_plan_checklist_markdown(plan: &ParsedPlanChecklist) -> String {
             PlanStepKind::Failed => "✕",
             PlanStepKind::Pending => "○",
         };
+        let safe_label = escape_markdown_inline(label);
         if *kind == PlanStepKind::InProgress {
-            out.push_str(&format!("{glyph} **{label}**"));
+            out.push_str(&format!("{glyph} **{safe_label}**"));
         } else {
-            out.push_str(&format!("{glyph} {label}"));
+            out.push_str(&format!("{glyph} {safe_label}"));
         }
         if i < last_idx {
             out.push_str("  \n");

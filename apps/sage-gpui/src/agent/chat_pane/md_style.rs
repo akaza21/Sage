@@ -1,6 +1,6 @@
-//! Shared Markdown `TextViewStyle` (horizontal-scroll code blocks & tables, box-drawing monospace
-//! fallbacks), retained `TextViewState` lifecycle with async >4 KiB Find highlight refresh,
-//! and line-accurate `ScrollHandle` reveal for `SelectableMarkdown`.
+//! Shared Markdown `TextViewStyle` (horizontal-scroll code blocks & tables, compact copy-pill
+//! clearance, box-drawing monospace fallbacks), retained `TextViewState` lifecycle with zero
+//! per-frame rehashing (`S-74`), and line-accurate `ScrollHandle` reveal for `SelectableMarkdown`.
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClipboardItem, ElementId, Entity, FontFallbacks,
@@ -11,17 +11,22 @@ use gpui::{
 use gpui_component::text::{RangeHighlight, RenderedText, TextView, TextViewState, TextViewStyle};
 use gpui_component::{ActiveTheme as _, Icon, IconName, Theme, h_flex};
 
-use super::md_plain::find_case_insensitive_ranges;
+use super::find_registry::{RenderedFindRegistry, find_case_insensitive_ranges};
 use super::md_preprocess::preprocess_chat_markdown;
+use super::selectable_md::SelectionScope;
 
 #[cfg(windows)]
 pub(super) const CODE_BLOCK_MONO_FONT: &str = "Cascadia Mono";
 #[cfg(not(windows))]
 pub(super) const CODE_BLOCK_MONO_FONT: &str = "JetBrains Mono";
 
-/// Top padding reserved inside fenced code blocks so the top-right language/Copy pill
-/// (`top: 8px`, height `~28px`) never collides with or covers line 1 of code.
-pub const CODE_BLOCK_TOP_CLEARANCE_PX: f32 = 42.0;
+/// Compact vertical padding inside fenced code blocks (`S-79`): keeps 1-line snippets sleek
+/// while aligning the top-right Copy pill (`top: 8px`, height `24px`) cleanly beside line 1.
+pub const CODE_BLOCK_VERTICAL_PADDING_PX: f32 = 10.0;
+
+/// Horizontal right padding reserved inside fenced code blocks so line 1 and the right end of
+/// horizontally scrolled code never sit behind the top-right language/Copy pill (`S-66`, `S-79`).
+pub const CODE_BLOCK_RIGHT_CLEARANCE_PX: f32 = 96.0;
 
 pub(super) fn code_block_font_fallbacks() -> FontFallbacks {
     #[cfg(windows)]
@@ -62,14 +67,17 @@ pub fn code_block_corner_colors(theme: &Theme) -> CodeBlockCornerColors {
 }
 
 /// Builds the shared `TextViewStyle` for chat transcripts and Markdown artifacts:
-/// - Fenced code blocks never wrap (`whitespace_nowrap` + `overflow_x: scroll`), reserve top
-///   clearance for the top-right Copy pill (`CODE_BLOCK_TOP_CLEARANCE_PX`), and use a consistent
+/// - Fenced code blocks never wrap (`whitespace_nowrap` + `overflow_x: scroll`), stay compact
+///   vertically (`CODE_BLOCK_VERTICAL_PADDING_PX`), reserve horizontal right clearance for the
+///   opaque top-right Copy pill (`CODE_BLOCK_RIGHT_CLEARANCE_PX`), and use a consistent
 ///   non-ligature monospace stack covering box-drawing and math glyphs (`≤`, `─`, `│`).
 /// - Tables scroll horizontally (`overflow_x: scroll`) with a cell floor so inline code tokens
 ///   like `--permission-prompt-tool stdio` never crush mid-token.
 pub fn chat_text_view_style() -> TextViewStyle {
     let mut code_block = StyleRefinement::default()
-        .pt(px(CODE_BLOCK_TOP_CLEARANCE_PX))
+        .pt(px(CODE_BLOCK_VERTICAL_PADDING_PX))
+        .pb(px(CODE_BLOCK_VERTICAL_PADDING_PX))
+        .pr(px(CODE_BLOCK_RIGHT_CLEARANCE_PX))
         .font_family(CODE_BLOCK_MONO_FONT)
         .whitespace_nowrap();
     code_block.text.font_fallbacks = Some(code_block_font_fallbacks());
@@ -86,10 +94,8 @@ pub fn chat_text_view_style() -> TextViewStyle {
         .table_cell(table_cell)
 }
 
-/// Renders the quiet top-right language label + Copy button on fenced code blocks inside an
-/// opaque surface pill so long or scrolled code lines never bleed behind the controls.
-/// Supplying `code_block_actions` also gives `gpui-base`'s `CodeBlock` a stateful `ElementId`,
-/// enabling native horizontal scrolling for wide lines and ASCII diagrams.
+/// Renders the compact top-right language label + Copy button on fenced code blocks inside an
+/// opaque surface pill so scrolled code lines never bleed behind the controls.
 pub(super) fn render_code_block_corner(
     lang: Option<SharedString>,
     code: SharedString,
@@ -101,20 +107,27 @@ pub(super) fn render_code_block_corner(
     h_flex()
         .items_center()
         .gap(px(4.0))
-        .pl(if has_lang { px(8.0) } else { px(2.0) })
-        .pr(px(2.0))
-        .py(px(2.0))
+        .pl(if has_lang { px(7.0) } else { px(1.5) })
+        .pr(px(1.5))
+        .py(px(1.5))
         .rounded(px(6.0))
         .bg(colors.bg)
         .border_1()
         .border_color(colors.border)
         .when_some(lang, |row, label| {
-            row.child(div().text_size(px(11.0)).text_color(colors.fg).child(label))
+            row.child(
+                div()
+                    .max_w(px(64.0))
+                    .truncate()
+                    .text_size(px(10.5))
+                    .text_color(colors.fg)
+                    .child(label),
+            )
         })
         .child(
             h_flex()
                 .id("copy-code-block")
-                .size(px(22.0))
+                .size(px(20.0))
                 .rounded(px(4.5))
                 .items_center()
                 .justify_center()
@@ -124,19 +137,9 @@ pub(super) fn render_code_block_corner(
                 .on_click(move |_, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(code.to_string()));
                 })
-                .child(Icon::new(IconName::Copy).size(px(11.5))),
+                .child(Icon::new(IconName::Copy).size(px(11.0))),
         )
         .into_any_element()
-}
-
-fn rendered_text_signature(rendered: &RenderedText) -> (usize, u64) {
-    let s = rendered.as_str();
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for &b in s.as_bytes() {
-        hash ^= u64::from(b);
-        hash = hash.wrapping_mul(0x0100_0000_01b3);
-    }
-    (s.len(), hash)
 }
 
 /// Applies inline Find-in-chat `RangeHighlight` spans to `tv_state` and reveals the active match.
@@ -216,17 +219,18 @@ struct RetainedMarkdown {
     raw_text: SharedString,
     last_find_query: Option<SharedString>,
     last_find_occurrence: Option<usize>,
-    last_rendered_len: usize,
-    last_rendered_hash: u64,
+    last_find_rendered: Option<RenderedText>,
     state: Entity<TextViewState>,
     _parse_sub: Subscription,
 }
 
-/// Synchronizes a keyed retained `TextViewState`, automatically re-applying Find highlights
-/// whenever an async >4 KiB Markdown parse finishes.
+/// Synchronizes a keyed retained `TextViewState`, doing zero `rendered_text()` hashing when
+/// Find is inactive (`S-74`) and using `gpui-base`'s O(1) `RenderedText` revision equality to
+/// refresh Find counts and highlights whenever an async >4 KiB Markdown parse finishes (`S-62`).
 pub(super) fn sync_retained_markdown(
     id: &ElementId,
     text: SharedString,
+    scope: SelectionScope,
     find_query: Option<SharedString>,
     active_find_occurrence: Option<usize>,
     window: &mut Window,
@@ -237,36 +241,37 @@ pub(super) fn sync_retained_markdown(
     let retained = window.use_keyed_state(state_key, cx, move |_, cx| {
         let processed = preprocess_chat_markdown(initial_raw.as_str());
         let state = cx.new(|cx| TextViewState::markdown(processed.as_str(), cx));
-        let (init_len, init_hash) = rendered_text_signature(&state.read(cx).rendered_text());
-        let parse_sub = cx.observe(&state, |retained: &mut RetainedMarkdown, tv_state, cx| {
-            let Some(query) = retained.last_find_query.clone().filter(|q| !q.is_empty()) else {
-                return;
-            };
-            let sig = rendered_text_signature(&tv_state.read(cx).rendered_text());
-            if sig == (retained.last_rendered_len, retained.last_rendered_hash) {
-                return;
-            }
-            retained.last_rendered_len = sig.0;
-            retained.last_rendered_hash = sig.1;
-            sync_markdown_find_highlights(
-                &tv_state,
-                Some(query.as_str()),
-                retained.last_find_occurrence,
-                cx,
-            );
-        });
+        let parse_sub = cx.observe(
+            &state,
+            move |retained: &mut RetainedMarkdown, tv_state, cx| {
+                let Some(query) = retained.last_find_query.clone().filter(|q| !q.is_empty()) else {
+                    return;
+                };
+                let cur_rendered = tv_state.read(cx).rendered_text();
+                if retained.last_find_rendered.as_ref() == Some(&cur_rendered) {
+                    return;
+                }
+                retained.last_find_rendered = Some(cur_rendered);
+                sync_markdown_find_highlights(
+                    &tv_state,
+                    Some(query.as_str()),
+                    retained.last_find_occurrence,
+                    cx,
+                );
+                RenderedFindRegistry::notify_scope_dirty(scope, cx);
+            },
+        );
         RetainedMarkdown {
             raw_text: initial_raw,
             last_find_query: None,
             last_find_occurrence: None,
-            last_rendered_len: init_len,
-            last_rendered_hash: init_hash,
+            last_find_rendered: None,
             state,
             _parse_sub: parse_sub,
         }
     });
 
-    let (tv_state, text_changed, find_changed, prev_sig) = {
+    let (tv_state, text_changed, find_changed, had_find_query, prev_rendered) = {
         let cur = retained.read(cx);
         let text_changed = cur.raw_text != text;
         let find_changed =
@@ -275,25 +280,39 @@ pub(super) fn sync_retained_markdown(
             cur.state.clone(),
             text_changed,
             find_changed,
-            (cur.last_rendered_len, cur.last_rendered_hash),
+            cur.last_find_query.is_some(),
+            cur.last_find_rendered.clone(),
         )
     };
     if text_changed {
         let next_raw = text.clone();
         let processed = preprocess_chat_markdown(next_raw.as_str());
-        retained.update(cx, |r, _| r.raw_text = next_raw);
+        retained.update(cx, |r, _| {
+            r.raw_text = next_raw;
+            r.last_find_rendered = None;
+        });
         tv_state.update(cx, |state, cx| state.set_text(processed.as_str(), cx));
     }
-    let cur_sig = rendered_text_signature(&tv_state.read(cx).rendered_text());
-    let parsed_changed = cur_sig != prev_sig;
-    if text_changed || find_changed || (find_query.is_some() && parsed_changed) {
+    if find_query.is_none() {
+        if had_find_query {
+            retained.update(cx, |r, _| {
+                r.last_find_query = None;
+                r.last_find_occurrence = None;
+                r.last_find_rendered = None;
+            });
+            sync_markdown_find_highlights(&tv_state, None, None, cx);
+        }
+        return tv_state;
+    }
+    let cur_rendered = tv_state.read(cx).rendered_text();
+    let parsed_changed = prev_rendered.as_ref() != Some(&cur_rendered);
+    if text_changed || find_changed || parsed_changed {
         let q = find_query.clone();
         let occ = active_find_occurrence;
         retained.update(cx, |r, _| {
             r.last_find_query = q.clone();
             r.last_find_occurrence = occ;
-            r.last_rendered_len = cur_sig.0;
-            r.last_rendered_hash = cur_sig.1;
+            r.last_find_rendered = Some(cur_rendered);
         });
         sync_markdown_find_highlights(&tv_state, q.as_deref(), occ, cx);
     }

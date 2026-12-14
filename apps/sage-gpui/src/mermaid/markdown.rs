@@ -1,7 +1,8 @@
 //! Segmented Markdown + inline Mermaid/SVG renderer and raw `<svg>` prose splitter.
 
 use gpui::{
-    AnyElement, Entity, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px,
+    AnyElement, Entity, IntoElement, ParentElement, ScrollHandle, SharedString, Styled, div,
+    prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
@@ -167,17 +168,29 @@ fn find_svg_tag_start(lower: &str) -> Option<usize> {
     None
 }
 
+/// Optional Find-in-chat binding for Mermaid-segmented transcript messages (`S-62`).
+pub struct SegmentedFindCtx<'a> {
+    pub item_id: &'a str,
+    pub is_match: bool,
+    pub is_active: bool,
+    pub query: Option<&'a str>,
+    pub active_seg: Option<usize>,
+    pub active_occurrence: Option<usize>,
+    pub scroll_handle: ScrollHandle,
+}
+
 /// Renders segmented Markdown prose + inline interactive Mermaid/SVG `DiagramCanvas` cards.
 pub fn render_markdown_with_mermaid(
     id_prefix: &str,
     segments: Vec<MarkdownSegment>,
     copy_source: Option<String>,
-    hl: (bool, bool),
+    find_ctx: Option<SegmentedFindCtx<'_>>,
     scope: SelectionScope,
     state: Entity<WorkbenchState>,
     p: &SagePalette,
 ) -> AnyElement {
-    let (is_match, is_active) = hl;
+    let is_match = find_ctx.as_ref().is_some_and(|f| f.is_match);
+    let is_active = find_ctx.as_ref().is_some_and(|f| f.is_active);
     let body = v_flex().w_full().gap(px(10.0)).when(is_match, |d| {
         let d = d.px(px(10.0)).py(px(8.0)).rounded(px(10.0));
         d.border_color(p.accent)
@@ -189,7 +202,17 @@ pub fn render_markdown_with_mermaid(
         let child = match seg {
             MarkdownSegment::Prose(md) => {
                 let id = SharedString::from(format!("{id_prefix}-p{idx}"));
-                let md_el = SelectableMarkdown::new(id, md, scope);
+                let mut md_el = SelectableMarkdown::new(id, md, scope);
+                if let Some(ref fctx) = find_ctx {
+                    md_el = md_el
+                        .find_item(fctx.item_id.to_owned(), idx)
+                        .find_highlight(
+                            fctx.query.map(|q| SharedString::from(q.to_owned())),
+                            fctx.active_occurrence
+                                .filter(|_| fctx.active_seg == Some(idx)),
+                        )
+                        .reveal_in(fctx.scroll_handle.clone());
+                }
                 let d = div().w_full().text_size(px(14.0)).line_height(px(23.0));
                 d.text_color(p.text_body).child(md_el).into_any_element()
             }

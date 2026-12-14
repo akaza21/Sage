@@ -8,13 +8,14 @@ mod cards;
 pub mod display_prefs;
 mod draft;
 mod earlier_turns;
+mod earlier_turns_ui;
 pub mod error_format;
 mod file_edits;
+mod find_registry;
 pub mod format;
 mod header;
 mod images_strip;
 mod items;
-mod md_plain;
 mod md_preprocess;
 mod md_style;
 mod pane_ops;
@@ -51,14 +52,17 @@ use sage_domain::chat::WorkbenchWindowMode;
 
 pub use self::approval::{ApprovalOptionSpec, build_approval_options};
 use self::draft::{DraftViewProps, render_draft_view};
-use self::earlier_turns::EarlierTurnsState;
+pub use self::earlier_turns::{
+    EarlierPageEntry, EarlierTurnsState, MAX_EARLIER_WINDOW_PAGES, MAX_UNLOADED_NEWER_CURSORS,
+};
 pub use self::header::FollowBottomState;
 use self::header::{FindMatch, render_find_bar, render_header};
 pub(crate) use self::images_strip::{decode_data_url_image, decode_workspace_image};
 pub use self::md_style::{
-    CODE_BLOCK_TOP_CLEARANCE_PX, CodeBlockCornerColors, chat_text_view_style,
-    code_block_corner_colors,
+    CODE_BLOCK_RIGHT_CLEARANCE_PX, CODE_BLOCK_VERTICAL_PADDING_PX, CodeBlockCornerColors,
+    chat_text_view_style, code_block_corner_colors,
 };
+use self::pane_ops::register_chat_find_invalidator;
 pub use self::question_card::build_user_input_answers;
 use self::return_banner::{
     LoadedChatBodyProps, chat_has_live_work, render_chat_overview_overlay, render_loaded_chat_body,
@@ -67,13 +71,15 @@ use self::return_banner::{
 use self::shimmer::shimmer_phase_now;
 use self::subagent_view::render_subagent_transcript_view;
 pub(crate) use self::tool_extra::resolve_subagent_child_binding;
-pub use self::user_bubble_body::{UserBubbleSegment, parse_user_bubble_segments};
+pub use self::user_bubble_body::{
+    UserBubbleSegment, count_user_bubble_find_matches, parse_user_bubble_segments,
+};
 use super::composer::ComposerView;
 use super::composer::attachment_names::AttachmentNameCache;
 use super::{ChatSlot, resolve_slot_chat_id};
 use crate::state::{ActiveOverlay, WorkbenchState};
 
-type FindCacheKey = (Option<String>, u64, u64, String);
+type FindCacheKey = (Option<String>, u64, u64, u64, String);
 
 pub(super) struct ChatPane {
     pub(super) state: Entity<WorkbenchState>,
@@ -84,6 +90,7 @@ pub(super) struct ChatPane {
     find_match_idx: usize,
     find_cache_key: Option<FindCacheKey>,
     find_matches: Vec<FindMatch>,
+    rendered_find_rev: u64,
     was_find_open: bool,
     pub(super) approval_focus: FocusHandle,
     pub(super) approval_input: Entity<InputState>,
@@ -128,6 +135,7 @@ impl ChatPane {
         let (selection, selection_edit_sub) =
             selection_overlay::ChatSelectionState::new(window, cx);
         selection_overlay::register_chat_selection_listener(slot.tag(), cx);
+        register_chat_find_invalidator(slot.tag(), cx);
 
         let state_sub = cx.observe_in(&state, window, |this, st, win, cx| {
             let snap = st.read(cx);
@@ -139,12 +147,12 @@ impl ChatPane {
             let is_split =
                 snap.split_chats.is_some() && f32::from(win.viewport_size().width) >= 1080.0;
             let cid = resolve_slot_chat_id(snap, this.slot);
-            let open = snap.chat_find_open
-                && if is_split {
-                    cid.is_some() && snap.active_chat_id == cid
-                } else {
-                    this.slot == ChatSlot::Primary
-                };
+            let owns = if is_split {
+                cid.is_some() && snap.active_chat_id == cid
+            } else {
+                this.slot == ChatSlot::Primary
+            };
+            let open = snap.chat_find_open && owns;
             if open && !this.was_find_open {
                 this.find_input.update(cx, |inp, cx| inp.focus(win, cx));
             }
@@ -156,17 +164,15 @@ impl ChatPane {
                 this.find_match_idx = 0;
                 cx.notify();
             }
-            InputEvent::PressEnter { .. } => {
-                this.step_find_match(1, cx);
-            }
+            InputEvent::PressEnter { .. } => this.step_find_match(1, cx),
             _ => {}
         });
         let approval_sub = cx.subscribe_in(
             &approval_input,
             window,
-            |this, _, event: &InputEvent, win, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
-                    this.submit_pending_approval_alternative(win, cx);
+            |this, _, ev: &InputEvent, w, cx| {
+                if matches!(ev, InputEvent::PressEnter { .. }) {
+                    this.submit_pending_approval_alternative(w, cx);
                 }
             },
         );
@@ -180,6 +186,7 @@ impl ChatPane {
             find_match_idx: 0,
             find_cache_key: None,
             find_matches: Vec::new(),
+            rendered_find_rev: 0,
             was_find_open: false,
             approval_focus,
             approval_input,
@@ -218,31 +225,35 @@ impl Render for ChatPane {
 
         let viewport = window.viewport_size();
         let (viewport_w, viewport_h) = (f32::from(viewport.width), f32::from(viewport.height));
+        let slot = self.slot;
+        let is_owner_for_slot = |s: &WorkbenchState, cid: &Option<String>, split: bool| {
+            if split {
+                cid.is_some() && s.active_chat_id == *cid
+            } else {
+                slot == ChatSlot::Primary
+            }
+        };
         let (chat_id, revision, is_split, show_find) = {
             let s = self.state.read(cx);
             let cid = resolve_slot_chat_id(s, self.slot);
             let split = s.split_chats.is_some() && viewport_w >= 1080.0;
-            let find = s.chat_find_open
-                && if split {
-                    cid.is_some() && s.active_chat_id == cid
-                } else {
-                    self.slot == ChatSlot::Primary
-                };
+            let find = s.chat_find_open && is_owner_for_slot(s, &cid, split);
             (cid, s.projection_revision, split, find)
         };
         if self.last_chat_id != chat_id {
             self.last_chat_id = chat_id.clone();
-            self.clear_transient_state();
+            self.clear_transient_state(cx);
             self.approval_input
                 .update(cx, |inp, cx| inp.set_value("", window, cx));
         }
         self.earlier_turns
-            .flush_scroll_restore(&self.scroll_handle, window);
+            .flush_scroll_restore(&self.scroll_handle, &pane, window);
         self.sync_pending_approval_state(chat_id.as_deref(), window, cx);
         if show_find {
-            let s = self.state.read(cx);
+            let state_handle = self.state.clone();
+            let s = state_handle.read(cx);
             let loaded = chat_id.as_deref().and_then(|id| s.chat_pages.get(id));
-            self.sync_find_cache(chat_id.as_deref(), revision, loaded, &find_query);
+            self.sync_find_cache(chat_id.as_deref(), revision, loaded, &find_query, cx);
         } else {
             self.find_matches.clear();
             self.find_cache_key = None;
@@ -285,11 +296,7 @@ impl Render for ChatPane {
             let palette = s.palette();
             let loaded = chat_id.as_deref().and_then(|id| s.chat_pages.get(id));
             let owns_overview = s.overlay == Some(ActiveOverlay::Overview)
-                && if is_split {
-                    chat_id.is_some() && s.active_chat_id == chat_id
-                } else {
-                    self.slot == ChatSlot::Primary
-                };
+                && is_owner_for_slot(s, &chat_id, is_split);
             let active_sub = s.active_subagent.as_ref().and_then(|sub| {
                 (chat_id.as_deref() == Some(sub.parent_chat_id.as_str())).then(|| sub.clone())
             });
@@ -305,12 +312,10 @@ impl Render for ChatPane {
             let harness_brand = loaded
                 .and_then(|l| l.page.sessions.as_slice().last())
                 .and_then(|sess| {
+                    let bid = sess.binding_id.as_str();
                     s.harnesses
                         .iter()
-                        .find(|h| {
-                            h.binding_id.as_deref() == Some(sess.binding_id.as_str())
-                                || h.id == sess.binding_id.as_str()
-                        })
+                        .find(|h| h.binding_id.as_deref() == Some(bid) || h.id == bid)
                         .and_then(|h| h.brand)
                 })
                 .or_else(|| s.harness_for_chat(chat_key).and_then(|h| h.brand));
@@ -333,6 +338,11 @@ impl Render for ChatPane {
             let harness_label = s
                 .harness_for_chat(chat_key)
                 .map_or_else(|| "No harness".into(), |h| h.name.clone());
+            let draft = DraftViewProps {
+                slot_tag,
+                project_label,
+                harness_label,
+            };
             (
                 palette,
                 owns_overview,
@@ -342,30 +352,21 @@ impl Render for ChatPane {
                 harness_brand,
                 active_pid,
                 hdr,
-                DraftViewProps {
-                    slot_tag,
-                    project_label,
-                    harness_label,
-                },
+                draft,
             )
         };
         let body: AnyElement = if let Some(sub) = active_sub {
             render_subagent_transcript_view(&sub, &parent_title, &self.state, &palette)
         } else if has_loaded_turns || has_pending_send {
-            render_loaded_chat_body(
-                self,
-                &LoadedChatBodyProps {
-                    chat_id: chat_id.as_deref(),
-                    harness_brand,
-                    active_pid: active_pid.as_deref(),
-                    active_find,
-                    find_query: active_find_query,
-                    shimmer_phase,
-                },
-                &palette,
-                &pane,
-                cx,
-            )
+            let props = LoadedChatBodyProps {
+                chat_id: chat_id.as_deref(),
+                harness_brand,
+                active_pid: active_pid.as_deref(),
+                active_find,
+                find_query: active_find_query,
+                shimmer_phase,
+            };
+            render_loaded_chat_body(self, &props, &palette, &pane, cx)
         } else {
             render_draft_view(&draft_props, &self.state, &self.composer, &palette, cx)
         };

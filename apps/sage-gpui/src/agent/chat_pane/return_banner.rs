@@ -13,7 +13,9 @@ use super::ChatPane;
 use super::approval::latest_pending_permission_item;
 use super::approval_card::render_docked_approval_card;
 use super::approval_ui::pending_permission_count;
-use super::earlier_turns::{render_load_earlier_turns_row, resolve_chronological_turn_media};
+use super::earlier_turns_ui::{
+    render_jump_to_latest_row, render_load_earlier_turns_row, resolve_chronological_turn_media,
+};
 use super::header::FindMatch;
 use super::pending_turn::{render_pending_send_turn, render_session_notices_strip};
 use super::selection_overlay::wrap_chat_scroll_with_selection_scope;
@@ -68,14 +70,19 @@ pub(super) fn render_loaded_chat_body(
         .size_full()
         .overflow_y_scroll()
         .track_scroll(&pane_ref.scroll_handle)
+        .on_scroll(cx.listener(|this, _, _, cx| {
+            this.maybe_load_on_scroll(cx);
+        }))
         .py(px(20.0))
         .gap(px(20.0));
     let newest_turn_id = pending_send
         .map(|p| p.client_intent_id.as_str())
         .or_else(|| chat.and_then(|c| c.page.turns.as_slice().first().map(|t| t.id.as_str())));
-    pane_ref
-        .follow_bottom
-        .sync(&pane_ref.scroll_handle, newest_turn_id);
+    if !pane_ref.earlier_turns.has_newer_unloaded() {
+        pane_ref
+            .follow_bottom
+            .sync(&pane_ref.scroll_handle, newest_turn_id);
+    }
     pane_ref.scroll_turn_offset = 0;
     if let Some(chat) = chat {
         let show_load_more = pane_ref.earlier_turns.has_load_button(&chat.page);
@@ -134,6 +141,14 @@ pub(super) fn render_loaded_chat_body(
                     )),
             );
             base_item_idx += proj.items.as_slice().len();
+        }
+        if pane_ref.earlier_turns.has_newer_unloaded() {
+            scroll = scroll.child(render_jump_to_latest_row(
+                slot_tag,
+                pane_ref.earlier_turns.loading_newer,
+                pane,
+                palette,
+            ));
         }
     }
     if let Some(pending) = pending_send {

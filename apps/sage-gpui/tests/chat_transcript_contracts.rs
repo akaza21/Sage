@@ -24,8 +24,9 @@
 //!     and preserve Find occurrence counts across segments (S-70); split composer footer drops
 //!     `"Work in"` and tightens pill spacing.
 
-use gpui::{AbsoluteLength, DefiniteLength, Overflow, TestAppContext, px};
+use gpui::{AbsoluteLength, AppContext as _, DefiniteLength, Overflow, TestAppContext, px};
 use gpui_component::ActiveTheme as _;
+use gpui_component::text::TextViewState;
 use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode as M};
 use sage_acp_protocol::contract::{
     BoundedVec, EntityRevision, RuntimeEpoch, SafeText, SageAgentSessionId, SageItemId, SageTurnId,
@@ -39,8 +40,8 @@ use sage_gpui::agent::error_format::{
     TurnErrorSeverity, format_turn_error, should_render_turn_terminal_banner,
 };
 use sage_gpui::agent::selectable_md::{
-    PlanStepKind, count_rendered_markdown_find_matches, find_case_insensitive_ranges,
-    markdown_to_rendered_plain_text, parse_plan_checklist_markdown, preprocess_chat_markdown,
+    PlanStepKind, count_text_view_find_matches, escape_markdown_inline,
+    find_case_insensitive_ranges, parse_plan_checklist_markdown, preprocess_chat_markdown,
 };
 use sage_gpui::agent::transcript_format::{
     AttachmentNameCache, AttachmentNameStore, MAX_REMEMBERED_IMAGE_NAMES, PlanProceedGate,
@@ -48,7 +49,8 @@ use sage_gpui::agent::transcript_format::{
     should_show_plan_proceed,
 };
 use sage_gpui::agent::{
-    CODE_BLOCK_TOP_CLEARANCE_PX, UserBubbleSegment, chat_text_view_style, code_block_corner_colors,
+    CODE_BLOCK_RIGHT_CLEARANCE_PX, CODE_BLOCK_VERTICAL_PADDING_PX, UserBubbleSegment,
+    chat_text_view_style, code_block_corner_colors, count_user_bubble_find_matches,
     parse_user_bubble_segments, resolve_footer_layout,
 };
 use sage_gpui::editor::collect_chat_artifact_summaries;
@@ -273,42 +275,58 @@ fn attachment_name_store_persists_with_bound_and_cache_avoids_rehash() {
     let _ = std::fs::remove_dir_all(&tmp_dir);
 }
 
-#[test]
-fn find_in_chat_counts_rendered_plain_text_not_markdown_syntax_or_urls() {
+#[gpui::test]
+fn find_in_chat_counts_rendered_text_view_not_markdown_syntax_or_urls(cx: &mut TestAppContext) {
+    cx.update(gpui_component::init);
     let md = "See [the guide](https://example.com/secret-needle) with **bold** and `inline_code`.\n\
-        Also check **guide** in plain prose.\n\
-        ```rust\n\
-        let guide = \"secret-needle\";\n\
-        ```";
-    let rendered = markdown_to_rendered_plain_text(md);
-    assert!(!rendered.contains("https://example.com/secret-needle"));
-    assert!(!rendered.contains("**"));
-    assert!(!rendered.contains('`'));
-    assert!(rendered.contains("inline_code"));
-    // "secret-needle" appears only inside the fenced code block, NOT in the link URL.
-    assert_eq!(count_rendered_markdown_find_matches(md, "secret-needle"), 1);
-    // "guide" appears in the link label, bold prose, and code block (3 times).
-    assert_eq!(count_rendered_markdown_find_matches(md, "guide"), 3);
-    // Markdown syntax tokens do not inflate Find counts.
-    assert_eq!(count_rendered_markdown_find_matches(md, "**"), 0);
+Also check **guide** in plain prose.\n\
+```rust\n\
+let guide = \"secret-needle\";\n\
+```";
+    let processed = preprocess_chat_markdown(md);
+    let tv = cx.new(|cx| TextViewState::markdown(&processed, cx));
+    cx.run_until_parked();
+    cx.read(|cx| {
+        let rendered = tv.read(cx).rendered_text();
+        let text = rendered.as_str();
+        assert!(!text.contains("https://example.com/secret-needle"));
+        assert!(!text.contains("**"));
+        assert!(!text.contains('`'));
+        assert!(text.contains("inline_code"));
+        assert_eq!(count_text_view_find_matches(&tv, "secret-needle", cx), 1);
+        assert_eq!(count_text_view_find_matches(&tv, "guide", cx), 3);
+        assert_eq!(count_text_view_find_matches(&tv, "**", cx), 0);
+    });
 }
 
-#[test]
-fn plan_checklist_renders_through_selectable_markdown_with_unicode_glyphs() {
-    let plan_md = "### Plan\n\n- [x] Read codebase\n- [-] Implement fix\n- [ ] Verify live\n- [!] Blocked check\n";
+#[gpui::test]
+fn plan_checklist_renders_selectable_unicode_glyphs_and_escapes_labels(cx: &mut TestAppContext) {
+    cx.update(gpui_component::init);
+    let plan_md = "### Plan\n\n\
+- [x] Read codebase\n\
+- [-] Implement *fix* for `foo_bar` [link](https://example.com)\n\
+- [ ] Verify live\n\
+- [!] Blocked check\n";
     let processed = preprocess_chat_markdown(plan_md);
     assert!(processed.contains("✓ Read codebase"));
-    assert!(processed.contains("◉ **Implement fix**"));
     assert!(processed.contains("○ Verify live"));
     assert!(processed.contains("✕ Blocked check"));
     assert!(!processed.contains("[-]"));
     assert!(!processed.contains("[ ]"));
     assert!(!processed.contains("[x]"));
-    // Find against rendered plan text finds step labels cleanly.
-    assert_eq!(
-        count_rendered_markdown_find_matches(plan_md, "implement fix"),
-        1
-    );
+    assert_eq!(escape_markdown_inline("a_b *c* `d`"), r"a\_b \*c\* \`d\`");
+
+    let tv = cx.new(|cx| TextViewState::markdown(&processed, cx));
+    cx.run_until_parked();
+    cx.read(|cx| {
+        let rendered = tv.read(cx).rendered_text();
+        let text = rendered.as_str();
+        assert!(
+            text.contains("Implement *fix* for `foo_bar` [link](https://example.com)"),
+            "expected escaped plan step label to render literally, got: {text:?}"
+        );
+        assert_eq!(count_text_view_find_matches(&tv, "foo_bar", cx), 1);
+    });
 }
 
 #[test]
@@ -366,7 +384,7 @@ fn harness_switch_preserves_supported_access_mode_and_notifies_on_fallback() {
 }
 
 #[gpui::test]
-fn code_block_copy_pill_reserves_top_clearance_and_opaque_surface(cx: &mut TestAppContext) {
+fn code_block_copy_pill_reserves_compact_vertical_and_right_clearance(cx: &mut TestAppContext) {
     cx.update(gpui_component::init);
 
     let style = chat_text_view_style();
@@ -374,13 +392,20 @@ fn code_block_copy_pill_reserves_top_clearance_and_opaque_surface(cx: &mut TestA
     let Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(top_pad))) =
         style.code_block.padding.top
     else {
-        panic!(
-            "expected explicit pixel top clearance on code_block, got {:?}",
-            style.code_block.padding.top
-        );
+        panic!("expected explicit pixel top padding on code_block");
     };
-    assert_eq!(top_pad, px(CODE_BLOCK_TOP_CLEARANCE_PX));
-    assert!(f32::from(top_pad) >= 38.0);
+    let Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(right_pad))) =
+        style.code_block.padding.right
+    else {
+        panic!("expected explicit pixel right clearance on code_block");
+    };
+    assert_eq!(top_pad, px(CODE_BLOCK_VERTICAL_PADDING_PX));
+    assert!(
+        f32::from(top_pad) <= 14.0,
+        "one-line blocks must stay compact"
+    );
+    assert_eq!(right_pad, px(CODE_BLOCK_RIGHT_CLEARANCE_PX));
+    assert!(f32::from(right_pad) >= 80.0);
 
     for ui_theme in [UiTheme::Dark, UiTheme::Light] {
         cx.update(|cx| {
@@ -492,10 +517,25 @@ fn artifacts_ignore_ordinary_replies_and_aborted_turns_while_keeping_explicit_ar
     )]);
     assert!(collect_chat_artifact_summaries(&ordinary).is_empty());
 
-    // Stopped / cancelled / failed / interrupted turns -> ZERO artifacts even with Plan/Mermaid.
+    // Stopped / cancelled / failed / interrupted turns drop partial prose & unclosed fences,
+    // while preserving already-completed Plan and closed Mermaid diagrams (S-77).
     let mermaid_text = || ItemContent::Text {
         role: TextRole::Assistant,
         text: SafeText::new("text", "```mermaid\nflowchart TD\n  A --> B\n```").unwrap(),
+    };
+    let partial_aborted_text = || ItemContent::Text {
+        role: TextRole::Assistant,
+        text: SafeText::new("text", "# Half essay\n\n```mermaid\nflowchart TD\n  A -->").unwrap(),
+    };
+    let plan_item = || ItemContent::Plan {
+        entries: BoundedVec::new(
+            "entries",
+            vec![PlanEntry {
+                label: SafeText::new("label", "Ship fix").unwrap(),
+                state: PlanEntryState::Completed,
+            }],
+        )
+        .unwrap(),
     };
     for (state, reason) in [
         (TurnState::Cancelled, None),
@@ -507,28 +547,33 @@ fn artifacts_ignore_ordinary_replies_and_aborted_turns_while_keeping_explicit_ar
             Some(TurnTerminalReason::CancelledByUser),
         ),
     ] {
-        let aborted = loaded_from(vec![make_turn(
+        let partial_only = loaded_from(vec![make_turn(
             state,
             reason,
-            vec![make_item(1, mermaid_text())],
+            vec![make_item(1, partial_aborted_text())],
         )]);
         assert!(
-            collect_chat_artifact_summaries(&aborted).is_empty(),
-            "aborted turn ({state:?}, {reason:?}) must not produce artifacts"
+            collect_chat_artifact_summaries(&partial_only).is_empty(),
+            "aborted turn partial prose/unclosed fence ({state:?}, {reason:?}) must produce no artifacts"
+        );
+        let with_completed_artifacts = loaded_from(vec![make_turn(
+            state,
+            reason,
+            vec![make_item(1, plan_item()), make_item(2, mermaid_text())],
+        )]);
+        let kinds: Vec<&'static str> = collect_chat_artifact_summaries(&with_completed_artifacts)
+            .into_iter()
+            .map(|(_, k)| k)
+            .collect();
+        assert_eq!(
+            kinds,
+            vec!["Diagram", "Plan"],
+            "completed diagram and plan must survive stop/fail ({state:?}, {reason:?})"
         );
     }
 
     // Completed explicit Plan, Mermaid, SVG, and ExtensionMessage ARE collected (never "Doc").
-    let plan = ItemContent::Plan {
-        entries: BoundedVec::new(
-            "entries",
-            vec![PlanEntry {
-                label: SafeText::new("label", "Ship fix").unwrap(),
-                state: PlanEntryState::Completed,
-            }],
-        )
-        .unwrap(),
-    };
+    let plan = plan_item();
     let svg = ItemContent::Text {
         role: TextRole::Assistant,
         text: SafeText::new(
@@ -601,7 +646,12 @@ fn user_bubble_segments_strip_fences_handle_unclosed_clamps_and_align_find_offse
         seg_matches,
         find_case_insensitive_ranges(prompt, "ok").len()
     );
-    assert_eq!(seg_matches, 2);
+    assert_eq!(count_user_bubble_find_matches(prompt, "ok"), 2);
+    assert_eq!(
+        count_user_bubble_find_matches(prompt, "```"),
+        0,
+        "stripped fence delimiters must not count as Find matches (S-80)"
+    );
 
     // 6-line clamped prompt cutting mid-fence closes the trailing CodeBlock gracefully.
     let long = "Intro\n```rust\nline1();\nline2();\nline3();\nline4();\nline5();\n```";

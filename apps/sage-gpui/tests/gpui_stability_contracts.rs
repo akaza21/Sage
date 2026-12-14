@@ -153,12 +153,12 @@ fn display_title_inbox_buckets_layout_and_palette_contracts() {
         AgentRightPaneMode::Inline { width } if width >= 360.0
     ));
     assert!(matches!(
-        resolve_agent_right_pane_mode(1920.0, 290.0, 6.0, true, false, true, 520.0),
-        AgentRightPaneMode::Inline { width } if width >= 360.0
+        resolve_agent_right_pane_mode(1920.0, 290.0, 6.0, true, false, true, 900.0),
+        AgentRightPaneMode::Inline { width } if width >= 360.0 && (1920.0 - 290.0 - 8.0 - 18.0 - width) >= 840.0
     ));
     assert!(matches!(
         resolve_agent_right_pane_mode(1280.0, 290.0, 6.0, true, false, true, 400.0),
-        AgentRightPaneMode::Inline { width } if width >= 360.0
+        AgentRightPaneMode::FloatingDrawer { width } if width >= 420.0
     ));
     assert!(matches!(
         resolve_agent_right_pane_mode(1120.0, 290.0, 6.0, true, false, true, 440.0),

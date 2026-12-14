@@ -1,6 +1,7 @@
 //! Viewed-images horizontal scrollable filmstrip (`Viewed N images`) with subtle right-edge fade
 //! and bounded raster image decoding (zero SVG script execution, workspace-contained reads).
 
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 use base64::Engine as _;
@@ -58,22 +59,17 @@ fn raster_format_for_mime(mime: &str) -> Option<ImageFormat> {
     }
 }
 
-/// Decodes a validated raster `data:image/...;base64,...` URL into a `gpui::Image`.
 pub(crate) fn decode_data_url_image(data_url: &str) -> Option<Arc<Image>> {
-    let rest = data_url.strip_prefix("data:")?;
-    let (meta, b64) = rest.split_once(";base64,")?;
+    let (meta, b64) = data_url.strip_prefix("data:")?.split_once(";base64,")?;
     let fmt = raster_format_for_mime(meta)?;
     if b64.len() > (MAX_IMAGE_BYTES * 4) / 3 {
         return None;
     }
     let bytes = base64::engine::general_purpose::STANDARD.decode(b64).ok()?;
-    if bytes.is_empty() || bytes.len() > MAX_IMAGE_BYTES {
-        return None;
-    }
-    Some(Arc::new(Image::from_bytes(fmt, bytes)))
+    (!bytes.is_empty() && bytes.len() <= MAX_IMAGE_BYTES)
+        .then(|| Arc::new(Image::from_bytes(fmt, bytes)))
 }
 
-/// Decodes raster image bytes read from a workspace-contained file into a `gpui::Image`.
 pub(crate) fn decode_workspace_image(
     state: &WorkbenchState,
     project_id: &str,
@@ -81,17 +77,19 @@ pub(crate) fn decode_workspace_image(
 ) -> Option<Arc<Image>> {
     let fmt = raster_format_for_ext(&resource.relative_path)?;
     let bytes = state.runtime.read_image_file(project_id, resource).ok()?;
-    if bytes.is_empty() || bytes.len() > MAX_IMAGE_BYTES {
-        return None;
-    }
-    Some(Arc::new(Image::from_bytes(fmt, bytes)))
+    (!bytes.is_empty() && bytes.len() <= MAX_IMAGE_BYTES)
+        .then(|| Arc::new(Image::from_bytes(fmt, bytes)))
 }
 
 /// Collects viewed raster images referenced in a turn (excluding user-attached images already
 /// rendered as chips inside the user bubble, bounded to `MAX_VIEWED_IMAGES`).
-pub(super) fn collect_turn_images(
+/// Decodes inline `data_url` images directly into `image_cache` on miss without cloning the
+/// base64 URL on cached render frames (`S-73`).
+pub(super) fn collect_turn_images_cached(
     items: &[ItemProjection],
     attachment_ids: &[SageItemId],
+    image_cache: &mut HashMap<String, Option<Arc<Image>>>,
+    image_cache_order: &mut VecDeque<String>,
 ) -> Vec<CollectedImage> {
     let mut out: Vec<CollectedImage> = Vec::new();
     for item in items {
@@ -109,11 +107,17 @@ pub(super) fn collect_turn_images(
                 }
                 let ext = media_type.as_str().rsplit('/').next().unwrap_or("img");
                 let key = format!("img-item-{}", item.id.as_str());
+                let _ = resolve_cached_data_url_in(
+                    image_cache,
+                    image_cache_order,
+                    &key,
+                    data_url.as_str(),
+                );
                 out.push(CollectedImage {
                     cache_key: key,
                     label: format!("image-{}.{ext}", out.len() + 1),
                     caption: "Viewed image".to_owned(),
-                    data_url: Some(data_url.as_str().to_owned()),
+                    data_url: None,
                     resource: None,
                 });
             }
@@ -151,28 +155,39 @@ pub(super) fn collect_turn_images(
     out
 }
 
-fn insert_cached_image(pane: &mut ChatPane, key: String, val: Option<Arc<Image>>) {
-    while pane.image_cache.len() >= MAX_IMAGE_CACHE {
-        if let Some(oldest) = pane.image_cache_order.pop_front() {
-            pane.image_cache.remove(&oldest);
+fn insert_cached_image_in(
+    image_cache: &mut HashMap<String, Option<Arc<Image>>>,
+    image_cache_order: &mut VecDeque<String>,
+    key: String,
+    val: Option<Arc<Image>>,
+) {
+    while image_cache.len() >= MAX_IMAGE_CACHE {
+        if let Some(oldest) = image_cache_order.pop_front() {
+            image_cache.remove(&oldest);
         } else {
             break;
         }
     }
-    pane.image_cache.insert(key.clone(), val);
-    pane.image_cache_order.push_back(key);
+    image_cache.insert(key.clone(), val);
+    image_cache_order.push_back(key);
 }
 
-pub(super) fn resolve_cached_data_url(
-    pane: &mut ChatPane,
+pub(super) fn resolve_cached_data_url_in(
+    image_cache: &mut HashMap<String, Option<Arc<Image>>>,
+    image_cache_order: &mut VecDeque<String>,
     key: &str,
     data_url: &str,
 ) -> Option<Arc<Image>> {
-    if let Some(hit) = pane.image_cache.get(key) {
+    if let Some(hit) = image_cache.get(key) {
         return hit.clone();
     }
     let decoded = decode_data_url_image(data_url);
-    insert_cached_image(pane, key.to_owned(), decoded.clone());
+    insert_cached_image_in(
+        image_cache,
+        image_cache_order,
+        key.to_owned(),
+        decoded.clone(),
+    );
     decoded
 }
 
@@ -186,13 +201,23 @@ pub(super) fn resolve_cached_image(
         return hit.clone();
     }
     if let Some(url) = item.data_url.as_deref() {
-        return resolve_cached_data_url(pane, &item.cache_key, url);
+        return resolve_cached_data_url_in(
+            &mut pane.image_cache,
+            &mut pane.image_cache_order,
+            &item.cache_key,
+            url,
+        );
     }
     if let (Some(pid), Some(res)) = (project_id, item.resource.as_ref())
         && let Some(fmt) = raster_format_for_ext(&res.relative_path)
     {
         let key = item.cache_key.clone();
-        insert_cached_image(pane, key.clone(), None);
+        insert_cached_image_in(
+            &mut pane.image_cache,
+            &mut pane.image_cache_order,
+            key.clone(),
+            None,
+        );
         let runtime = pane.state.read(cx).runtime.clone();
         let pid = pid.to_owned();
         let res = res.clone();
@@ -201,10 +226,8 @@ pub(super) fn resolve_cached_image(
                 .background_executor()
                 .spawn(async move {
                     let bytes = runtime.read_image_file(&pid, &res).ok()?;
-                    if bytes.is_empty() || bytes.len() > MAX_IMAGE_BYTES {
-                        return None;
-                    }
-                    Some(Arc::new(Image::from_bytes(fmt, bytes)))
+                    (!bytes.is_empty() && bytes.len() <= MAX_IMAGE_BYTES)
+                        .then(|| Arc::new(Image::from_bytes(fmt, bytes)))
                 })
                 .await;
             let _ = this.update(cx, |pane, cx| {
@@ -219,7 +242,12 @@ pub(super) fn resolve_cached_image(
         .detach();
         return None;
     }
-    insert_cached_image(pane, item.cache_key.clone(), None);
+    insert_cached_image_in(
+        &mut pane.image_cache,
+        &mut pane.image_cache_order,
+        item.cache_key.clone(),
+        None,
+    );
     None
 }
 

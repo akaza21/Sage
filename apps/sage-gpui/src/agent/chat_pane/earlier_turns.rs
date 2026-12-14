@@ -1,59 +1,63 @@
-//! Bounded transcript pagination (`S-61`): loads older SQLite turn pages off the UI thread via
-//! `runtime.acp().load_chat_page(...)`, prepends them chronologically with deduplication, and
-//! preserves the user's scroll position seamlessly.
+//! Bounded sliding-window transcript pagination (`S-61`):
+//! Loads older SQLite turn pages automatically on scroll-up without refusing past a fixed page
+//! count, keeping memory bounded by unloading newer offscreen pages and reloading them on
+//! scroll-down (or one-click Jump to latest).
 
-use std::collections::HashSet;
-use std::sync::Arc;
+use std::collections::{HashSet, VecDeque};
 
-use gpui::{
-    AnyElement, Context, Entity, Image, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
-};
-use gpui_component::{Icon, IconName, h_flex};
+use gpui::{Context, Entity, Window, px};
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 use sage_acp_protocol::intent::PageCursor;
-use sage_acp_store::{AcpChatPage, ItemContent, TurnProjection};
+use sage_acp_store::{AcpChatPage, TurnProjection};
 use sage_ui_model::{ChatViewModel, TurnViewModel, project_chat_page};
 
-use super::super::composer::native_picker::{
-    lookup_attached_image_name, lookup_attached_image_name_for_data_url,
-};
 use super::ChatPane;
-use super::images_strip::{
-    CollectedImage, collect_turn_images, resolve_cached_data_url, resolve_cached_image,
-};
 use crate::state::LoadedChat;
-use crate::theme::SagePalette;
 
-pub(super) const MAX_EARLIER_TURN_PAGES: usize = 10;
+/// Maximum number of earlier pages retained simultaneously in the sliding transcript window.
+pub const MAX_EARLIER_WINDOW_PAGES: usize = 6;
+/// Maximum number of unloaded newer page cursors retained for seamless scroll-down reload.
+pub const MAX_UNLOADED_NEWER_CURSORS: usize = 256;
+pub(super) const SCROLL_TOP_LOAD_THRESHOLD_PX: f32 = 160.0;
+pub(super) const SCROLL_BOTTOM_RELOAD_THRESHOLD_PX: f32 = 160.0;
 
-/// Disposable per-pane state for loaded older transcript pages (strictly bounded and cleared on
-/// chat switch).
+/// One loaded earlier transcript page together with the cursor that fetched it.
+pub struct EarlierPageEntry {
+    pub request_cursor: PageCursor,
+    pub page: AcpChatPage,
+    pub view: ChatViewModel,
+}
+
+/// Disposable per-pane sliding-window state for loaded older transcript pages.
+/// Strictly bounded to `MAX_EARLIER_WINDOW_PAGES` in memory while supporting arbitrary history
+/// depth by unloading the opposite end of the window.
 #[derive(Default)]
-pub(super) struct EarlierTurnsState {
-    pub pages: Vec<(AcpChatPage, ChatViewModel)>,
+pub struct EarlierTurnsState {
+    pub pages: VecDeque<EarlierPageEntry>,
     pub next_cursor: Option<PageCursor>,
+    pub unloaded_newer_cursors: Vec<PageCursor>,
+    pub newest_unloaded: bool,
     pub has_loaded_any: bool,
     pub loading: bool,
+    pub loading_newer: bool,
     pub revision: u64,
-    pub pending_scroll_restore: Option<(f32, f32)>,
+    pub pending_scroll_restore: Option<(f32, f32, bool)>,
 }
 
 impl EarlierTurnsState {
-    pub(super) fn clear(&mut self) {
+    pub fn clear(&mut self) {
         self.pages.clear();
         self.next_cursor = None;
+        self.unloaded_newer_cursors.clear();
+        self.newest_unloaded = false;
         self.has_loaded_any = false;
         self.loading = false;
+        self.loading_newer = false;
         self.revision = self.revision.wrapping_add(1);
         self.pending_scroll_restore = None;
     }
 
-    pub(super) fn effective_next_cursor(&self, newest_page: &AcpChatPage) -> Option<PageCursor> {
-        if self.pages.len() >= MAX_EARLIER_TURN_PAGES {
-            return None;
-        }
+    pub fn effective_next_cursor(&self, newest_page: &AcpChatPage) -> Option<PageCursor> {
         if self.has_loaded_any {
             self.next_cursor.clone()
         } else {
@@ -61,30 +65,124 @@ impl EarlierTurnsState {
         }
     }
 
-    pub(super) fn has_load_button(&self, newest_page: &AcpChatPage) -> bool {
+    pub fn has_load_button(&self, newest_page: &AcpChatPage) -> bool {
         self.loading || self.effective_next_cursor(newest_page).is_some()
     }
 
-    /// Returns all loaded turns (older pages + newest page) in chronological (oldest-first)
-    /// order, deduplicating turn IDs so newer projections always win.
-    pub(super) fn chronological_turns<'a>(
+    pub fn has_newer_unloaded(&self) -> bool {
+        self.newest_unloaded || !self.unloaded_newer_cursors.is_empty()
+    }
+
+    /// Appends a newly fetched older page (moving upward into history) and trims the newer end
+    /// when `trim_immediately` is true so `pages.len()` never exceeds `MAX_EARLIER_WINDOW_PAGES`.
+    pub fn push_older_page(
+        &mut self,
+        request_cursor: PageCursor,
+        page: AcpChatPage,
+        view: ChatViewModel,
+        trim_immediately: bool,
+    ) {
+        self.has_loaded_any = true;
+        self.next_cursor = page.next_cursor.clone();
+        if page.turns.as_slice().is_empty() {
+            return;
+        }
+        self.pages.push_back(EarlierPageEntry {
+            request_cursor,
+            page,
+            view,
+        });
+        if trim_immediately {
+            self.trim_newer_to_window_cap();
+        }
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// Trims excess newer pages from the bottom of the sliding window to enforce
+    /// `MAX_EARLIER_WINDOW_PAGES`, recording their cursors for scroll-down reload.
+    pub fn trim_newer_to_window_cap(&mut self) -> bool {
+        let mut trimmed = false;
+        if self.pages.len() > MAX_EARLIER_WINDOW_PAGES && !self.newest_unloaded {
+            self.newest_unloaded = true;
+            trimmed = true;
+        }
+        while self.pages.len() > MAX_EARLIER_WINDOW_PAGES {
+            if let Some(evicted) = self.pages.pop_front() {
+                if self.unloaded_newer_cursors.len() >= MAX_UNLOADED_NEWER_CURSORS {
+                    self.unloaded_newer_cursors.remove(0);
+                }
+                self.unloaded_newer_cursors.push(evicted.request_cursor);
+                trimmed = true;
+            }
+        }
+        if trimmed {
+            self.revision = self.revision.wrapping_add(1);
+        }
+        trimmed
+    }
+
+    /// Re-attaches a reloaded newer page (moving downward back toward live turns) and trims the
+    /// oldest page at the top so the window remains bounded.
+    pub fn push_reloaded_newer_page(
+        &mut self,
+        request_cursor: PageCursor,
+        page: AcpChatPage,
+        view: ChatViewModel,
+    ) {
+        if !page.turns.as_slice().is_empty() {
+            self.pages.push_front(EarlierPageEntry {
+                request_cursor,
+                page,
+                view,
+            });
+            while self.pages.len() > MAX_EARLIER_WINDOW_PAGES {
+                if let Some(evicted_old) = self.pages.pop_back() {
+                    self.next_cursor = Some(evicted_old.request_cursor);
+                }
+            }
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+
+    /// Re-attaches the live newest page (`LoadedChat`) once intermediate unloaded pages restore.
+    pub fn reattach_live_newest(&mut self) {
+        if self.newest_unloaded {
+            self.newest_unloaded = false;
+            while self.pages.len() >= MAX_EARLIER_WINDOW_PAGES {
+                if let Some(evicted_old) = self.pages.pop_back() {
+                    self.next_cursor = Some(evicted_old.request_cursor);
+                }
+            }
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+
+    /// Returns all currently mounted window turns in chronological (oldest-first) order.
+    pub fn chronological_turns<'a>(
         &'a self,
         newest: &'a LoadedChat,
     ) -> Vec<(&'a TurnViewModel, &'a TurnProjection, bool)> {
         let mut seen: HashSet<&'a str> = HashSet::new();
         let mut newest_first: Vec<(&'a TurnViewModel, &'a TurnProjection, bool)> = Vec::new();
-        for (vm, proj) in newest
-            .view
-            .turns
-            .iter()
-            .zip(newest.page.turns.as_slice().iter())
-        {
-            if seen.insert(proj.id.as_str()) {
-                newest_first.push((vm, proj, true));
+        if !self.newest_unloaded {
+            for (vm, proj) in newest
+                .view
+                .turns
+                .iter()
+                .zip(newest.page.turns.as_slice().iter())
+            {
+                if seen.insert(proj.id.as_str()) {
+                    newest_first.push((vm, proj, true));
+                }
             }
         }
-        for (page, vm_page) in &self.pages {
-            for (vm, proj) in vm_page.turns.iter().zip(page.turns.as_slice().iter()) {
+        for entry in &self.pages {
+            for (vm, proj) in entry
+                .view
+                .turns
+                .iter()
+                .zip(entry.page.turns.as_slice().iter())
+            {
                 if seen.insert(proj.id.as_str()) {
                     newest_first.push((vm, proj, false));
                 }
@@ -94,18 +192,21 @@ impl EarlierTurnsState {
         newest_first
     }
 
-    /// Schedules a next-frame scroll-offset adjustment after older turns have been laid out,
-    /// keeping the previously visible turn pinned in place instead of jumping to the top.
+    /// Adjusts scroll offset after prepending older turns, then trims excess offscreen newer
+    /// pages from the bottom without shifting the top-relative viewport offset.
     pub(super) fn flush_scroll_restore(
         &mut self,
         scroll_handle: &gpui::ScrollHandle,
+        pane: &Entity<ChatPane>,
         window: &mut Window,
     ) {
-        let Some((prev_max_y, prev_offset_y)) = self.pending_scroll_restore.take() else {
+        let Some((prev_max_y, prev_offset_y, needs_trim)) = self.pending_scroll_restore.take()
+        else {
             return;
         };
         let handle = scroll_handle.clone();
-        window.on_next_frame(move |_, _| {
+        let trim_pane = pane.clone();
+        window.on_next_frame(move |_, cx| {
             let new_max_y = f32::from(handle.max_offset().y).abs();
             let delta = (new_max_y - prev_max_y).max(0.0);
             if delta > 0.5 {
@@ -113,11 +214,55 @@ impl EarlierTurnsState {
                 let next_y = (prev_offset_y - delta).clamp(-new_max_y, 0.0);
                 handle.set_offset(gpui::point(cur.x, px(next_y)));
             }
+            if needs_trim {
+                trim_pane.update(cx, |this, cx| {
+                    if this.earlier_turns.trim_newer_to_window_cap() {
+                        cx.notify();
+                    }
+                });
+            }
         });
     }
 }
 
 impl ChatPane {
+    pub(super) fn maybe_load_on_scroll(&mut self, cx: &mut Context<Self>) {
+        let max_y = f32::from(self.scroll_handle.max_offset().y).abs();
+        if max_y <= 1.0 {
+            return;
+        }
+        let cur_y = (-f32::from(self.scroll_handle.offset().y)).max(0.0);
+        let Some(cid) = self.last_chat_id.clone() else {
+            return;
+        };
+        if cur_y <= SCROLL_TOP_LOAD_THRESHOLD_PX
+            && !self.earlier_turns.loading
+            && !self.follow_bottom.is_following()
+        {
+            let target = {
+                let s = self.state.read(cx);
+                s.chat_pages.get(&cid).and_then(|loaded| {
+                    let cursor = self.earlier_turns.effective_next_cursor(&loaded.page)?;
+                    Some((
+                        loaded.page.project_id.as_str().to_owned(),
+                        loaded.page.chat_id.as_str().to_owned(),
+                        cursor,
+                    ))
+                })
+            };
+            if let Some((pid, chat_id, cursor)) = target {
+                self.load_earlier_turns(pid, chat_id, cursor, cx);
+                return;
+            }
+        }
+        if (max_y - cur_y) <= SCROLL_BOTTOM_RELOAD_THRESHOLD_PX
+            && self.earlier_turns.has_newer_unloaded()
+            && !self.earlier_turns.loading_newer
+        {
+            self.load_newer_turns(cx);
+        }
+    }
+
     pub(super) fn load_earlier_turns(
         &mut self,
         project_id: String,
@@ -125,12 +270,13 @@ impl ChatPane {
         cursor: PageCursor,
         cx: &mut Context<Self>,
     ) {
-        if self.earlier_turns.loading || self.earlier_turns.pages.len() >= MAX_EARLIER_TURN_PAGES {
+        if self.earlier_turns.loading {
             return;
         }
         self.earlier_turns.loading = true;
         let runtime = self.state.read(cx).runtime.clone();
         let expected_chat_id = chat_id.clone();
+        let req_cursor = cursor.clone();
         cx.notify();
 
         cx.spawn(async move |this, cx| {
@@ -153,20 +299,14 @@ impl ChatPane {
                 if let Some((page, vm)) = fetched {
                     let prev_max_y = f32::from(pane.scroll_handle.max_offset().y).abs();
                     let prev_offset_y = f32::from(pane.scroll_handle.offset().y);
-                    let next_cursor =
-                        if pane.earlier_turns.pages.len() + 1 >= MAX_EARLIER_TURN_PAGES {
-                            None
-                        } else {
-                            page.next_cursor.clone()
-                        };
-                    pane.earlier_turns.has_loaded_any = true;
-                    pane.earlier_turns.next_cursor = next_cursor;
-                    if !page.turns.as_slice().is_empty() {
+                    let had_turns = !page.turns.as_slice().is_empty();
+                    pane.earlier_turns
+                        .push_older_page(req_cursor, page, vm, false);
+                    if had_turns {
                         pane.follow_bottom.pause();
-                        pane.earlier_turns.pages.push((page, vm));
-                        pane.earlier_turns.revision = pane.earlier_turns.revision.wrapping_add(1);
+                        let needs_trim = pane.earlier_turns.pages.len() > MAX_EARLIER_WINDOW_PAGES;
                         pane.earlier_turns.pending_scroll_restore =
-                            Some((prev_max_y, prev_offset_y));
+                            Some((prev_max_y, prev_offset_y, needs_trim));
                     }
                 }
                 cx.notify();
@@ -174,157 +314,69 @@ impl ChatPane {
         })
         .detach();
     }
-}
 
-pub(super) fn render_load_earlier_turns_row(
-    slot_tag: &str,
-    loading: bool,
-    project_id: String,
-    chat_id: String,
-    cursor: Option<PageCursor>,
-    pane: &Entity<ChatPane>,
-    palette: &SagePalette,
-) -> AnyElement {
-    let click_pane = pane.clone();
-    let hover = palette.row_hover;
-    let label = if loading {
-        "Loading earlier turns…"
-    } else {
-        "Load earlier turns"
-    };
-    let icon = if loading {
-        IconName::LoaderCircle
-    } else {
-        IconName::ChevronUp
-    };
-    div()
-        .flex_shrink_0()
-        .w_full()
-        .max_w(px(744.0))
-        .mx_auto()
-        .px(px(16.0))
-        .flex()
-        .justify_center()
-        .child(
-            h_flex()
-                .id(SharedString::from(format!("load-earlier-{slot_tag}")))
-                .h(px(28.0))
-                .px(px(12.0))
-                .gap(px(6.0))
-                .items_center()
-                .rounded_full()
-                .bg(palette.subcard)
-                .border_1()
-                .border_color(palette.hairline_strong)
-                .text_size(px(12.0))
-                .text_color(palette.text_secondary)
-                .when(!loading && cursor.is_some(), |btn| {
-                    btn.cursor_pointer()
-                        .hover(move |s| s.bg(hover))
-                        .on_click(move |_, _, cx| {
-                            if let Some(cur) = cursor.clone() {
-                                let pid = project_id.clone();
-                                let cid = chat_id.clone();
-                                click_pane.update(cx, |this, cx| {
-                                    this.load_earlier_turns(pid, cid, cur, cx);
-                                });
-                            }
-                        })
-                })
-                .child(
-                    Icon::new(icon)
-                        .size(px(12.5))
-                        .text_color(palette.text_muted),
-                )
-                .child(label),
-        )
-        .into_any_element()
-}
-
-pub(super) struct ResolvedTurnMedia {
-    pub viewed_images: Vec<Vec<CollectedImage>>,
-    pub resolved_images: Vec<Vec<Option<Arc<Image>>>>,
-    pub attachments: Vec<Vec<Option<Arc<Image>>>>,
-    pub attachment_names: Vec<Vec<Option<String>>>,
-}
-
-/// Pre-resolves viewed images, decoded attachment thumbnails, and cached attachment filenames
-/// across all loaded chronological turns with zero per-frame base64 decoding or rehashing.
-pub(super) fn resolve_chronological_turn_media(
-    pane_ref: &mut ChatPane,
-    chat_id: Option<&str>,
-    active_pid: Option<&str>,
-    cx: &mut Context<ChatPane>,
-) -> ResolvedTurnMedia {
-    type TurnAttachmentSources = Vec<Vec<(String, String, String)>>;
-    let (viewed_images, att_sources): (Vec<Vec<_>>, TurnAttachmentSources) = {
-        let s = pane_ref.state.read(cx);
-        match chat_id.and_then(|id| s.chat_pages.get(id)) {
-            Some(chat) => pane_ref
-                .earlier_turns
-                .chronological_turns(chat)
-                .into_iter()
-                .map(|(vm, proj, _)| {
-                    let imgs = collect_turn_images(
-                        proj.items.as_slice(),
-                        vm.attachment_item_ids.as_slice(),
-                    );
-                    let atts = vm
-                        .attachment_item_ids
-                        .iter()
-                        .filter_map(|aid| {
-                            let item = proj.items.as_slice().iter().find(|it| &it.id == aid)?;
-                            let ItemContent::Image { data_url, .. } = &item.content else {
-                                return None;
-                            };
-                            Some((
-                                aid.as_str().to_owned(),
-                                format!("att-img-{}", aid.as_str()),
-                                data_url.as_str().to_owned(),
-                            ))
-                        })
-                        .collect();
-                    (imgs, atts)
-                })
-                .unzip(),
-            None => (Vec::new(), Vec::new()),
+    pub(super) fn load_newer_turns(&mut self, cx: &mut Context<Self>) {
+        if self.earlier_turns.loading_newer || !self.earlier_turns.has_newer_unloaded() {
+            return;
         }
-    };
-    type TurnAttachmentImages = Vec<Vec<Option<Arc<Image>>>>;
-    type TurnAttachmentNames = Vec<Vec<Option<String>>>;
-    let resolved_images: TurnAttachmentImages = viewed_images
-        .iter()
-        .map(|imgs| {
-            imgs.iter()
-                .map(|img_item| resolve_cached_image(pane_ref, img_item, active_pid, cx))
-                .collect()
-        })
-        .collect();
-    let (attachments, attachment_names): (TurnAttachmentImages, TurnAttachmentNames) = att_sources
-        .iter()
-        .map(|atts| {
-            atts.iter()
-                .enumerate()
-                .map(|(idx, (aid, key, url))| {
-                    let decoded = resolve_cached_data_url(pane_ref, key, url);
-                    let name = pane_ref.attachment_name_cache.resolve_or_insert(
-                        aid,
-                        idx,
-                        url.len(),
-                        || match decoded.as_ref() {
-                            Some(img) => lookup_attached_image_name(img.bytes()),
-                            None => lookup_attached_image_name_for_data_url(url),
-                        },
-                    );
-                    (decoded, name)
+        let Some(cursor) = self.earlier_turns.unloaded_newer_cursors.pop() else {
+            self.earlier_turns.reattach_live_newest();
+            cx.notify();
+            return;
+        };
+        let Some(cid) = self.last_chat_id.clone() else {
+            return;
+        };
+        let Some((project_id, chat_id, runtime)) = ({
+            let s = self.state.read(cx);
+            s.chat_pages.get(&cid).map(|loaded| {
+                (
+                    loaded.page.project_id.as_str().to_owned(),
+                    loaded.page.chat_id.as_str().to_owned(),
+                    s.runtime.clone(),
+                )
+            })
+        }) else {
+            return;
+        };
+        self.earlier_turns.loading_newer = true;
+        let expected_chat_id = chat_id.clone();
+        let req_cursor = cursor.clone();
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let fetched = cx
+                .background_executor()
+                .spawn(async move {
+                    let pid = SageProjectId::parse(&project_id).ok()?;
+                    let cid = SageChatId::parse(&chat_id).ok()?;
+                    let page = runtime.acp().load_chat_page(pid, cid, Some(cursor)).ok()?;
+                    let vm = project_chat_page(&page);
+                    Some((page, vm))
                 })
-                .unzip()
+                .await;
+
+            let _ = this.update(cx, |pane, cx| {
+                if pane.last_chat_id.as_deref() != Some(expected_chat_id.as_str()) {
+                    return;
+                }
+                pane.earlier_turns.loading_newer = false;
+                if let Some((page, vm)) = fetched {
+                    pane.earlier_turns
+                        .push_reloaded_newer_page(req_cursor, page, vm);
+                } else {
+                    pane.earlier_turns.unloaded_newer_cursors.push(req_cursor);
+                }
+                cx.notify();
+            });
         })
-        .unzip();
-    ResolvedTurnMedia {
-        viewed_images,
-        resolved_images,
-        attachments,
-        attachment_names,
+        .detach();
+    }
+
+    pub(super) fn jump_to_latest_turns(&mut self, cx: &mut Context<Self>) {
+        self.earlier_turns.clear();
+        self.follow_bottom.reset();
+        self.scroll_handle.scroll_to_bottom();
+        cx.notify();
     }
 }

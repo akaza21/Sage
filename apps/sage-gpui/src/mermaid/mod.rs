@@ -25,7 +25,9 @@ pub use canvas::{
     render_diagram_canvas_with_options, render_mermaid_card, render_svg_card,
 };
 pub use export::{encode_bgra_png, export_diagram_png, export_diagram_svg, prepare_export_svg};
-pub use markdown::{has_mermaid_blocks, render_markdown_with_mermaid, split_mermaid_blocks};
+pub use markdown::{
+    SegmentedFindCtx, has_mermaid_blocks, render_markdown_with_mermaid, split_mermaid_blocks,
+};
 pub use normalize::{
     DARK_EDGE_COLOR, DARK_NODE_BORDER, DARK_NODE_FILL, DARK_TEXT_COLOR, DiagramDisplayLayout,
     LIGHT_NODE_BORDER, LIGHT_NODE_FILL, LIGHT_TEXT_COLOR, MIN_READABLE_DIAGRAM_SCALE,

@@ -20,6 +20,7 @@ pub(super) struct FindHighlight<'a> {
     pub is_match: bool,
     pub is_active: bool,
     pub query: Option<&'a str>,
+    pub active_seg: Option<usize>,
     pub active_occurrence: Option<usize>,
 }
 
@@ -171,9 +172,13 @@ pub(super) fn render_assistant_markdown(
                 props.text.to_owned(),
                 SelectionScope::ChatPane(ChatScopeSlot::from_tag(props.slot_tag)),
             )
+            .find_item(props.item_id.to_owned(), 0)
             .find_highlight(
                 props.hl.query.map(|q| SharedString::from(q.to_owned())),
-                props.hl.active_occurrence,
+                props
+                    .hl
+                    .active_occurrence
+                    .filter(|_| props.hl.active_seg == Some(0)),
             )
             .reveal_in(scroll_handle),
         );
@@ -218,9 +223,10 @@ pub(super) fn render_working_markdown(
                 text,
                 SelectionScope::ChatPane(ChatScopeSlot::from_tag(slot_tag)),
             )
+            .find_item(item_id.to_owned(), 0)
             .find_highlight(
                 hl.query.map(|q| SharedString::from(q.to_owned())),
-                hl.active_occurrence,
+                hl.active_occurrence.filter(|_| hl.active_seg == Some(0)),
             )
             .reveal_in(scroll_handle),
         )

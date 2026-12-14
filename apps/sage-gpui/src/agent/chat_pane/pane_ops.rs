@@ -2,18 +2,35 @@
 
 use std::time::Duration;
 
-use gpui::{Context, Window};
+use gpui::{App, Context, Window};
 use sage_domain::chat::WorkbenchWindowMode;
 
 use super::ChatPane;
 use super::approval::{
     deny_and_send_alternative, latest_pending_permission, latest_pending_permission_item,
 };
+use super::find_registry::RenderedFindRegistry;
 use super::header::{FindMatch, collect_find_matches_across_turns};
 use super::items::FindHighlight;
 use super::return_banner::chat_has_live_work;
+use super::selectable_md::{ChatScopeSlot, SelectionScope};
 use crate::agent::resolve_slot_chat_id;
 use crate::state::LoadedChat;
+
+pub(super) fn register_chat_find_invalidator(slot_tag: &str, cx: &mut Context<ChatPane>) {
+    let weak = cx.weak_entity();
+    let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(slot_tag));
+    RenderedFindRegistry::set_invalidator(
+        scope,
+        std::rc::Rc::new(move |cx| {
+            let _ = weak.update(cx, |this, cx| {
+                this.rendered_find_rev = this.rendered_find_rev.wrapping_add(1);
+                cx.notify();
+            });
+        }),
+        cx,
+    );
+}
 
 impl ChatPane {
     pub(super) fn sync_pending_approval_state(
@@ -101,7 +118,7 @@ impl ChatPane {
         }
     }
 
-    pub(super) fn clear_transient_state(&mut self) {
+    pub(super) fn clear_transient_state(&mut self, cx: &mut App) {
         self.thought_overrides.clear();
         self.expanded_prompts.clear();
         self.shell_overrides.clear();
@@ -121,6 +138,8 @@ impl ChatPane {
         self.last_approval_request_id = None;
         self.selection.clear();
         self.follow_bottom.reset();
+        let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(self.slot.tag()));
+        RenderedFindRegistry::clear_scope(scope, cx);
     }
 
     pub(super) fn step_find_match(&mut self, delta: isize, cx: &mut Context<Self>) {
@@ -152,6 +171,9 @@ impl ChatPane {
             return FindHighlight::default();
         }
         let is_match = self.find_matches.iter().any(|m| m.item_idx == item_idx);
+        let active_seg = active_find
+            .filter(|m| m.item_idx == item_idx)
+            .map(|m| m.seg_idx);
         let active_occurrence = active_find
             .filter(|m| m.item_idx == item_idx)
             .map(|m| m.occurrence_in_item);
@@ -159,6 +181,7 @@ impl ChatPane {
             is_match,
             is_active: is_match && active_occurrence.is_some(),
             query: is_match.then_some(query).flatten(),
+            active_seg,
             active_occurrence,
         }
     }
@@ -169,6 +192,7 @@ impl ChatPane {
         revision: u64,
         loaded: Option<&LoadedChat>,
         query: &str,
+        cx: &App,
     ) {
         if query.is_empty() {
             self.find_matches.clear();
@@ -176,7 +200,7 @@ impl ChatPane {
             return;
         }
         let should_scroll = match &self.find_cache_key {
-            Some((prev_chat, _, _, prev_query)) => {
+            Some((prev_chat, _, _, _, prev_query)) => {
                 prev_chat.as_deref() != chat_id || prev_query != query
             }
             None => true,
@@ -186,15 +210,22 @@ impl ChatPane {
             chat_id.map(str::to_owned),
             revision,
             earlier_rev,
+            self.rendered_find_rev,
             query.to_owned(),
         );
         if self.find_cache_key.as_ref() == Some(&key) {
             return;
         }
+        let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(self.slot.tag()));
         self.find_matches = match loaded {
             Some(chat) => {
                 let turns = self.earlier_turns.chronological_turns(chat);
-                collect_find_matches_across_turns(turns.iter().map(|&(_, p, _)| p), query)
+                collect_find_matches_across_turns(
+                    turns.iter().map(|&(_, p, _)| p),
+                    query,
+                    scope,
+                    cx,
+                )
             }
             None => Vec::new(),
         };
