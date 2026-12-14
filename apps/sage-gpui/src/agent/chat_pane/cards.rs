@@ -112,28 +112,29 @@ pub(super) fn render_tool_item(
             output_tail,
             output_omitted_lines,
             ..
-        } => render_shell_row(
-            &ShellRowProps {
-                slot_tag,
-                item_id,
-                label: effective_shell_label(
-                    opt_str(display_command).unwrap_or(label.as_str()),
+        } => {
+            let resolved_label =
+                effective_shell_label(opt_str(display_command), label.as_str(), input_summary);
+            render_shell_row(
+                &ShellRowProps {
+                    slot_tag,
+                    item_id,
+                    label: resolved_label.as_ref(),
                     input_summary,
-                ),
-                input_summary,
-                output_summary,
-                exit_code: *exit_code,
-                output_head: opt_str(output_head),
-                output_tail: opt_str(output_tail),
-                output_omitted_lines: *output_omitted_lines,
-                tool_state,
-                shell_expanded: props.shell_expanded,
-                shell_default_expanded: props.shell_default_expanded,
-                shimmer_phase: props.shimmer_phase,
-            },
-            pane,
-            palette,
-        ),
+                    output_summary,
+                    exit_code: *exit_code,
+                    output_head: opt_str(output_head),
+                    output_tail: opt_str(output_tail),
+                    output_omitted_lines: *output_omitted_lines,
+                    tool_state,
+                    shell_expanded: props.shell_expanded,
+                    shell_default_expanded: props.shell_default_expanded,
+                    shimmer_phase: props.shimmer_phase,
+                },
+                pane,
+                palette,
+            )
+        }
         ToolPresentation::Read {
             label, resources, ..
         }

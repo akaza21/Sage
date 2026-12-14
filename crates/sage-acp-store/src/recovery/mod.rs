@@ -5,8 +5,6 @@ use crate::store::{
     next_projection_revision, recordable_terminal_reason, terminalize_recovery_epoch,
 };
 use sage_acp_core::sage_closed;
-#[cfg(test)]
-use sage_acp_protocol::lifecycle::DeliveryState;
 use sage_acp_protocol::{
     contract::{ProjectionRevision, SageTurnId},
     lifecycle::{SessionState, TurnState, TurnTerminalOutcome},
@@ -259,35 +257,6 @@ fn recover_candidate(
         terminal_turn,
         projection_revision: Some(projection),
     })
-}
-
-#[cfg(test)]
-fn recovery_turn_state(
-    state: TurnState,
-    delivery: DeliveryState,
-) -> Result<(TurnState, DeliveryState), StoreError> {
-    match (state, delivery) {
-        (TurnState::Queued, DeliveryState::NotWritten) => Ok((TurnState::Cancelled, delivery)),
-        (TurnState::Sending, DeliveryState::NotWritten | DeliveryState::ZeroBytes) => {
-            Ok((TurnState::Failed, delivery))
-        }
-        (TurnState::Sending, DeliveryState::Writing) => {
-            Ok((TurnState::DeliveryUnknown, DeliveryState::PossibleBytes))
-        }
-        (TurnState::Sending, DeliveryState::PossibleBytes | DeliveryState::CompleteBytes) => {
-            Ok((TurnState::DeliveryUnknown, delivery))
-        }
-        (
-            TurnState::Running
-            | TurnState::WaitingModel
-            | TurnState::WaitingTool
-            | TurnState::WaitingApproval
-            | TurnState::WaitingUser
-            | TurnState::Cancelling,
-            _,
-        ) => Ok((TurnState::Failed, delivery)),
-        _ => Err(StoreError::Corrupt("invalid recovery turn state")),
-    }
 }
 
 fn ensure_one(changed: usize, resource: &'static str) -> Result<(), StoreError> {

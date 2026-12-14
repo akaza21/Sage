@@ -704,3 +704,73 @@ fn user_bubble_segments_strip_fences_handle_unclosed_clamps_and_align_find_offse
     assert!(split.row_gap < wide.row_gap);
     assert!(split.access_max_w >= 140.0);
 }
+
+#[gpui::test]
+fn find_recounts_every_match_when_large_markdown_async_parse_lands(cx: &mut TestAppContext) {
+    use gpui::{IntoElement, ParentElement as _, Styled as _, div};
+    use sage_gpui::agent::RenderedFindRegistry;
+    use sage_gpui::agent::selectable_md::{ChatScopeSlot, SelectableMarkdown, SelectionScope};
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    cx.update(gpui_component::init);
+    let scope = SelectionScope::ChatPane(ChatScopeSlot::Primary);
+    let dirty_hits = Rc::new(Cell::new(0usize));
+    let dirty_cb = dirty_hits.clone();
+    cx.update(|cx| {
+        RenderedFindRegistry::set_invalidator(
+            scope,
+            Rc::new(move |_| dirty_cb.set(dirty_cb.get() + 1)),
+            cx,
+        );
+    });
+
+    // >6 KiB markdown triggers gpui-base's async background parser; "schema" appears 8 times
+    // across headings, prose, a table, and a fenced code block.
+    let filler = "Architecture review details without the target word.\n".repeat(120);
+    let big_md = format!(
+        "# Schema Overview\n\n\
+         The SQLite schema owns durable state.\n\n\
+         {filler}\n\
+         | Layer | Schema Role |\n\
+         | --- | --- |\n\
+         | Store | Validates schema migrations |\n\n\
+         ```sql\n-- schema check\nCREATE TABLE schema_meta(v INTEGER);\n```\n\n\
+         Final schema note and trailing schema summary.\n"
+    );
+    assert!(big_md.len() > 5000);
+
+    struct Host {
+        md: String,
+        scope: SelectionScope,
+    }
+    impl gpui::Render for Host {
+        fn render(
+            &mut self,
+            _w: &mut gpui::Window,
+            _cx: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            div().size_full().child(
+                SelectableMarkdown::new("big-schema-md", self.md.clone(), self.scope)
+                    .find_item("item-big", 0),
+            )
+        }
+    }
+    let (_view, vcx) = cx.add_window_view(|_, _| Host { md: big_md, scope });
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    vcx.run_until_parked();
+    let total: usize = vcx.update(|_, cx| {
+        RenderedFindRegistry::views_for_item(scope, "item-big", cx)
+            .into_iter()
+            .map(|(_, tv)| count_text_view_find_matches(&tv, "schema", cx))
+            .sum()
+    });
+    assert_eq!(
+        total, 8,
+        "Find must count every rendered occurrence of 'schema'"
+    );
+    assert!(
+        dirty_hits.get() >= 1,
+        "async >4 KiB parse completion must notify RenderedFindRegistry even when find_query was None"
+    );
+}

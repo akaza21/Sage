@@ -11,6 +11,7 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
+use gpui_component::tooltip::Tooltip;
 use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, StyledExt as _, h_flex};
 
 #[derive(Clone, Copy)]
@@ -168,13 +169,13 @@ fn render_tab_strip(
         .overflow_hidden()
         .children(visible_tabs.into_iter().map(|(tab_id, is_pending)| {
             let active = active_tab_id == Some(tab_id);
-            let label = if is_pending {
-                "Starting...".to_owned()
+            let (label, tab_tip) = if is_pending {
+                ("Starting...".to_owned(), None)
             } else {
                 dock.sessions
                     .get(&tab_id)
-                    .map(|t| t.display_label().to_owned())
-                    .unwrap_or_else(|| "Terminal".to_owned())
+                    .map(|t| (t.display_label().to_owned(), t.tab_tooltip()))
+                    .unwrap_or_else(|| ("Terminal".to_owned(), None))
             };
             let fg = if active {
                 palette.text_primary
@@ -187,6 +188,9 @@ fn render_tab_strip(
             h_flex()
                 .id(("term-tab", tab_id))
                 .group(group_name.clone())
+                .when_some(tab_tip, |this, tip| {
+                    this.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                })
                 .items_center()
                 .gap(px(5.0))
                 .h(px(28.0))

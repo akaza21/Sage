@@ -329,7 +329,7 @@ fn terminalize_descendants(
     Ok(())
 }
 
-fn recovery_turn_state(
+pub(crate) fn recovery_turn_state(
     state: &str,
     delivery: &str,
 ) -> Result<(TurnState, DeliveryState), StoreError> {

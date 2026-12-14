@@ -261,23 +261,23 @@ pub(super) fn sync_retained_markdown(
     let retained = window.use_keyed_state(state_key, cx, move |_, cx| {
         let processed = prepare_markdown_source(initial_raw.as_str(), preserve_soft_breaks);
         let state = cx.new(|cx| TextViewState::markdown(processed.as_str(), cx));
+        let initial_rendered = state.read(cx).rendered_text();
         let parse_sub = cx.observe(
             &state,
             move |retained: &mut RetainedMarkdown, tv_state, cx| {
-                let Some(query) = retained.last_find_query.clone().filter(|q| !q.is_empty()) else {
-                    return;
-                };
                 let cur_rendered = tv_state.read(cx).rendered_text();
                 if retained.last_find_rendered.as_ref() == Some(&cur_rendered) {
                     return;
                 }
                 retained.last_find_rendered = Some(cur_rendered);
-                sync_markdown_find_highlights(
-                    &tv_state,
-                    Some(query.as_str()),
-                    retained.last_find_occurrence,
-                    cx,
-                );
+                if let Some(query) = retained.last_find_query.clone().filter(|q| !q.is_empty()) {
+                    sync_markdown_find_highlights(
+                        &tv_state,
+                        Some(query.as_str()),
+                        retained.last_find_occurrence,
+                        cx,
+                    );
+                }
                 RenderedFindRegistry::notify_scope_dirty(scope, cx);
             },
         );
@@ -286,7 +286,7 @@ pub(super) fn sync_retained_markdown(
             preserve_soft_breaks,
             last_find_query: None,
             last_find_occurrence: None,
-            last_find_rendered: None,
+            last_find_rendered: Some(initial_rendered),
             state,
             _parse_sub: parse_sub,
         }

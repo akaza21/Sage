@@ -166,3 +166,54 @@ fn auth_rate_limit_and_runtime_failures_classify_accurately() {
         assert_eq!(out.show_open_settings, expect_settings);
     }
 }
+
+#[test]
+fn rate_limit_classifier_shell_header_and_approval_copy_contracts() {
+    use sage_acp_protocol::lifecycle::ServerRequestState;
+    use sage_gpui::agent::{effective_shell_label, format_resolved_approval_summary};
+
+    let now_ms = 1_750_000_000_000_i64;
+    // 1. Whole-token HTTP 429 matching: "4290 tokens" / "1429" must NOT trigger rate limit.
+    for (msg, expect_rate_limit) in [
+        ("Used 4290 tokens in this turn", false),
+        ("Request id 1429 timed out", false),
+        ("HTTP 429 Too Many Requests", true),
+        ("API returned status 429 from upstream", true),
+        ("Server responded with (429)", true),
+        ("Rate limit exceeded", true),
+    ] {
+        let proj = reason(TurnTerminalReason::Other, Some(msg), None, None);
+        let out = format_turn_error(Some(&proj), None, false, now_ms);
+        assert_eq!(
+            out.title == "Usage limit reached",
+            expect_rate_limit,
+            "rate-limit classification mismatch for {msg:?}: got {:?}",
+            out.title
+        );
+    }
+
+    // 2. Shell row header prefers unescaped command matching Input, never leaking doubled `\\`.
+    assert_eq!(
+        effective_shell_label(
+            None,
+            r"git -C D:\\Sage log --oneline -3",
+            Some("git -C . log --oneline -3")
+        ),
+        "git -C . log --oneline -3"
+    );
+    assert_eq!(
+        effective_shell_label(None, r"git -C D:\\Sage log --oneline -3", None),
+        r"git -C D:\Sage log --oneline -3"
+    );
+
+    // 3. Approval history line uses plain words without protocol boilerplate.
+    assert_eq!(
+        format_resolved_approval_summary(
+            ServerRequestState::ResolvedAllowed,
+            "Permission request",
+            Some("This command requires approval — Show last 3 commits"),
+            None,
+        ),
+        "Allowed · Show last 3 commits"
+    );
+}

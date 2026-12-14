@@ -45,6 +45,7 @@ pub(super) struct SpawnedSession {
     pub(super) scope: TerminalScope,
     pub(super) handle: TerminalHandle,
     pub(super) shell_name: String,
+    pub(super) initial_cwd: Option<std::path::PathBuf>,
     pub(super) cols: u16,
     pub(super) rows: u16,
 }
@@ -260,10 +261,19 @@ pub(super) fn spawn_pty(
                 .await;
             return;
         }
+        let initial_cwd = if scope.project.as_str() == HOME_TERMINAL_PROJECT_ID {
+            Some(resolve_home_dir(runtime.profile_dir()))
+        } else {
+            runtime
+                .primary_workspace(scope.project.as_str())
+                .ok()
+                .map(|ws| ws.root().to_path_buf())
+        };
         let spawned = SpawnedSession {
             scope: scope.clone(),
             handle: created.handle,
             shell_name: short_shell_name(&created.shell_path),
+            initial_cwd,
             cols,
             rows,
         };

@@ -26,6 +26,7 @@ pub(super) struct TerminalTab {
     pub(super) shell_title: Option<String>,
     pub(super) custom_title: Option<String>,
     pub(super) cwd: Option<PathBuf>,
+    pub(super) is_scratch: bool,
     pub(super) osc7: Osc7Scanner,
     pub(super) pty: PtyClient,
     pub(super) term: Term<TerminalEventListener>,
@@ -43,6 +44,9 @@ impl TerminalTab {
         if let Some(custom) = self.custom_title.as_deref().filter(|s| !s.is_empty()) {
             return custom.to_owned();
         }
+        if self.is_scratch {
+            return "Scratch".to_owned();
+        }
         if let Some(title) = self.shell_title.as_deref().filter(|s| !s.is_empty()) {
             return title.to_owned();
         }
@@ -56,6 +60,12 @@ impl TerminalTab {
             return folder.to_owned();
         }
         self.default_label.clone()
+    }
+
+    pub(super) fn tab_tooltip(&self) -> Option<String> {
+        self.is_scratch
+            .then(|| self.cwd.as_deref().map(|p| p.display().to_string()))
+            .flatten()
     }
 }
 
@@ -287,13 +297,16 @@ impl TerminalDock {
             }
         });
 
+        let is_scratch = project_id == super::authority::HOME_TERMINAL_PROJECT_ID
+            || self.state.read(cx).is_active_project_private();
         self.sessions.insert(
             tab_id,
             TerminalTab {
                 default_label: friendly_shell_name(&spawned.shell_name),
                 shell_title: None,
                 custom_title: None,
-                cwd: None,
+                cwd: spawned.initial_cwd,
+                is_scratch,
                 osc7: Osc7Scanner::default(),
                 pty,
                 term,

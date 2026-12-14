@@ -57,6 +57,7 @@ use gpui_component::v_flex;
 use sage_domain::chat::WorkbenchWindowMode;
 
 pub use self::approval::{ApprovalOptionSpec, build_approval_options};
+pub use self::approval_ui::format_resolved_approval_summary;
 use self::draft::{ChatPaneRenderSnapshot, render_draft_view};
 pub use self::earlier_turns::{
     EarlierPageEntry, EarlierTurnsState, LOAD_ERROR_BACKOFF_SECS, MAX_EARLIER_WINDOW_PAGES,
@@ -83,6 +84,7 @@ use self::return_banner::{
 use self::shimmer::shimmer_phase_now;
 use self::subagent_view::render_subagent_transcript_view;
 pub(crate) use self::tool_extra::resolve_subagent_child_binding;
+pub use self::tool_rows::effective_shell_label;
 pub use self::user_bubble_body::{
     UserBubbleSegment, count_user_bubble_find_matches, parse_user_bubble_segments,
 };

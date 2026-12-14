@@ -1,34 +1,17 @@
 use super::*;
+use crate::store::terminalize::recovery_turn_state;
 use rusqlite::Connection;
 use sage_acp_protocol::lifecycle::TurnTerminalReason;
 
 #[test]
 fn restart_never_replays_a_prompt() {
     let cases = [
-        (
-            (TurnState::Queued, DeliveryState::NotWritten),
-            TurnState::Cancelled,
-        ),
-        (
-            (TurnState::Sending, DeliveryState::ZeroBytes),
-            TurnState::Failed,
-        ),
-        (
-            (TurnState::Sending, DeliveryState::Writing),
-            TurnState::DeliveryUnknown,
-        ),
-        (
-            (TurnState::Sending, DeliveryState::CompleteBytes),
-            TurnState::DeliveryUnknown,
-        ),
-        (
-            (TurnState::Running, DeliveryState::Correlated),
-            TurnState::Failed,
-        ),
-        (
-            (TurnState::WaitingTool, DeliveryState::Correlated),
-            TurnState::Failed,
-        ),
+        (("queued", "notWritten"), TurnState::Cancelled),
+        (("sending", "zeroBytes"), TurnState::Failed),
+        (("sending", "writing"), TurnState::DeliveryUnknown),
+        (("sending", "completeBytes"), TurnState::DeliveryUnknown),
+        (("running", "correlated"), TurnState::Failed),
+        (("waitingTool", "correlated"), TurnState::Failed),
     ];
     for ((state, delivery), expected) in cases {
         assert_eq!(recovery_turn_state(state, delivery).unwrap().0, expected);
@@ -37,7 +20,7 @@ fn restart_never_replays_a_prompt() {
 
 #[test]
 fn impossible_recovery_pair_is_corruption() {
-    assert!(recovery_turn_state(TurnState::Queued, DeliveryState::Correlated).is_err());
+    assert!(recovery_turn_state("queued", "correlated").is_err());
 }
 
 #[test]

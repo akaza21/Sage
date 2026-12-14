@@ -20,7 +20,7 @@ use super::error_format::{format_turn_error_for_harness, should_render_turn_term
 use super::file_edits::{FileEditsProps, render_file_edits_card};
 use super::format::{
     PlanProceedGate, build_plan_proceed_prompt, collect_turn_file_changes, format_work_duration,
-    should_show_plan_proceed,
+    should_show_plan_proceed, turn_work_bounds,
 };
 use super::images_strip::{ViewedImagesProps, render_viewed_images_section};
 use super::items::AssistantMdProps;
@@ -199,11 +199,9 @@ pub(super) fn render_turn(
         }
     }
     if collapse_turn {
-        let label = collapsed_turn_summary_label(
-            turn.created_at,
-            turn.terminal_at.unwrap_or(turn.updated_at),
-            visible_action_count,
-        );
+        let (turn_start, turn_end) =
+            turn_work_bounds(turn.created_at, turn.terminal_at, turn.updated_at);
+        let label = collapsed_turn_summary_label(turn_start, turn_end, visible_action_count);
         let mut group =
             v_flex()
                 .w_full()

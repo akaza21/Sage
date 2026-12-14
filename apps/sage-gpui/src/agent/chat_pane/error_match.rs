@@ -97,6 +97,22 @@ fn format_provider_name(raw: &str) -> String {
         .map_or_else(|| sentence_case(raw), |(_, v)| (*v).to_owned())
 }
 
+fn contains_status_code(lower: &str, code: &str) -> bool {
+    let bytes = lower.as_bytes();
+    let mut offset = 0usize;
+    while let Some(rel) = lower[offset..].find(code) {
+        let start = offset + rel;
+        let end = start + code.len();
+        let left_ok = start == 0 || !bytes[start - 1].is_ascii_alphanumeric();
+        let right_ok = end == bytes.len() || !bytes[end].is_ascii_alphanumeric();
+        if left_ok && right_ok {
+            return true;
+        }
+        offset = end;
+    }
+    false
+}
+
 pub(super) fn is_auth_error(lower: &str) -> bool {
     const AUTH_KW: &[&str] = &[
         "required",
@@ -115,14 +131,11 @@ pub(super) fn is_auth_error(lower: &str) -> bool {
         "expired token",
         "invalid api key",
         "unauthorized",
-        "http 401",
-        "status 401",
-        "401 ",
     ];
     (lower.contains("auth") && contains_any(lower, AUTH_KW))
         || (lower.contains("api key") && lower.contains("missing"))
         || contains_any(lower, PHRASES)
-        || lower.ends_with(" 401")
+        || contains_status_code(lower, "401")
 }
 
 pub(super) fn is_rate_limit_error(lower: &str) -> bool {
@@ -133,9 +146,10 @@ pub(super) fn is_rate_limit_error(lower: &str) -> bool {
         "usage limit",
         "quota",
         "too many requests",
-        "429",
     ];
-    contains_any(lower, PHRASES) || (lower.contains("capacity") && lower.contains("limit"))
+    contains_any(lower, PHRASES)
+        || contains_status_code(lower, "429")
+        || (lower.contains("capacity") && lower.contains("limit"))
 }
 
 pub(super) fn extract_exit_code(lower: &str) -> Option<i32> {

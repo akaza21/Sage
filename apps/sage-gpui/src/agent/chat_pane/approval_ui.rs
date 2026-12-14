@@ -123,23 +123,13 @@ pub(super) fn render_resolved_permission_pill(
         | ServerRequestState::ResponseQueued => palette.success,
         _ => palette.text_muted,
     };
-    let title = if label.as_str().trim().is_empty() {
-        "Approval".to_owned()
-    } else {
-        label.as_str().to_owned()
-    };
     let answer_summary = format_resolved_answers(answers.as_ref(), user_input.as_deref());
-    let summary_text = if let Some(ans) = answer_summary {
-        format!("Answered · {title}: {ans}")
-    } else if let Some(r) = reason
-        .as_ref()
-        .map(|s| s.as_str().trim())
-        .filter(|s| !s.is_empty())
-    {
-        format!("{} · {title}: {r}", status_label(*state))
-    } else {
-        format!("{} · {title}", status_label(*state))
-    };
+    let summary_text = format_resolved_approval_summary(
+        *state,
+        label.as_str(),
+        reason.as_ref().map(|s| s.as_str()),
+        answer_summary.as_deref(),
+    );
     h_flex()
         .min_h(px(26.0))
         .px(px(8.0))
@@ -156,6 +146,62 @@ pub(super) fn render_resolved_permission_pill(
                 .child(summary_text),
         )
         .into_any_element()
+}
+
+/// Formats a resolved approval/question history row in plain language without redundant
+/// protocol boilerplate like `"Permission request: This command requires approval — ..."`.
+pub fn format_resolved_approval_summary(
+    state: ServerRequestState,
+    label: &str,
+    reason: Option<&str>,
+    answer_summary: Option<&str>,
+) -> String {
+    let raw_title = label.trim();
+    let generic_title = raw_title.is_empty()
+        || matches!(
+            raw_title.to_ascii_lowercase().as_str(),
+            "permission request" | "approval" | "approval required" | "command approval"
+        );
+    let clean_reason = reason.map(clean_approval_reason).filter(|s| !s.is_empty());
+    if let Some(ans) = answer_summary {
+        return if generic_title {
+            format!("Answered · {ans}")
+        } else {
+            format!("Answered · {raw_title}: {ans}")
+        };
+    }
+    let status = status_label(state);
+    match (generic_title, clean_reason) {
+        (true, Some(r)) => format!("{status} · {r}"),
+        (false, Some(r)) => format!("{status} · {raw_title}: {r}"),
+        (false, None) => format!("{status} · {raw_title}"),
+        (true, None) => format!("{status} · Action"),
+    }
+}
+
+fn clean_approval_reason(raw: &str) -> &str {
+    let mut s = raw.trim();
+    for prefix in [
+        "Permission request:",
+        "This command requires approval —",
+        "This command requires approval -",
+        "This command requires approval:",
+        "This action requires approval —",
+        "This action requires approval -",
+        "This action requires approval:",
+        "Requires approval —",
+        "Requires approval -",
+        "Requires approval:",
+    ] {
+        if let Some(rest) = s
+            .get(..prefix.len())
+            .filter(|head| head.eq_ignore_ascii_case(prefix))
+            .map(|_| &s[prefix.len()..])
+        {
+            s = rest.trim();
+        }
+    }
+    s
 }
 
 fn status_label(state: ServerRequestState) -> &'static str {

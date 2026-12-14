@@ -102,9 +102,10 @@ pub(super) fn render_pending_send_turn(
         palette,
     );
 
-    let elapsed_secs = pending.started_at.elapsed().as_secs();
-    let thinking_text = if elapsed_secs >= 2 {
-        format!("Thinking for {elapsed_secs}s…")
+    let elapsed_ms = i64::try_from(pending.started_at.elapsed().as_millis()).unwrap_or(0);
+    let thinking_text = if elapsed_ms >= 2_000 {
+        super::format::format_work_duration(0, elapsed_ms)
+            .map_or_else(|| "Thinking…".to_owned(), |d| format!("Thinking for {d}…"))
     } else {
         "Thinking…".to_owned()
     };

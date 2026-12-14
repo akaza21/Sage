@@ -16,23 +16,28 @@ use super::tool_detail::{format_file_tool_display, render_io_chevron, render_too
 use super::tool_extra::{extract_resources, render_extra_resources};
 use crate::theme::SagePalette;
 
-pub(super) fn effective_shell_label<'a>(label: &'a str, input: Option<&'a str>) -> &'a str {
-    let generic = matches!(
-        label.trim().to_ascii_lowercase().as_str(),
-        "" | "shell command"
-            | "command"
-            | "command tool"
-            | "run"
-            | "run command"
-            | "bash"
-            | "powershell"
-            | "terminal"
-    );
-    if generic {
-        input.filter(|s| !s.trim().is_empty()).unwrap_or(label)
-    } else {
-        label
-    }
+/// Resolves the single canonical unescaped shell command shown in both the header and drawer.
+///
+/// Prefers `display_command` (typed Execute detail), then the sanitized `input_summary`
+/// (which already unescapes Windows backslashes and normalizes paths so header and Input never
+/// disagree), and falls back to `label` with Windows doubled backslashes collapsed.
+pub fn effective_shell_label<'a>(
+    display_command: Option<&'a str>,
+    label: &'a str,
+    input: Option<&'a str>,
+) -> std::borrow::Cow<'a, str> {
+    let pick = display_command
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            if super::format::is_mcp_tool_label(label) {
+                None
+            } else {
+                input.map(str::trim).filter(|s| !s.is_empty())
+            }
+        })
+        .unwrap_or_else(|| label.trim());
+    sage_acp_core::collapse_windows_path_backslashes(pick)
 }
 
 pub(super) fn effective_search_query<'a>(query: &'a str, input: Option<&'a str>) -> &'a str {

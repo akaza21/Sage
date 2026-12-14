@@ -42,7 +42,9 @@ pub(super) fn register_chat_find_invalidator(slot_tag: &str, cx: &mut Context<Ch
         std::rc::Rc::new(move |cx| {
             let _ = weak.update(cx, |this, cx| {
                 this.rendered_find_rev = this.rendered_find_rev.wrapping_add(1);
-                cx.notify();
+                if this.was_find_open || !this.find_debounced_query.is_empty() {
+                    cx.notify();
+                }
             });
         }),
         cx,

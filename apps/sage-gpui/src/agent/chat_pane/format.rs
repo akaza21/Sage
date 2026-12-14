@@ -15,6 +15,19 @@ const MAX_PROCEED_STEPS: usize = 16;
 const MAX_PROCEED_STEP_CHARS: usize = 180;
 const MAX_PROCEED_PROMPT_BYTES: usize = 2048;
 
+/// Canonical `(started_ms, ended_ms)` bounds for a completed or active turn's work duration.
+pub const fn turn_work_bounds(
+    created_at: i64,
+    terminal_at: Option<i64>,
+    updated_at: i64,
+) -> (i64, i64) {
+    let ended_at = match terminal_at {
+        Some(t) => t,
+        None => updated_at,
+    };
+    (created_at, ended_at)
+}
+
 /// Formats elapsed milliseconds as `"Xs"` or `"Xm Ys"`; returns `None` when `< 1s` or invalid.
 pub fn format_work_duration(started_ms: i64, ended_ms: i64) -> Option<String> {
     let delta_secs = ended_ms.checked_sub(started_ms)? / 1000;
