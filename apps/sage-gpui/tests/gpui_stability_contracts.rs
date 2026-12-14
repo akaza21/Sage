@@ -14,16 +14,24 @@ use std::fs;
 use std::path::PathBuf;
 
 use gpui::{AppContext as _, TestAppContext};
+use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode};
 use sage_db::chat_search_index::IndexedChatItem;
-use sage_domain::harness::{HarnessBrand, HarnessDefinition, HarnessTransport};
+use sage_domain::chat::WorkbenchWindowMode;
+use sage_domain::harness::{HarnessBrand, HarnessDefinition, HarnessTransport, ModelOption};
 use sage_domain::project::{AgentRailChat, ProjectListItem};
 use sage_gpui::agent::{
     AgentRightPaneMode, InboxStatusBucket, classify_chat_bucket, is_empty_unsent_draft,
     resolve_agent_right_pane_mode,
 };
 use sage_gpui::runtime::BackendRuntime;
-use sage_gpui::shell::{CommandId, display_chat_title, filter_commands, search_chats_full_text};
-use sage_gpui::state::{WorkbenchState, resolve_default_agent_harness};
+use sage_gpui::shell::{
+    CommandId, chat_search_empty_label, clean_search_snippet_markdown, display_chat_title,
+    filter_commands, find_case_insensitive_match_ranges, search_chats_full_text,
+};
+use sage_gpui::state::{
+    ActiveOverlay, SidebarRailTab, WorkbenchState, resolve_default_agent_harness,
+    resolve_default_model_for_harness,
+};
 use sage_ui_model::{ChatRailStatusViewModel, RailAttention, RailSessionStatus};
 use sage_workbench_store::NewChatDefaults;
 use uuid::Uuid;
@@ -129,7 +137,8 @@ fn display_title_inbox_buckets_layout_and_palette_contracts() {
         InboxStatusBucket::NeedsAttention
     );
 
-    // S-09: narrow 820px viewport opens right pane as a readable OverlaySheet, wide uses Inline.
+    // S-09 + S-59: narrow 820px viewport uses OverlaySheet; wide desktop (single & split)
+    // stays Inline; mid-desktop split stays non-modal FloatingDrawer (zero blocking scrim).
     match resolve_agent_right_pane_mode(820.0, 290.0, 6.0, true, false, false, 440.0) {
         AgentRightPaneMode::OverlaySheet { width } => {
             assert!(
@@ -143,6 +152,39 @@ fn display_title_inbox_buckets_layout_and_palette_contracts() {
         resolve_agent_right_pane_mode(1440.0, 290.0, 6.0, true, false, false, 480.0),
         AgentRightPaneMode::Inline { width } if width >= 360.0
     ));
+    assert!(matches!(
+        resolve_agent_right_pane_mode(1920.0, 290.0, 6.0, true, false, true, 520.0),
+        AgentRightPaneMode::Inline { width } if width >= 360.0
+    ));
+    assert!(matches!(
+        resolve_agent_right_pane_mode(1280.0, 290.0, 6.0, true, false, true, 400.0),
+        AgentRightPaneMode::Inline { width } if width >= 360.0
+    ));
+    assert!(matches!(
+        resolve_agent_right_pane_mode(1120.0, 290.0, 6.0, true, false, true, 440.0),
+        AgentRightPaneMode::FloatingDrawer { width } if width >= 420.0
+    ));
+
+    // S-54: Chat Search loading copy, markdown stripping, and UTF-8 substring highlight ranges.
+    assert_eq!(
+        chat_search_empty_label(false, true),
+        Some("Searching transcripts…")
+    );
+    assert_eq!(
+        chat_search_empty_label(false, false),
+        Some("No matching chats.")
+    );
+    assert_eq!(chat_search_empty_label(true, true), None);
+    let cleaned = clean_search_snippet_markdown(
+        "## Heading\n> See **bold** `load_chat_page` and [docs](https://example.com)\n```rust\nfn main() {}\n```",
+    );
+    assert_eq!(
+        cleaned,
+        "Heading See bold load_chat_page and docs fn main() {}"
+    );
+    let ranges = find_case_insensitive_match_ranges(&cleaned, "LOAD_CHAT_PAGE");
+    assert_eq!(ranges.len(), 1);
+    assert_eq!(&cleaned[ranges[0].clone()], "load_chat_page");
 
     // S-24: Command Palette uses canonical mode shortcut and covers core actions.
     let expected_mode_chord = if cfg!(target_os = "macos") {
@@ -162,7 +204,8 @@ fn display_title_inbox_buckets_layout_and_palette_contracts() {
         .expect("new chat cmd");
     assert!(!new_chat.shortcut.is_empty());
 
-    // S-50: default agent resolver respects available defaults and skips uninstalled/disabled ones.
+    // S-52: unified default harness resolver falls back consistently to first installed available
+    // harness when configured is unavailable/disabled, and preserves model on Make Default.
     let harnesses = vec![
         harness("codex", "available", HarnessBrand::Codex),
         harness("claude", "notInstalled", HarnessBrand::Claude),
@@ -172,8 +215,36 @@ fn display_title_inbox_buckets_layout_and_palette_contracts() {
         resolve_default_agent_harness(Some("antigravity"), &harnesses, &[]).map(|h| h.id.as_str()),
         Some("antigravity")
     );
-    assert!(resolve_default_agent_harness(Some("claude"), &harnesses, &[]).is_none());
-    assert!(resolve_default_agent_harness(Some("codex"), &harnesses, &["codex".into()]).is_none());
+    assert_eq!(
+        resolve_default_agent_harness(Some("claude"), &harnesses, &[]).map(|h| h.id.as_str()),
+        Some("antigravity")
+    );
+    assert_eq!(
+        resolve_default_agent_harness(Some("codex"), &harnesses, &["codex".into()])
+            .map(|h| h.id.as_str()),
+        Some("antigravity")
+    );
+    assert!(
+        resolve_default_agent_harness(None, &harnesses, &["codex".into(), "antigravity".into()])
+            .is_none()
+    );
+    let existing = NewChatDefaults {
+        harness_id: Some("codex".into()),
+        model_id: Some("gpt-5.3-codex".into()),
+        effort: Some("high".into()),
+    };
+    let codex_models = vec![ModelOption {
+        id: "gpt-5.3-codex".into(),
+        name: "GPT-5.3 Codex".into(),
+        description: None,
+        is_default: Some(true),
+        effort_levels: Some(vec!["low".into(), "high".into()]),
+        context_window: None,
+    }];
+    let (preserved_model, preserved_effort) =
+        resolve_default_model_for_harness(Some(&existing), "codex", &codex_models, None, None);
+    assert_eq!(preserved_model.as_deref(), Some("gpt-5.3-codex"));
+    assert_eq!(preserved_effort.as_deref(), Some("high"));
 }
 
 #[test]
@@ -288,4 +359,108 @@ fn draft_reuse_project_attach_and_default_agent_contracts(cx: &mut TestAppContex
 
     let _ = fs::remove_dir_all(profile);
     let _ = fs::remove_dir_all(repo);
+}
+
+#[gpui::test]
+fn navigation_history_settings_rail_click_and_access_switch_contracts(cx: &mut TestAppContext) {
+    let profile = temp_dir("nav-access");
+    let repo_a = temp_dir("nav-repo-a");
+    let repo_b = temp_dir("nav-repo-b");
+    let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let proj_a = runtime
+        .create_project(&repo_a)
+        .expect("proj a")
+        .project
+        .expect("a");
+    let chat_a1 = runtime.create_chat(&proj_a.id).expect("chat a1");
+    let proj_b = runtime
+        .create_project(&repo_b)
+        .expect("proj b")
+        .project
+        .expect("b");
+    let chat_b1 = runtime.create_chat(&proj_b.id).expect("chat b1");
+
+    let state = cx.new(|_| WorkbenchState::new(runtime));
+    let cap = |id: SessionAccessMode, label: &str, fallback: bool| AccessModeCapability {
+        id,
+        label: label.into(),
+        description: String::new(),
+        session_mode_id: None,
+        fallback,
+    };
+
+    state.update(cx, |s, cx| {
+        // S-56 + S-55: cross-project chat switch, rail tab click closing SettingsModal, and
+        // Agent <-> Editor switch all record history and navigate Back/Forward cleanly.
+        assert!(s.select_chat_in_project(&proj_a.id, chat_a1.clone(), cx));
+        assert!(s.select_chat_in_project(&proj_b.id, chat_b1.clone(), cx));
+        assert!(s.can_navigate_back());
+
+        s.overlay = Some(ActiveOverlay::SettingsModal);
+        s.set_sidebar_rail_tab(SidebarRailTab::Projects, cx);
+        assert_eq!(
+            s.overlay, None,
+            "single rail click must dismiss SettingsModal"
+        );
+        assert_eq!(s.sidebar_rail_tab, SidebarRailTab::Projects);
+
+        s.set_window_mode(WorkbenchWindowMode::Editor, cx);
+        assert!(s.can_navigate_back());
+        s.navigate_back(cx);
+        assert_eq!(s.window_mode, WorkbenchWindowMode::Agent);
+        assert_eq!(s.sidebar_rail_tab, SidebarRailTab::Projects);
+        s.navigate_back(cx);
+        assert_eq!(s.active_chat_id.as_deref(), Some(chat_b1.as_str()));
+        s.navigate_back(cx);
+        assert_eq!(s.active_chat_id.as_deref(), Some(chat_a1.as_str()));
+        assert!(s.can_navigate_forward());
+        s.navigate_forward(cx);
+        assert_eq!(s.active_chat_id.as_deref(), Some(chat_b1.as_str()));
+
+        // S-06: select_harness_for_chat_notifying preserves supported FullAccess and emits calm
+        // toast only when the target harness does not support it.
+        let mut h_claude = harness("claude-code", "available", HarnessBrand::Claude);
+        h_claude.access_modes = vec![
+            cap(SessionAccessMode::ReadOnly, "Read-only", true),
+            cap(SessionAccessMode::FullAccess, "Full access", false),
+        ];
+        let mut h_codex = harness("codex", "available", HarnessBrand::Codex);
+        h_codex.access_modes = vec![
+            cap(SessionAccessMode::ReadOnly, "Read-only", true),
+            cap(SessionAccessMode::FullAccess, "Full access", false),
+        ];
+        let mut h_pi = harness("pi", "available", HarnessBrand::Pi);
+        h_pi.name = "Pi".into();
+        h_pi.access_modes = vec![
+            cap(SessionAccessMode::ReadOnly, "Read-only", true),
+            cap(SessionAccessMode::Ask, "Ask each time", false),
+        ];
+        s.harnesses = vec![h_claude, h_codex, h_pi];
+        let key = s.active_chat_key();
+        s.select_harness_for_chat(&key, "claude-code".into(), cx);
+        s.select_access_mode_for_chat(&key, Some(SessionAccessMode::FullAccess), cx);
+        s.toasts.clear();
+
+        s.select_harness_for_chat_notifying(&key, "codex".into(), cx);
+        assert_eq!(
+            s.effective_access_mode_for(&key, false),
+            SessionAccessMode::FullAccess
+        );
+        assert!(s.toasts.is_empty());
+
+        s.select_harness_for_chat_notifying(&key, "pi".into(), cx);
+        assert_eq!(
+            s.effective_access_mode_for(&key, false),
+            SessionAccessMode::Ask
+        );
+        assert!(
+            s.toasts
+                .iter()
+                .any(|t| !t.is_error && t.message.contains("Pi"))
+        );
+    });
+
+    let _ = fs::remove_dir_all(profile);
+    let _ = fs::remove_dir_all(repo_a);
+    let _ = fs::remove_dir_all(repo_b);
 }

@@ -95,18 +95,13 @@ impl WorkbenchState {
     }
 
     pub fn select_chat(&mut self, chat_id: String, cx: &mut Context<Self>) {
+        self.ensure_nav_history_seeded();
         self.reset_per_chat_transients(&chat_id);
-        if self.active_chat_id.as_deref() != Some(chat_id.as_str()) {
-            if self.nav_cursor + 1 < self.nav_history.len() {
-                self.nav_history.truncate(self.nav_cursor + 1);
-            }
-            self.nav_history.push(chat_id.clone());
-            if self.nav_history.len() > 64 {
-                self.nav_history.remove(0);
-            }
-            self.nav_cursor = self.nav_history.len().saturating_sub(1);
-        }
+        let changed = self.active_chat_id.as_deref() != Some(chat_id.as_str());
         self.apply_chat_focus(chat_id.clone());
+        if changed {
+            self.record_current_nav_entry();
+        }
         if let Some(pid) = self.active_project.as_ref().map(|p| p.id.clone()) {
             self.mark_chat_read(&pid, &chat_id);
         }
@@ -115,15 +110,16 @@ impl WorkbenchState {
     }
 
     pub fn focus_visible_chat(&mut self, chat_id: String, cx: &mut Context<Self>) {
-        if !self.visible_chat_ids().iter().any(|id| id == &chat_id) {
+        if !self.visible_chat_ids().iter().any(|id| id == &chat_id)
+            || self.active_chat_id.as_deref() == Some(chat_id.as_str())
+        {
             return;
         }
-        if self.active_chat_id.as_deref() == Some(chat_id.as_str()) {
-            return;
-        }
+        self.ensure_nav_history_seeded();
         self.reset_per_chat_transients(&chat_id);
         self.active_chat_id = Some(chat_id.clone());
         self.sync_active_selection_fields();
+        self.record_current_nav_entry();
         if let Some(pid) = self.active_project.as_ref().map(|p| p.id.clone()) {
             self.mark_chat_read(&pid, &chat_id);
         }
@@ -167,13 +163,14 @@ impl WorkbenchState {
         }
     }
 
-    /// Switches to `project_id` first if needed without fabricating a ghost `nav_history[0]`.
+    /// Switches to `project_id` first if needed while recording cross-project navigation history.
     pub fn select_chat_in_project(
         &mut self,
         project_id: &str,
         chat_id: String,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.ensure_nav_history_seeded();
         let switched = self
             .active_project
             .as_ref()
@@ -182,6 +179,7 @@ impl WorkbenchState {
             return false;
         }
         if switched {
+            self.record_current_nav_entry();
             self.mark_chat_read(project_id, &chat_id);
             self.drain_queued_prompt_if_idle(&chat_id, cx);
             cx.notify();
@@ -189,76 +187,6 @@ impl WorkbenchState {
             self.select_chat(chat_id, cx);
         }
         true
-    }
-
-    pub fn prune_chat_from_history(&mut self, chat_id: &str) {
-        if let Some(pos) = self.nav_history.iter().position(|id| id == chat_id) {
-            self.nav_history.retain(|id| id != chat_id);
-            if self.nav_history.is_empty() {
-                self.nav_cursor = 0;
-            } else if pos <= self.nav_cursor {
-                self.nav_cursor = self
-                    .nav_cursor
-                    .saturating_sub(1)
-                    .min(self.nav_history.len() - 1);
-            } else {
-                self.nav_cursor = self.nav_cursor.min(self.nav_history.len() - 1);
-            }
-        }
-        if self
-            .active_subagent
-            .as_ref()
-            .is_some_and(|sub| sub.parent_chat_id == chat_id)
-        {
-            self.active_subagent = None;
-        }
-        if self
-            .return_thread
-            .as_ref()
-            .is_some_and(|ret| ret.chat_id == chat_id || ret.target_chat_id == chat_id)
-        {
-            self.return_thread = None;
-        }
-        self.clear_review_if_chat(chat_id);
-    }
-
-    pub fn can_navigate_back(&self) -> bool {
-        self.window_mode == sage_domain::chat::WorkbenchWindowMode::Agent
-            && self.nav_cursor > 0
-            && !self.nav_history.is_empty()
-    }
-
-    pub fn can_navigate_forward(&self) -> bool {
-        self.window_mode == sage_domain::chat::WorkbenchWindowMode::Agent
-            && self.nav_cursor + 1 < self.nav_history.len()
-    }
-
-    pub fn navigate_back(&mut self, cx: &mut Context<Self>) {
-        if self.can_navigate_back() {
-            self.nav_cursor -= 1;
-            if let Some(target) = self.nav_history.get(self.nav_cursor).cloned() {
-                self.reset_per_chat_transients(&target);
-                self.apply_chat_focus(target.clone());
-                if let Some(pid) = self.active_project.as_ref().map(|p| p.id.clone()) {
-                    self.mark_chat_read(&pid, &target);
-                }
-            }
-            cx.notify();
-        }
-    }
-
-    pub fn navigate_forward(&mut self, cx: &mut Context<Self>) {
-        if self.can_navigate_forward() {
-            self.nav_cursor += 1;
-            if let Some(target) = self.nav_history.get(self.nav_cursor).cloned() {
-                self.reset_per_chat_transients(&target);
-                self.apply_chat_focus(target.clone());
-                if let Some(pid) = self.active_project.as_ref().map(|p| p.id.clone()) {
-                    self.mark_chat_read(&pid, &target);
-                }
-            }
-            cx.notify();
-        }
     }
 
     pub fn toggle_done_chat(&mut self, chat_id: &str, cx: &mut Context<Self>) {
@@ -310,59 +238,6 @@ impl WorkbenchState {
     pub fn peek_file_in_right_pane(&mut self, resource: ResourceRef, cx: &mut Context<Self>) {
         self.right_pane_file = Some(resource);
         self.open_right_pane_lens(RightPaneLens::File, cx);
-    }
-
-    pub(super) fn schedule_rail_refresh(&mut self, cx: &mut Context<Self>) {
-        if self.rail_refresh_in_flight {
-            return;
-        }
-        let elapsed = self
-            .last_rail_refresh
-            .map(|t| t.elapsed())
-            .unwrap_or(super::RAIL_REFRESH_MIN_INTERVAL);
-        if elapsed >= super::RAIL_REFRESH_MIN_INTERVAL {
-            self.rail_refresh_task = None;
-            self.refresh_rail_snapshot_async(cx);
-        } else if self.rail_refresh_task.is_none() {
-            let wait = super::RAIL_REFRESH_MIN_INTERVAL.saturating_sub(elapsed);
-            self.rail_refresh_task = Some(cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(wait).await;
-                let _ = this.update(cx, |state, cx| {
-                    state.rail_refresh_task = None;
-                    state.refresh_rail_snapshot_async(cx);
-                });
-            }));
-        }
-    }
-
-    pub(super) fn refresh_rail_snapshot_async(&mut self, cx: &mut Context<Self>) {
-        if self.rail_refresh_in_flight {
-            return;
-        }
-        self.rail_refresh_in_flight = true;
-        self.rail_refresh_gen = self.rail_refresh_gen.wrapping_add(1);
-        let refresh_gen = self.rail_refresh_gen;
-        let rt = self.runtime.clone();
-        self.rail_refresh_task = Some(cx.spawn(async move |this, cx| {
-            let snap = cx
-                .background_executor()
-                .spawn(async move { rt.bootstrap().ok() })
-                .await;
-            let _ = this.update(cx, |state, cx| {
-                state.rail_refresh_task = None;
-                state.rail_refresh_in_flight = false;
-                if state.rail_refresh_gen != refresh_gen {
-                    return;
-                }
-                if let Some(snap) = snap {
-                    state.projects = snap.projects;
-                    state.unscoped_chats = snap.unscoped_chats;
-                    state.last_rail_refresh = Some(std::time::Instant::now());
-                    state.rail_revision = state.rail_revision.wrapping_add(1);
-                    cx.notify();
-                }
-            });
-        }));
     }
 
     pub fn push_toast(&mut self, message: impl Into<String>, is_error: bool) {

@@ -13,6 +13,7 @@ const AGENT_RIGHT_PANE_MAX_PX: f32 = 1200.0;
 const AGENT_RIGHT_PANE_DEFAULT_CAP_PX: f32 = 1046.0;
 const ICON_RAIL_PX: f32 = 48.0;
 const AGENT_CENTER_MIN_PX: f32 = 320.0;
+const AGENT_SPLIT_CENTER_MIN_PX: f32 = 560.0;
 const RIGHT_INLINE_MIN_PX: f32 = 360.0;
 const RIGHT_DRAWER_MIN_PX: f32 = 420.0;
 const RIGHT_DRAWER_MAX_PX: f32 = 560.0;
@@ -22,12 +23,14 @@ pub enum AgentRightPaneMode {
     Hidden,
     Expanded,
     Inline { width: f32 },
+    FloatingDrawer { width: f32 },
     OverlaySheet { width: f32 },
 }
 
-/// Pure narrow-viewport layout resolver for Agent mode's right pane:
-/// never lets an inline right pane crush the center chat below `AGENT_CENTER_MIN_PX`
-/// or render an unguarded floating overlap without a dismissible scrim sheet.
+/// Pure viewport layout resolver for Agent mode's right pane:
+/// keeps the right pane docked inline (or a non-modal floating drawer when split at
+/// mid-desktop widths) so clicking/typing in split chats works uninterrupted, using a
+/// modal `OverlaySheet` scrim only when total viewport width is genuinely narrow.
 pub fn resolve_agent_right_pane_mode(
     viewport_w: f32,
     sidebar_w: f32,
@@ -43,18 +46,26 @@ pub fn resolve_agent_right_pane_mode(
     if right_expanded && !has_split {
         return AgentRightPaneMode::Expanded;
     }
-    let available_for_right = viewport_w - sidebar_w - 8.0 - splitter_w * 2.0 - AGENT_CENTER_MIN_PX;
-    let narrow = viewport_w < 1080.0 || available_for_right < RIGHT_INLINE_MIN_PX;
-    if narrow || has_split {
-        let max_sheet = (viewport_w - ICON_RAIL_PX - 20.0).max(280.0);
-        let width = preferred_right_w
-            .clamp(RIGHT_DRAWER_MIN_PX, RIGHT_DRAWER_MAX_PX)
-            .min(max_sheet);
-        AgentRightPaneMode::OverlaySheet { width }
+    let center_min = if has_split {
+        AGENT_SPLIT_CENTER_MIN_PX
     } else {
-        AgentRightPaneMode::Inline {
+        AGENT_CENTER_MIN_PX
+    };
+    let splitters = if has_split { 3.0 } else { 2.0 };
+    let available_for_right = viewport_w - sidebar_w - 8.0 - splitter_w * splitters - center_min;
+    if viewport_w >= 1080.0 && available_for_right >= RIGHT_INLINE_MIN_PX {
+        return AgentRightPaneMode::Inline {
             width: preferred_right_w.clamp(RIGHT_INLINE_MIN_PX, available_for_right),
-        }
+        };
+    }
+    let max_sheet = (viewport_w - ICON_RAIL_PX - 20.0).max(280.0);
+    let width = preferred_right_w
+        .clamp(RIGHT_DRAWER_MIN_PX, RIGHT_DRAWER_MAX_PX)
+        .min(max_sheet);
+    if has_split && viewport_w >= 1080.0 {
+        AgentRightPaneMode::FloatingDrawer { width }
+    } else {
+        AgentRightPaneMode::OverlaySheet { width }
     }
 }
 
@@ -92,12 +103,17 @@ impl WorkbenchState {
         if self.window_mode == mode {
             return;
         }
+        self.ensure_nav_history_seeded();
         self.window_mode = mode;
         if mode != WorkbenchWindowMode::Agent
-            && self.overlay == Some(super::ActiveOverlay::Overview)
+            && matches!(
+                self.overlay,
+                Some(super::ActiveOverlay::Overview | super::ActiveOverlay::SettingsModal)
+            )
         {
             self.overlay = None;
         }
+        self.record_current_nav_entry();
         self.persist_layout();
         if mode == WorkbenchWindowMode::Editor
             && !self.is_active_project_private()

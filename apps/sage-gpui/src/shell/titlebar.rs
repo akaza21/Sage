@@ -39,8 +39,8 @@ fn render_left(
     } else {
         "chrome/panel-left-open-filled.svg"
     };
-    let can_back = is_agent && snap.can_navigate_back();
-    let can_fwd = is_agent && snap.can_navigate_forward();
+    let can_back = snap.can_navigate_back();
+    let can_fwd = snap.can_navigate_forward();
     h_flex()
         .flex_1()
         .min_w_0()
@@ -73,7 +73,11 @@ fn render_left(
                     chrome_icon_btn(
                         "titlebar-nav-back",
                         Icon::new(IconName::ArrowLeft).size(px(15.0)),
-                        palette.text_muted,
+                        if can_back {
+                            palette.text_secondary
+                        } else {
+                            palette.text_muted
+                        },
                         false,
                         !can_back,
                         "Back (Alt+Left)",
@@ -89,7 +93,11 @@ fn render_left(
                     chrome_icon_btn(
                         "titlebar-nav-forward",
                         Icon::new(IconName::ArrowRight).size(px(15.0)),
-                        palette.text_muted,
+                        if can_fwd {
+                            palette.text_secondary
+                        } else {
+                            palette.text_muted
+                        },
                         false,
                         !can_fwd,
                         "Forward (Alt+Right)",

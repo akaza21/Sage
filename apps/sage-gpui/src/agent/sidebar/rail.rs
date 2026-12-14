@@ -18,7 +18,7 @@ use sage_domain::harness::{HarnessBrand, HarnessDefinition};
 use sage_workbench_store::PinnedAppRecord;
 
 use crate::agent::brand_color;
-use crate::state::{RightPaneLens, SettingsSection, SidebarRailTab, WorkbenchState};
+use crate::state::{ActiveOverlay, RightPaneLens, SettingsSection, SidebarRailTab, WorkbenchState};
 use crate::theme::{
     SagePalette, harness_brand_icon, split_ring_bot_svg_path, split_ring_top_svg_path,
     split_ring_track_svg_path,
@@ -128,11 +128,7 @@ pub(super) fn render_icon_rail(
         };
         rail = rail.child(
             rail_btn(id, icon_el, color, active, label, palette).on_click(move |_, _, cx| {
-                st.update(cx, |s, cx| {
-                    s.sidebar_rail_tab = tab;
-                    s.sidebar_collapsed = false;
-                    cx.notify();
-                });
+                st.update(cx, |s, cx| s.set_sidebar_rail_tab(tab, cx));
                 sb.update(cx, |this, cx| this.clear_transient(cx));
             }),
         );
@@ -158,6 +154,9 @@ pub(super) fn render_icon_rail(
             )
             .on_click(move |_, _, cx| {
                 spaces_st.update(cx, |s, cx| {
+                    if s.overlay == Some(ActiveOverlay::SettingsModal) {
+                        s.overlay = None;
+                    }
                     s.open_right_pane_lens(RightPaneLens::NewTab, cx);
                 });
             }),
@@ -192,7 +191,12 @@ pub(super) fn render_icon_rail(
                 .child(initial)
                 .on_click(move |_, _, cx| {
                     let target = app_url.clone();
-                    app_st.update(cx, |s, cx| s.open_preview_url(target, cx));
+                    app_st.update(cx, |s, cx| {
+                        if s.overlay == Some(ActiveOverlay::SettingsModal) {
+                            s.overlay = None;
+                        }
+                        s.open_preview_url(target, cx);
+                    });
                 }),
         );
     }
@@ -242,7 +246,16 @@ pub(super) fn render_icon_rail(
                 "Settings (Ctrl+,)",
                 palette,
             )
-            .on_click(move |_, _, cx| settings_st.update(cx, |s, cx| s.open_settings(cx))),
+            .on_click(move |_, _, cx| {
+                settings_st.update(cx, |s, cx| {
+                    if s.overlay == Some(ActiveOverlay::SettingsModal) {
+                        s.overlay = None;
+                        cx.notify();
+                    } else {
+                        s.open_settings(cx);
+                    }
+                });
+            }),
         )
 }
 
@@ -333,6 +346,12 @@ fn render_split_quota_ring(
         })
         .on_click(move |_, win, cx| {
             click_sb.update(cx, |this, cx| {
+                this.state.update(cx, |s, cx| {
+                    if s.overlay == Some(ActiveOverlay::SettingsModal) {
+                        s.overlay = None;
+                        cx.notify();
+                    }
+                });
                 let just_closed = this.dismissed_usage_by_out.take() == Some(brand);
                 let pinned = matches!(
                     this.open_popover,

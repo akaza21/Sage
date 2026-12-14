@@ -52,7 +52,7 @@ pub fn extract_pending_github_pr_urls(
 }
 
 impl WorkbenchState {
-    pub fn refresh_active_repositories_if_needed(&self, cx: &mut Context<Self>) {
+    pub fn refresh_active_repositories_if_needed(&mut self, cx: &mut Context<Self>) {
         if !self.is_active_project_private()
             && self.repositories.roots.is_empty()
             && let Some(pid) = self.active_project.as_ref().map(|p| p.id.clone())
@@ -62,31 +62,35 @@ impl WorkbenchState {
     }
 
     pub(crate) fn refresh_active_repositories_async(
-        &self,
+        &mut self,
         project_id: String,
         cx: &mut Context<Self>,
     ) {
+        self.async_refresh.git_refresh_gen = self.async_refresh.git_refresh_gen.wrapping_add(1);
+        let refresh_gen = self.async_refresh.git_refresh_gen;
         let rt = self.runtime.clone();
         let pid = project_id.clone();
-        cx.spawn(async move |this, cx| {
+        self.async_refresh.git_refresh_task = Some(cx.spawn(async move |this, cx| {
             let status = cx
                 .background_executor()
                 .spawn(async move { rt.git_status(&pid).ok() })
                 .await;
-            if let Some(status) = status {
-                let _ = this.update(cx, |s, cx| {
-                    if s.active_project
+            let _ = this.update(cx, |s, cx| {
+                if s.async_refresh.git_refresh_gen != refresh_gen {
+                    return;
+                }
+                s.async_refresh.git_refresh_task = None;
+                if let Some(status) = status
+                    && s.active_project
                         .as_ref()
                         .is_some_and(|p| p.id == project_id)
-                    {
-                        s.repositories = status;
-                        s.git_revision = s.git_revision.wrapping_add(1);
-                        cx.notify();
-                    }
-                });
-            }
-        })
-        .detach();
+                {
+                    s.repositories = status;
+                    s.git_revision = s.git_revision.wrapping_add(1);
+                    cx.notify();
+                }
+            });
+        }));
     }
 
     /// Closes Overview and remembers the currently running turn so auto-open never fights

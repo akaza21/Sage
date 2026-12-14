@@ -92,17 +92,17 @@ impl SettingsView {
                         harness_signature(&s.harnesses),
                     )
                 };
+                self.configured_default_harness_id = rt
+                    .settings()
+                    .new_chat_defaults()
+                    .ok()
+                    .and_then(|d| d.harness_id);
                 if section == SettingsSection::Chats {
                     self.transcript_display = self.state.read(cx).transcript_display;
                 }
                 if section == SettingsSection::Harnesses {
                     self.harness_overrides = rt.harness_overrides();
                     self.custom_acp_agents = rt.custom_acp_agents();
-                    self.configured_default_harness_id = rt
-                        .settings()
-                        .new_chat_defaults()
-                        .ok()
-                        .and_then(|d| d.harness_id);
                     self.harness_update_check =
                         rt.settings().harness_update_check().unwrap_or(true);
                     if let Ok(app) = rt.settings().ui_appearance() {
@@ -216,14 +216,14 @@ impl SettingsView {
                 if self.harness_signature != sig {
                     self.rediscovering_harnesses = false;
                 }
+                self.configured_default_harness_id = rt
+                    .settings()
+                    .new_chat_defaults()
+                    .ok()
+                    .and_then(|d| d.harness_id);
                 if self.active_section == SettingsSection::Harnesses {
                     self.harness_overrides = rt.harness_overrides();
                     self.custom_acp_agents = rt.custom_acp_agents();
-                    self.configured_default_harness_id = rt
-                        .settings()
-                        .new_chat_defaults()
-                        .ok()
-                        .and_then(|d| d.harness_id);
                 }
                 if (!self.harness_models_loaded
                     || self.harness_models_for != current_harness
@@ -291,58 +291,7 @@ impl SettingsView {
         cx.notify();
     }
 
-    pub(super) fn select_default_harness(&mut self, harness_id: String, cx: &mut Context<Self>) {
-        let (runtime, sig, state_str, effort) = {
-            let s = self.state.read(cx);
-            let h_state = s
-                .harnesses
-                .iter()
-                .find(|h| h.id == harness_id)
-                .map(|h| h.install_state.clone())
-                .unwrap_or_default();
-            (
-                s.runtime.clone(),
-                harness_signature(&s.harnesses),
-                h_state,
-                s.selected_effort.clone(),
-            )
-        };
-        if matches!(state_str.as_str(), "notInstalled" | "unavailable") {
-            self.push_pw_toast(
-                "Install or configure this harness before setting it as default.",
-                true,
-                cx,
-            );
-            return;
-        }
-        self.models_seq = self.models_seq.wrapping_add(1);
-        let seq = self.models_seq;
-        let save_res = runtime.settings().set_new_chat_defaults(NewChatDefaults {
-            harness_id: Some(harness_id.clone()),
-            model_id: None,
-            effort: effort.clone(),
-        });
-        if save_res.is_ok() {
-            self.configured_default_harness_id = Some(harness_id.clone());
-        }
-        self.harness_models.clear();
-        self.harness_models_for = Some(harness_id.clone());
-        self.harness_signature = sig;
-        self.harness_models_loaded = false;
-        self.harness_models_loading = true;
-        self.state.update(cx, |s, cx| {
-            let chat_key = s.active_chat_key();
-            s.select_harness_for_chat(&chat_key, harness_id.clone(), cx);
-            if let Err(err) = save_res {
-                s.push_toast(format!("Failed to save default harness: {err}"), true);
-            }
-            cx.notify();
-        });
-        cx.notify();
-        self.spawn_default_model_probe(runtime, harness_id, effort, seq, cx);
-    }
-
-    fn spawn_default_model_probe(
+    pub(super) fn spawn_default_model_probe(
         &mut self,
         runtime: crate::runtime::BackendRuntime,
         harness_id: String,
@@ -361,7 +310,15 @@ impl SettingsView {
                 if this.models_seq != seq {
                     return;
                 }
-                let default_model = ModelOption::launched(&models, None).map(|m| m.id.clone());
+                let saved = runtime.settings().new_chat_defaults().ok();
+                let saved_valid = saved
+                    .as_ref()
+                    .filter(|d| d.harness_id.as_deref() == Some(harness_id.as_str()))
+                    .and_then(|d| d.model_id.as_deref())
+                    .filter(|mid| models.is_empty() || models.iter().any(|m| m.id == *mid))
+                    .map(str::to_owned);
+                let default_model = saved_valid
+                    .or_else(|| ModelOption::launched(&models, None).map(|m| m.id.clone()));
                 let cached = models.clone();
                 this.harness_models = models;
                 this.harness_models_loaded = true;
@@ -376,6 +333,8 @@ impl SettingsView {
                         && s.selected_model_id.is_none()
                     {
                         s.selected_model_id = default_model.clone();
+                    }
+                    if saved.as_ref().and_then(|d| d.model_id.as_ref()).is_none() {
                         persist_model = default_model;
                     }
                     cx.notify();

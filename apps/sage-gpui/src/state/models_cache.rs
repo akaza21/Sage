@@ -80,7 +80,7 @@ impl WorkbenchState {
             .active_chat_id
             .clone()
             .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
-        self.select_harness_for_chat(&key, harness_id, cx);
+        self.select_harness_for_chat_notifying(&key, harness_id, cx);
     }
 
     /// Canonical model selector for the active chat.

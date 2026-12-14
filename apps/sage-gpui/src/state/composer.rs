@@ -86,6 +86,56 @@ pub fn resolve_harness_access_mode(
         .unwrap_or(req)
 }
 
+/// Outcome of preserving or falling back a chat's access mode when switching harnesses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HarnessAccessSwitchOutcome {
+    pub resolved_mode: SessionAccessMode,
+    pub changed: bool,
+    pub notice: Option<String>,
+}
+
+/// Preserves `prev_mode` whenever `target_admitted` supports it (or has not reported modes yet).
+/// When the target harness does not support `prev_mode`, resolves the cleanest supported fallback
+/// and returns a calm notice explaining the change.
+pub fn resolve_harness_switch_access_mode(
+    prev_mode: SessionAccessMode,
+    target_admitted: &[AccessModeCapability],
+    target_harness_name: &str,
+) -> HarnessAccessSwitchOutcome {
+    if target_admitted.is_empty() || target_admitted.iter().any(|m| m.id == prev_mode) {
+        return HarnessAccessSwitchOutcome {
+            resolved_mode: prev_mode,
+            changed: false,
+            notice: None,
+        };
+    }
+    let resolved_mode = resolve_harness_access_mode(target_admitted, Some(prev_mode), false);
+    if resolved_mode == prev_mode {
+        return HarnessAccessSwitchOutcome {
+            resolved_mode,
+            changed: false,
+            notice: None,
+        };
+    }
+    let next_label = target_admitted
+        .iter()
+        .find(|m| m.id == resolved_mode)
+        .map(|m| m.label.as_str())
+        .unwrap_or_else(|| access_mode_label(resolved_mode));
+    let prev_label = access_mode_label(prev_mode);
+    let harness = target_harness_name.trim();
+    let notice = if harness.is_empty() {
+        format!("Switched access to {next_label} ({prev_label} not supported)")
+    } else {
+        format!("Switched access to {next_label} ({prev_label} not supported by {harness})")
+    };
+    HarnessAccessSwitchOutcome {
+        resolved_mode,
+        changed: true,
+        notice: Some(notice),
+    }
+}
+
 impl WorkbenchState {
     pub fn next_attachment_id(&mut self) -> String {
         let id = self.next_attach_id;

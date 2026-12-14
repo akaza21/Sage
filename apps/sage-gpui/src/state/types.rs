@@ -284,6 +284,38 @@ pub struct ImageLightboxState {
     pub active_index: usize,
 }
 
+/// Single workbench navigation history entry supporting cross-project chats,
+/// Agent sidebar rail views, and Agent <-> Editor mode switches.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NavHistoryEntry {
+    AgentChat {
+        project_id: String,
+        chat_id: String,
+        rail_tab: SidebarRailTab,
+    },
+    AgentRailView {
+        rail_tab: SidebarRailTab,
+    },
+    Editor {
+        project_id: Option<String>,
+        tab_id: Option<String>,
+    },
+}
+
+/// Coalesced background refresh tasks for sidebar snapshots, git status, and streaming pages.
+#[derive(Default)]
+pub(super) struct AsyncRefreshState {
+    pub last_rail_refresh: Option<std::time::Instant>,
+    pub rail_refresh_task: Option<gpui::Task<()>>,
+    pub rail_refresh_gen: u64,
+    pub rail_refresh_in_flight: bool,
+    pub git_refresh_gen: u64,
+    pub git_refresh_task: Option<gpui::Task<()>>,
+    pub last_chat_page_refresh: std::collections::HashMap<String, std::time::Instant>,
+    pub pending_chat_page_reloads: std::collections::HashMap<String, String>,
+    pub chat_page_reload_task: Option<gpui::Task<()>>,
+}
+
 /// Return pill target when jumping from Overview's `Referenced Threads` to another chat.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReferencedThreadReturn {

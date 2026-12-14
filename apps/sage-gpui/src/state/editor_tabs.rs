@@ -73,7 +73,13 @@ impl WorkbenchState {
             });
         }
         self.active_editor_tab_id = Some(id);
-        self.set_window_mode(WorkbenchWindowMode::Editor, cx);
+        if self.window_mode == WorkbenchWindowMode::Editor {
+            self.ensure_nav_history_seeded();
+            self.record_current_nav_entry();
+            cx.notify();
+        } else {
+            self.set_window_mode(WorkbenchWindowMode::Editor, cx);
+        }
     }
 
     pub fn open_diff_tab(&mut self, resource: ResourceRef, cx: &mut Context<Self>) {
@@ -117,7 +123,13 @@ impl WorkbenchState {
             });
         }
         self.active_editor_tab_id = Some(id);
-        self.set_window_mode(WorkbenchWindowMode::Editor, cx);
+        if self.window_mode == WorkbenchWindowMode::Editor {
+            self.ensure_nav_history_seeded();
+            self.record_current_nav_entry();
+            cx.notify();
+        } else {
+            self.set_window_mode(WorkbenchWindowMode::Editor, cx);
+        }
     }
 
     /// Opens Settings: modal in Agent mode, or Settings tab in Editor mode (`AGENTS.md` invariant).

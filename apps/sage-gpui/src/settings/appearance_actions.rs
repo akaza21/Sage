@@ -9,6 +9,7 @@ use sage_workbench_store::{ConversationWidth, NewChatDefaults, UiAppearance, UiD
 use serde_json::json;
 
 use super::SettingsView;
+use super::actions::harness_signature;
 use super::curated_themes::CuratedTheme;
 use crate::theme::{apply_sage_theme_preset, sync_appearance_tokens};
 
@@ -234,6 +235,84 @@ impl SettingsView {
             cx.notify();
         });
         self.push_pw_toast("Workbench layout reset to defaults.", false, cx);
+    }
+
+    pub(super) fn select_default_harness(&mut self, harness_id: String, cx: &mut Context<Self>) {
+        let (runtime, sig, state_str, effort, known_models, active_model_for_target) = {
+            let s = self.state.read(cx);
+            let h_state = s
+                .harnesses
+                .iter()
+                .find(|h| h.id == harness_id)
+                .map(|h| h.install_state.clone())
+                .unwrap_or_default();
+            let cached = s.cached_models_for_harness(&harness_id);
+            let models = if !cached.is_empty() {
+                cached.to_vec()
+            } else {
+                s.runtime.known_models_for_harness(&harness_id)
+            };
+            let active_model = (s.selected_harness_id.as_deref() == Some(harness_id.as_str()))
+                .then(|| s.selected_model_id.clone())
+                .flatten();
+            (
+                s.runtime.clone(),
+                harness_signature(&s.harnesses),
+                h_state,
+                s.selected_effort.clone(),
+                models,
+                active_model,
+            )
+        };
+        if matches!(state_str.as_str(), "notInstalled" | "unavailable") {
+            self.push_pw_toast(
+                "Install or configure this harness before setting it as default.",
+                true,
+                cx,
+            );
+            return;
+        }
+        let existing_defaults = runtime.settings().new_chat_defaults().ok();
+        let (preserved_model, preserved_effort) = crate::state::resolve_default_model_for_harness(
+            existing_defaults.as_ref(),
+            &harness_id,
+            &known_models,
+            active_model_for_target.as_deref(),
+            effort.as_deref(),
+        );
+        self.models_seq = self.models_seq.wrapping_add(1);
+        let seq = self.models_seq;
+        let save_res = runtime.settings().set_new_chat_defaults(NewChatDefaults {
+            harness_id: Some(harness_id.clone()),
+            model_id: preserved_model.clone(),
+            effort: preserved_effort.clone(),
+        });
+        if save_res.is_ok() {
+            self.configured_default_harness_id = Some(harness_id.clone());
+        }
+        self.harness_models.clear();
+        self.harness_models_for = Some(harness_id.clone());
+        self.harness_signature = sig;
+        self.harness_models_loaded = false;
+        self.harness_models_loading = true;
+        let target_model = preserved_model.clone();
+        let target_effort = preserved_effort.clone();
+        self.state.update(cx, |s, cx| {
+            let chat_key = s.active_chat_key();
+            s.select_harness_for_chat_notifying(&chat_key, harness_id.clone(), cx);
+            if let Some(mid) = target_model {
+                s.select_model_for_chat(&chat_key, mid, cx);
+            }
+            if target_effort.is_some() {
+                s.select_effort_for_chat(&chat_key, target_effort, cx);
+            }
+            if let Err(err) = save_res {
+                s.push_toast(format!("Failed to save default harness: {err}"), true);
+            }
+            cx.notify();
+        });
+        cx.notify();
+        self.spawn_default_model_probe(runtime, harness_id, preserved_effort, seq, cx);
     }
 
     pub(super) fn select_default_model(&mut self, model_id: String, cx: &mut Context<Self>) {

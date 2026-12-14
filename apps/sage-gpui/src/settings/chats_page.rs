@@ -17,7 +17,7 @@ use super::chats_titles::{
 };
 use super::chats_transcript::render_transcript_display_card;
 use super::harness_card::brand_dot_color;
-use super::harness_readiness::default_selector_harnesses;
+use super::harness_readiness::{default_selector_harnesses, resolve_displayed_default_harness_id};
 use super::ui::{
     card_row, card_section, divider, linear_card, section_header, segment_pill, segmented_bar,
     setting_row, switch_control,
@@ -198,7 +198,13 @@ fn render_new_chat_defaults_card(
         selected_effort,
     } = props;
     let usable = default_selector_harnesses(harnesses, &view.ui_appearance.disabled_harnesses);
-    let selected_name = selected_harness_id
+    let effective_default_id = resolve_displayed_default_harness_id(
+        harnesses,
+        &view.ui_appearance.disabled_harnesses,
+        view.configured_default_harness_id.as_deref(),
+        selected_harness_id,
+    );
+    let selected_name = effective_default_id
         .and_then(|id| harnesses.iter().find(|h| h.id == id))
         .map(|h| h.name.clone())
         .unwrap_or_else(|| "Selected harness".to_owned());
@@ -224,7 +230,7 @@ fn render_new_chat_defaults_card(
                         .flex_wrap()
                         .gap(px(6.0))
                         .children(usable.iter().map(|harness| {
-                            let active = selected_harness_id == Some(harness.id.as_str());
+                            let active = effective_default_id == Some(harness.id.as_str());
                             let hid = harness.id.clone();
                             let dot = brand_dot_color(harness.brand, palette);
                             h_flex()

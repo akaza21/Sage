@@ -5,6 +5,7 @@
 //! `"Workbench"` key context so focused inputs/editors/terminals handle keys first.
 
 pub mod chat_search;
+pub mod chat_search_text;
 pub mod close_guard;
 pub mod commands;
 mod keybindings;
@@ -43,6 +44,9 @@ use crate::terminal::TerminalDock;
 use crate::theme::UI_FONT_FAMILY;
 
 pub use self::chat_search::{ChatSearchHitRow, search_chats_full_text};
+pub use self::chat_search_text::{
+    chat_search_empty_label, clean_search_snippet_markdown, find_case_insensitive_match_ranges,
+};
 pub use self::commands::{COMMANDS, CommandId, CommandSpec, filter_commands};
 use self::keybindings::WORKBENCH_KEY_CONTEXT;
 pub(crate) use self::keybindings::platform_chord;

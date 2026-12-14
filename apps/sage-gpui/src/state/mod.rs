@@ -1,6 +1,7 @@
 //! Central GPUI `WorkbenchState` entity enforcing all `AGENTS.md` product invariants
 //! and owning bounded `sage-ui-refresh` workbench state.
 
+mod async_refresh;
 mod changes;
 pub mod clipboard;
 pub mod composer;
@@ -10,6 +11,7 @@ mod editor_tabs;
 mod events;
 mod layout;
 mod models_cache;
+mod nav_history;
 mod navigation;
 mod overview_ops;
 mod pending_send;
@@ -45,10 +47,13 @@ pub use changes::{
 };
 pub use clipboard::{ClipboardPastePayload, classify_clipboard_paste};
 pub use composer::{
-    DRAFT_CHAT_KEY, MAX_ATTACHMENTS, access_mode_label, access_mode_to_key,
-    resolve_harness_access_mode,
+    DRAFT_CHAT_KEY, HarnessAccessSwitchOutcome, MAX_ATTACHMENTS, access_mode_label,
+    access_mode_to_key, resolve_harness_access_mode, resolve_harness_switch_access_mode,
 };
-pub use draft_ops::{is_reusable_empty_rail_draft, resolve_default_agent_harness};
+pub use draft_ops::{
+    eligible_default_harnesses, is_default_harness_eligible, is_reusable_empty_rail_draft,
+    resolve_default_agent_harness, resolve_default_model_for_harness,
+};
 pub use layout::{AgentRightPaneMode, resolve_agent_right_pane_mode};
 pub use navigation::prompt_open_project_folder;
 pub use overview_ops::extract_pending_github_pr_urls;
@@ -65,6 +70,7 @@ pub use workbench_extras::{
 };
 
 const RAIL_REFRESH_MIN_INTERVAL: Duration = Duration::from_millis(250);
+const CHAT_PAGE_REFRESH_MIN_INTERVAL: Duration = Duration::from_millis(50);
 
 /// Root reactive workbench state shared across all GPUI seams.
 pub struct WorkbenchState {
@@ -151,8 +157,9 @@ pub struct WorkbenchState {
     pub editor_settings_revision: u64,
     pub show_editor_status_bar: bool,
     pub active_file_line_col: (usize, usize),
-    pub nav_history: Vec<String>,
+    pub nav_history: Vec<NavHistoryEntry>,
     pub nav_cursor: usize,
+    pub(super) nav_replaying: bool,
     pub terminal_open: bool,
     pub pending_terminal_command: Option<PendingTerminalCommand>,
     pub overlay: Option<ActiveOverlay>,
@@ -170,11 +177,7 @@ pub struct WorkbenchState {
     pub(super) voice_stop_timeout_task: Option<Task<()>>,
     pub annotation_voice: AnnotationVoiceState,
     pub toasts: Vec<ToastMessage>,
-    pub(super) last_rail_refresh: Option<Instant>,
-    pub(super) rail_refresh_task: Option<Task<()>>,
-    pub(super) rail_refresh_gen: u64,
-    pub(super) rail_refresh_in_flight: bool,
-    pub(super) nav_project_id: Option<String>,
+    async_refresh: AsyncRefreshState,
     pub(super) next_chip_id: u64,
     pub(super) next_attach_id: u64,
     pub(super) next_queue_id: u64,
@@ -318,6 +321,7 @@ impl WorkbenchState {
             active_file_line_col: (1, 1),
             nav_history: Vec::new(),
             nav_cursor: 0,
+            nav_replaying: false,
             terminal_open: false,
             pending_terminal_command: None,
             overlay: None,
@@ -335,11 +339,7 @@ impl WorkbenchState {
             voice_stop_timeout_task: None,
             annotation_voice: AnnotationVoiceState::default(),
             toasts: Vec::new(),
-            last_rail_refresh: None,
-            rail_refresh_task: None,
-            rail_refresh_gen: 0,
-            rail_refresh_in_flight: false,
-            nav_project_id: None,
+            async_refresh: AsyncRefreshState::default(),
             next_chip_id: 1,
             next_attach_id: 1,
             next_queue_id: 1,

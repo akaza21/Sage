@@ -1,18 +1,27 @@
 //! Usage limit progress bar rows, credits footer, and stale-age line for `usage_popover.rs`.
 
 use gpui::{
-    AnyElement, FontWeight, IntoElement, ParentElement as _, Styled as _, div,
-    prelude::FluentBuilder as _, px, relative,
+    AnyElement, FontWeight, IntoElement, ParentElement as _, Styled as _, div, px, relative,
 };
 use gpui_component::{h_flex, v_flex};
 
-use crate::theme::SagePalette;
+use crate::theme::{MONO_FONT_FAMILY, SagePalette};
+
+const USAGE_PCT_COL_W: f32 = 68.0;
+const USAGE_RESET_COL_W: f32 = 60.0;
 
 #[derive(Debug, Clone)]
 pub(super) struct UsageRowView {
     pub label: String,
     pub remaining_pct: u8,
     pub reset_label: Option<String>,
+}
+
+pub(super) fn format_usage_reset_cell(reset_label: Option<&str>) -> &str {
+    reset_label
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("—")
 }
 
 pub(super) fn render_usage_bars(
@@ -27,11 +36,10 @@ pub(super) fn render_usage_bars(
         .max()
         .unwrap_or(0);
     let label_w = match max_chars {
-        13.. => 128.0,
+        13.. => 124.0,
         8..=12 => 88.0,
         _ => 64.0,
     };
-    let has_any_reset = rows.iter().any(|r| r.reset_label.is_some());
     let mut col = v_flex().w_full().gap(px(4.0));
     for row in rows {
         let low = row.remaining_pct <= 20;
@@ -43,11 +51,13 @@ pub(super) fn render_usage_bars(
             palette.text_body
         };
         let fill_ratio = (f32::from(row.remaining_pct) / 100.0).clamp(0.0, 1.0);
+        let reset_text = format_usage_reset_cell(row.reset_label.as_deref());
+        let has_reset = reset_text != "—";
         col = col.child(
             h_flex()
                 .w_full()
                 .h(px(22.0))
-                .gap(px(10.0))
+                .gap(px(8.0))
                 .items_center()
                 .child(
                     div()
@@ -61,7 +71,7 @@ pub(super) fn render_usage_bars(
                 .child(
                     div()
                         .flex_1()
-                        .min_w(px(68.0))
+                        .min_w(px(64.0))
                         .h(px(4.0))
                         .rounded_full()
                         .bg(palette.hairline_strong)
@@ -76,11 +86,14 @@ pub(super) fn render_usage_bars(
                 )
                 .child(
                     h_flex()
-                        .w(px(62.0))
+                        .w(px(USAGE_PCT_COL_W))
                         .flex_shrink_0()
                         .justify_end()
+                        .overflow_hidden()
                         .whitespace_nowrap()
-                        .text_size(px(12.0))
+                        .text_right()
+                        .font_family(MONO_FONT_FAMILY)
+                        .text_size(px(11.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(if low {
                             palette.warning
@@ -89,24 +102,23 @@ pub(super) fn render_usage_bars(
                         })
                         .child(format!("{}% left", row.remaining_pct)),
                 )
-                .when(has_any_reset, |r| {
-                    let has_reset = row.reset_label.is_some();
-                    let label = row.reset_label.clone().unwrap_or_else(|| "—".to_owned());
-                    r.child(
-                        h_flex()
-                            .w(px(54.0))
-                            .flex_shrink_0()
-                            .justify_end()
-                            .whitespace_nowrap()
-                            .text_size(px(11.0))
-                            .text_color(if has_reset {
-                                palette.text_dim
-                            } else {
-                                palette.text_disabled
-                            })
-                            .child(label),
-                    )
-                }),
+                .child(
+                    h_flex()
+                        .w(px(USAGE_RESET_COL_W))
+                        .flex_shrink_0()
+                        .justify_end()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_right()
+                        .font_family(MONO_FONT_FAMILY)
+                        .text_size(px(11.0))
+                        .text_color(if has_reset {
+                            palette.text_dim
+                        } else {
+                            palette.text_disabled
+                        })
+                        .child(reset_text.to_owned()),
+                ),
         );
     }
     if let Some(credits) = remaining_credits {
