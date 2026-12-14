@@ -4,20 +4,18 @@ mod logging;
 
 use std::borrow::Cow;
 
-use gpui::{
-    App, AssetSource, Bounds, SharedString, WindowBounds, WindowDecorations, WindowOptions,
-    prelude::*, px, size,
-};
+use gpui::{App, AssetSource, SharedString, WindowDecorations, WindowOptions, prelude::*};
 use gpui_component::{Root, TitleBar};
 use sage_gpui::runtime::{
     BackendEvent, BackendRuntime, coalesce_backend_events, resolve_profile_dir,
 };
 use sage_gpui::shell::close_guard::{
-    ensure_window_visible_on_launch, handle_explicit_quit, handle_window_should_close,
+    ensure_window_visible_on_launch_with_state, handle_explicit_quit, handle_window_should_close,
     restore_window_from_tray,
 };
 use sage_gpui::shell::single_instance::{SingleInstanceStatus, try_acquire_or_activate};
 use sage_gpui::shell::tray::{SystemTray, TrayCommand, TrayController, extract_window_hwnd};
+use sage_gpui::shell::window_placement::load_startup_window_options;
 use sage_gpui::shell::{WorkbenchView, register_keybindings};
 use sage_gpui::state::WorkbenchState;
 use sage_gpui::theme::{
@@ -210,11 +208,13 @@ fn main() {
             })
             .detach();
 
-            let bounds = Bounds::centered(None, size(px(1360.0), px(860.0)), cx);
+            let (window_bounds, display_id, want_maximized) =
+                load_startup_window_options(&runtime, cx);
             let mut titlebar = TitleBar::title_bar_options();
             titlebar.title = Some("Sage".into());
             let mut options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_bounds: Some(window_bounds),
+                display_id,
                 titlebar: Some(titlebar),
                 focus: true,
                 show: true,
@@ -239,7 +239,10 @@ fn main() {
             let (tray_tx, mut tray_rx) = tokio::sync::mpsc::channel(16);
             let main_hwnd = window_handle
                 .update(cx, |_, window, _| {
-                    ensure_window_visible_on_launch(window);
+                    ensure_window_visible_on_launch_with_state(window, want_maximized);
+                    window.on_next_frame(move |window, _| {
+                        ensure_window_visible_on_launch_with_state(window, want_maximized);
+                    });
                     extract_window_hwnd(window)
                 })
                 .unwrap_or(0);

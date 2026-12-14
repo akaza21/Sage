@@ -197,6 +197,7 @@ pub(super) fn render_done_footer(
                         .rounded(px(8.0))
                         .items_center()
                         .cursor_pointer()
+                        .relative()
                         .when(is_active, |d| d.bg(palette.row_selected))
                         .when(!is_active && paired, |d| d.bg(palette.row_hover))
                         .hover(move |s| s.bg(palette.row_hover))
@@ -248,11 +249,29 @@ pub(super) fn render_done_footer(
                                 .min_w_0()
                                 .gap(px(1.0))
                                 .child(
-                                    div()
-                                        .truncate()
-                                        .text_size(px(12.5))
-                                        .text_color(palette.text_secondary)
-                                        .child(row.title.clone()),
+                                    h_flex()
+                                        .w_full()
+                                        .gap(px(5.0))
+                                        .items_center()
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .truncate()
+                                                .text_size(px(12.5))
+                                                .text_color(palette.text_secondary)
+                                                .child(row.title.clone()),
+                                        )
+                                        .when(!row.age.is_empty(), |r| {
+                                            r.child(
+                                                div()
+                                                    .flex_shrink_0()
+                                                    .text_size(px(10.5))
+                                                    .text_color(palette.text_dim)
+                                                    .when(is_hovered, |a| a.opacity(0.0))
+                                                    .child(row.age.clone()),
+                                            )
+                                        }),
                                 )
                                 .when(
                                     !meta_line.is_empty()
@@ -319,30 +338,39 @@ pub(super) fn render_done_footer(
                                     },
                                 ),
                         )
-                        .when(!is_hovered && !row.age.is_empty(), |r| {
-                            r.child(
-                                div()
-                                    .text_size(px(10.5))
-                                    .text_color(palette.text_dim)
-                                    .child(row.age.clone()),
-                            )
-                        })
                         .when(is_hovered, |r| {
                             r.child(
-                                Button::new(SharedString::from(format!("reopen-{}", row.chat_id)))
-                                    .ghost()
-                                    .xsmall()
-                                    .compact()
-                                    .label("Reopen")
-                                    .on_click(move |_, _, cx| {
-                                        cx.stop_propagation();
-                                        reopen_sb.update(cx, |this, _| {
-                                            this.hovered_chat_id = None;
-                                        });
-                                        reopen_st.update(cx, |s, cx| {
-                                            s.toggle_done_chat(&reopen_cid, cx);
-                                        });
-                                    }),
+                                div()
+                                    .absolute()
+                                    .top(px(3.0))
+                                    .right(px(4.0))
+                                    .rounded(px(6.0))
+                                    .bg(if is_active {
+                                        palette.row_selected
+                                    } else {
+                                        palette.row_hover
+                                    })
+                                    .child(
+                                        Button::new(SharedString::from(format!(
+                                            "reopen-{}",
+                                            row.chat_id
+                                        )))
+                                        .ghost()
+                                        .xsmall()
+                                        .compact()
+                                        .label("Reopen")
+                                        .on_click(
+                                            move |_, _, cx| {
+                                                cx.stop_propagation();
+                                                reopen_sb.update(cx, |this, _| {
+                                                    this.hovered_chat_id = None;
+                                                });
+                                                reopen_st.update(cx, |s, cx| {
+                                                    s.toggle_done_chat(&reopen_cid, cx);
+                                                });
+                                            },
+                                        ),
+                                    ),
                             )
                         }),
                 );

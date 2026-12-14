@@ -267,6 +267,7 @@ impl AgentSidebar {
 
         h_flex()
             .id(SharedString::from(format!("row-{}-{}", row.scope, chat.id)))
+            .relative()
             .min_h(if show_meta { px(42.0) } else { px(32.0) })
             .pl(pad_l)
             .pr(px(4.0))
@@ -278,21 +279,13 @@ impl AgentSidebar {
             .when(!is_active && paired, |d| d.bg(palette.row_hover))
             .hover(move |s| s.bg(palette.row_hover))
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                let changed = if *hovered {
-                    if this.hovered_chat_id.as_deref() != Some(hover_cid.as_str()) {
-                        this.hovered_chat_id = Some(hover_cid.clone());
-                        true
-                    } else {
-                        false
-                    }
-                } else if this.hovered_chat_id.as_deref() == Some(hover_cid.as_str()) {
+                let is_this = this.hovered_chat_id.as_deref() == Some(hover_cid.as_str());
+                if *hovered && !is_this {
+                    this.hovered_chat_id = Some(hover_cid.clone());
+                    cx.notify();
+                } else if !*hovered && is_this {
                     this.hovered_chat_id = None;
                     this.hovered_pr_chat_id = None;
-                    true
-                } else {
-                    false
-                };
-                if changed {
                     cx.notify();
                 }
             }))
@@ -383,7 +376,7 @@ impl AgentSidebar {
                                                 .text_color(palette.text_muted),
                                         )
                                     })
-                                    .when(!is_hovered && !age.is_empty(), |d| {
+                                    .when(!age.is_empty(), |d| {
                                         d.child(
                                             div()
                                                 .flex_shrink_0()
@@ -393,6 +386,7 @@ impl AgentSidebar {
                                                 } else {
                                                     palette.text_dim
                                                 })
+                                                .when(is_hovered, |a| a.opacity(0.0))
                                                 .child(age),
                                         )
                                     }),
@@ -405,6 +399,8 @@ impl AgentSidebar {
                     row.scope,
                     &chat.id,
                     menu_target.clone(),
+                    show_meta,
+                    is_active,
                     palette,
                     cx,
                 ))

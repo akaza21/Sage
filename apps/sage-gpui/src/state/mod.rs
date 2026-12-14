@@ -54,7 +54,10 @@ pub use draft_ops::{
     eligible_default_harnesses, is_default_harness_eligible, is_reusable_empty_rail_draft,
     resolve_default_agent_harness, resolve_default_model_for_harness,
 };
-pub use layout::{AgentRightPaneMode, resolve_agent_right_pane_mode};
+pub use layout::{
+    AGENT_SPLIT_CENTER_MIN_PX, AGENT_SPLIT_CHAT_MIN_PX, AgentRightPaneMode,
+    resolve_agent_right_pane_mode,
+};
 pub use navigation::prompt_open_project_folder;
 pub use overview_ops::extract_pending_github_pr_urls;
 pub use pending_send::{

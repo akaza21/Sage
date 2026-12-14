@@ -71,20 +71,23 @@ impl AgentView {
             }
             SplitterKind::AgentRightPane => {
                 let raw_right = bounds_w - local_x - 8.0 - SPLITTER_WIDTH_PX * 0.5;
-                let sidebar_total = {
+                let (sidebar_total, has_split) = {
                     let s = self.state.read(cx);
-                    if s.sidebar_collapsed {
+                    let sb = if s.sidebar_collapsed {
                         ICON_RAIL_PX
                     } else {
                         ICON_RAIL_PX + self.drag_sidebar_width.unwrap_or(s.agent_sidebar_width)
-                    }
+                    };
+                    (sb, s.split_chats.is_some() && bounds_w >= 1080.0)
                 };
-                let max_fit = (bounds_w
-                    - sidebar_total
-                    - 8.0
-                    - SPLITTER_WIDTH_PX * 2.0
-                    - AGENT_CENTER_MIN_PX)
-                    .max(280.0);
+                let (center_min, splitters) = if has_split {
+                    (crate::state::AGENT_SPLIT_CENTER_MIN_PX, 3.0)
+                } else {
+                    (AGENT_CENTER_MIN_PX, 2.0)
+                };
+                let max_fit =
+                    (bounds_w - sidebar_total - 8.0 - SPLITTER_WIDTH_PX * splitters - center_min)
+                        .max(280.0);
                 let clamped = raw_right.min(max_fit).round().clamp(280.0, 1200.0);
                 if self
                     .drag_right_pane_width

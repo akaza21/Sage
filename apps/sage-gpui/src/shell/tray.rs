@@ -169,15 +169,33 @@ pub(crate) fn restore_native_window(hwnd: isize) {
     }
 }
 
+/// Returns `true` when the native window is currently minimized (`IsIconic`).
+pub(crate) fn is_native_window_minimized(hwnd: isize) -> bool {
+    #[cfg(windows)]
+    if hwnd != 0 {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::IsIconic;
+        // SAFETY: `hwnd` is the live GPUI top-level window handle.
+        return unsafe { IsIconic(HWND(hwnd as _)).as_bool() };
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = hwnd;
+    }
+    false
+}
+
 /// Ensures a freshly opened Win32 window is neither minimized (`IsIconic`) nor hidden,
-/// overriding any inherited `STARTUPINFO.wShowWindow` minimized flag from shell launchers.
-pub(crate) fn ensure_native_window_visible_on_launch(hwnd: isize) {
+/// preserving maximized placement when requested and overriding any inherited
+/// `STARTUPINFO.wShowWindow` minimized flag from shell launchers.
+pub(crate) fn ensure_native_window_visible_on_launch(hwnd: isize, want_maximized: bool) {
     #[cfg(windows)]
     if hwnd != 0 {
         use crate::shell::close_guard::{LaunchWindowAction, decide_launch_window_action};
         use windows::Win32::Foundation::HWND;
         use windows::Win32::UI::WindowsAndMessaging::{
-            IsIconic, IsWindowVisible, SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow, ShowWindow,
+            IsIconic, IsWindowVisible, IsZoomed, SW_RESTORE, SW_SHOWMAXIMIZED, SW_SHOWNORMAL,
+            SetForegroundWindow, ShowWindow,
         };
         // SAFETY: `hwnd` is the live GPUI top-level window handle created by `open_window`.
         unsafe {
@@ -187,19 +205,33 @@ pub(crate) fn ensure_native_window_visible_on_launch(hwnd: isize) {
                 IsWindowVisible(handle).as_bool(),
             ) {
                 LaunchWindowAction::RestoreFromMinimized => {
-                    let _ = ShowWindow(handle, SW_RESTORE);
+                    let cmd = if want_maximized {
+                        SW_SHOWMAXIMIZED
+                    } else {
+                        SW_RESTORE
+                    };
+                    let _ = ShowWindow(handle, cmd);
                 }
                 LaunchWindowAction::ShowNormal => {
-                    let _ = ShowWindow(handle, SW_SHOWNORMAL);
+                    let cmd = if want_maximized {
+                        SW_SHOWMAXIMIZED
+                    } else {
+                        SW_SHOWNORMAL
+                    };
+                    let _ = ShowWindow(handle, cmd);
                 }
-                LaunchWindowAction::KeepVisible => {}
+                LaunchWindowAction::KeepVisible => {
+                    if want_maximized && !IsZoomed(handle).as_bool() {
+                        let _ = ShowWindow(handle, SW_SHOWMAXIMIZED);
+                    }
+                }
             }
             let _ = SetForegroundWindow(handle);
         }
     }
     #[cfg(not(windows))]
     {
-        let _ = hwnd;
+        let _ = (hwnd, want_maximized);
     }
 }
 

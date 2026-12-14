@@ -291,28 +291,42 @@ pub(super) fn render_row_more_button(
     scope: &'static str,
     chat_id: &str,
     menu_target: ChatActionTarget,
+    show_meta: bool,
+    is_active: bool,
     palette: SagePalette,
     cx: &mut Context<AgentSidebar>,
 ) -> impl IntoElement {
-    Button::new(SharedString::from(format!("act-{scope}-{chat_id}")))
-        .ghost()
-        .xsmall()
-        .compact()
-        .size(px(22.0))
-        .icon(Icon::new(IconName::Ellipsis).size(px(12.5)))
-        .text_color(palette.text_muted)
-        .tooltip("More actions")
-        .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
-            cx.stop_propagation();
-            let pos = (f32::from(ev.position().x), f32::from(ev.position().y));
-            this.set_popover(
-                Some(SidebarPopover::ChatActions {
-                    target: menu_target.clone(),
-                    submenu: ChatSubmenu::None,
-                    anchor: pos,
-                }),
-                window,
-                cx,
-            );
-        }))
+    div()
+        .absolute()
+        .top(if show_meta { px(3.0) } else { px(5.0) })
+        .right(px(4.0))
+        .rounded(px(6.0))
+        .bg(if is_active {
+            palette.row_selected
+        } else {
+            palette.row_hover
+        })
+        .child(
+            Button::new(SharedString::from(format!("act-{scope}-{chat_id}")))
+                .ghost()
+                .xsmall()
+                .compact()
+                .size(px(22.0))
+                .icon(Icon::new(IconName::Ellipsis).size(px(12.5)))
+                .text_color(palette.text_muted)
+                .tooltip("More actions")
+                .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    let pos = (f32::from(ev.position().x), f32::from(ev.position().y));
+                    this.set_popover(
+                        Some(SidebarPopover::ChatActions {
+                            target: menu_target.clone(),
+                            submenu: ChatSubmenu::None,
+                            anchor: pos,
+                        }),
+                        window,
+                        cx,
+                    );
+                })),
+        )
 }

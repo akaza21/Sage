@@ -91,7 +91,13 @@ pub fn decide_launch_window_action(is_iconic: bool, is_visible: bool) -> LaunchW
 
 /// Startup guard ensuring a fresh desktop launch is visible, active, and never minimized.
 pub fn ensure_window_visible_on_launch(window: &mut Window) {
-    ensure_native_window_visible_on_launch(extract_window_hwnd(window));
+    ensure_window_visible_on_launch_with_state(window, false);
+}
+
+/// Startup guard ensuring a fresh desktop launch is visible, active, never minimized,
+/// and preserves maximized state when restored from saved placement.
+pub fn ensure_window_visible_on_launch_with_state(window: &mut Window, want_maximized: bool) {
+    ensure_native_window_visible_on_launch(extract_window_hwnd(window), want_maximized);
     window.activate_window();
     sage_acp_core::visibility::set_window_minimized(false);
 }
@@ -109,10 +115,11 @@ pub fn handle_window_should_close(
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
-    let (active_turns, keep_in_tray) = {
+    let (active_turns, keep_in_tray, runtime) = {
         let s = state.read(cx);
-        (s.active_turn_count(), s.keep_in_tray)
+        (s.active_turn_count(), s.keep_in_tray, s.runtime.clone())
     };
+    super::window_placement::persist_window_placement(&runtime, window, None);
     match decide_window_close(active_turns, keep_in_tray, false) {
         CloseAction::HideToTray { active_turns } => {
             hide_window_to_tray(window, active_turns, cx);
@@ -135,10 +142,11 @@ pub fn handle_window_should_close(
 
 /// Handles explicit quit requests (`Ctrl+Q` / tray `"Quit Sage"`).
 pub fn handle_explicit_quit(state: &Entity<WorkbenchState>, window: &mut Window, cx: &mut App) {
-    let (active_turns, keep_in_tray) = {
+    let (active_turns, keep_in_tray, runtime) = {
         let s = state.read(cx);
-        (s.active_turn_count(), s.keep_in_tray)
+        (s.active_turn_count(), s.keep_in_tray, s.runtime.clone())
     };
+    super::window_placement::persist_window_placement(&runtime, window, None);
     match decide_window_close(active_turns, keep_in_tray, true) {
         CloseAction::QuitNow => cx.quit(),
         CloseAction::ConfirmQuit { active_turns } => {

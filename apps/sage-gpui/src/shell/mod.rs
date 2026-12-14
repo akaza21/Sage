@@ -27,6 +27,7 @@ pub(crate) mod splitter;
 mod titlebar;
 mod titlebar_parts;
 pub mod tray;
+pub mod window_placement;
 mod workbench_actions;
 
 use gpui::{
@@ -82,6 +83,7 @@ pub struct WorkbenchView {
     last_shell_sig: ShellRenderSig,
     last_tray_turn_sig: (u64, u64, usize),
     last_tray_active_turns: usize,
+    last_window_placement: Option<sage_workbench_store::WindowPlacement>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -104,13 +106,19 @@ impl WorkbenchView {
         let activation_sub = cx.observe_window_activation(window, |_, window, _| {
             sage_acp_core::visibility::set_window_minimized(!window.is_window_active());
         });
+        let bounds_sub = cx.observe_window_bounds(window, |this, window, cx| {
+            let rt = this.state.read(cx).runtime.clone();
+            window_placement::persist_window_placement(
+                &rt,
+                window,
+                Some(&mut this.last_window_placement),
+            );
+        });
         let appearance_sub = cx.observe_window_appearance(window, |this, window, cx| {
             crate::theme::sync_system_appearance(window);
-            let (theme, preset) = {
-                let s = this.state.read(cx);
-                (s.theme, s.dark_preset)
-            };
-            if theme == sage_workbench_store::UiTheme::System {
+            let s = this.state.read(cx);
+            if s.theme == sage_workbench_store::UiTheme::System {
+                let (theme, preset) = (s.theme, s.dark_preset);
                 crate::theme::apply_sage_theme_preset(theme, preset, Some(window), cx);
                 cx.notify();
             }
@@ -269,7 +277,8 @@ impl WorkbenchView {
             last_shell_sig,
             last_tray_turn_sig,
             last_tray_active_turns,
-            _subscriptions: vec![activation_sub, appearance_sub, state_sub],
+            last_window_placement: None,
+            _subscriptions: vec![activation_sub, bounds_sub, appearance_sub, state_sub],
         }
     }
 
