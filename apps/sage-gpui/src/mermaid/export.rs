@@ -137,6 +137,53 @@ pub fn export_diagram_png(
     .detach();
 }
 
+/// Prompts for a save path and rasterizes a Mermaid/SVG source directly to PNG on a background
+/// thread (used when downloading PNG from Source view or before a raster is cached).
+pub fn export_diagram_png_from_source(
+    source: String,
+    is_raw_svg: bool,
+    dark: bool,
+    scale_factor: f32,
+    suggested_stem: &str,
+    state: Entity<WorkbenchState>,
+    cx: &mut App,
+) {
+    let suggested = format!("{}.png", sanitize_filename_stem(suggested_stem));
+    let dir = default_export_dir(&state, cx);
+    let svg_renderer = cx.svg_renderer();
+    let rx = cx.prompt_for_new_path(&dir, Some(&suggested));
+    cx.spawn(async move |cx| {
+        let Ok(Ok(Some(dest))) = rx.await else {
+            return;
+        };
+        let res = cx
+            .background_executor()
+            .spawn(async move {
+                let image = super::rasterize_diagram_for_lightbox(
+                    &source,
+                    is_raw_svg,
+                    dark,
+                    scale_factor,
+                    &svg_renderer,
+                )?;
+                let png = raster_image_to_png(&image)?;
+                std::fs::write(&dest, &png).map_err(|e| format!("Write failed: {e}"))?;
+                Ok::<PathBuf, String>(dest)
+            })
+            .await;
+        cx.update(|cx| match res {
+            Ok(path) => push_toast(
+                &state,
+                format!("Exported PNG to {}", path.display()),
+                false,
+                cx,
+            ),
+            Err(err) => push_toast(&state, format!("Export PNG failed: {err}"), true, cx),
+        });
+    })
+    .detach();
+}
+
 /// Prompts the user for a save path and writes arbitrary bytes on a background thread.
 pub fn export_raw_bytes(
     bytes: Vec<u8>,

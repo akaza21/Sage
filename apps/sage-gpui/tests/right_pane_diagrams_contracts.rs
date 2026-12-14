@@ -180,6 +180,21 @@ flowchart TD
             "light SVG missing {expected:?}"
         );
     }
+    // W22-L1: Edge labels and their theme-background pills must paint AFTER all nodes.
+    let last_node_label = dark_svg
+        .rfind("Runtime")
+        .max(dark_svg.rfind("GPUI Shell"))
+        .expect("node labels present");
+    let first_edge_bg = dark_svg
+        .find("class=\"edgeLabelBg\"")
+        .expect("edge label pills must carry edgeLabelBg styling");
+    let first_edge_lbl = dark_svg
+        .find("<g class=\"edgeLabel\"")
+        .expect("edge labels present");
+    assert!(
+        first_edge_bg > last_node_label && first_edge_lbl > last_node_label,
+        "edge labels and pills must be hoisted after nodes so labels are never clipped under node boxes"
+    );
 
     // Wide flowchart (2400x380) in 500px pane never shrinks below readable scale floor.
     let fit_wide = compute_diagram_display_layout(2400.0, 380.0, 476.0, 420.0, true, 1.0);

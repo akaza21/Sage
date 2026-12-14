@@ -10,7 +10,7 @@ use gpui_component::IconName;
 
 use super::canvas_header::{DiagramCanvasOptions, DiagramCanvasState, DiagramMode};
 use super::card::{DiagramEntryState, copy_toast};
-use super::export::{export_diagram_png, export_diagram_svg};
+use super::export::{export_diagram_png, export_diagram_png_from_source, export_diagram_svg};
 use crate::popover::{
     PopoverPlacement, anchor_from_button_bounds, clamp_popover_rect, popover_menu_row,
     popover_surface, render_anchored_popover,
@@ -27,6 +27,92 @@ pub(super) struct DiagramMenuCtx<'a> {
     pub cs: &'a Entity<DiagramCanvasState>,
     pub wb: &'a Entity<WorkbenchState>,
     pub palette: SagePalette,
+}
+
+pub(crate) struct DiagramDownloadRowSpec {
+    pub id_prefix: String,
+    pub source: String,
+    pub is_raw_svg: bool,
+    pub stem: String,
+    pub cached_png: Option<std::sync::Arc<gpui::RenderImage>>,
+    pub scale_factor: f32,
+}
+
+/// Shared `"Download image"` menu row with both `PNG` and `SVG` pills (works identically in
+/// Diagram view, Code view, and Lightbox, rasterizing on demand when no cached image is present).
+pub(crate) fn render_diagram_download_row(
+    spec: DiagramDownloadRowSpec,
+    wb: Entity<WorkbenchState>,
+    p: SagePalette,
+    on_close: std::rc::Rc<dyn Fn(&mut App)>,
+) -> gpui::Stateful<gpui::Div> {
+    let dark = p.is_dark;
+    let raw = spec.is_raw_svg;
+    let scale = spec.scale_factor;
+    let (dl_src, dl_stem, dl_wb, dl_close, dl_png) = (
+        spec.source.clone(),
+        spec.stem.clone(),
+        wb.clone(),
+        on_close.clone(),
+        spec.cached_png.clone(),
+    );
+    let (png_src, png_stem, png_wb, png_close, png_img) = (
+        spec.source.clone(),
+        spec.stem.clone(),
+        wb.clone(),
+        on_close.clone(),
+        spec.cached_png,
+    );
+    let (svg_src, svg_stem, svg_wb, svg_close) = (spec.source, spec.stem, wb, on_close);
+    popover_menu_row(
+        SharedString::from(format!("{}-download", spec.id_prefix)),
+        Some(IconName::ArrowDown),
+        "Download image",
+        false,
+        &p,
+    )
+    .on_click(move |_, _, cx| {
+        dl_close(cx);
+        if let Some(ri) = dl_png.clone() {
+            export_diagram_png(ri, &dl_stem, dl_wb.clone(), cx);
+        } else {
+            export_diagram_png_from_source(
+                dl_src.clone(),
+                raw,
+                dark,
+                scale,
+                &dl_stem,
+                dl_wb.clone(),
+                cx,
+            );
+        }
+    })
+    .child(
+        format_pill(format!("{}-dl-png", spec.id_prefix), "PNG", p).on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            png_close(cx);
+            if let Some(ri) = png_img.clone() {
+                export_diagram_png(ri, &png_stem, png_wb.clone(), cx);
+            } else {
+                export_diagram_png_from_source(
+                    png_src.clone(),
+                    raw,
+                    dark,
+                    scale,
+                    &png_stem,
+                    png_wb.clone(),
+                    cx,
+                );
+            }
+        }),
+    )
+    .child(
+        format_pill(format!("{}-dl-svg", spec.id_prefix), "SVG", p).on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            svg_close(cx);
+            export_diagram_svg(svg_src.clone(), raw, dark, &svg_stem, svg_wb.clone(), cx);
+        }),
+    )
 }
 
 /// Renders the shared `popover.rs` dropdown anchored to the `…` button.
@@ -91,63 +177,23 @@ pub(super) fn render_diagram_more_popover(
         copy_toast(copy_src.clone(), copy_toast_msg, copy_wb.clone(), cx);
     });
 
-    let (svg_src, svg_stem, svg_wb, dark, cs_svg) = (
-        opts.source.clone(),
-        opts.suggested_stem.clone(),
-        wb.clone(),
-        p.is_dark,
-        cs.clone(),
-    );
     let png_image = match rendered {
         DiagramEntryState::Ready(Ok(e)) => Some(e.render_image.clone()),
         _ => None,
     };
-    let (png_stem, png_wb, cs_png) = (opts.suggested_stem.clone(), wb.clone(), cs.clone());
-    let (fallback_src, fallback_stem, fallback_wb, cs_dl_row) = (
-        opts.source.clone(),
-        opts.suggested_stem.clone(),
+    let cs_dl = cs.clone();
+    let download_row = render_diagram_download_row(
+        DiagramDownloadRowSpec {
+            id_prefix: format!("{id}-m"),
+            source: opts.source.clone(),
+            is_raw_svg: raw,
+            stem: opts.suggested_stem.clone(),
+            cached_png: png_image,
+            scale_factor: window.scale_factor(),
+        },
         wb.clone(),
-        cs.clone(),
-    );
-    let png_for_row = png_image.clone();
-
-    let download_row = popover_menu_row(
-        SharedString::from(format!("{id}-m-download")),
-        Some(IconName::ArrowDown),
-        "Download image",
-        false,
-        &p,
-    )
-    .on_click(move |_, _, cx| {
-        close_menu(&cs_dl_row, cx);
-        if let Some(ri) = png_for_row.clone() {
-            export_diagram_png(ri, &fallback_stem, fallback_wb.clone(), cx);
-        } else {
-            export_diagram_svg(
-                fallback_src.clone(),
-                raw,
-                dark,
-                &fallback_stem,
-                fallback_wb.clone(),
-                cx,
-            );
-        }
-    })
-    .when_some(png_image, |r, ri| {
-        r.child(
-            format_pill(format!("{id}-m-dl-png"), "PNG", p).on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                close_menu(&cs_png, cx);
-                export_diagram_png(ri.clone(), &png_stem, png_wb.clone(), cx);
-            }),
-        )
-    })
-    .child(
-        format_pill(format!("{id}-m-dl-svg"), "SVG", p).on_click(move |_, _, cx| {
-            cx.stop_propagation();
-            close_menu(&cs_svg, cx);
-            export_diagram_svg(svg_src.clone(), raw, dark, &svg_stem, svg_wb.clone(), cx);
-        }),
+        p,
+        std::rc::Rc::new(move |cx| close_menu(&cs_dl, cx)),
     );
 
     let next_mode = match mode {
@@ -227,9 +273,13 @@ fn close_menu(cs: &Entity<DiagramCanvasState>, cx: &mut App) {
     });
 }
 
-fn format_pill(id: String, label: &'static str, p: SagePalette) -> gpui::Stateful<gpui::Div> {
+pub(crate) fn format_pill(
+    id: impl Into<SharedString>,
+    label: &'static str,
+    p: SagePalette,
+) -> gpui::Stateful<gpui::Div> {
     div()
-        .id(SharedString::from(id))
+        .id(id.into())
         .px(px(5.0))
         .py(px(1.0))
         .rounded(px(4.0))

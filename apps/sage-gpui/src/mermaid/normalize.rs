@@ -330,12 +330,87 @@ fn clean_opt_label(slot: &mut Option<String>) {
     }
 }
 
+/// Moves edge-label background pills (`<rect ... data-label-kind=...>`) and `<g class="edgeLabel">`
+/// groups to the end of the root `<svg>` so edge labels always paint on top of both edges and nodes
+/// with a visible theme-background pill (never occluded behind neighboring node boxes).
+pub fn hoist_edge_labels_above_nodes(svg: &str) -> String {
+    let Some(close_svg) = svg.rfind("</svg>") else {
+        return svg.to_owned();
+    };
+    let head = &svg[..close_svg];
+    let tail = &svg[close_svg..];
+    let mut kept = String::with_capacity(svg.len());
+    let mut hoisted = String::new();
+    let mut i = 0usize;
+    let bytes = head.as_bytes();
+    while i < bytes.len() {
+        if head[i..].starts_with("<rect ")
+            && let Some(end_rel) = head[i..].find("/>")
+        {
+            let elem = &head[i..i + end_rel + 2];
+            if elem.contains("data-label-kind=") {
+                let upgraded = elem
+                    .replacen("<rect ", "<rect class=\"edgeLabelBg\" ", 1)
+                    .replace("fill-opacity=\"0.00\"", "fill-opacity=\"0.96\"")
+                    .replace("stroke-opacity=\"0.00\"", "stroke-opacity=\"0.45\"")
+                    .replace("rx=\"2\" ry=\"2\"", "rx=\"4\" ry=\"4\"");
+                hoisted.push_str(&upgraded);
+                i += end_rel + 2;
+                continue;
+            }
+        }
+        if head[i..].starts_with("<g class=\"edgeLabel\"")
+            && let Some(close_rel) = find_matching_group_close(&head[i..])
+        {
+            hoisted.push_str(&head[i..i + close_rel]);
+            i += close_rel;
+            continue;
+        }
+        let ch = head[i..].chars().next().unwrap_or('\0');
+        kept.push(ch);
+        i += ch.len_utf8();
+    }
+    if hoisted.is_empty() {
+        return svg.to_owned();
+    }
+    kept.push_str(&hoisted);
+    kept.push_str(tail);
+    kept
+}
+
+fn find_matching_group_close(slice: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut i = 0usize;
+    while i < slice.len() {
+        if slice[i..].starts_with("<g")
+            && slice
+                .as_bytes()
+                .get(i + 2)
+                .is_some_and(|b| matches!(b, b' ' | b'>' | b'/'))
+        {
+            depth += 1;
+            i += 2;
+        } else if slice[i..].starts_with("</g>") {
+            depth = depth.saturating_sub(1);
+            i += 4;
+            if depth == 0 {
+                return Some(i);
+            }
+        } else {
+            let ch = slice[i..].chars().next()?;
+            i += ch.len_utf8();
+        }
+    }
+    None
+}
+
 /// Injects high-contrast theme-aware CSS rules into rendered Mermaid SVGs (strictly compliant
-/// with `svg_safe::validate_diagram_svg` — no `opacity` or layer properties).
+/// with `svg_safe::validate_diagram_svg` — no `opacity` or layer properties) and hoists edge
+/// labels above nodes so labels never get clipped beneath adjacent node boxes.
 pub fn inject_mermaid_theme_css(svg: &str, dark: bool) -> String {
     let t = diagram_theme_hex(dark);
     let css = format!(
-        "<style>.node rect,.node polygon,.node circle,.node ellipse{{fill:{};stroke:{};stroke-width:1.1px;}}.node text{{fill:{};}}.cluster rect{{fill:{};stroke:{};stroke-width:1px;}}.edgePath,.flowchart-link{{stroke:{};stroke-width:1.1px;}}.edgeLabel text{{fill:{};}}.edgeLabel rect{{fill:{};stroke:{};stroke-width:1px;}}</style>",
+        "<style>.node rect,.node polygon,.node circle,.node ellipse{{fill:{};stroke:{};stroke-width:1.1px;}}.node text{{fill:{};}}.cluster rect{{fill:{};stroke:{};stroke-width:1px;}}.edgePath,.flowchart-link{{stroke:{};stroke-width:1.1px;}}.edgeLabel text{{fill:{};}}.edgeLabel rect,.edgeLabelBg{{fill:{};stroke:{};stroke-width:1px;}}</style>",
         t.node_fill,
         t.node_border,
         t.text,
@@ -353,5 +428,5 @@ pub fn inject_mermaid_theme_css(svg: &str, dark: bool) -> String {
     out.push_str(&svg[..=gt]);
     out.push_str(&css);
     out.push_str(&svg[gt + 1..]);
-    out
+    hoist_edge_labels_above_nodes(&out)
 }

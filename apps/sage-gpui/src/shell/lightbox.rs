@@ -2,6 +2,8 @@
 //! Zoom (`-` / `100%` / `+` / `Fit` + `Ctrl+Wheel`), Drag-to-pan, double-click Fit,
 //! Copy, Export SVG/PNG, Prev/Next, `Esc` / scrim close, and 720p-safe responsive height.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
@@ -13,20 +15,34 @@ use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
-use super::lightbox_thumbs::{decode_lightbox_item, render_lightbox_thumbs};
-use crate::mermaid::export::{
-    export_diagram_png, export_diagram_svg, export_raw_bytes, sanitize_filename_stem,
+use super::lightbox_thumbs::{
+    LightboxMenuCtx, decode_lightbox_item, render_lightbox_more_popover, render_lightbox_thumbs,
 };
 use crate::mermaid::zoom_stage::{
     ZoomStageOptions, ZoomStageState, render_stage_zoom_controls, render_zoom_stage,
 };
-use crate::state::{ImageLightboxState, LightboxImageItem, RightPaneLens, WorkbenchState};
+use crate::popover::{BoundsCell, PopoverDismissRegistry, bounds_tracker};
+use crate::state::{ImageLightboxState, LightboxImageItem, WorkbenchState};
 use crate::theme::SagePalette;
 
-#[derive(Default)]
-struct LightboxKeyTrack {
-    active_key: (usize, String),
-    hi_res_requested: Option<(usize, String, bool)>,
+pub(super) struct LightboxKeyTrack {
+    pub active_key: (usize, String),
+    pub hi_res_requested: Option<(usize, String, bool)>,
+    pub menu_open: bool,
+    pub modal_bounds: BoundsCell,
+    pub more_btn_bounds: BoundsCell,
+}
+
+impl Default for LightboxKeyTrack {
+    fn default() -> Self {
+        Self {
+            active_key: (0, String::new()),
+            hi_res_requested: None,
+            menu_open: false,
+            modal_bounds: Rc::new(Cell::new(None)),
+            more_btn_bounds: Rc::new(Cell::new(None)),
+        }
+    }
 }
 
 struct LightboxView {
@@ -75,6 +91,7 @@ impl RenderOnce for LightboxView {
             track.update(cx, |t, _| {
                 t.active_key = key;
                 t.hi_res_requested = None;
+                t.menu_open = false;
             });
             st_vp.update(cx, |s, _| s.viewport.reset_fit());
         }
@@ -107,13 +124,31 @@ impl RenderOnce for LightboxView {
         }
 
         let decoded = self.current_decoded.as_ref();
-        let header = render_header(&effective, decoded, (cur, len), &st_vp, &self.state, p, cx);
+        let (menu_open, modal_bounds) = {
+            let t = track.read(cx);
+            (t.menu_open, t.modal_bounds.clone())
+        };
+        let header = render_header(&effective, (cur, len), &track, &st_vp, &self.state, p, cx);
         let stage = render_lb_stage(&effective, decoded, &st_vp, p, cx);
         let thumbs = (len > 1)
             .then(|| render_lightbox_thumbs(&self.lb.images, cur, decoded, &self.state, p));
+        let more_popover = menu_open.then(|| {
+            render_lightbox_more_popover(
+                LightboxMenuCtx {
+                    current: &effective,
+                    decoded,
+                    track: &track,
+                    state: &self.state,
+                    palette: p,
+                },
+                window,
+                cx,
+            )
+        });
         let scrim_st = self.state;
 
         let modal = v_flex()
+            .relative()
             .w(px(1080.0))
             .max_w(relative(0.94))
             .h(relative(0.86))
@@ -127,9 +162,11 @@ impl RenderOnce for LightboxView {
             .shadow_lg()
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(bounds_tracker(modal_bounds))
             .child(header)
             .child(stage)
-            .when_some(thumbs, |m, t| m.child(t));
+            .when_some(thumbs, |m, t| m.child(t))
+            .when_some(more_popover, |m, pop| m.child(pop));
 
         div()
             .id("image-lightbox-scrim")
@@ -149,60 +186,43 @@ impl RenderOnce for LightboxView {
 
 fn render_header(
     current: &LightboxImageItem,
-    decoded: Option<&Arc<Image>>,
     (cur, len): (usize, usize),
+    track: &Entity<LightboxKeyTrack>,
     stage_state: &Entity<ZoomStageState>,
     state: &Entity<WorkbenchState>,
     p: SagePalette,
     cx: &App,
 ) -> AnyElement {
     let zoom_bar = render_stage_zoom_controls("lb", stage_state, p, cx);
-    let copy_payload = current
-        .diagram_source
-        .as_ref()
-        .map(|(s, _)| s.clone())
-        .or_else(|| current.data_url.clone())
-        .unwrap_or_else(|| current.label.clone());
-    let copy_msg = if current.diagram_source.is_some() {
-        "Copied diagram source"
-    } else {
-        "Copied image reference"
+    let (menu_open, btn_bounds) = {
+        let t = track.read(cx);
+        (t.menu_open, t.more_btn_bounds.clone())
     };
-    let copy_st = state.clone();
-    let copy_btn = chip("lb-copy", Some(IconName::Copy), "Copy", move |cx| {
-        crate::mermaid::copy_toast(copy_payload.clone(), copy_msg, copy_st.clone(), cx);
-    });
-
-    let stem = sanitize_filename_stem(&current.label);
-    let svg_btn = current.diagram_source.clone().map(|(src, is_svg)| {
-        let (st, s_name, dark) = (state.clone(), stem.clone(), p.is_dark);
-        chip("lb-export-svg", None, "SVG", move |cx| {
-            export_diagram_svg(src.clone(), is_svg, dark, &s_name, st.clone(), cx);
-        })
-    });
-    let png_btn = if let Some(ri) = current.render_image.clone() {
-        let (st, s_name) = (state.clone(), stem.clone());
-        Some(chip("lb-export-png", None, "PNG", move |cx| {
-            export_diagram_png(ri.clone(), &s_name, st.clone(), cx);
-        }))
-    } else if let Some(img_arc) = decoded.cloned() {
-        let (st, s_name) = (state.clone(), stem.clone());
-        Some(chip("lb-export-img", None, "Export", move |cx| {
-            let name = format!("{s_name}.{}", img_arc.format().extension());
-            export_raw_bytes(img_arc.bytes().to_vec(), &name, "image", st.clone(), cx);
-        }))
-    } else {
-        None
-    };
-    let art_btn = current.diagram_source.as_ref().map(|_| {
-        let st = state.clone();
-        chip("lb-open-artifacts", None, "Artifacts", move |cx| {
-            st.update(cx, |s, cx| {
-                let _ = s.close_lightbox(cx);
-                s.open_right_pane_lens(RightPaneLens::Artifacts, cx);
-            });
-        })
-    });
+    let track_more = track.clone();
+    let more_btn = div()
+        .relative()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(bounds_tracker(btn_bounds))
+        .child(
+            Button::new("lb-more")
+                .xsmall()
+                .ghost()
+                .compact()
+                .icon(IconName::Ellipsis)
+                .tooltip("More actions")
+                .on_click(move |_, window, cx| {
+                    let open = PopoverDismissRegistry::should_open_on_toggle(
+                        "lb-more-menu",
+                        menu_open,
+                        window,
+                        cx,
+                    );
+                    track_more.update(cx, |t, cx| {
+                        t.menu_open = open;
+                        cx.notify();
+                    });
+                }),
+        );
 
     let (prev_st, next_st, close_st) = (state.clone(), state.clone(), state.clone());
     let title = div()
@@ -225,10 +245,6 @@ fn render_header(
         .child(title)
         .child(div().flex_1().min_w_0())
         .child(zoom_bar)
-        .child(copy_btn)
-        .when_some(svg_btn, |r, b| r.child(b))
-        .when_some(png_btn, |r, b| r.child(b))
-        .when_some(art_btn, |r, b| r.child(b))
         .when(len > 1, |row| {
             let pill = div()
                 .px(px(6.0))
@@ -250,6 +266,7 @@ fn render_header(
                     next_st.update(cx, |s, cx| s.step_lightbox(1, cx));
                 }))
         })
+        .child(more_btn)
         .child(icon_btn("lb-close", IconName::Close, move |cx| {
             let _ = close_st.update(cx, |s, cx| s.close_lightbox(cx));
         }))
@@ -330,21 +347,6 @@ fn render_lb_stage(
         .border_color(p.hairline)
         .flex()
         .child(stage)
-        .into_any_element()
-}
-
-fn chip(
-    id: &'static str,
-    icon: Option<IconName>,
-    label: &'static str,
-    on_click: impl Fn(&mut App) + 'static,
-) -> AnyElement {
-    Button::new(id)
-        .xsmall()
-        .ghost()
-        .label(label)
-        .when_some(icon, |b, ic| b.icon(ic))
-        .on_click(move |_, _, cx| on_click(cx))
         .into_any_element()
 }
 

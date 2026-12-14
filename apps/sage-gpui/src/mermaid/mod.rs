@@ -25,13 +25,17 @@ pub use canvas::{
     DiagramCanvasOptions, DiagramCanvasState, DiagramMode, render_diagram_canvas,
     render_diagram_canvas_with_options, render_mermaid_card, render_svg_card,
 };
+pub(crate) use canvas_menu::{DiagramDownloadRowSpec, render_diagram_download_row};
 pub(crate) use card::copy_toast;
 pub use card::{
     CachedDiagram, DiagramCache, DiagramCacheKey, DiagramEntryState, DiagramRasterSpec,
     MAX_CACHE_BYTES, diagram_cache_bytes, make_diagram_cache_key, rasterize_diagram_for_inline,
     rasterize_diagram_for_lightbox,
 };
-pub use export::{encode_bgra_png, export_diagram_png, export_diagram_svg, prepare_export_svg};
+pub use export::{
+    encode_bgra_png, export_diagram_png, export_diagram_png_from_source, export_diagram_svg,
+    prepare_export_svg,
+};
 pub use markdown::{
     SegmentedFindCtx, has_mermaid_blocks, render_markdown_with_mermaid, split_mermaid_blocks,
 };
