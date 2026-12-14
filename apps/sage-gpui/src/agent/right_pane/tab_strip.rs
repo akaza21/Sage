@@ -58,7 +58,8 @@ pub(super) fn render_tab_strip(
         pane.focus_tracker.unread_artifacts,
     );
 
-    let show_follow = s.right_pane_tabs.len() > 1 || s.split_chats.is_some();
+    // S-143: Follow-latest only affects Changes diff auto-selection; hide on other tabs.
+    let show_follow = active == RightPaneLens::Changes;
     let has_open_tabs = !s.right_pane_tabs.is_empty();
     let tips = right_pane_toolbar_tooltips(expanded, follow);
     let term_headers = pane.terminal_dock.read(cx).visible_tab_headers();
@@ -74,6 +75,7 @@ pub(super) fn render_tab_strip(
         .compact()
         .icon(IconName::Plus)
         .tooltip(tips.new_tab)
+        .tooltip_show_delay(std::time::Duration::from_millis(180))
         .when(new_on, |d| d.bg(p.row_selected))
         .on_click(move |_, _, cx| {
             new_st.update(cx, |st, cx| {
@@ -133,6 +135,7 @@ pub(super) fn render_tab_strip(
                     .compact()
                     .icon(IconName::Eye)
                     .tooltip(tips.follow)
+                    .tooltip_show_delay(std::time::Duration::from_millis(180))
                     .when(follow, |b| b.text_color(p.accent))
                     .on_click(move |_, _, cx| {
                         follow_st.update(cx, |st, cx| {
@@ -153,6 +156,7 @@ pub(super) fn render_tab_strip(
                     IconName::Maximize
                 })
                 .tooltip(tips.expand)
+                .tooltip_show_delay(std::time::Duration::from_millis(180))
                 .on_click(move |_, _, cx| {
                     exp_st.update(cx, |st, cx| {
                         let next_expanded = !st.right_pane_expanded;
@@ -167,6 +171,7 @@ pub(super) fn render_tab_strip(
                 .compact()
                 .icon(IconName::Close)
                 .tooltip(tips.close)
+                .tooltip_show_delay(std::time::Duration::from_millis(180))
                 .on_click(move |_, _, cx| {
                     close_st.update(cx, |st, cx| {
                         st.set_right_pane(false, false, cx);

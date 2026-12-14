@@ -250,6 +250,12 @@ impl WorkbenchState {
         self.open_right_pane_lens(RightPaneLens::File, cx);
     }
 
+    /// Opens a file's diff in the Agent right-pane Changes tab without leaving Agent mode (`S-141`).
+    pub fn open_diff_in_right_pane(&mut self, resource: ResourceRef, cx: &mut Context<Self>) {
+        self.pending_right_pane_diff = Some(resource);
+        self.open_right_pane_lens(RightPaneLens::Changes, cx);
+    }
+
     /// Opens the right-pane Files tree expanded to `rel_path` (`S-117`).
     pub fn open_folder_in_right_pane(
         &mut self,

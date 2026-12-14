@@ -19,6 +19,7 @@ pub struct SelectableMarkdown {
     id: ElementId,
     text: SharedString,
     scope: SelectionScope,
+    preserve_soft_breaks: bool,
     state: Option<Entity<WorkbenchState>>,
     find_query: Option<SharedString>,
     active_find_occurrence: Option<usize>,
@@ -37,6 +38,7 @@ impl SelectableMarkdown {
             id: id.into(),
             text: text.into(),
             scope,
+            preserve_soft_breaks: !matches!(scope, SelectionScope::ArtifactPane),
             state: None,
             find_query: None,
             active_find_occurrence: None,
@@ -44,6 +46,11 @@ impl SelectableMarkdown {
             reveal_scroll: None,
             on_selection_change: None,
         }
+    }
+
+    pub fn preserve_soft_breaks(mut self, preserve: bool) -> Self {
+        self.preserve_soft_breaks = preserve;
+        self
     }
 
     pub fn state(mut self, state: Entity<WorkbenchState>) -> Self {
@@ -85,6 +92,7 @@ impl RenderOnce for SelectableMarkdown {
             &self.id,
             self.text,
             self.scope,
+            self.preserve_soft_breaks,
             self.find_query,
             self.active_find_occurrence,
             window,

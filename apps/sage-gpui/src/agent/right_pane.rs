@@ -317,6 +317,7 @@ impl Render for AgentRightPane {
             let _ = self.ensure_browser(window, cx);
         }
         let changes = if lens == RightPaneLens::Changes {
+            changes::apply_pending_diff_focus(self, cx);
             let list = changes::collect_changes(self.state.read(cx), self.scope);
             self.sync_active_diff(&list, cx);
             let split = self.effective_split(expanded);
@@ -376,17 +377,15 @@ impl Render for AgentRightPane {
         };
 
         let dismiss_ent = cx.entity();
-        let body_wrap = if matches!(lens, RightPaneLens::Preview | RightPaneLens::Terminal) {
-            v_flex().flex_1().min_h_0().w_full().child(body)
-        } else {
-            v_flex()
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .pr(px(2.0))
-                .pb(px(6.0))
-                .child(body)
-        };
+        let body_wrap = v_flex()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .when(
+                !matches!(lens, RightPaneLens::Preview | RightPaneLens::Terminal),
+                |d| d.pr(px(2.0)).pb(px(6.0)),
+            )
+            .child(body);
         v_flex()
             .size_full()
             .relative()

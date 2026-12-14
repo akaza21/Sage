@@ -221,6 +221,7 @@ pub(super) fn scroll_handle_reveal_bounds(handle: &ScrollHandle, line_bounds: Bo
 
 struct RetainedMarkdown {
     raw_text: SharedString,
+    preserve_soft_breaks: bool,
     last_find_query: Option<SharedString>,
     last_find_occurrence: Option<usize>,
     last_find_rendered: Option<RenderedText>,
@@ -228,13 +229,25 @@ struct RetainedMarkdown {
     _parse_sub: Subscription,
 }
 
+fn prepare_markdown_source(raw: &str, preserve_soft_breaks: bool) -> String {
+    if preserve_soft_breaks {
+        preprocess_chat_markdown(raw)
+    } else if raw.contains('\r') {
+        raw.replace("\r\n", "\n")
+    } else {
+        raw.to_owned()
+    }
+}
+
 /// Synchronizes a keyed retained `TextViewState`, doing zero `rendered_text()` hashing when
 /// Find is inactive (`S-74`) and using `gpui-base`'s O(1) `RenderedText` revision equality to
 /// refresh Find counts and highlights whenever an async >4 KiB Markdown parse finishes (`S-62`).
+#[allow(clippy::too_many_arguments)]
 pub(super) fn sync_retained_markdown(
     id: &ElementId,
     text: SharedString,
     scope: SelectionScope,
+    preserve_soft_breaks: bool,
     find_query: Option<SharedString>,
     active_find_occurrence: Option<usize>,
     window: &mut Window,
@@ -243,7 +256,7 @@ pub(super) fn sync_retained_markdown(
     let state_key = SharedString::from(format!("smd-state/{id}"));
     let initial_raw = text.clone();
     let retained = window.use_keyed_state(state_key, cx, move |_, cx| {
-        let processed = preprocess_chat_markdown(initial_raw.as_str());
+        let processed = prepare_markdown_source(initial_raw.as_str(), preserve_soft_breaks);
         let state = cx.new(|cx| TextViewState::markdown(processed.as_str(), cx));
         let parse_sub = cx.observe(
             &state,
@@ -267,6 +280,7 @@ pub(super) fn sync_retained_markdown(
         );
         RetainedMarkdown {
             raw_text: initial_raw,
+            preserve_soft_breaks,
             last_find_query: None,
             last_find_occurrence: None,
             last_find_rendered: None,
@@ -277,7 +291,7 @@ pub(super) fn sync_retained_markdown(
 
     let (tv_state, text_changed, find_changed, had_find_query, prev_rendered) = {
         let cur = retained.read(cx);
-        let text_changed = cur.raw_text != text;
+        let text_changed = cur.raw_text != text || cur.preserve_soft_breaks != preserve_soft_breaks;
         let find_changed =
             cur.last_find_query != find_query || cur.last_find_occurrence != active_find_occurrence;
         (
@@ -290,9 +304,10 @@ pub(super) fn sync_retained_markdown(
     };
     if text_changed {
         let next_raw = text.clone();
-        let processed = preprocess_chat_markdown(next_raw.as_str());
+        let processed = prepare_markdown_source(next_raw.as_str(), preserve_soft_breaks);
         retained.update(cx, |r, _| {
             r.raw_text = next_raw;
+            r.preserve_soft_breaks = preserve_soft_breaks;
             r.last_find_rendered = None;
         });
         tv_state.update(cx, |state, cx| state.set_text(processed.as_str(), cx));

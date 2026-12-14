@@ -73,6 +73,37 @@ pub(super) fn collect_changes(s: &WorkbenchState, scope: ChangeScope) -> Vec<Fil
     }
 }
 
+/// Consumes `pending_right_pane_diff` (`S-141`), switching `scope` if needed so the requested
+/// file's diff opens directly in the Agent right-pane Changes tab without switching to Editor mode.
+pub(super) fn apply_pending_diff_focus(
+    pane: &mut AgentRightPane,
+    cx: &mut Context<AgentRightPane>,
+) {
+    let Some(target) = pane
+        .state
+        .update(cx, |s, _| s.pending_right_pane_diff.take())
+    else {
+        return;
+    };
+    let s = pane.state.read(cx);
+    for scope in [
+        pane.scope,
+        ChangeScope::ThisChat,
+        ChangeScope::Unstaged,
+        ChangeScope::Staged,
+    ] {
+        let list = collect_changes(s, scope);
+        if let Some(idx) = list.iter().position(|c| {
+            c.resource.root_id == target.root_id && c.resource.relative_path == target.relative_path
+        }) {
+            pane.scope = scope;
+            pane.selected_change_idx = idx;
+            pane.clear_diff_cache();
+            return;
+        }
+    }
+}
+
 pub(super) fn total_stats(changes: &[FileChange]) -> (u64, u64) {
     changes.iter().fold((0, 0), |(adds, dels), change| {
         (

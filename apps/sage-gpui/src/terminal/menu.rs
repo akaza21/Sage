@@ -152,43 +152,47 @@ pub(super) fn render_context_menu(
     let top = f32::from(pos.y).clamp(6.0, max_top);
     let hover = palette.row_hover;
 
-    let item = |id: &'static str, label: &'static str, shortcut: &'static str, icon: IconName| {
-        h_flex()
-            .id(id)
-            .h(px(26.0))
-            .px(px(8.0))
-            .gap(px(8.0))
-            .rounded(px(6.0))
-            .items_center()
-            .justify_between()
-            .cursor_pointer()
-            .text_size(px(12.0))
-            .text_color(if has_tab {
-                palette.text_primary
-            } else {
-                palette.text_dim
-            })
-            .when(has_tab, |el| el.hover(move |s| s.bg(hover)))
-            .child(
-                h_flex()
-                    .gap(px(7.0))
-                    .items_center()
-                    .child(
-                        Icon::new(icon)
-                            .size(px(12.5))
-                            .text_color(palette.text_muted),
-                    )
-                    .child(label),
-            )
-            .when(!shortcut.is_empty(), |el| {
-                el.child(
-                    div()
-                        .text_size(px(10.5))
-                        .text_color(palette.text_dim)
-                        .child(shortcut),
+    let item =
+        |id: &'static str, label: &'static str, shortcut: &'static str, icon: Option<IconName>| {
+            h_flex()
+                .id(id)
+                .h(px(26.0))
+                .px(px(8.0))
+                .gap(px(8.0))
+                .rounded(px(6.0))
+                .items_center()
+                .justify_between()
+                .cursor_pointer()
+                .text_size(px(12.0))
+                .text_color(if has_tab {
+                    palette.text_primary
+                } else {
+                    palette.text_dim
+                })
+                .when(has_tab, |el| el.hover(move |s| s.bg(hover)))
+                .child(
+                    h_flex()
+                        .gap(px(7.0))
+                        .items_center()
+                        .child(if let Some(icon) = icon {
+                            Icon::new(icon)
+                                .size(px(12.5))
+                                .text_color(palette.text_muted)
+                                .into_any_element()
+                        } else {
+                            div().w(px(12.5)).into_any_element()
+                        })
+                        .child(label),
                 )
-            })
-    };
+                .when(!shortcut.is_empty(), |el| {
+                    el.child(
+                        div()
+                            .text_size(px(10.5))
+                            .text_color(palette.text_dim)
+                            .child(shortcut),
+                    )
+                })
+        };
 
     v_flex()
         .id("term-context-menu")
@@ -207,27 +211,35 @@ pub(super) fn render_context_menu(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
         .child(
-            item("term-ctx-copy", "Copy", "Ctrl+Shift+C", IconName::Copy).on_click(cx.listener(
-                |this, _, window, cx| {
-                    this.context_menu_pos = None;
-                    this.copy_selection(cx);
-                    window.focus(&this.focus_handle, cx);
-                    cx.notify();
-                },
-            )),
+            item(
+                "term-ctx-copy",
+                "Copy",
+                "Ctrl+Shift+C",
+                Some(IconName::Copy),
+            )
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.context_menu_pos = None;
+                this.copy_selection(cx);
+                window.focus(&this.focus_handle, cx);
+                cx.notify();
+            })),
         )
         .child(
-            item("term-ctx-paste", "Paste", "Ctrl+V", IconName::FileText).on_click(cx.listener(
-                |this, _, window, cx| {
-                    this.context_menu_pos = None;
-                    this.paste_clipboard(cx);
-                    window.focus(&this.focus_handle, cx);
-                    cx.notify();
-                },
-            )),
+            item(
+                "term-ctx-paste",
+                "Paste",
+                "Ctrl+V",
+                Some(IconName::FileText),
+            )
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.context_menu_pos = None;
+                this.paste_clipboard(cx);
+                window.focus(&this.focus_handle, cx);
+                cx.notify();
+            })),
         )
         .child(
-            item("term-ctx-select-all", "Select all", "", IconName::Check).on_click(cx.listener(
+            item("term-ctx-select-all", "Select all", "", None).on_click(cx.listener(
                 |this, _, window, cx| {
                     this.context_menu_pos = None;
                     this.select_all_active(cx);
@@ -238,14 +250,18 @@ pub(super) fn render_context_menu(
         )
         .child(div().my(px(3.0)).h(px(1.0)).w_full().bg(palette.hairline))
         .child(
-            item("term-ctx-clear", "Clear scrollback", "", IconName::Delete).on_click(cx.listener(
-                |this, _, window, cx| {
-                    this.context_menu_pos = None;
-                    this.clear_active(cx);
-                    window.focus(&this.focus_handle, cx);
-                    cx.notify();
-                },
-            )),
+            item(
+                "term-ctx-clear",
+                "Clear scrollback",
+                "",
+                Some(IconName::Delete),
+            )
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.context_menu_pos = None;
+                this.clear_active(cx);
+                window.focus(&this.focus_handle, cx);
+                cx.notify();
+            })),
         )
         .into_any_element()
 }

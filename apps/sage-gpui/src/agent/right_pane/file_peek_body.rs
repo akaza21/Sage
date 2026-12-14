@@ -50,6 +50,7 @@ pub(super) fn render_markdown_preview(
                     md,
                     SelectionScope::ArtifactPane,
                 )
+                .state(pane.state.clone())
                 .into_any_element(),
                 MarkdownSegment::Mermaid(src) => render_diagram_canvas(
                     format!("{base_id}-m{idx}"),
@@ -77,6 +78,7 @@ pub(super) fn render_markdown_preview(
             raw.to_owned(),
             SelectionScope::ArtifactPane,
         )
+        .state(pane.state.clone())
         .into_any_element()
     };
 

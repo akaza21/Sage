@@ -30,9 +30,9 @@ pub const fn right_pane_toolbar_tooltips(
     RightPaneToolbarTooltips {
         new_tab: "New tab",
         follow: if follow_latest {
-            "Following latest"
+            "Following latest change (click to pause)"
         } else {
-            "Follow latest"
+            "Follow latest change"
         },
         expand: if expanded {
             "Restore pane"

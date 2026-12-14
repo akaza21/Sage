@@ -194,11 +194,11 @@ fn render_selected_file(
                             .xsmall()
                             .icon(IconName::Replace)
                             .label("Show changes")
-                            .tooltip("Open per-file Diff tab")
+                            .tooltip("Show diff in right pane")
                             .on_click(move |_, _, cx| {
                                 ent_diff.update(cx, |this, _| this.file_open_menu = false);
                                 let r = diff_res.clone();
-                                diff_st.update(cx, |s, cx| s.open_diff_tab(r, cx));
+                                diff_st.update(cx, |s, cx| s.open_diff_in_right_pane(r, cx));
                             }),
                     )
                 })
@@ -211,6 +211,11 @@ fn render_selected_file(
                                 "Preview"
                             } else {
                                 "View source"
+                            })
+                            .tooltip(if viewing_source {
+                                "Show rendered preview"
+                            } else {
+                                "Show raw source"
                             })
                             .on_click(move |_, _, cx| {
                                 ent_toggle_src.update(cx, |this, cx| {
@@ -229,7 +234,8 @@ fn render_selected_file(
                             .xsmall()
                             .compact()
                             .icon(IconName::Copy)
-                            .tooltip("Copy markdown")
+                            .tooltip("Copy Markdown")
+                            .tooltip_show_delay(std::time::Duration::from_millis(180))
                             .on_click(move |_, _, cx| {
                                 cx.write_to_clipboard(ClipboardItem::new_string((*raw).clone()));
                                 copy_md_st.update(cx, |s, cx| {
@@ -263,6 +269,7 @@ fn render_selected_file(
                         .compact()
                         .icon(IconName::FileText)
                         .tooltip("Copy relative path")
+                        .tooltip_show_delay(std::time::Duration::from_millis(180))
                         .on_click(move |_, _, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(path_copy.clone()));
                             copy_st.update(cx, |s, cx| {
@@ -296,6 +303,7 @@ fn render_selected_file(
                         } else {
                             "Show workspace tree"
                         })
+                        .tooltip_show_delay(std::time::Duration::from_millis(180))
                         .when(tree_open, |b| b.text_color(p.accent))
                         .on_click(move |_, _, cx| {
                             ent_tree.update(cx, |this, cx| {
