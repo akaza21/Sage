@@ -21,9 +21,6 @@ impl TerminalDock {
         if !self.auto_started_projects.insert(active_key) {
             return;
         }
-        if focus_after {
-            self.pending_focus = true;
-        }
         self.ensure_session_for_active_project(focus_after, false, cx);
     }
 
@@ -80,7 +77,7 @@ impl TerminalDock {
         self.select_tab(tab_id, window, cx);
     }
 
-    pub fn close_tab_by_id(&mut self, tab_id: usize, cx: &mut Context<Self>) {
+    pub(crate) fn close_tab_by_id(&mut self, tab_id: usize, cx: &mut Context<Self>) {
         self.close_tab(tab_id, cx);
     }
 

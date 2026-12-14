@@ -212,21 +212,21 @@ fn browser_chromium_launch_args_loopback_hardening_and_warm_start_idle_sleep() {
 fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
     cx: &mut gpui::TestAppContext,
 ) {
-    use gpui::{AppContext as _, Background, VisualTestContext};
+    use gpui::{AppContext as _, Background, Focusable as _, VisualTestContext};
     use gpui_component::Theme;
     use sage_domain::chat::WorkbenchWindowMode;
-    use sage_domain::project::{ProjectListItem, ProjectRootSummary, ProjectSummary};
+    use sage_gpui::popover::PopoverDismissRegistry;
     use sage_gpui::runtime::BackendRuntime;
     use sage_gpui::state::{RightPaneLens, WorkbenchState};
     use sage_gpui::terminal::TerminalDock;
     use sage_gpui::theme::{DarkThemePreset, apply_sage_theme_preset};
     use sage_workbench_store::UiTheme;
 
+    cx.executor().allow_parking();
     cx.update(gpui_component::init);
 
     // 1. Root-cause contract: `apply_sage_theme_preset` syncs `Theme::tokens.button_primary`
-    //    from `Theme::colors.button_primary` so every `Button::primary()` across Sage has clear
-    //    accent-vs-foreground contrast in Dark, Obsidian Dark, and Light themes.
+    //    from `Theme::colors.button_primary` across Dark, Obsidian Dark, and Light themes.
     for (theme, preset) in [
         (UiTheme::Dark, DarkThemePreset::Warm),
         (UiTheme::Dark, DarkThemePreset::Original),
@@ -238,7 +238,7 @@ fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
             assert_eq!(
                 global.tokens.button_primary.background,
                 Background::from(global.button_primary),
-                "tokens.button_primary must stay synced to colors.button_primary ({theme:?}/{preset:?})"
+                "tokens.button_primary must stay synced ({theme:?}/{preset:?})"
             );
             assert_eq!(
                 global.tokens.button_primary_hover.background,
@@ -252,16 +252,30 @@ fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
         });
     }
 
-    // 2. Real TerminalDock in projectless Agent mode renders in Dark & Light without spawning a
-    //    stray home shell, without stealing focus at startup, and without opening any cap popover.
-    let profile =
-        std::env::temp_dir().join(format!("sage-w16-6-term-empty-{}", uuid::Uuid::new_v4()));
-    let repo = profile.join("repo");
-    std::fs::create_dir_all(&repo).expect("create temp repo dir");
+    // 2. Real TerminalDock + BackendRuntime: projectless Agent mode spawns no shell and steals
+    //    no focus at startup.
+    let profile = std::env::temp_dir().join(format!("sage-w20-term-{}", uuid::Uuid::new_v4()));
+    let mut projects = Vec::new();
+    let mut list_items = Vec::new();
     let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
-    let state = cx.new(|_| WorkbenchState::new(runtime));
+    for i in 0..=MAX_TERMINAL_TABS {
+        let dir = profile.join(format!("repo-{i}"));
+        std::fs::create_dir_all(&dir).expect("create temp repo");
+        let snap = runtime.create_project(&dir).expect("register project");
+        let active = snap.project.expect("created active project");
+        let item = snap
+            .projects
+            .into_iter()
+            .find(|p| p.id == active.id)
+            .expect("project list item");
+        projects.push(active);
+        list_items.push(item);
+    }
+
+    let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
     state.update(cx, |s, cx| {
         s.window_mode = WorkbenchWindowMode::Agent;
+        s.projects = list_items.clone();
         s.active_project = None;
         s.right_pane_open = true;
         s.right_pane_lens = RightPaneLens::Terminal;
@@ -276,6 +290,8 @@ fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
     });
     let mut vcx = VisualTestContext::from_window(window.into(), cx);
     let dock = dock_ent.expect("terminal dock entity");
+    let dock_focus = dock.read_with(&vcx, |d, cx| d.focus_handle(cx));
+
     for theme in [UiTheme::Dark, UiTheme::Light] {
         state.update(&mut vcx, |s, cx| {
             s.theme = theme;
@@ -284,89 +300,118 @@ fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
         vcx.run_until_parked();
         vcx.update(|window, cx| window.draw(cx).clear(cx));
     }
-    dock.read_with(&vcx, |d, _| {
-        assert_eq!(
-            d.total_tab_count(),
-            0,
-            "projectless Agent chat must not spawn a stray home shell"
-        );
-        assert!(
-            !d.has_pending_focus(),
-            "terminal restored visible at startup must not steal focus"
-        );
-        assert!(
-            !d.is_other_projects_menu_open(),
-            "auto-start must never pop the other-projects menu unasked"
-        );
-        assert!(
-            !d.has_auto_started_project(HOME_TERMINAL_PROJECT_ID),
-            "projectless Agent chat must not mark Home as auto-started"
-        );
-    });
+    assert_eq!(
+        runtime.terminals().active_session_count().unwrap(),
+        0,
+        "projectless Agent chat must not spawn a stray home shell"
+    );
+    assert_ne!(
+        vcx.update(|win, cx| win.focused(cx)),
+        Some(dock_focus.clone()),
+        "terminal restored visible at startup must not steal focus"
+    );
+    assert!(!vcx.update(|_, cx| PopoverDismissRegistry::dismiss_all(cx)));
 
-    // 3. Switching to a project-backed Agent chat with Terminal open auto-starts at most once
-    //    per project per app session, never steals focus on switch, and never pops cap menus.
-    let project = ProjectSummary {
-        is_internal: false,
-        id: "proj-w19".to_owned(),
-        name: "Repo".to_owned(),
-        roots: vec![ProjectRootSummary {
-            id: "root-1".to_owned(),
-            name: "repo".to_owned(),
-            ordinal: 0,
-            availability: "available".to_owned(),
-            message: None,
-        }],
-    };
-    let project_item = ProjectListItem {
-        id: project.id.clone(),
-        name: project.name.clone(),
-        parent_path: Some(repo.to_string_lossy().into_owned()),
-        root_count: 1,
-        last_opened_at: 1,
-        rail_chats: Vec::new(),
-        rail_chats_truncated: false,
-        rail_archived: Vec::new(),
-    };
-    state.update(&mut vcx, |s, cx| {
-        s.projects = vec![project_item];
-        s.active_project = Some(project.clone());
-        cx.notify();
-    });
-    vcx.run_until_parked();
-    dock.read_with(&vcx, |d, _| {
-        assert!(d.has_auto_started_project("proj-w19"));
-        assert!(
-            !d.has_pending_focus(),
-            "project switch must not steal focus"
-        );
-        assert!(!d.is_other_projects_menu_open());
-    });
-    // Closing the spawned tab and toggling away/back must NOT auto-start a second shell.
-    dock.update(&mut vcx, |d, cx| {
-        if let Some(id) = d.active_tab_id() {
-            d.close_tab_by_id(id, cx);
+    let wait_sessions = |vcx: &mut VisualTestContext, rt: &BackendRuntime, expected: usize| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            vcx.run_until_parked();
+            vcx.update(|window, cx| window.draw(cx).clear(cx));
+            let count = rt.terminals().active_session_count().unwrap();
+            if count == expected {
+                return;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for {expected} active shells (saw {count})"
+            );
+            std::thread::sleep(Duration::from_millis(25));
         }
-    });
+    };
+
+    // 3. Switching to a registered project spawns a real shell without stealing focus.
     state.update(&mut vcx, |s, cx| {
-        s.right_pane_open = true;
-        s.right_pane_lens = RightPaneLens::Terminal;
-        s.active_project = None;
+        s.active_project = Some(projects[0].clone());
+        cx.notify();
+    });
+    wait_sessions(&mut vcx, &runtime, 1);
+    assert_ne!(
+        vcx.update(|win, cx| win.focused(cx)),
+        Some(dock_focus.clone()),
+        "project switch must not steal focus"
+    );
+
+    // 4. Reopening the terminal (Ctrl+J twice: hidden -> visible) focuses the existing shell.
+    state.update(&mut vcx, |s, cx| {
+        s.window_mode = WorkbenchWindowMode::Editor;
+        s.terminal_open = false;
         cx.notify();
     });
     vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        window.blur(cx);
+        window.draw(cx).clear(cx);
+    });
     state.update(&mut vcx, |s, cx| {
-        s.active_project = Some(project);
+        s.terminal_open = true;
         cx.notify();
     });
     vcx.run_until_parked();
-    dock.read_with(&vcx, |d, _| {
-        assert_eq!(
-            d.total_tab_count(),
-            0,
-            "auto-start must fire at most once per project per app session"
-        );
-        assert!(!d.is_other_projects_menu_open());
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    vcx.run_until_parked();
+    assert_eq!(
+        vcx.update(|win, cx| win.focused(cx)),
+        Some(dock_focus),
+        "reopening the terminal must focus the existing shell"
+    );
+    assert_eq!(runtime.terminals().active_session_count().unwrap(), 1);
+
+    // 5. Auto-start fills up to the global cap (8) across projects, respects the cap on project 9
+    //    without popping the other-projects menu unasked, and never retries project 9 after room
+    //    frees up (at most once per project per app session).
+    for (idx, proj) in projects.iter().enumerate().take(MAX_TERMINAL_TABS).skip(1) {
+        state.update(&mut vcx, |s, cx| {
+            s.active_project = Some(proj.clone());
+            cx.notify();
+        });
+        wait_sessions(&mut vcx, &runtime, idx + 1);
+    }
+    state.update(&mut vcx, |s, cx| {
+        s.active_project = Some(projects[MAX_TERMINAL_TABS].clone());
+        cx.notify();
     });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    assert_eq!(
+        runtime.terminals().active_session_count().unwrap(),
+        MAX_TERMINAL_TABS,
+        "global terminal cap must be respected"
+    );
+    assert!(
+        !vcx.update(|_, cx| PopoverDismissRegistry::dismiss_all(cx)),
+        "auto-start at cap must never pop the other-projects menu unasked"
+    );
+
+    // Remove one filled project so a slot frees up, then revisit project 9: must not auto-start again.
+    let dropped_id = projects[MAX_TERMINAL_TABS - 1].id.clone();
+    state.update(&mut vcx, |s, cx| {
+        s.projects.retain(|p| p.id != dropped_id);
+        s.active_project = Some(projects[0].clone());
+        cx.notify();
+    });
+    wait_sessions(&mut vcx, &runtime, MAX_TERMINAL_TABS - 1);
+    state.update(&mut vcx, |s, cx| {
+        s.active_project = Some(projects[MAX_TERMINAL_TABS].clone());
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    assert_eq!(
+        runtime.terminals().active_session_count().unwrap(),
+        MAX_TERMINAL_TABS - 1,
+        "auto-start must fire at most once per project per app session"
+    );
+
+    let _ = runtime.terminals().shutdown();
     let _ = std::fs::remove_dir_all(profile);
 }

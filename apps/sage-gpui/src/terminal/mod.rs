@@ -217,9 +217,14 @@ impl TerminalDock {
             }
             let is_agent = state.read(cx).window_mode == WorkbenchWindowMode::Agent;
             let can_auto_start = active_pid.is_some() || !is_agent;
-            if visible && can_auto_start && (!this.was_visible || project_switched) {
+            if visible && (!this.was_visible || project_switched) {
                 let focus_after = !project_switched;
-                this.auto_start_session_for_active_project(focus_after, cx);
+                if focus_after {
+                    this.pending_focus = true;
+                }
+                if can_auto_start {
+                    this.auto_start_session_for_active_project(focus_after, cx);
+                }
             }
             if !visible && this.was_visible {
                 this.focus_epoch = this.focus_epoch.wrapping_add(1);
@@ -311,27 +316,6 @@ impl TerminalDock {
         self.focus_handle == *handle
     }
 
-    pub fn total_tab_count(&self) -> usize {
-        self.registry.total_count()
-    }
-
-    pub fn is_other_projects_menu_open(&self) -> bool {
-        self.other_projects_menu_open
-    }
-
-    pub fn has_pending_focus(&self) -> bool {
-        self.pending_focus
-    }
-
-    pub fn active_tab_id(&self) -> Option<usize> {
-        let project_key = self.active_project_key();
-        self.registry.active_tab_id(&project_key)
-    }
-
-    pub fn has_auto_started_project(&self, project_key: &str) -> bool {
-        self.auto_started_projects.contains(project_key)
-    }
-
     fn active_project_key(&self) -> String {
         self.project_authority.active_project_key()
     }
@@ -346,6 +330,12 @@ impl TerminalDock {
         let project_key = self.active_project_key();
         let id = self.registry.active_tab_id(&project_key)?;
         self.sessions.get_mut(&id)
+    }
+}
+
+impl gpui::Focusable for TerminalDock {
+    fn focus_handle(&self, _cx: &gpui::App) -> FocusHandle {
+        self.focus_handle.clone()
     }
 }
 
