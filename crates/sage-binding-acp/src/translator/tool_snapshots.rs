@@ -96,15 +96,6 @@ pub(super) struct CommandPatch {
 }
 
 impl CommandPatch {
-    pub(super) fn locations_only(
-        locations: Option<BoundedVec<SafeResourceLocation, COMMAND_RESOURCE_LIMIT>>,
-    ) -> Self {
-        Self {
-            output: None,
-            locations,
-        }
-    }
-
     pub(super) fn retains_output(&self, (output, _): &CommandSnapshot) -> bool {
         match self.output.as_ref() {
             None => true,
@@ -144,7 +135,9 @@ fn fallback_input_location(
     if matches!(
         category,
         ToolCategory::Read
+            | ToolCategory::List
             | ToolCategory::Edit
+            | ToolCategory::Create
             | ToolCategory::Delete
             | ToolCategory::Move
             | ToolCategory::Search
@@ -170,7 +163,9 @@ pub(super) fn path_locations(
     if !matches!(
         category,
         ToolCategory::Read
+            | ToolCategory::List
             | ToolCategory::Edit
+            | ToolCategory::Create
             | ToolCategory::Delete
             | ToolCategory::Move
             | ToolCategory::Search

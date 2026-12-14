@@ -57,6 +57,23 @@ impl StandardAcpTranslator {
         Ok(sink)
     }
 
+    pub(super) fn synthesize_created_diff(
+        &self,
+        id: &ExternalId,
+        path: &str,
+        new_text: &str,
+        resources: &impl ResourceMapper,
+        frame: FrameState,
+        sink: &mut ContentOutcome,
+    ) -> Result<(), TranslationError> {
+        let entry = serde_json::json!({
+            "type": "diff",
+            "path": path,
+            "newText": new_text,
+        });
+        self.diff_events(id, 0, &entry, resources, frame, sink)
+    }
+
     fn diff_events(
         &self,
         id: &ExternalId,

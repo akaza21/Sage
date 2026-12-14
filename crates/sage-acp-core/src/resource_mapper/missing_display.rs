@@ -11,6 +11,7 @@ impl NativeResourceMapper {
         absolute_path: &str,
     ) -> Result<SafeResourceRef, ResourceMapError> {
         validate_path_bytes(absolute_path, false)?;
+        let absolute_path = super::strip_windows_leading_slash(absolute_path);
         if !Path::new(absolute_path).is_absolute() || absolute_path.contains("://") {
             return Err(ResourceMapError::PathNotAbsolute);
         }

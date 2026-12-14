@@ -14,6 +14,7 @@ use sage_core::limits::COMMAND_RESOURCE_LIMIT;
 
 use super::collaboration::CollaborationState;
 use super::diff_records::DiffObservation;
+use super::tool_mcp::tool_name_candidates;
 use super::{
     AdapterEvent, MAX_TRACKED_TOOLS, ResourceMapper, StandardAcpTranslator, TranslationError,
 };
@@ -36,11 +37,6 @@ impl StructuralToolState {
         self.last_plan = None;
         self.collaborations.clear();
     }
-}
-
-pub(super) struct McpToolInfo {
-    pub(super) server: SafeText<128>,
-    pub(super) tool_label: SafeText<512>,
 }
 
 pub(super) fn verified_write_file(
@@ -95,6 +91,7 @@ pub(super) fn file_action_label(
         }
         let operation = match update.get("kind").and_then(Value::as_str) {
             Some("write") => FileChangeOperation::Created,
+            _ if category == ToolCategory::Create => FileChangeOperation::Created,
             Some("edit") if category == ToolCategory::Edit => FileChangeOperation::Updated,
             _ => return Ok(None),
         };
@@ -175,93 +172,25 @@ fn contains_native_path(text: &str) -> bool {
     false
 }
 
-pub(super) fn is_raw_mcp_title(title: &str) -> bool {
-    let trimmed = title.trim();
-    let body = trimmed
-        .strip_prefix("Run ")
-        .or_else(|| trimmed.strip_prefix("run "))
-        .unwrap_or(trimmed);
-    body.starts_with("mcp_")
-}
-
-pub(super) fn mcp_tool_info(
-    update: &Map<String, Value>,
-    explicit_mcp: bool,
-) -> Option<McpToolInfo> {
-    if let Some(info) = super::tool_classify::call_mcp_tool_info(update) {
-        return Some(info);
-    }
-    let summary = update
-        .get("rawInput")
-        .and_then(Value::as_object)
-        .and_then(|input| input.get("toolSummary"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|text| !text.is_empty());
-
-    for candidate in tool_name_candidates(update) {
-        if let Some((raw_server, raw_tool)) = parse_mcp_tool_name(candidate) {
-            let server = normalized_label_text::<128>("mcpServer", raw_server).ok()?;
-            let tool_label = summary
-                .and_then(|text| normalized_label_text::<512>("toolLabel", text).ok())
-                .or_else(|| normalized_label_text::<512>("toolLabel", raw_tool).ok())?;
-            return Some(McpToolInfo { server, tool_label });
-        }
-    }
-
-    let title_mcp_tool = super::tool_classify::mcp_title_tool_name(update);
-    if !explicit_mcp && title_mcp_tool.is_none() {
-        return None;
-    }
-    let raw_server = update
-        .get("_meta")
-        .and_then(Value::as_object)
-        .and_then(|meta| meta.get("mcpServer"))
-        .and_then(Value::as_str)
-        .or_else(|| {
-            update
-                .get("rawInput")
-                .and_then(Value::as_object)
-                .and_then(|input| {
-                    input
-                        .get("ServerName")
-                        .or_else(|| input.get("server_name"))
-                        .or_else(|| input.get("server"))
-                })
-                .and_then(Value::as_str)
-        })
-        .map(str::trim)
-        .filter(|text| !text.is_empty())?;
-    let server = normalized_label_text::<128>("mcpServer", raw_server).ok()?;
-    let raw_label = summary
-        .or(title_mcp_tool)
-        .or_else(|| {
-            update
-                .get("title")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|title| !title.is_empty() && !is_raw_mcp_title(title))
-        })
-        .unwrap_or("MCP tool");
-    let tool_label = normalized_label_text::<512>("toolLabel", raw_label).ok()?;
-    Some(McpToolInfo { server, tool_label })
-}
-
 impl StandardAcpTranslator {
     pub(super) fn try_step_plan_call(
         &mut self,
         id: &ExternalId,
         update: &Map<String, Value>,
     ) -> Result<Option<Vec<AdapterEvent>>, TranslationError> {
-        let Some(payload) = step_checklist_plan(update)? else {
+        let payload = step_checklist_plan(update)?;
+        if payload.is_none() && !is_step_plan_tool(update) {
             return Ok(None);
-        };
+        }
         if self.structural.plan_tools.len() >= MAX_TRACKED_TOOLS {
             return Err(TranslationError::ToolLimit);
         }
+        self.structural.plan_tools.insert(id.as_str().to_owned());
+        let Some(payload) = payload else {
+            return Ok(Some(vec![AdapterEvent::Absorbed]));
+        };
         let external_key = self.external_key(update, "plan")?;
         self.admit_open_item(external_key.as_str())?;
-        self.structural.plan_tools.insert(id.as_str().to_owned());
         if self.structural.last_plan.as_ref() == Some(&payload) {
             return Ok(Some(vec![AdapterEvent::Absorbed]));
         }
@@ -300,31 +229,15 @@ impl StandardAcpTranslator {
     }
 }
 
-fn tool_name_candidates(update: &Map<String, Value>) -> impl Iterator<Item = &str> {
-    let meta = update.get("_meta").and_then(Value::as_object);
-    [
-        update.get("name"),
-        meta.and_then(|m| m.get("toolName")),
-        meta.and_then(|m| m.get("claudeCode"))
-            .and_then(|v| v.get("toolName")),
-        meta.and_then(|m| m.get("opencode"))
-            .and_then(|v| v.get("toolName")),
-    ]
-    .into_iter()
-    .flatten()
-    .filter_map(Value::as_str)
-}
-
-fn parse_mcp_tool_name(raw: &str) -> Option<(&str, &str)> {
-    if let Some(rest) = raw.strip_prefix("mcp__") {
-        let (server, tool) = rest.split_once("__")?;
-        return (!server.is_empty() && !tool.is_empty()).then_some((server, tool));
-    }
-    if let Some(rest) = raw.strip_prefix("mcp_") {
-        let (server, tool) = rest.split_once('_')?;
-        return (!server.is_empty() && !tool.is_empty()).then_some((server, tool));
-    }
-    None
+fn is_step_plan_tool(update: &Map<String, Value>) -> bool {
+    matches!(
+        update.get("kind").and_then(Value::as_str),
+        None | Some("other")
+    ) && (tool_name_candidates(update).any(|n| matches!(n.trim(), "update_steps" | "todowrite"))
+        || update
+            .get("title")
+            .and_then(Value::as_str)
+            .is_some_and(|t| matches!(t.trim(), "todowrite" | "update_steps")))
 }
 
 fn step_checklist_plan(
@@ -339,13 +252,18 @@ fn step_checklist_plan(
     let Some(steps) = update
         .get("rawInput")
         .and_then(Value::as_object)
-        .and_then(|input| input.get("steps"))
+        .and_then(|input| input.get("steps").or_else(|| input.get("todos")))
+        .or_else(|| {
+            update
+                .get("rawOutput")
+                .and_then(|v| v.pointer("/metadata/todos"))
+        })
         .and_then(Value::as_array)
     else {
         return Ok(None);
     };
     if steps.is_empty() {
-        if update.get("name").and_then(Value::as_str) != Some("update_steps") {
+        if !is_step_plan_tool(update) {
             return Ok(None);
         }
         return Ok(Some(NormalizedPayload::PlanEntries {

@@ -170,7 +170,10 @@ impl StandardAcpRuntime {
             };
             if matches!(
                 category,
-                ToolCategory::Read | ToolCategory::Search | ToolCategory::Think
+                ToolCategory::Read
+                    | ToolCategory::List
+                    | ToolCategory::Search
+                    | ToolCategory::Think
             ) {
                 return false;
             }

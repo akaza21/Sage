@@ -117,14 +117,14 @@ fn antigravity_1_5_30_tools_classify_and_preserve_structured_inputs() {
         ToolCase {
             name: "schedule",
             raw_input: json!({"CronExpression": "*/5 * * * *"}),
-            category: ToolCategory::Execute,
+            category: ToolCategory::Other,
             input_sub: Some("*/5 * * * *"),
             mcp_server: None,
         },
         ToolCase {
             name: "manage_task",
             raw_input: json!({"Action": "status"}),
-            category: ToolCategory::Execute,
+            category: ToolCategory::Other,
             input_sub: Some("status"),
             mcp_server: None,
         },

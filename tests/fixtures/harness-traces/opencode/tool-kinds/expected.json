@@ -99,8 +99,14 @@
       "kind": "toolCall",
       "lifecycle": "completed",
       "toolState": "completed",
-      "category": "edit",
-      "label": "Sage-build\\harness-probe\\run2\\opencode\\result.txt"
+      "category": "create",
+      "label": "Created file"
+    },
+    {
+      "event": "item",
+      "externalItemId": "call_e656b18352cd4ee38f6c1227:diff:0",
+      "kind": "fileChangeDiff",
+      "lifecycle": "completed"
     },
     {
       "event": "item",

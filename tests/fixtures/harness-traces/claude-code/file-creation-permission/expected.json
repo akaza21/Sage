@@ -88,7 +88,7 @@
       "kind": "toolCall",
       "lifecycle": "started",
       "toolState": "pending",
-      "category": "edit",
+      "category": "create",
       "label": "Created file"
     },
     {

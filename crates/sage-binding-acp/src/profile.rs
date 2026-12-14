@@ -152,7 +152,10 @@ pub const PROFILES: &[StandardAcpProfile] = &[
         add_dir_arg: None,
         full_access_arg: None,
         mode_governed_access: false,
-        capability_ceiling: StandardAcpCapabilityCeiling::CORE_ONLY,
+        capability_ceiling: StandardAcpCapabilityCeiling {
+            collaboration_event_projection: true,
+            ..StandardAcpCapabilityCeiling::CORE_ONLY
+        },
     },
     StandardAcpProfile {
         harness_id: "antigravity",

@@ -18,11 +18,24 @@ pub(super) fn is_async_launch_ack(text: &str) -> bool {
             && !t.contains("\"report\""))
 }
 
+fn unwrap_task_result_xml(text: &str) -> &str {
+    let trimmed = text.trim();
+    if let Some(open) = trimmed.find("<task_result>")
+        && let Some(close) = trimmed[open + 13..].rfind("</task_result>")
+    {
+        let inner = trimmed[open + 13..open + 13 + close].trim();
+        if !inner.is_empty() {
+            return inner;
+        }
+    }
+    trimmed
+}
+
 pub(super) fn extract_collaboration_output(update: &Map<String, Value>) -> Option<String> {
     if let Some(t) = update
         .get("rawOutput")
         .and_then(Value::as_str)
-        .map(str::trim)
+        .map(unwrap_task_result_xml)
         .filter(|t| !t.is_empty())
     {
         return Some(t.to_owned());
@@ -33,7 +46,7 @@ pub(super) fn extract_collaboration_output(update: &Map<String, Value>) -> Optio
             .find_map(|k| {
                 obj.get(*k)
                     .and_then(Value::as_str)
-                    .map(str::trim)
+                    .map(unwrap_task_result_xml)
                     .filter(|t| !t.is_empty())
             })
     {
@@ -47,7 +60,7 @@ pub(super) fn extract_collaboration_output(update: &Map<String, Value>) -> Optio
             e.get("text")
                 .or_else(|| e.pointer("/content/text"))
                 .and_then(Value::as_str)
-                .map(str::trim)
+                .map(unwrap_task_result_xml)
                 .filter(|t| !t.is_empty())
         })
         .collect();

@@ -31,7 +31,7 @@ pub(super) fn structural_subagent(update: &Map<String, Value>) -> bool {
     .into_iter()
     .flatten()
     .filter_map(Value::as_str)
-    .any(|name| matches!(name, "Task" | "Agent"))
+    .any(|name| name.eq_ignore_ascii_case("task") || name.eq_ignore_ascii_case("agent"))
 }
 
 pub(super) fn chunk_complete(update: &Map<String, Value>) -> bool {
@@ -237,6 +237,7 @@ pub(super) fn parse_tool_state(
         Some("in_progress") => Ok(ToolState::InProgress),
         Some("completed") => Ok(ToolState::Completed),
         Some("failed") => Ok(ToolState::Failed),
+        Some("cancelled" | "canceled") => Ok(ToolState::Cancelled),
         _ => Err(TranslationError::UnknownToolState),
     }
 }

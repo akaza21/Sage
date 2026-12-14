@@ -119,6 +119,7 @@ impl NativeResourceMapper {
         absolute_path: &str,
     ) -> Result<SafeResourceRef, ResourceMapError> {
         validate_path_bytes(absolute_path, false)?;
+        let absolute_path = strip_windows_leading_slash(absolute_path);
         let supplied = Path::new(absolute_path);
         if !supplied.is_absolute() {
             return Err(ResourceMapError::PathNotAbsolute);
@@ -277,8 +278,28 @@ fn canonical_spelling_matches(supplied: &str, actual: &Path) -> bool {
 }
 
 #[cfg(windows)]
+pub(crate) fn strip_windows_leading_slash(path: &str) -> &str {
+    let bytes = path.as_bytes();
+    if bytes.len() >= 4
+        && bytes[0] == b'/'
+        && bytes[1].is_ascii_alphabetic()
+        && bytes[2] == b':'
+        && matches!(bytes[3], b'/' | b'\\')
+    {
+        &path[1..]
+    } else {
+        path
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn strip_windows_leading_slash(path: &str) -> &str {
+    path
+}
+
+#[cfg(windows)]
 fn windows_comparison_spelling(path: &str) -> String {
-    let path = path.replace('\\', "/");
+    let path = strip_windows_leading_slash(path).replace('\\', "/");
     if let Some(rest) = path.strip_prefix("//?/UNC/") {
         format!("//{rest}")
     } else if let Some(rest) = path.strip_prefix("//?/") {

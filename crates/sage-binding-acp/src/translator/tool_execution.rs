@@ -1,11 +1,11 @@
 use serde_json::{Map, Value};
 
-use super::structural_tools::McpToolInfo;
 use super::tool_input::{command_cwd, command_exit_code};
+use super::tool_mcp::McpToolInfo;
 use super::{ResourceMapper, StandardAcpTranslator, TranslationError};
 use sage_acp_protocol::{
     contract::SafeText,
-    intent::{SafeResourceLocation, ToolCategory, ToolExecution},
+    intent::{SafeResourceLocation, ToolCategory, ToolDetail, ToolExecution},
 };
 use sage_core::limits::LIMITS;
 
@@ -19,6 +19,8 @@ pub(super) struct CommandOutcome {
     truncated: bool,
     mcp_server: Option<SafeText<128>>,
     mcp_tool: Option<SafeText<128>>,
+    detail: Option<ToolDetail>,
+    pending_write: Option<(String, String)>,
 }
 
 impl CommandOutcome {
@@ -139,6 +141,36 @@ impl StandardAcpTranslator {
         Ok(())
     }
 
+    pub(super) fn record_pending_write(&mut self, id: &str, write: Option<(String, String)>) {
+        if let Some(pair) = write {
+            self.command_outcomes
+                .entry(id.to_owned())
+                .or_default()
+                .pending_write = Some(pair);
+        }
+    }
+
+    pub(super) fn take_pending_write(&mut self, id: &str) -> Option<(String, String)> {
+        self.command_outcomes
+            .get_mut(id)
+            .and_then(|outcome| outcome.pending_write.take())
+    }
+
+    pub(super) fn record_tool_detail(&mut self, id: &str, detail: Option<ToolDetail>) {
+        if let Some(detail) = detail {
+            self.command_outcomes
+                .entry(id.to_owned())
+                .or_default()
+                .detail = Some(detail);
+        }
+    }
+
+    pub(super) fn tool_detail(&self, id: &str) -> Option<&ToolDetail> {
+        self.command_outcomes
+            .get(id)
+            .and_then(|outcome| outcome.detail.as_ref())
+    }
+
     pub(super) fn tool_execution(
         &self,
         id: &str,
@@ -155,6 +187,9 @@ impl StandardAcpTranslator {
             output_truncated: outcome.is_some_and(|outcome| outcome.truncated),
             mcp_server: outcome
                 .and_then(|outcome| outcome.mcp_server.clone())
+                .map(Box::new),
+            detail: outcome
+                .and_then(|outcome| outcome.detail.clone())
                 .map(Box::new),
             ..Default::default()
         })

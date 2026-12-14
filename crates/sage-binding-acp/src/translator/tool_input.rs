@@ -50,6 +50,7 @@ pub(super) fn command_cwd(
     let path = input
         .get("cwd")
         .or_else(|| input.get("Cwd"))
+        .or_else(|| input.get("workdir"))
         .or_else(|| input.get("WorkingDirectory"))
         .and_then(Value::as_str)
         .filter(|path| {
@@ -75,11 +76,27 @@ fn is_generic_execute_title(title: &str) -> bool {
 
 pub(super) fn command_exit_code(update: &Map<String, Value>) -> Option<i32> {
     if let Some(output) = update.get("rawOutput").and_then(Value::as_object) {
-        return output
+        let meta = output.get("metadata").and_then(Value::as_object);
+        if let Some(code) = output
             .get("exitCode")
-            .or_else(|| output.get("exit_code"))?
-            .as_i64()
-            .and_then(|code| i32::try_from(code).ok());
+            .or_else(|| output.get("exit_code"))
+            .or_else(|| {
+                meta.and_then(|m| {
+                    m.get("exit")
+                        .or_else(|| m.get("exitCode"))
+                        .or_else(|| m.get("exit_code"))
+                })
+            })
+            .and_then(Value::as_i64)
+            .and_then(|code| i32::try_from(code).ok())
+        {
+            return Some(code);
+        }
+        if let Some(raw) = output.get("output").and_then(Value::as_str)
+            && let (Some(code), _) = super::tool_snapshots::unwrap_command_envelope(raw)
+        {
+            return Some(code);
+        }
     }
     if let Some(raw) = update.get("rawOutput").and_then(Value::as_str)
         && let (Some(code), _) = super::tool_snapshots::unwrap_command_envelope(raw)

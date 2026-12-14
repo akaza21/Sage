@@ -1,14 +1,13 @@
 use serde_json::{Map, Value};
 
-use sage_acp_core::{
-    normalized_label_text, sanitize_command_summary_with_roots, sanitized_content_output,
-};
+use sage_acp_core::{sanitize_command_summary_with_roots, sanitized_content_output};
 use sage_acp_protocol::{contract::SafeText, intent::ToolCategory};
 
 use super::ResourceMapper;
 use super::decode::structural_subagent;
-use super::structural_tools::{McpToolInfo, mcp_tool_info, verified_write_file};
+use super::structural_tools::verified_write_file;
 use super::tool_input::web_search_query;
+use super::tool_mcp::{McpToolInfo, mcp_title_tool_name, mcp_tool_info, tool_name_candidates};
 
 pub(super) fn refine_category(
     base: ToolCategory,
@@ -19,10 +18,24 @@ pub(super) fn refine_category(
     if base == ToolCategory::Fetch && web_search_query(update).is_some() {
         return ToolCategory::WebSearch;
     }
+    if base == ToolCategory::Search
+        && classify_by_tool_name(update) == Some(ToolCategory::WebSearch)
+    {
+        return ToolCategory::WebSearch;
+    }
+    if base == ToolCategory::Think && structural_subagent(update) {
+        return ToolCategory::Subagent;
+    }
     if matches!(base, ToolCategory::Other | ToolCategory::Execute)
         && (mcp.is_some() || mcp_title_tool_name(update).is_some())
     {
         return ToolCategory::Mcp;
+    }
+    if base == ToolCategory::Execute
+        && tool_name_candidates(update)
+            .any(|name| matches!(name.trim(), "schedule" | "manage_task"))
+    {
+        return ToolCategory::Other;
     }
     if base != ToolCategory::Other {
         return base;
@@ -35,6 +48,9 @@ pub(super) fn refine_category(
     }
     if let Some(inferred) = classify_by_tool_name(update) {
         return inferred;
+    }
+    if web_search_query(update).is_some() {
+        return ToolCategory::WebSearch;
     }
     if update
         .get("title")
@@ -70,90 +86,59 @@ pub(super) fn refine_permission_category(
     }
 }
 
-pub(super) fn mcp_title_tool_name(update: &Map<String, Value>) -> Option<&str> {
-    let title = update.get("title").and_then(Value::as_str)?.trim();
-    if title.len() >= 9 && title[..9].eq_ignore_ascii_case("mcp tool ") {
-        let rest = title[9..].trim();
-        return (!rest.is_empty()).then_some(rest);
+fn classify_tool_name(name: &str) -> Option<ToolCategory> {
+    match name {
+        "read_file" | "read_resource" | "read_terminal" | "view_file" | "view_file_outline"
+        | "view_code_item" | "read" | "todoread" => Some(ToolCategory::Read),
+        "edit_file"
+        | "write_file"
+        | "write_to_file"
+        | "replace_file_content"
+        | "multi_replace_file_content"
+        | "edit"
+        | "write"
+        | "apply_patch"
+        | "patch" => Some(ToolCategory::Edit),
+        "delete_file" => Some(ToolCategory::Delete),
+        "move_file" => Some(ToolCategory::Move),
+        "list" => Some(ToolCategory::List),
+        "run_command" | "command_status" | "send_command_input" | "bash" | "PowerShell"
+        | "powershell" => Some(ToolCategory::Execute),
+        "search_web" | "web_search" | "websearch" => Some(ToolCategory::WebSearch),
+        "read_url_content" | "browser" | "open_browser_url" | "read_browser_page" | "fetch_url"
+        | "webfetch" => Some(ToolCategory::Fetch),
+        "grep_search"
+        | "find_by_name"
+        | "list_dir"
+        | "search_code"
+        | "list_resources"
+        | "search_marketplace"
+        | "list_plugin_accounts"
+        | "grep"
+        | "glob"
+        | "lsp" => Some(ToolCategory::Search),
+        "invoke_subagent" | "define_subagent" | "manage_subagents" | "send_message" | "swarm"
+        | "post_message" | "read_board" | "swarm_wait" | "browser_subagent" | "run_workflow"
+        | "task" => Some(ToolCategory::Subagent),
+        "ask_question" | "thought" | "plan" | "question" => Some(ToolCategory::Think),
+        "image" | "view_image" | "generate_image" => Some(ToolCategory::ImageView),
+        "call_mcp_tool" => Some(ToolCategory::Mcp),
+        "schedule" | "manage_task" | "skill" | "todowrite" => Some(ToolCategory::Other),
+        _ => None,
     }
-    if title.len() >= 5 && title[..5].eq_ignore_ascii_case("mcp: ") {
-        let rest = title[5..].trim();
-        return (!rest.is_empty()).then_some(rest);
-    }
-    if title.eq_ignore_ascii_case("mcp tool") {
-        return Some("MCP tool");
-    }
-    None
-}
-
-pub(super) fn tool_name_candidates(update: &Map<String, Value>) -> impl Iterator<Item = &str> {
-    let meta = update.get("_meta").and_then(Value::as_object);
-    [
-        update.get("name"),
-        meta.and_then(|m| m.get("toolName")),
-        meta.and_then(|m| m.get("claudeCode"))
-            .and_then(|v| v.get("toolName")),
-        meta.and_then(|m| m.get("opencode"))
-            .and_then(|v| v.get("toolName")),
-    ]
-    .into_iter()
-    .flatten()
-    .filter_map(Value::as_str)
 }
 
 fn classify_by_tool_name(update: &Map<String, Value>) -> Option<ToolCategory> {
     for raw in tool_name_candidates(update) {
-        let name = raw.trim();
-        let cat = match name {
-            "read_file" | "read_resource" | "read_terminal" | "view_file" | "view_file_outline"
-            | "view_code_item" => Some(ToolCategory::Read),
-            "edit_file"
-            | "write_file"
-            | "write_to_file"
-            | "replace_file_content"
-            | "multi_replace_file_content" => Some(ToolCategory::Edit),
-            "delete_file" => Some(ToolCategory::Delete),
-            "move_file" => Some(ToolCategory::Move),
-            "run_command" | "command_status" | "send_command_input" | "schedule"
-            | "manage_task" | "PowerShell" | "powershell" => Some(ToolCategory::Execute),
-            "search_web" | "web_search" => Some(ToolCategory::WebSearch),
-            "read_url_content" | "browser" | "open_browser_url" | "read_browser_page"
-            | "fetch_url" => Some(ToolCategory::Fetch),
-            "grep_search"
-            | "find_by_name"
-            | "list_dir"
-            | "search_code"
-            | "list_resources"
-            | "search_marketplace"
-            | "list_plugin_accounts" => Some(ToolCategory::Search),
-            "invoke_subagent" | "define_subagent" | "manage_subagents" | "send_message"
-            | "swarm" | "post_message" | "read_board" | "swarm_wait" | "browser_subagent"
-            | "run_workflow" => Some(ToolCategory::Subagent),
-            "ask_question" | "thought" | "plan" => Some(ToolCategory::Think),
-            "image" | "view_image" | "generate_image" => Some(ToolCategory::ImageView),
-            "call_mcp_tool" => Some(ToolCategory::Mcp),
-            _ => None,
-        };
-        if cat.is_some() {
-            return cat;
+        if let Some(cat) = classify_tool_name(raw.trim()) {
+            return Some(cat);
         }
     }
-    None
-}
-
-pub(super) fn call_mcp_tool_info(update: &Map<String, Value>) -> Option<McpToolInfo> {
-    let is_call_mcp = tool_name_candidates(update).any(|n| n.trim() == "call_mcp_tool");
-    if !is_call_mcp {
-        return None;
-    }
-    let input = update.get("rawInput").and_then(Value::as_object)?;
-    let raw_server = first_non_empty(input, &["ServerName", "server_name", "server"])?;
-    let raw_tool = first_non_empty(input, &["ToolName", "tool_name", "tool"])
-        .or_else(|| first_non_empty(input, &["toolSummary"]))
-        .unwrap_or("MCP tool");
-    let server = normalized_label_text::<128>("mcpServer", raw_server).ok()?;
-    let tool_label = normalized_label_text::<512>("toolLabel", raw_tool).ok()?;
-    Some(McpToolInfo { server, tool_label })
+    update
+        .get("title")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .and_then(classify_tool_name)
 }
 
 pub(super) fn structured_input_summary(
@@ -233,7 +218,9 @@ pub(super) fn structured_input_summary(
         )
         .map(str::to_owned),
         ToolCategory::Read
+        | ToolCategory::List
         | ToolCategory::Edit
+        | ToolCategory::Create
         | ToolCategory::Delete
         | ToolCategory::Move
         | ToolCategory::ImageView => {
@@ -274,6 +261,10 @@ pub(super) fn structured_input_summary(
                 "Query",
                 "query",
                 "toolSummary",
+                "Action",
+                "action",
+                "CronExpression",
+                "Prompt",
             ],
         )
         .map(str::to_owned)
