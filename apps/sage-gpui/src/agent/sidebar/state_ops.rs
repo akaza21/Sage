@@ -15,7 +15,7 @@ use super::actions::{create_chat_in_project, select_chat_in_project};
 use super::menus::{ChatActionTarget, ChatSubmenu, SidebarPopover};
 pub(super) use super::snapshot::SidebarSnapshot;
 use super::{AgentSidebar, MAX_RAIL_CHATS};
-use crate::popover::{ButtonBoundsCell, PopoverDismissRegistry, anchor_from_button_bounds};
+use crate::popover::{BoundsCell, PopoverDismissRegistry, anchor_from_button_bounds};
 use crate::shell::splitter::{SplitterDrag, SplitterKind};
 use crate::state::{DONE_TRAY_MAX_HEIGHT, DONE_TRAY_MIN_HEIGHT, prompt_open_project_folder};
 
@@ -174,41 +174,49 @@ impl AgentSidebar {
 
     pub(super) fn close_popover(&mut self, cx: &mut Context<Self>) {
         self.hovered_chat_id = None;
-        self.hovered_pr_chat_id = None;
-        if self.open_popover.take().is_some() {
-            cx.notify();
-        }
+        let _ = self.close_popover_if_open(cx);
     }
 
     pub(super) fn close_popover_if_open(&mut self, cx: &mut Context<Self>) -> bool {
         self.hovered_pr_chat_id = None;
-        if self.open_popover.take().is_some() {
+        let closed = self.open_popover.take().is_some();
+        if closed {
             cx.notify();
-            true
-        } else {
-            false
         }
+        closed
     }
 
     pub(super) fn clear_more_press_deferred(&mut self, cx: &mut Context<Self>) {
-        if self.more_press_chat_id.is_some() || self.more_press_project_id.is_some() {
-            let weak = cx.weak_entity();
-            cx.defer(move |cx| {
-                let _ = weak.update(cx, |sb, cx| {
-                    if sb.more_press_chat_id.take().is_some()
-                        | sb.more_press_project_id.take().is_some()
-                    {
-                        cx.notify();
-                    }
-                });
+        if self.more_press_chat_id.is_none() && self.more_press_project_id.is_none() {
+            return;
+        }
+        let weak = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = weak.update(cx, |sb, cx| {
+                if sb.more_press_chat_id.take().is_some()
+                    | sb.more_press_project_id.take().is_some()
+                {
+                    cx.notify();
+                }
             });
+        });
+    }
+
+    pub(super) fn clear_more_press_and_hover(&mut self, cx: &mut Context<Self>) {
+        let changed = self.more_press_chat_id.take().is_some()
+            | self.more_press_project_id.take().is_some()
+            | self.clear_hover_state()
+            | self.inbox_buckets.set_hovered(false)
+            | (self.open_popover.is_none() && self.inbox_buckets.reset());
+        if changed {
+            cx.notify();
         }
     }
 
     pub(super) fn toggle_chat_actions_menu(
         &mut self,
         target: ChatActionTarget,
-        bounds: &ButtonBoundsCell,
+        bounds: &BoundsCell,
         click_pos: gpui::Point<gpui::Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -234,7 +242,7 @@ impl AgentSidebar {
         &mut self,
         project_id: String,
         project_name: String,
-        bounds: &ButtonBoundsCell,
+        bounds: &BoundsCell,
         click_pos: gpui::Point<gpui::Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -307,19 +315,13 @@ impl AgentSidebar {
     }
 
     pub(super) fn dismiss_transient(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.open_popover.take().is_some() {
+        let closed = self.open_popover.take().is_some()
+            || self.renaming_chat.take().is_some()
+            || self.confirm_delete_chat.take().is_some();
+        if closed {
             cx.notify();
-            return true;
         }
-        if self.renaming_chat.take().is_some() {
-            cx.notify();
-            return true;
-        }
-        if self.confirm_delete_chat.take().is_some() {
-            cx.notify();
-            return true;
-        }
-        false
+        closed
     }
 
     pub(super) fn toggle_done_footer(&mut self, cx: &mut Context<Self>) {

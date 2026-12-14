@@ -12,7 +12,9 @@ use sage_domain::chat::AgentChatSplit;
 use sage_domain::harness::{HarnessBrand, HarnessDefinition};
 use sage_workbench_store::SidebarEnrichment;
 
-use crate::popover::{PopoverAnchor, place_button_popover, render_anchored_popover};
+use crate::popover::{
+    PopoverAnchor, PopoverPlacement, clamp_popover_rect, render_anchored_popover,
+};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
@@ -64,7 +66,7 @@ pub(super) struct PopoverRenderCtx<'a> {
     pub(super) narrow: bool,
     pub(super) viewport_w: f32,
     pub(super) viewport_h: f32,
-    pub(super) container_top_px: f32,
+    pub(super) container_origin: (f32, f32),
     pub(super) enrichment: SidebarEnrichment,
     pub(super) inbox_prefs: (&'static str, &'static str, &'static str, bool),
     pub(super) show_timestamps: bool,
@@ -134,15 +136,20 @@ pub(super) fn render_popover(
                 _ => 348.0,
             };
             let min_left = if ctx.narrow { 48.0 } else { 54.0 };
-            let (left_px, top_px) = place_button_popover(
-                *anchor,
-                menu_w,
-                menu_h,
-                ctx.viewport_w,
-                ctx.viewport_h,
-                ctx.container_top_px,
+            let placed = clamp_popover_rect(PopoverPlacement {
+                anchor: *anchor,
+                width: menu_w,
+                height: menu_h,
+                viewport_w: ctx.viewport_w,
+                viewport_h: ctx.viewport_h,
+                container_origin: ctx.container_origin,
                 min_left,
-            );
+                prefer_below: true,
+                center_horizontally: false,
+                gap_above: 4.0,
+                gap_below: 4.0,
+            });
+            let (left_px, top_px) = (placed.left, placed.top);
             let can_split = ctx
                 .proj_chat_counts
                 .get(&target.project_id)
@@ -185,15 +192,20 @@ pub(super) fn render_popover(
             anchor,
         } => {
             let min_left = if ctx.narrow { 48.0 } else { 54.0 };
-            let (left_px, top_px) = place_button_popover(
-                *anchor,
-                220.0,
-                180.0,
-                ctx.viewport_w,
-                ctx.viewport_h,
-                ctx.container_top_px,
+            let placed = clamp_popover_rect(PopoverPlacement {
+                anchor: *anchor,
+                width: 220.0,
+                height: 180.0,
+                viewport_w: ctx.viewport_w,
+                viewport_h: ctx.viewport_h,
+                container_origin: ctx.container_origin,
                 min_left,
-            );
+                prefer_below: true,
+                center_horizontally: false,
+                gap_above: 4.0,
+                gap_below: 4.0,
+            });
+            let (left_px, top_px) = (placed.left, placed.top);
             (
                 render_project_menu(
                     project_id,

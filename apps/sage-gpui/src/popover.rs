@@ -4,12 +4,13 @@
 //! Escape (independent of focus), item selection, window focus loss, or mode/chat/tab switch,
 //! and toggles cleanly when clicking the button that opened it.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Div, Global, InteractiveElement as _, IntoElement as _, KeyDownEvent,
+    AnyElement, App, Bounds, Div, Global, InteractiveElement as _, IntoElement as _, KeyDownEvent,
     MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, SharedString, Styled as _,
     Window, deferred, px,
 };
@@ -19,14 +20,15 @@ use sage_domain::chat::WorkbenchWindowMode;
 use crate::state::{ActiveOverlay, EditorRailTab, RightPaneLens, SidebarRailTab, WorkbenchState};
 use crate::theme::SagePalette;
 
-const TRIGGER_TOGGLE_GUARD: Duration = Duration::from_millis(400);
-const TRIGGER_TOGGLE_SLOP_PX: f32 = 8.0;
+const TRIGGER_TOGGLE_GUARD: Duration = Duration::from_millis(2_000);
+const TRIGGER_TOGGLE_SLOP_PX: f32 = 24.0;
+const EDGE_MARGIN_PX: f32 = 8.0;
 
 /// Window-space anchor for floating popovers and context menus.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum PopoverAnchor {
-    /// Trigger button rectangle in window coordinates; popover opens below/aligned and flips
-    /// to fit the viewport without ever covering its opening button.
+    /// Trigger element rectangle in window coordinates; popover opens below/above and flips
+    /// to fit the viewport without covering its opening button.
     Button {
         left: f32,
         top: f32,
@@ -37,35 +39,36 @@ pub enum PopoverAnchor {
     Cursor(f32, f32),
 }
 
-/// Captures a trigger element's painted window-space rectangle without creating a hitbox.
-pub type ButtonBoundsCell = std::rc::Rc<std::cell::Cell<Option<(f32, f32, f32, f32)>>>;
+/// Shared painted-bounds storage for triggers, surfaces, and viewports.
+pub type BoundsCell = Rc<Cell<Option<Bounds<Pixels>>>>;
 
-pub fn button_bounds_probe(cell: ButtonBoundsCell) -> impl gpui::IntoElement {
+/// Captures a parent container's painted window-space `Bounds<Pixels>` without creating a hitbox.
+/// Works for both `Rc<Cell<Bounds<Pixels>>>` and `Rc<Cell<Option<Bounds<Pixels>>>>`.
+pub fn bounds_tracker<T: From<Bounds<Pixels>> + 'static>(slot: Rc<Cell<T>>) -> AnyElement {
     gpui::canvas(
-        move |bounds, _, _| {
-            let l = f32::from(bounds.origin.x);
-            let t = f32::from(bounds.origin.y);
-            let r = l + f32::from(bounds.size.width);
-            let b = t + f32::from(bounds.size.height);
-            cell.set(Some((l, t, r, b)));
-        },
+        move |bounds, _, _| slot.set(T::from(bounds)),
         |_, _, _, _| {},
     )
     .absolute()
     .inset_0()
+    .into_any_element()
 }
 
 pub fn anchor_from_button_bounds(
-    cell: &ButtonBoundsCell,
+    cell: &BoundsCell,
     fallback_click: Point<Pixels>,
 ) -> PopoverAnchor {
     match cell.get() {
-        Some((left, top, right, bottom)) => PopoverAnchor::Button {
-            left,
-            top,
-            right,
-            bottom,
-        },
+        Some(bounds) => {
+            let left = f32::from(bounds.origin.x);
+            let top = f32::from(bounds.origin.y);
+            PopoverAnchor::Button {
+                left,
+                top,
+                right: left + f32::from(bounds.size.width),
+                bottom: top + f32::from(bounds.size.height),
+            }
+        }
         None => {
             let (x, y) = (f32::from(fallback_click.x), f32::from(fallback_click.y));
             PopoverAnchor::Button {
@@ -78,53 +81,96 @@ pub fn anchor_from_button_bounds(
     }
 }
 
-/// Computes `(left_px, top_px)` relative to a container whose top edge is `container_top_px`
-/// (e.g. `40.0` below the title bar) so a button-anchored popover opens below the button
-/// (or flips above if it would overflow vertically), stays inside viewport width, and never
-/// overlaps the button rectangle.
-pub fn place_button_popover(
-    anchor: PopoverAnchor,
-    menu_w: f32,
-    menu_h: f32,
-    viewport_w: f32,
-    viewport_h: f32,
-    container_top_px: f32,
-    min_left_px: f32,
-) -> (f32, f32) {
-    let container_h = (viewport_h - container_top_px).max(200.0);
-    let max_top = (container_h - menu_h - 8.0).max(8.0);
-    let max_left = (viewport_w - menu_w - 8.0).max(min_left_px);
-    match anchor {
+/// Viewport-clamped floating popover coordinates relative to its host container.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ClampedPopoverPos {
+    pub left: f32,
+    pub top: f32,
+    pub placed_below: bool,
+}
+
+/// Placement parameters for `clamp_popover_rect`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PopoverPlacement {
+    pub anchor: PopoverAnchor,
+    pub width: f32,
+    pub height: f32,
+    pub viewport_w: f32,
+    pub viewport_h: f32,
+    pub container_origin: (f32, f32),
+    pub min_left: f32,
+    pub prefer_below: bool,
+    pub center_horizontally: bool,
+    pub gap_above: f32,
+    pub gap_below: f32,
+}
+
+/// Clamps and flips a floating popover rectangle inside its host container and viewport bounds.
+pub fn clamp_popover_rect(spec: PopoverPlacement) -> ClampedPopoverPos {
+    let (origin_x, origin_y) = spec.container_origin;
+    let container_h = (spec.viewport_h - origin_y).max(spec.height + EDGE_MARGIN_PX * 2.0);
+    let max_top = (container_h - spec.height - EDGE_MARGIN_PX).max(EDGE_MARGIN_PX);
+    let max_left = (spec.viewport_w - origin_x - spec.width - EDGE_MARGIN_PX).max(spec.min_left);
+
+    match spec.anchor {
         PopoverAnchor::Button {
             left,
             top,
             right,
             bottom,
         } => {
-            let below_top = bottom + 4.0 - container_top_px;
-            let top_px = if below_top + menu_h + 8.0 <= container_h {
-                below_top.max(8.0)
+            let local_left = left - origin_x;
+            let local_right = right - origin_x;
+            let preferred_left = if spec.center_horizontally {
+                (local_left + local_right) * 0.5 - spec.width * 0.5
+            } else if local_left + spec.width + EDGE_MARGIN_PX <= spec.viewport_w - origin_x {
+                local_left
             } else {
-                let above_top = top - 4.0 - menu_h - container_top_px;
-                if above_top >= 8.0 {
-                    above_top
+                local_right - spec.width
+            };
+            let clamped_left = preferred_left.clamp(spec.min_left, max_left);
+            let above_top = top - spec.height - spec.gap_above - origin_y;
+            let below_top = bottom + spec.gap_below - origin_y;
+
+            if spec.prefer_below {
+                if below_top + spec.height + EDGE_MARGIN_PX <= container_h {
+                    ClampedPopoverPos {
+                        left: clamped_left,
+                        top: below_top.max(EDGE_MARGIN_PX),
+                        placed_below: true,
+                    }
+                } else if above_top >= EDGE_MARGIN_PX {
+                    ClampedPopoverPos {
+                        left: clamped_left,
+                        top: above_top.min(max_top),
+                        placed_below: false,
+                    }
                 } else {
-                    below_top.clamp(8.0, max_top)
+                    ClampedPopoverPos {
+                        left: clamped_left,
+                        top: below_top.clamp(EDGE_MARGIN_PX, max_top),
+                        placed_below: true,
+                    }
                 }
-            };
-            let preferred_left = if left + menu_w + 8.0 <= viewport_w {
-                left
+            } else if above_top >= EDGE_MARGIN_PX {
+                ClampedPopoverPos {
+                    left: clamped_left,
+                    top: above_top.min(max_top),
+                    placed_below: false,
+                }
             } else {
-                right - menu_w
-            };
-            let left_px = preferred_left.clamp(min_left_px, max_left);
-            (left_px, top_px)
+                ClampedPopoverPos {
+                    left: clamped_left,
+                    top: below_top.clamp(EDGE_MARGIN_PX, max_top),
+                    placed_below: true,
+                }
+            }
         }
-        PopoverAnchor::Cursor(ax, ay) => {
-            let top_px = (ay + 4.0 - container_top_px).clamp(8.0, max_top);
-            let left_px = (ax + 4.0).clamp(min_left_px, max_left);
-            (left_px, top_px)
-        }
+        PopoverAnchor::Cursor(ax, ay) => ClampedPopoverPos {
+            left: (ax + spec.gap_below - origin_x).clamp(spec.min_left, max_left),
+            top: (ay + spec.gap_below - origin_y).clamp(EDGE_MARGIN_PX, max_top),
+            placed_below: true,
+        },
     }
 }
 
@@ -222,11 +268,12 @@ impl PopoverDismissRegistry {
         if !cx.has_global::<Self>() {
             return false;
         }
-        let callbacks: Vec<DismissCallback> = {
-            let reg = cx.global_mut::<Self>();
-            reg.last_outside_dismiss = None;
-            reg.active.drain().map(|(_, cb)| cb).collect()
-        };
+        let callbacks: Vec<DismissCallback> = cx
+            .global_mut::<Self>()
+            .active
+            .drain()
+            .map(|(_, cb)| cb)
+            .collect();
         let mut any_closed = false;
         for cb in callbacks {
             if cb(cx) {

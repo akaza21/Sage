@@ -7,7 +7,7 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, Bounds, Entity, InteractiveElement as _, IntoElement, MouseButton,
     MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels, ScrollEvent, SharedString,
-    Styled as _, canvas, div, prelude::FluentBuilder as _, px,
+    Styled as _, div, prelude::FluentBuilder as _, px,
 };
 
 use super::zoom_pan::{ZoomPanState, render_zoom_controls, scroll_event_zoom_lines};
@@ -268,14 +268,7 @@ pub fn render_zoom_stage(
             });
         })
         .when_some(backdrop, |d, bg| d.child(bg))
-        .child(
-            canvas(
-                move |bounds, _, _| bounds_cell.set(Some(bounds)),
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .inset_0(),
-        )
+        .child(crate::popover::bounds_tracker(bounds_cell))
         .child(
             div()
                 .relative()

@@ -7,7 +7,7 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClipboardItem, Context, Entity,
     InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, SharedString,
-    Styled as _, Subscription, WeakEntity, Window, canvas, div, prelude::*, px,
+    Styled as _, Subscription, WeakEntity, Window, div, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::scroll::ScrollableElement as _;
@@ -240,10 +240,7 @@ pub(super) fn wrap_chat_scroll_with_selection_scope(
     let slot_tag = pane_ref.slot.tag();
     let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(slot_tag));
     let chat_key = chat_id.unwrap_or(DRAFT_CHAT_KEY).to_owned();
-    let bounds_slot = pane_ref.selection.body_bounds.clone();
-    let tracker = canvas(move |bounds, _, _| bounds_slot.set(bounds), |_, _, _, _| {})
-        .absolute()
-        .inset_0();
+    let tracker = crate::popover::bounds_tracker(pane_ref.selection.body_bounds.clone());
     let popover = pane_ref
         .selection
         .composer

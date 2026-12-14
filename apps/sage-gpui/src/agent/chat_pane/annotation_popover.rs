@@ -11,6 +11,8 @@ use gpui::{
 use gpui_component::{Icon, IconName, h_flex};
 
 use super::TextSelectionAnchor;
+pub use crate::popover::ClampedPopoverPos;
+use crate::popover::{PopoverAnchor, PopoverPlacement, clamp_popover_rect};
 use crate::theme::SagePalette;
 
 pub const SELECTION_POPOVER_WIDTH: f32 = 252.0;
@@ -18,14 +20,6 @@ pub const SELECTION_POPOVER_HEIGHT: f32 = 36.0;
 const EDGE_MARGIN_PX: f32 = 8.0;
 const ANCHOR_GAP_ABOVE_PX: f32 = 10.0;
 const ANCHOR_GAP_BELOW_PX: f32 = 12.0;
-
-/// Viewport-clamped floating pill coordinates.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ClampedPopoverPos {
-    pub left: f32,
-    pub top: f32,
-    pub placed_below: bool,
-}
 
 /// Clamps the floating selection pill inside `[8px, viewport - size - 8px]`, preferring placement
 /// above the highlight and flipping cleanly below if near the top edge.
@@ -35,25 +29,24 @@ pub fn clamp_selection_popover(
     viewport_w: f32,
     viewport_h: f32,
 ) -> ClampedPopoverPos {
-    let max_left = (viewport_w - SELECTION_POPOVER_WIDTH - EDGE_MARGIN_PX).max(EDGE_MARGIN_PX);
-    let left = (anchor_x - SELECTION_POPOVER_WIDTH * 0.5).clamp(EDGE_MARGIN_PX, max_left);
-
-    let max_top = (viewport_h - SELECTION_POPOVER_HEIGHT - EDGE_MARGIN_PX).max(EDGE_MARGIN_PX);
-    let above_top = anchor_y - SELECTION_POPOVER_HEIGHT - ANCHOR_GAP_ABOVE_PX;
-    if above_top >= EDGE_MARGIN_PX {
-        ClampedPopoverPos {
-            left,
-            top: above_top.min(max_top),
-            placed_below: false,
-        }
-    } else {
-        let below_top = (anchor_y + ANCHOR_GAP_BELOW_PX).clamp(EDGE_MARGIN_PX, max_top);
-        ClampedPopoverPos {
-            left,
-            top: below_top,
-            placed_below: true,
-        }
-    }
+    clamp_popover_rect(PopoverPlacement {
+        anchor: PopoverAnchor::Button {
+            left: anchor_x,
+            top: anchor_y,
+            right: anchor_x,
+            bottom: anchor_y,
+        },
+        width: SELECTION_POPOVER_WIDTH,
+        height: SELECTION_POPOVER_HEIGHT,
+        viewport_w,
+        viewport_h,
+        container_origin: (0.0, 0.0),
+        min_left: EDGE_MARGIN_PX,
+        prefer_below: false,
+        center_horizontally: true,
+        gap_above: ANCHOR_GAP_ABOVE_PX,
+        gap_below: ANCHOR_GAP_BELOW_PX,
+    })
 }
 
 pub type PopoverActionFn = Rc<dyn Fn(&mut Window, &mut App)>;

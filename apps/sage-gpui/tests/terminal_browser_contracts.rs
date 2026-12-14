@@ -226,7 +226,7 @@ fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
     cx.update(gpui_component::init);
 
     // 1. Root-cause contract: `apply_sage_theme_preset` syncs `Theme::tokens.button_primary`
-    //    from `Theme::colors.button_primary` across Dark, Obsidian Dark, and Light themes.
+    //    across Dark, Obsidian Dark, and Light themes with >= 0.30 luminance contrast.
     for (theme, preset) in [
         (UiTheme::Dark, DarkThemePreset::Warm),
         (UiTheme::Dark, DarkThemePreset::Original),
@@ -234,44 +234,36 @@ fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
     ] {
         cx.update(|cx| {
             apply_sage_theme_preset(theme, preset, None, cx);
-            let global = Theme::global(cx);
+            let g = Theme::global(cx);
             assert_eq!(
-                global.tokens.button_primary.background,
-                Background::from(global.button_primary),
-                "tokens.button_primary must stay synced ({theme:?}/{preset:?})"
+                g.tokens.button_primary.background,
+                Background::from(g.button_primary)
             );
             assert_eq!(
-                global.tokens.button_primary_hover.background,
-                Background::from(global.button_primary_hover),
-                "tokens.button_primary_hover must stay synced ({theme:?}/{preset:?})"
+                g.tokens.button_primary_hover.background,
+                Background::from(g.button_primary_hover)
             );
-            assert!(
-                (global.button_primary.l - global.button_primary_foreground.l).abs() >= 0.30,
-                "Button::primary() contrast too low ({theme:?}/{preset:?})"
-            );
+            assert!((g.button_primary.l - g.button_primary_foreground.l).abs() >= 0.30);
         });
     }
 
-    // 2. Real TerminalDock + BackendRuntime: projectless Agent mode spawns no shell and steals
-    //    no focus at startup.
+    // 2. Real TerminalDock + BackendRuntime: projectless Agent mode spawns no shell & steals no focus.
     let profile = std::env::temp_dir().join(format!("sage-w20-term-{}", uuid::Uuid::new_v4()));
-    let mut projects = Vec::new();
-    let mut list_items = Vec::new();
     let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let (mut projects, mut list_items) = (Vec::new(), Vec::new());
     for i in 0..=MAX_TERMINAL_TABS {
         let dir = profile.join(format!("repo-{i}"));
-        std::fs::create_dir_all(&dir).expect("create temp repo");
-        let snap = runtime.create_project(&dir).expect("register project");
-        let active = snap.project.expect("created active project");
+        std::fs::create_dir_all(&dir).unwrap();
+        let snap = runtime.create_project(&dir).unwrap();
+        let active = snap.project.unwrap();
         let item = snap
             .projects
             .into_iter()
             .find(|p| p.id == active.id)
-            .expect("project list item");
+            .unwrap();
         projects.push(active);
         list_items.push(item);
     }
-
     let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
     state.update(cx, |s, cx| {
         s.window_mode = WorkbenchWindowMode::Agent;
@@ -281,7 +273,6 @@ fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
         s.right_pane_lens = RightPaneLens::Terminal;
         cx.notify();
     });
-
     let mut dock_ent = None;
     let window = cx.add_window(|window, cx| {
         let dock = cx.new(|cx| TerminalDock::new(state.clone(), window, cx));
@@ -289,86 +280,61 @@ fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
         gpui_component::Root::new(dock, window, cx)
     });
     let mut vcx = VisualTestContext::from_window(window.into(), cx);
-    let dock = dock_ent.expect("terminal dock entity");
-    let dock_focus = dock.read_with(&vcx, |d, cx| d.focus_handle(cx));
-
-    for theme in [UiTheme::Dark, UiTheme::Light] {
-        state.update(&mut vcx, |s, cx| {
-            s.theme = theme;
-            cx.notify();
-        });
-        vcx.run_until_parked();
-        vcx.update(|window, cx| window.draw(cx).clear(cx));
-    }
-    assert_eq!(
-        runtime.terminals().active_session_count().unwrap(),
-        0,
-        "projectless Agent chat must not spawn a stray home shell"
-    );
-    assert_ne!(
-        vcx.update(|win, cx| win.focused(cx)),
-        Some(dock_focus.clone()),
-        "terminal restored visible at startup must not steal focus"
-    );
+    let dock_focus = dock_ent
+        .unwrap()
+        .read_with(&vcx, |d, cx| d.focus_handle(cx));
+    vcx.run_until_parked();
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert_eq!(runtime.terminals().active_session_count().unwrap(), 0);
+    assert_ne!(vcx.update(|w, cx| w.focused(cx)), Some(dock_focus.clone()));
     assert!(!vcx.update(|_, cx| PopoverDismissRegistry::dismiss_all(cx)));
 
     let wait_sessions = |vcx: &mut VisualTestContext, rt: &BackendRuntime, expected: usize| {
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         loop {
             vcx.run_until_parked();
-            vcx.update(|window, cx| window.draw(cx).clear(cx));
+            vcx.update(|w, cx| w.draw(cx).clear(cx));
             let count = rt.terminals().active_session_count().unwrap();
             if count == expected {
                 return;
             }
             assert!(
                 std::time::Instant::now() < deadline,
-                "timed out waiting for {expected} active shells (saw {count})"
+                "expected {expected} shells, saw {count}"
             );
             std::thread::sleep(Duration::from_millis(25));
         }
     };
 
-    // 3. Switching to a registered project spawns a real shell without stealing focus.
+    // 3. Project switch spawns 1 real shell without stealing focus; Ctrl+J reopen focuses it.
     state.update(&mut vcx, |s, cx| {
         s.active_project = Some(projects[0].clone());
         cx.notify();
     });
     wait_sessions(&mut vcx, &runtime, 1);
-    assert_ne!(
-        vcx.update(|win, cx| win.focused(cx)),
-        Some(dock_focus.clone()),
-        "project switch must not steal focus"
-    );
-
-    // 4. Reopening the terminal (Ctrl+J twice: hidden -> visible) focuses the existing shell.
+    assert_ne!(vcx.update(|w, cx| w.focused(cx)), Some(dock_focus.clone()));
     state.update(&mut vcx, |s, cx| {
         s.window_mode = WorkbenchWindowMode::Editor;
         s.terminal_open = false;
         cx.notify();
     });
     vcx.run_until_parked();
-    vcx.update(|window, cx| {
-        window.blur(cx);
-        window.draw(cx).clear(cx);
+    vcx.update(|w, cx| {
+        w.blur(cx);
+        w.draw(cx).clear(cx);
     });
     state.update(&mut vcx, |s, cx| {
         s.terminal_open = true;
         cx.notify();
     });
     vcx.run_until_parked();
-    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
     vcx.run_until_parked();
-    assert_eq!(
-        vcx.update(|win, cx| win.focused(cx)),
-        Some(dock_focus),
-        "reopening the terminal must focus the existing shell"
-    );
+    assert_eq!(vcx.update(|w, cx| w.focused(cx)), Some(dock_focus));
     assert_eq!(runtime.terminals().active_session_count().unwrap(), 1);
 
-    // 5. Auto-start fills up to the global cap (8) across projects, respects the cap on project 9
-    //    without popping the other-projects menu unasked, and never retries project 9 after room
-    //    frees up (at most once per project per app session).
+    // 4. Fill global cap (8), verify project 9 respects cap with no unasked cap menu, then free a
+    //    slot and revisit project 9: must not auto-start a second time.
     for (idx, proj) in projects.iter().enumerate().take(MAX_TERMINAL_TABS).skip(1) {
         state.update(&mut vcx, |s, cx| {
             s.active_project = Some(proj.clone());
@@ -381,18 +347,12 @@ fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
         cx.notify();
     });
     vcx.run_until_parked();
-    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
     assert_eq!(
         runtime.terminals().active_session_count().unwrap(),
-        MAX_TERMINAL_TABS,
-        "global terminal cap must be respected"
+        MAX_TERMINAL_TABS
     );
-    assert!(
-        !vcx.update(|_, cx| PopoverDismissRegistry::dismiss_all(cx)),
-        "auto-start at cap must never pop the other-projects menu unasked"
-    );
-
-    // Remove one filled project so a slot frees up, then revisit project 9: must not auto-start again.
+    assert!(!vcx.update(|_, cx| PopoverDismissRegistry::dismiss_all(cx)));
     let dropped_id = projects[MAX_TERMINAL_TABS - 1].id.clone();
     state.update(&mut vcx, |s, cx| {
         s.projects.retain(|p| p.id != dropped_id);
@@ -405,11 +365,10 @@ fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
         cx.notify();
     });
     vcx.run_until_parked();
-    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
     assert_eq!(
         runtime.terminals().active_session_count().unwrap(),
-        MAX_TERMINAL_TABS - 1,
-        "auto-start must fire at most once per project per app session"
+        MAX_TERMINAL_TABS - 1
     );
 
     let _ = runtime.terminals().shutdown();

@@ -359,7 +359,7 @@ pub(super) fn render_row_more_button(
     palette: SagePalette,
     cx: &mut Context<AgentSidebar>,
 ) -> impl IntoElement {
-    let bounds_cell = crate::popover::ButtonBoundsCell::default();
+    let bounds_cell = crate::popover::BoundsCell::default();
     let press_cid = chat_id.to_owned();
     let dbg_btn_id = format!("act-{scope}-{chat_id}");
     div()
@@ -382,7 +382,7 @@ pub(super) fn render_row_more_button(
                 this.hovered_chat_id = Some(press_cid.clone());
             }),
         )
-        .child(crate::popover::button_bounds_probe(bounds_cell.clone()))
+        .child(crate::popover::bounds_tracker(bounds_cell.clone()))
         .child(
             Button::new(SharedString::from(format!("act-{scope}-{chat_id}")))
                 .ghost()

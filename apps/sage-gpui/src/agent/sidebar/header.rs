@@ -247,7 +247,7 @@ impl AgentSidebar {
         );
         let more_pressed = self.more_press_project_id.as_deref() == Some(project.id.as_str());
         let show_actions = is_hovered || menu_open || more_pressed;
-        let proj_bounds = crate::popover::ButtonBoundsCell::default();
+        let proj_bounds = crate::popover::BoundsCell::default();
         let press_pid = project.id.clone();
 
         h_flex()
@@ -330,18 +330,18 @@ impl AgentSidebar {
                         .items_center()
                         .gap(px(1.0))
                         .flex_shrink_0()
-                        .on_mouse_down(
-                            gpui::MouseButton::Left,
-                            cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.more_press_project_id = Some(press_pid.clone());
-                                this.hovered_project_id = Some(press_pid.clone());
-                            }),
-                        )
                         .child(
                             div()
                                 .relative()
-                                .child(crate::popover::button_bounds_probe(proj_bounds.clone()))
+                                .on_mouse_down(
+                                    gpui::MouseButton::Left,
+                                    cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.more_press_project_id = Some(press_pid.clone());
+                                        this.hovered_project_id = Some(press_pid.clone());
+                                    }),
+                                )
+                                .child(crate::popover::bounds_tracker(proj_bounds.clone()))
                                 .child(
                                     Button::new(SharedString::from(format!(
                                         "sb-pmenu-{}",

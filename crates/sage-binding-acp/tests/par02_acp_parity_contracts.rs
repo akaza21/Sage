@@ -527,61 +527,44 @@ fn opencode_acp_fixture_parity_and_edge_contracts() {
 fn pending_write_budget_rejection_and_eviction_release_contract() {
     let temp = TempDir::new();
     let mapper = temp_mapper(temp.path());
-    let mut tr = StandardAcpTranslator::new(profile_for("opencode").unwrap(), "s-budget").unwrap();
-    tr.begin_prompt("p-budget").unwrap();
-    let big_body = "x".repeat(220 * 1024);
-
-    // 1. Fill ~880 KiB of the 1 MiB pending-write budget across 4 tools declined via permission
-    //    (terminal in the ledger without running finalize_write_create).
-    for i in 0..4 {
-        let id = format!("w-hold-{i}");
-        let file = temp.path().join(format!("hold-{i}.txt"));
+    let mut tr = StandardAcpTranslator::new(profile_for("opencode").unwrap(), "s-b").unwrap();
+    tr.begin_prompt("p-b").unwrap();
+    let big = "x".repeat(220 * 1024);
+    let send = |tr: &mut StandardAcpTranslator, update: Value| {
         tr.translate_notification_value(
-            json!({"method":"session/update","params":{"sessionId":"s-budget","update":{
-                "sessionUpdate":"tool_call","toolCallId":id,"title":"write","kind":"edit","status":"in_progress",
-                "rawInput":{"filePath":file.to_str().unwrap(),"content":big_body}
-            }}}),
+            json!({"method":"session/update","params":{"sessionId":"s-b","update":update}}),
             &mapper,
         )
-        .unwrap();
-        let req_id = format!("perm-{i}");
-        tr.translate_permission_request_value(json!({
-            "id": req_id, "method": "session/request_permission",
-            "params": {"sessionId":"s-budget","toolCall":{"toolCallId":id,"title":"write","kind":"edit"},"options":[{"optionId":"deny","name":"Deny","kind":"reject_once"}]}
-        }))
-        .unwrap();
-        tr.permission_decline_committed(&req_id).unwrap();
+        .unwrap()
+    };
+
+    // 1. Fill ~880 KiB across 4 declined writes (terminal in ledger, holding pending bytes).
+    for i in 0..4 {
+        let (id, req) = (format!("w-{i}"), format!("perm-{i}"));
+        let p = temp.path().join(format!("hold-{i}.txt"));
+        send(
+            &mut tr,
+            json!({"sessionUpdate":"tool_call","toolCallId":id,"title":"write","kind":"edit","status":"in_progress","rawInput":{"filePath":p.to_str().unwrap(),"content":big}}),
+        );
+        tr.translate_permission_request_value(json!({"id":req,"method":"session/request_permission","params":{"sessionId":"s-b","toolCall":{"toolCallId":id,"title":"write","kind":"edit"},"options":[{"optionId":"deny","name":"Deny","kind":"reject_once"}]}})).unwrap();
+        tr.permission_decline_committed(&req).unwrap();
     }
 
-    // 2. A 5th 220 KiB write exceeds the 1 MiB cap -> rejected; subsequent small updates and
-    //    completion must NOT re-buffer or synthesize a created diff.
-    let rej_file = temp.path().join("rejected.txt");
-    fs::write(&rej_file, "tiny retry").unwrap();
-    tr.translate_notification_value(
-        json!({"method":"session/update","params":{"sessionId":"s-budget","update":{
-            "sessionUpdate":"tool_call","toolCallId":"w-rej","title":"write","kind":"edit","status":"in_progress",
-            "rawInput":{"filePath":rej_file.to_str().unwrap(),"content":big_body}
-        }}}),
-        &mapper,
-    )
-    .unwrap();
-    tr.translate_notification_value(
-        json!({"method":"session/update","params":{"sessionId":"s-budget","update":{
-            "sessionUpdate":"tool_call_update","toolCallId":"w-rej","status":"in_progress",
-            "rawInput":{"filePath":rej_file.to_str().unwrap(),"content":"tiny retry"}
-        }}}),
-        &mapper,
-    )
-    .unwrap();
-    let rej_done = tr
-        .translate_notification_value(
-            json!({"method":"session/update","params":{"sessionId":"s-budget","update":{
-                "sessionUpdate":"tool_call_update","toolCallId":"w-rej","status":"completed",
-                "rawOutput":{"metadata":{"exists":false}}
-            }}}),
-            &mapper,
-        )
-        .unwrap();
+    // 2. 5th 220 KiB write exceeds 1 MiB cap -> rejected; small follow-up must not synthesize a diff.
+    let rej = temp.path().join("rejected.txt");
+    fs::write(&rej, "tiny").unwrap();
+    send(
+        &mut tr,
+        json!({"sessionUpdate":"tool_call","toolCallId":"w-rej","title":"write","kind":"edit","status":"in_progress","rawInput":{"filePath":rej.to_str().unwrap(),"content":big}}),
+    );
+    send(
+        &mut tr,
+        json!({"sessionUpdate":"tool_call_update","toolCallId":"w-rej","status":"in_progress","rawInput":{"filePath":rej.to_str().unwrap(),"content":"tiny"}}),
+    );
+    let rej_done = send(
+        &mut tr,
+        json!({"sessionUpdate":"tool_call_update","toolCallId":"w-rej","status":"completed","rawOutput":{"metadata":{"exists":false}}}),
+    );
     assert!(!rej_done.iter().any(|e| matches!(
         e,
         AdapterEvent::Item {
@@ -590,46 +573,22 @@ fn pending_write_budget_rejection_and_eviction_release_contract() {
         }
     )));
 
-    // 3. Push 512 completed tools to evict the 4 held writes and release their 880 KiB budget.
+    // 3. Evict the 4 held writes (512-tool ledger cap) to release their 880 KiB, then write 220 KiB.
     for i in 0..512 {
-        tr.translate_notification_value(
-            json!({"method":"session/update","params":{"sessionId":"s-budget","update":{
-                "sessionUpdate":"tool_call","toolCallId":format!("fill-{i}"),"title":"read","kind":"read","status":"completed"
-            }}}),
-            &mapper,
-        )
-        .unwrap();
+        send(
+            &mut tr,
+            json!({"sessionUpdate":"tool_call","toolCallId":format!("f-{i}"),"title":"read","kind":"read","status":"completed"}),
+        );
     }
-
-    // 4. After eviction frees the budget, a new 220 KiB write buffers and synthesizes its Created diff.
-    let ok_file = temp.path().join("after-evict.txt");
-    fs::write(&ok_file, &big_body).unwrap();
-    tr.translate_notification_value(
-        json!({"method":"session/update","params":{"sessionId":"s-budget","update":{
-            "sessionUpdate":"tool_call","toolCallId":"w-ok","title":"write","kind":"edit","status":"in_progress",
-            "rawInput":{"filePath":ok_file.to_str().unwrap(),"content":big_body}
-        }}}),
-        &mapper,
-    )
-    .unwrap();
-    let ok_done = tr
-        .translate_notification_value(
-            json!({"method":"session/update","params":{"sessionId":"s-budget","update":{
-                "sessionUpdate":"tool_call_update","toolCallId":"w-ok","status":"completed",
-                "rawOutput":{"metadata":{"exists":false}}
-            }}}),
-            &mapper,
-        )
-        .unwrap();
-    assert!(ok_done.iter().any(|e| matches!(
-        e,
-        AdapterEvent::Item {
-            payload: NormalizedPayload::FileChangeDiff {
-                resource: SafeResourceLocation::Resource { resource },
-                operation: FileChangeOperation::Created,
-                ..
-            },
-            ..
-        } if resource.relative_path.as_str() == "after-evict.txt"
-    )));
+    let ok = temp.path().join("after-evict.txt");
+    fs::write(&ok, &big).unwrap();
+    send(
+        &mut tr,
+        json!({"sessionUpdate":"tool_call","toolCallId":"w-ok","title":"write","kind":"edit","status":"in_progress","rawInput":{"filePath":ok.to_str().unwrap(),"content":big}}),
+    );
+    let ok_done = send(
+        &mut tr,
+        json!({"sessionUpdate":"tool_call_update","toolCallId":"w-ok","status":"completed","rawOutput":{"metadata":{"exists":false}}}),
+    );
+    assert!(ok_done.iter().any(|e| matches!(e, AdapterEvent::Item { payload: NormalizedPayload::FileChangeDiff { resource: SafeResourceLocation::Resource { resource }, operation: FileChangeOperation::Created, .. }, .. } if resource.relative_path.as_str() == "after-evict.txt")));
 }

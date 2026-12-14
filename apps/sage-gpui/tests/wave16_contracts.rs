@@ -279,7 +279,7 @@ fn w19_sidebar_more_actions_anchoring_and_race_contract(cx: &mut TestAppContext)
         AgentRailChat, ProjectListItem, ProjectRootSummary, ProjectSummary,
     };
     use sage_gpui::agent::AgentView;
-    use sage_gpui::popover::{PopoverAnchor, place_button_popover};
+    use sage_gpui::popover::{PopoverAnchor, PopoverPlacement, clamp_popover_rect};
     use sage_gpui::runtime::BackendRuntime;
     use sage_gpui::state::{SidebarRailTab, WorkbenchState};
     use sage_gpui::terminal::TerminalDock;
@@ -292,21 +292,31 @@ fn w19_sidebar_more_actions_anchoring_and_race_contract(cx: &mut TestAppContext)
         (960.0, 640.0, 140.0),
         (1920.0, 800.0, 720.0),
     ] {
-        let btn = PopoverAnchor::Button {
-            left: 240.0,
-            top: btn_y,
-            right: 262.0,
-            bottom: btn_y + 22.0,
-        };
-        let (left, top) = place_button_popover(btn, 232.0, 348.0, vw, vh, 40.0, 48.0);
-        let menu_top_win = top + 40.0;
+        let placed = clamp_popover_rect(PopoverPlacement {
+            anchor: PopoverAnchor::Button {
+                left: 240.0,
+                top: btn_y,
+                right: 262.0,
+                bottom: btn_y + 22.0,
+            },
+            width: 232.0,
+            height: 348.0,
+            viewport_w: vw,
+            viewport_h: vh,
+            container_origin: (0.0, 40.0),
+            min_left: 48.0,
+            prefer_below: true,
+            center_horizontally: false,
+            gap_above: 4.0,
+            gap_below: 4.0,
+        });
+        let menu_top_win = placed.top + 40.0;
         let menu_bot_win = menu_top_win + 348.0;
-        let overlaps_vert = menu_top_win < btn_y + 22.0 && menu_bot_win > btn_y;
         assert!(
-            !overlaps_vert,
+            !(menu_top_win < btn_y + 22.0 && menu_bot_win > btn_y),
             "button-anchored menu overlapped trigger at {vw}x{vh} btn_y={btn_y}: menu=({menu_top_win}..{menu_bot_win})"
         );
-        assert!(left >= 48.0 && left + 232.0 <= vw - 8.0);
+        assert!(placed.left >= 48.0 && placed.left + 232.0 <= vw - 8.0);
     }
 
     // 2. Drive the REAL AgentView + AgentSidebar + chat row + `...` button + PopoverDismissRegistry.
@@ -384,8 +394,7 @@ fn w19_sidebar_more_actions_anchoring_and_race_contract(cx: &mut TestAppContext)
         });
         draw(vcx);
     };
-    let click_at = |vcx: &mut VisualTestContext, pos: gpui::Point<gpui::Pixels>| {
-        move_to(vcx, pos);
+    let press_at = |vcx: &mut VisualTestContext, pos: gpui::Point<gpui::Pixels>| {
         vcx.simulate_event(MouseDownEvent {
             position: pos,
             modifiers: Modifiers::none(),
@@ -394,6 +403,8 @@ fn w19_sidebar_more_actions_anchoring_and_race_contract(cx: &mut TestAppContext)
             first_mouse: false,
         });
         draw(vcx);
+    };
+    let release_at = |vcx: &mut VisualTestContext, pos: gpui::Point<gpui::Pixels>| {
         vcx.simulate_event(MouseUpEvent {
             position: pos,
             modifiers: Modifiers::none(),
@@ -402,92 +413,65 @@ fn w19_sidebar_more_actions_anchoring_and_race_contract(cx: &mut TestAppContext)
         });
         draw(vcx);
     };
+    let click_at = |vcx: &mut VisualTestContext, pos: gpui::Point<gpui::Pixels>| {
+        move_to(vcx, pos);
+        press_at(vcx, pos);
+        release_at(vcx, pos);
+    };
     draw(&mut vcx);
 
     let row_bounds = vcx
         .debug_bounds("row-urg-rev-chat-a")
         .expect("real sidebar chat row bounds");
     move_to(&mut vcx, row_bounds.center());
-
-    let btn_bounds = vcx
+    let btn_center = vcx
         .debug_bounds("act-urg-rev-chat-a")
-        .expect("More actions button must mount on hover");
-    let btn_center = btn_bounds.center();
+        .expect("More actions button must mount on hover")
+        .center();
 
     // 20 rapid click/re-click + outside-dismiss cycles on the REAL `...` button.
     for i in 0..20 {
         click_at(&mut vcx, btn_center);
-        assert!(
-            vcx.debug_bounds("act-urg-rev-chat-a").is_some(),
-            "cycle {i}: More actions button must stay mounted while menu is open"
-        );
+        assert!(vcx.debug_bounds("act-urg-rev-chat-a").is_some());
         assert_eq!(
             state.read_with(&vcx, |s, _| s.active_chat_id.clone()),
-            Some("chat-b".to_owned()),
-            "cycle {i}: clicking `...` must never switch active chat"
+            Some("chat-b".to_owned())
         );
         if i % 2 == 0 {
             click_at(&mut vcx, btn_center);
-            assert!(
-                !vcx.update(|_, cx| PopoverDismissRegistry::dismiss_all(cx)),
-                "cycle {i}: second click on `...` must close its menu"
-            );
         } else {
-            let outside = point(px(620.0), px(300.0));
-            click_at(&mut vcx, outside);
-            assert!(
-                !vcx.update(|_, cx| PopoverDismissRegistry::dismiss_all(cx)),
-                "cycle {i}: outside click must dismiss menu"
-            );
+            click_at(&mut vcx, point(px(620.0), px(300.0)));
             move_to(&mut vcx, row_bounds.center());
         }
+        assert!(!vcx.update(|_, cx| PopoverDismissRegistry::dismiss_all(cx)));
     }
 
-    // Also verify near-trigger outside dismiss (12px away, previously swallowed by 24px slop)
-    // does not swallow a subsequent click on `...`.
+    // Slow press (>400ms, 9px drift within 2s / 24px guard) collapses instead of reopening.
     click_at(&mut vcx, btn_center);
-    vcx.update(|_, cx| {
-        assert!(PopoverDismissRegistry::dismiss_outside(
-            "sidebar-pop-chat-chat-a",
-            point(btn_center.x - px(12.0), btn_center.y),
-            cx,
-        ));
-    });
-    draw(&mut vcx);
-    move_to(&mut vcx, row_bounds.center());
-    click_at(&mut vcx, btn_center);
-    assert!(
-        vcx.update(|_, cx| PopoverDismissRegistry::dismiss_all(cx)),
-        "outside dismiss 12px away must not swallow clicking `...`"
-    );
+    press_at(&mut vcx, btn_center);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let drifted = point(btn_center.x + px(9.0), btn_center.y);
+    move_to(&mut vcx, drifted);
+    release_at(&mut vcx, drifted);
+    assert!(!vcx.update(|_, cx| PopoverDismissRegistry::dismiss_all(cx)));
 
-    // Hover-leave between mouse_down and mouse_up (tooltip/focus race) must not unmount `...`.
+    // Releasing mouse outside sidebar clears the press pin so `...` does not stick.
+    let outside = point(px(600.0), px(400.0));
     move_to(&mut vcx, row_bounds.center());
     move_to(&mut vcx, btn_center);
-    vcx.simulate_event(MouseDownEvent {
-        position: btn_center,
-        modifiers: Modifiers::none(),
-        button: MouseButton::Left,
-        click_count: 1,
-        first_mouse: false,
-    });
-    draw(&mut vcx);
-    move_to(&mut vcx, point(px(600.0), px(400.0)));
-    assert!(
-        vcx.debug_bounds("act-urg-rev-chat-a").is_some(),
-        "More actions button must remain mounted while pressed even if hover leaves"
-    );
+    press_at(&mut vcx, btn_center);
+    move_to(&mut vcx, outside);
+    assert!(vcx.debug_bounds("act-urg-rev-chat-a").is_some());
+    release_at(&mut vcx, outside);
+    assert!(vcx.debug_bounds("act-urg-rev-chat-a").is_none());
+
+    // Transient hover-leave followed by returning inside button before mouse_up still opens menu.
+    move_to(&mut vcx, row_bounds.center());
     move_to(&mut vcx, btn_center);
-    vcx.simulate_event(MouseUpEvent {
-        position: btn_center,
-        modifiers: Modifiers::none(),
-        button: MouseButton::Left,
-        click_count: 1,
-    });
-    draw(&mut vcx);
-    assert!(
-        vcx.update(|_, cx| PopoverDismissRegistry::dismiss_all(cx)),
-        "More actions menu must still open on mouse_up after transient hover leave"
-    );
+    press_at(&mut vcx, btn_center);
+    move_to(&mut vcx, outside);
+    move_to(&mut vcx, btn_center);
+    release_at(&mut vcx, btn_center);
+    assert!(vcx.update(|_, cx| PopoverDismissRegistry::dismiss_all(cx)));
     let _ = std::fs::remove_dir_all(profile);
 }

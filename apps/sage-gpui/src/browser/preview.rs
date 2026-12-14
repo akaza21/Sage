@@ -3,7 +3,7 @@
 use gpui::{
     AnyElement, Bounds, Context, ImageSource, InteractiveElement, IntoElement, KeyDownEvent,
     MouseButton, MouseDownEvent, ObjectFit, ParentElement, Pixels, Point, ScrollDelta, ScrollEvent,
-    SharedString, Styled, StyledImage as _, canvas, div, img, prelude::FluentBuilder as _, px,
+    SharedString, Styled, StyledImage as _, div, img, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _,
@@ -78,14 +78,7 @@ pub(super) fn render_preview_surface(
         .when(pane.annotate_active, |el| {
             el.border_t_1().border_color(p.accent)
         })
-        .child(
-            canvas(
-                move |bounds, _, _| surface_bounds.set(Some(bounds)),
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .inset_0(),
-        );
+        .child(crate::popover::bounds_tracker(surface_bounds));
     if matches!(pane.surface, EngineSurface::Live(_)) {
         base.child(content).into_any_element()
     } else {
@@ -163,14 +156,7 @@ fn render_live_frame(
                         this.dispatch_scroll(x, y, dx, dy, cx);
                     }
                 }))
-                .child(
-                    canvas(
-                        move |bounds, _, _| bounds_cell.set(Some(bounds)),
-                        |_, _, _, _| {},
-                    )
-                    .absolute()
-                    .inset_0(),
-                )
+                .child(crate::popover::bounds_tracker(bounds_cell))
                 .child(
                     img(ImageSource::Render(frame.image.clone()))
                         .size_full()

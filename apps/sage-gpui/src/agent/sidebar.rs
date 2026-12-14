@@ -69,7 +69,7 @@ pub(super) struct AgentSidebar {
     pub(super) hovered_project_id: Option<String>,
     pub(super) more_press_chat_id: Option<String>,
     pub(super) more_press_project_id: Option<String>,
-    sidebar_origin: crate::popover::ButtonBoundsCell,
+    sidebar_origin: crate::popover::BoundsCell,
     pub(super) hovered_usage_brand: Option<HarnessBrand>,
     pub(super) dismissed_hover_brand: Option<HarnessBrand>,
     pub(super) expanded_projects: HashSet<String>,
@@ -133,6 +133,11 @@ impl AgentSidebar {
                     this.commit_rename(cx);
                 }
             }),
+            cx.observe_window_activation(window, |this, window, cx| {
+                if !window.is_window_active() {
+                    this.clear_more_press_and_hover(cx);
+                }
+            }),
         ];
 
         let mut this = Self {
@@ -147,7 +152,7 @@ impl AgentSidebar {
             hovered_project_id: None,
             more_press_chat_id: None,
             more_press_project_id: None,
-            sidebar_origin: crate::popover::ButtonBoundsCell::default(),
+            sidebar_origin: crate::popover::BoundsCell::default(),
             hovered_usage_brand: None,
             dismissed_hover_brand: None,
             expanded_projects: HashSet::new(),
@@ -216,9 +221,7 @@ impl Render for AgentSidebar {
             .relative()
             .bg(snap.palette.window)
             .track_focus(&self.focus_handle)
-            .child(crate::popover::button_bounds_probe(
-                self.sidebar_origin.clone(),
-            ))
+            .child(crate::popover::bounds_tracker(self.sidebar_origin.clone()))
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                 if !*hovered
                     && this.more_press_chat_id.is_none()
@@ -231,6 +234,12 @@ impl Render for AgentSidebar {
             .capture_any_mouse_up(cx.listener(|this, _, _, cx| {
                 this.clear_more_press_deferred(cx);
             }))
+            .on_mouse_up_out(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.clear_more_press_and_hover(cx);
+                }),
+            )
             .on_drag_move::<SplitterDrag>(cx.listener(|this, ev, _, cx| {
                 this.handle_done_tray_drag(ev, cx);
             }))
@@ -361,13 +370,14 @@ impl Render for AgentSidebar {
                 .iter()
                 .map(|p| (p.id.clone(), p.rail_chats.len()))
                 .collect();
-            let (_, container_top_px, _, _) =
-                self.sidebar_origin.get().unwrap_or((0.0, 40.0, 0.0, 0.0));
+            let container_origin = self.sidebar_origin.get().map_or((0.0, 40.0), |b| {
+                (f32::from(b.origin.x), f32::from(b.origin.y))
+            });
             let ctx = PopoverRenderCtx {
                 narrow,
                 viewport_w: f32::from(window.viewport_size().width),
                 viewport_h: f32::from(window.viewport_size().height),
-                container_top_px,
+                container_origin,
                 enrichment: snap.enrichment,
                 inbox_prefs: snap.inbox_prefs,
                 show_timestamps: snap.show_timestamps,

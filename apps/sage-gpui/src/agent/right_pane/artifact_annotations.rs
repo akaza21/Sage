@@ -7,7 +7,7 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Entity, InteractiveElement as _,
     IntoElement, MouseButton, ParentElement as _, Pixels, Styled as _, Task, WeakEntity, Window,
-    canvas, div, px,
+    div, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::scroll::ScrollableElement as _;
@@ -85,12 +85,7 @@ impl ArtifactAnnotationsState {
     }
 }
 
-pub(super) fn bounds_tracker(slot: Rc<Cell<Bounds<Pixels>>>) -> AnyElement {
-    canvas(move |bounds, _, _| slot.set(bounds), |_, _, _, _| {})
-        .absolute()
-        .inset_0()
-        .into_any_element()
-}
+pub(super) use crate::popover::bounds_tracker;
 
 fn local_anchor(capture: &SelectionCapture, bounds: Bounds<Pixels>) -> (f32, f32, f32, f32) {
     let (bw, bh) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
