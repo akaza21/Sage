@@ -15,7 +15,7 @@
     "check": "cargo fmt --all -- --check && cargo clippy --workspace --all-targets && npm run check:policy"
   },
   "devDependencies": {
-    "prettier": "3.9.6",
+    "prettier": "3.10.2",
     "typescript": "6.0.3"
   },
   "engines": {
