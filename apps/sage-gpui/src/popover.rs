@@ -19,8 +19,114 @@ use sage_domain::chat::WorkbenchWindowMode;
 use crate::state::{ActiveOverlay, EditorRailTab, RightPaneLens, SidebarRailTab, WorkbenchState};
 use crate::theme::SagePalette;
 
-const TRIGGER_TOGGLE_GUARD: Duration = Duration::from_secs(2);
-const TRIGGER_TOGGLE_SLOP_PX: f32 = 24.0;
+const TRIGGER_TOGGLE_GUARD: Duration = Duration::from_millis(400);
+const TRIGGER_TOGGLE_SLOP_PX: f32 = 8.0;
+
+/// Window-space anchor for floating popovers and context menus.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PopoverAnchor {
+    /// Trigger button rectangle in window coordinates; popover opens below/aligned and flips
+    /// to fit the viewport without ever covering its opening button.
+    Button {
+        left: f32,
+        top: f32,
+        right: f32,
+        bottom: f32,
+    },
+    /// Right-click context menu cursor position in window coordinates.
+    Cursor(f32, f32),
+}
+
+/// Captures a trigger element's painted window-space rectangle without creating a hitbox.
+pub type ButtonBoundsCell = std::rc::Rc<std::cell::Cell<Option<(f32, f32, f32, f32)>>>;
+
+pub fn button_bounds_probe(cell: ButtonBoundsCell) -> impl gpui::IntoElement {
+    gpui::canvas(
+        move |bounds, _, _| {
+            let l = f32::from(bounds.origin.x);
+            let t = f32::from(bounds.origin.y);
+            let r = l + f32::from(bounds.size.width);
+            let b = t + f32::from(bounds.size.height);
+            cell.set(Some((l, t, r, b)));
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
+}
+
+pub fn anchor_from_button_bounds(
+    cell: &ButtonBoundsCell,
+    fallback_click: Point<Pixels>,
+) -> PopoverAnchor {
+    match cell.get() {
+        Some((left, top, right, bottom)) => PopoverAnchor::Button {
+            left,
+            top,
+            right,
+            bottom,
+        },
+        None => {
+            let (x, y) = (f32::from(fallback_click.x), f32::from(fallback_click.y));
+            PopoverAnchor::Button {
+                left: x - 11.0,
+                top: y - 11.0,
+                right: x + 11.0,
+                bottom: y + 11.0,
+            }
+        }
+    }
+}
+
+/// Computes `(left_px, top_px)` relative to a container whose top edge is `container_top_px`
+/// (e.g. `40.0` below the title bar) so a button-anchored popover opens below the button
+/// (or flips above if it would overflow vertically), stays inside viewport width, and never
+/// overlaps the button rectangle.
+pub fn place_button_popover(
+    anchor: PopoverAnchor,
+    menu_w: f32,
+    menu_h: f32,
+    viewport_w: f32,
+    viewport_h: f32,
+    container_top_px: f32,
+    min_left_px: f32,
+) -> (f32, f32) {
+    let container_h = (viewport_h - container_top_px).max(200.0);
+    let max_top = (container_h - menu_h - 8.0).max(8.0);
+    let max_left = (viewport_w - menu_w - 8.0).max(min_left_px);
+    match anchor {
+        PopoverAnchor::Button {
+            left,
+            top,
+            right,
+            bottom,
+        } => {
+            let below_top = bottom + 4.0 - container_top_px;
+            let top_px = if below_top + menu_h + 8.0 <= container_h {
+                below_top.max(8.0)
+            } else {
+                let above_top = top - 4.0 - menu_h - container_top_px;
+                if above_top >= 8.0 {
+                    above_top
+                } else {
+                    below_top.clamp(8.0, max_top)
+                }
+            };
+            let preferred_left = if left + menu_w + 8.0 <= viewport_w {
+                left
+            } else {
+                right - menu_w
+            };
+            let left_px = preferred_left.clamp(min_left_px, max_left);
+            (left_px, top_px)
+        }
+        PopoverAnchor::Cursor(ax, ay) => {
+            let top_px = (ay + 4.0 - container_top_px).clamp(8.0, max_top);
+            let left_px = (ax + 4.0).clamp(min_left_px, max_left);
+            (left_px, top_px)
+        }
+    }
+}
 
 type DismissCallback = Rc<dyn Fn(&mut App) -> bool>;
 
@@ -116,12 +222,11 @@ impl PopoverDismissRegistry {
         if !cx.has_global::<Self>() {
             return false;
         }
-        let callbacks: Vec<DismissCallback> = cx
-            .global_mut::<Self>()
-            .active
-            .drain()
-            .map(|(_, cb)| cb)
-            .collect();
+        let callbacks: Vec<DismissCallback> = {
+            let reg = cx.global_mut::<Self>();
+            reg.last_outside_dismiss = None;
+            reg.active.drain().map(|(_, cb)| cb).collect()
+        };
         let mut any_closed = false;
         for cb in callbacks {
             if cb(cx) {
@@ -195,6 +300,7 @@ pub fn popover_surface(palette: &SagePalette) -> Div {
         .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
 }
 
 /// Renders an anchored, deferred floating popover with unified outside-click (any mouse button),

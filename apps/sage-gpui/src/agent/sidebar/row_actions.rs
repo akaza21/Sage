@@ -19,7 +19,7 @@ use super::AgentSidebar;
 use super::actions::format_relative_age;
 use super::hover_popover::{ThreadHoverInfo, render_thread_hover_popover};
 use super::inbox_projection::resolve_chat_brand;
-use super::menus::{ChatActionTarget, ChatSubmenu, SidebarPopover};
+use super::menus::ChatActionTarget;
 use super::state_ops::SidebarSnapshot;
 use super::usage_popover::{build_provider_quota_view, render_provider_usage_popover};
 use crate::theme::SagePalette;
@@ -359,16 +359,30 @@ pub(super) fn render_row_more_button(
     palette: SagePalette,
     cx: &mut Context<AgentSidebar>,
 ) -> impl IntoElement {
+    let bounds_cell = crate::popover::ButtonBoundsCell::default();
+    let press_cid = chat_id.to_owned();
+    let dbg_btn_id = format!("act-{scope}-{chat_id}");
     div()
-        .absolute()
-        .top(if show_meta { px(3.0) } else { px(5.0) })
-        .right(px(4.0))
+        .debug_selector(move || dbg_btn_id.clone())
+        .relative()
+        .flex_shrink_0()
+        .self_start()
+        .mt(if show_meta { px(1.0) } else { px(0.0) })
         .rounded(px(6.0))
         .bg(if is_active {
             palette.row_selected
         } else {
             palette.row_hover
         })
+        .on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.more_press_chat_id = Some(press_cid.clone());
+                this.hovered_chat_id = Some(press_cid.clone());
+            }),
+        )
+        .child(crate::popover::button_bounds_probe(bounds_cell.clone()))
         .child(
             Button::new(SharedString::from(format!("act-{scope}-{chat_id}")))
                 .ghost()
@@ -380,28 +394,13 @@ pub(super) fn render_row_more_button(
                 .tooltip("More actions")
                 .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
                     cx.stop_propagation();
-                    let open = matches!(
-                        &this.open_popover,
-                        Some(SidebarPopover::ChatActions { target, .. })
-                            if target.chat_id == menu_target.chat_id
+                    this.toggle_chat_actions_menu(
+                        menu_target.clone(),
+                        &bounds_cell,
+                        ev.position(),
+                        window,
+                        cx,
                     );
-                    let id = format!("sidebar-pop-chat-{}", menu_target.chat_id);
-                    if crate::popover::PopoverDismissRegistry::should_open_on_toggle(
-                        &id, open, window, cx,
-                    ) {
-                        let pos = (f32::from(ev.position().x), f32::from(ev.position().y));
-                        this.set_popover(
-                            Some(SidebarPopover::ChatActions {
-                                target: menu_target.clone(),
-                                submenu: ChatSubmenu::None,
-                                anchor: pos,
-                            }),
-                            window,
-                            cx,
-                        );
-                    } else {
-                        this.set_popover(None, window, cx);
-                    }
                 })),
         )
 }

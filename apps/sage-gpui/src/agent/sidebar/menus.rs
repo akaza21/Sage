@@ -12,7 +12,7 @@ use sage_domain::chat::AgentChatSplit;
 use sage_domain::harness::{HarnessBrand, HarnessDefinition};
 use sage_workbench_store::SidebarEnrichment;
 
-use crate::popover::render_anchored_popover;
+use crate::popover::{PopoverAnchor, place_button_popover, render_anchored_popover};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
@@ -46,13 +46,13 @@ pub(super) enum SidebarPopover {
     ChatActions {
         target: ChatActionTarget,
         submenu: ChatSubmenu,
-        anchor: (f32, f32),
+        anchor: PopoverAnchor,
     },
     ProjectActions {
         project_id: String,
         project_name: String,
         confirm_remove: bool,
-        anchor: (f32, f32),
+        anchor: PopoverAnchor,
     },
     ProviderUsage {
         brand: HarnessBrand,
@@ -62,7 +62,9 @@ pub(super) enum SidebarPopover {
 
 pub(super) struct PopoverRenderCtx<'a> {
     pub(super) narrow: bool,
+    pub(super) viewport_w: f32,
     pub(super) viewport_h: f32,
+    pub(super) container_top_px: f32,
     pub(super) enrichment: SidebarEnrichment,
     pub(super) inbox_prefs: (&'static str, &'static str, &'static str, bool),
     pub(super) show_timestamps: bool,
@@ -117,22 +119,30 @@ pub(super) fn render_popover(
         SidebarPopover::ChatActions {
             target,
             submenu,
-            anchor: (ax, ay),
+            anchor,
         } => {
-            // Sidebar origin sits below the 40px TitleBar; clamp using real menu + submenu height.
-            let sidebar_h = (ctx.viewport_h - 40.0).max(200.0);
+            // Sidebar origin sits below the 40px TitleBar; place below/aligned to the opening
+            // button (or flip above/left to fit the viewport) without covering the button.
+            let menu_w = if *submenu != ChatSubmenu::None && !ctx.narrow {
+                472.0
+            } else {
+                232.0
+            };
             let menu_h = match submenu {
                 ChatSubmenu::Enrichment if !ctx.narrow => 448.0,
                 ChatSubmenu::Move if !ctx.narrow => 404.0,
                 _ => 348.0,
             };
-            let max_top = (sidebar_h - menu_h - 8.0).max(8.0);
-            let top_px = (ay - 40.0).clamp(8.0, max_top);
-            let left_px = if ctx.narrow {
-                48.0
-            } else {
-                ax.clamp(54.0, 260.0)
-            };
+            let min_left = if ctx.narrow { 48.0 } else { 54.0 };
+            let (left_px, top_px) = place_button_popover(
+                *anchor,
+                menu_w,
+                menu_h,
+                ctx.viewport_w,
+                ctx.viewport_h,
+                ctx.container_top_px,
+                min_left,
+            );
             let can_split = ctx
                 .proj_chat_counts
                 .get(&target.project_id)
@@ -153,7 +163,7 @@ pub(super) fn render_popover(
                     &ChatMenuCtx {
                         target,
                         submenu: *submenu,
-                        anchor: (*ax, *ay),
+                        anchor: *anchor,
                         narrow: ctx.narrow,
                         side_action,
                         enrichment: ctx.enrichment,
@@ -172,22 +182,24 @@ pub(super) fn render_popover(
             project_id,
             project_name,
             confirm_remove,
-            anchor: (ax, ay),
+            anchor,
         } => {
-            let sidebar_h = (ctx.viewport_h - 40.0).max(200.0);
-            let max_top = (sidebar_h - 180.0).max(8.0);
-            let top_px = (ay - 40.0).clamp(8.0, max_top);
-            let left_px = if ctx.narrow {
-                48.0
-            } else {
-                ax.clamp(54.0, 240.0)
-            };
+            let min_left = if ctx.narrow { 48.0 } else { 54.0 };
+            let (left_px, top_px) = place_button_popover(
+                *anchor,
+                220.0,
+                180.0,
+                ctx.viewport_w,
+                ctx.viewport_h,
+                ctx.container_top_px,
+                min_left,
+            );
             (
                 render_project_menu(
                     project_id,
                     project_name,
                     *confirm_remove,
-                    (*ax, *ay),
+                    *anchor,
                     state,
                     sidebar,
                     palette,
@@ -325,7 +337,7 @@ pub(super) enum ChatOp {
 pub(super) fn run_chat_op(
     op: ChatOp,
     target: &ChatActionTarget,
-    anchor: (f32, f32),
+    anchor: PopoverAnchor,
     state: &Entity<WorkbenchState>,
     sidebar: &Entity<AgentSidebar>,
     window: &mut Window,

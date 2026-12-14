@@ -21,7 +21,7 @@ use super::menus::{
 pub(super) struct ChatMenuCtx<'a> {
     pub(super) target: &'a ChatActionTarget,
     pub(super) submenu: ChatSubmenu,
-    pub(super) anchor: (f32, f32),
+    pub(super) anchor: crate::popover::PopoverAnchor,
     pub(super) narrow: bool,
     pub(super) side_action: Option<(&'static str, ChatOp)>,
     pub(super) enrichment: SidebarEnrichment,

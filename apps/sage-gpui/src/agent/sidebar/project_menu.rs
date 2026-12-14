@@ -16,7 +16,7 @@ pub(super) fn render_project_menu(
     pid: &str,
     name: &str,
     confirm: bool,
-    anchor: (f32, f32),
+    anchor: crate::popover::PopoverAnchor,
     state: &Entity<WorkbenchState>,
     sidebar: &Entity<AgentSidebar>,
     palette: SagePalette,

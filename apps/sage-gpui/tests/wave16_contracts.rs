@@ -270,3 +270,224 @@ fn a1_a3_a5_a6_wave16_metadata_pinning_allowlist_osc7_and_split_expand() {
     assert_eq!(layout.right_mode, AgentRightPaneMode::Expanded);
     assert!(!layout.show_split);
 }
+
+#[gpui::test]
+fn w19_sidebar_more_actions_anchoring_and_race_contract(cx: &mut TestAppContext) {
+    use gpui::{MouseButton, MouseDownEvent, MouseUpEvent};
+    use sage_domain::chat::WorkbenchWindowMode;
+    use sage_domain::project::{
+        AgentRailChat, ProjectListItem, ProjectRootSummary, ProjectSummary,
+    };
+    use sage_gpui::agent::AgentView;
+    use sage_gpui::popover::{PopoverAnchor, place_button_popover};
+    use sage_gpui::runtime::BackendRuntime;
+    use sage_gpui::state::{SidebarRailTab, WorkbenchState};
+    use sage_gpui::terminal::TerminalDock;
+
+    // 1. Button-anchored popover geometry never overlaps its opening button at 1920/1360/960 px
+    //    and flips cleanly above near the viewport bottom.
+    for (vw, vh, btn_y) in [
+        (1920.0_f32, 1080.0_f32, 140.0_f32),
+        (1360.0, 768.0, 140.0),
+        (960.0, 640.0, 140.0),
+        (1920.0, 800.0, 720.0),
+    ] {
+        let btn = PopoverAnchor::Button {
+            left: 240.0,
+            top: btn_y,
+            right: 262.0,
+            bottom: btn_y + 22.0,
+        };
+        let (left, top) = place_button_popover(btn, 232.0, 348.0, vw, vh, 40.0, 48.0);
+        let menu_top_win = top + 40.0;
+        let menu_bot_win = menu_top_win + 348.0;
+        let overlaps_vert = menu_top_win < btn_y + 22.0 && menu_bot_win > btn_y;
+        assert!(
+            !overlaps_vert,
+            "button-anchored menu overlapped trigger at {vw}x{vh} btn_y={btn_y}: menu=({menu_top_win}..{menu_bot_win})"
+        );
+        assert!(left >= 48.0 && left + 232.0 <= vw - 8.0);
+    }
+
+    // 2. Drive the REAL AgentView + AgentSidebar + chat row + `...` button + PopoverDismissRegistry.
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        register_keybindings(cx);
+    });
+    let profile = std::env::temp_dir().join(format!("sage-w19-more-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&profile).expect("create temp profile");
+    let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let state = cx.new(|_| WorkbenchState::new(runtime));
+    let chat_a = AgentRailChat {
+        id: "chat-a".into(),
+        title: "Run the shell command".into(),
+        pinned: false,
+        position: 0,
+        status: None,
+        updated_at: Some(1_700_000_000_000),
+        finished_at: None,
+        last_binding_id: None,
+    };
+    let chat_b = AgentRailChat {
+        id: "chat-b".into(),
+        title: "Active chat".into(),
+        pinned: false,
+        position: 1,
+        status: None,
+        updated_at: Some(1_700_000_000_100),
+        finished_at: None,
+        last_binding_id: None,
+    };
+    state.update(cx, |s, cx| {
+        s.window_mode = WorkbenchWindowMode::Agent;
+        s.sidebar_rail_tab = SidebarRailTab::Home;
+        s.active_chat_id = Some("chat-b".into());
+        s.active_project = Some(ProjectSummary {
+            is_internal: false,
+            id: "proj-1".into(),
+            name: "Sage".into(),
+            roots: vec![ProjectRootSummary {
+                id: "root-1".into(),
+                name: "Sage".into(),
+                ordinal: 0,
+                availability: "available".into(),
+                message: None,
+            }],
+        });
+        s.projects = vec![ProjectListItem {
+            id: "proj-1".into(),
+            name: "Sage".into(),
+            parent_path: None,
+            root_count: 1,
+            last_opened_at: 1,
+            rail_chats: vec![chat_a, chat_b],
+            rail_chats_truncated: false,
+            rail_archived: Vec::new(),
+        }];
+        cx.notify();
+    });
+
+    let window = cx.add_window(|window, cx| {
+        let dock = cx.new(|cx| TerminalDock::new(state.clone(), window, cx));
+        let view = cx.new(|cx| AgentView::new(state.clone(), dock, window, cx));
+        Root::new(view, window, cx)
+    });
+    let mut vcx = VisualTestContext::from_window(window.into(), cx);
+    let draw = |vcx: &mut VisualTestContext| {
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+    };
+    let move_to = |vcx: &mut VisualTestContext, pos: gpui::Point<gpui::Pixels>| {
+        vcx.simulate_event(gpui::MouseMoveEvent {
+            position: pos,
+            pressed_button: None,
+            modifiers: Modifiers::none(),
+        });
+        draw(vcx);
+    };
+    let click_at = |vcx: &mut VisualTestContext, pos: gpui::Point<gpui::Pixels>| {
+        move_to(vcx, pos);
+        vcx.simulate_event(MouseDownEvent {
+            position: pos,
+            modifiers: Modifiers::none(),
+            button: MouseButton::Left,
+            click_count: 1,
+            first_mouse: false,
+        });
+        draw(vcx);
+        vcx.simulate_event(MouseUpEvent {
+            position: pos,
+            modifiers: Modifiers::none(),
+            button: MouseButton::Left,
+            click_count: 1,
+        });
+        draw(vcx);
+    };
+    draw(&mut vcx);
+
+    let row_bounds = vcx
+        .debug_bounds("row-urg-rev-chat-a")
+        .expect("real sidebar chat row bounds");
+    move_to(&mut vcx, row_bounds.center());
+
+    let btn_bounds = vcx
+        .debug_bounds("act-urg-rev-chat-a")
+        .expect("More actions button must mount on hover");
+    let btn_center = btn_bounds.center();
+
+    // 20 rapid click/re-click + outside-dismiss cycles on the REAL `...` button.
+    for i in 0..20 {
+        click_at(&mut vcx, btn_center);
+        assert!(
+            vcx.debug_bounds("act-urg-rev-chat-a").is_some(),
+            "cycle {i}: More actions button must stay mounted while menu is open"
+        );
+        assert_eq!(
+            state.read_with(&vcx, |s, _| s.active_chat_id.clone()),
+            Some("chat-b".to_owned()),
+            "cycle {i}: clicking `...` must never switch active chat"
+        );
+        if i % 2 == 0 {
+            click_at(&mut vcx, btn_center);
+            assert!(
+                !vcx.update(|_, cx| PopoverDismissRegistry::dismiss_all(cx)),
+                "cycle {i}: second click on `...` must close its menu"
+            );
+        } else {
+            let outside = point(px(620.0), px(300.0));
+            click_at(&mut vcx, outside);
+            assert!(
+                !vcx.update(|_, cx| PopoverDismissRegistry::dismiss_all(cx)),
+                "cycle {i}: outside click must dismiss menu"
+            );
+            move_to(&mut vcx, row_bounds.center());
+        }
+    }
+
+    // Also verify near-trigger outside dismiss (12px away, previously swallowed by 24px slop)
+    // does not swallow a subsequent click on `...`.
+    click_at(&mut vcx, btn_center);
+    vcx.update(|_, cx| {
+        assert!(PopoverDismissRegistry::dismiss_outside(
+            "sidebar-pop-chat-chat-a",
+            point(btn_center.x - px(12.0), btn_center.y),
+            cx,
+        ));
+    });
+    draw(&mut vcx);
+    move_to(&mut vcx, row_bounds.center());
+    click_at(&mut vcx, btn_center);
+    assert!(
+        vcx.update(|_, cx| PopoverDismissRegistry::dismiss_all(cx)),
+        "outside dismiss 12px away must not swallow clicking `...`"
+    );
+
+    // Hover-leave between mouse_down and mouse_up (tooltip/focus race) must not unmount `...`.
+    move_to(&mut vcx, row_bounds.center());
+    move_to(&mut vcx, btn_center);
+    vcx.simulate_event(MouseDownEvent {
+        position: btn_center,
+        modifiers: Modifiers::none(),
+        button: MouseButton::Left,
+        click_count: 1,
+        first_mouse: false,
+    });
+    draw(&mut vcx);
+    move_to(&mut vcx, point(px(600.0), px(400.0)));
+    assert!(
+        vcx.debug_bounds("act-urg-rev-chat-a").is_some(),
+        "More actions button must remain mounted while pressed even if hover leaves"
+    );
+    move_to(&mut vcx, btn_center);
+    vcx.simulate_event(MouseUpEvent {
+        position: btn_center,
+        modifiers: Modifiers::none(),
+        button: MouseButton::Left,
+        click_count: 1,
+    });
+    draw(&mut vcx);
+    assert!(
+        vcx.update(|_, cx| PopoverDismissRegistry::dismiss_all(cx)),
+        "More actions menu must still open on mouse_up after transient hover leave"
+    );
+    let _ = std::fs::remove_dir_all(profile);
+}

@@ -15,6 +15,7 @@ use sage_ui_model::RailSessionStatus;
 use sage_workbench_store::{ChatPullRequest, SidebarEnrichment};
 
 use crate::agent::brand_color;
+use crate::popover::PopoverAnchor;
 use crate::shell::display_chat_title;
 use crate::theme::{SagePalette, harness_brand_icon};
 
@@ -92,6 +93,12 @@ impl AgentSidebar {
         let sel_p = row.project_id.to_owned();
         let sel_c = chat.id.clone();
         let is_hovered = self.hovered_chat_id.as_deref() == Some(chat.id.as_str());
+        let menu_open = matches!(
+            &self.open_popover,
+            Some(SidebarPopover::ChatActions { target, .. }) if target.chat_id == chat.id
+        );
+        let more_pressed = self.more_press_chat_id.as_deref() == Some(chat.id.as_str());
+        let show_more = is_hovered || menu_open || more_pressed;
         let hover_cid = chat.id.clone();
         let pr_hover_cid = chat.id.clone();
         let ctx_target = ChatActionTarget {
@@ -249,8 +256,10 @@ impl AgentSidebar {
                 )
         });
 
+        let dbg_row_id = format!("row-{}-{}", row.scope, chat.id);
         h_flex()
-            .id(SharedString::from(format!("row-{}-{}", row.scope, chat.id)))
+            .id(SharedString::from(dbg_row_id.clone()))
+            .debug_selector(move || dbg_row_id.clone())
             .relative()
             .min_h(if show_meta { px(42.0) } else { px(32.0) })
             .pl(pad_l)
@@ -276,7 +285,8 @@ impl AgentSidebar {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, ev: &gpui::MouseDownEvent, window, cx| {
-                    let pos = (f32::from(ev.position.x), f32::from(ev.position.y));
+                    let pos =
+                        PopoverAnchor::Cursor(f32::from(ev.position.x), f32::from(ev.position.y));
                     this.set_popover(
                         Some(SidebarPopover::ChatActions {
                             target: ctx_target.clone(),
@@ -360,7 +370,7 @@ impl AgentSidebar {
                                                 .text_color(palette.text_muted),
                                         )
                                     })
-                                    .when(!age.is_empty(), |d| {
+                                    .when(!age.is_empty() && !show_more, |d| {
                                         d.child(
                                             div()
                                                 .flex_shrink_0()
@@ -370,7 +380,6 @@ impl AgentSidebar {
                                                 } else {
                                                     palette.text_dim
                                                 })
-                                                .when(is_hovered, |a| a.opacity(0.0))
                                                 .child(age),
                                         )
                                     }),
@@ -378,7 +387,7 @@ impl AgentSidebar {
                             .when_some(meta_row, |col, m| col.child(m)),
                     ),
             )
-            .when(is_hovered, |d| {
+            .when(show_more, |d| {
                 d.child(render_row_more_button(
                     row.scope,
                     &chat.id,

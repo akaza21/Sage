@@ -67,6 +67,9 @@ pub(super) struct AgentSidebar {
     pub(super) hovered_chat_id: Option<String>,
     pub(super) hovered_pr_chat_id: Option<String>,
     pub(super) hovered_project_id: Option<String>,
+    pub(super) more_press_chat_id: Option<String>,
+    pub(super) more_press_project_id: Option<String>,
+    sidebar_origin: crate::popover::ButtonBoundsCell,
     pub(super) hovered_usage_brand: Option<HarnessBrand>,
     pub(super) dismissed_hover_brand: Option<HarnessBrand>,
     pub(super) expanded_projects: HashSet<String>,
@@ -109,30 +112,14 @@ impl AgentSidebar {
         let archive_filter =
             cx.new(|cx| InputState::new(window, cx).placeholder("Filter archived chats…"));
         let rename_input = cx.new(|cx| InputState::new(window, cx).placeholder("Chat title…"));
-        let (
-            initial_rev,
-            initial_pinned_rev,
-            initial_git_rev,
-            was_agent_mode,
-            last_overlay,
-            last_rail_tab,
-            last_active_cid,
-            initial_read_marks,
-            read_marks_loaded,
-        ) = {
-            let s = state.read(cx);
-            (
-                s.rail_revision,
-                s.pinned_apps_rev,
-                s.git_revision,
-                s.window_mode == WorkbenchWindowMode::Agent,
-                s.overlay,
-                s.sidebar_rail_tab,
-                s.active_chat_id.clone(),
-                HashMap::new(),
-                false,
-            )
-        };
+        let s = state.read(cx);
+        let initial_rev = s.rail_revision;
+        let initial_pinned_rev = s.pinned_apps_rev;
+        let initial_git_rev = s.git_revision;
+        let was_agent_mode = s.window_mode == WorkbenchWindowMode::Agent;
+        let last_overlay = s.overlay;
+        let last_rail_tab = s.sidebar_rail_tab;
+        let last_active_cid = s.active_chat_id.clone();
 
         let _subscriptions = vec![
             cx.observe(&state, |this, state, cx| this.sync_from_state(&state, cx)),
@@ -158,6 +145,9 @@ impl AgentSidebar {
             hovered_chat_id: None,
             hovered_pr_chat_id: None,
             hovered_project_id: None,
+            more_press_chat_id: None,
+            more_press_project_id: None,
+            sidebar_origin: crate::popover::ButtonBoundsCell::default(),
             hovered_usage_brand: None,
             dismissed_hover_brand: None,
             expanded_projects: HashSet::new(),
@@ -171,8 +161,8 @@ impl AgentSidebar {
             drag_done_tray_height: None,
             open_popover: None,
             rail_statuses: HashMap::new(),
-            read_marks: initial_read_marks,
-            read_marks_loaded,
+            read_marks: HashMap::new(),
+            read_marks_loaded: false,
             statuses_loaded: false,
             chat_created_at: HashMap::new(),
             project_branches: HashMap::new(),
@@ -201,7 +191,10 @@ impl Render for AgentSidebar {
         if self.dragging_done_tray && !cx.has_active_drag() {
             self.finish_done_tray_drag(cx);
         }
-        if !window.is_window_active() {
+        if !window.is_window_active()
+            && self.open_popover.is_none()
+            && self.more_press_chat_id.is_none()
+        {
             self.inbox_buckets.reset();
         }
         let this_entity = cx.entity();
@@ -223,10 +216,20 @@ impl Render for AgentSidebar {
             .relative()
             .bg(snap.palette.window)
             .track_focus(&self.focus_handle)
+            .child(crate::popover::button_bounds_probe(
+                self.sidebar_origin.clone(),
+            ))
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                if !*hovered && (this.clear_hover_state() | this.inbox_buckets.set_hovered(false)) {
+                if !*hovered
+                    && this.more_press_chat_id.is_none()
+                    && this.more_press_project_id.is_none()
+                    && (this.clear_hover_state() | this.inbox_buckets.set_hovered(false))
+                {
                     cx.notify();
                 }
+            }))
+            .capture_any_mouse_up(cx.listener(|this, _, _, cx| {
+                this.clear_more_press_deferred(cx);
             }))
             .on_drag_move::<SplitterDrag>(cx.listener(|this, ev, _, cx| {
                 this.handle_done_tray_drag(ev, cx);
@@ -358,9 +361,13 @@ impl Render for AgentSidebar {
                 .iter()
                 .map(|p| (p.id.clone(), p.rail_chats.len()))
                 .collect();
+            let (_, container_top_px, _, _) =
+                self.sidebar_origin.get().unwrap_or((0.0, 40.0, 0.0, 0.0));
             let ctx = PopoverRenderCtx {
                 narrow,
+                viewport_w: f32::from(window.viewport_size().width),
                 viewport_h: f32::from(window.viewport_size().height),
+                container_top_px,
                 enrichment: snap.enrichment,
                 inbox_prefs: snap.inbox_prefs,
                 show_timestamps: snap.show_timestamps,

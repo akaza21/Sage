@@ -213,18 +213,16 @@ pub(super) fn render_done_footer(
                             });
                         })
                         .on_mouse_down(MouseButton::Right, move |ev, window, cx| {
-                            let pos = (f32::from(ev.position.x), f32::from(ev.position.y));
-                            ctx_sb.update(cx, |this, cx| {
-                                this.set_popover(
-                                    Some(SidebarPopover::ChatActions {
-                                        target: ctx_target.clone(),
-                                        submenu: ChatSubmenu::None,
-                                        anchor: pos,
-                                    }),
-                                    window,
-                                    cx,
-                                );
-                            });
+                            let anchor = crate::popover::PopoverAnchor::Cursor(
+                                ev.position.x.into(),
+                                ev.position.y.into(),
+                            );
+                            let pop = SidebarPopover::ChatActions {
+                                target: ctx_target.clone(),
+                                submenu: ChatSubmenu::None,
+                                anchor,
+                            };
+                            ctx_sb.update(cx, |this, cx| this.set_popover(Some(pop), window, cx));
                         })
                         .on_click(move |_, _, cx| {
                             open_sb.update(cx, |this, cx| {

@@ -241,6 +241,14 @@ impl AgentSidebar {
         let pid_new = project.id.clone();
         let pid_hover = project.id.clone();
         let is_hovered = self.hovered_project_id.as_deref() == Some(project.id.as_str());
+        let menu_open = matches!(
+            &self.open_popover,
+            Some(SidebarPopover::ProjectActions { project_id, .. }) if project_id == &project.id
+        );
+        let more_pressed = self.more_press_project_id.as_deref() == Some(project.id.as_str());
+        let show_actions = is_hovered || menu_open || more_pressed;
+        let proj_bounds = crate::popover::ButtonBoundsCell::default();
+        let press_pid = project.id.clone();
 
         h_flex()
             .id(SharedString::from(format!("sb-proj-{}", project.id)))
@@ -316,45 +324,49 @@ impl AgentSidebar {
                         .mr(px(2.0)),
                 )
             })
-            .when(is_hovered, |d| {
+            .when(show_actions, |d| {
                 d.child(
                     h_flex()
                         .items_center()
                         .gap(px(1.0))
+                        .flex_shrink_0()
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.more_press_project_id = Some(press_pid.clone());
+                                this.hovered_project_id = Some(press_pid.clone());
+                            }),
+                        )
                         .child(
-                            Button::new(SharedString::from(format!("sb-pmenu-{}", project.id)))
-                                .ghost()
-                                .xsmall()
-                                .compact()
-                                .size(px(22.0))
-                                .icon(Icon::new(IconName::Ellipsis).size(px(13.0)))
-                                .tooltip("Project actions")
-                                .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
-                                    let open = matches!(
-                                        &this.open_popover,
-                                        Some(SidebarPopover::ProjectActions { project_id, .. })
-                                            if project_id == &pid_menu
-                                    );
-                                    let id = format!("sidebar-pop-project-{pid_menu}");
-                                    if crate::popover::PopoverDismissRegistry::should_open_on_toggle(
-                                        &id, open, window, cx,
-                                    ) {
-                                        let pos =
-                                            (f32::from(ev.position().x), f32::from(ev.position().y));
-                                        this.set_popover(
-                                            Some(SidebarPopover::ProjectActions {
-                                                project_id: pid_menu.clone(),
-                                                project_name: pname_menu.clone(),
-                                                confirm_remove: false,
-                                                anchor: pos,
-                                            }),
-                                            window,
-                                            cx,
-                                        );
-                                    } else {
-                                        this.set_popover(None, window, cx);
-                                    }
-                                })),
+                            div()
+                                .relative()
+                                .child(crate::popover::button_bounds_probe(proj_bounds.clone()))
+                                .child(
+                                    Button::new(SharedString::from(format!(
+                                        "sb-pmenu-{}",
+                                        project.id
+                                    )))
+                                    .ghost()
+                                    .xsmall()
+                                    .compact()
+                                    .size(px(22.0))
+                                    .icon(Icon::new(IconName::Ellipsis).size(px(13.0)))
+                                    .tooltip("Project actions")
+                                    .on_click(cx.listener(
+                                        move |this, ev: &ClickEvent, window, cx| {
+                                            cx.stop_propagation();
+                                            this.toggle_project_actions_menu(
+                                                pid_menu.clone(),
+                                                pname_menu.clone(),
+                                                &proj_bounds,
+                                                ev.position(),
+                                                window,
+                                                cx,
+                                            );
+                                        },
+                                    )),
+                                ),
                         )
                         .child(
                             Button::new(SharedString::from(format!("sb-pnew-{}", project.id)))

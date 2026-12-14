@@ -12,9 +12,10 @@ use sage_ui_model::{ChatRailStatusViewModel, project_chat_status};
 use sage_workbench_store::chat_tab_attached_at;
 
 use super::actions::{create_chat_in_project, select_chat_in_project};
-use super::menus::SidebarPopover;
+use super::menus::{ChatActionTarget, ChatSubmenu, SidebarPopover};
 pub(super) use super::snapshot::SidebarSnapshot;
 use super::{AgentSidebar, MAX_RAIL_CHATS};
+use crate::popover::{ButtonBoundsCell, PopoverDismissRegistry, anchor_from_button_bounds};
 use crate::shell::splitter::{SplitterDrag, SplitterKind};
 use crate::state::{DONE_TRAY_MAX_HEIGHT, DONE_TRAY_MIN_HEIGHT, prompt_open_project_folder};
 
@@ -180,7 +181,6 @@ impl AgentSidebar {
     }
 
     pub(super) fn close_popover_if_open(&mut self, cx: &mut Context<Self>) -> bool {
-        self.hovered_chat_id = None;
         self.hovered_pr_chat_id = None;
         if self.open_popover.take().is_some() {
             cx.notify();
@@ -190,6 +190,73 @@ impl AgentSidebar {
         }
     }
 
+    pub(super) fn clear_more_press_deferred(&mut self, cx: &mut Context<Self>) {
+        if self.more_press_chat_id.is_some() || self.more_press_project_id.is_some() {
+            let weak = cx.weak_entity();
+            cx.defer(move |cx| {
+                let _ = weak.update(cx, |sb, cx| {
+                    if sb.more_press_chat_id.take().is_some()
+                        | sb.more_press_project_id.take().is_some()
+                    {
+                        cx.notify();
+                    }
+                });
+            });
+        }
+    }
+
+    pub(super) fn toggle_chat_actions_menu(
+        &mut self,
+        target: ChatActionTarget,
+        bounds: &ButtonBoundsCell,
+        click_pos: gpui::Point<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.more_press_chat_id = None;
+        let open = matches!(
+            &self.open_popover,
+            Some(SidebarPopover::ChatActions { target: cur, .. }) if cur.chat_id == target.chat_id
+        );
+        let id = format!("sidebar-pop-chat-{}", target.chat_id);
+        let next =
+            PopoverDismissRegistry::should_open_on_toggle(&id, open, window, cx).then(|| {
+                SidebarPopover::ChatActions {
+                    target,
+                    submenu: ChatSubmenu::None,
+                    anchor: anchor_from_button_bounds(bounds, click_pos),
+                }
+            });
+        self.set_popover(next, window, cx);
+    }
+
+    pub(super) fn toggle_project_actions_menu(
+        &mut self,
+        project_id: String,
+        project_name: String,
+        bounds: &ButtonBoundsCell,
+        click_pos: gpui::Point<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.more_press_project_id = None;
+        let open = matches!(
+            &self.open_popover,
+            Some(SidebarPopover::ProjectActions { project_id: cur, .. }) if cur == &project_id
+        );
+        let id = format!("sidebar-pop-project-{project_id}");
+        let next =
+            PopoverDismissRegistry::should_open_on_toggle(&id, open, window, cx).then(|| {
+                SidebarPopover::ProjectActions {
+                    project_id,
+                    project_name,
+                    confirm_remove: false,
+                    anchor: anchor_from_button_bounds(bounds, click_pos),
+                }
+            });
+        self.set_popover(next, window, cx);
+    }
+
     pub(super) fn set_popover(
         &mut self,
         next: Option<SidebarPopover>,
@@ -197,7 +264,6 @@ impl AgentSidebar {
         cx: &mut Context<Self>,
     ) {
         let opening = next.is_some();
-        self.hovered_chat_id = None;
         self.hovered_pr_chat_id = None;
         self.open_popover = next;
         if opening {
@@ -231,6 +297,8 @@ impl AgentSidebar {
             | self.confirm_delete_chat.take().is_some()
             | self.renaming_chat.take().is_some()
             | self.hovered_usage_brand.take().is_some()
+            | self.more_press_chat_id.take().is_some()
+            | self.more_press_project_id.take().is_some()
             | self.clear_hover_state()
             | self.inbox_buckets.reset();
         if changed {
