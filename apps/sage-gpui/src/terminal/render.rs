@@ -2,12 +2,11 @@
 //! context menu for `TerminalDock` (`T2`–`T8`).
 
 use gpui::{
-    Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, font,
+    Context, FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, font, hsla,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{IconName, Sizable as _, v_flex};
+use gpui_component::{Icon, IconName, h_flex, v_flex};
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_terminal::{MAX_COLUMNS, MAX_ROWS};
 use sage_workbench_store::EditorValue;
@@ -43,6 +42,12 @@ fn resolved_font_metrics(dock: &TerminalDock, cx: &Context<TerminalDock>) -> (f3
     (font_size, line_height)
 }
 
+struct ViewportMetrics {
+    font_size: f32,
+    line_height: f32,
+    cell_width: f32,
+}
+
 pub(super) fn render_dock(
     dock: &TerminalDock,
     window: &mut Window,
@@ -56,6 +61,11 @@ pub(super) fn render_dock(
     let (font_size, line_height) = resolved_font_metrics(dock, cx);
     let cell_width = measure_cell_width(window, font_size);
     dock.sync_listener_metrics(palette.is_dark, cell_width, line_height);
+    let metrics = ViewportMetrics {
+        font_size,
+        line_height,
+        cell_width,
+    };
 
     let other_popover = render_other_projects_popover(dock, palette, cx);
     let paste_bar = dock
@@ -78,13 +88,7 @@ pub(super) fn render_dock(
 
     root.when_some(paste_bar, |el, bar| el.child(bar))
         .child(render_viewport(
-            dock,
-            palette,
-            focused,
-            font_size,
-            line_height,
-            cell_width,
-            cx,
+            dock, palette, embedded, focused, metrics, cx,
         ))
         .when_some(other_popover, |dock_el, pop| dock_el.child(pop))
 }
@@ -111,12 +115,18 @@ fn compute_grid_dims(width: f32, height: f32, cell_width: f32, line_height: f32)
 fn render_viewport(
     dock: &TerminalDock,
     palette: SagePalette,
+    embedded: bool,
     focused: bool,
-    font_size: f32,
-    line_height: f32,
-    cell_width: f32,
+    metrics: ViewportMetrics,
     cx: &mut Context<TerminalDock>,
 ) -> impl IntoElement {
+    let ViewportMetrics {
+        font_size,
+        line_height,
+        cell_width,
+    } = metrics;
+    let active_key = dock.active_project_key();
+    let has_project = active_key != super::HOME_TERMINAL_PROJECT_ID;
     let body = if let Some(tab) = dock.active_tab() {
         render_grid(
             dock,
@@ -129,29 +139,75 @@ fn render_viewport(
             cx,
         )
         .into_any_element()
-    } else if dock.registry.project_count(&dock.active_project_key()) == 0
-        && dock.status_note.is_none()
-    {
+    } else if embedded && !has_project {
         v_flex()
+            .flex_1()
             .size_full()
             .items_center()
             .justify_center()
-            .gap(px(10.0))
+            .gap(px(8.0))
+            .px(px(16.0))
+            .child(
+                Icon::new(IconName::SquareTerminal)
+                    .size(px(18.0))
+                    .text_color(palette.text_dim),
+            )
             .child(
                 div()
                     .text_size(px(13.0))
                     .text_color(palette.text_muted)
+                    .text_center()
+                    .child("Choose a project to open a terminal"),
+            )
+            .into_any_element()
+    } else if dock.registry.project_count(&active_key) == 0 && dock.status_note.is_none() {
+        let sheen = if palette.is_dark {
+            hsla(0.0, 0.0, 1.0, 0.14)
+        } else {
+            hsla(0.0, 0.0, 0.0, 0.12)
+        };
+        let accent_hover = palette.accent_hover;
+        let text_inverse = palette.text_inverse;
+        v_flex()
+            .flex_1()
+            .size_full()
+            .items_center()
+            .justify_center()
+            .gap(px(10.0))
+            .px(px(16.0))
+            .child(
+                div()
+                    .text_size(px(13.0))
+                    .text_color(palette.text_muted)
+                    .text_center()
                     .child("No terminal running for this project"),
             )
             .child(
-                Button::new("term-start-for-project")
-                    .primary()
-                    .small()
-                    .icon(IconName::SquareTerminal)
-                    .label("Start terminal")
+                h_flex()
+                    .id("term-start-for-project")
+                    .h(px(30.0))
+                    .px(px(12.0))
+                    .gap(px(6.0))
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(6.0))
+                    .bg(palette.accent)
+                    .border_1()
+                    .border_color(sheen)
+                    .cursor_pointer()
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(text_inverse)
+                    .hover(move |s| s.bg(accent_hover))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.open_or_spawn_tab(true, cx);
-                    })),
+                    }))
+                    .child(
+                        Icon::new(IconName::SquareTerminal)
+                            .size(px(13.0))
+                            .text_color(text_inverse),
+                    )
+                    .child("Start terminal"),
             )
             .into_any_element()
     } else {
@@ -174,7 +230,7 @@ fn render_viewport(
         .map(|pos| render_context_menu(dock, pos, palette, cx));
     let find_bar = dock.find_open.then(|| render_find_bar(dock, palette, cx));
 
-    div()
+    v_flex()
         .id("terminal-viewport")
         .flex_1()
         .min_h_0()

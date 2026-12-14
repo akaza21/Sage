@@ -224,6 +224,19 @@ fn s115_attaching_private_chat_with_reply_moves_sessions_and_preserves_fk_integr
             rusqlite::params![priv_pid, private_chat_id, digest],
         )
         .unwrap();
+        let img_id = uuid::Uuid::new_v4().to_string();
+        conn.execute(
+            "INSERT INTO chat_image_artifacts(id,project_id,chat_id,queue_id,session_id,turn_id,lifecycle,mime_type,width,height,full_bytes,full_sha256,thumbnail_bytes,thumbnail_sha256,label,created_at,updated_at)
+             VALUES(?1,?2,?3,NULL,'s-priv','t-priv-0','retired','image/png',16,16,32,?4,16,?4,'shot.png',25,25)",
+            rusqlite::params![img_id, priv_pid, private_chat_id, digest],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO chat_queued_prompts(project_id,chat_id,prompts_json,updated_at)
+             VALUES(?1,?2,'[]',25)",
+            rusqlite::params![priv_pid, private_chat_id],
+        )
+        .unwrap();
         conn.execute(
             "INSERT INTO acp_session_usage(project_id,chat_id,session_id,turn_count,item_count,item_bytes,fact_count,fact_bytes,payload_bytes,revision)
              VALUES(?1,?2,'s-priv',3,3,?3,3,45,?4,1)",
@@ -297,6 +310,22 @@ fn s115_attaching_private_chat_with_reply_moves_sessions_and_preserves_fk_integr
             )
             .unwrap();
         assert_eq!(moved_snaps, 1);
+        let moved_images: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM chat_image_artifacts WHERE project_id=?1 AND chat_id=?2 AND session_id='s-priv'",
+                rusqlite::params![target_project.id, private_chat_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(moved_images, 1, "session-linked image attachment must move");
+        let moved_queued: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM chat_queued_prompts WHERE project_id=?1 AND chat_id=?2",
+                rusqlite::params![target_project.id, private_chat_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(moved_queued, 1, "queued prompt row must move");
         let session_state: String = conn
             .query_row(
                 "SELECT state FROM agent_sessions WHERE id='s-priv'",
@@ -405,5 +434,163 @@ fn s115_attaching_private_chat_with_reply_moves_sessions_and_preserves_fk_integr
             .iter()
             .any(|t| t.id == prepared.turn_id),
         "follow-up turn must appear in reloaded page"
+    );
+}
+
+#[test]
+fn session_move_fails_closed_for_forked_delegated_and_unhandled_project_tables() {
+    let dir = sage_test_support::temp_dir::TestTempDir::new("sage-s115-fail-closed");
+    let repo = dir.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let db = open_migrated_database(
+        &dir.join("sage.db"),
+        DatabaseOptions {
+            reader_busy_timeout: Duration::from_millis(500),
+            storage_limits: StorageLimits::production(),
+        },
+    )
+    .expect("open migrated db");
+
+    let target_project = db.create_project_from_root(&repo).unwrap();
+    let parent_chat = uuid::Uuid::new_v4().to_string();
+    sage_workbench_store::create_private_chat(&db, None, &parent_chat).unwrap();
+    let priv_pid: String = db
+        .connection()
+        .query_row(
+            "SELECT project_id FROM chats WHERE id=?1",
+            [&parent_chat],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let forked_chat = db
+        .create_chat_with_parent(&priv_pid, &live_layout(&db, &priv_pid), None)
+        .unwrap();
+    let delegated_chat = db
+        .create_chat_with_parent(&priv_pid, &live_layout(&db, &priv_pid), None)
+        .unwrap();
+    let layout = live_layout(&db, &priv_pid);
+    let digest = "b".repeat(64);
+    let ready_caps = r#"{"schemaVersion":1,"protocolVersion":"acp-1","newSession":true,"resumeSession":false,"loadSession":false,"closeSession":true,"prompt":true,"cancel":true,"nativeSessionFork":false,"activeTurnSteer":false,"childConversationProjection":false,"childTranscriptRead":false,"collaborationEventProjection":false,"multiRootExtensionSchemaId":null,"modelCount":1,"configCount":0}"#;
+
+    {
+        let conn = db.write_connection().unwrap();
+        conn.execute(
+            "INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,binding_digest,external_session_id,capabilities_json,state,residency,legacy,revision,projection_revision,created_at,updated_at)
+             VALUES('s-parent',?1,?2,0,'codex-app-server',?3,'ext',?4,'ready','cold',0,1,1,10,10)",
+            rusqlite::params![priv_pid, parent_chat, digest, ready_caps],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO session_runtime_epochs(project_id,chat_id,session_id,runtime_epoch,state,artifact_digest,started_at,terminal_at)
+             VALUES(?1,?2,'s-parent',1,'exited',?3,10,20)",
+            rusqlite::params![priv_pid, parent_chat, digest],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,client_intent_id,state,delivery_state,revision,created_at,updated_at,terminal_at)
+             VALUES('t-s-parent',?1,?2,'s-parent',1,0,'t-s-parent','completed','correlated',1,20,20,20)",
+            rusqlite::params![priv_pid, parent_chat],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO chat_lineage(child_project_id,child_chat_id,parent_project_id,parent_chat_id,source_session_id,source_turn_id,relation,created_at)
+             VALUES(?1,?2,?1,?3,'s-parent','t-s-parent','nativeFork',30)",
+            rusqlite::params![priv_pid, forked_chat, parent_chat],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO delegated_subthreads(child_chat_id,project_id,parent_chat_id,root_chat_id,depth,role,access_mode,workspace_mode,lifecycle,created_at,updated_at)
+             VALUES(?1,?2,?3,?3,1,'worker','readOnly','readOnly','completed',30,30)",
+            rusqlite::params![delegated_chat, priv_pid, parent_chat],
+        )
+        .unwrap();
+    }
+
+    // 1. Forked chat fails closed.
+    let fork_err = sage_workbench_store::set_private_chat_project(
+        &db,
+        &layout,
+        &forked_chat,
+        Some(&target_project.id),
+    )
+    .expect_err("forked chat must fail closed");
+    assert!(
+        fork_err.to_string().to_lowercase().contains("forked"),
+        "unexpected fork error: {fork_err}"
+    );
+
+    // 2. Delegated subthread fails closed.
+    let del_err = sage_workbench_store::set_private_chat_project(
+        &db,
+        &layout,
+        &delegated_chat,
+        Some(&target_project.id),
+    )
+    .expect_err("delegated subthread must fail closed");
+    assert!(
+        del_err.to_string().to_lowercase().contains("delegated"),
+        "unexpected delegated error: {del_err}"
+    );
+
+    // 3. Unknown project-scoped table without chat/session/turn ownership fails closed.
+    let plain_chat = uuid::Uuid::new_v4().to_string();
+    sage_workbench_store::create_private_chat(&db, None, &plain_chat).unwrap();
+    let plain_pid: String = db
+        .connection()
+        .query_row(
+            "SELECT project_id FROM chats WHERE id=?1",
+            [&plain_chat],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let plain_layout = live_layout(&db, &plain_pid);
+    {
+        let conn = db.write_connection().unwrap();
+        conn.execute(
+            "INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,binding_digest,external_session_id,capabilities_json,state,residency,legacy,revision,projection_revision,created_at,updated_at)
+             VALUES('s-plain',?1,?2,0,'codex-app-server',?3,'ext',?4,'ready','cold',0,1,1,10,10)",
+            rusqlite::params![plain_pid, plain_chat, digest, ready_caps],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO session_runtime_epochs(project_id,chat_id,session_id,runtime_epoch,state,artifact_digest,started_at,terminal_at)
+             VALUES(?1,?2,'s-plain',1,'exited',?3,10,20)",
+            rusqlite::params![plain_pid, plain_chat, digest],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,client_intent_id,state,delivery_state,revision,created_at,updated_at,terminal_at)
+             VALUES('t-s-plain',?1,?2,'s-plain',1,0,'t-s-plain','completed','correlated',1,20,20,20)",
+            rusqlite::params![plain_pid, plain_chat],
+        )
+        .unwrap();
+        conn.execute(
+            "CREATE TABLE future_project_table(id TEXT PRIMARY KEY, project_id TEXT NOT NULL) STRICT",
+            [],
+        )
+        .unwrap();
+    }
+    let unknown_err = sage_workbench_store::set_private_chat_project(
+        &db,
+        &plain_layout,
+        &plain_chat,
+        Some(&target_project.id),
+    )
+    .expect_err("unknown project-scoped table must fail closed");
+    assert!(
+        unknown_err.to_string().contains("future_project_table"),
+        "error must name unhandled table: {unknown_err}"
+    );
+
+    let conn = db.connection();
+    let fk_errors: i64 = conn
+        .prepare("PRAGMA foreign_key_check")
+        .unwrap()
+        .query_map([], |_| Ok(1i64))
+        .unwrap()
+        .count() as i64;
+    assert_eq!(
+        fk_errors, 0,
+        "FK integrity must hold after fail-closed moves"
     );
 }

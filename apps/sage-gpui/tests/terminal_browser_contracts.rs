@@ -207,3 +207,68 @@ fn browser_chromium_launch_args_loopback_hardening_and_warm_start_idle_sleep() {
     assert!(warm.request_warm_start(true, true));
     assert_eq!(warm.state(), PreviewWarmState::Warming);
 }
+
+#[gpui::test]
+fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::{AppContext as _, VisualTestContext};
+    use sage_domain::chat::WorkbenchWindowMode;
+    use sage_gpui::runtime::BackendRuntime;
+    use sage_gpui::state::{RightPaneLens, WorkbenchState};
+    use sage_gpui::terminal::TerminalDock;
+    use sage_gpui::theme::SagePalette;
+    use sage_workbench_store::UiTheme;
+
+    // 1. Start-terminal button tokens must preserve clear contrast on every theme.
+    for palette in [
+        SagePalette::linear_charcoal(),
+        SagePalette::original_dark(),
+        SagePalette::light(),
+    ] {
+        assert_ne!(palette.accent, palette.text_inverse);
+        assert_ne!(palette.accent_hover, palette.text_inverse);
+        assert!(
+            (palette.accent.l - palette.text_inverse.l).abs() >= 0.30,
+            "Start terminal button accent/text_inverse lightness contrast too low"
+        );
+        assert!(
+            (palette.accent_hover.l - palette.text_inverse.l).abs() >= 0.25,
+            "Start terminal button hover contrast too low"
+        );
+    }
+
+    // 2. Real TerminalDock in projectless Agent mode renders cleanly in Dark & Light without
+    //    spawning a stray home shell.
+    cx.update(gpui_component::init);
+    let profile =
+        std::env::temp_dir().join(format!("sage-w16-6-term-empty-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&profile).expect("create temp profile dir");
+    let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let state = cx.new(|_| WorkbenchState::new(runtime));
+    state.update(cx, |s, cx| {
+        s.window_mode = WorkbenchWindowMode::Agent;
+        s.active_project = None;
+        s.right_pane_open = true;
+        s.right_pane_lens = RightPaneLens::Terminal;
+        cx.notify();
+    });
+
+    let mut dock_ent = None;
+    let window = cx.add_window(|window, cx| {
+        let dock = cx.new(|cx| TerminalDock::new(state.clone(), window, cx));
+        dock_ent = Some(dock.clone());
+        gpui_component::Root::new(dock, window, cx)
+    });
+    let mut vcx = VisualTestContext::from_window(window.into(), cx);
+    for theme in [UiTheme::Dark, UiTheme::Light] {
+        state.update(&mut vcx, |s, cx| {
+            s.theme = theme;
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+    }
+    let _ = dock_ent.expect("terminal dock entity");
+    let _ = std::fs::remove_dir_all(profile);
+}

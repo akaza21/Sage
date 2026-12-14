@@ -213,9 +213,12 @@ impl TerminalDock {
                     this.run_command(pending.command, cx);
                 }
             }
-            if visible && !this.was_visible {
-                this.pending_focus = true;
-                this.ensure_session_for_active_project(true, cx);
+            let is_agent = state.read(cx).window_mode == WorkbenchWindowMode::Agent;
+            let can_auto_start = active_pid.is_some() || !is_agent;
+            if visible && can_auto_start && (!this.was_visible || project_switched) {
+                let focus_after = !project_switched;
+                this.pending_focus = focus_after;
+                this.ensure_session_for_active_project(focus_after, cx);
             }
             if !visible && this.was_visible {
                 this.focus_epoch = this.focus_epoch.wrapping_add(1);
@@ -228,7 +231,7 @@ impl TerminalDock {
             cx.notify();
         });
 
-        let (was_visible, initial_pid, initial_roots) = {
+        let (was_visible, initial_is_agent, initial_pid, initial_roots) = {
             let snap = state.read(cx);
             let active_proj = snap.active_project.as_ref().filter(|p| !p.roots.is_empty());
             let pid = active_proj.map(|p| p.id.clone());
@@ -238,8 +241,21 @@ impl TerminalDock {
                     p.roots.iter().map(|r| r.id.clone()).collect::<Vec<_>>(),
                 )
             });
-            (is_terminal_visible_in_ui(snap), pid, roots)
+            (
+                is_terminal_visible_in_ui(snap),
+                snap.window_mode == WorkbenchWindowMode::Agent,
+                pid,
+                roots,
+            )
         };
+        if was_visible && (initial_pid.is_some() || !initial_is_agent) {
+            let init_weak = cx.weak_entity();
+            cx.defer(move |cx| {
+                let _ = init_weak.update(cx, |this, cx| {
+                    this.ensure_session_for_active_project(true, cx);
+                });
+            });
+        }
         let mut known_project_roots = HashMap::new();
         if let Some((pid, roots)) = initial_roots {
             known_project_roots.insert(pid, roots);

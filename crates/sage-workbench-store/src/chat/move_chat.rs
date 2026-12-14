@@ -49,6 +49,37 @@ pub(crate) fn move_chat_in(
         &request.project_id,
         &request.chat_id,
     )?;
+    let has_lineage: bool = transaction
+        .query_row(
+            "SELECT EXISTS(
+                SELECT 1 FROM chat_lineage
+                WHERE (child_project_id=?1 AND child_chat_id=?2)
+                   OR (parent_project_id=?1 AND parent_chat_id=?2)
+            )",
+            params![request.project_id, request.chat_id],
+            |row| row.get(0),
+        )
+        .db()?;
+    if has_lineage {
+        return Err(AppError::InvalidRequest(
+            "Forked chats cannot move separately from their linked chat".into(),
+        ));
+    }
+    let has_delegated: bool = transaction
+        .query_row(
+            "SELECT EXISTS(
+                SELECT 1 FROM delegated_subthreads
+                WHERE project_id=?1 AND (child_chat_id=?2 OR parent_chat_id=?2 OR root_chat_id=?2)
+            )",
+            params![request.project_id, request.chat_id],
+            |row| row.get(0),
+        )
+        .db()?;
+    if has_delegated {
+        return Err(AppError::InvalidRequest(
+            "Chats with delegated subthreads cannot move across projects".into(),
+        ));
+    }
     let active: Option<String> = transaction
         .query_row(
             "SELECT active_project_id FROM app_state WHERE singleton=1",
@@ -173,6 +204,16 @@ pub(crate) fn move_chat_in(
         )
         .db()?;
     transaction.execute("UPDATE chat_image_artifacts SET project_id=?2 WHERE project_id=?1 AND chat_id=?3 AND session_id IS NULL", params![request.project_id,request.target_project_id,request.chat_id]).db()?;
+    transaction
+        .execute(
+            "UPDATE chat_queued_prompts SET project_id=?2 WHERE project_id=?1 AND chat_id=?3",
+            params![
+                request.project_id,
+                request.target_project_id,
+                request.chat_id
+            ],
+        )
+        .db()?;
     transaction
         .execute(
             "UPDATE acp_project_usage SET chat_count = chat_count - 1, revision = revision + 1

@@ -6,6 +6,8 @@ use sage_db::error::SqliteResultExt;
 use sage_domain::chat::MoveChatRequest;
 
 /// Non-session shell/global tables managed explicitly outside the derived session retarget pass.
+/// Multi-chat relational tables (`chat_lineage`, `delegated_subthreads`) are explicitly fail-closed
+/// guarded in `move_chat_in` before any mutation.
 const NON_SESSION_TABLES: &[&str] = &[
     "acp_chat_project_moves",
     "acp_project_usage",
@@ -15,6 +17,7 @@ const NON_SESSION_TABLES: &[&str] = &[
     "chat_session_heads",
     "chat_tabs",
     "chats",
+    "delegated_subthreads",
     "editor_buffers",
     "project_layouts",
     "project_roots",
@@ -24,15 +27,15 @@ const NON_SESSION_TABLES: &[&str] = &[
     "workbench_tabs",
 ];
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum OwnershipColumn {
-    Chat,
-    Session,
     Turn,
+    Session,
+    Chat,
 }
 
-/// Discovers every schema table holding `project_id` together with a chat/session/turn key
-/// so future durable tables are retargeted automatically without maintaining a hard-coded list.
+/// Discovers every schema table holding `project_id` together with a chat/session/turn key.
+/// Fails closed if any unknown project-scoped table lacks a recognized ownership key.
 fn discover_retarget_tables(
     transaction: &Transaction<'_>,
 ) -> AppResult<Vec<(String, OwnershipColumn)>> {
@@ -66,19 +69,22 @@ fn discover_retarget_tables(
         if !has("project_id") {
             continue;
         }
-        let key = if has("chat_id") {
-            Some(OwnershipColumn::Chat)
+        let ownership = if has("chat_id") {
+            OwnershipColumn::Chat
         } else if has("session_id") {
-            Some(OwnershipColumn::Session)
+            OwnershipColumn::Session
         } else if has("turn_id") {
-            Some(OwnershipColumn::Turn)
+            OwnershipColumn::Turn
         } else {
-            None
+            return Err(AppError::Unsupported(format!(
+                "Cannot move chat: unhandled project-scoped table '{table}'"
+            )));
         };
-        if let Some(ownership) = key {
-            targets.push((table, ownership));
-        }
+        targets.push((table, ownership));
     }
+    // Retarget turn- and session-keyed tables before chat-keyed tables so subselects against
+    // `turns` and `agent_sessions` still observe the source `project_id`.
+    targets.sort_by(|(la, oa), (lb, ob)| oa.cmp(ob).then_with(|| la.cmp(lb)));
     Ok(targets)
 }
 
@@ -238,12 +244,12 @@ pub(super) fn move_in(transaction: &Transaction<'_>, request: &MoveChatRequest) 
             OwnershipColumn::Session => format!(
                 "UPDATE \"{table}\" SET project_id=?2
                  WHERE project_id=?1
-                   AND session_id IN (SELECT id FROM agent_sessions WHERE chat_id=?3)"
+                   AND session_id IN (SELECT id FROM agent_sessions WHERE project_id=?1 AND chat_id=?3)"
             ),
             OwnershipColumn::Turn => format!(
                 "UPDATE \"{table}\" SET project_id=?2
                  WHERE project_id=?1
-                   AND turn_id IN (SELECT id FROM turns WHERE chat_id=?3)"
+                   AND turn_id IN (SELECT id FROM turns WHERE project_id=?1 AND chat_id=?3)"
             ),
         };
         transaction
