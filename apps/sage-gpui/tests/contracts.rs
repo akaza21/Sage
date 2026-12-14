@@ -1291,14 +1291,15 @@ fn composer_models_lru_cache_optimistic_switch_and_starred_cap(cx: &mut TestAppC
         assert!(!s.cached_models_for_harness("h-1").is_empty());
         assert!(s.cached_models_for_harness("h-2").is_empty());
 
-        // 2. Optimistic harness switch adopts cached model and clears effort + FullAccess.
+        // 2. Optimistic harness switch adopts cached model, clears effort, and preserves access
+        // mode whenever the target harness supports it (or has not reported restricted modes yet).
         s.selected_effort = Some("high".to_owned());
         s.selected_access_mode = Some(SessionAccessMode::FullAccess);
         s.select_harness_optimistic("h-1".to_owned(), cx);
         assert_eq!(s.selected_harness_id.as_deref(), Some("h-1"));
         assert_eq!(s.selected_model_id.as_deref(), Some("m-rich"));
         assert_eq!(s.selected_effort, None);
-        assert_eq!(s.selected_access_mode, None);
+        assert_eq!(s.selected_access_mode, Some(SessionAccessMode::FullAccess));
 
         // 3. select_model retains supported effort and resets unsupported effort.
         s.selected_effort = Some("high".to_owned());
