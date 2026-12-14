@@ -304,6 +304,7 @@ impl SdkTranslator {
                             message: SafeText::new("errorMessage", text.as_str())
                                 .map_err(|_| AdapterRuntimeError::Frame)?,
                             retryable: false,
+                            reason: None,
                         },
                     });
                 }

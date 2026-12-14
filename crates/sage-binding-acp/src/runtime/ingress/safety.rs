@@ -301,6 +301,7 @@ impl StandardAcpRuntime {
                         message: SafeText::new("errorMessage", &message)
                             .map_err(|_| AdapterRuntimeError::Frame)?,
                         retryable: false,
+                        reason: None,
                     }),
                     SharedEvent::Turn {
                         id: self.turn_identity()?,

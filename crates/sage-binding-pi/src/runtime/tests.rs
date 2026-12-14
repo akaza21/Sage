@@ -45,12 +45,12 @@ fn pi_thinking_delta_projects_thought_summary_not_assistant_text() {
     let delta = json!({"type":"thinking_delta","contentIndex":0,"delta":"Check the fixture"});
     let batch = feed(&mut runtime, assistant(delta), "thinking delta");
     assert!(matches!(sole_item(&batch),
-        (NormalizedPayload::ThoughtSummary { summary }, ItemLifecycle::Streaming)
+        (NormalizedPayload::ThoughtSummary { summary, .. }, ItemLifecycle::Streaming)
             if summary.as_str() == "Check the "));
     let end = json!({"type":"thinking_end","contentIndex":0,"content":"Check the fixture"});
     let completed = feed(&mut runtime, assistant(end), "thinking end");
     assert!(matches!(sole_item(&completed),
-        (NormalizedPayload::ThoughtSummary { summary }, ItemLifecycle::Completed)
+        (NormalizedPayload::ThoughtSummary { summary, .. }, ItemLifecycle::Completed)
             if summary.as_str() == "Check the fixture"));
 }
 
@@ -201,12 +201,12 @@ fn lifecycle_models_text_tools_usage_cancel_and_unavailable_commands_are_normali
     );
     let second = feed(&mut runtime, text_delta("world"), "second delta");
     assert!(
-        matches!(sole_item(&second), (NormalizedPayload::Text { text }, _) if text.as_str() == "hello "),
+        matches!(sole_item(&second), (NormalizedPayload::Text { text, .. }, _) if text.as_str() == "hello "),
         "a word still arriving is held back"
     );
     let completed = feed(&mut runtime, json!({"type":"message_end"}), "text end");
     assert!(matches!(sole_item(&completed),
-        (NormalizedPayload::Text { text }, _) if text.as_str() == "hello world"));
+        (NormalizedPayload::Text { text, .. }, _) if text.as_str() == "hello world"));
     let tool = feed(&mut runtime, read_start("read-1", false), "tool");
     assert!(matches!(
         sole_item(&tool),

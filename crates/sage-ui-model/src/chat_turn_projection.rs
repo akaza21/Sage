@@ -186,8 +186,11 @@ pub(crate) fn project_turn(
                 && !(hide_compaction && matches!(item.content, ItemContent::CompactionNotice {}))
                 && !matches!(
                     &item.content,
-                    ItemContent::ThoughtSummary { summary }
-                        if item.lifecycle.is_terminal() && summary.as_str().trim().is_empty()
+                    ItemContent::ThoughtSummary {
+                        summary,
+                        duration_ms: None,
+                        estimated_tokens: None,
+                    } if item.lifecycle.is_terminal() && summary.as_str().trim().is_empty()
                 )
                 && !(terminal
                     && matches!(
@@ -203,7 +206,11 @@ pub(crate) fn project_turn(
     for &item in chrono.iter().rev() {
         if terminal
             && plan_item.is_none()
-            && matches!(&item.content, ItemContent::Plan { entries } if !entries.is_empty())
+            && matches!(
+                &item.content,
+                ItemContent::Plan { entries, markdown }
+                    if !entries.is_empty() || markdown.as_ref().is_some_and(|m| !m.as_str().trim().is_empty())
+            )
         {
             plan_item = Some(item);
         }
@@ -334,12 +341,14 @@ fn presentation_label(p: &ToolPresentation) -> &str {
     match p {
         ToolPresentation::Read { label, .. }
         | ToolPresentation::Edit { label, .. }
+        | ToolPresentation::Create { label, .. }
         | ToolPresentation::Delete { label, .. }
         | ToolPresentation::Move { label, .. }
+        | ToolPresentation::List { label, .. }
         | ToolPresentation::Search { label, .. }
         | ToolPresentation::Execute { label, .. }
         | ToolPresentation::Fetch { label, .. }
-        | ToolPresentation::WebSearch { label }
+        | ToolPresentation::WebSearch { label, .. }
         | ToolPresentation::ImageView { label, .. }
         | ToolPresentation::Think { label, .. }
         | ToolPresentation::SwitchMode { label, .. }
@@ -354,8 +363,10 @@ fn tool_family_and_key(p: &ToolPresentation) -> (ToolRollupFamily, RowGroupKey, 
         CommandActivity::Ordinary, RowGroupKey as K, ToolPresentation as P, ToolRollupFamily as F,
     };
     match p {
-        P::Edit { .. } | P::Delete { .. } | P::Move { .. } => (F::Edit, K::Edit, Ordinary),
-        P::Read { .. } | P::Search { .. } => (F::Explore, K::Explore, Ordinary),
+        P::Edit { .. } | P::Create { .. } | P::Delete { .. } | P::Move { .. } => {
+            (F::Edit, K::Edit, Ordinary)
+        }
+        P::Read { .. } | P::List { .. } | P::Search { .. } => (F::Explore, K::Explore, Ordinary),
         P::Fetch { .. } | P::WebSearch { .. } => (F::WebSearch, K::WebSearch, Ordinary),
         P::Execute { activity, .. } => (F::Execute, K::Execute, *activity),
         P::Mcp { .. } => (F::Mcp, K::Mcp, Ordinary),

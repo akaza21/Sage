@@ -87,7 +87,7 @@ impl SdkTranslator {
                         Some(ChildTextRole::User),
                         ItemLifecycle::Completed,
                         None,
-                        NormalizedPayload::Text { text },
+                        NormalizedPayload::Text { text, phase: None },
                     )?);
                 }
                 self.children.children.insert(key, row);
@@ -106,7 +106,10 @@ impl SdkTranslator {
                     Some(ChildTextRole::Assistant),
                     ItemLifecycle::Streaming,
                     None,
-                    NormalizedPayload::Text { text: safe },
+                    NormalizedPayload::Text {
+                        text: safe,
+                        phase: None,
+                    },
                 )?);
             }
             BridgeChildEvent::Thought { key, item_id, text } => {
@@ -123,7 +126,11 @@ impl SdkTranslator {
                     None,
                     ItemLifecycle::Completed,
                     None,
-                    NormalizedPayload::ThoughtSummary { summary: safe },
+                    NormalizedPayload::ThoughtSummary {
+                        summary: safe,
+                        duration_ms: None,
+                        estimated_tokens: None,
+                    },
                 )?);
             }
             BridgeChildEvent::ToolProgress { key, id, progress } => {

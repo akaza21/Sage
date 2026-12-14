@@ -225,6 +225,7 @@ fn s96_s101_find_counts_text_user_prompts_and_handles_over_64_unmounted_items(
             content: ItemContent::Text {
                 role,
                 text: SafeText::new("text", text).unwrap(),
+                phase: None,
             },
         };
     let make_turn = |tid: SageTurnId, items: Vec<ItemProjection>| TurnProjection {

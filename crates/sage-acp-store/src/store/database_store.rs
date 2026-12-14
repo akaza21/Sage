@@ -191,7 +191,7 @@ fn collect_terminal_text_items(
             continue;
         }
         let text = match &item.payload {
-            NormalizedPayload::Text { text } | NormalizedPayload::UserPrompt { text } => {
+            NormalizedPayload::Text { text, .. } | NormalizedPayload::UserPrompt { text } => {
                 text.as_str()
             }
             NormalizedPayload::ExtensionMessage { text, .. } => text.as_str(),

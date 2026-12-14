@@ -219,7 +219,7 @@ pub(super) fn collect_find_pass_zero_clone(
                         });
                     }
                 }
-                ItemContent::Text { role, text }
+                ItemContent::Text { role, text, .. }
                     if !text.as_str().is_empty() && (*role == TextRole::User || is_prompt_id) =>
                 {
                     let count = count_user_bubble_find_matches(text.as_str(), needle);

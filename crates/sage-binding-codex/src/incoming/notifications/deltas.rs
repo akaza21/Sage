@@ -89,9 +89,12 @@ pub(super) fn delta_event(
     let payload = match kind {
         DeltaKind::Text => NormalizedPayload::Text {
             text: SafeText::new("text", value).map_err(content)?,
+            phase: None,
         },
         DeltaKind::Thought => NormalizedPayload::ThoughtSummary {
             summary: SafeText::new("summary", value).map_err(content)?,
+            duration_ms: None,
+            estimated_tokens: None,
         },
         DeltaKind::Plan => NormalizedPayload::Plan {
             summary: SafeText::new("plan", value).map_err(content)?,

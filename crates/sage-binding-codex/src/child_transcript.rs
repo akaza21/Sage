@@ -250,6 +250,7 @@ pub(crate) fn normalize_child_user_message(
     let text = user_text(item)?;
     Ok(NormalizedPayload::Text {
         text: SafeText::new("text", text).map_err(|_| ChildTranscriptError::Malformed)?,
+        phase: None,
     })
 }
 

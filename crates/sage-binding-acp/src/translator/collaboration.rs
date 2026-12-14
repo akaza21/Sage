@@ -213,6 +213,7 @@ impl StandardAcpTranslator {
                 tool_state: None,
                 payload: NormalizedPayload::Text {
                     text: SafeText::new("text", prompt.as_str())?,
+                    phase: None,
                 },
             });
         }
@@ -300,7 +301,7 @@ impl StandardAcpTranslator {
                 role: Some(ChildTextRole::Assistant),
                 lifecycle: lifecycle_for_tool(track.state),
                 tool_state: None,
-                payload: NormalizedPayload::Text { text },
+                payload: NormalizedPayload::Text { text, phase: None },
             });
         }
         if track.state.is_terminal() && !track.async_launched {

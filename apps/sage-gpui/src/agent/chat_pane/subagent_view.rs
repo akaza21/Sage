@@ -387,7 +387,7 @@ fn render_child_item(item: &ChildItem, palette: &SagePalette) -> Option<AnyEleme
                 )
             }
         }
-        NormalizedPayload::ThoughtSummary { summary } => Some(child_meta_row(
+        NormalizedPayload::ThoughtSummary { summary, .. } => Some(child_meta_row(
             AssetIcon::Brain,
             summary.as_str().to_owned(),
             false,

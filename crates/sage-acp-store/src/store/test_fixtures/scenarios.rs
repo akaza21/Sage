@@ -16,6 +16,7 @@ use super::{Fixture, batch, capabilities, chat, fixture, migrated_fixture, proje
 pub fn item(owner: &AdapterStoreOwner, external: &str) -> ItemIngressCommand {
     let payload = NormalizedPayload::Text {
         text: SafeText::new("text", "adapter text").unwrap(),
+        phase: None,
     };
     let json = serde_json::to_string(&payload).unwrap();
     ItemIngressCommand {

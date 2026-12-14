@@ -315,6 +315,7 @@ pub(super) fn external(
 pub(super) fn text_payload(value: impl Into<String>) -> NormalizedPayload {
     NormalizedPayload::Text {
         text: SafeText::new("text", value).expect("Pi translator enforces text bound"),
+        phase: None,
     }
 }
 

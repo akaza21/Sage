@@ -214,5 +214,6 @@ fn clipped_child_user_message(
     tracing::warn!("Clipped oversized Codex child userMessage content to keep session alive");
     Some(NormalizedPayload::Text {
         text: SafeText::new("text", clipped).ok()?,
+        phase: None,
     })
 }

@@ -70,6 +70,7 @@ pub(super) fn extract_overview_goal(chat: Option<&LoadedChat>) -> Option<Overvie
                 sage_acp_store::ItemContent::Text {
                     role: sage_acp_store::TextRole::User,
                     text,
+                    ..
                 } => text.as_str(),
                 _ => continue,
             };

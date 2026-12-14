@@ -1936,6 +1936,7 @@ fn item(id: AdapterIdentity) -> AdapterEvent {
         tool_state: None,
         payload: NormalizedPayload::Text {
             text: SafeText::new("text", "bounded").expect("text"),
+            phase: None,
         },
     }
 }

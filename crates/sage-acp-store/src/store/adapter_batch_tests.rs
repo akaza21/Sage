@@ -323,6 +323,7 @@ fn activity_item(
 fn serialized_text_payload_bytes(text_bytes: usize) -> usize {
     serde_json::to_string(&NormalizedPayload::Text {
         text: SafeText::new("text", "x".repeat(text_bytes)).unwrap(),
+        phase: None,
     })
     .unwrap()
     .len()
@@ -333,6 +334,7 @@ fn sized_item(owner: &AdapterStoreOwner, external: &str, bytes: usize) -> ItemIn
     assert!(bytes >= overhead);
     let payload = NormalizedPayload::Text {
         text: SafeText::new("text", "x".repeat(bytes - overhead)).unwrap(),
+        phase: None,
     };
     let json = serde_json::to_string(&payload).unwrap();
     assert_eq!(json.len(), bytes);

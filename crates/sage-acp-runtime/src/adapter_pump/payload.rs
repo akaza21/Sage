@@ -1,6 +1,6 @@
 use sage_acp_core::PayloadWriter;
 pub(super) use sage_acp_core::{PayloadMeasurement, hex};
-use sage_acp_protocol::intent::{NormalizedPayload, SafeResourceLocation};
+use sage_acp_protocol::intent::{NormalizedPayload, SafeResourceLocation, ToolDetail};
 use sage_acp_store::EncodedItemPayload;
 use sage_core::limits::LIMITS;
 
@@ -37,13 +37,79 @@ fn loc_bytes(loc: &SafeResourceLocation) -> usize {
     }
 }
 
+fn tool_detail_estimate_bytes(detail: &ToolDetail) -> usize {
+    match detail {
+        ToolDetail::Read { .. } | ToolDetail::List { .. } => 64,
+        ToolDetail::Search { query, .. } => 80 + query.as_str().len(),
+        ToolDetail::FileChange {
+            diff_item_id,
+            preview_hunk,
+            ..
+        } => {
+            96 + diff_item_id.as_ref().map_or(0, |id| id.as_str().len())
+                + preview_hunk.as_ref().map_or(0, |h| h.as_str().len())
+        }
+        ToolDetail::WebSearch { query, sources } => {
+            64 + query.as_str().len()
+                + sources
+                    .as_slice()
+                    .iter()
+                    .map(|s| {
+                        48 + s.title.as_str().len() + s.url.as_str().len() + s.domain.as_str().len()
+                    })
+                    .sum::<usize>()
+        }
+        ToolDetail::WebFetch {
+            url,
+            title,
+            content_type,
+        } => {
+            64 + url.as_str().len()
+                + title.as_ref().map_or(0, |t| t.as_str().len())
+                + content_type.as_ref().map_or(0, |c| c.as_str().len())
+        }
+        ToolDetail::Mcp {
+            server,
+            tool,
+            display_title,
+            ..
+        } => {
+            64 + server.as_str().len()
+                + tool.as_str().len()
+                + display_title.as_ref().map_or(0, |t| t.as_str().len())
+        }
+        ToolDetail::SwitchMode {
+            mode_id,
+            mode_label,
+            plan_markdown,
+        } => {
+            64 + mode_id.as_ref().map_or(0, |m| m.as_str().len())
+                + mode_label.as_ref().map_or(0, |m| m.as_str().len())
+                + plan_markdown.as_ref().map_or(0, |m| m.as_str().len())
+        }
+        ToolDetail::Execute { display_command } => {
+            48 + display_command.as_ref().map_or(0, |c| c.as_str().len())
+        }
+    }
+}
+
 pub(super) fn payload_estimate_bytes(
     payload: &NormalizedPayload,
 ) -> Result<usize, AdapterPumpError> {
     let bytes = match payload {
-        NormalizedPayload::Text { text } => 37 + text.as_str().len(),
+        NormalizedPayload::Text { text, phase } => {
+            37 + text.as_str().len() + usize::from(phase.is_some()) * 24
+        }
         NormalizedPayload::UserPrompt { text } => 43 + text.as_str().len(),
-        NormalizedPayload::ThoughtSummary { summary } => 50 + summary.as_str().len(),
+        NormalizedPayload::ThoughtSummary {
+            summary,
+            duration_ms,
+            estimated_tokens,
+        } => {
+            50 + summary.as_str().len()
+                + usize::from(duration_ms.is_some()) * 32
+                + usize::from(estimated_tokens.is_some()) * 32
+        }
         NormalizedPayload::Plan { summary } => 40 + summary.as_str().len(),
         NormalizedPayload::CompactionNotice => 27,
         NormalizedPayload::ExtensionMessage {
@@ -81,6 +147,10 @@ pub(super) fn payload_estimate_bytes(
                 + usize::from(ex.output_total_bytes.is_some()) * 96
                 + ex.mcp_server.as_ref().map_or(0, |s| s.as_str().len())
                 + ex.progress.as_ref().map_or(0, |p| p.as_str().len())
+                + ex.display_command
+                    .as_ref()
+                    .map_or(0, |c| 24 + c.as_str().len())
+                + ex.detail.as_deref().map_or(0, tool_detail_estimate_bytes)
         }
         NormalizedPayload::FileChangeDiff {
             resource,
@@ -93,8 +163,13 @@ pub(super) fn payload_estimate_bytes(
         NormalizedPayload::PermissionRequest {
             summary, reason, ..
         } => 60 + summary.as_str().len() + reason.as_ref().map_or(0, |r| r.as_str().len()),
-        NormalizedPayload::Error { code, message, .. } => {
-            64 + code.as_str().len() + message.as_str().len()
+        NormalizedPayload::Error {
+            code,
+            message,
+            reason,
+            ..
+        } => {
+            64 + code.as_str().len() + message.as_str().len() + usize::from(reason.is_some()) * 256
         }
         NormalizedPayload::Unsupported {
             external_kind,

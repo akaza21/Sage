@@ -119,7 +119,9 @@ pub(super) fn collect_turn_images_cached(
             ItemContent::ToolCall {
                 presentation:
                     ToolPresentation::ImageView { label, resources }
-                    | ToolPresentation::Read { label, resources },
+                    | ToolPresentation::Read {
+                        label, resources, ..
+                    },
                 ..
             } => {
                 for loc in resources.as_slice() {

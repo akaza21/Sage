@@ -813,6 +813,7 @@ fn native_chat_page_serializes_the_typescript_wire_shape() {
         content: ItemContent::Text {
             role: TextRole::Assistant,
             text: SafeText::new("text", "hello").unwrap(),
+            phase: None,
         },
     };
     let turn = TurnProjection {

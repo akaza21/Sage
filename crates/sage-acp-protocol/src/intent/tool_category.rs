@@ -5,8 +5,10 @@ use serde::{Deserialize, Serialize};
 pub enum ToolCategory {
     Read,
     Edit,
+    Create,
     Delete,
     Move,
+    List,
     Search,
     Execute,
     Fetch,
@@ -25,8 +27,10 @@ impl ToolCategory {
         match value {
             "read" | "file" => Self::Read,
             "edit" | "diff" => Self::Edit,
+            "create" => Self::Create,
             "delete" => Self::Delete,
             "move" => Self::Move,
+            "list" | "listFiles" | "list_files" => Self::List,
             "search" => Self::Search,
             "execute" | "command" => Self::Execute,
             "fetch" | "web" => Self::Fetch,

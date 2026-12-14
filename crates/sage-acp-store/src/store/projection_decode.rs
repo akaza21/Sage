@@ -134,9 +134,10 @@ fn content(
     )>,
 ) -> Result<ItemContent, StoreError> {
     Ok(match value {
-        NormalizedPayload::Text { text } => ItemContent::Text {
+        NormalizedPayload::Text { text, phase } => ItemContent::Text {
             role: legacy_role.unwrap_or(TextRole::Assistant),
             text,
+            phase,
         },
         NormalizedPayload::UserPrompt { text } => ItemContent::UserPrompt { text },
         NormalizedPayload::ExtensionMessage {
@@ -148,12 +149,20 @@ fn content(
             text,
             details,
         },
-        NormalizedPayload::ThoughtSummary { summary } => ItemContent::ThoughtSummary { summary },
+        NormalizedPayload::ThoughtSummary {
+            summary,
+            duration_ms,
+            estimated_tokens,
+        } => ItemContent::ThoughtSummary {
+            summary,
+            duration_ms,
+            estimated_tokens,
+        },
         NormalizedPayload::Plan { summary } => ItemContent::Plan {
             entries: BoundedVec::new(
                 "planEntries",
                 vec![PlanEntry {
-                    label: summary_label(summary.as_str())?,
+                    label: bounded_text("planLabel", summary.as_str())?,
                     state: if lifecycle.is_terminal() {
                         PlanEntryState::Completed
                     } else {
@@ -162,37 +171,29 @@ fn content(
                 }],
             )
             .map_err(contract)?,
+            markdown: Some(bounded_text("planMarkdown", summary.as_str())?),
         },
-        NormalizedPayload::PlanEntries { entries } => ItemContent::Plan {
-            entries: BoundedVec::new(
-                "planEntries",
-                entries
-                    .as_slice()
-                    .iter()
-                    .map(|entry| PlanEntry {
-                        label: entry.label.clone(),
-                        state: match entry.state {
-                            sage_acp_protocol::intent::NormalizedPlanState::Pending => {
-                                PlanEntryState::Pending
-                            }
-                            sage_acp_protocol::intent::NormalizedPlanState::InProgress => {
-                                PlanEntryState::InProgress
-                            }
-                            sage_acp_protocol::intent::NormalizedPlanState::Completed => {
-                                PlanEntryState::Completed
-                            }
-                            sage_acp_protocol::intent::NormalizedPlanState::Failed => {
-                                PlanEntryState::Failed
-                            }
-                            sage_acp_protocol::intent::NormalizedPlanState::Skipped => {
-                                PlanEntryState::Skipped
-                            }
-                        },
-                    })
-                    .collect(),
-            )
-            .map_err(contract)?,
-        },
+        NormalizedPayload::PlanEntries { entries } => {
+            use sage_acp_protocol::intent::NormalizedPlanState as Nps;
+            let entries = entries
+                .as_slice()
+                .iter()
+                .map(|entry| PlanEntry {
+                    label: entry.label.clone(),
+                    state: match entry.state {
+                        Nps::Pending => PlanEntryState::Pending,
+                        Nps::InProgress => PlanEntryState::InProgress,
+                        Nps::Completed => PlanEntryState::Completed,
+                        Nps::Failed => PlanEntryState::Failed,
+                        Nps::Skipped => PlanEntryState::Skipped,
+                    },
+                })
+                .collect();
+            ItemContent::Plan {
+                entries: BoundedVec::new("planEntries", entries).map_err(contract)?,
+                markdown: None,
+            }
+        }
         NormalizedPayload::CompactionNotice => ItemContent::CompactionNotice {},
         NormalizedPayload::ToolCall {
             category,
@@ -203,7 +204,16 @@ fn content(
             command_activity,
             execution,
         } => ItemContent::ToolCall {
-            presentation: presentation(category, label, locations, command_activity, execution)?,
+            presentation: presentation(
+                category,
+                label,
+                input_summary.as_ref(),
+                output_summary.as_ref(),
+                locations,
+                command_activity,
+                execution,
+                activity.cloned(),
+            )?,
             input_summary,
             output_summary,
         },
@@ -303,11 +313,13 @@ fn content(
             code,
             message,
             retryable,
+            reason,
         } => ItemContent::Error {
             kind,
             code,
             message,
             recoverable: retryable,
+            reason,
         },
         NormalizedPayload::Unsupported {
             external_kind,
@@ -325,7 +337,8 @@ fn content(
             agent_key,
             agent_keys,
             agent_states,
-            ..
+            model,
+            reasoning_effort,
         } => ItemContent::Collaboration {
             activity_id: activity.cloned(),
             label,
@@ -337,6 +350,8 @@ fn content(
             agent_states,
             untimed_agents: Vec::new(),
             current_agents: Vec::new(),
+            model,
+            reasoning_effort,
         },
     })
 }
@@ -354,12 +369,15 @@ use file_pair::admitted_pair_view;
 use legacy_text::parse_legacy_text;
 use tool_presentation::{presentation, retain_live_progress};
 
-fn summary_label(value: &str) -> Result<SafeText<512>, StoreError> {
-    let mut end = value.len().min(512);
+fn bounded_text<const N: usize>(
+    field: &'static str,
+    value: &str,
+) -> Result<SafeText<N>, StoreError> {
+    let mut end = value.len().min(N);
     while !value.is_char_boundary(end) {
         end -= 1;
     }
-    SafeText::new("planLabel", &value[..end]).map_err(contract)
+    SafeText::new(field, &value[..end]).map_err(contract)
 }
 fn kind_text(value: sage_acp_protocol::lifecycle::ItemKind) -> &'static str {
     value.as_str()

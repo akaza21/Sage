@@ -234,6 +234,7 @@ fn non_codex_child_turn_status_and_live_item_commit_without_conflict() {
                     tool_state: None,
                     payload: NormalizedPayload::Text {
                         text: SafeText::new("text", "Inspected crates cleanly.").unwrap(),
+                        phase: None,
                     },
                     now_millis: 15,
                 },

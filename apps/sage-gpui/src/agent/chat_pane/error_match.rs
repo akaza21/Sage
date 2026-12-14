@@ -1,11 +1,7 @@
 //! Text-pattern classifiers for OAuth refresh failures, auth/rate-limit errors, and exit codes.
 
-/// Normalized auth-expiry detail derived from the turn's typed harness metadata.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AuthExpired {
-    pub harness_display_name: Option<String>,
-    pub provider: Option<String>,
-}
+use sage_acp_protocol::contract::SafeText;
+use sage_acp_protocol::intent::AuthExpired;
 
 pub(super) fn contains_any(lower: &str, needles: &[&str]) -> bool {
     needles.iter().any(|n| lower.contains(n))
@@ -41,8 +37,9 @@ pub(super) fn detect_oauth_refresh_error(
         harness_display_name: harness_display_name
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .map(str::to_owned),
-        provider: extract_oauth_provider(raw.unwrap_or(""), lower),
+            .and_then(|s| SafeText::new("harness", s).ok()),
+        provider: extract_oauth_provider(raw.unwrap_or(""), lower)
+            .and_then(|s| SafeText::new("provider", s).ok()),
     })
 }
 

@@ -173,6 +173,15 @@ impl SdkTranslator {
         self.push_reply_chunk(&key, &text, complete, false, identity, out)
     }
 
+    fn thought_key(&self) -> Result<ExternalId, AdapterRuntimeError> {
+        let base = if self.thought_block == 0 {
+            "thought".to_owned()
+        } else {
+            format!("thought-{}", self.thought_block)
+        };
+        turn_scoped_key(&base, self.turn_scope.as_deref())
+    }
+
     pub(super) fn translate_thought(
         &mut self,
         text: String,
@@ -180,12 +189,7 @@ impl SdkTranslator {
         out: &mut Vec<AdapterEvent>,
     ) -> Result<(), AdapterRuntimeError> {
         self.ensure_running(identity, out)?;
-        let base = if self.thought_block == 0 {
-            "thought".to_owned()
-        } else {
-            format!("thought-{}", self.thought_block)
-        };
-        let key = turn_scoped_key(&base, self.turn_scope.as_deref())?;
+        let key = self.thought_key()?;
         self.push_reply_chunk(&key, &text, false, true, identity, out)
     }
 
@@ -215,15 +219,11 @@ impl SdkTranslator {
         if max_add == 0 {
             return Ok(());
         }
-        let clipped_chunk = if chunk.len() > max_add {
-            let mut end = max_add;
-            while end > 0 && !chunk.is_char_boundary(end) {
-                end -= 1;
-            }
-            &chunk[..end]
-        } else {
-            chunk
-        };
+        let mut end = max_add.min(chunk.len());
+        while end > 0 && !chunk.is_char_boundary(end) {
+            end -= 1;
+        }
+        let clipped_chunk = &chunk[..end];
         let aggregate = self.text_bytes.saturating_add(clipped_chunk.len());
         self.close_superseded_text(key.as_str(), is_thought, identity, out)?;
         let snapshot = self
@@ -241,9 +241,16 @@ impl SdkTranslator {
         };
         let safe = SafeText::new("text", shown).map_err(|_| AdapterRuntimeError::Frame)?;
         let payload = if is_thought {
-            NormalizedPayload::ThoughtSummary { summary: safe }
+            NormalizedPayload::ThoughtSummary {
+                summary: safe,
+                duration_ms: None,
+                estimated_tokens: None,
+            }
         } else {
-            NormalizedPayload::Text { text: safe }
+            NormalizedPayload::Text {
+                text: safe,
+                phase: None,
+            }
         };
         self.open_items
             .insert(key.as_str().to_owned(), (key.clone(), payload.clone()));
@@ -288,12 +295,7 @@ impl SdkTranslator {
         identity: &TurnIds<'_>,
         out: &mut Vec<AdapterEvent>,
     ) -> Result<(), AdapterRuntimeError> {
-        let base = if self.thought_block == 0 {
-            "thought".to_owned()
-        } else {
-            format!("thought-{}", self.thought_block)
-        };
-        let key = turn_scoped_key(&base, self.turn_scope.as_deref())?;
+        let key = self.thought_key()?;
         if let Some((ext_key, payload)) = self.open_items.remove(key.as_str()) {
             self.thought_block = self.thought_block.saturating_add(1);
             out.push(self.whole_item(ext_key, payload, ItemLifecycle::Completed, identity)?);
@@ -396,10 +398,21 @@ impl SdkTranslator {
             .map(ReplyStream::finished)
             .and_then(|text| SafeText::new("text", text).ok());
         let payload = match (payload, finished) {
-            (NormalizedPayload::Text { .. }, Some(text)) => NormalizedPayload::Text { text },
-            (NormalizedPayload::ThoughtSummary { .. }, Some(summary)) => {
-                NormalizedPayload::ThoughtSummary { summary }
+            (NormalizedPayload::Text { phase, .. }, Some(text)) => {
+                NormalizedPayload::Text { text, phase }
             }
+            (
+                NormalizedPayload::ThoughtSummary {
+                    duration_ms,
+                    estimated_tokens,
+                    ..
+                },
+                Some(summary),
+            ) => NormalizedPayload::ThoughtSummary {
+                summary,
+                duration_ms,
+                estimated_tokens,
+            },
             (payload, _) => payload,
         };
         Ok(AdapterEvent::Item {

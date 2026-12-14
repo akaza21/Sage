@@ -220,9 +220,9 @@ fn a_claude_code_turn_reaches_the_store_as_shared_events() {
             _ => None,
         })
         .collect();
-    assert!(payloads.iter().any(|p| matches!(p, NormalizedPayload::ThoughtSummary { summary } if summary.as_str() == "Looking")));
+    assert!(payloads.iter().any(|p| matches!(p, NormalizedPayload::ThoughtSummary { summary, .. } if summary.as_str() == "Looking")));
     assert!(payloads.iter().any(
-        |p| matches!(p, NormalizedPayload::Text { text } if text.as_str() == "Editing lib.rs")
+        |p| matches!(p, NormalizedPayload::Text { text, .. } if text.as_str() == "Editing lib.rs")
     ));
     let tool = |p: &&NormalizedPayload| matches!(p, NormalizedPayload::ToolCall { .. });
     assert!(payloads.iter().any(tool));
@@ -551,7 +551,7 @@ fn a_subagent_fills_its_own_transcript_under_a_collaboration_row() {
     assert_eq!(inner.iter().filter(live).count(), 2, "{inner:?}");
     assert!(
         inner.iter().any(|event| matches!(event,
-            AdapterEvent::ChildLiveItem { payload: NormalizedPayload::Text { text }, .. }
+            AdapterEvent::ChildLiveItem { payload: NormalizedPayload::Text { text, .. }, .. }
                 if text.as_str() == "Looking")),
         "a finished block shows whole at once: {inner:?}"
     );

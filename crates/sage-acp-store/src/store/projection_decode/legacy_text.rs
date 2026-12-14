@@ -41,5 +41,11 @@ pub(super) fn parse_legacy_text(
         "system" => TextRole::System,
         _ => return Err(serde_json::from_str::<Wire>("null").unwrap_err()),
     };
-    Ok((NormalizedPayload::Text { text: wire.text }, Some(role)))
+    Ok((
+        NormalizedPayload::Text {
+            text: wire.text,
+            phase: None,
+        },
+        Some(role),
+    ))
 }

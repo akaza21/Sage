@@ -4,10 +4,11 @@
 //! auth/rate-limit messages) into crisp Linear/T3-style UI copy while preserving the exact raw
 //! diagnostic text for the expandable `"Details"` / `"Copy"` drawer.
 
+use sage_acp_protocol::contract::SafeText;
+pub use sage_acp_protocol::intent::AuthExpired;
 use sage_acp_protocol::lifecycle::{TurnState, TurnTerminalReason};
 use sage_acp_store::TurnTerminalReasonProjection;
 
-pub use super::error_match::AuthExpired;
 use super::error_match::{
     concise_human_summary, contains_any, detect_oauth_refresh_error, extract_exit_code,
     is_auth_error, is_cancelled_message, is_rate_limit_error, sentence_case,
@@ -176,8 +177,8 @@ fn make_formatted(
 
 fn format_auth_expired_title(auth: &AuthExpired) -> String {
     match (
-        auth.harness_display_name.as_deref(),
-        auth.provider.as_deref(),
+        auth.harness_display_name.as_ref().map(SafeText::as_str),
+        auth.provider.as_ref().map(SafeText::as_str),
     ) {
         (Some(h), Some(p)) if h.ends_with('s') => format!("{h}' {p} login expired"),
         (Some(h), Some(p)) => format!("{h}'s {p} login expired"),

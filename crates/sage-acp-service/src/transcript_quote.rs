@@ -7,7 +7,7 @@ pub(crate) fn assistant_text(payload_json: &str) -> Option<String> {
     use sage_acp_protocol::intent::NormalizedPayload;
     use sage_acp_store::TextRole;
     match sage_acp_store::decode_payload(payload_json).ok()? {
-        (NormalizedPayload::Text { text }, None | Some(TextRole::Assistant)) => {
+        (NormalizedPayload::Text { text, .. }, None | Some(TextRole::Assistant)) => {
             Some(text.as_str().to_owned())
         }
         _ => None,

@@ -167,7 +167,7 @@ pub(super) fn render_working_item(
 ) -> AnyElement {
     let slot_tag = pane_ref.slot.tag();
     match &item.content {
-        ItemContent::ThoughtSummary { summary } => {
+        ItemContent::ThoughtSummary { summary, .. } => {
             if ctx.transcript_display.hide_thinking_blocks {
                 return div().into_any_element();
             }

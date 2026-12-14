@@ -82,7 +82,7 @@ pub(crate) fn collect_artifacts(loaded: &LoadedChat) -> Vec<ChatArtifact> {
                 break 'turns;
             }
             match &item.content {
-                ItemContent::Plan { entries } if !entries.is_empty() => {
+                ItemContent::Plan { entries, .. } if !entries.is_empty() => {
                     let mut md = String::from("### Plan\n\n");
                     for entry in entries.as_slice() {
                         let mark = match entry.state {
@@ -104,6 +104,7 @@ pub(crate) fn collect_artifacts(loaded: &LoadedChat) -> Vec<ChatArtifact> {
                 ItemContent::Text {
                     role: TextRole::Assistant,
                     text,
+                    ..
                 } => {
                     let raw = text.as_str();
                     if !(raw.contains("```") || raw.contains("<svg")) {

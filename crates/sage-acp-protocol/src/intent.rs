@@ -11,17 +11,19 @@ mod file_change;
 mod rewind;
 pub mod session_event;
 mod tool_category;
+mod tool_detail;
 mod tool_execution;
 pub mod user_input;
 
 pub use activity_provenance::{ActivityProvenanceV1, ActivitySourceKind};
 pub use capability::offers_prompt_capability;
 pub use capability::{CapabilitySnapshotV1, GoalCapabilities};
-pub use error_kind::ErrorKind;
+pub use error_kind::{AuthExpired, ErrorKind, ErrorReason};
 pub use file_change::FileChangeOperation;
 pub use file_change::{FileChangeFacts, line_delta};
 pub use rewind::{RewindCapability, RewindEffects, RewindTargets};
 pub use tool_category::ToolCategory;
+pub use tool_detail::{MAX_WEB_SOURCES, TextPhase, ToolDetail, WebSource};
 pub use tool_execution::{SpillRef, TOOL_OUTPUT_HEAD_BYTES, TOOL_PROGRESS_BYTES, ToolExecution};
 
 pub type BindingId = RequiredText<512>;
@@ -246,6 +248,8 @@ pub struct NormalizedPlanEntry {
 pub enum NormalizedPayload {
     Text {
         text: SafeText<262144>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        phase: Option<TextPhase>,
     },
     /// A harness extension's displayed custom message: its type, text and
     /// optional details, each bounded.
@@ -261,6 +265,10 @@ pub enum NormalizedPayload {
     },
     ThoughtSummary {
         summary: SafeText<262144>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        duration_ms: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        estimated_tokens: Option<u32>,
     },
     Plan {
         summary: SafeText<262144>,
@@ -354,6 +362,8 @@ pub enum NormalizedPayload {
         code: SafeText<128>,
         message: SafeText<8192>,
         retryable: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<ErrorReason>,
     },
     Unsupported {
         external_kind: SafeText<128>,

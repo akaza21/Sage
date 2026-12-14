@@ -647,7 +647,7 @@ fn streamed_views(runtime: &mut CodexRuntime, item: &str, deltas: &[&str]) -> Ve
         .map(|delta| {
             let batch = runtime.feed_expect(message_delta(item, delta), "delta");
             let AdapterEvent::Item {
-                payload: NormalizedPayload::Text { text },
+                payload: NormalizedPayload::Text { text, .. },
                 ..
             } = &batch.events()[0]
             else {
@@ -674,7 +674,7 @@ fn a_reply_that_redaction_makes_longer_than_an_item_is_clipped_at_turn_end() {
     assert!(
         matches!(
             batch.events(),
-            [AdapterEvent::Item { payload: NormalizedPayload::Text { text }, .. }, AdapterEvent::Turn { .. }, ..]
+            [AdapterEvent::Item { payload: NormalizedPayload::Text { text, .. }, .. }, AdapterEvent::Turn { .. }, ..]
                 if text.as_str().ends_with('\u{2026}')
                     && text.as_str().len() <= sage_core::limits::LIMITS.wire.normalized_item_bytes as usize
         ),

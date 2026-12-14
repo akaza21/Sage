@@ -166,10 +166,21 @@ impl StandardAcpTranslator {
             .map(ReplyStream::finished)
             .and_then(|text| SafeText::new("text", text).ok());
         let payload = match (payload, finished) {
-            (NormalizedPayload::Text { .. }, Some(text)) => NormalizedPayload::Text { text },
-            (NormalizedPayload::ThoughtSummary { .. }, Some(summary)) => {
-                NormalizedPayload::ThoughtSummary { summary }
+            (NormalizedPayload::Text { phase, .. }, Some(text)) => {
+                NormalizedPayload::Text { text, phase }
             }
+            (
+                NormalizedPayload::ThoughtSummary {
+                    duration_ms,
+                    estimated_tokens,
+                    ..
+                },
+                Some(summary),
+            ) => NormalizedPayload::ThoughtSummary {
+                summary,
+                duration_ms,
+                estimated_tokens,
+            },
             (payload, _) => payload,
         };
         AdapterEvent::Item {

@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use super::{SafeResourceLocation, SafeText};
+use super::{SafeResourceLocation, SafeText, ToolDetail};
 
 pub const TOOL_PROGRESS_BYTES: usize = 512;
 pub const TOOL_OUTPUT_HEAD_BYTES: usize = 8 * 1024;
@@ -47,4 +47,11 @@ pub struct ToolExecution {
     pub output_omitted_lines: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output_spill: Option<Box<SpillRef>>,
+    /// Clean unwrapped command text for shell rows when the harness wraps execution
+    /// in a shell launcher (e.g., `powershell.exe -NoProfile -Command '...'`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_command: Option<Box<SafeText<2048>>>,
+    /// Typed per-category metadata populated by the adapter at the boundary.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<Box<ToolDetail>>,
 }

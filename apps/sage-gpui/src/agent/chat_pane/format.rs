@@ -202,9 +202,11 @@ pub fn format_shell_header_line(label: &str, is_mcp: bool) -> (String, bool) {
 pub fn tool_family(p: &ToolPresentation) -> ToolFamily {
     match p {
         ToolPresentation::Edit { .. }
+        | ToolPresentation::Create { .. }
         | ToolPresentation::Delete { .. }
         | ToolPresentation::Move { .. } => ToolFamily::Edited,
         ToolPresentation::Read { .. }
+        | ToolPresentation::List { .. }
         | ToolPresentation::Search { .. }
         | ToolPresentation::ImageView { .. } => ToolFamily::Explored,
         ToolPresentation::WebSearch { .. } | ToolPresentation::Fetch { .. } => ToolFamily::Web,

@@ -209,6 +209,7 @@ impl FixtureAdapter {
                 message: SafeText::new("errorMessage", "Fixture resume failed")
                     .map_err(|_| AdapterRuntimeError::Frame)?,
                 retryable: false,
+                reason: None,
             })],
             Vec::new(),
         )

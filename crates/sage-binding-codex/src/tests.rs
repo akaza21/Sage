@@ -574,7 +574,7 @@ fn paths_and_secrets_are_redacted_and_file_paths_require_native_mapping() {
     }});
     let delta_events = events(adapter.feed_ok(&delta));
     let IncomingEvent::Item {
-        payload: NormalizedPayload::Text { text },
+        payload: NormalizedPayload::Text { text, .. },
         update_mode: ItemUpdateMode::Append,
         ..
     } = &delta_events[0]
@@ -593,7 +593,7 @@ fn paths_and_secrets_are_redacted_and_file_paths_require_native_mapping() {
     }});
     let spaced_events = events(adapter.feed_ok(&spaced));
     let IncomingEvent::Item {
-        payload: NormalizedPayload::Text { text },
+        payload: NormalizedPayload::Text { text, .. },
         ..
     } = &spaced_events[0]
     else {

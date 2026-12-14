@@ -45,6 +45,7 @@ fn normalized_item_and_activity_ingress_are_exact_idempotent_and_terminal_safe()
     connection.execute("INSERT INTO turns VALUES('turn-ingress','project-one','chat-one',?1,1,0,'turn-ingress-intent','running','correlated',0,4,4,NULL)",[started.session_id.as_str()]).unwrap();
     let payload = NormalizedPayload::Text {
         text: sage_acp_protocol::contract::SafeText::new("text", "hello").unwrap(),
+        phase: None,
     };
     let payload_json = serde_json::to_string(&payload).unwrap();
     let command = ItemIngressCommand {
@@ -152,6 +153,7 @@ fn oversized_item_returns_payload_too_large_not_corrupt() {
     let escaped = "\"".repeat(140_000);
     let payload = NormalizedPayload::Text {
         text: sage_acp_protocol::contract::SafeText::new("text", escaped).unwrap(),
+        phase: None,
     };
     assert!(matches!(
         EncodedItemPayload::encode(&payload),

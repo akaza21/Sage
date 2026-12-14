@@ -136,6 +136,7 @@ impl FixtureAdapter {
             tool_state: None,
             payload: NormalizedPayload::Text {
                 text: SafeText::new("fixtureText", text).map_err(|_| AdapterRuntimeError::Frame)?,
+                phase: None,
             },
         })
     }

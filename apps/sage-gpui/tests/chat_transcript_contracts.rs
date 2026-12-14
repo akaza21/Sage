@@ -77,8 +77,8 @@ fn pi_oauth_node_stack_trace_formats_calmly_as_auth_required() {
     assert_eq!(
         out.auth_expired,
         Some(AuthExpired {
-            harness_display_name: Some("Pi".into()),
-            provider: Some("Anthropic".into()),
+            harness_display_name: Some(SafeText::new("h", "Pi").unwrap()),
+            provider: Some(SafeText::new("p", "Anthropic").unwrap()),
         })
     );
     let generic = format_turn_error(None, Some(raw), false, 1_700_000_000_000);
@@ -532,6 +532,7 @@ fn artifacts_ignore_ordinary_replies_and_aborted_turns_while_keeping_explicit_ar
                     "# Summary\n\nHere is a snippet:\n\n```rust\nfn main() {}\n```\n",
                 )
                 .unwrap(),
+                phase: None,
             },
         )],
     )]);
@@ -542,10 +543,12 @@ fn artifacts_ignore_ordinary_replies_and_aborted_turns_while_keeping_explicit_ar
     let mermaid_text = || ItemContent::Text {
         role: TextRole::Assistant,
         text: SafeText::new("text", "```mermaid\nflowchart TD\n  A --> B\n```").unwrap(),
+        phase: None,
     };
     let partial_aborted_text = || ItemContent::Text {
         role: TextRole::Assistant,
         text: SafeText::new("text", "# Half essay\n\n```mermaid\nflowchart TD\n  A -->").unwrap(),
+        phase: None,
     };
     let plan_item = || ItemContent::Plan {
         entries: BoundedVec::new(
@@ -556,6 +559,7 @@ fn artifacts_ignore_ordinary_replies_and_aborted_turns_while_keeping_explicit_ar
             }],
         )
         .unwrap(),
+        markdown: None,
     };
     for (state, reason) in [
         (TurnState::Cancelled, None),
@@ -601,6 +605,7 @@ fn artifacts_ignore_ordinary_replies_and_aborted_turns_while_keeping_explicit_ar
             "## Diagram\n\n<svg viewBox=\"0 0 10 10\"><rect width=\"10\" height=\"10\"/></svg>",
         )
         .unwrap(),
+        phase: None,
     };
     let ext = ItemContent::ExtensionMessage {
         label: SafeText::new("label", "Audit Note").unwrap(),

@@ -279,7 +279,7 @@ impl StandardAcpTranslator {
                     ItemLifecycle::Streaming
                 },
                 tool_state: None,
-                payload: NormalizedPayload::Text { text },
+                payload: NormalizedPayload::Text { text, phase: None },
             });
         }
         events.push(AdapterEvent::ChildTurnStatus {

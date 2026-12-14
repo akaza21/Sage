@@ -296,7 +296,7 @@ pub(super) fn render_turn(
 
     if let Some(plan_id) = &vm.plan_item_id
         && let Some(&(_, item)) = by_id.get(plan_id.as_str())
-        && let ItemContent::Plan { entries } = &item.content
+        && let ItemContent::Plan { entries, .. } = &item.content
     {
         let total = entries.as_slice().len();
         let done = entries

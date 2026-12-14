@@ -79,6 +79,7 @@ impl StandardAcpRuntime {
                 message: SafeText::new("errorMessage", &reason)
                     .map_err(|_| AdapterRuntimeError::Frame)?,
                 retryable: false,
+                reason: None,
             })]
         } else {
             Vec::new()

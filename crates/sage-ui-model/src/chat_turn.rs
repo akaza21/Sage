@@ -164,8 +164,19 @@ fn turn_items_signature(turn: &sage_acp_store::TurnProjection) -> u64 {
             ItemContent::Text { text, .. } | ItemContent::UserPrompt { text } => {
                 text.as_str().len().hash(&mut h)
             }
-            ItemContent::ThoughtSummary { summary } => summary.as_str().len().hash(&mut h),
-            ItemContent::Plan { entries } => entries.as_slice().len().hash(&mut h),
+            ItemContent::ThoughtSummary {
+                summary,
+                duration_ms,
+                estimated_tokens,
+            } => {
+                summary.as_str().len().hash(&mut h);
+                duration_ms.hash(&mut h);
+                estimated_tokens.hash(&mut h);
+            }
+            ItemContent::Plan { entries, markdown } => {
+                entries.as_slice().len().hash(&mut h);
+                markdown.as_ref().map(|m| m.as_str().len()).hash(&mut h);
+            }
             _ => {}
         }
     }
@@ -391,7 +402,7 @@ fn apply_delta_items(
         }
         let target_text = match (append.field, &mut existing.content) {
             ("text", ItemContent::Text { text, .. }) => text,
-            ("summary", ItemContent::ThoughtSummary { summary }) => summary,
+            ("summary", ItemContent::ThoughtSummary { summary, .. }) => summary,
             _ => return Err(DeltaMismatch::FieldMismatch),
         };
         let current = target_text.as_str();

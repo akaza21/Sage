@@ -104,7 +104,7 @@ pub(crate) fn render_overview_popover(
             let turn_items = turn.items.as_slice();
             if plan_steps.is_empty() {
                 for item in turn_items {
-                    if let ItemContent::Plan { entries } = &item.content
+                    if let ItemContent::Plan { entries, .. } = &item.content
                         && !entries.as_slice().is_empty()
                     {
                         plan_steps = entries.as_slice().to_vec();

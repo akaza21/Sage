@@ -359,10 +359,13 @@ impl StandardAcpTranslator {
         let payload = if thought {
             NormalizedPayload::ThoughtSummary {
                 summary: safe_snapshot,
+                duration_ms: None,
+                estimated_tokens: None,
             }
         } else {
             NormalizedPayload::Text {
                 text: safe_snapshot,
+                phase: None,
             }
         };
         Ok(AdapterEvent::Item {

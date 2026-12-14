@@ -175,6 +175,7 @@ fn pr_url_extraction_canonicalizes_suffixes_and_dedupes_in_flight() {
         content: ItemContent::Text {
             role: TextRole::Assistant,
             text: SafeText::new("text", text).unwrap(),
+            phase: None,
         },
     };
     let turn = TurnProjection {

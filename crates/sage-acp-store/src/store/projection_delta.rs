@@ -213,8 +213,8 @@ fn streaming_text_parts(item: &ItemProjection) -> Option<(&'static str, Option<T
         return None;
     }
     match &item.content {
-        ItemContent::Text { role, text } => Some(("text", Some(*role), text.as_str())),
-        ItemContent::ThoughtSummary { summary } => Some(("summary", None, summary.as_str())),
+        ItemContent::Text { role, text, .. } => Some(("text", Some(*role), text.as_str())),
+        ItemContent::ThoughtSummary { summary, .. } => Some(("summary", None, summary.as_str())),
         _ => None,
     }
 }

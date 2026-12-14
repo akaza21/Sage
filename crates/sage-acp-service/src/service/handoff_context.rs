@@ -86,10 +86,10 @@ fn extract_text_entry(kind: &str, payload_json: &str) -> Option<(&'static str, S
     let (decoded, legacy_role) = decode_payload(payload_json).ok()?;
     match (kind, decoded, legacy_role) {
         (_, NormalizedPayload::UserPrompt { text }, _) => Some(("User", text.as_str().to_owned())),
-        (_, NormalizedPayload::Text { text }, Some(TextRole::User)) => {
+        (_, NormalizedPayload::Text { text, .. }, Some(TextRole::User)) => {
             Some(("User", text.as_str().to_owned()))
         }
-        (_, NormalizedPayload::Text { text }, None | Some(TextRole::Assistant)) => {
+        (_, NormalizedPayload::Text { text, .. }, None | Some(TextRole::Assistant)) => {
             Some(("Assistant", text.as_str().to_owned()))
         }
         _ => None,

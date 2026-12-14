@@ -85,6 +85,7 @@ pub(super) fn normalize_item<M: ResourceMapper + ?Sized>(
             Ok(Some((
                 NormalizedPayload::Text {
                     text: safe_text(val.as_ref().or_else(|| item.get("text")), 262_144, "text")?,
+                    phase: None,
                 },
                 None,
                 None,
@@ -189,6 +190,8 @@ fn reasoning(item: &Map<String, Value>) -> Result<Option<ItemNormalization>, Ing
     Ok(Some((
         NormalizedPayload::ThoughtSummary {
             summary: SafeText::new("summary", sanitize(&joined)).map_err(content)?,
+            duration_ms: None,
+            estimated_tokens: None,
         },
         None,
         None,

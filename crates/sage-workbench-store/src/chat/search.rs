@@ -317,7 +317,7 @@ fn preflight_items(
 
 fn decode_primary_text(payload: &str) -> Option<String> {
     match decode_payload(payload) {
-        Ok((NormalizedPayload::Text { text } | NormalizedPayload::UserPrompt { text }, _)) => {
+        Ok((NormalizedPayload::Text { text, .. } | NormalizedPayload::UserPrompt { text }, _)) => {
             Some(text.as_str().to_owned())
         }
         Ok((NormalizedPayload::ExtensionMessage { text, .. }, _)) => Some(text.as_str().to_owned()),

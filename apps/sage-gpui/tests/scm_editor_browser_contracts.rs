@@ -359,6 +359,7 @@ fn collect_artifacts_ignores_plain_long_prose_but_keeps_real_artifacts() {
             ItemContent::Text {
                 role: TextRole::Assistant,
                 text: SafeText::new("text", plain_prose).unwrap(),
+                phase: None,
             },
         )])],
     )
@@ -392,6 +393,7 @@ fn collect_artifacts_ignores_plain_long_prose_but_keeps_real_artifacts() {
                 1,
                 ItemContent::Plan {
                     entries: plan_entries,
+                    markdown: None,
                 },
             ),
             make_item(
@@ -403,6 +405,7 @@ fn collect_artifacts_ignores_plain_long_prose_but_keeps_real_artifacts() {
                         "## Architecture\n\n```mermaid\nflowchart TD\n  A --> B\n```\n",
                     )
                     .unwrap(),
+                    phase: None,
                 },
             ),
         ])],

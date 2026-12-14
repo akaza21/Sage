@@ -1496,6 +1496,7 @@ fn transcript_duration_prompt_clamp_and_tool_grouping_contract() {
     };
     let mk_exec = |cmd: &str| ToolPresentation::Execute {
         label: SafeText::new("l", cmd).unwrap(),
+        display_command: None,
         summary: None,
         cwd: None,
         exit_code: Some(0),
@@ -1514,6 +1515,8 @@ fn transcript_duration_prompt_clamp_and_tool_grouping_contract() {
         ToolPresentation::Read {
             label: SafeText::new("l", "src/lib.rs").unwrap(),
             resources: BoundedVec::default(),
+            line_start: None,
+            line_end: None,
         },
     );
     let i2 = mk_tool(

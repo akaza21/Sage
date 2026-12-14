@@ -249,6 +249,8 @@ impl PiRuntime {
                             NormalizedPayload::ThoughtSummary {
                                 summary: SafeText::new("thoughtSummary", snapshot)
                                     .map_err(|_| AdapterRuntimeError::Frame)?,
+                                duration_ms: None,
+                                estimated_tokens: None,
                             },
                         )?,
                     ),

@@ -370,7 +370,7 @@ fn optional_catalog_and_presentation_fields_skip_or_fallback_safely() {
     .expect("reasoning row");
     assert!(matches!(
         payload,
-        NormalizedPayload::ThoughtSummary { summary } if summary.as_str() == "part one\n\npart two"
+        NormalizedPayload::ThoughtSummary { summary, .. } if summary.as_str() == "part one\n\npart two"
     ));
 
     let unknown_tool_status = json!({

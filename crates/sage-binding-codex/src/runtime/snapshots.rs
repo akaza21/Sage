@@ -150,8 +150,8 @@ fn key(id: &ScopedExternalId) -> Result<(String, String), AdapterRuntimeError> {
 
 fn text_parts(payload: &NormalizedPayload) -> Option<(TextKind, &str)> {
     match payload {
-        NormalizedPayload::Text { text } => Some((TextKind::Text, text.as_str())),
-        NormalizedPayload::ThoughtSummary { summary } => {
+        NormalizedPayload::Text { text, .. } => Some((TextKind::Text, text.as_str())),
+        NormalizedPayload::ThoughtSummary { summary, .. } => {
             Some((TextKind::Thought, summary.as_str()))
         }
         NormalizedPayload::Plan { summary } => Some((TextKind::Plan, summary.as_str())),
@@ -163,8 +163,15 @@ fn build(kind: TextKind, value: &str) -> Result<NormalizedPayload, AdapterRuntim
     let value =
         SafeText::new("snapshot", value.to_owned()).map_err(|_| AdapterRuntimeError::BatchBytes)?;
     Ok(match kind {
-        TextKind::Text => NormalizedPayload::Text { text: value },
-        TextKind::Thought => NormalizedPayload::ThoughtSummary { summary: value },
+        TextKind::Text => NormalizedPayload::Text {
+            text: value,
+            phase: None,
+        },
+        TextKind::Thought => NormalizedPayload::ThoughtSummary {
+            summary: value,
+            duration_ms: None,
+            estimated_tokens: None,
+        },
         TextKind::Plan => NormalizedPayload::Plan { summary: value },
     })
 }

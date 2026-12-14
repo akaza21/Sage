@@ -101,6 +101,7 @@ pub(super) fn browser_unavailable_notice(
                 .map_err(|_| AdapterRuntimeError::Frame)?,
             message: SafeText::new("message", message).map_err(|_| AdapterRuntimeError::Frame)?,
             retryable: false,
+            reason: None,
         },
     ))
 }

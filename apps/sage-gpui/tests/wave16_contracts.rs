@@ -171,7 +171,7 @@ fn a1_a3_a5_a6_wave16_metadata_pinning_allowlist_osc7_and_split_expand() {
     assert_eq!(
         err.auth_expired
             .as_ref()
-            .and_then(|a| a.harness_display_name.as_deref()),
+            .and_then(|a| a.harness_display_name.as_ref().map(|s| s.as_str())),
         Some("Codex CLI")
     );
 

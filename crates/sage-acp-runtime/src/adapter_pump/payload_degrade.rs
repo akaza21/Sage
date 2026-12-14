@@ -102,17 +102,26 @@ fn degrade_observation_payload(
             command_activity,
             execution,
         ),
-        NormalizedPayload::Text { text } => degrade_single_text(text.as_str(), |clipped| {
-            NormalizedPayload::Text { text: clipped }
-        }),
+        NormalizedPayload::Text { text, phase } => {
+            degrade_single_text(text.as_str(), |clipped| NormalizedPayload::Text {
+                text: clipped,
+                phase,
+            })
+        }
         NormalizedPayload::UserPrompt { text } => degrade_single_text(text.as_str(), |clipped| {
             NormalizedPayload::UserPrompt { text: clipped }
         }),
-        NormalizedPayload::ThoughtSummary { summary } => {
-            degrade_single_text(summary.as_str(), |clipped| {
-                NormalizedPayload::ThoughtSummary { summary: clipped }
-            })
-        }
+        NormalizedPayload::ThoughtSummary {
+            summary,
+            duration_ms,
+            estimated_tokens,
+        } => degrade_single_text(summary.as_str(), |clipped| {
+            NormalizedPayload::ThoughtSummary {
+                summary: clipped,
+                duration_ms,
+                estimated_tokens,
+            }
+        }),
         NormalizedPayload::Plan { summary } => degrade_single_text(summary.as_str(), |clipped| {
             NormalizedPayload::Plan { summary: clipped }
         }),
@@ -236,6 +245,7 @@ fn degrade_observation_payload(
             code,
             message,
             retryable,
+            reason,
         } => {
             for cap in [4_096_usize, 1_024, 256] {
                 let candidate = NormalizedPayload::Error {
@@ -243,6 +253,7 @@ fn degrade_observation_payload(
                     code: clip_safe_text("code", code.as_str(), 128)?,
                     message: clip_safe_text("message", message.as_str(), cap)?,
                     retryable,
+                    reason: reason.clone(),
                 };
                 if let Ok(encoded) = try_encode(&candidate) {
                     return Ok((candidate, encoded));

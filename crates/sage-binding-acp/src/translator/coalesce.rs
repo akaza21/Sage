@@ -143,13 +143,13 @@ fn streaming_text_key_and_len(event: &AdapterEvent) -> Option<(&str, usize)> {
         AdapterEvent::Item {
             external_key,
             lifecycle: ItemLifecycle::Streaming,
-            payload: NormalizedPayload::Text { text },
+            payload: NormalizedPayload::Text { text, .. },
             ..
         } => Some((external_key.as_str(), text.as_str().len())),
         AdapterEvent::Item {
             external_key,
             lifecycle: ItemLifecycle::Streaming,
-            payload: NormalizedPayload::ThoughtSummary { summary },
+            payload: NormalizedPayload::ThoughtSummary { summary, .. },
             ..
         } => Some((external_key.as_str(), summary.as_str().len())),
         _ => None,

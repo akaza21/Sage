@@ -50,9 +50,12 @@ pub fn normalize(input: NormalizerInput) -> Result<NormalizedPayload, ContractEr
     Ok(match input {
         NormalizerInput::Text(text) => NormalizedPayload::Text {
             text: SafeText::new("text", text)?,
+            phase: None,
         },
         NormalizerInput::ThoughtSummary(summary) => NormalizedPayload::ThoughtSummary {
             summary: SafeText::new("thoughtSummary", summary)?,
+            duration_ms: None,
+            estimated_tokens: None,
         },
         NormalizerInput::Plan(summary) => NormalizedPayload::Plan {
             summary: SafeText::new("plan", summary)?,
@@ -125,6 +128,7 @@ pub fn normalize(input: NormalizerInput) -> Result<NormalizedPayload, ContractEr
             retryable,
         } => NormalizedPayload::Error {
             kind: None,
+            reason: None,
             code: SafeText::new("errorCode", code)?,
             message: SafeText::new("errorMessage", message)?,
             retryable,

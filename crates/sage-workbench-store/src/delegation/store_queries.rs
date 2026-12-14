@@ -185,7 +185,7 @@ pub fn read_delegated_subthread(
     let latest_assistant_text = latest_payload.and_then(|json| {
         let (decoded, role) = decode_payload(&json).ok()?;
         match (decoded, role) {
-            (NormalizedPayload::Text { text }, None | Some(TextRole::Assistant)) => {
+            (NormalizedPayload::Text { text, .. }, None | Some(TextRole::Assistant)) => {
                 let raw = text.as_str();
                 let mut end = raw.len().min(MAX_READ_OUTPUT_BYTES);
                 while end > 0 && !raw.is_char_boundary(end) {

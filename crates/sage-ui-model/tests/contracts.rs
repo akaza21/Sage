@@ -86,6 +86,7 @@ fn asst(id: &str, ord: u64, lc: L, s: &str) -> ItemProjection {
         IC::Text {
             role: TextRole::Assistant,
             text,
+            phase: None,
         },
     )
 }
@@ -313,6 +314,10 @@ fn chat_turn_composer_and_editor_review_contracts() {
         let ep = TP::Edit {
             label: lbl("Edit"),
             resources: BoundedVec::default(),
+            additions: None,
+            deletions: None,
+            diff_item_id: None,
+            preview_hunk: None,
         };
         let vm = project_chat_page(&page(
             T::Running,
@@ -328,6 +333,8 @@ fn chat_turn_composer_and_editor_review_contracts() {
     let rp = || TP::Read {
         label: lbl("Read"),
         resources: BoundedVec::default(),
+        line_start: None,
+        line_end: None,
     };
     let mut reads: Vec<_> = (0..(MAX_TOOL_ROLLUP_ITEMS + 2))
         .map(|i| {

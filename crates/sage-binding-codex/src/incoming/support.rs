@@ -262,6 +262,7 @@ pub(super) fn error_payload(
         code: SafeText::new("errorCode", code).map_err(content)?,
         message: SafeText::new("errorMessage", sanitize(message)).map_err(content)?,
         retryable,
+        reason: None,
     })
 }
 

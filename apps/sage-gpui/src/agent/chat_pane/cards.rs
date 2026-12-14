@@ -52,66 +52,51 @@ pub(super) fn render_tool_item(
     state: &Entity<WorkbenchState>,
     palette: &SagePalette,
 ) -> AnyElement {
-    let ToolItemProps {
-        slot_tag,
-        item,
-        chat_id,
-        harness_brand,
-        presentation,
-        input_summary,
-        output_summary,
-        turn_items,
-        shell_expanded,
-        shell_default_expanded,
-        shimmer_phase,
-    } = *props;
-    let item_id = item.id.as_str();
+    let item_id = props.item.id.as_str();
+    let ended_at = props.item.terminal_at.unwrap_or(props.item.updated_at);
+    let (slot_tag, item, tool_state) = (props.slot_tag, props.item, props.item.tool_state);
     let created_at = item.created_at;
-    let ended_at = item.terminal_at.unwrap_or(item.updated_at);
-    let tool_state = item.tool_state;
+    let (input_summary, output_summary) = (props.input_summary, props.output_summary);
     let env = ToolRowEnv {
         slot_tag,
         item_id,
         tool_state,
         input_summary,
         output_summary,
-        detail_expanded: shell_expanded,
-        detail_default_expanded: shell_default_expanded,
-        shimmer_phase,
+        detail_expanded: props.shell_expanded,
+        detail_default_expanded: props.shell_default_expanded,
+        shimmer_phase: props.shimmer_phase,
         pane,
         state,
         palette,
     };
+    let presentation = props.presentation;
     match presentation {
         ToolPresentation::Subagent {
             label, activity_id, ..
         } => {
-            let live = is_tool_live(tool_state);
             let dur = format_work_duration(created_at, ended_at);
-            let resolved = resolve_subagent_child_binding(
-                turn_items,
+            let (target_item_id, child_thread_id) = resolve_subagent_child_binding(
+                props.turn_items,
                 item,
                 activity_id.as_ref(),
                 label.as_str(),
-            );
-            let (target_item_id, child_thread_id) = match resolved {
-                Some((col_id, child_id)) => (col_id, Some(child_id)),
-                None => (item_id, None),
-            };
+            )
+            .map_or((item_id, None), |(col_id, child_id)| {
+                (col_id, Some(child_id))
+            });
             render_subagent_row(
                 &SubagentRowProps {
                     id: format!("sub-tool-{slot_tag}-{item_id}"),
-                    parent_chat_id: chat_id,
+                    parent_chat_id: props.chat_id,
                     item_id: target_item_id,
                     child_thread_id,
                     role_label: label.as_str(),
                     summary: output_summary.or(input_summary).unwrap_or(""),
-                    status_tag: if live {
-                        Some("running")
-                    } else {
-                        dur.as_deref()
-                    },
-                    brand: harness_brand,
+                    status_tag: is_tool_live(tool_state)
+                        .then_some("running")
+                        .or(dur.as_deref()),
+                    brand: props.harness_brand,
                     model: None,
                 },
                 state,
@@ -132,49 +117,64 @@ pub(super) fn render_tool_item(
                 item_id,
                 label: effective_shell_label(label.as_str(), input_summary),
                 input_summary,
-                summary: summary.as_ref().map(|s| s.as_str()),
+                summary: opt_str(summary),
                 output_summary,
                 exit_code: *exit_code,
-                output_head: output_head.as_ref().map(|s| s.as_str()),
-                output_tail: output_tail.as_ref().map(|s| s.as_str()),
+                output_head: opt_str(output_head),
+                output_tail: opt_str(output_tail),
                 output_omitted_lines: *output_omitted_lines,
                 tool_state,
-                shell_expanded,
-                shell_default_expanded,
-                shimmer_phase,
+                shell_expanded: props.shell_expanded,
+                shell_default_expanded: props.shell_default_expanded,
+                shimmer_phase: props.shimmer_phase,
             },
             pane,
             palette,
         ),
-        ToolPresentation::Read { label, resources } => render_read_row(
-            format!("read-{slot_tag}-{item_id}"),
-            label.as_str(),
-            resources.as_slice(),
-            &env,
-        ),
-        ToolPresentation::Edit { label, resources } => render_edit_row(
-            format!("edit-{slot_tag}-{item_id}"),
-            ("Edited", "Editing"),
-            label.as_str(),
-            resources.as_slice(),
-            &env,
-        ),
-        ToolPresentation::Delete { label, resources } => render_edit_row(
-            format!("del-{slot_tag}-{item_id}"),
-            ("Deleted", "Deleting"),
-            label.as_str(),
-            resources.as_slice(),
-            &env,
-        ),
-        ToolPresentation::Move {
+        ToolPresentation::Read {
             label, resources, ..
-        } => render_edit_row(
-            format!("mov-{slot_tag}-{item_id}"),
-            ("Moved", "Moving"),
-            label.as_str(),
-            resources.as_slice(),
-            &env,
-        ),
+        }
+        | ToolPresentation::List {
+            label, resources, ..
+        } => {
+            let prefix = if matches!(presentation, ToolPresentation::List { .. }) {
+                "list"
+            } else {
+                "read"
+            };
+            render_read_row(
+                format!("{prefix}-{slot_tag}-{item_id}"),
+                label.as_str(),
+                resources.as_slice(),
+                &env,
+            )
+        }
+        ToolPresentation::Edit {
+            label, resources, ..
+        }
+        | ToolPresentation::Create {
+            label, resources, ..
+        }
+        | ToolPresentation::Delete {
+            label, resources, ..
+        }
+        | ToolPresentation::Move {
+            label, resources, ..
+        } => {
+            let (prefix, verbs) = match presentation {
+                ToolPresentation::Create { .. } => ("create", ("Created", "Creating")),
+                ToolPresentation::Delete { .. } => ("del", ("Deleted", "Deleting")),
+                ToolPresentation::Move { .. } => ("mov", ("Moved", "Moving")),
+                _ => ("edit", ("Edited", "Editing")),
+            };
+            render_edit_row(
+                format!("{prefix}-{slot_tag}-{item_id}"),
+                verbs,
+                label.as_str(),
+                resources.as_slice(),
+                &env,
+            )
+        }
         ToolPresentation::Search {
             label,
             query_summary,
@@ -204,7 +204,7 @@ pub(super) fn render_tool_item(
             opt_str(progress),
             &env,
         ),
-        ToolPresentation::WebSearch { label } => {
+        ToolPresentation::WebSearch { label, .. } => {
             let display = match input_summary.map(str::trim).filter(|s| !s.is_empty()) {
                 Some(q) if label.as_str().eq_ignore_ascii_case("Web search") => {
                     format!("Web search: {q}")
@@ -217,6 +217,7 @@ pub(super) fn render_tool_item(
             label,
             url,
             summary,
+            ..
         } => render_web_row(
             opt_str(url)
                 .or_else(|| input_summary.filter(|s| !s.trim().is_empty()))
@@ -234,13 +235,14 @@ pub(super) fn render_tool_item(
             label.as_str(),
             opt_str(summary).or(output_summary).or(input_summary),
             tool_state,
-            shimmer_phase,
+            props.shimmer_phase,
             palette,
         ),
         ToolPresentation::SwitchMode {
             label,
             mode_id,
             mode_label,
+            ..
         } => render_switch_mode_row(
             label.as_str(),
             opt_str(mode_label),
@@ -339,6 +341,16 @@ pub(super) fn render_tool_group(
     } else {
         palette.text_secondary
     };
+    let icon_color = if group_live {
+        palette.accent
+    } else {
+        palette.text_muted
+    };
+    let chevron = if open {
+        IconName::ChevronDown
+    } else {
+        IconName::ChevronRight
+    };
 
     let mut box_el = v_flex().w_full().min_w_0().gap(px(2.0)).child(
         h_flex()
@@ -359,11 +371,7 @@ pub(super) fn render_tool_group(
             .child(
                 Icon::new(family_icon(group.family))
                     .size(px(14.0))
-                    .text_color(if group_live {
-                        palette.accent
-                    } else {
-                        palette.text_muted
-                    }),
+                    .text_color(icon_color),
             )
             .child(
                 div()
@@ -378,13 +386,9 @@ pub(super) fn render_tool_group(
                     )),
             )
             .child(
-                Icon::new(if open {
-                    IconName::ChevronDown
-                } else {
-                    IconName::ChevronRight
-                })
-                .size(px(11.0))
-                .text_color(palette.text_dim),
+                Icon::new(chevron)
+                    .size(px(11.0))
+                    .text_color(palette.text_dim),
             ),
     );
     if open {

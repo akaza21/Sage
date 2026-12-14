@@ -300,6 +300,7 @@ fn the_store_refuses_sequences_no_binding_may_emit() {
         tool_state: None,
         payload: Box::new(NormalizedPayload::Text {
             text: SafeText::new("text", "Done.").unwrap(),
+            phase: None,
         }),
     };
     let running_tool = || {

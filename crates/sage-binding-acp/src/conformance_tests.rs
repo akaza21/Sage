@@ -275,10 +275,10 @@ fn observed_event(event: &AdapterEvent) -> Option<Value> {
 
 fn payload_fields(payload: &NormalizedPayload, item: &mut Map<String, Value>) {
     match payload {
-        NormalizedPayload::Text { text } => {
+        NormalizedPayload::Text { text, .. } => {
             item.insert("text".into(), json!(text.as_str()));
         }
-        NormalizedPayload::ThoughtSummary { summary } => {
+        NormalizedPayload::ThoughtSummary { summary, .. } => {
             item.insert("text".into(), json!(summary.as_str()));
         }
         NormalizedPayload::ToolCall {

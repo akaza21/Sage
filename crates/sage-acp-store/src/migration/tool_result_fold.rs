@@ -362,6 +362,8 @@ fn merged_execution(update: ToolExecution, call: ToolExecution) -> ToolExecution
         output_omitted_bytes: update.output_omitted_bytes.or(call.output_omitted_bytes),
         output_omitted_lines: update.output_omitted_lines.or(call.output_omitted_lines),
         output_spill: update.output_spill.or(call.output_spill),
+        display_command: update.display_command.or(call.display_command),
+        detail: update.detail.or(call.detail),
     }
 }
 

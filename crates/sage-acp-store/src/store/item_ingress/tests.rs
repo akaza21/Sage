@@ -6,6 +6,7 @@ use crate::store::{StoreError, test_fixtures};
 fn text(body: &str) -> NormalizedPayload {
     NormalizedPayload::Text {
         text: SafeText::new("text", body).unwrap(),
+        phase: None,
     }
 }
 
@@ -98,6 +99,7 @@ fn encoded_item_payload_matches_serde_json_and_enforces_the_item_cap() {
             "x".repeat(sage_core::limits::LIMITS.wire.normalized_item_bytes as usize),
         )
         .unwrap(),
+        phase: None,
     };
     assert!(matches!(
         EncodedItemPayload::encode(&oversized),

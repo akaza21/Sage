@@ -209,8 +209,10 @@ pub(super) fn category_label(
     match category {
         ToolCategory::Read => "File tool",
         ToolCategory::Edit => "Diff tool",
+        ToolCategory::Create => "Create tool",
         ToolCategory::Delete => "Delete tool",
         ToolCategory::Move => "Move tool",
+        ToolCategory::List => "List tool",
         ToolCategory::Execute => "Command tool",
         ToolCategory::Search => "Search tool",
         ToolCategory::Fetch => "Web tool",

@@ -72,7 +72,11 @@ pub(super) fn exited_review(
         LIMITS.wire.normalized_item_bytes as usize,
         "review",
     )?;
-    Ok(Some((NormalizedPayload::Text { text }, None, None)))
+    Ok(Some((
+        NormalizedPayload::Text { text, phase: None },
+        None,
+        None,
+    )))
 }
 
 pub(super) fn sleep(

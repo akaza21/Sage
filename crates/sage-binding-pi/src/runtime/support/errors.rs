@@ -67,6 +67,7 @@ impl PiRuntime {
                 message: SafeText::new("errorMessage", text)
                     .map_err(|_| AdapterRuntimeError::Frame)?,
                 retryable: false,
+                reason: None,
             },
         )
     }
@@ -84,6 +85,7 @@ impl PiRuntime {
             message: SafeText::new("errorMessage", formatted.headline)
                 .map_err(|_| AdapterRuntimeError::Frame)?,
             retryable: false,
+            reason: None,
         }))
     }
 }

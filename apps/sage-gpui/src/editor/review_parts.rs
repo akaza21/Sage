@@ -175,10 +175,12 @@ pub(super) fn resolve_latest_turn_summary(st: &WorkbenchState, chat_id: &str) ->
             | ItemContent::Text {
                 role: TextRole::User,
                 text,
+                ..
             } => prompt = Some(truncate_chars(text.as_str(), 180)),
             ItemContent::Text {
                 role: TextRole::Assistant,
                 text,
+                ..
             } => reply = Some(truncate_chars(text.as_str(), 420)),
             ItemContent::Error { message, .. } if reply.is_none() => {
                 reply = Some(format!("Error: {}", truncate_chars(message.as_str(), 240)));

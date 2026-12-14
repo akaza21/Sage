@@ -48,7 +48,14 @@ impl PiRuntime {
                 closed_snapshot(&mut turn.thought_snapshot)?,
             )
             .map_err(|_| AdapterRuntimeError::Frame)?;
-            replies.push((id, NormalizedPayload::ThoughtSummary { summary }));
+            replies.push((
+                id,
+                NormalizedPayload::ThoughtSummary {
+                    summary,
+                    duration_ms: None,
+                    estimated_tokens: None,
+                },
+            ));
         }
         replies
             .into_iter()
@@ -74,6 +81,8 @@ impl PiRuntime {
             NormalizedPayload::ThoughtSummary {
                 summary: SafeText::new("thoughtSummary", "")
                     .map_err(|_| AdapterRuntimeError::Frame)?,
+                duration_ms: None,
+                estimated_tokens: None,
             },
         )
     }
@@ -103,6 +112,8 @@ impl PiRuntime {
                 NormalizedPayload::ThoughtSummary {
                     summary: SafeText::new("thoughtSummary", summary)
                         .map_err(|_| AdapterRuntimeError::Frame)?,
+                    duration_ms: None,
+                    estimated_tokens: None,
                 },
             )?,
         ))
