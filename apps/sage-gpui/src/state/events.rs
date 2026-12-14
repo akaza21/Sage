@@ -29,15 +29,25 @@ impl WorkbenchState {
         self.async_refresh.rail_refresh_gen = self.async_refresh.rail_refresh_gen.wrapping_add(1);
         self.async_refresh.rail_refresh_in_flight = false;
         let prev_project = self.active_project.as_ref().map(|p| p.id.clone());
+        let prev_chat_id = self.active_chat_id.clone();
+        let had_selected_harness = self.selected_harness_id.is_some();
         self.projects = snap.projects;
         self.unscoped_chats = snap.unscoped_chats;
         self.active_project = snap.project;
         self.harnesses = self.runtime.harness_definitions();
         let defaults = self.runtime.settings().new_chat_defaults().ok();
-        let preferred = snap
-            .selected_harness_id
-            .map(|h| (h, snap.selected_model_id, None))
-            .or_else(|| defaults.and_then(|d| d.harness_id.map(|h| (h, d.model_id, d.effort))));
+        let preferred = if snap.session_id.is_some() {
+            snap.selected_harness_id
+                .clone()
+                .map(|h| (h, snap.selected_model_id.clone(), None))
+        } else {
+            None
+        }
+        .or_else(|| defaults.and_then(|d| d.harness_id.map(|h| (h, d.model_id, d.effort))))
+        .or_else(|| {
+            snap.selected_harness_id
+                .map(|h| (h, snap.selected_model_id, None))
+        });
         self.sync_selected_harness_and_model(preferred);
         let next_project_id = self.active_project.as_ref().map(|p| p.id.clone());
         let same_project = prev_project.as_deref().is_some()
@@ -58,9 +68,6 @@ impl WorkbenchState {
             self.return_thread = None;
             self.overview_terminals.clear();
             self.overview_terminals_chat_id = None;
-            self.overview_dismissed_turn_id = None;
-            self.overview_auto_sig = None;
-            self.overview_goal_sig = None;
         }
         if !same_project || !snap.repositories.roots.is_empty() {
             self.repositories = snap.repositories;
@@ -125,7 +132,9 @@ impl WorkbenchState {
             self.split_chats = None;
         }
         self.reload_visible_chats();
-        self.sync_active_selection_fields();
+        if !had_selected_harness || self.active_chat_id != prev_chat_id {
+            self.sync_active_selection_fields();
+        }
         self.refresh_chat_pull_requests_cache();
     }
 
@@ -247,13 +256,15 @@ impl WorkbenchState {
             }
             BackendEvent::HarnessesUpdated => {
                 self.harnesses = self.runtime.harness_definitions();
-                let preferred = self
-                    .runtime
-                    .settings()
-                    .new_chat_defaults()
-                    .ok()
-                    .and_then(|d| d.harness_id.map(|h| (h, d.model_id, d.effort)));
-                self.sync_selected_harness_and_model(preferred);
+                if !self.apply_default_agent_to_active_untouched_draft() {
+                    let preferred = self
+                        .runtime
+                        .settings()
+                        .new_chat_defaults()
+                        .ok()
+                        .and_then(|d| d.harness_id.map(|h| (h, d.model_id, d.effort)));
+                    self.sync_selected_harness_and_model(preferred);
+                }
                 if let Some(hid) = self.selected_harness_id.clone()
                     && self.cached_models_for_harness(&hid).is_empty()
                 {

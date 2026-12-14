@@ -169,6 +169,40 @@ pub(crate) fn restore_native_window(hwnd: isize) {
     }
 }
 
+/// Ensures a freshly opened Win32 window is neither minimized (`IsIconic`) nor hidden,
+/// overriding any inherited `STARTUPINFO.wShowWindow` minimized flag from shell launchers.
+pub(crate) fn ensure_native_window_visible_on_launch(hwnd: isize) {
+    #[cfg(windows)]
+    if hwnd != 0 {
+        use crate::shell::close_guard::{LaunchWindowAction, decide_launch_window_action};
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            IsIconic, IsWindowVisible, SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow, ShowWindow,
+        };
+        // SAFETY: `hwnd` is the live GPUI top-level window handle created by `open_window`.
+        unsafe {
+            let handle = HWND(hwnd as _);
+            match decide_launch_window_action(
+                IsIconic(handle).as_bool(),
+                IsWindowVisible(handle).as_bool(),
+            ) {
+                LaunchWindowAction::RestoreFromMinimized => {
+                    let _ = ShowWindow(handle, SW_RESTORE);
+                }
+                LaunchWindowAction::ShowNormal => {
+                    let _ = ShowWindow(handle, SW_SHOWNORMAL);
+                }
+                LaunchWindowAction::KeepVisible => {}
+            }
+            let _ = SetForegroundWindow(handle);
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = hwnd;
+    }
+}
+
 #[cfg(windows)]
 impl WindowsTrayInner {
     fn shutdown_inner(&self) {

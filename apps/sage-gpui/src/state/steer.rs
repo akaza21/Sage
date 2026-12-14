@@ -262,12 +262,13 @@ impl WorkbenchState {
             return;
         };
         self.runtime.cancel_turn_async(
-            project_id,
+            project_id.clone(),
             chat_id.to_owned(),
             session_id.as_str().to_owned(),
             turn_id.as_str().to_owned(),
             binding_id,
         );
+        self.mark_chat_read(&project_id, chat_id);
         cx.notify();
     }
 

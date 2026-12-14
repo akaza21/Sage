@@ -134,9 +134,57 @@ impl WorkbenchState {
         self.chat_selections.insert(chat_key, sel);
     }
 
+    pub(super) fn is_untouched_empty_draft(&self, chat_id: &str) -> bool {
+        if self.chat_selections.contains_key(chat_id) || !self.is_unstarted_draft_chat(chat_id) {
+            return false;
+        }
+        if self.chat_pages.get(chat_id).is_some_and(|l| {
+            l.page.current_session_id.is_some() || !l.page.sessions.as_slice().is_empty()
+        }) {
+            return false;
+        }
+        self.all_chat_containers()
+            .flat_map(|p| p.rail_chats.iter())
+            .find(|c| c.id == chat_id)
+            .is_none_or(super::is_reusable_empty_rail_draft)
+    }
+
+    /// Adopts the configured Settings Default Agent (`resolve_default_agent_harness`) when
+    /// the active chat is a restored/untouched empty `"New chat"` draft with no user override.
+    pub(super) fn apply_default_agent_to_active_untouched_draft(&mut self) -> bool {
+        let untouched = match self.active_chat_id.as_deref() {
+            None => !self.chat_selections.contains_key(DRAFT_CHAT_KEY),
+            Some(cid) => self.is_untouched_empty_draft(cid),
+        };
+        if !untouched {
+            return false;
+        }
+        let Some(sel) = self.resolve_new_chat_default_selection() else {
+            return false;
+        };
+        let harness_changed = self.selected_harness_id != sel.harness_id;
+        self.selected_harness_id = sel.harness_id;
+        self.selected_model_id = sel.model_id;
+        self.selected_effort = sel.effort;
+        if harness_changed && let Some(prev_mode) = self.selected_access_mode {
+            let (admitted, name) = self
+                .selected_harness_id
+                .as_deref()
+                .and_then(|id| self.harnesses.iter().find(|h| h.id == id))
+                .map(|h| (h.access_modes.as_slice(), h.name.as_str()))
+                .unwrap_or((&[], ""));
+            self.selected_access_mode = Some(
+                super::composer::resolve_harness_switch_access_mode(prev_mode, admitted, name)
+                    .resolved_mode,
+            );
+        }
+        true
+    }
+
     /// Mirrors the focused chat's per-chat selection back onto the top-level fields.
     pub(super) fn sync_active_selection_fields(&mut self) {
         let Some(cid) = self.active_chat_id.clone() else {
+            let _ = self.apply_default_agent_to_active_untouched_draft();
             return;
         };
         self.seed_chat_selection_from_page(&cid);
@@ -147,6 +195,8 @@ impl WorkbenchState {
             self.selected_model_id = sel.model_id;
             self.selected_effort = sel.effort;
             self.selected_access_mode = sel.access_mode;
+        } else {
+            let _ = self.apply_default_agent_to_active_untouched_draft();
         }
     }
 

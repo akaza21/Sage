@@ -29,9 +29,9 @@ impl AgentSidebar {
                 s.active_chat_id.clone(),
             )
         };
-        let transient_reset = overlay != self.last_overlay
-            || rail_tab != self.last_rail_tab
-            || cid != self.last_active_cid;
+        let tab_changed = rail_tab != self.last_rail_tab;
+        let transient_reset =
+            overlay != self.last_overlay || tab_changed || cid != self.last_active_cid;
         self.last_overlay = overlay;
         self.last_rail_tab = rail_tab;
         self.last_active_cid = cid;
@@ -41,6 +41,9 @@ impl AgentSidebar {
             }
             self.was_agent_mode = false;
             return;
+        }
+        if tab_changed {
+            self.inbox_buckets.reset();
         }
         if transient_reset {
             self.clear_hover_state();

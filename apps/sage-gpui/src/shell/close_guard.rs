@@ -10,7 +10,10 @@ use gpui_component::{h_flex, v_flex};
 use crate::state::{ActiveOverlay, WorkbenchState};
 use crate::theme::SagePalette;
 
-use super::tray::{TrayController, extract_window_hwnd, hide_native_window, restore_native_window};
+use super::tray::{
+    TrayController, ensure_native_window_visible_on_launch, extract_window_hwnd,
+    hide_native_window, restore_native_window,
+};
 
 /// Pure outcome of a window-close (`X`) or explicit-quit (`Ctrl+Q` / tray Quit) request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +68,32 @@ pub(crate) fn hide_window_to_tray(window: &Window, active_turns: usize, cx: &App
     }
     sage_acp_core::visibility::set_window_minimized(true);
     hide_native_window(extract_window_hwnd(window));
+}
+
+/// Pure startup window presentation policy: a fresh launch must never remain
+/// minimized (`IsIconic`) or hidden, while preserving a visible normal/maximized window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LaunchWindowAction {
+    KeepVisible,
+    RestoreFromMinimized,
+    ShowNormal,
+}
+
+pub fn decide_launch_window_action(is_iconic: bool, is_visible: bool) -> LaunchWindowAction {
+    if is_iconic {
+        LaunchWindowAction::RestoreFromMinimized
+    } else if !is_visible {
+        LaunchWindowAction::ShowNormal
+    } else {
+        LaunchWindowAction::KeepVisible
+    }
+}
+
+/// Startup guard ensuring a fresh desktop launch is visible, active, and never minimized.
+pub fn ensure_window_visible_on_launch(window: &mut Window) {
+    ensure_native_window_visible_on_launch(extract_window_hwnd(window));
+    window.activate_window();
+    sage_acp_core::visibility::set_window_minimized(false);
 }
 
 /// Restores a tray-hidden or minimized window to the foreground and wakes animations.

@@ -13,7 +13,8 @@ use sage_gpui::runtime::{
     BackendEvent, BackendRuntime, coalesce_backend_events, resolve_profile_dir,
 };
 use sage_gpui::shell::close_guard::{
-    handle_explicit_quit, handle_window_should_close, restore_window_from_tray,
+    ensure_window_visible_on_launch, handle_explicit_quit, handle_window_should_close,
+    restore_window_from_tray,
 };
 use sage_gpui::shell::single_instance::{SingleInstanceStatus, try_acquire_or_activate};
 use sage_gpui::shell::tray::{SystemTray, TrayCommand, TrayController, extract_window_hwnd};
@@ -215,6 +216,8 @@ fn main() {
             let mut options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(titlebar),
+                focus: true,
+                show: true,
                 ..TitleBar::window_options()
             };
             if cfg!(target_os = "linux") {
@@ -223,7 +226,7 @@ fn main() {
             let window_handle = cx
                 .open_window(options, |window, cx| {
                     apply_sage_theme_preset(initial_theme, initial_preset, Some(window), cx);
-                    sage_acp_core::visibility::set_window_minimized(!window.is_window_active());
+                    sage_acp_core::visibility::set_window_minimized(false);
                     let close_state = state.clone();
                     window.on_window_should_close(cx, move |window, cx| {
                         handle_window_should_close(&close_state, window, cx)
@@ -235,7 +238,10 @@ fn main() {
 
             let (tray_tx, mut tray_rx) = tokio::sync::mpsc::channel(16);
             let main_hwnd = window_handle
-                .update(cx, |_, window, _| extract_window_hwnd(window))
+                .update(cx, |_, window, _| {
+                    ensure_window_visible_on_launch(window);
+                    extract_window_hwnd(window)
+                })
                 .unwrap_or(0);
             let initial_active = state.read(cx).active_turn_count();
             let tray = SystemTray::start(runtime.profile_dir(), main_hwnd, initial_active, tray_tx);

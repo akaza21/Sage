@@ -1,4 +1,4 @@
-//! Overview auto-surface, Goal mutation, Git repo refresh, Image/Diagram Lightbox,
+//! Overview dismissal, Goal mutation, Git repo refresh, Image/Diagram Lightbox,
 //! and referenced-thread return pill helpers on `WorkbenchState`.
 
 use std::collections::HashSet;
@@ -7,9 +7,7 @@ use gpui::Context;
 use sage_acp_service::pull_requests::parse_github_pr_url;
 use sage_workbench_store::ChatPullRequest;
 
-use super::{
-    ActiveOverlay, ImageLightboxState, LightboxImageItem, ReferencedThreadReturn, WorkbenchState,
-};
+use super::{ImageLightboxState, LightboxImageItem, ReferencedThreadReturn, WorkbenchState};
 
 const MAX_IN_FLIGHT_PR_URLS: usize = 128;
 
@@ -93,86 +91,10 @@ impl WorkbenchState {
         }));
     }
 
-    /// Closes Overview and remembers the currently running turn so auto-open never fights
-    /// an explicit user dismissal during that turn.
+    /// Closes the Overview popover when dismissed by the user.
     pub fn dismiss_overview_for_active_turn(&mut self, cx: &mut Context<Self>) {
         self.overlay = None;
-        if let Some(tid) = self
-            .active_chat_id
-            .as_deref()
-            .and_then(|cid| self.chat_pages.get(cid))
-            .and_then(|l| l.view.cancellable_turn_id.as_ref())
-        {
-            self.overview_dismissed_turn_id = Some(tid.as_str().to_owned());
-        }
         cx.notify();
-    }
-
-    /// Auto-surfaces Overview in Agent mode when a live turn produces fresh Plan/Tasks or
-    /// Goal updates, staying closed in Editor mode, when idle, or once explicitly dismissed.
-    pub(super) fn maybe_auto_open_overview(&mut self, chat_id: &str) {
-        if self.window_mode != sage_domain::chat::WorkbenchWindowMode::Agent {
-            return;
-        }
-        let Some(loaded) = self.chat_pages.get(chat_id) else {
-            return;
-        };
-        let Some(turn_id) = loaded.view.cancellable_turn_id.as_ref() else {
-            return;
-        };
-        if self.overview_dismissed_turn_id.as_deref() == Some(turn_id.as_str()) {
-            return;
-        }
-        let mut sig = 0u64;
-        if let Some(turn) = loaded
-            .page
-            .turns
-            .as_slice()
-            .iter()
-            .find(|t| t.id == *turn_id)
-        {
-            for item in turn.items.as_slice() {
-                match &item.content {
-                    sage_acp_store::ItemContent::Plan { entries }
-                        if !entries.as_slice().is_empty() =>
-                    {
-                        sig = sig.wrapping_add(
-                            item.revision.get().wrapping_mul(31) + entries.as_slice().len() as u64,
-                        );
-                    }
-                    sage_acp_store::ItemContent::UserPrompt { text }
-                    | sage_acp_store::ItemContent::Text {
-                        role: sage_acp_store::TextRole::User,
-                        text,
-                    } if text.as_str().trim_start().starts_with("/goal ") => {
-                        sig = sig.wrapping_add(text.as_str().len() as u64 + 500);
-                    }
-                    _ => {}
-                }
-            }
-        }
-        let goal_changed = match &loaded.page.goal {
-            sage_acp_core::GoalState::Goal { snapshot } => {
-                let gkey = (chat_id.to_owned(), snapshot.objective.clone());
-                if self.overview_goal_sig.as_ref() != Some(&gkey) {
-                    self.overview_goal_sig = Some(gkey);
-                    true
-                } else {
-                    false
-                }
-            }
-            _ => false,
-        };
-        if sig == 0 && !goal_changed {
-            return;
-        }
-        let key = (turn_id.as_str().to_owned(), sig);
-        if goal_changed || self.overview_auto_sig.as_ref() != Some(&key) {
-            self.overview_auto_sig = Some(key);
-            if self.overlay.is_none() {
-                self.overlay = Some(ActiveOverlay::Overview);
-            }
-        }
     }
 
     /// Triggers a native session Goal mutation (`Pause` / `Clear`) for the active chat.

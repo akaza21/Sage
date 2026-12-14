@@ -41,7 +41,8 @@ pub use self::right_pane::artifact_model as artifact_surface;
 pub(crate) use self::right_pane::collect_chat_artifacts;
 use self::sidebar::AgentSidebar;
 pub use self::sidebar::{
-    InboxStatusBucket, classify_chat_bucket, equalizer_bar_frames, is_empty_unsent_draft,
+    InboxBucketStabilizer, InboxStatusBucket, classify_chat_bucket, equalizer_bar_frames,
+    is_chat_unread, is_empty_unsent_draft,
 };
 pub(crate) use self::widgets::{render_calm_banner_strip, render_calm_error_card, render_tool_row};
 

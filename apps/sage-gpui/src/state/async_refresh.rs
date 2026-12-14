@@ -27,9 +27,6 @@ impl WorkbenchState {
             .get(chat_id)
             .is_some_and(|l| l.view.cancellable_turn_id.is_some());
         self.reconcile_pending_send_for_chat(chat_id);
-        if self.active_chat_id.as_deref() == Some(chat_id) {
-            self.maybe_auto_open_overview(chat_id);
-        }
         if was_running && !now_running {
             self.mark_chat_read(project_id, chat_id);
             if !self.is_active_project_private() {

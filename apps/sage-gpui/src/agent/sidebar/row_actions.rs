@@ -3,16 +3,17 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, Context, Entity, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _,
-    Styled as _, deferred, div, px,
+    Animation, AnimationExt as _, AnyElement, Context, Entity, FontWeight, Hsla,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, SharedString,
+    StatefulInteractiveElement as _, Styled as _, deferred, div, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
-use gpui_component::{Icon, IconName, Sizable as _, h_flex};
+use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::harness::HarnessBrand;
 use sage_ui_model::RailSessionStatus;
+use sage_workbench_store::SidebarEnrichment;
 
 use super::AgentSidebar;
 use super::actions::format_relative_age;
@@ -235,6 +236,54 @@ impl AgentSidebar {
             },
             snap.palette,
         ))
+    }
+}
+
+pub(super) fn render_inbox_empty_state(
+    state: Entity<crate::state::WorkbenchState>,
+    filtered: bool,
+    palette: SagePalette,
+) -> AnyElement {
+    if filtered {
+        v_flex()
+            .px(px(10.0))
+            .py(px(14.0))
+            .gap(px(6.0))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(palette.text_muted)
+                    .child("No chats match this filter."),
+            )
+            .child(
+                div()
+                    .id("sb-inbox-reset-filter")
+                    .cursor_pointer()
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(palette.accent_text)
+                    .on_click(move |_, _, cx| {
+                        state.update(cx, |s, cx| {
+                            s.set_inbox_display_option(
+                                None,
+                                None,
+                                Some(SidebarEnrichment::FILTER_ALL),
+                                None,
+                                cx,
+                            );
+                        });
+                    })
+                    .child("Show all chats"),
+            )
+            .into_any_element()
+    } else {
+        div()
+            .px(px(10.0))
+            .py(px(14.0))
+            .text_xs()
+            .text_color(palette.text_muted)
+            .child("Inbox is clear. Click New chat to start.")
+            .into_any_element()
     }
 }
 

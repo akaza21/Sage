@@ -306,7 +306,8 @@ impl AgentSidebar {
             | self.confirm_delete_chat.take().is_some()
             | self.renaming_chat.take().is_some()
             | self.hovered_usage_brand.take().is_some()
-            | self.clear_hover_state();
+            | self.clear_hover_state()
+            | self.inbox_buckets.reset();
         if changed {
             cx.notify();
         }
@@ -388,10 +389,9 @@ impl AgentSidebar {
     }
 
     pub(super) fn is_unread(&self, chat: &AgentRailChat, active_cid: Option<&str>) -> bool {
-        active_cid != Some(chat.id.as_str())
-            && chat
-                .finished_at
-                .is_some_and(|fin| self.read_marks.get(&chat.id).copied().unwrap_or(0) < fin)
+        let vm = self.rail_statuses.get(&chat.id).copied();
+        let read_through = self.read_marks.get(&chat.id).copied().unwrap_or(0);
+        super::inbox_projection::is_chat_unread(chat, vm, active_cid, read_through)
     }
 
     pub(super) fn finish_done_tray_drag(&mut self, cx: &mut Context<Self>) {
