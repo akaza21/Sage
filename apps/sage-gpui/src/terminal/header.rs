@@ -9,7 +9,8 @@ use gpui_component::{Disableable as _, IconName, Sizable as _, StyledExt as _, h
 
 use crate::theme::SagePalette;
 
-use super::{MAX_TERMINAL_TABS, TerminalDock};
+use super::TerminalDock;
+use super::registry::TerminalCapacityError;
 
 const HEADER_HEIGHT: f32 = 32.0;
 
@@ -20,8 +21,9 @@ pub(super) fn render_header(
     cx: &mut Context<TerminalDock>,
 ) -> impl IntoElement {
     let state = dock.state.clone();
+    let active_project = dock.active_project_key();
     let has_session = dock.active_tab().is_some();
-    let can_add_tab = !dock.spawning && dock.sessions.len() < MAX_TERMINAL_TABS;
+    let spawn_capacity = dock.registry.can_spawn_for(&active_project);
 
     h_flex()
         .h(px(HEADER_HEIGHT))
@@ -33,7 +35,13 @@ pub(super) fn render_header(
         .bg(palette.card)
         .border_b_1()
         .border_color(palette.hairline)
-        .child(render_tab_strip(dock, palette, can_add_tab, cx))
+        .child(render_tab_strip(
+            dock,
+            &active_project,
+            palette,
+            spawn_capacity,
+            cx,
+        ))
         .child(
             h_flex()
                 .items_center()
@@ -103,19 +111,35 @@ fn action_button(
 
 fn render_tab_strip(
     dock: &TerminalDock,
+    active_project: &str,
     palette: SagePalette,
-    can_add_tab: bool,
+    spawn_capacity: Result<(), TerminalCapacityError>,
     cx: &mut Context<TerminalDock>,
 ) -> impl IntoElement {
+    let visible_tabs = dock.registry.visible_tab_ids(active_project);
+    let active_tab_id = dock.registry.active_tab_id(active_project);
+    let can_add_tab = spawn_capacity.is_ok();
+    let add_tooltip = match spawn_capacity {
+        Ok(()) => "New Terminal Tab",
+        Err(cap) => cap.message(),
+    };
+
     h_flex()
         .items_center()
         .gap(px(4.0))
         .min_w_0()
         .flex_1()
         .overflow_hidden()
-        .children(dock.sessions.iter().map(|tab| {
-            let tab_id = tab.id;
-            let active = dock.active_tab_id == Some(tab_id);
+        .children(visible_tabs.into_iter().map(|(tab_id, is_pending)| {
+            let active = active_tab_id == Some(tab_id);
+            let label = if is_pending {
+                format!("Starting #{tab_id}...")
+            } else {
+                dock.sessions
+                    .get(&tab_id)
+                    .map(|t| t.label.clone())
+                    .unwrap_or_else(|| format!("shell #{tab_id}"))
+            };
             h_flex()
                 .id(("term-tab", tab_id))
                 .items_center()
@@ -138,7 +162,7 @@ fn render_tab_strip(
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.select_tab(tab_id, window, cx);
                 }))
-                .child(tab.label.clone())
+                .child(label)
                 .child(
                     Button::new(("term-tab-close", tab_id))
                         .ghost()
@@ -158,9 +182,9 @@ fn render_tab_strip(
                 .compact()
                 .icon(IconName::Plus)
                 .disabled(!can_add_tab)
-                .tooltip("New Terminal Tab")
+                .tooltip(add_tooltip)
                 .on_click(cx.listener(|this, _, window, cx| {
-                    this.spawn_session(cx);
+                    this.spawn_session(None, cx);
                     window.focus(&this.focus_handle, cx);
                 })),
         )

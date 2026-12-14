@@ -13,14 +13,18 @@ mod pin_actions;
 mod pinned;
 mod preview;
 mod preview_fallback;
+mod session;
 mod toolbar;
 pub mod viewport_hygiene;
+mod warm_start;
 mod worker;
 
+pub use chromium_launch::build_chromium_launch_args;
 pub use viewport_hygiene::{
     compute_browser_viewport, desktop_viewport_needs_sync, emulated_color_scheme_params,
     prefers_color_scheme_value, sanitize_url_for_prompt,
 };
+pub use warm_start::{BROWSER_WARM_IDLE_SLEEP, PreviewWarmLifecycle, PreviewWarmState};
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -41,47 +45,8 @@ use crate::runtime::{OriginCredential, exact_autofill_origin};
 use crate::state::WorkbenchState;
 use cdp_input::LiveFrame;
 use fetch::PreviewState;
+use warm_start::DeviceViewport;
 use worker::SessionWorker;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(super) enum DeviceViewport {
-    #[default]
-    Desktop,
-    Tablet,
-    Mobile,
-}
-
-impl DeviceViewport {
-    pub(super) const ALL: [Self; 3] = [Self::Desktop, Self::Tablet, Self::Mobile];
-
-    pub(super) const fn id(self) -> &'static str {
-        match self {
-            Self::Desktop => "browser-vp-desktop",
-            Self::Tablet => "browser-vp-tablet",
-            Self::Mobile => "browser-vp-mobile",
-        }
-    }
-
-    pub(super) const fn dimensions(self, rotated: bool) -> (u32, u32) {
-        let (w, h) = match self {
-            Self::Desktop => (1024, 720),
-            Self::Tablet => (768, 1024),
-            Self::Mobile => (390, 844),
-        };
-        if rotated { (h, w) } else { (w, h) }
-    }
-
-    pub(super) const fn is_mobile(self) -> bool {
-        matches!(self, Self::Mobile)
-    }
-
-    pub(super) const fn max_width_px(self, rotated: bool) -> Option<f32> {
-        match self {
-            Self::Desktop => None,
-            Self::Tablet | Self::Mobile => Some(self.dimensions(rotated).0 as f32),
-        }
-    }
-}
 
 #[derive(Default)]
 enum EngineSurface {
@@ -108,7 +73,7 @@ pub struct BrowserPane {
     pub(super) find_input: Entity<InputState>,
     pub(super) pin_title_input: Entity<InputState>,
     pub(super) pin_url_input: Entity<InputState>,
-    pub(super) viewport: DeviceViewport,
+    viewport: DeviceViewport,
     pub(super) rotated: bool,
     pub(super) zoom_pct: u32,
     pub(super) annotate_active: bool,
@@ -139,6 +104,9 @@ pub struct BrowserPane {
     pub(super) resize_task: Option<Task<()>>,
     pub(super) find_task: Option<Task<()>>,
     pub(super) pin_task: Option<Task<()>>,
+    pub(super) warm_lifecycle: PreviewWarmLifecycle,
+    pub(super) warm_idle_task: Option<Task<()>>,
+    pub(super) warm_start_task: Option<Task<()>>,
     pub(super) autofill_open: bool,
     pub(super) autofill_loading: bool,
     pub(super) autofill_items: Vec<OriginCredential>,
@@ -164,11 +132,13 @@ impl BrowserPane {
         let url_sub = cx.subscribe_in(
             &url_input,
             window,
-            |this, _, event: &InputEvent, window, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
+            |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::Focus => this.warm_start(cx),
+                InputEvent::PressEnter { .. } => {
                     let raw = this.url_input.read(cx).value().to_string();
                     this.load_url(raw, window, cx);
                 }
+                _ => {}
             },
         );
         let find_sub =
@@ -267,6 +237,9 @@ impl BrowserPane {
             resize_task: None,
             find_task: None,
             pin_task: None,
+            warm_lifecycle: PreviewWarmLifecycle::new(),
+            warm_idle_task: None,
+            warm_start_task: None,
             autofill_open: false,
             autofill_loading: false,
             autofill_items: Vec::new(),
@@ -285,6 +258,7 @@ impl BrowserPane {
             ],
         };
         pane.refresh_pinned_apps_async(project_id, cx);
+        pane.schedule_auto_warm_start(cx);
         pane
     }
 
@@ -298,7 +272,11 @@ impl BrowserPane {
         }
         self.visible = visible;
         if let Some(worker) = &self.worker {
-            worker.submit_command(self.nav_seq, worker::WorkerCommand::SetScreencast(visible));
+            if !self.warm_lifecycle.is_standby() {
+                worker.submit_command(self.nav_seq, worker::WorkerCommand::SetScreencast(visible));
+            }
+        } else if visible {
+            self.schedule_auto_warm_start(cx);
         }
         cx.notify();
     }
@@ -347,6 +325,14 @@ impl BrowserPane {
         });
         self.current_url = Some(normalized.clone());
         self.navigate_live_or_fallback(normalized, cx);
+    }
+
+    pub(super) fn toast(&self, message: impl Into<String>, is_error: bool, cx: &mut Context<Self>) {
+        let msg = message.into();
+        self.state.update(cx, |state, cx| {
+            state.push_toast(msg, is_error);
+            cx.notify();
+        });
     }
 }
 

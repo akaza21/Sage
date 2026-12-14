@@ -227,7 +227,8 @@ fn terminal_ctrl_v_shift_insert_paste_and_project_authority_contracts() {
     );
     assert_eq!(wrap_bracketed_paste("dir\r\n", false), b"dir\r");
 
-    // Project/generation authority rejects stale project and stale generation after switch.
+    // S-58: switching active project preserves Project A's live authority; only
+    // explicit project removal or reload invalidates its prior generation.
     let auth = TerminalProjectAuthority::new(Some("proj-a"));
     let scope_a = auth.current_scope().expect("scope a");
     assert!(auth.authorize(&scope_a.project, scope_a.generation).is_ok());
@@ -236,10 +237,14 @@ fn terminal_ctrl_v_shift_insert_paste_and_project_authority_contracts() {
         .sync_project(Some("proj-b"))
         .expect("switched to proj-b");
     assert_eq!(switched.0.as_str(), "proj-b");
+    assert!(auth.authorize(&scope_a.project, scope_a.generation).is_ok());
+    let scope_b = auth.current_scope().expect("scope b");
+    assert!(auth.authorize(&scope_b.project, scope_b.generation).is_ok());
+
+    assert!(auth.remove_project("proj-a").is_some());
     assert_eq!(
         auth.authorize(&scope_a.project, scope_a.generation),
         Err(TerminalError::InvalidScope)
     );
-    let scope_b = auth.current_scope().expect("scope b");
     assert!(auth.authorize(&scope_b.project, scope_b.generation).is_ok());
 }

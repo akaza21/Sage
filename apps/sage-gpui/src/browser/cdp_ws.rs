@@ -267,7 +267,8 @@ pub(super) fn parse_loopback_ws_url(ws_url: &str) -> Result<(SocketAddr, String,
     }
     let port = parsed
         .port()
-        .ok_or("CDP WebSocket URL missing explicit port")?;
+        .filter(|&p| p != 0)
+        .ok_or("CDP WebSocket URL missing non-zero port")?;
     let (addr, host_hdr) = match parsed.host() {
         Some(Host::Ipv4(ip)) if ip == Ipv4Addr::LOCALHOST => {
             (SocketAddr::from((ip, port)), format!("127.0.0.1:{port}"))

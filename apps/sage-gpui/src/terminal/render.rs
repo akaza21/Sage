@@ -68,16 +68,15 @@ fn render_viewport(
     cell_width: f32,
     cx: &mut Context<TerminalDock>,
 ) -> impl IntoElement {
-    let has_project = dock.state.read(cx).active_project.is_some();
-    let body = if !has_project && dock.sessions.is_empty() {
+    let body = if let Some(tab) = dock.active_tab() {
+        render_grid(tab, palette, focused, cell_width, cx).into_any_element()
+    } else if dock.active_is_pending() {
         div()
             .p_3()
             .text_xs()
             .text_color(palette.text_muted)
-            .child("Open a project folder to launch a Direct VT terminal session.")
+            .child("Starting shell...")
             .into_any_element()
-    } else if let Some(tab) = dock.active_tab() {
-        render_grid(tab, palette, focused, cell_width, cx).into_any_element()
     } else {
         let note = dock
             .status_note

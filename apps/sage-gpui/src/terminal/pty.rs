@@ -1,7 +1,7 @@
 //! Tokio PTY bridge between `sage_terminal::TerminalSessionPort` and GPUI `TerminalDock`.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId, SageRootId};
 use sage_project::ProjectRootAuthority;
@@ -13,85 +13,11 @@ use tokio::sync::mpsc;
 
 use crate::runtime::{BackendEvent, BackendRuntime};
 
+use super::authority::{HOME_TERMINAL_PROJECT_ID, TerminalProjectAuthority};
+
 const OUTPUT_CHANNEL_CAP: usize = 64;
 const COMMAND_CHANNEL_CAP: usize = 64;
-pub(super) const HOME_TERMINAL_PROJECT_ID: &str = "sage-home-terminal";
 const HOME_TERMINAL_ROOT_ID: &str = "sage-home-root";
-
-/// Shared active-project & generation guard enforced by `GpuiTerminalAuthority::lock_project`.
-#[derive(Clone, Debug)]
-pub struct TerminalProjectAuthority {
-    inner: Arc<Mutex<(String, u64)>>,
-}
-
-impl TerminalProjectAuthority {
-    pub fn new(initial_project_id: Option<&str>) -> Self {
-        let project = initial_project_id
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or(HOME_TERMINAL_PROJECT_ID)
-            .to_owned();
-        Self {
-            inner: Arc::new(Mutex::new((project, 0))),
-        }
-    }
-
-    /// Updates the active project, bumping the generation when the project changes.
-    /// Returns `Some((project, generation))` when a switch occurred.
-    pub fn sync_project(
-        &self,
-        next_project_id: Option<&str>,
-    ) -> Option<(SageProjectId, ProjectGeneration)> {
-        let target = next_project_id
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or(HOME_TERMINAL_PROJECT_ID);
-        let mut guard = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if guard.0 == target {
-            return None;
-        }
-        guard.0 = target.to_owned();
-        guard.1 = guard.1.saturating_add(1);
-        let pid = SageProjectId::parse(guard.0.clone()).ok()?;
-        let generation = ProjectGeneration::new(guard.1).ok()?;
-        Some((pid, generation))
-    }
-
-    pub fn current_scope(&self) -> Result<TerminalScope, TerminalError> {
-        let guard = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let project =
-            SageProjectId::parse(guard.0.clone()).map_err(|_| TerminalError::InvalidScope)?;
-        let generation =
-            ProjectGeneration::new(guard.1).map_err(|_| TerminalError::InvalidScope)?;
-        Ok(TerminalScope {
-            project,
-            generation,
-            chat: None,
-        })
-    }
-
-    pub fn authorize(
-        &self,
-        project: &SageProjectId,
-        generation: ProjectGeneration,
-    ) -> Result<(), TerminalError> {
-        let guard = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let expected_gen =
-            ProjectGeneration::new(guard.1).map_err(|_| TerminalError::InvalidScope)?;
-        if guard.0 == project.as_str() && expected_gen == generation {
-            Ok(())
-        } else {
-            Err(TerminalError::InvalidScope)
-        }
-    }
-}
 
 fn resolve_home_dir(fallback: &std::path::Path) -> std::path::PathBuf {
     #[cfg(windows)]
@@ -211,7 +137,12 @@ impl PtyClient {
                 runtime: runtime.clone(),
                 authority,
             };
-            let _ = runtime.terminals().close(&auth, &scope, handle).await;
+            if matches!(
+                runtime.terminals().close(&auth, &scope, handle).await,
+                Err(TerminalError::InvalidScope)
+            ) {
+                let _ = runtime.terminals().terminate_session(&scope, handle);
+            }
         });
     }
 }
@@ -278,6 +209,16 @@ impl TerminalAuthority for GpuiTerminalAuthority {
     }
 }
 
+pub(super) fn terminate_spawned_session(
+    runtime: BackendRuntime,
+    scope: TerminalScope,
+    handle: TerminalHandle,
+) {
+    runtime.tokio_handle().spawn(async move {
+        let _ = runtime.terminals().terminate_session(&scope, handle);
+    });
+}
+
 pub(super) fn spawn_pty(
     runtime: BackendRuntime,
     authority: TerminalProjectAuthority,
@@ -291,21 +232,45 @@ pub(super) fn spawn_pty(
     runtime.tokio_handle().spawn(async move {
         let auth = GpuiTerminalAuthority {
             runtime: runtime.clone(),
-            authority,
+            authority: authority.clone(),
         };
-        let res = runtime
+        let created = match runtime
             .terminals()
             .create(&auth, &scope, cols, rows, None)
             .await
-            .map(|created| SpawnedSession {
-                scope,
-                handle: created.handle,
-                shell_name: short_shell_name(&created.shell_path),
-                cols,
-                rows,
-            })
-            .map_err(|err| err.to_string());
-        let _ = tx.send(res).await;
+        {
+            Ok(created) => created,
+            Err(err) => {
+                let _ = tx.send(Err(err.to_string())).await;
+                return;
+            }
+        };
+        if authority
+            .authorize(&scope.project, scope.generation)
+            .is_err()
+        {
+            let _ = runtime
+                .terminals()
+                .terminate_session(&scope, created.handle);
+            let _ = tx
+                .send(Err(
+                    "Project was removed or reloaded while starting shell.".to_owned()
+                ))
+                .await;
+            return;
+        }
+        let spawned = SpawnedSession {
+            scope: scope.clone(),
+            handle: created.handle,
+            shell_name: short_shell_name(&created.shell_path),
+            cols,
+            rows,
+        };
+        if tx.send(Ok(spawned)).await.is_err() {
+            let _ = runtime
+                .terminals()
+                .terminate_session(&scope, created.handle);
+        }
     });
     rx
 }

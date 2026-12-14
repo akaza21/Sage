@@ -17,6 +17,7 @@ use super::cdp_input::{KeyInputSpec, ScrollPending};
 use super::chromium::{CdpError, ChromiumSession, FrameSnapshot, InspectedElement};
 use super::dom_scripts::AutofillOutcome;
 use super::fetch::{self, PreviewState};
+pub(super) use super::warm_start::StartMode;
 
 const MAX_QUEUED_CMDS: usize = 64;
 const SCREENCAST_POLL_MS: u64 = 33;
@@ -25,6 +26,7 @@ pub(super) type ViewportSpec = (u32, u32, f64, bool);
 
 pub(super) enum WorkerCommand {
     Navigate(String),
+    CaptureFrame,
     GoBack,
     GoForward,
     Reload,
@@ -54,6 +56,7 @@ pub(super) struct WorkerBatch {
     pub find: Option<(u64, usize)>,
     pub inspect: Option<(u64, String, Result<InspectedElement, String>)>,
     pub error: Option<(u64, String, bool)>,
+    pub warm_ready: bool,
     pub closed: bool,
     dirty: bool,
 }
@@ -113,7 +116,7 @@ impl SessionWorker {
     pub(super) fn spawn(
         id: u64,
         seq: u64,
-        url: Option<String>,
+        mode: StartMode,
         vp: ViewportSpec,
         dark_mode: bool,
         visible: bool,
@@ -121,16 +124,14 @@ impl SessionWorker {
     ) -> Result<(Self, WorkerOutbox), String> {
         let shared = Arc::new((Mutex::new(Slot::default()), Condvar::new()));
         let out = WorkerOutbox(Arc::new(Mutex::default()), Arc::new(Notify::new()));
-        let (ts, ctx) = (
-            shared.clone(),
-            WorkerCtx {
-                svg,
-                out: out.clone(),
-            },
-        );
+        let ts = shared.clone();
+        let ctx = WorkerCtx {
+            svg,
+            out: out.clone(),
+        };
         thread::Builder::new()
             .name("sage-browser-cdp".to_owned())
-            .spawn(move || run_worker(seq, url, vp, dark_mode, visible, ts, ctx))
+            .spawn(move || run_worker(seq, mode, vp, dark_mode, visible, ts, ctx))
             .map_err(|e| format!("Failed to spawn browser worker thread: {e}"))?;
         Ok((Self { id, shared }, out))
     }
@@ -145,31 +146,25 @@ impl SessionWorker {
             return;
         }
         use WorkerCommand as C;
-        match &cmd {
-            C::Navigate(_) | C::GoBack | C::GoForward | C::Reload => {
-                s.pending_scroll.dx = 0.0;
-                s.pending_scroll.dy = 0.0;
-                s.pending_cmds.retain(|(_, existing)| {
-                    matches!(
-                        existing,
-                        C::Autofill { .. }
-                            | C::SetScreencast(_)
-                            | C::SetViewport(_)
-                            | C::SetColorScheme(_)
-                    )
-                });
-            }
-            C::SetViewport(_) => s
-                .pending_cmds
-                .retain(|(_, c)| !matches!(c, C::SetViewport(_))),
-            C::SetColorScheme(_) => s
-                .pending_cmds
-                .retain(|(_, c)| !matches!(c, C::SetColorScheme(_))),
-            C::Find(_) => s.pending_cmds.retain(|(_, c)| !matches!(c, C::Find(_))),
-            C::SetScreencast(_) => s
-                .pending_cmds
-                .retain(|(_, c)| !matches!(c, C::SetScreencast(_))),
-            _ => {}
+        if matches!(&cmd, C::Navigate(_) | C::GoBack | C::GoForward | C::Reload) {
+            s.pending_scroll.dx = 0.0;
+            s.pending_scroll.dy = 0.0;
+            s.pending_cmds.retain(|(_, e)| {
+                matches!(
+                    e,
+                    C::Autofill { .. }
+                        | C::SetScreencast(_)
+                        | C::SetViewport(_)
+                        | C::SetColorScheme(_)
+                )
+            });
+        } else if matches!(
+            &cmd,
+            C::SetViewport(_) | C::SetColorScheme(_) | C::Find(_) | C::SetScreencast(_)
+        ) {
+            let tag = std::mem::discriminant(&cmd);
+            s.pending_cmds
+                .retain(|(_, c)| std::mem::discriminant(c) != tag);
         }
         if s.pending_cmds.len() >= MAX_QUEUED_CMDS
             && let Some(pos) = s
@@ -219,10 +214,7 @@ struct DoneGuard(Arc<(Mutex<Slot>, Condvar)>, WorkerOutbox);
 
 impl Drop for DoneGuard {
     fn drop(&mut self) {
-        {
-            let mut g = lock(&self.1.0);
-            g.closed = true;
-        }
+        lock(&self.1.0).closed = true;
         self.1.1.notify_one();
         lock(&self.0.0).finished = true;
         self.0.1.notify_all();
@@ -275,6 +267,7 @@ impl WorkerCtx {
                     self.ok(|b| b.fallback = Some((seq, st, Some(e.into_message()))))
                 }
             },
+            C::CaptureFrame => self.frame(seq, s.capture_frame()),
             C::GoBack => self.frame(seq, s.go_back()),
             C::GoForward => self.frame(seq, s.go_forward()),
             C::Reload => self.frame(seq, s.reload()),
@@ -300,9 +293,8 @@ impl WorkerCtx {
                     s.stop_screencast()
                 };
                 match res {
-                    Ok(()) => true,
                     Err(e) if e.is_transport() => self.err(seq, e),
-                    Err(_) => true,
+                    _ => true,
                 }
             }
             C::Autofill {
@@ -313,18 +305,12 @@ impl WorkerCtx {
             } => match s.autofill_credentials(&expected_origin, &username, &password) {
                 Ok((outcome, snap)) => {
                     let _ = reply.send(Ok(outcome));
-                    match snap {
-                        Some(frame) => self.frame(seq, Ok(frame)),
-                        None => true,
-                    }
-                }
-                Err(e) if e.is_transport() => {
-                    let _ = reply.send(Err(e.clone().into_message()));
-                    self.err(seq, e)
+                    snap.is_none_or(|frame| self.frame(seq, Ok(frame)))
                 }
                 Err(e) => {
-                    let _ = reply.send(Err(e.into_message()));
-                    true
+                    let dead = e.is_transport();
+                    let _ = reply.send(Err(e.clone().into_message()));
+                    if dead { self.err(seq, e) } else { true }
                 }
             },
         }
@@ -335,9 +321,39 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+fn report_launch_err(
+    seq: u64,
+    mode: StartMode,
+    err: String,
+    slot: &Mutex<Slot>,
+    out: &WorkerOutbox,
+) {
+    let target = match mode {
+        StartMode::Navigate(u) => Some((seq, Some(u))),
+        StartMode::BlankLive => Some((seq, None)),
+        StartMode::WarmStandby => {
+            lock(slot)
+                .pending_cmds
+                .iter()
+                .rev()
+                .find_map(|(sq, c)| match c {
+                    WorkerCommand::Navigate(u) => Some((*sq, Some(u.clone()))),
+                    WorkerCommand::CaptureFrame => Some((*sq, None)),
+                    _ => None,
+                })
+        }
+    };
+    if let Some((sq, Some(u))) = target {
+        let st = fetch::fetch_preview(&u);
+        out.push(|b| b.fallback = Some((sq, st, Some(err))));
+    } else if let Some((sq, None)) = target {
+        out.push(|b| b.error = Some((sq, err, true)));
+    }
+}
+
 fn run_worker(
     seq: u64,
-    url: Option<String>,
+    mode: StartMode,
     (w, h, sc, m): ViewportSpec,
     dark_mode: bool,
     mut screencast_enabled: bool,
@@ -348,26 +364,25 @@ fn run_worker(
     let mut session = match ChromiumSession::launch(w, h, sc, m, dark_mode) {
         Ok(s) => s,
         Err(err) => {
-            if let Some(u) = url {
-                let st = fetch::fetch_preview(&u);
-                ctx.out.push(|b| b.fallback = Some((seq, st, Some(err))));
-            } else {
-                ctx.out.push(|b| b.error = Some((seq, err, true)));
-            }
+            report_launch_err(seq, mode, err, &shared.0, &ctx.out);
             return;
         }
     };
     if lock(&shared.0).shutdown {
         return;
     }
-    let alive = match url {
-        Some(u) => ctx.run(
+    let alive = match mode {
+        StartMode::Navigate(u) => ctx.run(
             &mut session,
             seq,
             WorkerCommand::Navigate(u),
             &mut screencast_enabled,
         ),
-        None => ctx.frame(seq, session.capture_frame()),
+        StartMode::BlankLive => ctx.frame(seq, session.capture_frame()),
+        StartMode::WarmStandby => {
+            screencast_enabled = false;
+            ctx.ok(|b| b.warm_ready = true)
+        }
     };
     if !alive {
         return;
@@ -399,9 +414,8 @@ fn run_worker(
         } else if screencast_enabled {
             match session.poll_screencast_frame(Duration::from_millis(SCREENCAST_POLL_MS)) {
                 Ok(Some(snap)) => ctx.frame(0, Ok(snap)),
-                Ok(None) => true,
                 Err(err) if err.is_transport() => ctx.err(0, err),
-                Err(_) => true,
+                _ => true,
             }
         } else {
             true

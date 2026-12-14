@@ -4,11 +4,15 @@
 //! (`ConPTY`/Unix PTY) and renders the `alacritty_terminal` grid directly on the GPU.
 
 mod ansi;
+pub mod authority;
 mod header;
 mod pty;
+pub mod registry;
 mod render;
 mod session;
 pub mod vt_keys;
+
+use std::collections::HashMap;
 
 use alacritty_terminal::grid::Scroll;
 use alacritty_terminal::term::TermMode;
@@ -20,14 +24,16 @@ use gpui::{
 use crate::state::WorkbenchState;
 
 use self::ansi::extract_visible_text;
-pub use self::pty::TerminalProjectAuthority;
+pub use self::authority::{HOME_TERMINAL_PROJECT_ID, TerminalProjectAuthority};
+pub use self::registry::{
+    CompleteSpawnOutcome, LiveTabSlot, MAX_TERMINAL_TABS, MAX_TERMINALS_PER_PROJECT, PendingSpawn,
+    TerminalCapacityError, TerminalTabRegistry,
+};
 use self::session::TerminalTab;
 use self::vt_keys::{
     encode_keystroke_with_mode, is_copy_shortcut, is_paste_shortcut, is_toggle_dock_shortcut,
     should_intercept_before_workbench, wrap_bracketed_paste,
 };
-
-pub const MAX_TERMINAL_TABS: usize = 8;
 
 const DEFAULT_COLS: u16 = 120;
 const DEFAULT_ROWS: u16 = 12;
@@ -36,15 +42,13 @@ pub struct TerminalDock {
     pub(super) state: Entity<WorkbenchState>,
     pub(super) focus_handle: FocusHandle,
     pub(super) project_authority: TerminalProjectAuthority,
-    sessions: Vec<TerminalTab>,
-    pub(super) active_tab_id: Option<usize>,
+    pub(super) registry: TerminalTabRegistry,
+    sessions: HashMap<usize, TerminalTab>,
+    pub(super) known_project_roots: HashMap<String, Vec<String>>,
     pub(super) status_note: Option<String>,
-    pub(super) spawning: bool,
     pub(super) viewport_cols: u16,
     pub(super) viewport_rows: u16,
-    pub(super) next_tab_id: usize,
     pub(super) pending_focus: bool,
-    pub(super) queued_command: Option<String>,
     was_open: bool,
     _subscriptions: Vec<Subscription>,
 }
@@ -70,27 +74,47 @@ impl TerminalDock {
         let focus_sub = cx.on_focus(&focus_handle, window, |_, _, cx| cx.notify());
         let blur_sub = cx.on_blur(&focus_handle, window, |_, _, cx| cx.notify());
         let state_sub = cx.observe(&state, |this, state, cx| {
-            let (terminal_open, has_pending_cmd, active_pid, runtime) = {
+            let (terminal_open, has_pending_cmd, active_pid, active_roots, live_ids, runtime) = {
                 let snap = state.read(cx);
-                let pid = snap
-                    .active_project
-                    .as_ref()
-                    .filter(|p| !p.roots.is_empty())
-                    .map(|p| p.id.clone());
+                let active_proj = snap.active_project.as_ref().filter(|p| !p.roots.is_empty());
+                let pid = active_proj.map(|p| p.id.clone());
+                let roots =
+                    active_proj.map(|p| p.roots.iter().map(|r| r.id.clone()).collect::<Vec<_>>());
+                let mut live: Vec<String> = snap.projects.iter().map(|p| p.id.clone()).collect();
+                if let Some(ref p) = pid {
+                    live.push(p.clone());
+                }
                 (
                     snap.terminal_open,
                     snap.pending_terminal_command.is_some(),
                     pid,
+                    roots,
+                    live,
                     snap.runtime.clone(),
                 )
             };
-            if let Some((next_project, next_gen)) =
-                this.project_authority.sync_project(active_pid.as_deref())
+            if this
+                .project_authority
+                .sync_project(active_pid.as_deref())
+                .is_some()
             {
-                let _ = runtime.terminals().project_changed(&next_project, next_gen);
-                this.sessions.clear();
-                this.active_tab_id = None;
-                this.spawning = false;
+                // Switching projects changes only the visible tab filter; other
+                // projects' running terminals stay alive in the background.
+                this.status_note = None;
+            }
+            if let (Some(pid), Some(roots)) = (active_pid.as_deref(), active_roots) {
+                let roots_changed = this
+                    .known_project_roots
+                    .get(pid)
+                    .is_some_and(|prev| prev != &roots);
+                if roots_changed {
+                    let _ = this.project_authority.reload_project(pid);
+                    this.reap_project_sessions(pid, &runtime);
+                }
+                this.known_project_roots.insert(pid.to_owned(), roots);
+            }
+            for removed_pid in this.project_authority.reconcile_live_projects(&live_ids) {
+                this.reap_project_sessions(removed_pid.as_str(), &runtime);
             }
             if has_pending_cmd {
                 let taken = state.update(cx, |s, _| s.pending_terminal_command.take());
@@ -102,34 +126,45 @@ impl TerminalDock {
                 this.pending_focus = true;
             }
             this.was_open = terminal_open;
-            if terminal_open && this.sessions.is_empty() && !this.spawning {
-                this.spawn_session(cx);
+            if terminal_open {
+                let active_key = this.active_project_key();
+                if this.registry.project_count(&active_key) == 0 {
+                    match this.registry.can_spawn_for(&active_key) {
+                        Ok(()) => this.spawn_session(None, cx),
+                        Err(cap) => this.status_note = Some(cap.message().to_owned()),
+                    }
+                }
             }
             cx.notify();
         });
 
-        let (was_open, initial_pid) = {
+        let (was_open, initial_pid, initial_roots) = {
             let snap = state.read(cx);
-            let pid = snap
-                .active_project
-                .as_ref()
-                .filter(|p| !p.roots.is_empty())
-                .map(|p| p.id.clone());
-            (snap.terminal_open, pid)
+            let active_proj = snap.active_project.as_ref().filter(|p| !p.roots.is_empty());
+            let pid = active_proj.map(|p| p.id.clone());
+            let roots = active_proj.map(|p| {
+                (
+                    p.id.clone(),
+                    p.roots.iter().map(|r| r.id.clone()).collect::<Vec<_>>(),
+                )
+            });
+            (snap.terminal_open, pid, roots)
         };
+        let mut known_project_roots = HashMap::new();
+        if let Some((pid, roots)) = initial_roots {
+            known_project_roots.insert(pid, roots);
+        }
         Self {
             state,
             focus_handle,
             project_authority: TerminalProjectAuthority::new(initial_pid.as_deref()),
-            sessions: Vec::new(),
-            active_tab_id: None,
+            registry: TerminalTabRegistry::new(),
+            sessions: HashMap::new(),
+            known_project_roots,
             status_note: None,
-            spawning: false,
             viewport_cols: DEFAULT_COLS,
             viewport_rows: DEFAULT_ROWS,
-            next_tab_id: 1,
             pending_focus: was_open,
-            queued_command: None,
             was_open,
             _subscriptions: vec![key_sub, focus_sub, blur_sub, state_sub],
         }
@@ -147,14 +182,27 @@ impl TerminalDock {
         self.focus_handle == *handle
     }
 
+    pub(super) fn active_project_key(&self) -> String {
+        self.project_authority.active_project_key()
+    }
+
     fn active_tab(&self) -> Option<&TerminalTab> {
-        let id = self.active_tab_id?;
-        self.sessions.iter().find(|t| t.id == id)
+        let project_key = self.active_project_key();
+        let id = self.registry.active_tab_id(&project_key)?;
+        self.sessions.get(&id)
     }
 
     fn active_tab_mut(&mut self) -> Option<&mut TerminalTab> {
-        let id = self.active_tab_id?;
-        self.sessions.iter_mut().find(|t| t.id == id)
+        let project_key = self.active_project_key();
+        let id = self.registry.active_tab_id(&project_key)?;
+        self.sessions.get_mut(&id)
+    }
+
+    pub(super) fn active_is_pending(&self) -> bool {
+        let project_key = self.active_project_key();
+        self.registry
+            .active_tab_id(&project_key)
+            .is_some_and(|id| self.registry.is_pending(id))
     }
 
     pub(super) fn select_tab(
@@ -163,9 +211,11 @@ impl TerminalDock {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.active_tab_id = Some(tab_id);
-        window.focus(&self.focus_handle, cx);
-        cx.notify();
+        let project_key = self.active_project_key();
+        if self.registry.select_tab(&project_key, tab_id) {
+            window.focus(&self.focus_handle, cx);
+            cx.notify();
+        }
     }
 
     pub(super) fn clear_active(&mut self, cx: &mut Context<Self>) {
@@ -323,10 +373,7 @@ impl TerminalDock {
             cx.notify();
             return;
         }
-        self.queued_command = Some(trimmed.to_owned());
-        if !self.spawning {
-            self.spawn_session(cx);
-        }
+        self.spawn_session(Some(trimmed.to_owned()), cx);
     }
 }
 

@@ -1,0 +1,209 @@
+//! Black-box contract tests for Wave 9 Lane 4 (`w9-terminal-browser`):
+//! 1. S-58 / N1: switching active projects preserves running terminals in Project A without
+//!    killing them, filters visible tabs per project, reaps only removed/reloaded projects,
+//!    and enforces hard caps (4 per project, 8 global).
+//! 2. S-58 / N1 spawn race: closing a pending tab or removing/reloading its project before
+//!    an in-flight spawn completes returns `Terminate` (zero dead tab, zero orphan shell).
+//! 3. S-19: headless Chromium launch args bind strictly to loopback (`127.0.0.1` + ephemeral
+//!    port `0`) without wildcard `--remote-allow-origins`, and warm-start respects the 60 s
+//!    idle-sleep teardown so unused Preview holds 0 MB RAM.
+
+use std::path::Path;
+use std::time::Duration;
+
+use sage_gpui::browser::{
+    BROWSER_WARM_IDLE_SLEEP, PreviewWarmLifecycle, PreviewWarmState, build_chromium_launch_args,
+};
+use sage_gpui::terminal::{
+    CompleteSpawnOutcome, HOME_TERMINAL_PROJECT_ID, MAX_TERMINAL_TABS, MAX_TERMINALS_PER_PROJECT,
+    TerminalCapacityError, TerminalProjectAuthority, TerminalTabRegistry,
+};
+use sage_terminal::TerminalError;
+
+#[test]
+fn terminal_project_switch_preserves_running_sessions_and_enforces_caps() {
+    let auth = TerminalProjectAuthority::new(Some("proj-a"));
+    let mut reg = TerminalTabRegistry::new();
+
+    // Start a dev server terminal in Project A.
+    let scope_a = auth.current_scope().expect("scope a");
+    let pending_a = reg.begin_spawn(&scope_a, None).expect("spawn a");
+    assert_eq!(
+        reg.visible_tab_ids("proj-a"),
+        vec![(pending_a.tab_id, true)]
+    );
+    let attached_a = reg.complete_spawn(pending_a.tab_id, &scope_a, &auth);
+    assert!(matches!(
+        attached_a,
+        CompleteSpawnOutcome::Attach { tab_id, .. } if tab_id == pending_a.tab_id
+    ));
+
+    // Switch to Project B and then to a projectless chat (Home): Project A stays alive and authorized.
+    auth.sync_project(Some("proj-b")).expect("switch to b");
+    let scope_b = auth.current_scope().expect("scope b");
+    assert!(auth.authorize(&scope_a.project, scope_a.generation).is_ok());
+    assert!(reg.visible_tab_ids("proj-b").is_empty());
+
+    let pending_b = reg.begin_spawn(&scope_b, None).expect("spawn b");
+    assert!(matches!(
+        reg.complete_spawn(pending_b.tab_id, &scope_b, &auth),
+        CompleteSpawnOutcome::Attach { .. }
+    ));
+
+    auth.sync_project(None).expect("switch to home");
+    assert_eq!(auth.active_project_key(), HOME_TERMINAL_PROJECT_ID);
+    assert!(auth.authorize(&scope_a.project, scope_a.generation).is_ok());
+    assert!(auth.authorize(&scope_b.project, scope_b.generation).is_ok());
+
+    // Switching back to Project A restores its running tab without altering its generation.
+    let back_a = auth.sync_project(Some("proj-a")).expect("back to a");
+    assert_eq!(back_a.1, scope_a.generation);
+    assert_eq!(reg.active_tab_id("proj-a"), Some(pending_a.tab_id));
+
+    // Per-project cap = 4; global cap across projects = 8.
+    for _ in 1..MAX_TERMINALS_PER_PROJECT {
+        let p = reg
+            .begin_spawn(&scope_a, None)
+            .expect("within per-project cap");
+        assert!(matches!(
+            reg.complete_spawn(p.tab_id, &scope_a, &auth),
+            CompleteSpawnOutcome::Attach { .. }
+        ));
+    }
+    assert_eq!(
+        reg.begin_spawn(&scope_a, None),
+        Err(TerminalCapacityError::PerProjectLimit)
+    );
+
+    // Fill remaining global slots across Project B (already has 1) and Project C.
+    for _ in 1..MAX_TERMINALS_PER_PROJECT {
+        let p = reg.begin_spawn(&scope_b, None).expect("fill b");
+        assert!(matches!(
+            reg.complete_spawn(p.tab_id, &scope_b, &auth),
+            CompleteSpawnOutcome::Attach { .. }
+        ));
+    }
+    assert_eq!(reg.total_count(), MAX_TERMINAL_TABS);
+    auth.sync_project(Some("proj-c")).expect("switch to c");
+    let scope_c = auth.current_scope().expect("scope c");
+    assert_eq!(
+        reg.begin_spawn(&scope_c, None),
+        Err(TerminalCapacityError::GlobalLimit)
+    );
+
+    // Reaping Project A removes only Project A's tabs and revokes only Project A.
+    let removed = auth.reconcile_live_projects(&["proj-b".to_owned(), "proj-c".to_owned()]);
+    assert_eq!(removed.len(), 1);
+    assert_eq!(removed[0].as_str(), "proj-a");
+    let reaped_ids = reg.reap_project("proj-a");
+    assert_eq!(reaped_ids.len(), MAX_TERMINALS_PER_PROJECT);
+    assert_eq!(
+        auth.authorize(&scope_a.project, scope_a.generation),
+        Err(TerminalError::InvalidScope)
+    );
+    assert!(auth.authorize(&scope_b.project, scope_b.generation).is_ok());
+    assert_eq!(reg.project_count("proj-b"), MAX_TERMINALS_PER_PROJECT);
+}
+
+#[test]
+fn terminal_inflight_spawn_cancelled_on_close_or_reload_without_dead_tab() {
+    let auth = TerminalProjectAuthority::new(Some("proj-a"));
+    let mut reg = TerminalTabRegistry::new();
+    let scope_a = auth.current_scope().expect("scope a");
+
+    // Case 1: User closes the pending tab while shell spawn is still in flight.
+    let pending_close = reg.begin_spawn(&scope_a, None).expect("spawn 1");
+    assert_eq!(
+        reg.close_tab(pending_close.tab_id),
+        Some("proj-a".to_owned())
+    );
+    assert_eq!(
+        reg.complete_spawn(pending_close.tab_id, &scope_a, &auth),
+        CompleteSpawnOutcome::Terminate
+    );
+    assert_eq!(reg.total_count(), 0);
+
+    // Case 2: Project A is switched away while spawning; spawn still attaches cleanly to Project A.
+    let pending_switch = reg
+        .begin_spawn(&scope_a, Some("npm run dev".to_owned()))
+        .expect("spawn 2");
+    auth.sync_project(Some("proj-b")).expect("switch to b");
+    assert_eq!(
+        reg.complete_spawn(pending_switch.tab_id, &scope_a, &auth),
+        CompleteSpawnOutcome::Attach {
+            tab_id: pending_switch.tab_id,
+            project_id: "proj-a".to_owned(),
+            generation: scope_a.generation,
+            queued_command: Some("npm run dev".to_owned()),
+        }
+    );
+    assert_eq!(reg.active_tab_id("proj-a"), Some(pending_switch.tab_id));
+    assert_eq!(reg.active_tab_id("proj-b"), None);
+
+    // Case 3: Project A is reloaded while another spawn is in flight -> old generation terminates.
+    let pending_reload = reg.begin_spawn(&scope_a, None).expect("spawn 3");
+    let (_, next_gen) = auth.reload_project("proj-a").expect("reload a");
+    assert_ne!(next_gen, scope_a.generation);
+    assert_eq!(
+        reg.complete_spawn(pending_reload.tab_id, &scope_a, &auth),
+        CompleteSpawnOutcome::Terminate
+    );
+    assert_eq!(reg.visible_tab_ids("proj-a").len(), 1);
+}
+
+#[test]
+fn browser_chromium_launch_args_loopback_hardening_and_warm_start_idle_sleep() {
+    let profile = Path::new("/tmp/sage-cdp-contract-test");
+    let args = build_chromium_launch_args(profile, 1280, 800);
+
+    assert!(
+        args.iter()
+            .any(|a| a == "--remote-debugging-address=127.0.0.1"),
+        "must bind DevTools strictly to 127.0.0.1: {args:?}"
+    );
+    assert!(
+        args.iter().any(|a| a == "--remote-debugging-port=0"),
+        "must request an ephemeral DevTools port: {args:?}"
+    );
+    for forbidden in ["--remote-allow-origins", "0.0.0.0"] {
+        assert!(
+            !args.iter().any(|a| a.contains(forbidden)),
+            "must never pass forbidden arg {forbidden:?}: {args:?}"
+        );
+    }
+    assert!(args.iter().any(|a| a == "--window-size=1280,800"));
+    assert!(
+        args.iter()
+            .any(|a| a == &format!("--user-data-dir={}", profile.display()))
+    );
+
+    // Warm-start lifecycle: 0 MB when hidden/cold, warms on visible/focus, tears down at 60 s idle.
+    assert_eq!(BROWSER_WARM_IDLE_SLEEP, Duration::from_secs(60));
+    let mut warm = PreviewWarmLifecycle::new();
+    assert_eq!(warm.state(), PreviewWarmState::Cold);
+    assert!(!warm.request_warm_start(false, true));
+
+    assert!(warm.request_warm_start(true, false));
+    assert_eq!(warm.state(), PreviewWarmState::Warming);
+    assert!(!warm.request_warm_start(true, true));
+    warm.on_warm_ready();
+    assert_eq!(warm.state(), PreviewWarmState::WarmReady);
+
+    // 60 s standby idle timeout reclaims the warm engine back to Cold (0 MB RAM).
+    assert!(warm.on_warm_idle_timeout());
+    assert_eq!(warm.state(), PreviewWarmState::Cold);
+
+    // Active navigation is never torn down by the standby warm-idle timeout.
+    assert!(warm.request_warm_start(true, true));
+    warm.on_navigate();
+    assert_eq!(warm.state(), PreviewWarmState::Active);
+    assert!(!warm.on_warm_idle_timeout());
+    assert_eq!(warm.state(), PreviewWarmState::Active);
+
+    // Explicit user stop blocks passive auto-warm, but explicit URL focus re-enables warm-start.
+    warm.on_user_stop();
+    assert_eq!(warm.state(), PreviewWarmState::UserStopped);
+    assert!(!warm.request_warm_start(true, false));
+    assert!(warm.request_warm_start(true, true));
+    assert_eq!(warm.state(), PreviewWarmState::Warming);
+}

@@ -1,0 +1,151 @@
+//! Pure warm-start lifecycle policy (with 60 s idle-sleep teardown) and device viewport presets.
+
+use std::time::Duration;
+
+/// Standby warm-started Chromium processes tear down after 60 s of inactivity so
+/// unused Preview holds 0 MB RAM both at startup and while idle.
+pub const BROWSER_WARM_IDLE_SLEEP: Duration = Duration::from_secs(60);
+
+/// Short delay before background auto-warm starts after opening an empty Preview
+/// pane, avoiding an extra hop when a caller immediately invokes `load_url`.
+pub(super) const BROWSER_WARM_START_DELAY: Duration = Duration::from_millis(60);
+
+pub(super) enum StartMode {
+    Navigate(String),
+    BlankLive,
+    WarmStandby,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum DeviceViewport {
+    #[default]
+    Desktop,
+    Tablet,
+    Mobile,
+}
+
+impl DeviceViewport {
+    pub(super) const ALL: [Self; 3] = [Self::Desktop, Self::Tablet, Self::Mobile];
+
+    pub(super) const fn id(self) -> &'static str {
+        match self {
+            Self::Desktop => "browser-vp-desktop",
+            Self::Tablet => "browser-vp-tablet",
+            Self::Mobile => "browser-vp-mobile",
+        }
+    }
+
+    pub(super) const fn dimensions(self, rotated: bool) -> (u32, u32) {
+        let (w, h) = match self {
+            Self::Desktop => (1024, 720),
+            Self::Tablet => (768, 1024),
+            Self::Mobile => (390, 844),
+        };
+        if rotated { (h, w) } else { (w, h) }
+    }
+
+    pub(super) const fn is_mobile(self) -> bool {
+        matches!(self, Self::Mobile)
+    }
+
+    pub(super) const fn max_width_px(self, rotated: bool) -> Option<f32> {
+        match self {
+            Self::Desktop => None,
+            Self::Tablet | Self::Mobile => Some(self.dimensions(rotated).0 as f32),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PreviewWarmState {
+    /// No Chromium process is running (0 MB RAM).
+    #[default]
+    Cold,
+    /// Headless Chromium is launching lazily in background standby.
+    Warming,
+    /// Headless Chromium is connected and idle, ready for instant first navigation.
+    WarmReady,
+    /// An explicit page or live preview is active.
+    Active,
+    /// The user explicitly clicked "Stop live engine"; suppress auto-warm until explicit intent.
+    UserStopped,
+}
+
+/// Deterministic state machine coordinating opt-in warm-start and 60 s idle-sleep teardown.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PreviewWarmLifecycle {
+    state: PreviewWarmState,
+}
+
+impl PreviewWarmLifecycle {
+    pub const fn new() -> Self {
+        Self {
+            state: PreviewWarmState::Cold,
+        }
+    }
+
+    pub const fn state(&self) -> PreviewWarmState {
+        self.state
+    }
+
+    pub const fn is_standby(&self) -> bool {
+        matches!(
+            self.state,
+            PreviewWarmState::Warming | PreviewWarmState::WarmReady
+        )
+    }
+
+    /// Requests a background warm-start. Returns `true` when the caller should spawn
+    /// a `WarmStandby` worker.
+    ///
+    /// - Refuses when the preview is not visible (0 MB RAM when unused/hidden).
+    /// - Respects `UserStopped` for passive auto-warm, but admits explicit user intent
+    ///   (such as focusing the URL bar or calling `BrowserPane::warm_start`).
+    pub fn request_warm_start(&mut self, visible: bool, explicit_user_intent: bool) -> bool {
+        if !visible {
+            return false;
+        }
+        let allowed = match self.state {
+            PreviewWarmState::Cold => true,
+            PreviewWarmState::UserStopped => explicit_user_intent,
+            PreviewWarmState::Warming | PreviewWarmState::WarmReady | PreviewWarmState::Active => {
+                false
+            }
+        };
+        if allowed {
+            self.state = PreviewWarmState::Warming;
+        }
+        allowed
+    }
+
+    pub fn on_warm_ready(&mut self) {
+        if self.state == PreviewWarmState::Warming {
+            self.state = PreviewWarmState::WarmReady;
+        }
+    }
+
+    pub fn on_navigate(&mut self) {
+        self.state = PreviewWarmState::Active;
+    }
+
+    /// Called when the 60 s standby idle timer expires. Returns `true` iff a standby
+    /// engine should be torn down to reclaim RAM (never tears down an `Active` page).
+    pub fn on_warm_idle_timeout(&mut self) -> bool {
+        if self.is_standby() {
+            self.state = PreviewWarmState::Cold;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn on_user_stop(&mut self) {
+        self.state = PreviewWarmState::UserStopped;
+    }
+
+    pub fn on_worker_closed(&mut self) {
+        if self.state != PreviewWarmState::UserStopped {
+            self.state = PreviewWarmState::Cold;
+        }
+    }
+}

@@ -317,6 +317,33 @@ impl TerminalSessionPort {
         self.terminate_matching(|scope| &scope.project != project || scope.generation != generation)
     }
 
+    /// Terminates all sessions belonging to `project`, leaving terminals owned by
+    /// other live projects untouched.
+    pub fn close_project(&self, project: &SageProjectId) -> Result<(), TerminalError> {
+        self.terminate_matching(|scope| &scope.project == project)
+    }
+
+    /// Terminates a single session identified by `(scope, handle)` without
+    /// consulting a live project authority, used to reap an in-flight spawn whose
+    /// tab was closed or whose project was removed before attachment.
+    pub fn terminate_session(
+        &self,
+        scope: &TerminalScope,
+        handle: TerminalHandle,
+    ) -> Result<(), TerminalError> {
+        let mut sessions = self.sessions.lock().map_err(|_| TerminalError::Backend)?;
+        let Some(session) = sessions.get_mut(&handle.id) else {
+            return Ok(());
+        };
+        if session.scope != *scope || session.revision != handle.revision {
+            return Err(TerminalError::InvalidScope);
+        }
+        session.process.terminate()?;
+        session.output.stop();
+        sessions.remove(&handle.id);
+        Ok(())
+    }
+
     pub fn shutdown(&self) -> Result<(), TerminalError> {
         // Before the table is locked: a create that inserts after this sees
         // the new count and ends its own shell.

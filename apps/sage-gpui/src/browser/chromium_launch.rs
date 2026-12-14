@@ -180,19 +180,25 @@ fn create_profile_dir(path: &Path) -> Result<(), String> {
     }
 }
 
-/// Spawns headless Chromium/Edge with an isolated temp profile and OS containment.
-/// Cleans up deterministically on any error.
-pub(super) fn spawn_headless_target(
-    binary: &Path,
-    width: u32,
-    height: u32,
-) -> Result<LaunchedTarget, String> {
-    sweep_stale_profiles();
-    let profile_dir = std::env::temp_dir().join(format!("sage-cdp-{}", Uuid::new_v4()));
-    create_profile_dir(&profile_dir)?;
-
-    let mut cmd = Command::new(binary);
-    cmd.args([
+/// Builds the hardened headless Chromium/Edge argv for Sage's CDP preview sidecar.
+///
+/// Security boundary:
+/// - **Loopback-only ephemeral port**: binds strictly to `127.0.0.1` via
+///   `--remote-debugging-address=127.0.0.1` and `--remote-debugging-port=0` (OS-assigned
+///   ephemeral port, never a predictable port or `0.0.0.0`).
+/// - **Why not `--remote-debugging-pipe`?**: On Windows, Chromium's pipe transport requires
+///   inheriting POSIX fd 3/4 via undocumented MSVCRT `lpReserved2` startup tables not exposed
+///   by `std::process::Command` and varies across Chrome/Edge headless builds. Loopback +
+///   ephemeral port works uniformly across Windows, macOS, and Linux.
+/// - **No wildcard origins**: `--remote-allow-origins` is deliberately omitted so Chromium
+///   rejects browser-originated cross-origin WebSocket upgrades (CSWSH / DNS rebinding)
+///   carrying an `Origin` header, while permitting Sage's native loopback `CdpWs` client
+///   which sends no `Origin` header.
+/// - **Isolation & teardown**: each launch uses a fresh per-session temp `--user-data-dir`
+///   (`0700` on Unix), OS process-tree containment (Windows `JobBoundary` / Linux
+///   `PR_SET_PDEATHSIG`), matching-port loopback WS validation, and 60 s idle-sleep teardown.
+pub fn build_chromium_launch_args(profile_dir: &Path, width: u32, height: u32) -> Vec<String> {
+    let mut args: Vec<String> = [
         "--headless=new",
         "--disable-gpu",
         "--no-first-run",
@@ -209,14 +215,34 @@ pub(super) fn spawn_headless_target(
         "--mute-audio",
         "--renderer-process-limit=2",
         "--disable-features=msEdgeSidebarV2,msUndersideButton,msHubApps,msEdgeShoppingAssist,msEdgeCollections,Translate,OptimizationHints,MediaRouter,SpareRendererForSitePerProcess,BackForwardCache",
+        "--remote-debugging-address=127.0.0.1",
         "--remote-debugging-port=0",
-    ])
-    .arg(format!("--user-data-dir={}", profile_dir.display()))
-    .arg(format!("--window-size={width},{height}"))
-    .arg("about:blank")
-    .stdin(Stdio::null())
-    .stdout(Stdio::null())
-    .stderr(Stdio::piped());
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    args.push(format!("--user-data-dir={}", profile_dir.display()));
+    args.push(format!("--window-size={width},{height}"));
+    args.push("about:blank".to_owned());
+    args
+}
+
+/// Spawns headless Chromium/Edge with an isolated temp profile and OS containment.
+/// Cleans up deterministically on any error.
+pub(super) fn spawn_headless_target(
+    binary: &Path,
+    width: u32,
+    height: u32,
+) -> Result<LaunchedTarget, String> {
+    sweep_stale_profiles();
+    let profile_dir = std::env::temp_dir().join(format!("sage-cdp-{}", Uuid::new_v4()));
+    create_profile_dir(&profile_dir)?;
+
+    let mut cmd = Command::new(binary);
+    cmd.args(build_chromium_launch_args(&profile_dir, width, height))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
 
     #[cfg(windows)]
     {
@@ -324,7 +350,10 @@ fn resolve_page_target_ws(browser_ws: &str) -> Result<String, String> {
             if stream.write_all(req.as_bytes()).is_ok() {
                 let mut buf = Vec::new();
                 let _ = stream.take(MAX_TARGETS_BYTES as u64).read_to_end(&mut buf);
-                if let Some(ws) = extract_page_ws(&String::from_utf8_lossy(&buf)) {
+                if let Some(ws) = extract_page_ws(&String::from_utf8_lossy(&buf))
+                    && let Ok((page_addr, _, _)) = parse_loopback_ws_url(&ws)
+                    && page_addr == addr
+                {
                     return Ok(ws);
                 }
             }
