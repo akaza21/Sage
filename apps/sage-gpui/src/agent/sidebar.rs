@@ -123,16 +123,6 @@ impl AgentSidebar {
             read_marks_loaded,
         ) = {
             let s = state.read(cx);
-            let (marks, loaded) = match s.runtime.settings().chat_read_marks() {
-                Ok(m) => (
-                    m.marks
-                        .into_iter()
-                        .map(|r| (r.chat_id, r.read_through))
-                        .collect(),
-                    true,
-                ),
-                Err(_) => (HashMap::new(), false),
-            };
             (
                 s.rail_revision,
                 s.pinned_apps_rev,
@@ -141,8 +131,8 @@ impl AgentSidebar {
                 s.overlay,
                 s.sidebar_rail_tab,
                 s.active_chat_id.clone(),
-                marks,
-                loaded,
+                HashMap::new(),
+                false,
             )
         };
 

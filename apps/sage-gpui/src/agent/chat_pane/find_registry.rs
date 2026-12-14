@@ -86,20 +86,23 @@ impl RenderedFindRegistry {
         Self::ensure(cx).invalidators.insert(scope, callback);
     }
 
-    /// Prunes dead weak references in `scope` and drops empty item keys in O(n) (`S-102`).
+    /// Prunes dead weak references in `scope` and drops empty item keys in O(n) (`S-102`, `S-113`).
     pub fn prune_dead_scope(scope: SelectionScope, cx: &mut App) {
         if cx.has_global::<Self>() {
-            let reg = cx.global_mut::<Self>();
-            reg.views.retain(|(sc, _), list| {
-                if *sc == scope {
-                    list.retain(|(_, w)| w.upgrade().is_some());
-                    !list.is_empty()
-                } else {
-                    true
-                }
-            });
-            reg.registrations_since_prune = 0;
+            Self::prune_scope_in_place(cx.global_mut::<Self>(), scope);
         }
+    }
+
+    fn prune_scope_in_place(reg: &mut Self, scope: SelectionScope) {
+        reg.views.retain(|(sc, _), list| {
+            if *sc == scope {
+                list.retain(|(_, w)| w.upgrade().is_some());
+                !list.is_empty()
+            } else {
+                true
+            }
+        });
+        reg.registrations_since_prune = 0;
     }
 
     pub fn register_view(
@@ -115,15 +118,7 @@ impl RenderedFindRegistry {
             let reg = Self::ensure(cx);
             reg.registrations_since_prune = reg.registrations_since_prune.saturating_add(1);
             if reg.registrations_since_prune >= PRUNE_EVERY_REGISTRATIONS {
-                reg.views.retain(|(sc, _), list| {
-                    if *sc == scope {
-                        list.retain(|(_, w)| w.upgrade().is_some());
-                        !list.is_empty()
-                    } else {
-                        true
-                    }
-                });
-                reg.registrations_since_prune = 0;
+                Self::prune_scope_in_place(reg, scope);
             }
             let entry = reg.views.entry((scope, item_id.to_owned())).or_default();
             entry.retain(|(_, w)| w.upgrade().is_some());

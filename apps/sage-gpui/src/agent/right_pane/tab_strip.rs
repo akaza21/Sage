@@ -163,21 +163,19 @@ pub(super) fn render_tab_strip(
                     }),
             )
         })
-        .when(is_split, |bar| {
-            bar.child(
-                Button::new("rp-drawer-close")
-                    .ghost()
-                    .xsmall()
-                    .compact()
-                    .icon(IconName::Close)
-                    .tooltip(tips.close)
-                    .on_click(move |_, _, cx| {
-                        close_st.update(cx, |st, cx| {
-                            st.set_right_pane(false, false, cx);
-                        });
-                    }),
-            )
-        })
+        .child(
+            Button::new("rp-drawer-close")
+                .ghost()
+                .xsmall()
+                .compact()
+                .icon(IconName::Close)
+                .tooltip(tips.close)
+                .on_click(move |_, _, cx| {
+                    close_st.update(cx, |st, cx| {
+                        st.set_right_pane(false, false, cx);
+                    });
+                }),
+        )
 }
 
 fn render_tab_pill(

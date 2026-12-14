@@ -72,7 +72,7 @@ pub fn format_turn_error(
     let details = raw_message.map(str::to_owned);
     let lower = raw_message.unwrap_or("").to_ascii_lowercase();
 
-    if kind == Some(TurnTerminalReason::AppClosed) || is_sage_closed_interruption(&lower) {
+    if kind == Some(TurnTerminalReason::AppClosed) {
         return FormattedTurnError {
             severity: TurnErrorSeverity::Interrupted,
             title: "Interrupted when Sage closed".to_owned(),
@@ -271,15 +271,6 @@ pub fn format_reset_countdown(resets_at_ms: i64, now_ms: i64) -> String {
     } else {
         format!("Resets in {days}d {rem_hours}h.")
     }
-}
-
-fn is_sage_closed_interruption(lower: &str) -> bool {
-    lower.contains("stopped by sage before this turn finished")
-        || lower.contains("sage closed before this turn finished")
-        || lower.contains("stopped before this turn finished")
-        || lower.contains("terminated by sage")
-        || lower.contains("parent shutdown")
-        || lower.contains("parentshutdown")
 }
 
 fn is_cancelled_message(lower: &str) -> bool {

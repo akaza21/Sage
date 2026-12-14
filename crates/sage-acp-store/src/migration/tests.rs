@@ -2781,3 +2781,69 @@ fn assert_probe_clean(paths: &MigrationPaths) {
     assert!(!paths.probe_shm.exists());
     assert!(!paths.probe_manifest.exists());
 }
+
+#[test]
+fn v38_to_v39_backfills_sage_closed_rows_and_preserves_other_kinds() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    schema_upgrade::build_fresh_v18(&mut conn).unwrap();
+    workspace_changes::apply(&mut conn).unwrap();
+    title_provenance::apply(&mut conn).unwrap();
+    session_scope::apply(&mut conn).unwrap();
+    notifications::apply(&mut conn).unwrap();
+    config_choices::apply(&mut conn).unwrap();
+    session_resume_link::apply(&mut conn).unwrap();
+    title_source::apply(&mut conn).unwrap();
+    session_facts_turn_index::apply(&mut conn).unwrap();
+    operation_terminal_index::apply(&mut conn).unwrap();
+    turn_undo_intent_indexes::apply(&mut conn).unwrap();
+    imported_history::apply(&mut conn).unwrap();
+    session_capabilities::apply(&mut conn).unwrap();
+    child_thread_states::apply(&mut conn).unwrap();
+    private_projects::apply(&mut conn).unwrap();
+    sign_in_evidence_indexes::apply(&mut conn).unwrap();
+    agent_file_writes::apply(&mut conn).unwrap();
+    catalog_capabilities::apply(&mut conn).unwrap();
+    turn_usage_limit_reset::apply(&mut conn).unwrap();
+    delegation_and_limits::apply(&mut conn).unwrap();
+    item_updated_index::apply(&mut conn).unwrap();
+
+    conn.execute("INSERT INTO projects(id,name,created_at,updated_at,last_opened_at) VALUES('p1','Proj',1,1,1)", []).unwrap();
+    conn.execute("INSERT INTO chats(id,project_id,ordinal,title,created_at,updated_at) VALUES('c1','p1',0,'Chat',1,1)", []).unwrap();
+    conn.execute("INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,binding_digest,external_session_id,capabilities_json,state,residency,legacy,revision,projection_revision,created_at,updated_at) VALUES('s1','p1','c1',0,'b1',?1,'ext',?2,'active','hot',0,0,0,1,1)", params!["a".repeat(64), READY_CAPABILITIES]).unwrap();
+    conn.execute("INSERT INTO session_runtime_epochs(project_id,chat_id,session_id,runtime_epoch,state,artifact_digest,started_at) VALUES('p1','c1','s1',1,'running',?1,1)", ["b".repeat(64)]).unwrap();
+
+    let rows = [
+        (
+            "t1",
+            "other",
+            "Turn was stopped by Sage before this turn finished.",
+        ),
+        ("t2", "other", "Sage closed before this turn finished."),
+        ("t3", "other", "Harness process was terminated by Sage."),
+        ("t4", "authRequired", "Please sign in again."),
+    ];
+    for (idx, (tid, kind, msg)) in rows.iter().enumerate() {
+        conn.execute("INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,client_intent_id,state,delivery_state,revision,created_at,updated_at,terminal_at) VALUES(?1,'p1','c1','s1',1,?2,?3,'failed','correlated',0,1,1,2)", params![tid, idx as i64, format!("intent-{idx}")]).unwrap();
+        conn.execute("INSERT INTO acp_turn_terminal_reasons(project_id,chat_id,session_id,turn_id,runtime_epoch,kind,message,created_at) VALUES('p1','c1','s1',?1,1,?2,?3,1)", params![tid, kind, msg]).unwrap();
+    }
+
+    turn_app_closed_reason::apply(&mut conn).unwrap();
+
+    let mut stmt = conn
+        .prepare("SELECT turn_id, kind FROM acp_turn_terminal_reasons ORDER BY turn_id")
+        .unwrap();
+    let got: Vec<(String, String)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        got,
+        vec![
+            ("t1".into(), "appClosed".into()),
+            ("t2".into(), "appClosed".into()),
+            ("t3".into(), "other".into()),
+            ("t4".into(), "authRequired".into()),
+        ]
+    );
+}

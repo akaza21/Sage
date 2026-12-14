@@ -158,6 +158,7 @@ impl ChatPane {
         self.attachment_name_cache.clear();
         self.earlier_turns.clear();
         self.find_parse_cache.clear();
+        self.find_match_items.clear();
         self.find_temp_expanded_turn = None;
         self.find_saved_scroll = None;
         self.find_has_jumped = false;
@@ -297,7 +298,7 @@ impl ChatPane {
         if self.find_matches.is_empty() {
             return FindHighlight::default();
         }
-        let is_match = self.find_matches.iter().any(|m| m.item_idx == item_idx);
+        let is_match = self.find_match_items.contains(&item_idx);
         let active_seg = active_find
             .filter(|m| m.item_idx == item_idx)
             .map(|m| m.seg_idx);
@@ -322,6 +323,7 @@ impl ChatPane {
     ) {
         if query.is_empty() {
             self.find_matches.clear();
+            self.find_match_items.clear();
             self.find_cache_key = None;
             return;
         }
@@ -382,6 +384,7 @@ impl ChatPane {
             matches.sort_by_key(|m| (m.turn_idx, m.item_idx, m.seg_idx, m.occurrence_in_item));
         }
 
+        self.find_match_items = matches.iter().map(|m| m.item_idx).collect();
         self.find_matches = matches;
         self.find_cache_key = Some(key);
         if self.find_match_idx >= self.find_matches.len() {

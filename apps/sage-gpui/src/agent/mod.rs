@@ -73,12 +73,6 @@ impl ChatSlot {
 }
 
 pub(super) fn resolve_slot_chat_id(state: &WorkbenchState, slot: ChatSlot) -> Option<String> {
-    if state.split_temporarily_collapsed.get() {
-        return match slot {
-            ChatSlot::Primary => state.active_chat_id.clone(),
-            ChatSlot::Secondary => None,
-        };
-    }
     match (&state.split_chats, slot) {
         (Some(split), ChatSlot::Primary) => Some(split.primary_chat_id.clone()),
         (Some(split), ChatSlot::Secondary) => Some(split.secondary_chat_id.clone()),
@@ -196,13 +190,16 @@ impl Render for AgentView {
             panel_w,
             split_pct,
             persisted_split,
+            active_in_secondary,
             right_open,
-            right_expanded,
+            right_expanded_req,
             right_w,
         ) = {
             let s = self.state.read(cx);
             let split = s.split_chats.is_some();
-            let expanded = s.right_pane_open && s.right_pane_expanded && !split;
+            let in_sec = s.split_chats.as_ref().is_some_and(|sp| {
+                s.active_chat_id.as_deref() == Some(sp.secondary_chat_id.as_str())
+            });
             let pct = s
                 .split_chats
                 .as_ref()
@@ -214,8 +211,9 @@ impl Render for AgentView {
                 self.drag_sidebar_width.unwrap_or(s.agent_sidebar_width),
                 self.drag_split_percent.unwrap_or(pct),
                 split,
+                in_sec,
                 s.right_pane_open,
-                expanded,
+                s.right_pane_open && s.right_pane_expanded,
                 self.drag_right_pane_width
                     .unwrap_or_else(|| s.resolved_agent_right_pane_width(viewport_w)),
             )
@@ -233,12 +231,13 @@ impl Render for AgentView {
             sidebar_w,
             SPLITTER_WIDTH_PX,
             right_open,
-            right_expanded,
+            right_expanded_req,
             persisted_split,
             right_w,
         );
         let has_split = layout_plan.show_split;
         let right_mode = layout_plan.right_mode;
+        let right_expanded = matches!(right_mode, AgentRightPaneMode::Expanded);
         self.state
             .read(cx)
             .split_temporarily_collapsed
@@ -335,7 +334,14 @@ impl Render for AgentView {
                             .flex_basis(px(0.0)),
                     );
             } else {
-                root = root.child(chat_card(self.primary_chat.clone().into_any_element()).flex_1());
+                // S-111: keep each split pane bound to its own chat so collapsing/restoring a split
+                // never swaps `last_chat_id` or wipes expanded turns, scroll, Find, or approval text.
+                let active_pane = if active_in_secondary {
+                    self.secondary_chat.clone()
+                } else {
+                    self.primary_chat.clone()
+                };
+                root = root.child(chat_card(active_pane.into_any_element()).flex_1());
             }
         }
 

@@ -12,6 +12,7 @@ use super::model_discovery::SendPromptRequest;
 use super::{BackendRuntime, RuntimeInner};
 
 const MAX_TRACKED_ACCESS_ORDERS: usize = 256;
+static NEXT_ACCESS_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 #[derive(Default)]
 struct AccessOrderEntry {
@@ -131,11 +132,11 @@ impl BackendRuntime {
         if orders.len() >= MAX_TRACKED_ACCESS_ORDERS {
             orders.retain(|_, entry| entry.latest_seq > entry.persisted_seq);
         }
+        let seq = NEXT_ACCESS_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
         let entry = orders
             .entry((key, project_id.to_owned(), chat_id.to_owned()))
             .or_default();
-        entry.latest_seq = entry.latest_seq.saturating_add(1);
-        let seq = entry.latest_seq;
+        entry.latest_seq = seq;
         grants().update_mode(key, project_id, chat_id, binding, mode);
         seq
     }

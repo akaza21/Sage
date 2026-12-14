@@ -55,12 +55,6 @@ pub fn resolve_agent_layout(
             right_mode: AgentRightPaneMode::Hidden,
         };
     }
-    if right_expanded && !split_fits_viewport {
-        return AgentLayoutPlan {
-            show_split: false,
-            right_mode: AgentRightPaneMode::Expanded,
-        };
-    }
     if split_fits_viewport {
         let avail_split =
             viewport_w - sidebar_w - 8.0 - splitter_w * 3.0 - AGENT_SPLIT_CENTER_MIN_PX;
@@ -70,6 +64,13 @@ pub fn resolve_agent_layout(
                 right_mode: AgentRightPaneMode::Inline {
                     width: preferred_right_w.clamp(AGENT_RIGHT_PANE_MIN_PX, avail_split),
                 },
+            };
+        }
+        // S-112: when split collapses, right-pane Expand is honored.
+        if right_expanded {
+            return AgentLayoutPlan {
+                show_split: false,
+                right_mode: AgentRightPaneMode::Expanded,
             };
         }
         let avail_single = viewport_w - sidebar_w - 8.0 - splitter_w * 2.0 - AGENT_CENTER_MIN_PX;
@@ -82,12 +83,24 @@ pub fn resolve_agent_layout(
             };
         }
     } else {
+        if right_expanded {
+            return AgentLayoutPlan {
+                show_split: false,
+                right_mode: AgentRightPaneMode::Expanded,
+            };
+        }
+        // S-128: push chat inline whenever single chat + right pane both fit (>= 280px), even at 960px.
         let avail_single = viewport_w - sidebar_w - 8.0 - splitter_w * 2.0 - AGENT_CENTER_MIN_PX;
-        if viewport_w >= 1080.0 && avail_single >= RIGHT_INLINE_MIN_PX {
+        let min_inline = if viewport_w >= 1080.0 {
+            RIGHT_INLINE_MIN_PX
+        } else {
+            AGENT_RIGHT_PANE_MIN_PX
+        };
+        if avail_single >= min_inline {
             return AgentLayoutPlan {
                 show_split: false,
                 right_mode: AgentRightPaneMode::Inline {
-                    width: preferred_right_w.clamp(RIGHT_INLINE_MIN_PX, avail_single),
+                    width: preferred_right_w.clamp(min_inline, avail_single),
                 },
             };
         }

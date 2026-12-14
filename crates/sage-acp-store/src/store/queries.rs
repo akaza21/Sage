@@ -10,7 +10,7 @@ use sage_acp_protocol::{
 use sage_db::database::Database;
 use serde::Serialize;
 
-use super::{StoreError, parse_turn_state, session_surface};
+use super::{StoreError, parse_turn_state, session_surface, terminal_reason};
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -367,9 +367,10 @@ pub fn load_chat_status(
             let turn = row.5.as_deref().unwrap_or_default();
             let session = row.6.as_deref().unwrap_or_default();
             Ok::<_, StoreError>(TurnStatus {
-                sign_in: state == TurnState::Failed && signed_out(connection, turn, session)?,
+                sign_in: state == TurnState::Failed
+                    && terminal_reason::signed_out(connection, turn, session)?,
                 interrupted_on_close: state == TurnState::Failed
-                    && interrupted_on_close(connection, turn, session)?,
+                    && terminal_reason::interrupted_on_close(connection, turn, session)?,
                 background: row.4.is_some()
                     && session_surface::runs_background_work_in(
                         connection,
@@ -391,32 +392,4 @@ pub fn load_chat_status(
         title: SafeText::new("chatTitle", row.0).map_err(|_| StoreError::Corrupt("chat title"))?,
         latest_turn,
     })
-}
-
-fn signed_out(connection: &Connection, turn: &str, session: &str) -> Result<bool, StoreError> {
-    Ok(connection
-        .query_row(
-            "SELECT 1 FROM acp_turn_terminal_reasons
-             WHERE session_id=?1 AND turn_id=?2 AND kind='authRequired' LIMIT 1",
-            params![session, turn],
-            |_| Ok(()),
-        )
-        .optional()?
-        .is_some())
-}
-
-fn interrupted_on_close(
-    connection: &Connection,
-    turn: &str,
-    session: &str,
-) -> Result<bool, StoreError> {
-    Ok(connection
-        .query_row(
-            "SELECT 1 FROM acp_turn_terminal_reasons
-             WHERE session_id=?1 AND turn_id=?2 AND kind='appClosed' LIMIT 1",
-            params![session, turn],
-            |_| Ok(()),
-        )
-        .optional()?
-        .is_some())
 }

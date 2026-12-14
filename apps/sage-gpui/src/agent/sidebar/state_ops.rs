@@ -141,16 +141,18 @@ impl AgentSidebar {
                 if first_load {
                     sidebar.inbox_buckets.clear_pins();
                 } else {
-                    let active_cid = sidebar.state.read(cx).active_chat_id.clone();
+                    // S-110: keep hover pins stable during live status changes so rows never jump
+                    // under the cursor; only let rows that newly need attention break in.
                     for (cid, vm) in &rail_statuses {
-                        if sidebar.rail_statuses.get(cid) != Some(vm) {
-                            sidebar.inbox_buckets.invalidate_chat(cid);
-                        }
-                    }
-                    for (cid, mark) in &read_marks {
-                        if sidebar.read_marks.get(cid) != Some(mark)
-                            && active_cid.as_deref() != Some(cid.as_str())
-                        {
+                        let prev = sidebar.rail_statuses.get(cid);
+                        let newly_attention = (vm.status
+                            == sage_ui_model::RailSessionStatus::Failed
+                            || vm.attention.is_some())
+                            && !prev.is_some_and(|p| {
+                                p.status == sage_ui_model::RailSessionStatus::Failed
+                                    || p.attention.is_some()
+                            });
+                        if newly_attention {
                             sidebar.inbox_buckets.invalidate_chat(cid);
                         }
                     }

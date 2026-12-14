@@ -103,6 +103,7 @@ pub(super) struct ChatPane {
     find_temp_expanded_turn: Option<String>,
     find_cache_key: Option<FindCacheKey>,
     find_matches: Vec<FindMatch>,
+    find_match_items: HashSet<usize>,
     find_parse_cache: UnmountedFindParseCache,
     rendered_find_rev: u64,
     was_find_open: bool,
@@ -215,6 +216,7 @@ impl ChatPane {
             find_temp_expanded_turn: None,
             find_cache_key: None,
             find_matches: Vec::new(),
+            find_match_items: HashSet::new(),
             find_parse_cache: UnmountedFindParseCache::default(),
             rendered_find_rev: 0,
             was_find_open: false,
@@ -284,6 +286,7 @@ impl Render for ChatPane {
             self.sync_find_cache(chat_id.as_deref(), revision, &find_query, cx);
         } else {
             self.find_matches.clear();
+            self.find_match_items.clear();
             self.find_cache_key = None;
             self.find_parse_cache.clear();
         }

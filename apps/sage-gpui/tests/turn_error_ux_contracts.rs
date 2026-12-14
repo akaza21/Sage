@@ -31,22 +31,32 @@ fn reason(
 
 #[test]
 fn interrupted_and_cancelled_turns_classify_calmly_and_preserve_details() {
-    let sage_closed_cases = [
-        "harness process was stopped by Sage before this turn finished",
-        "Sage closed before this turn finished",
-        "harness process stopped before this turn finished",
-        "harness process was terminated by Sage",
-    ];
-    for raw in sage_closed_cases {
-        let proj = reason(TurnTerminalReason::Other, Some(raw), None, None);
-        let out = format_turn_error(Some(&proj), None, false, 1_000_000);
-        assert_eq!(out.severity, TurnErrorSeverity::Interrupted);
-        assert_eq!(out.title, "Interrupted when Sage closed");
-        assert!(out.title.chars().next().is_some_and(char::is_uppercase));
-        assert_eq!(out.body, None);
-        assert_eq!(out.details.as_deref(), Some(raw));
-        assert!(!out.show_open_settings);
-    }
+    // S-109: "Interrupted when Sage closed" is driven strictly by typed TurnTerminalReason::AppClosed,
+    // never string-matching `Other` rows like "terminated by Sage" (which stay Failure to match sidebar).
+    let app_closed = reason(
+        TurnTerminalReason::AppClosed,
+        Some("Sage closed before this turn finished"),
+        None,
+        None,
+    );
+    let out = format_turn_error(Some(&app_closed), None, false, 1_000_000);
+    assert_eq!(out.severity, TurnErrorSeverity::Interrupted);
+    assert_eq!(out.title, "Interrupted when Sage closed");
+    assert_eq!(out.body, None);
+    assert_eq!(
+        out.details.as_deref(),
+        Some("Sage closed before this turn finished")
+    );
+    assert!(!out.show_open_settings);
+
+    let other_terminated = reason(
+        TurnTerminalReason::Other,
+        Some("harness process was terminated by Sage"),
+        None,
+        None,
+    );
+    let other_out = format_turn_error(Some(&other_terminated), None, false, 1_000_000);
+    assert_eq!(other_out.severity, TurnErrorSeverity::Failure);
 
     let user_cancel = reason(TurnTerminalReason::CancelledByUser, None, None, None);
     let stopped = format_turn_error(Some(&user_cancel), None, true, 1_000_000);
