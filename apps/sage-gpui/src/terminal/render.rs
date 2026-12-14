@@ -12,7 +12,7 @@ use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 
 use super::TerminalDock;
 use super::ansi::{VisibleCursor, extract_viewport};
-use super::header::render_header;
+use super::header::{render_header, render_other_projects_popover};
 use super::session::TerminalTab;
 
 pub(super) const TERMINAL_LINE_HEIGHT: f32 = 17.0;
@@ -31,7 +31,10 @@ pub(super) fn render_dock(
     let focused = dock.focus_handle.is_focused(window);
     let cell_width = measure_cell_width(window);
 
+    let other_popover = render_other_projects_popover(dock, palette, cx);
+
     v_flex()
+        .relative()
         .size_full()
         .rounded(px(10.0))
         .bg(palette.card)
@@ -40,6 +43,7 @@ pub(super) fn render_dock(
         .overflow_hidden()
         .child(render_header(dock, palette, focused, cx))
         .child(render_viewport(dock, palette, focused, cell_width, cx))
+        .when_some(other_popover, |dock_el, pop| dock_el.child(pop))
 }
 
 fn measure_cell_width(window: &Window) -> f32 {
@@ -104,6 +108,7 @@ fn render_viewport(
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, _, window, cx| {
+                this.other_projects_menu_open = false;
                 window.focus(&this.focus_handle, cx);
                 cx.notify();
             }),

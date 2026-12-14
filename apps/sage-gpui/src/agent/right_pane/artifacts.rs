@@ -66,18 +66,16 @@ fn is_aborted_turn_state(state: TurnState) -> bool {
 /// Collects the newest `MAX_ARTIFACTS` explicit chat artifacts ordered newest-first
 /// (`page.turns` is newest-first; `turn_num` counts chronologically from 1 for the oldest turn).
 ///
-/// Only explicit structured artifacts (`ItemContent::Plan`, Mermaid/SVG diagrams, and
-/// `ItemContent::ExtensionMessage`) are extracted from completed/active turns; ordinary assistant
-/// replies (even with Markdown headings or code blocks) and stopped/failed turns are never
-/// scraped into synthetic `"Doc"` artifacts.
+/// Only explicit structured artifacts (`ItemContent::Plan`, completed Mermaid/SVG diagrams, and
+/// `ItemContent::ExtensionMessage`) are extracted; ordinary assistant prose (including partial
+/// text from stopped/failed turns) is never scraped into synthetic `"Doc"` artifacts. Completed
+/// plans and closed diagrams from a turn that was later stopped or failed are preserved.
 pub(crate) fn collect_artifacts(loaded: &LoadedChat) -> Vec<ChatArtifact> {
     let mut out = Vec::new();
     let turns = loaded.page.turns.as_slice();
     let total_turns = turns.len();
     'turns: for (t_idx, turn) in turns.iter().enumerate() {
-        if is_aborted_turn_state(turn.state) || turn.terminal_reason.is_some() {
-            continue;
-        }
+        let aborted_turn = is_aborted_turn_state(turn.state) || turn.terminal_reason.is_some();
         let turn_num = total_turns.saturating_sub(t_idx);
         for item in turn.items.as_slice().iter().rev() {
             if out.len() >= MAX_ARTIFACTS {
@@ -114,9 +112,13 @@ pub(crate) fn collect_artifacts(loaded: &LoadedChat) -> Vec<ChatArtifact> {
                     let mut diagrams: Vec<(&'static str, String)> = Vec::new();
                     for seg in split_mermaid_blocks(raw) {
                         match seg {
-                            MarkdownSegment::Mermaid(src) => diagrams.push(("mermaid", src)),
-                            MarkdownSegment::Svg(src) => diagrams.push(("svg", src)),
-                            MarkdownSegment::Prose(_) => {}
+                            MarkdownSegment::Mermaid(src) if !src.trim().is_empty() => {
+                                diagrams.push(("mermaid", src));
+                            }
+                            MarkdownSegment::Svg(src) if looks_like_svg(&src) => {
+                                diagrams.push(("svg", src));
+                            }
+                            _ => {}
                         }
                     }
                     for (idx, (lang, src)) in diagrams.iter().enumerate().rev() {
@@ -143,6 +145,8 @@ pub(crate) fn collect_artifacts(loaded: &LoadedChat) -> Vec<ChatArtifact> {
                         ("Diagram", "svg")
                     } else if looks_like_mermaid(raw) {
                         ("Diagram", "mermaid")
+                    } else if aborted_turn {
+                        continue;
                     } else {
                         ("Note", "markdown")
                     };

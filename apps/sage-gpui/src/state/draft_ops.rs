@@ -226,9 +226,7 @@ impl WorkbenchState {
         {
             self.active_subagent = None;
             self.return_thread = None;
-            if !self.chat_selections.contains_key(&cid) {
-                self.apply_new_chat_defaults_to_chat(&cid, cx);
-            }
+            self.apply_new_chat_defaults_to_chat(&cid, cx);
             cx.notify();
             return;
         }
@@ -245,7 +243,9 @@ impl WorkbenchState {
             Ok(chat_id) => {
                 self.active_subagent = None;
                 self.return_thread = None;
-                self.finish_created_chat(from_draft, chat_id, cx);
+                let created = self.finish_created_chat(from_draft, chat_id, cx);
+                self.apply_new_chat_defaults_to_chat(&created, cx);
+                cx.notify();
             }
             Err(err) => {
                 self.push_toast(format!("New chat failed: {err}"), true);

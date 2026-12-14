@@ -51,8 +51,10 @@ fn rail_status_for_turn(turn: Option<&TurnStatus>) -> RailSessionStatus {
     }
     match turn.state {
         TurnState::Completed => RailSessionStatus::Complete,
-        TurnState::Failed | TurnState::DeliveryUnknown => RailSessionStatus::Failed,
-        TurnState::Interrupted | TurnState::Cancelled => RailSessionStatus::Idle,
+        TurnState::Failed | TurnState::DeliveryUnknown | TurnState::Interrupted => {
+            RailSessionStatus::Failed
+        }
+        TurnState::Cancelled => RailSessionStatus::Idle,
         TurnState::WaitingApproval | TurnState::WaitingUser => RailSessionStatus::Waiting,
         TurnState::Queued
         | TurnState::Sending
@@ -68,7 +70,7 @@ fn rail_attention_for_turn(turn: Option<&TurnStatus>) -> Option<RailAttention> {
     match turn.state {
         TurnState::WaitingApproval => Some(RailAttention::Approval),
         TurnState::WaitingUser => Some(RailAttention::Input),
-        TurnState::Cancelled | TurnState::Interrupted => None,
+        TurnState::Cancelled => None,
         _ if turn.sign_in => Some(RailAttention::SignIn),
         _ => None,
     }

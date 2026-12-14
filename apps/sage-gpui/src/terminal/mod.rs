@@ -26,8 +26,9 @@ use crate::state::WorkbenchState;
 use self::ansi::extract_visible_text;
 pub use self::authority::{HOME_TERMINAL_PROJECT_ID, TerminalProjectAuthority};
 pub use self::registry::{
-    CompleteSpawnOutcome, LiveTabSlot, MAX_TERMINAL_TABS, MAX_TERMINALS_PER_PROJECT, PendingSpawn,
-    TerminalCapacityError, TerminalTabRegistry,
+    CAPACITY_IDLE_EVICT_MS, CompleteSpawnOutcome, IDLE_BACKGROUND_REAP_MS, LiveTabSlot,
+    MAX_TERMINAL_TABS, MAX_TERMINALS_PER_PROJECT, PendingSpawn, TerminalCapacityError,
+    TerminalTabRegistry,
 };
 use self::session::TerminalTab;
 use self::vt_keys::{
@@ -49,6 +50,7 @@ pub struct TerminalDock {
     pub(super) viewport_cols: u16,
     pub(super) viewport_rows: u16,
     pub(super) pending_focus: bool,
+    pub(super) other_projects_menu_open: bool,
     was_open: bool,
     _subscriptions: Vec<Subscription>,
 }
@@ -101,6 +103,11 @@ impl TerminalDock {
                 // Switching projects changes only the visible tab filter; other
                 // projects' running terminals stay alive in the background.
                 this.status_note = None;
+                this.other_projects_menu_open = false;
+                let active_key = this.active_project_key();
+                let now_ms = sage_core::time::now_millis().max(0) as u64;
+                this.registry.touch_project(&active_key, now_ms);
+                this.reap_idle_background_sessions(&active_key, now_ms);
             }
             if let (Some(pid), Some(roots)) = (active_pid.as_deref(), active_roots) {
                 let roots_changed = this
@@ -128,7 +135,15 @@ impl TerminalDock {
             this.was_open = terminal_open;
             if terminal_open {
                 let active_key = this.active_project_key();
+                let now_ms = sage_core::time::now_millis().max(0) as u64;
+                this.reap_idle_background_sessions(&active_key, now_ms);
                 if this.registry.project_count(&active_key) == 0 {
+                    if matches!(
+                        this.registry.can_spawn_for(&active_key),
+                        Err(TerminalCapacityError::GlobalLimit)
+                    ) {
+                        this.evict_one_idle_background_session(&active_key, now_ms);
+                    }
                     match this.registry.can_spawn_for(&active_key) {
                         Ok(()) => this.spawn_session(None, cx),
                         Err(cap) => this.status_note = Some(cap.message().to_owned()),
@@ -165,6 +180,7 @@ impl TerminalDock {
             viewport_cols: DEFAULT_COLS,
             viewport_rows: DEFAULT_ROWS,
             pending_focus: was_open,
+            other_projects_menu_open: false,
             was_open,
             _subscriptions: vec![key_sub, focus_sub, blur_sub, state_sub],
         }
@@ -213,6 +229,9 @@ impl TerminalDock {
     ) {
         let project_key = self.active_project_key();
         if self.registry.select_tab(&project_key, tab_id) {
+            let now_ms = sage_core::time::now_millis().max(0) as u64;
+            self.registry.record_activity(tab_id, now_ms);
+            self.other_projects_menu_open = false;
             window.focus(&self.focus_handle, cx);
             cx.notify();
         }
@@ -255,6 +274,10 @@ impl TerminalDock {
             }
             tab.pty.write_bytes(payload)
         };
+        if let Some(id) = self.registry.active_tab_id(&self.active_project_key()) {
+            let now_ms = sage_core::time::now_millis().max(0) as u64;
+            self.registry.record_activity(id, now_ms);
+        }
         if !wrote {
             self.notify_input_buffer_full(cx);
         }
@@ -322,6 +345,10 @@ impl TerminalDock {
             }
             tab.pty.write_bytes(bytes)
         };
+        if let Some(id) = self.registry.active_tab_id(&self.active_project_key()) {
+            let now_ms = sage_core::time::now_millis().max(0) as u64;
+            self.registry.record_activity(id, now_ms);
+        }
         if !wrote {
             self.notify_input_buffer_full(cx);
         }

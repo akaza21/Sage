@@ -266,6 +266,9 @@ impl WorkbenchState {
             access_mode: next_access,
         };
         self.insert_chat_selection(chat_key.to_owned(), sel);
+        if let Some(next_mode) = next_access {
+            self.push_live_chat_access_mode(chat_key, Some(harness_id.as_str()), next_mode);
+        }
         if self.active_chat_id.as_deref().unwrap_or(DRAFT_CHAT_KEY) == chat_key {
             self.selected_harness_id = Some(harness_id.clone());
             self.selected_model_id = cached_default;
@@ -328,6 +331,37 @@ impl WorkbenchState {
         cx.notify();
     }
 
+    fn push_live_chat_access_mode(
+        &self,
+        chat_key: &str,
+        harness_id: Option<&str>,
+        mode: SessionAccessMode,
+    ) {
+        if chat_key == DRAFT_CHAT_KEY {
+            return;
+        }
+        let Some(project_id) = self
+            .project_id_for_chat(chat_key)
+            .or_else(|| self.active_project.as_ref().map(|p| p.id.clone()))
+        else {
+            return;
+        };
+        let binding_id = harness_id
+            .and_then(|hid| {
+                self.harnesses
+                    .iter()
+                    .find(|h| h.id == hid)
+                    .and_then(|h| h.binding_id.as_deref())
+            })
+            .or_else(|| {
+                self.harness_for_chat(chat_key)
+                    .and_then(|h| h.binding_id.as_deref())
+            });
+        let _ = self
+            .runtime
+            .set_chat_access_mode(&project_id, chat_key, binding_id, mode);
+    }
+
     pub fn select_access_mode_for_chat(
         &mut self,
         chat_key: &str,
@@ -335,11 +369,15 @@ impl WorkbenchState {
         cx: &mut Context<Self>,
     ) {
         let mut sel = self.selection_for_chat(chat_key);
+        let harness_id = sel.harness_id.clone();
         sel.access_mode = mode;
         if self.active_chat_id.as_deref().unwrap_or(DRAFT_CHAT_KEY) == chat_key {
             self.selected_access_mode = mode;
         }
         self.insert_chat_selection(chat_key.to_owned(), sel);
+        if let Some(next_mode) = mode {
+            self.push_live_chat_access_mode(chat_key, harness_id.as_deref(), next_mode);
+        }
         cx.notify();
     }
 

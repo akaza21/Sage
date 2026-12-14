@@ -38,11 +38,14 @@ impl AgentSidebar {
         if !in_agent {
             if self.was_agent_mode {
                 self.clear_transient(cx);
+            } else {
+                self.inbox_buckets.reset();
             }
             self.was_agent_mode = false;
             return;
         }
-        if tab_changed {
+        let became_visible = !self.was_agent_mode;
+        if tab_changed || became_visible {
             self.inbox_buckets.reset();
         }
         if transient_reset {
@@ -51,7 +54,6 @@ impl AgentSidebar {
                 self.open_popover = None;
             }
         }
-        let became_visible = !self.was_agent_mode;
         self.was_agent_mode = true;
         let needs_branch_probe = show_branches
             && state.read(cx).projects.iter().any(|p| {

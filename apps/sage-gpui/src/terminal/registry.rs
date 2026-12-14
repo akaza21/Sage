@@ -9,6 +9,10 @@ use super::authority::TerminalProjectAuthority;
 
 pub const MAX_TERMINAL_TABS: usize = 8;
 pub const MAX_TERMINALS_PER_PROJECT: usize = 4;
+/// Idle background terminals from inactive projects are automatically reaped after 10 minutes.
+pub const IDLE_BACKGROUND_REAP_MS: u64 = 10 * 60 * 1000;
+/// When the global cap is hit, a background terminal idle for at least 30 seconds is evicted.
+pub const CAPACITY_IDLE_EVICT_MS: u64 = 30 * 1000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TerminalCapacityError {
@@ -23,7 +27,7 @@ impl TerminalCapacityError {
                 "Maximum 4 terminals per project reached. Close a tab to open another."
             }
             Self::GlobalLimit => {
-                "Maximum 8 open terminals reached across projects. Close a tab to open another."
+                "Maximum 8 open terminals reached across projects. Close a tab or use the other-projects menu."
             }
         }
     }
@@ -42,6 +46,8 @@ pub struct LiveTabSlot {
     pub tab_id: usize,
     pub project_id: String,
     pub generation: ProjectGeneration,
+    pub last_activity_ms: u64,
+    pub ended: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -153,6 +159,8 @@ impl TerminalTabRegistry {
             tab_id,
             project_id: pending.project_id.clone(),
             generation: pending.generation,
+            last_activity_ms: 0,
+            ended: false,
         });
         self.active_tab_by_project
             .entry(pending.project_id.clone())
@@ -240,6 +248,100 @@ impl TerminalTabRegistry {
             .collect();
         items.sort_by_key(|&(id, _)| id);
         items
+    }
+
+    /// Records recent I/O or focus activity on `tab_id` so active background shells are not reaped.
+    pub fn record_activity(&mut self, tab_id: usize, now_ms: u64) {
+        if let Some(slot) = self.live_tabs.iter_mut().find(|t| t.tab_id == tab_id) {
+            slot.last_activity_ms = slot.last_activity_ms.max(now_ms);
+        }
+    }
+
+    /// Marks `tab_id` as exited so it can be reaped immediately once in the background.
+    pub fn mark_ended(&mut self, tab_id: usize) {
+        if let Some(slot) = self.live_tabs.iter_mut().find(|t| t.tab_id == tab_id) {
+            slot.ended = true;
+        }
+    }
+
+    /// Refreshes activity timestamps for all tabs belonging to `project_id` (e.g. on project focus).
+    pub fn touch_project(&mut self, project_id: &str, now_ms: u64) {
+        for slot in &mut self.live_tabs {
+            if slot.project_id == project_id {
+                slot.last_activity_ms = slot.last_activity_ms.max(now_ms);
+            }
+        }
+    }
+
+    /// Returns ordered `(tab_id, project_id, is_pending, ended)` entries for all projects
+    /// other than `active_project_id` so users can inspect and close hidden background terminals.
+    pub fn other_project_tabs(&self, active_project_id: &str) -> Vec<(usize, String, bool, bool)> {
+        let mut items: Vec<(usize, String, bool, bool)> = self
+            .live_tabs
+            .iter()
+            .filter(|t| t.project_id != active_project_id)
+            .map(|t| (t.tab_id, t.project_id.clone(), false, t.ended))
+            .chain(
+                self.pending_spawns
+                    .iter()
+                    .filter(|p| p.project_id != active_project_id)
+                    .map(|p| (p.tab_id, p.project_id.clone(), true, false)),
+            )
+            .collect();
+        items.sort_by_key(|(id, _, _, _)| *id);
+        items
+    }
+
+    /// Reaps background-project live tabs that have exited or been idle for at least `idle_after_ms`.
+    pub fn reap_idle_background(
+        &mut self,
+        active_project_id: &str,
+        now_ms: u64,
+        idle_after_ms: u64,
+    ) -> Vec<usize> {
+        let mut removed = Vec::new();
+        let mut affected_projects = Vec::new();
+        self.live_tabs.retain(|t| {
+            let is_bg = t.project_id != active_project_id;
+            let is_idle = t.ended || now_ms.saturating_sub(t.last_activity_ms) >= idle_after_ms;
+            if is_bg && is_idle {
+                removed.push(t.tab_id);
+                affected_projects.push((t.project_id.clone(), t.tab_id));
+                false
+            } else {
+                true
+            }
+        });
+        for (pid, tid) in affected_projects {
+            self.repair_active_tab(&pid, tid);
+        }
+        removed
+    }
+
+    /// When the global cap is full but `active_project_id` is below its per-project cap,
+    /// evicts the oldest exited or idle (`>= CAPACITY_IDLE_EVICT_MS`) background-project tab.
+    pub fn evict_background_for_capacity(
+        &mut self,
+        active_project_id: &str,
+        now_ms: u64,
+    ) -> Option<usize> {
+        if self.total_count() < MAX_TERMINAL_TABS
+            || self.project_count(active_project_id) >= MAX_TERMINALS_PER_PROJECT
+        {
+            return None;
+        }
+        let victim = self
+            .live_tabs
+            .iter()
+            .filter(|t| {
+                t.project_id != active_project_id
+                    && (t.ended
+                        || now_ms.saturating_sub(t.last_activity_ms) >= CAPACITY_IDLE_EVICT_MS)
+            })
+            .min_by_key(|t| (!t.ended, t.last_activity_ms, t.tab_id))
+            .map(|t| t.tab_id)?;
+        self.close_tab(victim)?;
+        Some(victim)
     }
 
     /// Reaps all live and pending tabs belonging to `project_id`, returning
