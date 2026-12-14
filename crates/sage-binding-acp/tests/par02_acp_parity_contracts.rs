@@ -440,8 +440,8 @@ fn opencode_acp_fixture_parity_and_edge_contracts() {
         }
     )));
 
-    // Antigravity-profile regressions: R3 (ToolSearch stays Other), list_dir under read/search/other -> List,
-    // MCP tool vs display_title, multi-file diff sum, move_file original_resources, envelope exit code.
+    // Antigravity-profile regressions: R3 (ToolSearch stays Other),
+    // MCP tool vs display_title, multi-file diffs, move_file original_resources, envelope exit code.
     let mut agy = StandardAcpTranslator::new(profile_for("antigravity").unwrap(), "s-agy").unwrap();
     agy.begin_prompt("p1").unwrap();
     let send_agy = |tr: &mut StandardAcpTranslator, update: Value| {
@@ -451,24 +451,20 @@ fn opencode_acp_fixture_parity_and_edge_contracts() {
         )
         .unwrap()
     };
-    for (id, name, kind, raw_in, expected) in [
-        (
-            "a1",
-            "ToolSearch",
-            "other",
-            json!({"query":"select:Read"}),
-            ToolCategory::Other,
-        ),
-        ("a2", "list_dir", "other", json!({}), ToolCategory::List),
-        ("a3", "list_dir", "read", json!({}), ToolCategory::List),
-        ("a4", "list_dir", "search", json!({}), ToolCategory::List),
-    ] {
-        let evs = send_agy(
-            &mut agy,
-            json!({"sessionUpdate":"tool_call","toolCallId":id,"name":name,"kind":kind,"status":"completed","title":name,"rawInput":raw_in}),
-        );
-        assert!(evs.iter().any(|e| matches!(e, AdapterEvent::Item { payload: NormalizedPayload::ToolCall { category, .. }, .. } if *category == expected)), "{name}({kind}) -> {expected:?}");
-    }
+    let tool_search = send_agy(
+        &mut agy,
+        json!({"sessionUpdate":"tool_call","toolCallId":"a1","name":"ToolSearch","kind":"other","status":"completed","title":"ToolSearch","rawInput":{"query":"select:Read"}}),
+    );
+    assert!(tool_search.iter().any(|e| matches!(
+        e,
+        AdapterEvent::Item {
+            payload: NormalizedPayload::ToolCall {
+                category: ToolCategory::Other,
+                ..
+            },
+            ..
+        }
+    )));
     let mcp_evs = send_agy(
         &mut agy,
         json!({"sessionUpdate":"tool_call","toolCallId":"a-mcp","name":"call_mcp_tool","kind":"execute","status":"completed","title":"MCP Tool desktop_version","rawInput":{"ServerName":"agent-desktop","ToolName":"desktop_version","toolSummary":"Check desktop version"}}),
@@ -480,7 +476,31 @@ fn opencode_acp_fixture_parity_and_edge_contracts() {
         &mut agy,
         json!({"sessionUpdate":"tool_call","toolCallId":"a-multi","name":"edit_file","kind":"edit","status":"completed","content":[{"type":"diff","path":p1.to_str().unwrap(),"oldText":"a\n","newText":"a\nb\nc\n"},{"type":"diff","path":p2.to_str().unwrap(),"oldText":"x\n","newText":"x\ny\n"}]}),
     );
-    assert!(multi.iter().any(|e| matches!(e, AdapterEvent::Item { payload: NormalizedPayload::ToolCall { execution, .. }, .. } if matches!(execution.detail.as_deref(), Some(ToolDetail::FileChange { additions: Some(3), deletions: Some(0), .. })))));
+    // Shared store computes summed counts from FileChangeDiffs; translator emits per-file diffs with None on ToolDetail.
+    assert!(multi.iter().any(|e| matches!(e, AdapterEvent::Item { payload: NormalizedPayload::ToolCall { execution, .. }, .. } if matches!(execution.detail.as_deref(), Some(ToolDetail::FileChange { additions: None, deletions: None, .. })))));
+    let multi_diffs: Vec<_> = multi
+        .iter()
+        .filter_map(|e| match e {
+            AdapterEvent::Item {
+                payload:
+                    NormalizedPayload::FileChangeDiff {
+                        resource: SafeResourceLocation::Resource { resource },
+                        additions,
+                        deletions,
+                        ..
+                    },
+                ..
+            } => Some((resource.relative_path.as_str(), *additions, *deletions)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        multi_diffs,
+        vec![
+            ("sample.py", Some(2), Some(0)),
+            ("notes.md", Some(1), Some(0))
+        ]
+    );
     let move_evs = send_agy(
         &mut agy,
         json!({"sessionUpdate":"tool_call","toolCallId":"a-move","name":"move_file","kind":"move","status":"completed","locations":[{"path":p2.to_str().unwrap()}],"rawInput":{"old_path":p1.to_str().unwrap(),"new_path":p2.to_str().unwrap()}}),
@@ -501,4 +521,115 @@ fn opencode_acp_fixture_parity_and_edge_contracts() {
         json!({"sessionUpdate":"tool_call","toolCallId":"a-env","name":"run_command","kind":"execute","status":"completed","title":"echo hi","rawInput":{"CommandLine":"echo hi"},"rawOutput":{"output":"Command exited with code 0.\n\nCommand output:\nhi\n"}}),
     );
     assert!(env_cmd.iter().any(|e| matches!(e, AdapterEvent::Item { payload: NormalizedPayload::ToolCall { execution, .. }, .. } if execution.exit_code == Some(0))));
+}
+
+#[test]
+fn pending_write_budget_rejection_and_eviction_release_contract() {
+    let temp = TempDir::new();
+    let mapper = temp_mapper(temp.path());
+    let mut tr = StandardAcpTranslator::new(profile_for("opencode").unwrap(), "s-budget").unwrap();
+    tr.begin_prompt("p-budget").unwrap();
+    let big_body = "x".repeat(220 * 1024);
+
+    // 1. Fill ~880 KiB of the 1 MiB pending-write budget across 4 tools declined via permission
+    //    (terminal in the ledger without running finalize_write_create).
+    for i in 0..4 {
+        let id = format!("w-hold-{i}");
+        let file = temp.path().join(format!("hold-{i}.txt"));
+        tr.translate_notification_value(
+            json!({"method":"session/update","params":{"sessionId":"s-budget","update":{
+                "sessionUpdate":"tool_call","toolCallId":id,"title":"write","kind":"edit","status":"in_progress",
+                "rawInput":{"filePath":file.to_str().unwrap(),"content":big_body}
+            }}}),
+            &mapper,
+        )
+        .unwrap();
+        let req_id = format!("perm-{i}");
+        tr.translate_permission_request_value(json!({
+            "id": req_id, "method": "session/request_permission",
+            "params": {"sessionId":"s-budget","toolCall":{"toolCallId":id,"title":"write","kind":"edit"},"options":[{"optionId":"deny","name":"Deny","kind":"reject_once"}]}
+        }))
+        .unwrap();
+        tr.permission_decline_committed(&req_id).unwrap();
+    }
+
+    // 2. A 5th 220 KiB write exceeds the 1 MiB cap -> rejected; subsequent small updates and
+    //    completion must NOT re-buffer or synthesize a created diff.
+    let rej_file = temp.path().join("rejected.txt");
+    fs::write(&rej_file, "tiny retry").unwrap();
+    tr.translate_notification_value(
+        json!({"method":"session/update","params":{"sessionId":"s-budget","update":{
+            "sessionUpdate":"tool_call","toolCallId":"w-rej","title":"write","kind":"edit","status":"in_progress",
+            "rawInput":{"filePath":rej_file.to_str().unwrap(),"content":big_body}
+        }}}),
+        &mapper,
+    )
+    .unwrap();
+    tr.translate_notification_value(
+        json!({"method":"session/update","params":{"sessionId":"s-budget","update":{
+            "sessionUpdate":"tool_call_update","toolCallId":"w-rej","status":"in_progress",
+            "rawInput":{"filePath":rej_file.to_str().unwrap(),"content":"tiny retry"}
+        }}}),
+        &mapper,
+    )
+    .unwrap();
+    let rej_done = tr
+        .translate_notification_value(
+            json!({"method":"session/update","params":{"sessionId":"s-budget","update":{
+                "sessionUpdate":"tool_call_update","toolCallId":"w-rej","status":"completed",
+                "rawOutput":{"metadata":{"exists":false}}
+            }}}),
+            &mapper,
+        )
+        .unwrap();
+    assert!(!rej_done.iter().any(|e| matches!(
+        e,
+        AdapterEvent::Item {
+            payload: NormalizedPayload::FileChangeDiff { .. },
+            ..
+        }
+    )));
+
+    // 3. Push 512 completed tools to evict the 4 held writes and release their 880 KiB budget.
+    for i in 0..512 {
+        tr.translate_notification_value(
+            json!({"method":"session/update","params":{"sessionId":"s-budget","update":{
+                "sessionUpdate":"tool_call","toolCallId":format!("fill-{i}"),"title":"read","kind":"read","status":"completed"
+            }}}),
+            &mapper,
+        )
+        .unwrap();
+    }
+
+    // 4. After eviction frees the budget, a new 220 KiB write buffers and synthesizes its Created diff.
+    let ok_file = temp.path().join("after-evict.txt");
+    fs::write(&ok_file, &big_body).unwrap();
+    tr.translate_notification_value(
+        json!({"method":"session/update","params":{"sessionId":"s-budget","update":{
+            "sessionUpdate":"tool_call","toolCallId":"w-ok","title":"write","kind":"edit","status":"in_progress",
+            "rawInput":{"filePath":ok_file.to_str().unwrap(),"content":big_body}
+        }}}),
+        &mapper,
+    )
+    .unwrap();
+    let ok_done = tr
+        .translate_notification_value(
+            json!({"method":"session/update","params":{"sessionId":"s-budget","update":{
+                "sessionUpdate":"tool_call_update","toolCallId":"w-ok","status":"completed",
+                "rawOutput":{"metadata":{"exists":false}}
+            }}}),
+            &mapper,
+        )
+        .unwrap();
+    assert!(ok_done.iter().any(|e| matches!(
+        e,
+        AdapterEvent::Item {
+            payload: NormalizedPayload::FileChangeDiff {
+                resource: SafeResourceLocation::Resource { resource },
+                operation: FileChangeOperation::Created,
+                ..
+            },
+            ..
+        } if resource.relative_path.as_str() == "after-evict.txt"
+    )));
 }

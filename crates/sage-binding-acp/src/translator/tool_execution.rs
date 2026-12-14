@@ -27,15 +27,19 @@ pub(super) struct CommandOutcome {
     pending_write_rejected: bool,
 }
 
+fn write_pair_bytes(path: &str, content: &str) -> usize {
+    path.len().saturating_add(content.len())
+}
+
 impl CommandOutcome {
     pub(super) fn tail_bytes(&self) -> usize {
         self.tail.as_ref().map_or(0, |text| text.as_str().len())
     }
 
     pub(super) fn pending_write_bytes(&self) -> usize {
-        self.pending_write.as_ref().map_or(0, |(path, content)| {
-            path.len().saturating_add(content.len())
-        })
+        self.pending_write
+            .as_ref()
+            .map_or(0, |(path, content)| write_pair_bytes(path, content))
     }
 }
 
@@ -166,7 +170,7 @@ impl StandardAcpTranslator {
         let Some((path, content)) = write else {
             return;
         };
-        let bytes = path.len().saturating_add(content.len());
+        let bytes = write_pair_bytes(&path, &content);
         let old = self
             .command_outcomes
             .get(id)
@@ -193,7 +197,7 @@ impl StandardAcpTranslator {
             .command_outcomes
             .get_mut(id)
             .and_then(|outcome| outcome.pending_write.take())?;
-        let bytes = taken.0.len().saturating_add(taken.1.len());
+        let bytes = write_pair_bytes(&taken.0, &taken.1);
         self.pending_write_bytes = self.pending_write_bytes.saturating_sub(bytes);
         Some(taken)
     }

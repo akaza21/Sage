@@ -356,19 +356,10 @@ fn build_file_change_detail(
         BoundedVec::default()
     };
     if let Some((_, first)) = observed.first() {
-        let (mut additions, mut deletions) = (None::<u64>, None::<u64>);
-        for (_, facts) in observed {
-            if let Some(a) = facts.additions {
-                additions = Some(additions.unwrap_or(0).saturating_add(a));
-            }
-            if let Some(d) = facts.deletions {
-                deletions = Some(deletions.unwrap_or(0).saturating_add(d));
-            }
-        }
         return Some(ToolDetail::FileChange {
             operation: first.operation,
-            additions,
-            deletions,
+            additions: None,
+            deletions: None,
             preview_hunk: None,
             original_resources,
         });

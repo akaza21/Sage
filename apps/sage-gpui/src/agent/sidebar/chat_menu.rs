@@ -375,7 +375,7 @@ fn render_move_submenu(
                                         s.push_toast(format!("Moved chat to {name}"), false);
                                     }
                                     Err(err) => {
-                                        s.push_toast(format!("Move failed: {err}"), true);
+                                        s.push_toast(err.public_message(), true);
                                     }
                                 }
                                 cx.notify();

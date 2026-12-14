@@ -514,9 +514,9 @@ fn session_move_fails_closed_for_forked_delegated_and_unhandled_project_tables()
         Some(&target_project.id),
     )
     .expect_err("forked chat must fail closed");
-    assert!(
-        fork_err.to_string().to_lowercase().contains("forked"),
-        "unexpected fork error: {fork_err}"
+    assert_eq!(
+        fork_err.public_message(),
+        "This chat was forked, so it can't be moved to another project yet."
     );
 
     // 2. Delegated subthread fails closed.

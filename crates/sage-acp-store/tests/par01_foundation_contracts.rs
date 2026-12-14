@@ -207,6 +207,13 @@ fn par01_store_v40_rows_and_lossless_tool_detail_contract() {
         ),
     ];
     for (idx, (id, kind, ts, json)) in legacy_rows.iter().enumerate() {
+        let decoded: NormalizedPayload = serde_json::from_str(json).expect("v40 payload decodes");
+        let reencoded = serde_json::to_string(&decoded).unwrap();
+        assert_eq!(
+            serde_json::from_str::<NormalizedPayload>(&reencoded).unwrap(),
+            decoded,
+            "v40 row {id} must survive JSON round-trip"
+        );
         conn.execute(
             "INSERT INTO items(id, project_id, chat_id, session_id, turn_id, runtime_epoch, ordinal, origin, activity_id, kind, lifecycle, tool_state, external_item_id, payload_json, payload_bytes, payload_digest, revision, created_at, updated_at, terminal_at)
              VALUES(?1, ?2, ?3, ?4, ?5, 1, ?6, 'primary', NULL, ?7, 'completed', ?8, ?1, ?9, ?10, ?11, 1, 5, 5, 5)",
@@ -309,6 +316,19 @@ fn par01_store_v40_rows_and_lossless_tool_detail_contract() {
                 },
             },
             Some(ToolState::Completed),
+        ),
+        (
+            "tool-edit-failed",
+            NormalizedPayload::ToolCall {
+                category: ToolCategory::Edit,
+                label: SafeText::new("label", "Edited src/lib.rs").unwrap(),
+                input_summary: None,
+                output_summary: Some(SafeText::new("err", "old_string not found").unwrap()),
+                locations: locs(vec![diff_loc.clone()]),
+                command_activity: CommandActivity::default(),
+                execution: ToolExecution::default(),
+            },
+            Some(ToolState::Failed),
         ),
         (
             "tool-edit-derived",
@@ -528,59 +548,59 @@ fn par01_store_v40_rows_and_lossless_tool_detail_contract() {
 
     let page = load_chat_page(&conn, project_id, chat_id, None).unwrap();
     let items = page.turns.as_slice()[0].items.as_slice();
-    assert_eq!(items.len(), 21);
+    assert_eq!(items.len(), 22);
 
-    // Every inserted legacy v40 row decodes losslessly.
-    assert!(items.iter().any(|i| matches!(
-        &i.content,
+    // Every inserted legacy v40 row decodes losslessly in order.
+    assert!(matches!(
+        &items[0].content,
         ItemContent::Text { text, phase: None, .. } if text.as_str() == "Legacy v40 text"
-    )));
-    assert!(items.iter().any(|i| matches!(
-        &i.content,
+    ));
+    assert!(matches!(
+        &items[1].content,
         ItemContent::Plan { markdown: Some(md), .. } if md.as_str().len() > 512 && md.as_str() == long_plan_md
-    )));
-    assert!(items.iter().any(|i| matches!(
-        &i.content,
+    ));
+    assert!(matches!(
+        &items[2].content,
         ItemContent::Collaboration { model: Some(m), reasoning_effort: Some(r), .. }
             if m.as_str() == "gpt-6.3-astra" && r.as_str() == "high"
-    )));
-    assert!(items.iter().any(|i| matches!(
-        &i.content,
+    ));
+    assert!(matches!(
+        &items[3].content,
         ItemContent::ToolCall {
             presentation: ToolPresentation::Execute { display_command: None, exit_code: Some(0), .. },
             input_summary: Some(inp),
             output_summary: Some(out),
         } if inp.as_str() == "git status" && out.as_str() == "M src/lib.rs"
-    )));
-    assert!(items.iter().any(|i| matches!(
-        &i.content,
+    ));
+    assert!(matches!(
+        &items[4].content,
         ItemContent::ThoughtSummary { summary, duration_ms: None, estimated_tokens: None }
             if summary.as_str() == "pondering"
-    )));
-    assert!(items.iter().any(|i| matches!(
-        &i.content,
+    ));
+    assert!(matches!(
+        &items[5].content,
         ItemContent::Error { code, message, reason: None, .. }
             if code.as_str() == "provider" && message.as_str() == "oops"
-    )));
+    ));
 
-    // New PAR-01 rows project losslessly without copying input into output.
-    assert!(items.iter().any(|i| matches!(
-        &i.content,
+    // New PAR-01 rows project losslessly in exact order without copying input into output.
+    assert!(matches!(
+        &items[6].content,
         ItemContent::Text {
             phase: Some(TextPhase::Commentary),
             ..
         }
-    )));
-    assert!(items.iter().any(|i| matches!(
-        &i.content,
+    ));
+    assert!(matches!(
+        &items[7].content,
         ItemContent::ThoughtSummary {
             summary,
             duration_ms: Some(4_200),
             estimated_tokens: Some(380),
         } if summary.as_str().is_empty()
-    )));
-    assert!(items.iter().any(|i| matches!(
-        &i.content,
+    ));
+    assert!(matches!(
+        &items[8].content,
         ItemContent::ToolCall {
             presentation: ToolPresentation::Read {
                 line_start: Some(10),
@@ -589,9 +609,9 @@ fn par01_store_v40_rows_and_lossless_tool_detail_contract() {
             },
             ..
         }
-    )));
-    assert!(items.iter().any(|i| matches!(
-        &i.content,
+    ));
+    assert!(matches!(
+        &items[9].content,
         ItemContent::ToolCall {
             presentation: ToolPresentation::Create {
                 additions: Some(12),
@@ -601,16 +621,29 @@ fn par01_store_v40_rows_and_lossless_tool_detail_contract() {
             },
             ..
         } if hunk.as_str() == "+fn main() {}"
-    )));
-    assert!(items.iter().any(|i| matches!(
-        &i.content,
+    ));
+    assert!(matches!(
+        &items[10].content,
         ItemContent::ToolCall {
             presentation: ToolPresentation::Move { original_resources, .. },
             ..
         } if original_resources.as_slice() == std::slice::from_ref(&old_loc)
-    )));
-    assert!(items.iter().any(|i| matches!(
-        &i.content,
+    ));
+    // Reproducer (W20-1): failed edit must NOT steal its retry's diff counts.
+    assert!(matches!(
+        &items[11].content,
+        ItemContent::ToolCall {
+            presentation: ToolPresentation::Edit {
+                additions: None,
+                deletions: None,
+                ..
+            },
+            ..
+        }
+    ));
+    assert_eq!(items[11].tool_state, Some(ToolState::Failed));
+    assert!(matches!(
+        &items[12].content,
         ItemContent::ToolCall {
             presentation: ToolPresentation::Edit {
                 label,
@@ -620,9 +653,13 @@ fn par01_store_v40_rows_and_lossless_tool_detail_contract() {
             },
             ..
         } if label.as_str() == "Edited src/lib.rs"
-    )));
-    assert!(items.iter().any(|i| matches!(
-        &i.content,
+    ));
+    assert!(matches!(
+        &items[13].content,
+        ItemContent::FileChangeDiff { .. }
+    ));
+    assert!(matches!(
+        &items[14].content,
         ItemContent::ToolCall {
             presentation: ToolPresentation::List {
                 entry_count: Some(7),
@@ -630,9 +667,9 @@ fn par01_store_v40_rows_and_lossless_tool_detail_contract() {
             },
             ..
         }
-    )));
-    assert!(items.iter().any(|i| matches!(
-        &i.content,
+    ));
+    assert!(matches!(
+        &items[15].content,
         ItemContent::ToolCall {
             presentation: ToolPresentation::Search {
                 query_summary,
@@ -642,42 +679,42 @@ fn par01_store_v40_rows_and_lossless_tool_detail_contract() {
             },
             ..
         } if query_summary.as_str() == "fn main"
-    )));
-    assert!(items.iter().any(|i| matches!(
-        &i.content,
+    ));
+    assert!(matches!(
+        &items[16].content,
         ItemContent::ToolCall {
             presentation: ToolPresentation::Execute { display_command: Some(cmd), exit_code: Some(0), .. },
             output_summary: Some(out),
             ..
         } if cmd.as_str() == "git status" && out.as_str() == "On branch main"
-    )));
-    assert!(items.iter().any(|i| matches!(
-        &i.content,
+    ));
+    assert!(matches!(
+        &items[17].content,
         ItemContent::ToolCall {
             presentation: ToolPresentation::WebSearch { query: Some(q), sources, .. },
             ..
         } if q.as_str() == "mermaid"
             && sources.as_slice().len() == 1
             && sources.as_slice()[0].domain.as_str() == "mermaid.js.org"
-    )));
-    assert!(items.iter().any(|i| matches!(
-        &i.content,
+    ));
+    assert!(matches!(
+        &items[18].content,
         ItemContent::ToolCall {
             presentation: ToolPresentation::Fetch { url: Some(u), title: Some(t), content_type: Some(ct), .. },
             output_summary: None,
             ..
         } if u.as_str() == "https://example.com" && t.as_str() == "Example" && ct.as_str() == "text/html"
-    )));
-    assert!(items.iter().any(|i| matches!(
-        &i.content,
+    ));
+    assert!(matches!(
+        &items[19].content,
         ItemContent::ToolCall {
             presentation: ToolPresentation::Mcp { server_label, tool_label, display_title: Some(dt), read_only: true, .. },
             input_summary: Some(inp),
             output_summary: Some(out),
         } if server_label.as_str() == "agent-desktop" && tool_label.as_str() == "desktop_version" && dt.as_str() == "Version" && inp.as_str() == "{}" && out.as_str() == "1.3.1"
-    )));
-    assert!(items.iter().any(|i| matches!(
-        &i.content,
+    ));
+    assert!(matches!(
+        &items[20].content,
         ItemContent::ToolCall {
             presentation: ToolPresentation::SwitchMode {
                 mode_id: Some(mid),
@@ -687,11 +724,11 @@ fn par01_store_v40_rows_and_lossless_tool_detail_contract() {
             },
             ..
         } if mid.as_str() == "plan" && mlbl.as_str() == "Plan" && pm.as_str() == long_plan_md
-    )));
-    assert!(items.iter().any(|i| matches!(
-        &i.content,
+    ));
+    assert!(matches!(
+        &items[21].content,
         ItemContent::Error { reason: Some(ErrorReason::AuthExpired(a)), .. }
             if a.harness_display_name.as_ref().map(SafeText::as_str) == Some("Pi")
                 && a.provider.as_ref().map(SafeText::as_str) == Some("Anthropic")
-    )));
+    ));
 }

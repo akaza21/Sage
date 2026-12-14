@@ -39,7 +39,6 @@ pub use platform::{
     LaunchFailure, LaunchRecovery, PlatformSupervisor, RunningTree, StdinEndpoint, StdoutEndpoint,
     TreeControl,
 };
-#[cfg(any(debug_assertions, feature = "diagnostics"))]
 pub use supervisor::EntryPointKind;
 pub use supervisor::TreeExit;
 pub use supervisor::ZeroProcessToken;

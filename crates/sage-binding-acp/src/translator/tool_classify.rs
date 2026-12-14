@@ -29,11 +29,6 @@ pub(super) fn refine_category(
     {
         return ToolCategory::WebSearch;
     }
-    if matches!(base, ToolCategory::Read | ToolCategory::Search)
-        && classify_by_tool_name(update) == Some(ToolCategory::List)
-    {
-        return ToolCategory::List;
-    }
     if base == ToolCategory::Think && structural_subagent(update) {
         return ToolCategory::Subagent;
     }

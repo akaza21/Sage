@@ -1,5 +1,5 @@
 use crate::projection::{ItemContent, ItemProjection, ToolPresentation};
-use sage_acp_protocol::{contract::BoundedVec, intent::SafeResourceLocation};
+use sage_acp_protocol::{contract::BoundedVec, intent::SafeResourceLocation, lifecycle::ToolState};
 use sage_core::limits::COMMAND_RESOURCE_LIMIT;
 
 struct DiffMeta {
@@ -10,12 +10,34 @@ struct DiffMeta {
     deletions: Option<u64>,
 }
 
+struct FileToolSlot {
+    index: usize,
+    completed: bool,
+    resources: Vec<SafeResourceLocation>,
+}
+
+fn sum_opt(acc: &mut Option<u64>, next: Option<u64>) {
+    if let Some(value) = next {
+        *acc = Some(acc.unwrap_or(0).saturating_add(value));
+    }
+}
+
+fn file_tool_resources(presentation: &ToolPresentation) -> Option<&[SafeResourceLocation]> {
+    match presentation {
+        ToolPresentation::Edit { resources, .. }
+        | ToolPresentation::Create { resources, .. }
+        | ToolPresentation::Delete { resources, .. }
+        | ToolPresentation::Move { resources, .. } => Some(resources.as_slice()),
+        _ => None,
+    }
+}
+
 /// Derives `Edit`/`Create`/`Delete`/`Move` line counts (and `Move.original_resources`) once in
 /// the shared store layer from persisted `FileChangeDiff` items in the same turn so every
 /// harness projects identical counts without adapter-specific duplication.
 pub(in crate::store) fn enrich_file_change_presentations(items: &mut [ItemProjection]) {
     let mut diffs = Vec::new();
-    let mut file_tool_indices = Vec::new();
+    let mut file_tools = Vec::new();
     for (idx, item) in items.iter().enumerate() {
         match &item.content {
             ItemContent::FileChangeDiff { changes, .. } => {
@@ -27,12 +49,8 @@ pub(in crate::store) fn enrich_file_change_presentations(items: &mut [ItemProjec
                     if let Some(orig) = &change.original_resource {
                         original_resources.push(orig.clone());
                     }
-                    if let Some(a) = change.additions {
-                        additions = Some(additions.unwrap_or(0).saturating_add(u64::from(a)));
-                    }
-                    if let Some(d) = change.deletions {
-                        deletions = Some(deletions.unwrap_or(0).saturating_add(u64::from(d)));
-                    }
+                    sum_opt(&mut additions, change.additions.map(u64::from));
+                    sum_opt(&mut deletions, change.deletions.map(u64::from));
                 }
                 diffs.push(DiffMeta {
                     index: idx,
@@ -42,29 +60,31 @@ pub(in crate::store) fn enrich_file_change_presentations(items: &mut [ItemProjec
                     deletions,
                 });
             }
-            ItemContent::ToolCall {
-                presentation:
-                    ToolPresentation::Edit { .. }
-                    | ToolPresentation::Create { .. }
-                    | ToolPresentation::Delete { .. }
-                    | ToolPresentation::Move { .. },
-                ..
-            } => {
-                file_tool_indices.push(idx);
+            ItemContent::ToolCall { presentation, .. } => {
+                if let Some(resources) = file_tool_resources(presentation) {
+                    file_tools.push(FileToolSlot {
+                        index: idx,
+                        completed: matches!(item.tool_state, None | Some(ToolState::Completed)),
+                        resources: resources.to_vec(),
+                    });
+                }
             }
             _ => {}
         }
     }
-    if diffs.is_empty() || file_tool_indices.is_empty() {
+    if diffs.is_empty() || file_tools.is_empty() {
         return;
     }
 
     let mut used = vec![false; diffs.len()];
-    for (pos, &tool_idx) in file_tool_indices.iter().enumerate() {
-        let next_tool_idx = file_tool_indices
+    for (pos, slot) in file_tools.iter().enumerate() {
+        if !slot.completed {
+            continue;
+        }
+        let tool_idx = slot.index;
+        let next_tool_idx = file_tools
             .get(pos + 1)
-            .copied()
-            .unwrap_or(usize::MAX);
+            .map_or(usize::MAX, |next| next.index);
         let ItemContent::ToolCall { presentation, .. } = &mut items[tool_idx].content else {
             continue;
         };
@@ -113,17 +133,21 @@ pub(in crate::store) fn enrich_file_change_presentations(items: &mut [ItemProjec
                 matched.push(di);
             }
         }
-        if matched.is_empty()
-            && !tool_resources.is_empty()
-            && let Some((di, _)) = diffs
+        // For concurrent edits to distinct files whose diffs arrive after the next tool call,
+        // scan forward only until another file tool names an overlapping resource.
+        if matched.is_empty() && !tool_resources.is_empty() {
+            let same_resource_barrier = file_tools[pos + 1..]
                 .iter()
-                .enumerate()
-                .filter(|(di, diff)| {
-                    !used[*di] && diff.resources.iter().any(|r| tool_resources.contains(r))
-                })
-                .min_by_key(|(_, diff)| diff.index.abs_diff(tool_idx))
-        {
-            matched.push(di);
+                .find(|later| later.resources.iter().any(|r| tool_resources.contains(r)))
+                .map_or(usize::MAX, |later| later.index);
+            if let Some((di, _)) = diffs.iter().enumerate().find(|(di, diff)| {
+                !used[*di]
+                    && diff.index > tool_idx
+                    && diff.index < same_resource_barrier
+                    && diff.resources.iter().any(|r| tool_resources.contains(r))
+            }) {
+                matched.push(di);
+            }
         }
         if matched.is_empty() {
             continue;
@@ -132,12 +156,8 @@ pub(in crate::store) fn enrich_file_change_presentations(items: &mut [ItemProjec
         let mut origs = Vec::new();
         for di in matched {
             used[di] = true;
-            if let Some(a) = diffs[di].additions {
-                add_sum = Some(add_sum.unwrap_or(0).saturating_add(a));
-            }
-            if let Some(d) = diffs[di].deletions {
-                del_sum = Some(del_sum.unwrap_or(0).saturating_add(d));
-            }
+            sum_opt(&mut add_sum, diffs[di].additions);
+            sum_opt(&mut del_sum, diffs[di].deletions);
             origs.extend(diffs[di].original_resources.iter().cloned());
         }
         if add_sum.is_some() {
