@@ -1,13 +1,15 @@
 //! Scope and diff view-options popovers for the Agent right-pane `Changes` view (`R02`, `R03`).
 
 use gpui::{
-    AnyElement, Context, Div, ElementId, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, div, prelude::*, px,
+    AnyElement, Context, Div, ElementId, FontWeight, IntoElement, ParentElement, SharedString,
+    Stateful, StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{Icon, IconName, Sizable as _, h_flex};
+use gpui_component::{Icon, IconName, Sizable as _};
 
-use crate::popover::{popover_surface, render_anchored_popover};
+use crate::popover::{
+    popover_menu_row, popover_menu_row_shell, popover_surface, render_anchored_popover,
+};
 use crate::runtime::MAX_GIT_CHANGES;
 use crate::state::{WorkbenchState, git_status_is_staged, git_status_is_unstaged};
 use crate::theme::SagePalette;
@@ -260,33 +262,11 @@ fn scope_counts(
 }
 
 fn menu_row(id: impl Into<ElementId>, p: &SagePalette) -> Stateful<Div> {
-    let hover = p.row_hover;
-    h_flex()
-        .id(id)
-        .h(px(30.0))
-        .px(px(8.0))
-        .gap(px(8.0))
-        .rounded(px(6.0))
-        .cursor_pointer()
-        .hover(move |h| h.bg(hover))
+    popover_menu_row_shell(id, p)
 }
 
 fn check_row(id: &'static str, label: &'static str, on: bool, p: &SagePalette) -> Stateful<Div> {
-    menu_row(id, p)
-        .child(
-            div()
-                .flex_1()
-                .text_size(px(12.5))
-                .text_color(p.text_body)
-                .child(label),
-        )
-        .when(on, |d| {
-            d.child(
-                Icon::new(IconName::Check)
-                    .size(px(13.0))
-                    .text_color(p.accent),
-            )
-        })
+    popover_menu_row(id, None, label, on, p)
 }
 
 pub(super) fn pill_badge(label: String, p: &SagePalette) -> Div {

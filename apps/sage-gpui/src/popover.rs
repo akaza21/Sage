@@ -10,11 +10,11 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Bounds, Div, Global, InteractiveElement as _, IntoElement as _, KeyDownEvent,
-    MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, SharedString, Styled as _,
-    Window, deferred, px,
+    AnyElement, App, Bounds, Div, ElementId, Global, InteractiveElement as _, IntoElement as _,
+    KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, SharedString,
+    Stateful, Styled as _, Window, deferred, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::v_flex;
+use gpui_component::{Icon, IconName, h_flex, v_flex};
 use sage_domain::chat::WorkbenchWindowMode;
 
 use crate::state::{ActiveOverlay, EditorRailTab, RightPaneLens, SidebarRailTab, WorkbenchState};
@@ -348,6 +348,55 @@ pub fn popover_surface(palette: &SagePalette) -> Div {
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
         .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
+}
+
+/// Shared hoverable row container for popover menus (`h=30px`, `px=8px`, `gap=8px`, `rounded=6px`).
+pub fn popover_menu_row_shell(id: impl Into<ElementId>, palette: &SagePalette) -> Stateful<Div> {
+    let hover = palette.row_hover;
+    h_flex()
+        .id(id)
+        .h(px(30.0))
+        .px(px(8.0))
+        .gap(px(8.0))
+        .items_center()
+        .rounded(px(6.0))
+        .cursor_pointer()
+        .hover(move |h| h.bg(hover))
+}
+
+/// Shared popover menu action row with optional leading icon, body label, and optional checkmark.
+pub fn popover_menu_row(
+    id: impl Into<ElementId>,
+    icon: Option<IconName>,
+    label: impl Into<SharedString>,
+    checked: bool,
+    palette: &SagePalette,
+) -> Stateful<Div> {
+    let label = label.into();
+    popover_menu_row_shell(id, palette)
+        .when_some(icon, |d, ic| {
+            d.child(
+                Icon::new(ic)
+                    .size(px(13.0))
+                    .text_color(palette.text_secondary),
+            )
+        })
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(px(12.5))
+                .text_color(palette.text_body)
+                .child(label),
+        )
+        .when(checked, |d| {
+            d.child(
+                Icon::new(IconName::Check)
+                    .size(px(13.0))
+                    .text_color(palette.accent),
+            )
+        })
 }
 
 /// Renders an anchored, deferred floating popover with unified outside-click (any mouse button),

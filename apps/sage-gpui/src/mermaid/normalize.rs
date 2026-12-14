@@ -1,10 +1,12 @@
 //! Mermaid source normalization (edge-label quote stripping), high-contrast theme SVG styling,
 //! and readable minimum display-scale math for wide flowcharts (`S-21`).
 
+use gpui::Hsla;
 use mermaid_rs_renderer::Graph;
 
 use super::svg_safe::MAX_DISPLAY_H;
 use super::zoom_pan::{MAX_ZOOM, MIN_ZOOM};
+use crate::theme::{SagePalette, format_rgb_hex};
 
 /// Minimum legible initial/fit scale for diagrams (at 14px font -> ~10.1px minimum text).
 pub const MIN_READABLE_DIAGRAM_SCALE: f32 = 0.72;
@@ -67,19 +69,62 @@ pub fn compute_lightbox_raster_size(
     )
 }
 
-pub const DARK_NODE_FILL: &str = "#1A1A1B";
-pub const DARK_NODE_BORDER: &str = "#2F2F32";
-pub const DARK_TEXT_COLOR: &str = "#ECECED";
-pub const DARK_EDGE_COLOR: &str = "#84848A";
-pub const DARK_CANVAS_BG: &str = "transparent";
-pub const DARK_EDGE_LABEL_BG: &str = "#121213";
+pub const DIAGRAM_CANVAS_BG: &str = "transparent";
 
-pub const LIGHT_NODE_FILL: &str = "#F9F9FA";
-pub const LIGHT_NODE_BORDER: &str = "#D4D4DA";
-pub const LIGHT_TEXT_COLOR: &str = "#111114";
-pub const LIGHT_EDGE_COLOR: &str = "#6C6C75";
-pub const LIGHT_CANVAS_BG: &str = "transparent";
-pub const LIGHT_EDGE_LABEL_BG: &str = "#FFFFFF";
+/// Diagram SVG hex colors derived directly from `SagePalette` theme tokens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiagramThemeHex {
+    pub node_fill: String,
+    pub node_border: String,
+    pub text: String,
+    pub edge: String,
+    pub edge_label_bg: String,
+    pub secondary: String,
+    pub cluster: String,
+    pub accent: String,
+    pub pie: [String; 12],
+}
+
+fn hsla_to_hex(color: Hsla) -> String {
+    let rgb = color.to_rgb();
+    let r = (rgb.r.clamp(0.0, 1.0) * 255.0).round() as u32;
+    let g = (rgb.g.clamp(0.0, 1.0) * 255.0).round() as u32;
+    let b = (rgb.b.clamp(0.0, 1.0) * 255.0).round() as u32;
+    format_rgb_hex((r << 16) | (g << 8) | b)
+}
+
+/// Derives quiet, high-contrast Mermaid diagram colors from `SagePalette` tokens.
+pub fn diagram_theme_hex(dark: bool) -> DiagramThemeHex {
+    let p = if dark {
+        SagePalette::linear_charcoal()
+    } else {
+        SagePalette::light()
+    };
+    DiagramThemeHex {
+        node_fill: hsla_to_hex(p.subcard),
+        node_border: hsla_to_hex(p.hairline_strong),
+        text: hsla_to_hex(p.text_primary),
+        edge: hsla_to_hex(p.text_muted),
+        edge_label_bg: hsla_to_hex(p.card),
+        secondary: hsla_to_hex(p.row_selected),
+        cluster: hsla_to_hex(p.input_bg),
+        accent: hsla_to_hex(p.accent),
+        pie: [
+            hsla_to_hex(p.accent),
+            hsla_to_hex(p.success),
+            hsla_to_hex(p.warning),
+            hsla_to_hex(p.danger),
+            hsla_to_hex(p.accent_text),
+            hsla_to_hex(p.brand_claude),
+            hsla_to_hex(p.brand_codex),
+            hsla_to_hex(p.brand_antigravity),
+            hsla_to_hex(p.brand_pi),
+            hsla_to_hex(p.diff_add),
+            hsla_to_hex(p.diff_delete),
+            hsla_to_hex(p.text_secondary),
+        ],
+    }
+}
 
 /// Computed display sizing for a diagram inside a `DiagramCanvas` viewport.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -288,15 +333,19 @@ fn clean_opt_label(slot: &mut Option<String>) {
 /// Injects high-contrast theme-aware CSS rules into rendered Mermaid SVGs (strictly compliant
 /// with `svg_safe::validate_diagram_svg` — no `opacity` or layer properties).
 pub fn inject_mermaid_theme_css(svg: &str, dark: bool) -> String {
-    let css = if dark {
-        format!(
-            "<style>.node rect,.node polygon,.node circle,.node ellipse{{fill:{DARK_NODE_FILL};stroke:{DARK_NODE_BORDER};stroke-width:1.1px;}}.node text{{fill:{DARK_TEXT_COLOR};}}.cluster rect{{fill:#141416;stroke:{DARK_NODE_BORDER};stroke-width:1px;}}.edgePath,.flowchart-link{{stroke:{DARK_EDGE_COLOR};stroke-width:1.1px;}}.edgeLabel text{{fill:{DARK_EDGE_COLOR};}}.edgeLabel rect{{fill:{DARK_EDGE_LABEL_BG};stroke:{DARK_NODE_BORDER};stroke-width:1px;}}</style>"
-        )
-    } else {
-        format!(
-            "<style>.node rect,.node polygon,.node circle,.node ellipse{{fill:{LIGHT_NODE_FILL};stroke:{LIGHT_NODE_BORDER};stroke-width:1.1px;}}.node text{{fill:{LIGHT_TEXT_COLOR};}}.cluster rect{{fill:#F4F4F5;stroke:{LIGHT_NODE_BORDER};stroke-width:1px;}}.edgePath,.flowchart-link{{stroke:{LIGHT_EDGE_COLOR};stroke-width:1.1px;}}.edgeLabel text{{fill:{LIGHT_EDGE_COLOR};}}.edgeLabel rect{{fill:{LIGHT_EDGE_LABEL_BG};stroke:{LIGHT_NODE_BORDER};stroke-width:1px;}}</style>"
-        )
-    };
+    let t = diagram_theme_hex(dark);
+    let css = format!(
+        "<style>.node rect,.node polygon,.node circle,.node ellipse{{fill:{};stroke:{};stroke-width:1.1px;}}.node text{{fill:{};}}.cluster rect{{fill:{};stroke:{};stroke-width:1px;}}.edgePath,.flowchart-link{{stroke:{};stroke-width:1.1px;}}.edgeLabel text{{fill:{};}}.edgeLabel rect{{fill:{};stroke:{};stroke-width:1px;}}</style>",
+        t.node_fill,
+        t.node_border,
+        t.text,
+        t.cluster,
+        t.node_border,
+        t.edge,
+        t.edge,
+        t.edge_label_bg,
+        t.node_border,
+    );
     let Some(gt) = svg.find('>') else {
         return svg.to_owned();
     };

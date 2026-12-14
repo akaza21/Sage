@@ -1,13 +1,14 @@
 //! `⋮` Browser menu `#262624` popover (`R09`): zoom, Find, Device toolbar, URL & engine controls.
 
 use gpui::{
-    AnyElement, Context, Div, ElementId, InteractiveElement, IntoElement, ParentElement,
-    SharedString, Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _,
-    px,
+    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
+    Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, h_flex};
 
-use crate::popover::{popover_surface, render_anchored_popover};
+use crate::popover::{
+    popover_menu_row, popover_menu_row_shell, popover_surface, render_anchored_popover,
+};
 use crate::theme::SagePalette;
 
 use super::BrowserPane;
@@ -77,12 +78,12 @@ pub(super) fn render_browser_menu(
         )
         .child(separator(p))
         .child(
-            menu_row(
+            popover_menu_row(
                 "browser-menu-find",
-                IconName::Search,
+                Some(IconName::Search),
                 "Find in page",
                 pane.find_open,
-                p,
+                &p,
             )
             .on_click(cx.listener(|this, _, _, cx| {
                 this.find_open = !this.find_open;
@@ -95,12 +96,12 @@ pub(super) fn render_browser_menu(
             })),
         )
         .child(
-            menu_row(
+            popover_menu_row(
                 "browser-menu-device",
-                IconName::Frame,
+                Some(IconName::Frame),
                 "Device toolbar",
                 pane.device_toolbar_open,
-                p,
+                &p,
             )
             .on_click(cx.listener(|this, _, _, cx| {
                 this.device_toolbar_open = !this.device_toolbar_open;
@@ -109,27 +110,33 @@ pub(super) fn render_browser_menu(
             })),
         )
         .child(
-            menu_row(
+            popover_menu_row(
                 "browser-menu-pin",
-                IconName::Plus,
+                Some(IconName::Plus),
                 "Pin web app",
                 pane.pin_form_open,
-                p,
+                &p,
             )
             .on_click(cx.listener(|this, _, window, cx| this.toggle_pin_form(window, cx))),
         )
         .child(separator(p))
         .child(
-            menu_row("browser-menu-copy", IconName::Copy, "Copy URL", false, p)
-                .on_click(cx.listener(|this, _, _, cx| this.copy_current_url(cx))),
+            popover_menu_row(
+                "browser-menu-copy",
+                Some(IconName::Copy),
+                "Copy URL",
+                false,
+                &p,
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.copy_current_url(cx))),
         )
         .child(
-            menu_row(
+            popover_menu_row(
                 "browser-menu-ext",
-                IconName::ExternalLink,
+                Some(IconName::ExternalLink),
                 "Open externally",
                 false,
-                p,
+                &p,
             )
             .on_click(cx.listener(|this, _, _, cx| {
                 let raw = this.url_input.read(cx).value().to_string();
@@ -151,12 +158,12 @@ pub(super) fn render_browser_menu(
             )
             .on_click(cx.listener(|this, _, _, cx| this.stop_live_engine(cx)))
         } else {
-            menu_row(
+            popover_menu_row(
                 "browser-menu-launch",
-                IconName::Play,
+                Some(IconName::Play),
                 "Launch live engine",
                 false,
-                p,
+                &p,
             )
             .on_click(cx.listener(|this, _, window, cx| this.launch_live_engine(window, cx)))
         })
@@ -201,54 +208,13 @@ fn zoom_btn(id: &'static str, icon: IconName, enabled: bool, p: SagePalette) -> 
         .child(Icon::new(icon).size(px(12.0)).text_color(fg))
 }
 
-fn menu_row(
-    id: impl Into<ElementId>,
-    icon: IconName,
-    label: &'static str,
-    checked: bool,
-    p: SagePalette,
-) -> Stateful<Div> {
-    h_flex()
-        .id(id)
-        .h(px(30.0))
-        .px(px(8.0))
-        .gap(px(8.0))
-        .items_center()
-        .rounded(px(6.0))
-        .cursor_pointer()
-        .hover(move |h| h.bg(p.row_hover))
-        .child(Icon::new(icon).size(px(13.0)).text_color(p.text_secondary))
-        .child(
-            div()
-                .flex_1()
-                .text_size(px(12.5))
-                .text_color(p.text_body)
-                .child(label),
-        )
-        .when(checked, |d| {
-            d.child(
-                Icon::new(IconName::Check)
-                    .size(px(13.0))
-                    .text_color(p.accent),
-            )
-        })
-}
-
 fn danger_row(
     id: &'static str,
     icon: IconName,
     label: &'static str,
     p: SagePalette,
 ) -> Stateful<Div> {
-    h_flex()
-        .id(id)
-        .h(px(30.0))
-        .px(px(8.0))
-        .gap(px(8.0))
-        .items_center()
-        .rounded(px(6.0))
-        .cursor_pointer()
-        .hover(move |h| h.bg(p.row_hover))
+    popover_menu_row_shell(id, &p)
         .child(Icon::new(icon).size(px(13.0)).text_color(p.danger))
         .child(
             div()

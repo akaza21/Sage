@@ -36,10 +36,9 @@ pub use markdown::{
     SegmentedFindCtx, has_mermaid_blocks, render_markdown_with_mermaid, split_mermaid_blocks,
 };
 pub use normalize::{
-    DARK_EDGE_COLOR, DARK_NODE_BORDER, DARK_NODE_FILL, DARK_TEXT_COLOR, DiagramDisplayLayout,
-    LIGHT_NODE_BORDER, LIGHT_NODE_FILL, LIGHT_TEXT_COLOR, MAX_INLINE_RASTER_PIXELS,
-    MAX_LIGHTBOX_RASTER_PIXELS, MIN_READABLE_DIAGRAM_SCALE, compute_diagram_display_layout,
-    compute_inline_raster_size, compute_lightbox_raster_size, inject_mermaid_theme_css,
+    DiagramDisplayLayout, DiagramThemeHex, MAX_INLINE_RASTER_PIXELS, MAX_LIGHTBOX_RASTER_PIXELS,
+    MIN_READABLE_DIAGRAM_SCALE, compute_diagram_display_layout, compute_inline_raster_size,
+    compute_lightbox_raster_size, diagram_theme_hex, inject_mermaid_theme_css,
     normalize_mermaid_source, strip_edge_label_quotes,
 };
 pub use sanitize::{contains_local_or_unc_path, contains_unsafe_uri_or_path};
@@ -101,15 +100,6 @@ pub enum MarkdownSegment {
     Svg(String),
 }
 
-const DARK_PIE: [&str; 12] = [
-    "#4C9DF3", "#38BDF8", "#34D399", "#FBBF24", "#F87171", "#A78BFA", "#FB923C", "#2DD4BF",
-    "#E879F9", "#60A5FA", "#4ADE80", "#F472B6",
-];
-const LIGHT_PIE: [&str; 12] = [
-    "#2563EB", "#0284C7", "#059669", "#D97706", "#DC2626", "#7C3AED", "#EA580C", "#0D9488",
-    "#C026D3", "#3B82F6", "#16A34A", "#DB2777",
-];
-
 fn set_all(targets: &mut [&mut String], val: &str) {
     for target in targets {
         val.clone_into(target);
@@ -117,40 +107,14 @@ fn set_all(targets: &mut [&mut String], val: &str) {
 }
 
 fn sage_mermaid_theme(dark: bool) -> Theme {
-    let (bg, edge_bg, pri, bdr, txt, mut_, sec, ter, acc, pie) = if dark {
-        (
-            normalize::DARK_CANVAS_BG,
-            normalize::DARK_EDGE_LABEL_BG,
-            DARK_NODE_FILL,
-            DARK_NODE_BORDER,
-            DARK_TEXT_COLOR,
-            DARK_EDGE_COLOR,
-            "#232325",
-            "#141416",
-            "#5E6AD2",
-            DARK_PIE,
-        )
-    } else {
-        (
-            normalize::LIGHT_CANVAS_BG,
-            normalize::LIGHT_EDGE_LABEL_BG,
-            LIGHT_NODE_FILL,
-            LIGHT_NODE_BORDER,
-            LIGHT_TEXT_COLOR,
-            normalize::LIGHT_EDGE_COLOR,
-            "#F4F4F5",
-            "#E6E6EA",
-            "#4F5BD5",
-            LIGHT_PIE,
-        )
-    };
+    let hex = diagram_theme_hex(dark);
     let mut t = if dark { Theme::dark() } else { Theme::modern() };
     t.font_family = DIAGRAM_FONT.to_owned();
     t.font_size = 13.5;
-    t.background = bg.into();
+    t.background = normalize::DIAGRAM_CANVAS_BG.into();
     set_all(
         &mut [&mut t.edge_label_background, &mut t.pie_stroke_color],
-        edge_bg,
+        &hex.edge_label_bg,
     );
     set_all(
         &mut [
@@ -158,7 +122,7 @@ fn sage_mermaid_theme(dark: bool) -> Theme {
             &mut t.sequence_actor_fill,
             &mut t.git_tag_label_background,
         ],
-        pri,
+        &hex.node_fill,
     );
     set_all(
         &mut [
@@ -167,7 +131,7 @@ fn sage_mermaid_theme(dark: bool) -> Theme {
             &mut t.sequence_actor_border,
             &mut t.pie_outer_stroke_color,
         ],
-        bdr,
+        &hex.node_border,
     );
     set_all(
         &mut [
@@ -176,7 +140,7 @@ fn sage_mermaid_theme(dark: bool) -> Theme {
             &mut t.git_commit_label_color,
             &mut t.git_tag_label_color,
         ],
-        txt,
+        &hex.text,
     );
     set_all(
         &mut [
@@ -184,16 +148,19 @@ fn sage_mermaid_theme(dark: bool) -> Theme {
             &mut t.pie_section_text_color,
             &mut t.pie_legend_text_color,
         ],
-        txt,
+        &hex.text,
     );
-    set_all(&mut [&mut t.line_color, &mut t.sequence_actor_line], mut_);
+    set_all(
+        &mut [&mut t.line_color, &mut t.sequence_actor_line],
+        &hex.edge,
+    );
     set_all(
         &mut [
             &mut t.secondary_color,
             &mut t.sequence_note_fill,
             &mut t.git_commit_label_background,
         ],
-        sec,
+        &hex.secondary,
     );
     set_all(
         &mut [
@@ -201,12 +168,12 @@ fn sage_mermaid_theme(dark: bool) -> Theme {
             &mut t.sequence_activation_border,
             &mut t.git_tag_label_border,
         ],
-        acc,
+        &hex.accent,
     );
-    t.tertiary_color = ter.into();
-    t.cluster_background = if dark { ter } else { sec }.into();
-    t.sequence_activation_fill = if dark { sec } else { ter }.into();
-    t.pie_colors = pie.map(str::to_owned);
+    t.tertiary_color = hex.cluster.clone();
+    t.cluster_background = hex.cluster;
+    t.sequence_activation_fill = hex.secondary;
+    t.pie_colors = hex.pie;
     t
 }
 
@@ -484,16 +451,9 @@ mod tests {
                 let svg = String::from_utf8(d.svg).expect("utf-8");
                 assert!(svg.starts_with("<svg ") && svg.ends_with("</svg>"));
                 assert!(svg.contains(needle) && !svg.contains("<script>"));
-                assert!(svg.contains(if dark {
-                    DARK_NODE_FILL
-                } else {
-                    LIGHT_NODE_FILL
-                }));
-                assert!(svg.contains(if dark {
-                    DARK_TEXT_COLOR
-                } else {
-                    LIGHT_TEXT_COLOR
-                }));
+                let hex = diagram_theme_hex(dark);
+                assert!(svg.contains(&hex.node_fill));
+                assert!(svg.contains(&hex.text));
             }
         }
     }

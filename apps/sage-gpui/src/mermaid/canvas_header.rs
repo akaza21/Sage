@@ -10,9 +10,9 @@ use gpui::{
     SharedString, Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{IconName, Sizable as _, h_flex};
+use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 
-use super::card::DiagramEntryState;
+use super::card::{DiagramEntryState, DiagramRasterSpec, retry_cached_diagram};
 use super::highlight::{HighlightedLine, highlight_code_lines, render_highlighted_code_list};
 use crate::popover::{BoundsCell, PopoverDismissRegistry, bounds_tracker};
 use crate::state::{LightboxImageItem, WorkbenchState};
@@ -204,8 +204,9 @@ pub(super) fn render_hover_controls(ctx: HoverControlsCtx<'_>, cx: &App) -> AnyE
         .right(px(6.0))
         .gap(px(4.0))
         .items_center()
-        .opacity(if ctx.menu_open { 1.0 } else { 0.0 })
-        .group_hover(ctx.group, |s| s.opacity(1.0))
+        .when(!ctx.menu_open, |d| {
+            d.invisible().group_hover(ctx.group, |s| s.visible())
+        })
         .child(more_btn)
         .when_some(expand_btn, |r, b| r.child(b))
         .into_any_element()
@@ -261,5 +262,83 @@ pub(super) fn render_diagram_source_body(
             Some(max_h),
             p,
         ))
+        .into_any_element()
+}
+
+pub(super) fn plain_diagram_error(reason: &str) -> String {
+    let clean = reason
+        .trim()
+        .strip_prefix("Mermaid parse error:")
+        .unwrap_or(reason.trim())
+        .trim();
+    if clean.is_empty() {
+        return "Could not render diagram.".to_owned();
+    }
+    let truncated: String = clean.chars().take(160).collect();
+    if clean.chars().count() > 160 {
+        format!("Could not render diagram: {truncated}…")
+    } else {
+        format!("Could not render diagram: {truncated}")
+    }
+}
+
+pub(super) fn render_diagram_fallback(
+    opts: &DiagramCanvasOptions,
+    spec: DiagramRasterSpec,
+    parse_error: Option<&str>,
+    cs: &Entity<DiagramCanvasState>,
+    wb: &Entity<WorkbenchState>,
+    p: SagePalette,
+) -> AnyElement {
+    let id = opts.id.as_str();
+    let cs_code = cs.clone();
+    let msg = match parse_error {
+        Some(reason) => plain_diagram_error(reason),
+        None => "Diagram could not be shown right now.".to_owned(),
+    };
+    let retry_btn = parse_error.is_none().then(|| {
+        let (src, raw, dark, cs_retry, wb_retry) = (
+            opts.source.clone(),
+            opts.is_raw_svg,
+            p.is_dark,
+            cs.clone(),
+            wb.clone(),
+        );
+        Button::new(SharedString::from(format!("{id}-show-diagram")))
+            .small()
+            .secondary()
+            .label("Show diagram")
+            .on_click(move |_, _, cx| {
+                retry_cached_diagram(&src, dark, raw, spec.max_display_w, spec.scale_factor, cx);
+                cs_retry.update(cx, |_, cx| cx.notify());
+                wb_retry.update(cx, |_, cx| cx.notify());
+            })
+    });
+    v_flex()
+        .w_full()
+        .py(px(24.0))
+        .px(px(16.0))
+        .gap(px(10.0))
+        .items_center()
+        .justify_center()
+        .child(div().text_xs().text_color(p.text_muted).child(msg))
+        .child(
+            h_flex()
+                .gap(px(8.0))
+                .items_center()
+                .when_some(retry_btn, |r, b| r.child(b))
+                .child(
+                    Button::new(SharedString::from(format!("{id}-show-code-fb")))
+                        .small()
+                        .ghost()
+                        .label("Show code")
+                        .on_click(move |_, _, cx| {
+                            cs_code.update(cx, |s, cx| {
+                                s.mode = DiagramMode::Source;
+                                cx.notify();
+                            });
+                        }),
+                ),
+        )
         .into_any_element()
 }

@@ -17,9 +17,7 @@ use sage_gpui::browser::{
     prefers_color_scheme_value, sanitize_url_for_prompt,
 };
 use sage_gpui::mermaid::{
-    DARK_EDGE_COLOR, DARK_NODE_BORDER, DARK_NODE_FILL, DARK_TEXT_COLOR, LIGHT_NODE_BORDER,
-    LIGHT_NODE_FILL, LIGHT_TEXT_COLOR, MIN_READABLE_DIAGRAM_SCALE, compute_diagram_display_layout,
-    render_mermaid,
+    MIN_READABLE_DIAGRAM_SCALE, compute_diagram_display_layout, diagram_theme_hex, render_mermaid,
 };
 use sage_gpui::state::RightPaneLens;
 use sage_gpui::terminal::TerminalProjectAuthority;
@@ -143,16 +141,17 @@ flowchart TD
   S <--> |\"commands and events\"| B[BackendRuntime]
   V -->|unmatched quote\"| C[AgentView]
 ";
+    let dark_hex = diagram_theme_hex(true);
     let dark = render_mermaid(src, true).expect("dark render");
     let dark_svg = String::from_utf8(dark.svg).expect("utf-8");
     for expected in [
         "actions and updates",
         "commands and events",
         "unmatched quote",
-        DARK_NODE_FILL,
-        DARK_NODE_BORDER,
-        DARK_TEXT_COLOR,
-        DARK_EDGE_COLOR,
+        dark_hex.node_fill.as_str(),
+        dark_hex.node_border.as_str(),
+        dark_hex.text.as_str(),
+        dark_hex.edge.as_str(),
     ] {
         assert!(dark_svg.contains(expected), "dark SVG missing {expected:?}");
     }
@@ -168,9 +167,14 @@ flowchart TD
         );
     }
 
+    let light_hex = diagram_theme_hex(false);
     let light = render_mermaid(src, false).expect("light render");
     let light_svg = String::from_utf8(light.svg).expect("utf-8");
-    for expected in [LIGHT_NODE_FILL, LIGHT_NODE_BORDER, LIGHT_TEXT_COLOR] {
+    for expected in [
+        light_hex.node_fill.as_str(),
+        light_hex.node_border.as_str(),
+        light_hex.text.as_str(),
+    ] {
         assert!(
             light_svg.contains(expected),
             "light SVG missing {expected:?}"

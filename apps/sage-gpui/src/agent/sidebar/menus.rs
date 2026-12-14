@@ -2,11 +2,10 @@
 //! `Sidebar enrichment` submenus, Project actions, and Headerless per-provider Usage popovers).
 
 use gpui::{
-    AnyElement, App, ClickEvent, ClipboardItem, Entity, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, ClickEvent, ClipboardItem, Entity, Hsla, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, IconName, h_flex};
+use gpui_component::{Icon, IconName};
 use sage_acp_service::ProviderUsageSummaryDto;
 use sage_domain::chat::AgentChatSplit;
 use sage_domain::harness::{HarnessBrand, HarnessDefinition};
@@ -255,15 +254,9 @@ pub(super) fn menu_row(
     palette: SagePalette,
     click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    h_flex()
-        .id(id)
+    crate::popover::popover_menu_row_shell(id, &palette)
         .h(px(29.0))
-        .px(px(8.0))
         .gap(px(9.0))
-        .rounded(px(6.0))
-        .items_center()
-        .cursor_pointer()
-        .hover(move |s| s.bg(palette.row_hover))
         .on_click(click)
         .child(Icon::new(icon).size(px(13.0)).text_color(fg))
         .child(

@@ -62,7 +62,7 @@ struct CachedEntry(DiagramCacheKey, u64, DiagramEntryState);
 /// Byte- and frame-bounded LRU raster cache shared across inline diagram views.
 pub struct DiagramCache {
     entries: VecDeque<CachedEntry>,
-    deferred: HashMap<DiagramCacheKey, u64>,
+    deferred: HashMap<DiagramCacheKey, (u64, usize)>,
     total_bytes: usize,
     max_bytes: usize,
     frame_gen: u64,
@@ -164,23 +164,24 @@ impl DiagramCache {
         self.total_bytes = self.total_bytes.saturating_sub(old.2.byte_size());
         let mut dropped: Dropped = old.2.take_image().into_iter().collect();
         let current_gen = self.frame_gen;
+        let eviction_cutoff = old.1;
         match out {
             Ok(d) => {
                 if d.byte_size <= self.max_bytes {
                     let cap = CACHE_CAP.saturating_sub(1);
                     dropped.extend(self.evict_prior(
-                        current_gen,
+                        eviction_cutoff,
                         cap,
                         self.max_bytes - d.byte_size,
                     ));
                 }
                 if self.total_bytes.saturating_add(d.byte_size) > self.max_bytes {
                     // Never cache a budget refusal as Ready(Err): drop the image and record the
-                    // current frame generation so the diagram retries on the next frame once
-                    // off-screen entries can be evicted.
+                    // frame generation + needed byte size so it only retries once evictable
+                    // off-screen entries free enough room (preventing visible thrash loops).
                     dropped.push(d.render_image);
                     if self.deferred.len() < MAX_FRAME_CACHE_CAP {
-                        self.deferred.insert(key, current_gen);
+                        self.deferred.insert(key, (current_gen, d.byte_size));
                     }
                     return dropped;
                 }
@@ -235,12 +236,19 @@ impl DiagramCache {
             return (sched, res, false, Vec::new());
         }
         let dropped = self.evict_prior(gen_id, CACHE_CAP.saturating_sub(1), self.max_bytes);
-        if let Some(&deferred_gen) = self.deferred.get(&key) {
-            let has_evictable = self
+        if let Some(&(deferred_gen, last_size)) = self.deferred.get(&key) {
+            let evictable_bytes: usize = self
                 .entries
                 .iter()
-                .any(|e| e.1 < gen_id && e.2.byte_size() > 0);
-            if deferred_gen == gen_id || (!has_evictable && self.total_bytes >= self.max_bytes) {
+                .filter(|e| e.1 < gen_id && !matches!(e.2, DiagramEntryState::Pending))
+                .map(|e| e.2.byte_size())
+                .sum();
+            let can_fit = self
+                .total_bytes
+                .saturating_sub(evictable_bytes)
+                .saturating_add(last_size)
+                <= self.max_bytes;
+            if deferred_gen == gen_id || !can_fit {
                 return (sched, DiagramEntryState::Deferred, false, dropped);
             }
             self.deferred.remove(&key);

@@ -5,15 +5,14 @@ use gpui::{
     AnyElement, App, Bounds, Entity, ImageSource, ObjectFit, Pixels, SharedString, Size,
     ViewElement, Window, div, img, prelude::*, px,
 };
-use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{Sizable as _, h_flex, v_flex};
+use gpui_component::v_flex;
 
 pub use super::canvas_header::{DiagramCanvasOptions, DiagramCanvasState, DiagramMode};
-use super::canvas_header::{HoverControlsCtx, render_diagram_source_body, render_hover_controls};
-use super::canvas_menu::{DiagramMenuCtx, render_diagram_more_popover};
-use super::card::{
-    CachedDiagram, DiagramEntryState, DiagramRasterSpec, cached_diagram, retry_cached_diagram,
+use super::canvas_header::{
+    HoverControlsCtx, render_diagram_fallback, render_diagram_source_body, render_hover_controls,
 };
+use super::canvas_menu::{DiagramMenuCtx, render_diagram_more_popover};
+use super::card::{CachedDiagram, DiagramEntryState, DiagramRasterSpec, cached_diagram};
 use super::normalize::compute_diagram_display_layout;
 use super::svg_safe::MAX_DISPLAY_H;
 use super::zoom_stage::{ZoomStageOptions, ZoomStageState, render_zoom_stage};
@@ -257,63 +256,9 @@ fn render_diagram_body(ctx: DiagramBodyCtx<'_>, cx: &App) -> AnyElement {
         DiagramEntryState::Ready(Ok(entry)) => {
             render_stage(id, opts.canvas_height_px, entry, stage_state, p, cx)
         }
-        DiagramEntryState::Deferred | DiagramEntryState::Ready(Err(_)) => {
-            let (src, raw, dark, cs_retry, wb_retry) = (
-                opts.source.clone(),
-                opts.is_raw_svg,
-                p.is_dark,
-                cs.clone(),
-                wb.clone(),
-            );
-            let cs_code = cs.clone();
-            v_flex()
-                .w_full()
-                .py(px(28.0))
-                .gap(px(10.0))
-                .items_center()
-                .justify_center()
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(p.text_muted)
-                        .child("Diagram could not be shown right now."),
-                )
-                .child(
-                    h_flex()
-                        .gap(px(8.0))
-                        .items_center()
-                        .child(
-                            Button::new(SharedString::from(format!("{id}-show-diagram")))
-                                .small()
-                                .secondary()
-                                .label("Show diagram")
-                                .on_click(move |_, _, cx| {
-                                    retry_cached_diagram(
-                                        &src,
-                                        dark,
-                                        raw,
-                                        spec.max_display_w,
-                                        spec.scale_factor,
-                                        cx,
-                                    );
-                                    cs_retry.update(cx, |_, cx| cx.notify());
-                                    wb_retry.update(cx, |_, cx| cx.notify());
-                                }),
-                        )
-                        .child(
-                            Button::new(SharedString::from(format!("{id}-show-code-fb")))
-                                .small()
-                                .ghost()
-                                .label("Show code")
-                                .on_click(move |_, _, cx| {
-                                    cs_code.update(cx, |s, cx| {
-                                        s.mode = DiagramMode::Source;
-                                        cx.notify();
-                                    });
-                                }),
-                        ),
-                )
-                .into_any_element()
+        DiagramEntryState::Deferred => render_diagram_fallback(opts, spec, None, cs, wb, p),
+        DiagramEntryState::Ready(Err(reason)) => {
+            render_diagram_fallback(opts, spec, Some(&reason), cs, wb, p)
         }
     }
 }

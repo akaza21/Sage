@@ -6,14 +6,14 @@ use gpui::{
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, IconName, h_flex};
+use gpui_component::IconName;
 
 use super::canvas_header::{DiagramCanvasOptions, DiagramCanvasState, DiagramMode};
 use super::card::{DiagramEntryState, copy_toast};
 use super::export::{export_diagram_png, export_diagram_svg};
 use crate::popover::{
-    PopoverPlacement, anchor_from_button_bounds, clamp_popover_rect, popover_surface,
-    render_anchored_popover,
+    PopoverPlacement, anchor_from_button_bounds, clamp_popover_rect, popover_menu_row,
+    popover_surface, render_anchored_popover,
 };
 use crate::state::{PendingArtifactFocus, WorkbenchState};
 use crate::theme::SagePalette;
@@ -79,12 +79,17 @@ pub(super) fn render_diagram_more_popover(
     } else {
         "Copied Mermaid code"
     };
-    let copy_row = menu_row(format!("{id}-m-copy"), IconName::Copy, "Copy as code", p).on_click(
-        move |_, _, cx| {
-            close_menu(&cs_copy, cx);
-            copy_toast(copy_src.clone(), copy_toast_msg, copy_wb.clone(), cx);
-        },
-    );
+    let copy_row = popover_menu_row(
+        SharedString::from(format!("{id}-m-copy")),
+        Some(IconName::Copy),
+        "Copy as code",
+        false,
+        &p,
+    )
+    .on_click(move |_, _, cx| {
+        close_menu(&cs_copy, cx);
+        copy_toast(copy_src.clone(), copy_toast_msg, copy_wb.clone(), cx);
+    });
 
     let (svg_src, svg_stem, svg_wb, dark, cs_svg) = (
         opts.source.clone(),
@@ -106,58 +111,44 @@ pub(super) fn render_diagram_more_popover(
     );
     let png_for_row = png_image.clone();
 
-    let download_row = h_flex()
-        .id(SharedString::from(format!("{id}-m-download")))
-        .h(px(30.0))
-        .px(px(8.0))
-        .gap(px(8.0))
-        .items_center()
-        .rounded(px(6.0))
-        .cursor_pointer()
-        .hover(move |h| h.bg(p.row_hover))
-        .on_click(move |_, _, cx| {
-            close_menu(&cs_dl_row, cx);
-            if let Some(ri) = png_for_row.clone() {
-                export_diagram_png(ri, &fallback_stem, fallback_wb.clone(), cx);
-            } else {
-                export_diagram_svg(
-                    fallback_src.clone(),
-                    raw,
-                    dark,
-                    &fallback_stem,
-                    fallback_wb.clone(),
-                    cx,
-                );
-            }
-        })
-        .child(
-            Icon::new(IconName::ArrowDown)
-                .size(px(13.0))
-                .text_color(p.text_secondary),
-        )
-        .child(
-            div()
-                .flex_1()
-                .text_size(px(12.5))
-                .text_color(p.text_body)
-                .child("Download image"),
-        )
-        .when_some(png_image, |r, ri| {
-            r.child(
-                format_pill(format!("{id}-m-dl-png"), "PNG", p).on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    close_menu(&cs_png, cx);
-                    export_diagram_png(ri.clone(), &png_stem, png_wb.clone(), cx);
-                }),
-            )
-        })
-        .child(
-            format_pill(format!("{id}-m-dl-svg"), "SVG", p).on_click(move |_, _, cx| {
+    let download_row = popover_menu_row(
+        SharedString::from(format!("{id}-m-download")),
+        Some(IconName::ArrowDown),
+        "Download image",
+        false,
+        &p,
+    )
+    .on_click(move |_, _, cx| {
+        close_menu(&cs_dl_row, cx);
+        if let Some(ri) = png_for_row.clone() {
+            export_diagram_png(ri, &fallback_stem, fallback_wb.clone(), cx);
+        } else {
+            export_diagram_svg(
+                fallback_src.clone(),
+                raw,
+                dark,
+                &fallback_stem,
+                fallback_wb.clone(),
+                cx,
+            );
+        }
+    })
+    .when_some(png_image, |r, ri| {
+        r.child(
+            format_pill(format!("{id}-m-dl-png"), "PNG", p).on_click(move |_, _, cx| {
                 cx.stop_propagation();
-                close_menu(&cs_svg, cx);
-                export_diagram_svg(svg_src.clone(), raw, dark, &svg_stem, svg_wb.clone(), cx);
+                close_menu(&cs_png, cx);
+                export_diagram_png(ri.clone(), &png_stem, png_wb.clone(), cx);
             }),
-        );
+        )
+    })
+    .child(
+        format_pill(format!("{id}-m-dl-svg"), "SVG", p).on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            close_menu(&cs_svg, cx);
+            export_diagram_svg(svg_src.clone(), raw, dark, &svg_stem, svg_wb.clone(), cx);
+        }),
+    );
 
     let next_mode = match mode {
         DiagramMode::Diagram => DiagramMode::Source,
@@ -168,23 +159,29 @@ pub(super) fn render_diagram_more_popover(
         DiagramMode::Source => "Show diagram",
     };
     let cs_mode = cs.clone();
-    let mode_row = menu_row(format!("{id}-m-code"), IconName::File, toggle_label, p).on_click(
-        move |_, _, cx| {
-            cs_mode.update(cx, |s, cx| {
-                s.menu_open = false;
-                s.mode = next_mode;
-                cx.notify();
-            });
-        },
-    );
+    let mode_row = popover_menu_row(
+        SharedString::from(format!("{id}-m-code")),
+        Some(IconName::File),
+        toggle_label,
+        false,
+        &p,
+    )
+    .on_click(move |_, _, cx| {
+        cs_mode.update(cx, |s, cx| {
+            s.menu_open = false;
+            s.mode = next_mode;
+            cx.notify();
+        });
+    });
 
     let art_row = opts.show_open_in_artifacts.then(|| {
         let (wb_a, src_a, cs_a) = (wb.clone(), opts.source.clone(), cs.clone());
-        menu_row(
-            format!("{id}-m-artifacts"),
-            IconName::PanelRight,
+        popover_menu_row(
+            SharedString::from(format!("{id}-m-artifacts")),
+            Some(IconName::PanelRight),
             "Open in Artifacts",
-            p,
+            false,
+            &p,
         )
         .on_click(move |_, _, cx| {
             close_menu(&cs_a, cx);
@@ -228,31 +225,6 @@ fn close_menu(cs: &Entity<DiagramCanvasState>, cx: &mut App) {
         s.menu_open = false;
         cx.notify();
     });
-}
-
-fn menu_row(
-    id: String,
-    icon: IconName,
-    label: &'static str,
-    p: SagePalette,
-) -> gpui::Stateful<gpui::Div> {
-    h_flex()
-        .id(SharedString::from(id))
-        .h(px(30.0))
-        .px(px(8.0))
-        .gap(px(8.0))
-        .items_center()
-        .rounded(px(6.0))
-        .cursor_pointer()
-        .hover(move |h| h.bg(p.row_hover))
-        .child(Icon::new(icon).size(px(13.0)).text_color(p.text_secondary))
-        .child(
-            div()
-                .flex_1()
-                .text_size(px(12.5))
-                .text_color(p.text_body)
-                .child(label),
-        )
 }
 
 fn format_pill(id: String, label: &'static str, p: SagePalette) -> gpui::Stateful<gpui::Div> {
