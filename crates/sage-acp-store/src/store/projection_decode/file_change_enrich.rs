@@ -42,15 +42,14 @@ pub(in crate::store) fn enrich_file_change_presentations(items: &mut [ItemProjec
                     deletions,
                 });
             }
-            ItemContent::ToolCall { presentation, .. }
-                if matches!(
-                    presentation,
+            ItemContent::ToolCall {
+                presentation:
                     ToolPresentation::Edit { .. }
-                        | ToolPresentation::Create { .. }
-                        | ToolPresentation::Delete { .. }
-                        | ToolPresentation::Move { .. }
-                ) =>
-            {
+                    | ToolPresentation::Create { .. }
+                    | ToolPresentation::Delete { .. }
+                    | ToolPresentation::Move { .. },
+                ..
+            } => {
                 file_tool_indices.push(idx);
             }
             _ => {}
