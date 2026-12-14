@@ -20,8 +20,7 @@ impl WorkbenchView {
             return;
         }
         let closed = self.state.update(cx, |s, cx| {
-            if s.lightbox.take().is_some() {
-                cx.notify();
+            if s.close_lightbox(cx) {
                 return true;
             }
             if s.overlay == Some(ActiveOverlay::Onboarding) {

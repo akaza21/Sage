@@ -1,22 +1,24 @@
-//! Header toolbar (`Diagram | Source` toggle, Copy, Export SVG/PNG, Expand, Open in Artifacts)
+//! Minimal Codex-style hover controls (`…` menu trigger + Expand button) and state types
 //! for `DiagramCanvas`.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::*, px,
+    AnyElement, App, Entity, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+    SharedString, Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{IconName, Sizable as _, h_flex};
 
-use super::card::{EntryState, copy_toast};
-use super::export::{export_diagram_png, export_diagram_svg};
+use super::card::DiagramEntryState;
 use super::highlight::HighlightedLine;
-use crate::state::{LightboxImageItem, PendingArtifactFocus, WorkbenchState};
+use crate::popover::{BoundsCell, PopoverDismissRegistry, bounds_tracker};
+use crate::state::{LightboxImageItem, WorkbenchState};
 use crate::theme::SagePalette;
 
-const INLINE_CANVAS_H: f32 = 360.0;
+const INLINE_CANVAS_H: f32 = 380.0;
 const ARTIFACT_CANVAS_H: f32 = 480.0;
 
 /// Active presentation mode for `DiagramCanvas`.
@@ -33,6 +35,7 @@ pub struct DiagramCanvasOptions {
     pub id: String,
     pub source: String,
     pub is_raw_svg: bool,
+    pub frameless: bool,
     pub show_open_in_artifacts: bool,
     pub show_expand: bool,
     pub canvas_height_px: f32,
@@ -45,6 +48,7 @@ impl DiagramCanvasOptions {
             id: id.into(),
             source: source.to_owned(),
             is_raw_svg,
+            frameless: true,
             show_open_in_artifacts: true,
             show_expand: true,
             canvas_height_px: INLINE_CANVAS_H,
@@ -76,6 +80,7 @@ impl DiagramCanvasOptions {
             id: id.into(),
             source: source.to_owned(),
             is_raw_svg,
+            frameless: false,
             show_open_in_artifacts: false,
             show_expand: true,
             canvas_height_px: ARTIFACT_CANVAS_H,
@@ -84,216 +89,124 @@ impl DiagramCanvasOptions {
     }
 }
 
-/// Window-scoped mode & cached syntax-highlighted source for one `DiagramCanvas`.
-#[derive(Default)]
+/// Window-scoped mode, hover popover state, viewport bounds, and highlighted source cache.
 pub struct DiagramCanvasState {
     pub mode: DiagramMode,
+    pub menu_open: bool,
+    pub bounds: BoundsCell,
+    pub more_btn_bounds: BoundsCell,
+    pub was_visible: Rc<Cell<bool>>,
+    pub last_height_px: f32,
     pub(super) cached_source: Option<(u64, bool, Arc<Vec<HighlightedLine>>, usize)>,
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "renders diagram canvas header from borrowed options, cache state, and GPUI handles"
-)]
-pub(super) fn render_canvas_header(
-    opts: &DiagramCanvasOptions,
-    badge: &'static str,
-    kind_label: &'static str,
-    mode: DiagramMode,
-    rendered: &EntryState,
-    cs: &Entity<DiagramCanvasState>,
-    wb: &Entity<WorkbenchState>,
-    p: SagePalette,
-) -> AnyElement {
-    let (id, raw) = (&opts.id, opts.is_raw_svg);
-    let mode_toggle = h_flex()
-        .p(px(2.0))
-        .gap(px(2.0))
-        .rounded(px(6.0))
-        .bg(p.card)
-        .border_1()
-        .border_color(p.hairline)
-        .child(mode_pill(
-            format!("{id}-m-d"),
-            "Diagram",
-            mode == DiagramMode::Diagram,
-            DiagramMode::Diagram,
-            cs.clone(),
-            p,
-        ))
-        .child(mode_pill(
-            format!("{id}-m-s"),
-            "Source",
-            mode == DiagramMode::Source,
-            DiagramMode::Source,
-            cs.clone(),
-            p,
-        ));
-    let left = h_flex()
-        .gap(px(8.0))
-        .items_center()
-        .min_w_0()
-        .child(
-            h_flex()
-                .gap(px(5.0))
-                .items_center()
-                .flex_shrink_0()
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.accent_text)
-                        .child(badge),
-                )
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .text_color(p.text_muted)
-                        .child(kind_label),
-                ),
-        )
-        .child(mode_toggle);
-
-    let (copy_src, copy_wb) = (opts.source.clone(), wb.clone());
-    let toast = if raw {
-        "Copied SVG source"
-    } else {
-        "Copied Mermaid source"
-    };
-    let copy_btn = Button::new(SharedString::from(format!("{id}-copy")))
-        .xsmall()
-        .ghost()
-        .compact()
-        .icon(IconName::Copy)
-        .tooltip("Copy source")
-        .on_click(move |_, _, cx| copy_toast(copy_src.clone(), toast, copy_wb.clone(), cx));
-
-    let (svg_src, svg_stem, svg_wb, dark) = (
-        opts.source.clone(),
-        opts.suggested_stem.clone(),
-        wb.clone(),
-        p.is_dark,
-    );
-    let svg_btn = Button::new(SharedString::from(format!("{id}-svg")))
-        .xsmall()
-        .ghost()
-        .label("SVG")
-        .tooltip("Export sanitized SVG")
-        .on_click(move |_, _, cx| {
-            export_diagram_svg(svg_src.clone(), raw, dark, &svg_stem, svg_wb.clone(), cx);
-        });
-
-    let png_btn = match rendered {
-        EntryState::Ready(Ok(e)) => {
-            let (ri, stem, wb_p) = (
-                e.render_image.clone(),
-                opts.suggested_stem.clone(),
-                wb.clone(),
-            );
-            Some(
-                Button::new(SharedString::from(format!("{id}-png")))
-                    .xsmall()
-                    .ghost()
-                    .label("PNG")
-                    .tooltip("Export PNG")
-                    .on_click(move |_, _, cx| {
-                        export_diagram_png(ri.clone(), &stem, wb_p.clone(), cx);
-                    }),
-            )
+impl Default for DiagramCanvasState {
+    fn default() -> Self {
+        Self {
+            mode: DiagramMode::Diagram,
+            menu_open: false,
+            bounds: Rc::new(Cell::new(None)),
+            more_btn_bounds: Rc::new(Cell::new(None)),
+            was_visible: Rc::new(Cell::new(false)),
+            last_height_px: 220.0,
+            cached_source: None,
         }
-        _ => None,
-    };
-    let expand_btn = match rendered {
-        EntryState::Ready(Ok(e)) if opts.show_expand => {
-            let item = LightboxImageItem {
-                label: format!("{badge} · {kind_label}"),
-                caption: "Ctrl+Scroll to zoom · Drag to pan · Double-click to fit".to_owned(),
-                data_url: None,
-                resource: None,
-                decoded: None,
-                render_image: Some(e.render_image.clone()),
-                diagram_source: Some(opts.source.clone()),
-            };
-            let wb_e = wb.clone();
-            Some(
+    }
+}
+
+pub(super) struct HoverControlsCtx<'a> {
+    pub opts: &'a DiagramCanvasOptions,
+    pub group: SharedString,
+    pub menu_open: bool,
+    pub rendered: &'a DiagramEntryState,
+    pub cs: &'a Entity<DiagramCanvasState>,
+    pub wb: &'a Entity<WorkbenchState>,
+    pub palette: SagePalette,
+}
+
+/// Renders the two minimal top-right hover buttons (`…` and Expand) matching the Codex diagram UI.
+pub(super) fn render_hover_controls(ctx: HoverControlsCtx<'_>, cx: &App) -> AnyElement {
+    let (opts, p) = (ctx.opts, ctx.palette);
+    let id = &opts.id;
+    let menu_id = SharedString::from(format!("diag-more-menu-{id}"));
+    let more_bounds = ctx.cs.read(cx).more_btn_bounds.clone();
+    let (cs_more, menu_id_click) = (ctx.cs.clone(), menu_id);
+
+    let more_btn = div()
+        .relative()
+        .rounded_full()
+        .when(ctx.menu_open, |d| d.bg(p.row_selected))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(bounds_tracker(more_bounds))
+        .child(
+            Button::new(SharedString::from(format!("{id}-more")))
+                .xsmall()
+                .ghost()
+                .compact()
+                .icon(IconName::Ellipsis)
+                .tooltip("Diagram options")
+                .on_click(move |_, window, cx| {
+                    let currently_open = cs_more.read(cx).menu_open;
+                    let open = PopoverDismissRegistry::should_open_on_toggle(
+                        menu_id_click.as_str(),
+                        currently_open,
+                        window,
+                        cx,
+                    );
+                    cs_more.update(cx, |s, cx| {
+                        s.menu_open = open;
+                        cx.notify();
+                    });
+                }),
+        );
+
+    let expand_btn = opts.show_expand.then(|| {
+        let preview = match ctx.rendered {
+            DiagramEntryState::Ready(Ok(e)) => Some(e.render_image.clone()),
+            _ => None,
+        };
+        let label = match ctx.rendered {
+            DiagramEntryState::Ready(Ok(e)) => e.kind.to_owned(),
+            _ if opts.is_raw_svg => "SVG".to_owned(),
+            _ => "Diagram".to_owned(),
+        };
+        let item = LightboxImageItem {
+            label,
+            caption: "Ctrl+Scroll to zoom · Drag to pan · Double-click to fit".to_owned(),
+            data_url: None,
+            resource: None,
+            decoded: None,
+            render_image: preview,
+            diagram_source: Some(opts.source.clone()),
+        };
+        let wb_e = ctx.wb.clone();
+        let cs_e = ctx.cs.clone();
+        div()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
                 Button::new(SharedString::from(format!("{id}-exp")))
                     .xsmall()
                     .ghost()
                     .compact()
                     .icon(IconName::Maximize)
-                    .tooltip("Expand in Lightbox")
+                    .tooltip("Expand diagram")
                     .on_click(move |_, _, cx| {
+                        cs_e.update(cx, |s, _| s.menu_open = false);
                         let it = item.clone();
                         wb_e.update(cx, |s, cx| s.open_lightbox(vec![it], 0, cx));
                     }),
             )
-        }
-        _ => None,
-    };
-    let art_btn = opts.show_open_in_artifacts.then(|| {
-        let (wb_a, src) = (wb.clone(), opts.source.clone());
-        Button::new(SharedString::from(format!("{id}-art")))
-            .xsmall()
-            .ghost()
-            .label("Artifacts")
-            .tooltip("Open in Artifacts pane")
-            .on_click(move |_, _, cx| {
-                let target = PendingArtifactFocus::DiagramSource(src.clone());
-                wb_a.update(cx, |s, cx| s.open_artifact_in_right_pane(Some(target), cx));
-            })
     });
 
-    let actions = h_flex()
-        .gap(px(2.0))
+    h_flex()
+        .absolute()
+        .top(px(6.0))
+        .right(px(6.0))
+        .gap(px(4.0))
         .items_center()
-        .flex_shrink_0()
-        .child(copy_btn)
-        .child(svg_btn)
-        .when_some(png_btn, |r, b| r.child(b))
+        .opacity(if ctx.menu_open { 1.0 } else { 0.0 })
+        .group_hover(ctx.group, |s| s.opacity(1.0))
+        .child(more_btn)
         .when_some(expand_btn, |r, b| r.child(b))
-        .when_some(art_btn, |r, b| r.child(b));
-
-    h_flex()
-        .w_full()
-        .items_center()
-        .justify_between()
-        .gap(px(6.0))
-        .px(px(10.0))
-        .py(px(6.0))
-        .border_b_1()
-        .border_color(p.hairline)
-        .child(left)
-        .child(actions)
-        .into_any_element()
-}
-
-fn mode_pill(
-    id: String,
-    label: &'static str,
-    active: bool,
-    target: DiagramMode,
-    cs: Entity<DiagramCanvasState>,
-    p: SagePalette,
-) -> AnyElement {
-    h_flex()
-        .id(SharedString::from(id))
-        .h(px(20.0))
-        .px(px(7.0))
-        .items_center()
-        .rounded(px(4.0))
-        .cursor_pointer()
-        .text_size(px(11.0))
-        .text_color(if active { p.text_primary } else { p.text_muted })
-        .when(active, |d| {
-            d.bg(p.row_selected).font_weight(FontWeight::MEDIUM)
-        })
-        .when(!active, |d| d.hover(|h| h.bg(p.row_hover)))
-        .on_click(move |_, _, cx| {
-            cs.update(cx, |s, cx| {
-                s.mode = target;
-                cx.notify();
-            });
-        })
-        .child(label)
         .into_any_element()
 }

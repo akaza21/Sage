@@ -424,3 +424,144 @@ fn artifact_sandbox_browser_pane_blocks_autofill_agent_control_and_external_nav(
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[gpui::test]
+fn diagram_cache_renders_six_large_diagrams_within_budget_and_recovers_after_eviction(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::AppContext as _;
+    use sage_gpui::mermaid::{
+        DiagramCache, DiagramEntryState, DiagramRasterSpec, MAX_CACHE_BYTES,
+        make_diagram_cache_key, rasterize_diagram_for_inline, rasterize_diagram_for_lightbox,
+    };
+
+    let svg = cx.update(|cx| cx.svg_renderer());
+    let spec = DiagramRasterSpec {
+        max_display_w: 680.0,
+        max_display_h: 380.0,
+        scale_factor: 1.5,
+    };
+    let sources: Vec<String> = (0..6)
+        .map(|i| {
+            format!(
+                "flowchart LR\n\
+                 A{i}[Client Request {i}] --> B{i}[Gateway Router]\n\
+                 B{i} --> C{i}[Auth Validator]\n\
+                 C{i} --> D{i}[Session Store]\n\
+                 C{i} --> E{i}[Tool Dispatcher]\n\
+                 E{i} --> F{i}[SQLite Ledger]\n\
+                 E{i} --> G{i}[Worker Pool]\n\
+                 G{i} --> H{i}[Stream Renderer]\n"
+            )
+        })
+        .collect();
+
+    // 1. Display-sized rasterization stays compact (~<= 3 MB) while Lightbox rasterizes higher-res.
+    let rendered: Vec<_> = sources
+        .iter()
+        .map(|s| rasterize_diagram_for_inline(s, false, true, spec, &svg).expect("inline raster"))
+        .collect();
+    for d in &rendered {
+        assert!(
+            d.byte_size > 0 && d.byte_size <= 3 * 1024 * 1024,
+            "inline raster must stay compact (got {} bytes)",
+            d.byte_size
+        );
+    }
+    let hi_res = rasterize_diagram_for_lightbox(&sources[0], false, true, 2.0, &svg)
+        .expect("lightbox high-res raster");
+    assert!(
+        hi_res.size(0).width.0 >= rendered[0].render_image.size(0).width.0,
+        "lightbox image should be at least as sharp as inline raster"
+    );
+    cx.update(|cx| sage_gpui::editor::image_tab::drop_render_image(hi_res, cx));
+
+    // 2. Scrolling through 6 large diagrams renders all 6 while staying strictly under MAX_CACHE_BYTES.
+    let mut full_cache = DiagramCache::with_budget(MAX_CACHE_BYTES);
+    for (idx, (src, diag)) in sources.iter().zip(rendered.iter()).enumerate() {
+        let key = make_diagram_cache_key(src, true, false, spec.max_display_w, spec.scale_factor);
+        let (_, st, spawn, _) = full_cache.lookup_or_pend(key);
+        assert!(spawn && matches!(st, DiagramEntryState::Pending));
+        let _ = full_cache.finish(key, Ok(diag.clone()));
+        let (_, ready, _, _) = full_cache.lookup_or_pend(key);
+        assert!(
+            matches!(ready, DiagramEntryState::Ready(Ok(_))),
+            "diagram {idx} must render cleanly"
+        );
+        assert!(full_cache.total_bytes() <= MAX_CACHE_BYTES);
+        let _ = full_cache.advance_frame();
+    }
+
+    // 3. Tight budget refusal is NEVER cached as Ready(Err); diagram renders once off-screen memory frees.
+    let tight_budget = rendered[0].byte_size + rendered[1].byte_size + 64;
+    let mut tight = DiagramCache::with_budget(tight_budget);
+    let keys: Vec<_> = sources[..3]
+        .iter()
+        .map(|s| make_diagram_cache_key(s, true, false, spec.max_display_w, spec.scale_factor))
+        .collect();
+    // Frame 1: diagrams 0 and 1 occupy budget; diagram 2 exceeds budget in the same frame.
+    for i in 0..2 {
+        assert!(tight.lookup_or_pend(keys[i]).2);
+        let _ = tight.finish(keys[i], Ok(rendered[i].clone()));
+    }
+    assert!(tight.lookup_or_pend(keys[2]).2);
+    let dropped = tight.finish(keys[2], Ok(rendered[2].clone()));
+    assert_eq!(
+        dropped.len(),
+        1,
+        "refused image must be dropped immediately"
+    );
+    assert!(tight.total_bytes() <= tight_budget);
+    assert!(
+        !matches!(
+            tight.lookup_or_pend(keys[2]).1,
+            DiagramEntryState::Ready(Err(_))
+        ),
+        "budget refusal must never be cached as Ready(Err)"
+    );
+    // Frame 2: advance frame (diagrams 0 & 1 scrolled off-screen); diagram 2 evicts them and renders!
+    let _ = tight.advance_frame();
+    let (_, st2, spawn2, _) = tight.lookup_or_pend(keys[2]);
+    assert!(
+        spawn2 && matches!(st2, DiagramEntryState::Pending),
+        "refused diagram must retry once off-screen entries can be evicted"
+    );
+    let evicted = tight.finish(keys[2], Ok(rendered[2].clone()));
+    assert!(
+        !evicted.is_empty(),
+        "off-screen diagrams must evict to make room"
+    );
+    assert!(matches!(
+        tight.lookup_or_pend(keys[2]).1,
+        DiagramEntryState::Ready(Ok(_))
+    ));
+    assert!(tight.total_bytes() <= tight_budget);
+
+    // 4. Lightbox dismiss via shared PopoverDismissRegistry closes cleanly.
+    let root = std::env::temp_dir().join(format!("sage-lb-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&root).unwrap();
+    let runtime =
+        sage_gpui::runtime::BackendRuntime::open_in(root.join("profile")).expect("open runtime");
+    let state = cx.new(|_| sage_gpui::state::WorkbenchState::new(runtime));
+    state.update(cx, |s, cx| {
+        s.open_lightbox(
+            vec![sage_gpui::state::LightboxImageItem {
+                label: "Flowchart".into(),
+                caption: String::new(),
+                data_url: None,
+                resource: None,
+                decoded: None,
+                render_image: Some(rendered[0].render_image.clone()),
+                diagram_source: Some(sources[0].clone()),
+            }],
+            0,
+            cx,
+        );
+    });
+    assert!(state.read_with(cx, |s, _| s.lightbox.is_some()));
+    state.update(cx, |s, cx| {
+        assert!(s.close_lightbox(cx));
+    });
+    assert!(state.read_with(cx, |s, _| s.lightbox.is_none()));
+    let _ = std::fs::remove_dir_all(&root);
+}

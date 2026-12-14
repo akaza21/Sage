@@ -283,6 +283,7 @@ pub struct LightboxImageItem {
 pub struct ImageLightboxState {
     pub images: Vec<LightboxImageItem>,
     pub active_index: usize,
+    pub hi_res_diagram: Option<(usize, String, bool, std::sync::Arc<gpui::RenderImage>)>,
 }
 
 /// Single workbench navigation history entry supporting cross-project chats,

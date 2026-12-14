@@ -3,22 +3,83 @@
 
 use mermaid_rs_renderer::Graph;
 
+use super::svg_safe::MAX_DISPLAY_H;
 use super::zoom_pan::{MAX_ZOOM, MIN_ZOOM};
 
 /// Minimum legible initial/fit scale for diagrams (at 14px font -> ~10.1px minimum text).
 pub const MIN_READABLE_DIAGRAM_SCALE: f32 = 0.72;
+pub const MAX_INLINE_RASTER_EDGE: f32 = 1600.0;
+pub const MAX_INLINE_RASTER_PIXELS: f32 = 750_000.0;
+pub const MAX_LIGHTBOX_RASTER_EDGE: f32 = 3200.0;
+pub const MAX_LIGHTBOX_RASTER_PIXELS: f32 = 3_500_000.0;
 
-pub const DARK_NODE_FILL: &str = "#18181B";
-pub const DARK_NODE_BORDER: &str = "#3F3F46";
-pub const DARK_TEXT_COLOR: &str = "#F4F4F5";
-pub const DARK_EDGE_COLOR: &str = "#A1A1AA";
-pub const DARK_CANVAS_BG: &str = "#111114";
+fn clamp_raster_pixels(mut px_w: f32, mut px_h: f32, max_edge: f32, max_pixels: f32) -> (i32, i32) {
+    let edge_scale = (max_edge / px_w).min(max_edge / px_h).min(1.0);
+    px_w *= edge_scale;
+    px_h *= edge_scale;
+    let area = px_w * px_h;
+    if area > max_pixels {
+        let area_scale = (max_pixels / area).sqrt();
+        px_w *= area_scale;
+        px_h *= area_scale;
+    }
+    (
+        px_w.round().clamp(1.0, max_edge) as i32,
+        px_h.round().clamp(1.0, max_edge) as i32,
+    )
+}
 
-pub const LIGHT_NODE_FILL: &str = "#FFFFFF";
-pub const LIGHT_NODE_BORDER: &str = "#D4D4D8";
-pub const LIGHT_TEXT_COLOR: &str = "#18181B";
-pub const LIGHT_EDGE_COLOR: &str = "#52525B";
-pub const LIGHT_CANVAS_BG: &str = "#FFFFFF";
+/// Computes inline raster pixel dimensions from the diagram's displayed CSS size (capped to
+/// card width and display height without upscaling) multiplied by the window scale factor.
+pub fn compute_inline_raster_size(
+    intrinsic_w: f32,
+    intrinsic_h: f32,
+    max_display_w: f32,
+    max_display_h: f32,
+    scale_factor: f32,
+) -> (i32, i32) {
+    let (w, h) = (intrinsic_w.max(1.0), intrinsic_h.max(1.0));
+    let cap_w = max_display_w.clamp(160.0, 960.0);
+    let cap_h = max_display_h.clamp(120.0, MAX_DISPLAY_H);
+    let fit = (cap_w / w).min(cap_h / h).min(1.0);
+    let scale = scale_factor.clamp(1.0, 2.5);
+    clamp_raster_pixels(
+        (w * fit * scale).max(64.0),
+        (h * fit * scale).max(48.0),
+        MAX_INLINE_RASTER_EDGE,
+        MAX_INLINE_RASTER_PIXELS,
+    )
+}
+
+/// Computes high-resolution raster dimensions for the Expand Lightbox zoom/pan view.
+pub fn compute_lightbox_raster_size(
+    intrinsic_w: f32,
+    intrinsic_h: f32,
+    scale_factor: f32,
+) -> (i32, i32) {
+    let (w, h) = (intrinsic_w.max(1.0), intrinsic_h.max(1.0));
+    let scale = scale_factor.clamp(1.5, 2.5);
+    clamp_raster_pixels(
+        (w * scale).max(160.0),
+        (h * scale).max(96.0),
+        MAX_LIGHTBOX_RASTER_EDGE,
+        MAX_LIGHTBOX_RASTER_PIXELS,
+    )
+}
+
+pub const DARK_NODE_FILL: &str = "#1A1A1B";
+pub const DARK_NODE_BORDER: &str = "#2F2F32";
+pub const DARK_TEXT_COLOR: &str = "#ECECED";
+pub const DARK_EDGE_COLOR: &str = "#84848A";
+pub const DARK_CANVAS_BG: &str = "transparent";
+pub const DARK_EDGE_LABEL_BG: &str = "#121213";
+
+pub const LIGHT_NODE_FILL: &str = "#F9F9FA";
+pub const LIGHT_NODE_BORDER: &str = "#D4D4DA";
+pub const LIGHT_TEXT_COLOR: &str = "#111114";
+pub const LIGHT_EDGE_COLOR: &str = "#6C6C75";
+pub const LIGHT_CANVAS_BG: &str = "transparent";
+pub const LIGHT_EDGE_LABEL_BG: &str = "#FFFFFF";
 
 /// Computed display sizing for a diagram inside a `DiagramCanvas` viewport.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -229,11 +290,11 @@ fn clean_opt_label(slot: &mut Option<String>) {
 pub fn inject_mermaid_theme_css(svg: &str, dark: bool) -> String {
     let css = if dark {
         format!(
-            "<style>.node rect,.node polygon,.node circle,.node ellipse{{fill:{DARK_NODE_FILL};stroke:{DARK_NODE_BORDER};stroke-width:1.4px;}}.node text{{fill:{DARK_TEXT_COLOR};}}.edgePath{{stroke:{DARK_EDGE_COLOR};}}.edgeLabel text{{fill:{DARK_EDGE_COLOR};}}.edgeLabel rect{{fill:{DARK_NODE_FILL};stroke:{DARK_NODE_BORDER};}}</style>"
+            "<style>.node rect,.node polygon,.node circle,.node ellipse{{fill:{DARK_NODE_FILL};stroke:{DARK_NODE_BORDER};stroke-width:1.1px;}}.node text{{fill:{DARK_TEXT_COLOR};}}.cluster rect{{fill:#141416;stroke:{DARK_NODE_BORDER};stroke-width:1px;}}.edgePath,.flowchart-link{{stroke:{DARK_EDGE_COLOR};stroke-width:1.1px;}}.edgeLabel text{{fill:{DARK_EDGE_COLOR};}}.edgeLabel rect{{fill:{DARK_EDGE_LABEL_BG};stroke:{DARK_NODE_BORDER};stroke-width:1px;}}</style>"
         )
     } else {
         format!(
-            "<style>.node rect,.node polygon,.node circle,.node ellipse{{fill:{LIGHT_NODE_FILL};stroke:{LIGHT_NODE_BORDER};stroke-width:1.4px;}}.node text{{fill:{LIGHT_TEXT_COLOR};}}.edgePath{{stroke:{LIGHT_EDGE_COLOR};}}.edgeLabel text{{fill:{LIGHT_EDGE_COLOR};}}.edgeLabel rect{{fill:{LIGHT_NODE_FILL};stroke:{LIGHT_NODE_BORDER};}}</style>"
+            "<style>.node rect,.node polygon,.node circle,.node ellipse{{fill:{LIGHT_NODE_FILL};stroke:{LIGHT_NODE_BORDER};stroke-width:1.1px;}}.node text{{fill:{LIGHT_TEXT_COLOR};}}.cluster rect{{fill:#F4F4F5;stroke:{LIGHT_NODE_BORDER};stroke-width:1px;}}.edgePath,.flowchart-link{{stroke:{LIGHT_EDGE_COLOR};stroke-width:1.1px;}}.edgeLabel text{{fill:{LIGHT_EDGE_COLOR};}}.edgeLabel rect{{fill:{LIGHT_EDGE_LABEL_BG};stroke:{LIGHT_NODE_BORDER};stroke-width:1px;}}</style>"
         )
     };
     let Some(gt) = svg.find('>') else {

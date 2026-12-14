@@ -10,6 +10,7 @@ pub mod close_guard;
 pub mod commands;
 mod keybindings;
 mod lightbox;
+mod lightbox_thumbs;
 mod onboarding;
 mod onboarding_cards;
 mod overlay_parts;

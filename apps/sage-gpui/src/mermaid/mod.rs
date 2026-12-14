@@ -3,6 +3,7 @@
 
 pub mod canvas;
 mod canvas_header;
+mod canvas_menu;
 mod card;
 pub mod export;
 pub mod highlight;
@@ -24,15 +25,22 @@ pub use canvas::{
     DiagramCanvasOptions, DiagramCanvasState, DiagramMode, render_diagram_canvas,
     render_diagram_canvas_with_options, render_mermaid_card, render_svg_card,
 };
+pub(crate) use card::copy_toast;
+pub use card::{
+    CachedDiagram, DiagramCache, DiagramCacheKey, DiagramEntryState, DiagramRasterSpec,
+    MAX_CACHE_BYTES, diagram_cache_bytes, make_diagram_cache_key, rasterize_diagram_for_inline,
+    rasterize_diagram_for_lightbox,
+};
 pub use export::{encode_bgra_png, export_diagram_png, export_diagram_svg, prepare_export_svg};
 pub use markdown::{
     SegmentedFindCtx, has_mermaid_blocks, render_markdown_with_mermaid, split_mermaid_blocks,
 };
 pub use normalize::{
     DARK_EDGE_COLOR, DARK_NODE_BORDER, DARK_NODE_FILL, DARK_TEXT_COLOR, DiagramDisplayLayout,
-    LIGHT_NODE_BORDER, LIGHT_NODE_FILL, LIGHT_TEXT_COLOR, MIN_READABLE_DIAGRAM_SCALE,
-    compute_diagram_display_layout, inject_mermaid_theme_css, normalize_mermaid_source,
-    strip_edge_label_quotes,
+    LIGHT_NODE_BORDER, LIGHT_NODE_FILL, LIGHT_TEXT_COLOR, MAX_INLINE_RASTER_PIXELS,
+    MAX_LIGHTBOX_RASTER_PIXELS, MIN_READABLE_DIAGRAM_SCALE, compute_diagram_display_layout,
+    compute_inline_raster_size, compute_lightbox_raster_size, inject_mermaid_theme_css,
+    normalize_mermaid_source, strip_edge_label_quotes,
 };
 pub use sanitize::{contains_local_or_unc_path, contains_unsafe_uri_or_path};
 #[cfg(test)]
@@ -109,41 +117,40 @@ fn set_all(targets: &mut [&mut String], val: &str) {
 }
 
 fn sage_mermaid_theme(dark: bool) -> Theme {
-    let (bg, pri, bdr, txt, mut_, sec, ter, acc, pie) = if dark {
+    let (bg, edge_bg, pri, bdr, txt, mut_, sec, ter, acc, pie) = if dark {
         (
             normalize::DARK_CANVAS_BG,
+            normalize::DARK_EDGE_LABEL_BG,
             DARK_NODE_FILL,
             DARK_NODE_BORDER,
             DARK_TEXT_COLOR,
             DARK_EDGE_COLOR,
-            "#27272A",
-            "#141417",
-            "#60A5FA",
+            "#232325",
+            "#141416",
+            "#5E6AD2",
             DARK_PIE,
         )
     } else {
         (
             normalize::LIGHT_CANVAS_BG,
+            normalize::LIGHT_EDGE_LABEL_BG,
             LIGHT_NODE_FILL,
             LIGHT_NODE_BORDER,
             LIGHT_TEXT_COLOR,
             normalize::LIGHT_EDGE_COLOR,
             "#F4F4F5",
-            "#E4E4E7",
-            "#2563EB",
+            "#E6E6EA",
+            "#4F5BD5",
             LIGHT_PIE,
         )
     };
     let mut t = if dark { Theme::dark() } else { Theme::modern() };
     t.font_family = DIAGRAM_FONT.to_owned();
-    t.font_size = 14.0;
+    t.font_size = 13.5;
+    t.background = bg.into();
     set_all(
-        &mut [
-            &mut t.background,
-            &mut t.edge_label_background,
-            &mut t.pie_stroke_color,
-        ],
-        bg,
+        &mut [&mut t.edge_label_background, &mut t.pie_stroke_color],
+        edge_bg,
     );
     set_all(
         &mut [

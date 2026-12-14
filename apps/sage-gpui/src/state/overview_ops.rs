@@ -129,11 +129,85 @@ impl WorkbenchState {
         if images.is_empty() {
             return;
         }
+        if let Some(prev) = self.lightbox.take()
+            && let Some((_, _, _, img)) = prev.hi_res_diagram
+        {
+            crate::editor::image_tab::drop_render_image(img, cx);
+        }
         let idx = active_index.min(images.len() - 1);
         self.lightbox = Some(ImageLightboxState {
             images,
             active_index: idx,
+            hi_res_diagram: None,
         });
+        cx.notify();
+    }
+
+    pub fn request_lightbox_hi_res(
+        &self,
+        index: usize,
+        source: String,
+        dark: bool,
+        scale_factor: f32,
+        cx: &mut Context<Self>,
+    ) {
+        let svg = cx.svg_renderer();
+        let is_svg = source.trim_start().to_ascii_lowercase().starts_with("<svg");
+        cx.spawn(async move |this, cx| {
+            let rendered = cx
+                .background_executor()
+                .spawn(async move {
+                    crate::mermaid::rasterize_diagram_for_lightbox(
+                        &source,
+                        is_svg,
+                        dark,
+                        scale_factor,
+                        &svg,
+                    )
+                    .map(|img| (source, img))
+                })
+                .await;
+            if let Ok((src_done, img)) = rendered {
+                let _ = cx.update(|cx| {
+                    if let Some(ent) = this.upgrade() {
+                        ent.update(cx, |s, cx| {
+                            s.set_lightbox_hi_res(index, src_done, dark, img, cx);
+                        });
+                    } else {
+                        crate::editor::image_tab::drop_render_image(img, cx);
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn set_lightbox_hi_res(
+        &mut self,
+        index: usize,
+        source: String,
+        dark: bool,
+        image: std::sync::Arc<gpui::RenderImage>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(lb) = &mut self.lightbox else {
+            crate::editor::image_tab::drop_render_image(image, cx);
+            return;
+        };
+        let cur = lb.active_index % lb.images.len().max(1);
+        let matches_active = cur == index
+            && lb
+                .images
+                .get(cur)
+                .and_then(|item| item.diagram_source.as_deref())
+                == Some(source.as_str());
+        if !matches_active {
+            crate::editor::image_tab::drop_render_image(image, cx);
+            return;
+        }
+        if let Some((_, _, _, old)) = lb.hi_res_diagram.replace((index, source, dark, image)) {
+            crate::editor::image_tab::drop_render_image(old, cx);
+        }
         cx.notify();
     }
 
@@ -147,13 +221,23 @@ impl WorkbenchState {
             } else {
                 (lb.active_index + len - 1) % len
             };
+            if let Some((_, _, _, old)) = lb.hi_res_diagram.take() {
+                crate::editor::image_tab::drop_render_image(old, cx);
+            }
             cx.notify();
         }
     }
 
-    pub fn close_lightbox(&mut self, cx: &mut Context<Self>) {
-        if self.lightbox.take().is_some() {
+    pub fn close_lightbox(&mut self, cx: &mut Context<Self>) -> bool {
+        crate::popover::PopoverDismissRegistry::unregister("image-lightbox", cx);
+        if let Some(prev) = self.lightbox.take() {
+            if let Some((_, _, _, img)) = prev.hi_res_diagram {
+                crate::editor::image_tab::drop_render_image(img, cx);
+            }
             cx.notify();
+            true
+        } else {
+            false
         }
     }
 
