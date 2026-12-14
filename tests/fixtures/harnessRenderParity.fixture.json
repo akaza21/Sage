@@ -167,7 +167,6 @@
               "presentation": {
                 "kind": "execute",
                 "label": "echo hello",
-                "summary": null,
                 "exitCode": 0,
                 "outputTail": null,
                 "outputTruncated": false,
