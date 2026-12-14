@@ -68,6 +68,7 @@ fn rail_attention_for_turn(turn: Option<&TurnStatus>) -> Option<RailAttention> {
     match turn.state {
         TurnState::WaitingApproval => Some(RailAttention::Approval),
         TurnState::WaitingUser => Some(RailAttention::Input),
+        TurnState::Cancelled | TurnState::Interrupted => None,
         _ if turn.sign_in => Some(RailAttention::SignIn),
         _ => None,
     }

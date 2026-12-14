@@ -2,7 +2,7 @@
 //! driven by persisted `SidebarEnrichment` preferences.
 
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use sage_domain::harness::{HarnessBrand, HarnessDefinition};
 use sage_domain::project::{AgentRailChat, ProjectListItem};
@@ -82,6 +82,23 @@ pub fn is_empty_unsent_draft(chat: &AgentRailChat, vm: Option<ChatRailStatusView
         && vm.is_none_or(|v| v.status == RailSessionStatus::Idle && v.attention.is_none())
 }
 
+/// True when `chat` has an unread assistant completion (`finished_at > read_through`),
+/// never marking the active chat or a user-cancelled (`RailSessionStatus::Idle`) turn unread.
+pub fn is_chat_unread(
+    chat: &AgentRailChat,
+    vm: Option<ChatRailStatusViewModel>,
+    active_cid: Option<&str>,
+    read_through: i64,
+) -> bool {
+    if active_cid == Some(chat.id.as_str()) {
+        return false;
+    }
+    if vm.is_some_and(|v| v.status == RailSessionStatus::Idle) {
+        return false;
+    }
+    chat.finished_at.is_some_and(|fin| read_through < fin)
+}
+
 pub fn classify_chat_bucket(
     vm: Option<ChatRailStatusViewModel>,
     unread: bool,
@@ -90,10 +107,68 @@ pub fn classify_chat_bucket(
         InboxStatusBucket::NeedsAttention
     } else if vm.is_some_and(|v| v.status == RailSessionStatus::Working) {
         InboxStatusBucket::Working
+    } else if vm.is_some_and(|v| v.status == RailSessionStatus::Idle) {
+        InboxStatusBucket::ReadyToReview
     } else if unread {
         InboxStatusBucket::NeedsAttention
     } else {
         InboxStatusBucket::ReadyToReview
+    }
+}
+
+/// Pins visible Inbox chat status buckets while the pointer hovers the list so clicking
+/// a row updates its active/unread state immediately without jumping rows under the cursor.
+#[derive(Debug, Default, Clone)]
+pub struct InboxBucketStabilizer {
+    hovered: bool,
+    pinned: HashMap<String, InboxStatusBucket>,
+    last_rendered: HashMap<String, InboxStatusBucket>,
+}
+
+impl InboxBucketStabilizer {
+    pub fn is_hovered(&self) -> bool {
+        self.hovered
+    }
+
+    /// Updates pointer hover state over the Inbox list; returns `true` when leaving hover
+    /// cleared pinned buckets and requires a regroup render.
+    pub fn set_hovered(&mut self, hovered: bool) -> bool {
+        if self.hovered == hovered {
+            return false;
+        }
+        self.hovered = hovered;
+        if hovered {
+            self.pinned = self.last_rendered.clone();
+            false
+        } else {
+            let had_pins = !self.pinned.is_empty();
+            self.pinned.clear();
+            had_pins
+        }
+    }
+
+    pub fn reset(&mut self) -> bool {
+        let changed = self.hovered || !self.pinned.is_empty();
+        self.hovered = false;
+        self.pinned.clear();
+        changed
+    }
+
+    pub fn resolve(&mut self, chat_id: &str, live_bucket: InboxStatusBucket) -> InboxStatusBucket {
+        let effective = if self.hovered {
+            *self.pinned.entry(chat_id.to_owned()).or_insert(live_bucket)
+        } else {
+            live_bucket
+        };
+        self.last_rendered.insert(chat_id.to_owned(), effective);
+        effective
+    }
+
+    pub fn retain_visible(&mut self, visible_ids: &HashSet<String>) {
+        self.last_rendered.retain(|id, _| visible_ids.contains(id));
+        if self.hovered {
+            self.pinned.retain(|id, _| visible_ids.contains(id));
+        }
     }
 }
 

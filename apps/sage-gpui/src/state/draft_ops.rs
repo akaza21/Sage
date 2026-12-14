@@ -167,7 +167,7 @@ impl WorkbenchState {
         }
     }
 
-    fn is_unstarted_draft_chat(&self, chat_id: &str) -> bool {
+    pub(super) fn is_unstarted_draft_chat(&self, chat_id: &str) -> bool {
         if self.pending_sends.contains_key(chat_id) || self.pending_send_turns.contains_key(chat_id)
         {
             return false;

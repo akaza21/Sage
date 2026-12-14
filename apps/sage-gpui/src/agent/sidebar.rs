@@ -42,7 +42,10 @@ use crate::state::{ActiveOverlay, SidebarRailTab, WorkbenchState};
 use self::archived::render_archived_view;
 use self::footer::{DoneTrayProps, render_done_footer};
 use self::inbox_projection::collect_done_rows;
-pub use self::inbox_projection::{InboxStatusBucket, classify_chat_bucket, is_empty_unsent_draft};
+pub use self::inbox_projection::{
+    InboxBucketStabilizer, InboxStatusBucket, classify_chat_bucket, is_chat_unread,
+    is_empty_unsent_draft,
+};
 use self::list::ListViewParams;
 use self::menus::{PopoverRenderCtx, SidebarPopover, render_popover};
 use self::rail::{RailProps, render_icon_rail};
@@ -71,6 +74,7 @@ pub(super) struct AgentSidebar {
     pub(super) expanded_all: HashSet<String>,
     pub(super) collapsed_buckets: HashSet<&'static str>,
     pub(super) collapsed_inbox_projects: HashSet<String>,
+    pub(super) inbox_buckets: InboxBucketStabilizer,
     pub(super) done_expanded: bool,
     pub(super) done_show_all: bool,
     pub(super) dragging_done_tray: bool,
@@ -157,6 +161,7 @@ impl AgentSidebar {
             expanded_all: HashSet::new(),
             collapsed_buckets: HashSet::new(),
             collapsed_inbox_projects: HashSet::new(),
+            inbox_buckets: InboxBucketStabilizer::default(),
             done_expanded: false,
             done_show_all: false,
             dragging_done_tray: false,
@@ -211,7 +216,7 @@ impl Render for AgentSidebar {
             .bg(snap.palette.window)
             .track_focus(&self.focus_handle)
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                if !*hovered && this.clear_hover_state() {
+                if !*hovered && (this.clear_hover_state() | this.inbox_buckets.set_hovered(false)) {
                     cx.notify();
                 }
             }))
