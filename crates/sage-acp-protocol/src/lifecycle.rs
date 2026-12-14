@@ -94,6 +94,7 @@ pub enum TurnTerminalReason {
     HarnessExited,
     ProtocolError,
     CancelledByUser,
+    AppClosed,
     RefusedVersion,
     Timeout,
     UsageLimit,

@@ -431,7 +431,7 @@ fn restart_recovery_says_sage_closed_before_the_turn_finished() {
         turn_outcome(&connection),
         (
             "failed".to_owned(),
-            "other".to_owned(),
+            "appClosed".to_owned(),
             Some("Sage closed before this turn finished".to_owned())
         )
     );

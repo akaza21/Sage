@@ -410,21 +410,13 @@ fn interrupted_on_close(
     turn: &str,
     session: &str,
 ) -> Result<bool, StoreError> {
-    let row: Option<(String, Option<String>)> = connection
+    Ok(connection
         .query_row(
-            "SELECT kind, message FROM acp_turn_terminal_reasons
-             WHERE session_id=?1 AND turn_id=?2 LIMIT 1",
+            "SELECT 1 FROM acp_turn_terminal_reasons
+             WHERE session_id=?1 AND turn_id=?2 AND kind='appClosed' LIMIT 1",
             params![session, turn],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |_| Ok(()),
         )
-        .optional()?;
-    Ok(row.is_some_and(|(kind, msg)| {
-        kind == "other"
-            && msg.as_deref().is_some_and(|m| {
-                let lower = m.to_ascii_lowercase();
-                lower.contains("sage closed before this turn finished")
-                    || lower.contains("stopped by sage before this turn finished")
-                    || lower.contains("terminated by sage")
-            })
-    }))
+        .optional()?
+        .is_some())
 }

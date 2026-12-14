@@ -382,6 +382,10 @@ fn expected_schema_connection(version: u32) -> AppResult<Connection> {
             mig::item_updated_index::VERSION,
             mig::item_updated_index::SQL,
         ),
+        (
+            mig::turn_app_closed_reason::VERSION,
+            mig::turn_app_closed_reason::SQL,
+        ),
     ] {
         if version >= migration_version {
             let needs_legacy_alter =

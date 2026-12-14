@@ -105,7 +105,7 @@ pub fn runtime_stopped() -> TurnTerminalOutcome {
 /// previous Sage process.
 pub fn sage_closed() -> TurnTerminalOutcome {
     TurnTerminalOutcome {
-        reason: TurnTerminalReason::Other,
+        reason: TurnTerminalReason::AppClosed,
         message: Some("Sage closed before this turn finished".to_owned()),
         remediation: None,
         resets_at_ms: None,
@@ -117,7 +117,8 @@ fn exit_reason(exit: TreeExit) -> TurnTerminalReason {
         TreeExit::Exited { .. } => TurnTerminalReason::HarnessExited,
         TreeExit::ProtocolFailure => TurnTerminalReason::ProtocolError,
         TreeExit::Deadline => TurnTerminalReason::Timeout,
-        TreeExit::Cancelled | TreeExit::ParentShutdown => TurnTerminalReason::Other,
+        TreeExit::ParentShutdown => TurnTerminalReason::AppClosed,
+        TreeExit::Cancelled => TurnTerminalReason::Other,
     }
 }
 

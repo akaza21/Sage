@@ -42,6 +42,7 @@ pub(crate) mod test_schema;
 pub(crate) mod title_provenance;
 pub(crate) mod title_source;
 pub(crate) mod tool_result_fold;
+pub(crate) mod turn_app_closed_reason;
 pub(crate) mod turn_undo_intent_indexes;
 pub(crate) mod turn_usage_limit_reset;
 pub(crate) mod v18_backup;
