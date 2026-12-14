@@ -296,11 +296,7 @@ pub(super) fn render_empty_state(
                         let r = res.clone();
                         st.update(cx, |s, cx| s.open_file_tab(r, cx));
                     })
-                    .child(
-                        Icon::new(IconName::FileText)
-                            .size(px(12.0))
-                            .text_color(palette.text_muted),
-                    )
+                    .child(crate::file_icons::render_file_icon(&path, 12.0, &palette))
                     .child(
                         div()
                             .flex_1()

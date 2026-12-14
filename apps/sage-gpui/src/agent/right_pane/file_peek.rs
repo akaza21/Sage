@@ -101,39 +101,49 @@ fn render_selected_file(
     let show_wrap = (!is_image && (!is_md || viewing_source)) || (is_svg && viewing_source);
 
     let header = h_flex()
-        .h(px(40.0))
+        .min_h(px(40.0))
+        .py(px(4.0))
+        .flex_wrap()
         .flex_shrink_0()
         .items_center()
         .justify_between()
-        .gap(px(6.0))
+        .gap_x(px(6.0))
+        .gap_y(px(4.0))
         .px(px(10.0))
         .border_b_1()
         .border_color(p.hairline)
         .child(
-            h_flex().min_w_0().flex_1().items_center().child(
-                h_flex()
-                    .max_w_full()
-                    .h(px(26.0))
-                    .px(px(10.0))
-                    .gap(px(6.0))
-                    .rounded(px(999.0))
-                    .bg(p.subcard)
-                    .border_1()
-                    .border_color(p.hairline)
-                    .items_center()
-                    .child(render_file_icon(&res.relative_path, 13.0, p))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(12.0))
-                            .text_color(p.text_primary)
-                            .child(breadcrumb),
-                    ),
-            ),
+            h_flex()
+                .min_w(px(140.0))
+                .flex_1()
+                .overflow_hidden()
+                .items_center()
+                .child(
+                    h_flex()
+                        .max_w_full()
+                        .overflow_hidden()
+                        .h(px(26.0))
+                        .px(px(10.0))
+                        .gap(px(6.0))
+                        .rounded(px(999.0))
+                        .bg(p.subcard)
+                        .border_1()
+                        .border_color(p.hairline)
+                        .items_center()
+                        .child(render_file_icon(&res.relative_path, 13.0, p))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(12.0))
+                                .text_color(p.text_primary)
+                                .child(breadcrumb),
+                        ),
+                ),
         )
         .child(
             h_flex()
+                .flex_wrap()
                 .items_center()
                 .gap(px(4.0))
                 .flex_shrink_0()

@@ -5,8 +5,8 @@ use alacritty_terminal::grid::{Dimensions as _, Scroll};
 use alacritty_terminal::index::{Point as GridPoint, Side};
 use alacritty_terminal::term::TermMode;
 use gpui::{
-    ClipboardItem, Context, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    Point, ScrollDelta, ScrollEvent, Window, px,
+    ClipboardItem, Context, Focusable as _, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, Window, px,
 };
 
 use super::TerminalDock;
@@ -333,9 +333,24 @@ impl TerminalDock {
     pub(super) fn on_key_down(
         &mut self,
         event: &gpui::KeyDownEvent,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let find_focused =
+            self.find_open && self.find_input.read(cx).focus_handle(cx).is_focused(window);
+        let rename_focused = self.renaming_tab.is_some()
+            && self
+                .rename_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window);
+        if find_focused || rename_focused {
+            if find_focused && event.keystroke.key.eq_ignore_ascii_case("escape") {
+                self.close_find(window, cx);
+                cx.stop_propagation();
+            }
+            return;
+        }
         if self.handle_keystroke(&event.keystroke, cx) {
             cx.stop_propagation();
         }

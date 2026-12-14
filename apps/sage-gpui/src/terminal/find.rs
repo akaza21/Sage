@@ -193,6 +193,16 @@ pub(super) fn render_find_bar(
         .shadow_md()
         .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
+            if ev.keystroke.key.eq_ignore_ascii_case("escape") {
+                this.close_find(window, cx);
+                cx.stop_propagation();
+            } else if ev.keystroke.key.eq_ignore_ascii_case("enter") {
+                let delta = if ev.keystroke.modifiers.shift { -1 } else { 1 };
+                this.step_find_match(delta, cx);
+                cx.stop_propagation();
+            }
+        }))
         .child(
             Icon::new(IconName::Search)
                 .size(px(12.0))
