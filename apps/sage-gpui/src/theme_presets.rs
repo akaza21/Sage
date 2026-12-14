@@ -309,6 +309,5 @@ pub(super) fn apply_gpui_theme_tokens(global: &mut Theme, palette: &SagePalette)
     c.warning = palette.warning;
     c.link = palette.accent_text;
     c.link_hover = palette.accent_hover;
-    global.tokens.scrollbar_thumb = c.scrollbar_thumb.into();
-    global.tokens.scrollbar_thumb_hover = c.scrollbar_thumb_hover.into();
+    global.tokens = (&global.colors).into();
 }

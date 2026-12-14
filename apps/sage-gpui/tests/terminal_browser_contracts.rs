@@ -212,38 +212,52 @@ fn browser_chromium_launch_args_loopback_hardening_and_warm_start_idle_sleep() {
 fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
     cx: &mut gpui::TestAppContext,
 ) {
-    use gpui::{AppContext as _, VisualTestContext};
+    use gpui::{AppContext as _, Background, VisualTestContext};
+    use gpui_component::Theme;
     use sage_domain::chat::WorkbenchWindowMode;
+    use sage_domain::project::{ProjectListItem, ProjectRootSummary, ProjectSummary};
     use sage_gpui::runtime::BackendRuntime;
     use sage_gpui::state::{RightPaneLens, WorkbenchState};
     use sage_gpui::terminal::TerminalDock;
-    use sage_gpui::theme::SagePalette;
+    use sage_gpui::theme::{DarkThemePreset, apply_sage_theme_preset};
     use sage_workbench_store::UiTheme;
 
-    // 1. Start-terminal button tokens must preserve clear contrast on every theme.
-    for palette in [
-        SagePalette::linear_charcoal(),
-        SagePalette::original_dark(),
-        SagePalette::light(),
+    cx.update(gpui_component::init);
+
+    // 1. Root-cause contract: `apply_sage_theme_preset` syncs `Theme::tokens.button_primary`
+    //    from `Theme::colors.button_primary` so every `Button::primary()` across Sage has clear
+    //    accent-vs-foreground contrast in Dark, Obsidian Dark, and Light themes.
+    for (theme, preset) in [
+        (UiTheme::Dark, DarkThemePreset::Warm),
+        (UiTheme::Dark, DarkThemePreset::Original),
+        (UiTheme::Light, DarkThemePreset::Warm),
     ] {
-        assert_ne!(palette.accent, palette.text_inverse);
-        assert_ne!(palette.accent_hover, palette.text_inverse);
-        assert!(
-            (palette.accent.l - palette.text_inverse.l).abs() >= 0.30,
-            "Start terminal button accent/text_inverse lightness contrast too low"
-        );
-        assert!(
-            (palette.accent_hover.l - palette.text_inverse.l).abs() >= 0.25,
-            "Start terminal button hover contrast too low"
-        );
+        cx.update(|cx| {
+            apply_sage_theme_preset(theme, preset, None, cx);
+            let global = Theme::global(cx);
+            assert_eq!(
+                global.tokens.button_primary.background,
+                Background::from(global.button_primary),
+                "tokens.button_primary must stay synced to colors.button_primary ({theme:?}/{preset:?})"
+            );
+            assert_eq!(
+                global.tokens.button_primary_hover.background,
+                Background::from(global.button_primary_hover),
+                "tokens.button_primary_hover must stay synced ({theme:?}/{preset:?})"
+            );
+            assert!(
+                (global.button_primary.l - global.button_primary_foreground.l).abs() >= 0.30,
+                "Button::primary() contrast too low ({theme:?}/{preset:?})"
+            );
+        });
     }
 
-    // 2. Real TerminalDock in projectless Agent mode renders cleanly in Dark & Light without
-    //    spawning a stray home shell.
-    cx.update(gpui_component::init);
+    // 2. Real TerminalDock in projectless Agent mode renders in Dark & Light without spawning a
+    //    stray home shell, without stealing focus at startup, and without opening any cap popover.
     let profile =
         std::env::temp_dir().join(format!("sage-w16-6-term-empty-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&profile).expect("create temp profile dir");
+    let repo = profile.join("repo");
+    std::fs::create_dir_all(&repo).expect("create temp repo dir");
     let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
     let state = cx.new(|_| WorkbenchState::new(runtime));
     state.update(cx, |s, cx| {
@@ -261,6 +275,7 @@ fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
         gpui_component::Root::new(dock, window, cx)
     });
     let mut vcx = VisualTestContext::from_window(window.into(), cx);
+    let dock = dock_ent.expect("terminal dock entity");
     for theme in [UiTheme::Dark, UiTheme::Light] {
         state.update(&mut vcx, |s, cx| {
             s.theme = theme;
@@ -269,6 +284,89 @@ fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
         vcx.run_until_parked();
         vcx.update(|window, cx| window.draw(cx).clear(cx));
     }
-    let _ = dock_ent.expect("terminal dock entity");
+    dock.read_with(&vcx, |d, _| {
+        assert_eq!(
+            d.total_tab_count(),
+            0,
+            "projectless Agent chat must not spawn a stray home shell"
+        );
+        assert!(
+            !d.has_pending_focus(),
+            "terminal restored visible at startup must not steal focus"
+        );
+        assert!(
+            !d.is_other_projects_menu_open(),
+            "auto-start must never pop the other-projects menu unasked"
+        );
+        assert!(
+            !d.has_auto_started_project(HOME_TERMINAL_PROJECT_ID),
+            "projectless Agent chat must not mark Home as auto-started"
+        );
+    });
+
+    // 3. Switching to a project-backed Agent chat with Terminal open auto-starts at most once
+    //    per project per app session, never steals focus on switch, and never pops cap menus.
+    let project = ProjectSummary {
+        is_internal: false,
+        id: "proj-w19".to_owned(),
+        name: "Repo".to_owned(),
+        roots: vec![ProjectRootSummary {
+            id: "root-1".to_owned(),
+            name: "repo".to_owned(),
+            ordinal: 0,
+            availability: "available".to_owned(),
+            message: None,
+        }],
+    };
+    let project_item = ProjectListItem {
+        id: project.id.clone(),
+        name: project.name.clone(),
+        parent_path: Some(repo.to_string_lossy().into_owned()),
+        root_count: 1,
+        last_opened_at: 1,
+        rail_chats: Vec::new(),
+        rail_chats_truncated: false,
+        rail_archived: Vec::new(),
+    };
+    state.update(&mut vcx, |s, cx| {
+        s.projects = vec![project_item];
+        s.active_project = Some(project.clone());
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    dock.read_with(&vcx, |d, _| {
+        assert!(d.has_auto_started_project("proj-w19"));
+        assert!(
+            !d.has_pending_focus(),
+            "project switch must not steal focus"
+        );
+        assert!(!d.is_other_projects_menu_open());
+    });
+    // Closing the spawned tab and toggling away/back must NOT auto-start a second shell.
+    dock.update(&mut vcx, |d, cx| {
+        if let Some(id) = d.active_tab_id() {
+            d.close_tab_by_id(id, cx);
+        }
+    });
+    state.update(&mut vcx, |s, cx| {
+        s.right_pane_open = true;
+        s.right_pane_lens = RightPaneLens::Terminal;
+        s.active_project = None;
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    state.update(&mut vcx, |s, cx| {
+        s.active_project = Some(project);
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    dock.read_with(&vcx, |d, _| {
+        assert_eq!(
+            d.total_tab_count(),
+            0,
+            "auto-start must fire at most once per project per app session"
+        );
+        assert!(!d.is_other_projects_menu_open());
+    });
     let _ = std::fs::remove_dir_all(profile);
 }

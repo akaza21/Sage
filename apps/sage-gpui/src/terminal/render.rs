@@ -2,11 +2,12 @@
 //! context menu for `TerminalDock` (`T2`–`T8`).
 
 use gpui::{
-    Context, FontWeight, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, font, hsla,
+    Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, font,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::{Icon, IconName, Sizable as _, v_flex};
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_terminal::{MAX_COLUMNS, MAX_ROWS};
 use sage_workbench_store::EditorValue;
@@ -161,13 +162,6 @@ fn render_viewport(
             )
             .into_any_element()
     } else if dock.registry.project_count(&active_key) == 0 && dock.status_note.is_none() {
-        let sheen = if palette.is_dark {
-            hsla(0.0, 0.0, 1.0, 0.14)
-        } else {
-            hsla(0.0, 0.0, 0.0, 0.12)
-        };
-        let accent_hover = palette.accent_hover;
-        let text_inverse = palette.text_inverse;
         v_flex()
             .flex_1()
             .size_full()
@@ -183,31 +177,14 @@ fn render_viewport(
                     .child("No terminal running for this project"),
             )
             .child(
-                h_flex()
-                    .id("term-start-for-project")
-                    .h(px(30.0))
-                    .px(px(12.0))
-                    .gap(px(6.0))
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(6.0))
-                    .bg(palette.accent)
-                    .border_1()
-                    .border_color(sheen)
-                    .cursor_pointer()
-                    .text_size(px(12.5))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(text_inverse)
-                    .hover(move |s| s.bg(accent_hover))
+                Button::new("term-start-for-project")
+                    .primary()
+                    .small()
+                    .icon(IconName::SquareTerminal)
+                    .label("Start terminal")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.open_or_spawn_tab(true, cx);
-                    }))
-                    .child(
-                        Icon::new(IconName::SquareTerminal)
-                            .size(px(13.0))
-                            .text_color(text_inverse),
-                    )
-                    .child("Start terminal"),
+                    })),
             )
             .into_any_element()
     } else {

@@ -12,9 +12,25 @@ use super::TerminalDock;
 use super::registry::TerminalCapacityError;
 
 impl TerminalDock {
+    pub(crate) fn auto_start_session_for_active_project(
+        &mut self,
+        focus_after: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let active_key = self.active_project_key();
+        if !self.auto_started_projects.insert(active_key) {
+            return;
+        }
+        if focus_after {
+            self.pending_focus = true;
+        }
+        self.ensure_session_for_active_project(focus_after, false, cx);
+    }
+
     pub(crate) fn ensure_session_for_active_project(
         &mut self,
         focus_after: bool,
+        allow_cap_menu: bool,
         cx: &mut Context<Self>,
     ) {
         let active_key = self.active_project_key();
@@ -25,7 +41,8 @@ impl TerminalDock {
             match self.registry.can_spawn_for(&active_key) {
                 Ok(()) => self.spawn_session(None, focus_after, cx),
                 Err(cap) => {
-                    if cap == TerminalCapacityError::GlobalLimit
+                    if allow_cap_menu
+                        && cap == TerminalCapacityError::GlobalLimit
                         && !self.registry.other_project_tabs(&active_key).is_empty()
                     {
                         self.other_projects_menu_open = true;
@@ -46,7 +63,7 @@ impl TerminalDock {
                 return;
             }
             if self.registry.project_count(&active_key) == 0 {
-                self.ensure_session_for_active_project(true, cx);
+                self.ensure_session_for_active_project(true, true, cx);
                 return;
             }
         }
@@ -63,7 +80,7 @@ impl TerminalDock {
         self.select_tab(tab_id, window, cx);
     }
 
-    pub(crate) fn close_tab_by_id(&mut self, tab_id: usize, cx: &mut Context<Self>) {
+    pub fn close_tab_by_id(&mut self, tab_id: usize, cx: &mut Context<Self>) {
         self.close_tab(tab_id, cx);
     }
 

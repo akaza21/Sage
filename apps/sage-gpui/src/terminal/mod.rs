@@ -20,7 +20,7 @@ mod tab_ops;
 pub mod vt_keys;
 
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -104,6 +104,7 @@ pub struct TerminalDock {
     pub(super) terminal_focused: bool,
     pub(super) last_osc52_write: Option<Instant>,
     pub(super) other_projects_menu_open: bool,
+    pub(super) auto_started_projects: HashSet<String>,
     was_visible: bool,
     _subscriptions: Vec<Subscription>,
 }
@@ -205,6 +206,7 @@ impl TerminalDock {
                 this.known_project_roots.insert(pid.to_owned(), roots);
             }
             for removed_pid in this.project_authority.reconcile_live_projects(&live_ids) {
+                this.auto_started_projects.remove(removed_pid.as_str());
                 this.reap_project_sessions(removed_pid.as_str(), &runtime);
             }
             if has_pending_cmd {
@@ -217,8 +219,7 @@ impl TerminalDock {
             let can_auto_start = active_pid.is_some() || !is_agent;
             if visible && can_auto_start && (!this.was_visible || project_switched) {
                 let focus_after = !project_switched;
-                this.pending_focus = focus_after;
-                this.ensure_session_for_active_project(focus_after, cx);
+                this.auto_start_session_for_active_project(focus_after, cx);
             }
             if !visible && this.was_visible {
                 this.focus_epoch = this.focus_epoch.wrapping_add(1);
@@ -252,7 +253,7 @@ impl TerminalDock {
             let init_weak = cx.weak_entity();
             cx.defer(move |cx| {
                 let _ = init_weak.update(cx, |this, cx| {
-                    this.ensure_session_for_active_project(true, cx);
+                    this.auto_start_session_for_active_project(false, cx);
                 });
             });
         }
@@ -285,11 +286,12 @@ impl TerminalDock {
             renaming_tab: None,
             rename_input,
             pending_rename_focus: false,
-            pending_focus: was_visible,
+            pending_focus: false,
             focus_epoch: 0,
             terminal_focused: false,
             last_osc52_write: None,
             other_projects_menu_open: false,
+            auto_started_projects: HashSet::new(),
             was_visible,
             _subscriptions: vec![
                 key_sub, focus_sub, blur_sub, state_sub, find_sub, rename_sub,
@@ -307,6 +309,27 @@ impl TerminalDock {
 
     pub(crate) fn is_focus_handle(&self, handle: &FocusHandle) -> bool {
         self.focus_handle == *handle
+    }
+
+    pub fn total_tab_count(&self) -> usize {
+        self.registry.total_count()
+    }
+
+    pub fn is_other_projects_menu_open(&self) -> bool {
+        self.other_projects_menu_open
+    }
+
+    pub fn has_pending_focus(&self) -> bool {
+        self.pending_focus
+    }
+
+    pub fn active_tab_id(&self) -> Option<usize> {
+        let project_key = self.active_project_key();
+        self.registry.active_tab_id(&project_key)
+    }
+
+    pub fn has_auto_started_project(&self, project_key: &str) -> bool {
+        self.auto_started_projects.contains(project_key)
     }
 
     fn active_project_key(&self) -> String {
