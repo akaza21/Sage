@@ -244,6 +244,7 @@ fn load_turn_items(
         .then(|| last_accepted_ordinal.ok_or(StoreError::Corrupt("item cursor boundary")))
         .transpose()?;
     items.reverse();
+    super::projection_decode::file_change_enrich::enrich_file_change_presentations(&mut items);
     Ok(LoadedItems { items, more_before })
 }
 

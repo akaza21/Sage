@@ -42,12 +42,16 @@ fn tool_detail_estimate_bytes(detail: &ToolDetail) -> usize {
         ToolDetail::Read { .. } | ToolDetail::List { .. } => 64,
         ToolDetail::Search { query, .. } => 80 + query.as_str().len(),
         ToolDetail::FileChange {
-            diff_item_id,
             preview_hunk,
+            original_resources,
             ..
         } => {
-            96 + diff_item_id.as_ref().map_or(0, |id| id.as_str().len())
-                + preview_hunk.as_ref().map_or(0, |h| h.as_str().len())
+            96 + preview_hunk.as_ref().map_or(0, |h| h.as_str().len())
+                + original_resources
+                    .as_slice()
+                    .iter()
+                    .map(loc_bytes)
+                    .sum::<usize>()
         }
         ToolDetail::WebSearch { query, sources } => {
             64 + query.as_str().len()

@@ -11,7 +11,21 @@ pub(super) fn validate_membership(
 ) -> Result<(), StoreError> {
     let locations: Vec<&SafeResourceLocation> = match payload {
         NormalizedPayload::FileChangeDiff { resource, .. } => vec![resource],
-        NormalizedPayload::ToolCall { locations, .. } => locations.as_slice().iter().collect(),
+        NormalizedPayload::ToolCall {
+            locations,
+            execution,
+            ..
+        } => {
+            let mut list: Vec<&SafeResourceLocation> = locations.as_slice().iter().collect();
+            if let Some(sage_acp_protocol::intent::ToolDetail::FileChange {
+                original_resources,
+                ..
+            }) = execution.detail.as_deref()
+            {
+                list.extend(original_resources.as_slice().iter());
+            }
+            list
+        }
         _ => vec![],
     };
     for location in locations {

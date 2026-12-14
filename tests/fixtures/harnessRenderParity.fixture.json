@@ -216,7 +216,9 @@
                       "relativePath": "src/lib.rs"
                     }
                   }
-                ]
+                ],
+                "additions": 1,
+                "deletions": 1
               },
               "inputSummary": null,
               "outputSummary": null

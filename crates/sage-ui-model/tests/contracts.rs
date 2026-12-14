@@ -316,7 +316,6 @@ fn chat_turn_composer_and_editor_review_contracts() {
             resources: BoundedVec::default(),
             additions: None,
             deletions: None,
-            diff_item_id: None,
             preview_hunk: None,
         };
         let vm = project_chat_page(&page(

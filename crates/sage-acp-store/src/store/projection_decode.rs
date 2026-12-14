@@ -360,6 +360,7 @@ fn projected_line_count(value: Option<u64>) -> Option<u32> {
         .and_then(|count| u32::try_from(count).ok())
 }
 
+pub(crate) mod file_change_enrich;
 pub(crate) mod file_pair;
 pub(crate) mod legacy_text;
 pub(crate) mod tool_presentation;

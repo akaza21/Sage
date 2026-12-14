@@ -2,21 +2,28 @@ use serde_json::{Map, Value};
 
 use sage_acp_core::normalized_label_text;
 use sage_acp_protocol::{
-    contract::SafeText,
-    intent::{ExternalId, FileChangeOperation, ToolCategory, ToolDetail},
+    contract::{BoundedVec, SafeText},
+    intent::{ExternalId, FileChangeOperation, SafeResourceLocation, ToolCategory, ToolDetail},
     lifecycle::ToolState,
 };
-use sage_core::limits::DIFF_SIDE_BYTES_MAX;
+use sage_core::limits::{COMMAND_RESOURCE_LIMIT, DIFF_SIDE_BYTES_MAX};
 
 use super::decode::category_label;
 use super::diff_content::ContentOutcome;
 use super::diff_records::{DiffFacts, DiffObservation, FrameState};
 use super::tool_classify::raw_input_path;
 use super::tool_mcp::{McpToolInfo, is_raw_mcp_title, mcp_title_tool_name};
-use super::tool_web::{
-    bounded_required, bounded_text, build_web_fetch_detail, build_web_search_detail,
-};
+use super::tool_snapshots::map_location;
+use super::tool_web::{bounded_text, build_web_fetch_detail, build_web_search_detail};
 use super::{ResourceMapper, StandardAcpTranslator, TranslationError};
+
+pub(super) struct ToolDetailInput<'a> {
+    pub id: &'a str,
+    pub category: ToolCategory,
+    pub update: &'a Map<String, Value>,
+    pub input_summary: Option<&'a str>,
+    pub mcp: Option<&'a McpToolInfo>,
+}
 
 pub(super) struct WriteCreateCtx<'a> {
     pub id: &'a ExternalId,
@@ -70,33 +77,28 @@ impl StandardAcpTranslator {
 
     pub(super) fn update_tool_detail(
         &mut self,
-        id: &str,
-        category: ToolCategory,
-        update: &Map<String, Value>,
+        input: ToolDetailInput<'_>,
         observed: &[(String, DiffObservation)],
-        input_summary: Option<&str>,
-        mcp: Option<&McpToolInfo>,
+        resources: &impl ResourceMapper,
     ) {
         let facts: Vec<_> = observed
             .iter()
             .map(|(k, o)| (k.clone(), o.facts.clone()))
             .collect();
-        self.update_tool_detail_facts(id, category, update, &facts, input_summary, mcp);
+        self.update_tool_detail_facts(input, &facts, resources);
     }
 
     pub(super) fn update_tool_detail_facts(
         &mut self,
-        id: &str,
-        category: ToolCategory,
-        update: &Map<String, Value>,
+        input: ToolDetailInput<'_>,
         observed: &[(String, DiffFacts)],
-        input_summary: Option<&str>,
-        mcp: Option<&McpToolInfo>,
+        resources: &impl ResourceMapper,
     ) {
         let tracked_mcp = self
-            .tracked_mcp_tool(id)
+            .tracked_mcp_tool(input.id)
             .map(|(s, t)| (s.to_owned(), t.to_owned()));
-        let mcp_pair = mcp
+        let mcp_pair = input
+            .mcp
             .map(|m| {
                 (
                     m.server.as_str(),
@@ -110,14 +112,13 @@ impl StandardAcpTranslator {
                     .map(|(s, t)| (s.as_str(), t.as_str(), None))
             });
         let detail = build_tool_detail(
-            category,
-            update,
+            &input,
             observed,
-            input_summary,
             mcp_pair,
-            self.tool_detail(id),
+            self.tool_detail(input.id),
+            resources,
         );
-        self.record_tool_detail(id, detail);
+        self.record_tool_detail(input.id, detail);
     }
 
     pub(super) fn resolve_tool_label(
@@ -220,20 +221,22 @@ fn should_synthesize_write_create(
 }
 
 fn build_tool_detail(
-    category: ToolCategory,
-    update: &Map<String, Value>,
+    input: &ToolDetailInput<'_>,
     observed: &[(String, DiffFacts)],
-    input_summary: Option<&str>,
     mcp: Option<(&str, &str, Option<&str>)>,
     previous: Option<&ToolDetail>,
+    resources: &impl ResourceMapper,
 ) -> Option<ToolDetail> {
-    match category {
-        ToolCategory::WebSearch => build_web_search_detail(update, input_summary, previous),
-        ToolCategory::Fetch => build_web_fetch_detail(update, previous),
-        ToolCategory::Read => build_read_detail(update, previous),
-        ToolCategory::Search => build_search_detail(update, input_summary, previous),
+    match input.category {
+        ToolCategory::WebSearch => {
+            build_web_search_detail(input.update, input.input_summary, previous)
+        }
+        ToolCategory::Fetch => build_web_fetch_detail(input.update, previous),
+        ToolCategory::Read => build_read_detail(input.update, previous),
+        ToolCategory::Search => build_search_detail(input.update, input.input_summary, previous),
         ToolCategory::Edit | ToolCategory::Create | ToolCategory::Delete | ToolCategory::Move => {
-            build_file_change_detail(observed).or_else(|| previous.cloned())
+            build_file_change_detail(input.category, input.update, observed, resources)
+                .or_else(|| previous.cloned())
         }
         ToolCategory::Mcp => build_mcp_detail(mcp, previous),
         _ => previous.cloned(),
@@ -310,27 +313,76 @@ fn build_search_detail(
     })
 }
 
-fn build_file_change_detail(observed: &[(String, DiffFacts)]) -> Option<ToolDetail> {
-    let (diff_key, first) = observed.first()?;
-    let (mut additions, mut deletions) = (None::<u64>, None::<u64>);
-    for (_, facts) in observed {
-        if let Some(a) = facts.additions {
-            additions = Some(additions.unwrap_or(0).saturating_add(a));
-        }
-        if let Some(d) = facts.deletions {
-            deletions = Some(deletions.unwrap_or(0).saturating_add(d));
+fn move_original_resources(
+    update: &Map<String, Value>,
+    resources: &impl ResourceMapper,
+) -> BoundedVec<SafeResourceLocation, COMMAND_RESOURCE_LIMIT> {
+    let Some(input) = update.get("rawInput").and_then(Value::as_object) else {
+        return BoundedVec::default();
+    };
+    let mut originals = Vec::new();
+    for key in [
+        "old_path",
+        "oldPath",
+        "source",
+        "source_path",
+        "sourcePath",
+        "SourcePath",
+        "from",
+        "src",
+    ] {
+        if let Some(raw) = input
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            originals.push(map_location(raw, resources));
+            break;
         }
     }
-    let diff_item_id = (observed.len() == 1)
-        .then(|| bounded_required::<512>("diffItemId", diff_key))
-        .flatten();
-    Some(ToolDetail::FileChange {
-        operation: first.operation,
-        additions,
-        deletions,
-        diff_item_id,
-        preview_hunk: None,
-    })
+    BoundedVec::new("moveOriginalResources", originals).unwrap_or_default()
+}
+
+fn build_file_change_detail(
+    category: ToolCategory,
+    update: &Map<String, Value>,
+    observed: &[(String, DiffFacts)],
+    resources: &impl ResourceMapper,
+) -> Option<ToolDetail> {
+    let original_resources = if category == ToolCategory::Move {
+        move_original_resources(update, resources)
+    } else {
+        BoundedVec::default()
+    };
+    if let Some((_, first)) = observed.first() {
+        let (mut additions, mut deletions) = (None::<u64>, None::<u64>);
+        for (_, facts) in observed {
+            if let Some(a) = facts.additions {
+                additions = Some(additions.unwrap_or(0).saturating_add(a));
+            }
+            if let Some(d) = facts.deletions {
+                deletions = Some(deletions.unwrap_or(0).saturating_add(d));
+            }
+        }
+        return Some(ToolDetail::FileChange {
+            operation: first.operation,
+            additions,
+            deletions,
+            preview_hunk: None,
+            original_resources,
+        });
+    }
+    if category == ToolCategory::Move && !original_resources.as_slice().is_empty() {
+        return Some(ToolDetail::FileChange {
+            operation: FileChangeOperation::Updated,
+            additions: None,
+            deletions: None,
+            preview_hunk: None,
+            original_resources,
+        });
+    }
+    None
 }
 
 fn build_mcp_detail(

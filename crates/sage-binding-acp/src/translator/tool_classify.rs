@@ -11,6 +11,10 @@ use super::tool_mcp::{
     McpToolInfo, first_non_empty, mcp_title_tool_name, mcp_tool_info, tool_name_candidates,
 };
 
+pub(super) fn is_side_effect_other_tool_name(name: &str) -> bool {
+    matches!(name.trim(), "schedule" | "manage_task")
+}
+
 pub(super) fn refine_category(
     base: ToolCategory,
     update: &Map<String, Value>,
@@ -25,6 +29,11 @@ pub(super) fn refine_category(
     {
         return ToolCategory::WebSearch;
     }
+    if matches!(base, ToolCategory::Read | ToolCategory::Search)
+        && classify_by_tool_name(update) == Some(ToolCategory::List)
+    {
+        return ToolCategory::List;
+    }
     if base == ToolCategory::Think && structural_subagent(update) {
         return ToolCategory::Subagent;
     }
@@ -34,8 +43,7 @@ pub(super) fn refine_category(
         return ToolCategory::Mcp;
     }
     if base == ToolCategory::Execute
-        && tool_name_candidates(update)
-            .any(|name| matches!(name.trim(), "schedule" | "manage_task"))
+        && tool_name_candidates(update).any(is_side_effect_other_tool_name)
     {
         return ToolCategory::Other;
     }
@@ -121,8 +129,10 @@ fn classify_tool_name(name: &str) -> Option<ToolCategory> {
         "ask_question" | "thought" | "plan" => Some(ToolCategory::Think),
         "image" | "view_image" | "generate_image" => Some(ToolCategory::ImageView),
         "call_mcp_tool" => Some(ToolCategory::Mcp),
-        "schedule" | "manage_task" | "skill" | "todowrite" | "question" | "lsp" | "codesearch"
-        | "batch" => Some(ToolCategory::Other),
+        name if is_side_effect_other_tool_name(name) => Some(ToolCategory::Other),
+        "skill" | "todowrite" | "question" | "lsp" | "codesearch" | "batch" => {
+            Some(ToolCategory::Other)
+        }
         _ => None,
     }
 }

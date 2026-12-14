@@ -113,7 +113,7 @@ impl CommandPatch {
     }
 }
 
-fn map_location(path: &str, resources: &impl ResourceMapper) -> SafeResourceLocation {
+pub(super) fn map_location(path: &str, resources: &impl ResourceMapper) -> SafeResourceLocation {
     match resources.map_existing(path) {
         Ok(resource) => SafeResourceLocation::Resource { resource },
         Err(UnavailableResourceReason::Missing) => match resources.map_missing_display(path) {

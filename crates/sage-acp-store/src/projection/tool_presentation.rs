@@ -3,7 +3,7 @@ use serde::Serialize;
 use sage_acp_protocol::{
     contract::*,
     declared_test::CommandActivity,
-    intent::{ExternalId, MAX_WEB_SOURCES, SafeResourceLocation, WebSource},
+    intent::{MAX_WEB_SOURCES, SafeResourceLocation, WebSource},
 };
 use sage_core::limits::COMMAND_RESOURCE_LIMIT;
 
@@ -30,8 +30,6 @@ pub enum ToolPresentation {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         deletions: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        diff_item_id: Option<ExternalId>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         preview_hunk: Option<SafeText<8192>>,
     },
     Create {
@@ -41,8 +39,6 @@ pub enum ToolPresentation {
         additions: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         deletions: Option<u64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        diff_item_id: Option<ExternalId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         preview_hunk: Option<SafeText<8192>>,
     },
@@ -54,19 +50,17 @@ pub enum ToolPresentation {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         deletions: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        diff_item_id: Option<ExternalId>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         preview_hunk: Option<SafeText<8192>>,
     },
     Move {
         label: SafeText<512>,
         resources: BoundedVec<SafeResourceLocation, COMMAND_RESOURCE_LIMIT>,
+        #[serde(default, skip_serializing_if = "BoundedVec::is_empty")]
+        original_resources: BoundedVec<SafeResourceLocation, COMMAND_RESOURCE_LIMIT>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         additions: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         deletions: Option<u64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        diff_item_id: Option<ExternalId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         preview_hunk: Option<SafeText<8192>>,
     },

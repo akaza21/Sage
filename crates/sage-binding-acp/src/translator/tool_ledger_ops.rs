@@ -46,6 +46,9 @@ impl StandardAcpTranslator {
         self.settled_reports.remove(evicted_id);
         if let Some(outcome) = self.command_outcomes.remove(evicted_id) {
             self.command_tail_bytes = self.command_tail_bytes.saturating_sub(outcome.tail_bytes());
+            self.pending_write_bytes = self
+                .pending_write_bytes
+                .saturating_sub(outcome.pending_write_bytes());
         }
         self.store_command_snapshot(evicted_id, (None, Default::default()));
     }

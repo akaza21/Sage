@@ -62,7 +62,7 @@ pub(crate) fn move_chat_in(
         .db()?;
     if has_lineage {
         return Err(AppError::InvalidRequest(
-            "Forked chats cannot move separately from their linked chat".into(),
+            "This chat was forked, so it can't be moved to another project yet".into(),
         ));
     }
     let has_delegated: bool = transaction

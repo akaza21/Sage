@@ -11,7 +11,7 @@ use super::decode::{lifecycle_for_tool, parse_tool_state, string, transition_too
 use super::diff_records::FrameState;
 use super::structural_tools::file_action_label;
 use super::tool_classify::{refine_category, structured_input_summary};
-use super::tool_detail::WriteCreateCtx;
+use super::tool_detail::{ToolDetailInput, WriteCreateCtx};
 use super::tool_input::command_input_patch;
 use super::tool_mcp::mcp_tool_info;
 use super::tool_snapshots::{
@@ -118,12 +118,15 @@ impl StandardAcpTranslator {
             mcp.as_ref(),
         )?;
         self.update_tool_detail(
-            id.as_str(),
-            category,
-            update,
+            ToolDetailInput {
+                id: id.as_str(),
+                category,
+                update,
+                input_summary: input_summary.as_ref().map(SafeText::as_str),
+                mcp: mcp.as_ref(),
+            },
             &outcome.observed,
-            input_summary.as_ref().map(SafeText::as_str),
-            mcp.as_ref(),
+            resources,
         );
         self.record_diffs(id.as_str(), std::mem::take(&mut outcome.observed));
         let execution = self.tool_execution(id.as_str(), category)?;
@@ -316,12 +319,15 @@ impl StandardAcpTranslator {
         };
         let current_input = self.tool_inputs.get(id.as_str()).cloned();
         self.update_tool_detail_facts(
-            id.as_str(),
-            category,
-            update,
+            ToolDetailInput {
+                id: id.as_str(),
+                category,
+                update,
+                input_summary: current_input.as_ref().map(SafeText::as_str),
+                mcp: mcp.as_ref(),
+            },
             &detail_obs,
-            current_input.as_ref().map(SafeText::as_str),
-            mcp.as_ref(),
+            resources,
         );
         let execution = self.tool_execution(id.as_str(), category)?;
         let label = match file_label {

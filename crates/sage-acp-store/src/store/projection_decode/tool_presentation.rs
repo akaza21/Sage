@@ -2,10 +2,7 @@ use crate::projection::ToolPresentation;
 use sage_acp_protocol::{
     contract::{BoundedVec, SafeText, SageActivityId},
     declared_test::CommandActivity,
-    intent::{
-        ExternalId, NormalizedPayload, SafeResourceLocation, ToolCategory, ToolDetail,
-        ToolExecution,
-    },
+    intent::{NormalizedPayload, SafeResourceLocation, ToolCategory, ToolDetail, ToolExecution},
     lifecycle::{ItemLifecycle, ToolState},
 };
 use sage_core::limits::COMMAND_RESOURCE_LIMIT;
@@ -43,8 +40,8 @@ pub(super) struct PresentationInput {
 struct FileChangeFields {
     additions: Option<u64>,
     deletions: Option<u64>,
-    diff_item_id: Option<ExternalId>,
     preview_hunk: Option<SafeText<8192>>,
+    original_resources: BoundedVec<SafeResourceLocation, COMMAND_RESOURCE_LIMIT>,
 }
 
 fn extract_file_change(detail: Option<ToolDetail>) -> FileChangeFields {
@@ -52,20 +49,20 @@ fn extract_file_change(detail: Option<ToolDetail>) -> FileChangeFields {
         Some(ToolDetail::FileChange {
             additions,
             deletions,
-            diff_item_id,
             preview_hunk,
+            original_resources,
             ..
         }) => FileChangeFields {
             additions,
             deletions,
-            diff_item_id,
             preview_hunk,
+            original_resources,
         },
         _ => FileChangeFields {
             additions: None,
             deletions: None,
-            diff_item_id: None,
             preview_hunk: None,
+            original_resources: BoundedVec::default(),
         },
     }
 }
@@ -103,7 +100,6 @@ pub(super) fn presentation(input: PresentationInput) -> Result<ToolPresentation,
                 resources: locations,
                 additions: fc.additions,
                 deletions: fc.deletions,
-                diff_item_id: fc.diff_item_id,
                 preview_hunk: fc.preview_hunk,
             }
         }
@@ -114,7 +110,6 @@ pub(super) fn presentation(input: PresentationInput) -> Result<ToolPresentation,
                 resources: locations,
                 additions: fc.additions,
                 deletions: fc.deletions,
-                diff_item_id: fc.diff_item_id,
                 preview_hunk: fc.preview_hunk,
             }
         }
@@ -125,7 +120,6 @@ pub(super) fn presentation(input: PresentationInput) -> Result<ToolPresentation,
                 resources: locations,
                 additions: fc.additions,
                 deletions: fc.deletions,
-                diff_item_id: fc.diff_item_id,
                 preview_hunk: fc.preview_hunk,
             }
         }
@@ -134,9 +128,9 @@ pub(super) fn presentation(input: PresentationInput) -> Result<ToolPresentation,
             ToolPresentation::Move {
                 label,
                 resources: locations,
+                original_resources: fc.original_resources,
                 additions: fc.additions,
                 deletions: fc.deletions,
-                diff_item_id: fc.diff_item_id,
                 preview_hunk: fc.preview_hunk,
             }
         }

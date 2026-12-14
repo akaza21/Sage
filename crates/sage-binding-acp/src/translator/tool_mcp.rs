@@ -78,11 +78,13 @@ fn call_mcp_tool_info(update: &Map<String, Value>) -> Option<McpToolInfo> {
     }
     let input = update.get("rawInput").and_then(Value::as_object)?;
     let raw_server = first_non_empty(input, &["ServerName", "server_name", "server"])?;
-    let raw_tool = first_non_empty(input, &["ToolName", "tool_name", "tool"]).unwrap_or("MCP tool");
     let raw_summary = first_non_empty(input, &["toolSummary"]);
+    let raw_tool = first_non_empty(input, &["ToolName", "tool_name", "tool"]);
+    let canonical_tool = raw_tool.unwrap_or("MCP tool");
+    let display_label = raw_tool.or(raw_summary).unwrap_or("MCP tool");
     let server = normalized_label_text::<128>("mcpServer", raw_server).ok()?;
-    let tool_name = normalized_label_text::<128>("mcpTool", raw_tool).ok()?;
-    let tool_label = normalized_label_text::<512>("toolLabel", raw_tool).ok()?;
+    let tool_name = normalized_label_text::<128>("mcpTool", canonical_tool).ok()?;
+    let tool_label = normalized_label_text::<512>("toolLabel", display_label).ok()?;
     let display_title = raw_summary.and_then(|s| normalized_label_text::<256>("mcpTitle", s).ok());
     Some(McpToolInfo {
         server,

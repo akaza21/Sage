@@ -194,11 +194,12 @@ pub(super) fn render_tool_item(
         ToolPresentation::Mcp {
             server_label,
             tool_label,
+            display_title,
             progress,
             ..
         } => render_mcp_row(
             server_label.as_str(),
-            tool_label.as_str(),
+            opt_str(display_title).unwrap_or(tool_label.as_str()),
             input_summary,
             output_summary,
             opt_str(progress),

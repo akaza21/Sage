@@ -1,5 +1,6 @@
 use serde_json::{Map, Value};
 
+use super::tool_classify::is_side_effect_other_tool_name;
 use super::tool_input::{command_cwd, command_exit_code};
 use super::tool_mcp::{McpToolInfo, tool_name_candidates};
 use super::{ResourceMapper, StandardAcpTranslator, TranslationError};
@@ -23,11 +24,18 @@ pub(super) struct CommandOutcome {
     mcp_tool: Option<SafeText<128>>,
     detail: Option<ToolDetail>,
     pending_write: Option<(String, String)>,
+    pending_write_rejected: bool,
 }
 
 impl CommandOutcome {
     pub(super) fn tail_bytes(&self) -> usize {
         self.tail.as_ref().map_or(0, |text| text.as_str().len())
+    }
+
+    pub(super) fn pending_write_bytes(&self) -> usize {
+        self.pending_write.as_ref().map_or(0, |(path, content)| {
+            path.len().saturating_add(content.len())
+        })
     }
 }
 
@@ -149,9 +157,9 @@ impl StandardAcpTranslator {
     }
 
     pub(super) fn has_pending_write(&self, id: &str) -> bool {
-        self.command_outcomes
-            .get(id)
-            .is_some_and(|outcome| outcome.pending_write.is_some())
+        self.command_outcomes.get(id).is_some_and(|outcome| {
+            outcome.pending_write.is_some() || outcome.pending_write_rejected
+        })
     }
 
     pub(super) fn record_pending_write(&mut self, id: &str, write: Option<(String, String)>) {
@@ -162,20 +170,22 @@ impl StandardAcpTranslator {
         let old = self
             .command_outcomes
             .get(id)
-            .and_then(|o| o.pending_write.as_ref())
-            .map_or(0, |(p, c)| p.len().saturating_add(c.len()));
+            .map_or(0, CommandOutcome::pending_write_bytes);
         let next_total = self
             .pending_write_bytes
             .saturating_sub(old)
             .saturating_add(bytes);
         if next_total > MAX_PENDING_WRITE_BYTES {
+            self.command_outcomes
+                .entry(id.to_owned())
+                .or_default()
+                .pending_write_rejected = true;
             return;
         }
         self.pending_write_bytes = next_total;
-        self.command_outcomes
-            .entry(id.to_owned())
-            .or_default()
-            .pending_write = Some((path, content));
+        let entry = self.command_outcomes.entry(id.to_owned()).or_default();
+        entry.pending_write = Some((path, content));
+        entry.pending_write_rejected = false;
     }
 
     pub(super) fn take_pending_write(&mut self, id: &str) -> Option<(String, String)> {
@@ -230,12 +240,11 @@ impl StandardAcpTranslator {
 }
 
 fn is_side_effect_other_tool(update: &Map<String, Value>) -> bool {
-    let matches_name = |name: &str| matches!(name.trim(), "schedule" | "manage_task");
-    tool_name_candidates(update).any(matches_name)
+    tool_name_candidates(update).any(is_side_effect_other_tool_name)
         || update
             .get("title")
             .and_then(Value::as_str)
-            .is_some_and(matches_name)
+            .is_some_and(is_side_effect_other_tool_name)
 }
 
 fn canonical_mcp_tool_name<'a>(

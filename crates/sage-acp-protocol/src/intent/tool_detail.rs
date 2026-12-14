@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 
-use super::{ExternalId, FileChangeOperation};
+use sage_core::limits::COMMAND_RESOURCE_LIMIT;
+
+use super::{FileChangeOperation, SafeResourceLocation};
 use crate::contract::{BoundedVec, RequiredText, SafeText};
 
 pub const MAX_WEB_SOURCES: usize = 16;
@@ -55,9 +57,9 @@ pub enum ToolDetail {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         deletions: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        diff_item_id: Option<ExternalId>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         preview_hunk: Option<SafeText<8192>>,
+        #[serde(default, skip_serializing_if = "BoundedVec::is_empty")]
+        original_resources: BoundedVec<SafeResourceLocation, COMMAND_RESOURCE_LIMIT>,
     },
     WebSearch {
         query: SafeText<512>,

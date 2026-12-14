@@ -227,8 +227,10 @@ impl StandardAcpTranslator {
         [
             ToolCategory::Read,
             ToolCategory::Edit,
+            ToolCategory::Create,
             ToolCategory::Delete,
             ToolCategory::Move,
+            ToolCategory::List,
             ToolCategory::Search,
             ToolCategory::Execute,
             ToolCategory::Fetch,

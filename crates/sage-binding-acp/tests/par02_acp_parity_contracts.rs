@@ -116,7 +116,12 @@ fn replay_fixture(
     all
 }
 
-fn assert_no_unavailable_file_locations(events: &[AdapterEvent], check_all_tools: bool) {
+fn assert_no_unavailable_file_locations(
+    events: &[AdapterEvent],
+    check_all_tools: bool,
+    min_diffs: usize,
+) {
+    let mut diff_count = 0usize;
     for ev in events {
         match ev {
             AdapterEvent::Item {
@@ -149,6 +154,7 @@ fn assert_no_unavailable_file_locations(events: &[AdapterEvent], check_all_tools
                 payload: NormalizedPayload::FileChangeDiff { resource, .. },
                 ..
             } => {
+                diff_count += 1;
                 assert!(
                     !matches!(resource, SafeResourceLocation::Unavailable { .. }),
                     "unexpected Unavailable diff resource: {resource:?}"
@@ -157,6 +163,10 @@ fn assert_no_unavailable_file_locations(events: &[AdapterEvent], check_all_tools
             _ => {}
         }
     }
+    assert!(
+        diff_count >= min_diffs,
+        "expected at least {min_diffs} FileChangeDiff events, observed {diff_count}"
+    );
 }
 
 #[test]
@@ -177,7 +187,7 @@ fn antigravity_acp_fixture_parity_contract() {
         r"D:\SageWork\harness-parity\sandbox-antigravity",
         temp.path(),
     );
-    assert_no_unavailable_file_locations(&events, true);
+    assert_no_unavailable_file_locations(&events, true, 2);
 
     let plans: Vec<_> = events
         .iter()
@@ -246,6 +256,29 @@ fn antigravity_acp_fixture_parity_contract() {
             && ex.mcp_server.as_deref().map(|s| s.as_str()) == Some("agent-desktop")
             && matches!(ex.detail.as_deref(), Some(ToolDetail::Mcp { tool, .. }) if tool.as_str() == "desktop_version")
     }));
+    let diffs: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            AdapterEvent::Item {
+                payload:
+                    NormalizedPayload::FileChangeDiff {
+                        resource,
+                        operation,
+                        ..
+                    },
+                ..
+            } => Some((resource, *operation)),
+            _ => None,
+        })
+        .collect();
+    assert!(diffs.iter().any(|(res, op)| {
+        *op == FileChangeOperation::Updated
+            && matches!(res, SafeResourceLocation::Resource { resource } if resource.relative_path.as_str() == "sample.py")
+    }));
+    assert!(diffs.iter().any(|(res, op)| {
+        *op == FileChangeOperation::Created
+            && matches!(res, SafeResourceLocation::Resource { resource } if resource.relative_path.as_str() == "hello.txt")
+    }));
     assert!(events.iter().any(|e| matches!(
         e,
         AdapterEvent::ChildThreadItem {
@@ -273,7 +306,7 @@ fn opencode_acp_fixture_parity_and_edge_contracts() {
         r"D:\SageWork\harness-parity\sandbox-opencode",
         temp.path(),
     );
-    assert_no_unavailable_file_locations(&events, false);
+    assert_no_unavailable_file_locations(&events, false, 2);
 
     let plans: Vec<_> = events
         .iter()
@@ -286,6 +319,7 @@ fn opencode_acp_fixture_parity_and_edge_contracts() {
         })
         .collect();
     assert_eq!(plans.len(), 2);
+    assert_eq!(plans[0].as_slice().len(), 3);
     assert!(
         plans[1]
             .as_slice()
@@ -345,72 +379,58 @@ fn opencode_acp_fixture_parity_and_edge_contracts() {
                 ..
             })
         )));
+    assert!(events.iter().any(|e| matches!(
+        e,
+        AdapterEvent::Item {
+            payload: NormalizedPayload::FileChangeDiff {
+                resource: SafeResourceLocation::Resource { resource },
+                operation: FileChangeOperation::Created,
+                ..
+            },
+            ..
+        } if resource.relative_path.as_str() == "hello.txt"
+    )));
     assert!(events.iter().any(|e| matches!(e, AdapterEvent::FilePair { old_text, new_text, .. } if old_text.is_empty() && new_text == "Hello, world!\n")));
     assert!(done.iter().any(|(c, ex, _)| *c == ToolCategory::WebSearch && matches!(ex.detail.as_deref(), Some(ToolDetail::WebSearch { sources, .. }) if sources.as_slice().first().is_some_and(|s| s.domain.as_str() == "mermaid.js.org"))));
     assert!(done.iter().any(|(c, ex, out)| *c == ToolCategory::Fetch && out.as_ref().is_some_and(|s| s.as_str().contains("Example Domain")) && matches!(ex.detail.as_deref(), Some(ToolDetail::WebFetch { url, content_type: Some(ct), .. }) if url.as_str() == "https://example.com" && ct.as_str().contains("text/html"))));
     assert!(events.iter().any(|e| matches!(e, AdapterEvent::ChildThreadItem { payload: NormalizedPayload::Collaboration { model: Some(m), .. }, .. } if m.as_str() == "big-pickle")));
     assert!(events.iter().any(|e| matches!(e, AdapterEvent::ChildLiveItem { role: Some(ChildTextRole::Assistant), payload: NormalizedPayload::Text { text, .. }, .. } if text.as_str() == "# Notes")));
 
-    // Synthetic regressions: R3 (unknown tool with query stays Other), R7 (list_dir->List, question/lsp->Other,
-    // MCP tool vs display_title, multi-file diff sum, unknown todowrite status, envelope exit code, cancelled).
+    // OpenCode-profile regressions: question/lsp/codesearch -> Other, unknown todowrite status -> Pending, cancelled state.
     let mapper = temp_mapper(temp.path());
-    let mut tr = StandardAcpTranslator::new(profile_for("antigravity").unwrap(), "s-edge").unwrap();
-    tr.begin_prompt("p1").unwrap();
-    let send = |tr: &mut StandardAcpTranslator, update: Value| {
+    let mut oc = StandardAcpTranslator::new(profile_for("opencode").unwrap(), "s-oc").unwrap();
+    oc.begin_prompt("p1").unwrap();
+    let send_oc = |tr: &mut StandardAcpTranslator, update: Value| {
         tr.translate_notification_value(
-            json!({"method":"session/update","params":{"sessionId":"s-edge","update":update}}),
+            json!({"method":"session/update","params":{"sessionId":"s-oc","update":update}}),
             &mapper,
         )
         .unwrap()
     };
     for (id, name, raw_in, expected) in [
         (
-            "e1",
-            "ToolSearch",
-            json!({"query":"select:Read"}),
-            ToolCategory::Other,
-        ),
-        (
-            "e2",
+            "oc1",
             "codesearch",
             json!({"query":"fn main"}),
             ToolCategory::Other,
         ),
-        ("e3", "list_dir", json!({}), ToolCategory::List),
-        ("e4", "question", json!({}), ToolCategory::Other),
-        ("e5", "lsp", json!({}), ToolCategory::Other),
+        ("oc2", "question", json!({}), ToolCategory::Other),
+        ("oc3", "lsp", json!({}), ToolCategory::Other),
     ] {
-        let evs = send(
-            &mut tr,
+        let evs = send_oc(
+            &mut oc,
             json!({"sessionUpdate":"tool_call","toolCallId":id,"name":name,"kind":"other","status":"completed","title":name,"rawInput":raw_in}),
         );
         assert!(evs.iter().any(|e| matches!(e, AdapterEvent::Item { payload: NormalizedPayload::ToolCall { category, .. }, .. } if *category == expected)), "{name} -> {expected:?}");
     }
-    let mcp_evs = send(
-        &mut tr,
-        json!({"sessionUpdate":"tool_call","toolCallId":"e-mcp","name":"call_mcp_tool","kind":"execute","status":"completed","title":"MCP Tool desktop_version","rawInput":{"ServerName":"agent-desktop","ToolName":"desktop_version","toolSummary":"Check desktop version"}}),
-    );
-    assert!(mcp_evs.iter().any(|e| matches!(e, AdapterEvent::Item { payload: NormalizedPayload::ToolCall { execution, .. }, .. } if matches!(execution.detail.as_deref(), Some(ToolDetail::Mcp { tool, display_title: Some(dt), .. }) if tool.as_str() == "desktop_version" && dt.as_str() == "Check desktop version"))));
-    let p1 = temp.path().join("sample.py").canonicalize().unwrap();
-    let p2 = temp.path().join("notes.md").canonicalize().unwrap();
-    let multi = send(
-        &mut tr,
-        json!({"sessionUpdate":"tool_call","toolCallId":"e-multi","name":"edit_file","kind":"edit","status":"completed","content":[{"type":"diff","path":p1.to_str().unwrap(),"oldText":"a\n","newText":"a\nb\nc\n"},{"type":"diff","path":p2.to_str().unwrap(),"oldText":"x\n","newText":"x\ny\n"}]}),
-    );
-    assert!(multi.iter().any(|e| matches!(e, AdapterEvent::Item { payload: NormalizedPayload::ToolCall { execution, .. }, .. } if matches!(execution.detail.as_deref(), Some(ToolDetail::FileChange { additions: Some(3), deletions: Some(0), .. })))));
-    let todo = send(
-        &mut tr,
-        json!({"sessionUpdate":"tool_call","toolCallId":"e-todo","title":"todowrite","kind":"other","status":"in_progress","rawInput":{"todos":[{"content":"Wait","status":"blocked"}]}}),
+    let todo = send_oc(
+        &mut oc,
+        json!({"sessionUpdate":"tool_call","toolCallId":"oc-todo","title":"todowrite","kind":"other","status":"in_progress","rawInput":{"todos":[{"content":"Wait","status":"blocked"}]}}),
     );
     assert!(todo.iter().any(|e| matches!(e, AdapterEvent::Item { payload: NormalizedPayload::PlanEntries { entries }, .. } if entries.as_slice().len() == 1 && entries.as_slice()[0].state == NormalizedPlanState::Pending)));
-    let env_cmd = send(
-        &mut tr,
-        json!({"sessionUpdate":"tool_call","toolCallId":"e-env","name":"run_command","kind":"execute","status":"completed","title":"echo hi","rawInput":{"CommandLine":"echo hi"},"rawOutput":{"output":"Command exited with code 0.\n\nCommand output:\nhi\n"}}),
-    );
-    assert!(env_cmd.iter().any(|e| matches!(e, AdapterEvent::Item { payload: NormalizedPayload::ToolCall { execution, .. }, .. } if execution.exit_code == Some(0))));
-    let cancel = send(
-        &mut tr,
-        json!({"sessionUpdate":"tool_call","toolCallId":"e-can","title":"bash","kind":"execute","status":"cancelled"}),
+    let cancel = send_oc(
+        &mut oc,
+        json!({"sessionUpdate":"tool_call","toolCallId":"oc-can","title":"bash","kind":"execute","status":"cancelled"}),
     );
     assert!(cancel.iter().any(|e| matches!(
         e,
@@ -419,4 +439,66 @@ fn opencode_acp_fixture_parity_and_edge_contracts() {
             ..
         }
     )));
+
+    // Antigravity-profile regressions: R3 (ToolSearch stays Other), list_dir under read/search/other -> List,
+    // MCP tool vs display_title, multi-file diff sum, move_file original_resources, envelope exit code.
+    let mut agy = StandardAcpTranslator::new(profile_for("antigravity").unwrap(), "s-agy").unwrap();
+    agy.begin_prompt("p1").unwrap();
+    let send_agy = |tr: &mut StandardAcpTranslator, update: Value| {
+        tr.translate_notification_value(
+            json!({"method":"session/update","params":{"sessionId":"s-agy","update":update}}),
+            &mapper,
+        )
+        .unwrap()
+    };
+    for (id, name, kind, raw_in, expected) in [
+        (
+            "a1",
+            "ToolSearch",
+            "other",
+            json!({"query":"select:Read"}),
+            ToolCategory::Other,
+        ),
+        ("a2", "list_dir", "other", json!({}), ToolCategory::List),
+        ("a3", "list_dir", "read", json!({}), ToolCategory::List),
+        ("a4", "list_dir", "search", json!({}), ToolCategory::List),
+    ] {
+        let evs = send_agy(
+            &mut agy,
+            json!({"sessionUpdate":"tool_call","toolCallId":id,"name":name,"kind":kind,"status":"completed","title":name,"rawInput":raw_in}),
+        );
+        assert!(evs.iter().any(|e| matches!(e, AdapterEvent::Item { payload: NormalizedPayload::ToolCall { category, .. }, .. } if *category == expected)), "{name}({kind}) -> {expected:?}");
+    }
+    let mcp_evs = send_agy(
+        &mut agy,
+        json!({"sessionUpdate":"tool_call","toolCallId":"a-mcp","name":"call_mcp_tool","kind":"execute","status":"completed","title":"MCP Tool desktop_version","rawInput":{"ServerName":"agent-desktop","ToolName":"desktop_version","toolSummary":"Check desktop version"}}),
+    );
+    assert!(mcp_evs.iter().any(|e| matches!(e, AdapterEvent::Item { payload: NormalizedPayload::ToolCall { execution, .. }, .. } if matches!(execution.detail.as_deref(), Some(ToolDetail::Mcp { tool, display_title: Some(dt), .. }) if tool.as_str() == "desktop_version" && dt.as_str() == "Check desktop version"))));
+    let p1 = temp.path().join("sample.py").canonicalize().unwrap();
+    let p2 = temp.path().join("notes.md").canonicalize().unwrap();
+    let multi = send_agy(
+        &mut agy,
+        json!({"sessionUpdate":"tool_call","toolCallId":"a-multi","name":"edit_file","kind":"edit","status":"completed","content":[{"type":"diff","path":p1.to_str().unwrap(),"oldText":"a\n","newText":"a\nb\nc\n"},{"type":"diff","path":p2.to_str().unwrap(),"oldText":"x\n","newText":"x\ny\n"}]}),
+    );
+    assert!(multi.iter().any(|e| matches!(e, AdapterEvent::Item { payload: NormalizedPayload::ToolCall { execution, .. }, .. } if matches!(execution.detail.as_deref(), Some(ToolDetail::FileChange { additions: Some(3), deletions: Some(0), .. })))));
+    let move_evs = send_agy(
+        &mut agy,
+        json!({"sessionUpdate":"tool_call","toolCallId":"a-move","name":"move_file","kind":"move","status":"completed","locations":[{"path":p2.to_str().unwrap()}],"rawInput":{"old_path":p1.to_str().unwrap(),"new_path":p2.to_str().unwrap()}}),
+    );
+    assert!(move_evs.iter().any(|e| matches!(
+        e,
+        AdapterEvent::Item {
+            payload: NormalizedPayload::ToolCall { category: ToolCategory::Move, execution, .. },
+            ..
+        } if matches!(
+            execution.detail.as_deref(),
+            Some(ToolDetail::FileChange { original_resources, .. })
+                if original_resources.as_slice().iter().any(|l| matches!(l, SafeResourceLocation::Resource { resource } if resource.relative_path.as_str() == "sample.py"))
+        )
+    )));
+    let env_cmd = send_agy(
+        &mut agy,
+        json!({"sessionUpdate":"tool_call","toolCallId":"a-env","name":"run_command","kind":"execute","status":"completed","title":"echo hi","rawInput":{"CommandLine":"echo hi"},"rawOutput":{"output":"Command exited with code 0.\n\nCommand output:\nhi\n"}}),
+    );
+    assert!(env_cmd.iter().any(|e| matches!(e, AdapterEvent::Item { payload: NormalizedPayload::ToolCall { execution, .. }, .. } if execution.exit_code == Some(0))));
 }
