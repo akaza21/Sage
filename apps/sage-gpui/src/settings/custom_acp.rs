@@ -1,4 +1,4 @@
-//! `Custom ACP Agents` section inside Settings -> Harnesses (up to 4 custom stdio ACP agents)
+//! `Custom Agents` section inside Settings -> Harnesses (up to 4 custom stdio agents)
 //! with unified Linear multi-row card layout, Edit support, and multiline arg editing.
 
 use gpui::{

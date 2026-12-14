@@ -12,8 +12,8 @@ use sage_workbench_store::EditorValue;
 use super::TerminalDock;
 use super::ansi::{SCROLLBACK_HISTORY, TermDimensions};
 use super::events::{
-    TerminalEventListener, TerminalUiEvent, admit_osc52_clipboard_write, friendly_shell_name,
-    scan_osc7_cwd,
+    Osc7Scanner, TerminalEventListener, TerminalUiEvent, admit_osc52_clipboard_write,
+    friendly_shell_name,
 };
 use super::is_terminal_visible_in_ui;
 use super::pty::{
@@ -26,6 +26,7 @@ pub(super) struct TerminalTab {
     pub(super) shell_title: Option<String>,
     pub(super) custom_title: Option<String>,
     pub(super) cwd: Option<PathBuf>,
+    pub(super) osc7: Osc7Scanner,
     pub(super) pty: PtyClient,
     pub(super) term: Term<TerminalEventListener>,
     pub(super) listener: TerminalEventListener,
@@ -226,7 +227,7 @@ impl TerminalDock {
                             match chunk {
                                 PtyChunk::Bytes(bytes) => {
                                     got_bytes = true;
-                                    if let Some(cwd) = scan_osc7_cwd(&bytes) {
+                                    if let Some(cwd) = tab.osc7.push(&bytes) {
                                         tab.cwd = Some(cwd);
                                     }
                                     tab.parser.advance(&mut tab.term, &bytes);
@@ -293,6 +294,7 @@ impl TerminalDock {
                 shell_title: None,
                 custom_title: None,
                 cwd: None,
+                osc7: Osc7Scanner::default(),
                 pty,
                 term,
                 listener,

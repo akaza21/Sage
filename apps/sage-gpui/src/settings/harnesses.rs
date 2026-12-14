@@ -1,7 +1,7 @@
 //! Linear `AI & agents` / `Local Agents` style Harnesses section for `SettingsView`:
 //! top `Local Agents` summary card (ready count, wizard/refresh actions, default agent selector,
 //! CLI update check) + unified grouped multi-row Linear cards (`Installed Agents`,
-//! `Needs Setup or Sign-In`, `Not Installed`, `Custom ACP Agents`).
+//! `Needs Setup or Sign-In`, `Not Installed`, `Custom Agents`).
 
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString,

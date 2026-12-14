@@ -89,30 +89,80 @@ pub fn normalize_shell_title(raw: &str) -> Option<String> {
     Some(cleaned)
 }
 
+const MAX_OSC7_TAIL_BYTES: usize = 4096;
+
+/// Stateful chunk-spanning OSC 7 (`ESC ] 7 ; file://host/path BEL|ST`) scanner (`A6`).
+/// Preserves incomplete trailing escape sequences across PTY reads while bounding memory to 4 KiB.
+#[derive(Default)]
+pub struct Osc7Scanner {
+    tail: Vec<u8>,
+}
+
+impl Osc7Scanner {
+    pub fn push(&mut self, chunk: &[u8]) -> Option<PathBuf> {
+        let mut buf = std::mem::take(&mut self.tail);
+        buf.extend_from_slice(chunk);
+        let (latest, keep_from) = scan_osc7_buffer(&buf);
+        if let Some(start) = keep_from {
+            let rem = &buf[start..];
+            if rem.len() <= MAX_OSC7_TAIL_BYTES {
+                self.tail.extend_from_slice(rem);
+            }
+        }
+        latest
+    }
+}
+
 /// Extracts the most recent OSC 7 working directory (`ESC ] 7 ; file://host/path BEL|ST`) from a
-/// PTY byte stream, rejecting UNC paths (`A6`).
+/// single PTY byte slice, rejecting UNC paths (`A6`).
 pub fn scan_osc7_cwd(bytes: &[u8]) -> Option<PathBuf> {
-    let prefix = b"\x1b]7;";
+    scan_osc7_buffer(bytes).0
+}
+
+fn scan_osc7_buffer(bytes: &[u8]) -> (Option<PathBuf>, Option<usize>) {
+    const PREFIX: &[u8] = b"\x1b]7;";
     let mut latest: Option<PathBuf> = None;
     let mut i = 0;
-    while i + prefix.len() < bytes.len() {
-        if &bytes[i..i + prefix.len()] != prefix {
-            i += 1;
+    while i < bytes.len() {
+        let Some(rel) = bytes[i..].iter().position(|&b| b == 0x1b) else {
+            return (latest, None);
+        };
+        let esc = i + rel;
+        let rem = &bytes[esc..];
+        if rem.len() < PREFIX.len() {
+            if PREFIX.starts_with(rem) {
+                return (latest, Some(esc));
+            }
+            i = esc + 1;
             continue;
         }
-        let start = i + prefix.len();
+        if !rem.starts_with(PREFIX) {
+            i = esc + 1;
+            continue;
+        }
+        let start = esc + PREFIX.len();
         let mut end = start;
+        let mut term_len = 0usize;
         while end < bytes.len() {
             if bytes[end] == 0x07 {
+                term_len = 1;
                 break;
             }
-            if bytes[end] == 0x1b && end + 1 < bytes.len() && bytes[end + 1] == b'\\' {
-                break;
+            if bytes[end] == 0x1b {
+                if end + 1 == bytes.len() {
+                    return (latest, Some(esc));
+                }
+                if bytes[end + 1] == b'\\' {
+                    term_len = 2;
+                    break;
+                }
             }
             end += 1;
         }
-        if end < bytes.len()
-            && end > start
+        if term_len == 0 {
+            return (latest, Some(esc));
+        }
+        if end > start
             && let Ok(raw_uri) = std::str::from_utf8(&bytes[start..end])
             && let Ok(parsed) = url::Url::parse(raw_uri.trim())
             && parsed.scheme() == "file"
@@ -123,9 +173,9 @@ pub fn scan_osc7_cwd(bytes: &[u8]) -> Option<PathBuf> {
                 latest = Some(path);
             }
         }
-        i = end + 1;
+        i = end + term_len;
     }
-    latest
+    (latest, None)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

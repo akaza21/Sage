@@ -59,7 +59,6 @@ pub(super) fn render_tab_strip(
     );
 
     let show_follow = s.right_pane_tabs.len() > 1 || s.split_chats.is_some();
-    let is_split = s.split_chats.is_some();
     let has_open_tabs = !s.right_pane_tabs.is_empty();
     let tips = right_pane_toolbar_tooltips(expanded, follow);
     let term_headers = pane.terminal_dock.read(cx).visible_tab_headers();
@@ -143,26 +142,24 @@ pub(super) fn render_tab_strip(
                     }),
             )
         })
-        .when(!is_split, |bar| {
-            bar.child(
-                Button::new("rp-expand-toggle")
-                    .ghost()
-                    .xsmall()
-                    .compact()
-                    .icon(if expanded {
-                        IconName::Minimize
-                    } else {
-                        IconName::Maximize
-                    })
-                    .tooltip(tips.expand)
-                    .on_click(move |_, _, cx| {
-                        exp_st.update(cx, |st, cx| {
-                            let next_expanded = !st.right_pane_expanded;
-                            st.set_right_pane(st.right_pane_open, next_expanded, cx);
-                        });
-                    }),
-            )
-        })
+        .child(
+            Button::new("rp-expand-toggle")
+                .ghost()
+                .xsmall()
+                .compact()
+                .icon(if expanded {
+                    IconName::Minimize
+                } else {
+                    IconName::Maximize
+                })
+                .tooltip(tips.expand)
+                .on_click(move |_, _, cx| {
+                    exp_st.update(cx, |st, cx| {
+                        let next_expanded = !st.right_pane_expanded;
+                        st.set_right_pane(st.right_pane_open, next_expanded, cx);
+                    });
+                }),
+        )
         .child(
             Button::new("rp-drawer-close")
                 .ghost()

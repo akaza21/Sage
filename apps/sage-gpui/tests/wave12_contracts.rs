@@ -255,7 +255,7 @@ fn s86_find_counts_unmounted_markdown_via_text_view_state_and_prunes_dead_keys(
     });
     assert!(cache.len() <= MAX_FIND_PARSE_CACHE);
 
-    // Part B: prune_dead_scope prunes dead item keys from RenderedFindRegistry in O(n).
+    // Part B: RenderedFindRegistry automatically prunes dead item keys during periodic registrations.
     cx.update(|cx| {
         RenderedFindRegistry::clear_scope(scope, cx);
         let dropped = cx.new(|cx| TextViewState::markdown("ephemeral", cx));
@@ -267,12 +267,20 @@ fn s86_find_counts_unmounted_markdown_via_text_view_state_and_prunes_dead_keys(
     cx.run_until_parked();
     cx.update(|cx| {
         let alive = cx.new(|cx| TextViewState::markdown("live", cx));
-        RenderedFindRegistry::register_view(scope, "live-item", 0, alive.downgrade(), false, cx);
-        RenderedFindRegistry::prune_dead_scope(scope, cx);
+        for _ in 0..64 {
+            RenderedFindRegistry::register_view(
+                scope,
+                "live-item",
+                0,
+                alive.downgrade(),
+                false,
+                cx,
+            );
+        }
         assert_eq!(
             RenderedFindRegistry::scope_entry_count(scope, cx),
             1,
-            "dead item key must be pruned from the scope"
+            "dead item key must be pruned automatically from the scope"
         );
         assert!(RenderedFindRegistry::views_for_item(scope, "dead-item", cx).is_empty());
         assert_eq!(

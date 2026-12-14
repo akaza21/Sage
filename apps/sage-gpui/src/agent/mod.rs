@@ -46,6 +46,7 @@ use self::error_banner::{TurnErrorBannerProps, render_turn_error_banner};
 use self::right_pane::AgentRightPane;
 pub use self::right_pane::artifact_model as artifact_surface;
 pub(crate) use self::right_pane::collect_chat_artifacts;
+pub use self::right_pane::is_safe_external_open_path;
 use self::sidebar::AgentSidebar;
 pub use self::sidebar::{
     InboxBucketStabilizer, InboxStatusBucket, classify_chat_bucket, equalizer_bar_frames,

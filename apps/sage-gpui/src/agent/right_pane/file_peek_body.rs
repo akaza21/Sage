@@ -25,7 +25,7 @@ use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 
 use super::artifact_model::hash_artifact_text;
 use super::file_peek_menus::{
-    is_executable_or_script_path, trigger_external_open, trigger_reveal_in_folder,
+    is_safe_external_open_path, trigger_external_open, trigger_reveal_in_folder,
 };
 use super::{AgentRightPane, LoadedImagePeek, notice_row, split_path};
 
@@ -264,25 +264,25 @@ pub(super) fn render_unpreviewable_card(
                         .child(reason.to_owned()),
                 )
                 .child({
-                    let dangerous = is_executable_or_script_path(&res.relative_path);
+                    let safe_open = is_safe_external_open_path(&res.relative_path);
                     Button::new("rp-file-unpreviewable-ext")
                         .primary()
                         .small()
-                        .icon(if dangerous {
-                            IconName::FolderOpen
-                        } else {
+                        .icon(if safe_open {
                             IconName::ExternalLink
-                        })
-                        .label(if dangerous {
-                            "Reveal in folder"
                         } else {
+                            IconName::FolderOpen
+                        })
+                        .label(if safe_open {
                             "Open externally"
+                        } else {
+                            "Reveal in folder"
                         })
                         .on_click(move |_, _, cx| {
-                            if dangerous {
-                                trigger_reveal_in_folder(&st, &res_ext, cx);
-                            } else {
+                            if safe_open {
                                 trigger_external_open(&st, &res_ext, cx);
+                            } else {
+                                trigger_reveal_in_folder(&st, &res_ext, cx);
                             }
                         })
                 }),

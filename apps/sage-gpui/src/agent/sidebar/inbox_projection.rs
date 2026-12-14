@@ -3,6 +3,9 @@
 
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
+
+const ATTENTION_FADE_MS: u64 = 240;
 
 use sage_domain::harness::{HarnessBrand, HarnessDefinition};
 use sage_domain::project::{AgentRailChat, ProjectListItem};
@@ -116,13 +119,17 @@ pub fn classify_chat_bucket(
     }
 }
 
-/// Pins visible Inbox chat status buckets while the pointer hovers the list so clicking
-/// a row updates its active/unread state immediately without jumping rows under the cursor.
+/// Pins visible Inbox chat status buckets and row order while the pointer hovers the list so
+/// live updates never jump or reorder rows under the cursor (`S-110`). Newly attention-needing
+/// rows break in with a short fade-in window.
 #[derive(Debug, Default, Clone)]
 pub struct InboxBucketStabilizer {
     hovered: bool,
     pinned: HashMap<String, InboxStatusBucket>,
     last_rendered: HashMap<String, InboxStatusBucket>,
+    pinned_order: HashMap<String, usize>,
+    last_order: HashMap<String, usize>,
+    recent_attention: HashMap<String, Instant>,
 }
 
 impl InboxBucketStabilizer {
@@ -131,7 +138,7 @@ impl InboxBucketStabilizer {
     }
 
     /// Updates pointer hover state over the Inbox list; returns `true` when leaving hover
-    /// cleared pinned buckets and requires a regroup render.
+    /// cleared pinned buckets/order and requires a regroup render.
     pub fn set_hovered(&mut self, hovered: bool) -> bool {
         if self.hovered == hovered {
             return false;
@@ -139,27 +146,65 @@ impl InboxBucketStabilizer {
         self.hovered = hovered;
         if hovered {
             self.pinned = self.last_rendered.clone();
+            self.pinned_order = self.last_order.clone();
             false
         } else {
-            let had_pins = !self.pinned.is_empty();
+            let had_pins = !self.pinned.is_empty() || !self.pinned_order.is_empty();
             self.pinned.clear();
+            self.pinned_order.clear();
             had_pins
         }
     }
 
     pub fn reset(&mut self) -> bool {
-        let changed = self.hovered || !self.pinned.is_empty();
+        let changed = self.hovered || !self.pinned.is_empty() || !self.pinned_order.is_empty();
         self.hovered = false;
         self.pinned.clear();
+        self.pinned_order.clear();
+        self.recent_attention.clear();
         changed
     }
 
     pub fn clear_pins(&mut self) {
         self.pinned.clear();
+        self.pinned_order.clear();
     }
 
     pub fn invalidate_chat(&mut self, chat_id: &str) {
+        let now = Instant::now();
+        self.recent_attention.retain(|_, ts| {
+            now.saturating_duration_since(*ts) < Duration::from_millis(ATTENTION_FADE_MS * 2)
+        });
         self.pinned.remove(chat_id);
+        self.pinned_order.remove(chat_id);
+        self.recent_attention.insert(chat_id.to_owned(), now);
+    }
+
+    pub fn is_attention_fading(&self, chat_id: &str) -> bool {
+        self.recent_attention
+            .get(chat_id)
+            .is_some_and(|ts| ts.elapsed() < Duration::from_millis(ATTENTION_FADE_MS))
+    }
+
+    /// Preserves the hovered row order across live `updated_at` ticks while letting newly
+    /// attention-needing rows insert cleanly at the top (`S-110`).
+    pub fn stabilize_order<T>(&mut self, entries: &mut [T], id_of: impl Fn(&T) -> &str) {
+        if self.hovered && !self.pinned_order.is_empty() {
+            entries.sort_by_key(|entry| {
+                let id = id_of(entry);
+                if let Some(&pos) = self.pinned_order.get(id) {
+                    (1u8, pos)
+                } else if self.is_attention_fading(id) {
+                    (0u8, 0)
+                } else {
+                    (2u8, usize::MAX)
+                }
+            });
+        }
+        self.last_order.clear();
+        for (idx, entry) in entries.iter().enumerate() {
+            self.last_order.insert(id_of(entry).to_owned(), idx);
+        }
     }
 
     pub fn resolve(&mut self, chat_id: &str, live_bucket: InboxStatusBucket) -> InboxStatusBucket {
@@ -174,8 +219,10 @@ impl InboxBucketStabilizer {
 
     pub fn retain_visible(&mut self, visible_ids: &HashSet<String>) {
         self.last_rendered.retain(|id, _| visible_ids.contains(id));
+        self.last_order.retain(|id, _| visible_ids.contains(id));
         if self.hovered {
             self.pinned.retain(|id, _| visible_ids.contains(id));
+            self.pinned_order.retain(|id, _| visible_ids.contains(id));
         }
     }
 }

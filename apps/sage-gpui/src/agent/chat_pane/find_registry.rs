@@ -86,13 +86,6 @@ impl RenderedFindRegistry {
         Self::ensure(cx).invalidators.insert(scope, callback);
     }
 
-    /// Prunes dead weak references in `scope` and drops empty item keys in O(n) (`S-102`, `S-113`).
-    pub fn prune_dead_scope(scope: SelectionScope, cx: &mut App) {
-        if cx.has_global::<Self>() {
-            Self::prune_scope_in_place(cx.global_mut::<Self>(), scope);
-        }
-    }
-
     fn prune_scope_in_place(reg: &mut Self, scope: SelectionScope) {
         reg.views.retain(|(sc, _), list| {
             if *sc == scope {

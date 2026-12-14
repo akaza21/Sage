@@ -206,6 +206,8 @@ impl AgentSidebar {
         }
         self.inbox_buckets.retain_visible(&visible_ids);
         sort_inbox_entries(&mut entries, sort_by, &self.chat_created_at);
+        self.inbox_buckets
+            .stabilize_order(&mut entries, |(_, chat)| chat.id.as_str());
         entries.truncate(MAX_RAIL_CHATS);
         if entries.is_empty() && active_draft.is_none() {
             return list.child(render_inbox_empty_state(
@@ -389,6 +391,20 @@ impl AgentSidebar {
             show_timestamps: params.show_timestamps,
             now_ms: params.now_ms,
         };
-        self.render_chat_row(chat, false, &row_ctx, palette, cx)
+        let row_el = self.render_chat_row(chat, false, &row_ctx, palette, cx);
+        if self.inbox_buckets.is_attention_fading(&chat.id) {
+            use gpui::{Animation, AnimationExt as _, ease_out_quint};
+            div()
+                .child(row_el)
+                .with_animation(
+                    SharedString::from(format!("inb-attn-fade-{}", chat.id)),
+                    Animation::new(std::time::Duration::from_millis(220))
+                        .with_easing(ease_out_quint()),
+                    |el, delta| el.opacity(0.2 + 0.8 * delta),
+                )
+                .into_any_element()
+        } else {
+            row_el
+        }
     }
 }

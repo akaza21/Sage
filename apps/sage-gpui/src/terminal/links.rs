@@ -123,7 +123,7 @@ fn parse_workspace_path_token(raw: &str) -> Option<TerminalLinkTarget> {
     let stripped = normalized.strip_prefix("./").unwrap_or(&normalized);
     if stripped.is_empty()
         || stripped.starts_with('/')
-        || stripped.contains("..")
+        || stripped.split('/').any(|seg| seg == "..")
         || stripped.as_bytes().get(1) == Some(&b':')
     {
         return None;
@@ -182,7 +182,7 @@ pub fn resolve_relative_path_with_cwd(
         let joined = rel_cwd.join(relative);
         let norm = joined.to_string_lossy().replace('\\', "/");
         let clean = norm.trim_start_matches("./");
-        if !clean.is_empty() && !clean.contains("..") {
+        if !clean.is_empty() && !clean.split('/').any(|seg| seg == "..") {
             candidates.push(clean.to_owned());
         }
     }

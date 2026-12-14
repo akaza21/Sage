@@ -135,18 +135,19 @@ impl TerminalDock {
         cx.notify();
     }
 
+    /// Max-wait 120ms coalesced refresh so continuous PTY output never starves Find updates (`A6`).
     pub(super) fn schedule_find_refresh(&mut self, cx: &mut Context<Self>) {
-        if !self.find_open {
+        if !self.find_open || self.find_refresh_pending {
             return;
         }
-        self.find_refresh_gen = self.find_refresh_gen.wrapping_add(1);
-        let epoch = self.find_refresh_gen;
+        self.find_refresh_pending = true;
         cx.spawn(async move |weak, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(120))
                 .await;
             let _ = weak.update(cx, |this, cx| {
-                if this.find_open && this.find_refresh_gen == epoch {
+                this.find_refresh_pending = false;
+                if this.find_open {
                     this.refresh_find_matches(false, cx);
                 }
             });

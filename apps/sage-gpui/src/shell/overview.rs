@@ -2,7 +2,7 @@
 //!
 //! Dynamically driven by real thread state:
 //! 1. Agent-owned vertical `Tasks` stepper pinned at top (no manual `Steer plan` button)
-//! 2. Quick surfaces & Host (`Changes`, `Files`, `Terminal`, `Host (Local · <Device>)`)
+//! 2. Quick surfaces (`Changes`, `Files`, `Terminal`)
 //! 3. `Subagents` (clickable -> read-only subagent transcript)
 //! 4. `Background Tasks`
 //! 5. `Artifacts`

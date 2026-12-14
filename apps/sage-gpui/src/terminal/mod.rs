@@ -26,7 +26,7 @@ use std::time::Instant;
 
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, IntoElement, Pixels, Point, Render, Size,
-    Subscription, Window, px,
+    Subscription, Task, Window, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use sage_domain::chat::WorkbenchWindowMode;
@@ -86,13 +86,15 @@ pub struct TerminalDock {
     pub(super) viewport_rows: u16,
     pub(super) viewport_geom: Rc<Cell<ViewportGeometry>>,
     pub(super) selecting: bool,
+    pub(super) drag_select_pos: Option<Point<Pixels>>,
+    pub(super) autoscroll_task: Option<Task<()>>,
     pub(super) context_menu_pos: Option<Point<Pixels>>,
     pub(super) pending_paste: Option<String>,
     pub(super) find_open: bool,
     pub(super) find_input: Entity<InputState>,
     pub(super) find_matches: Vec<TerminalFindMatch>,
     pub(super) find_active_idx: usize,
-    pub(super) find_refresh_gen: u64,
+    pub(super) find_refresh_pending: bool,
     pub(super) pending_find_focus: bool,
     pub(super) renaming_tab: Option<usize>,
     pub(super) rename_input: Entity<InputState>,
@@ -156,6 +158,8 @@ impl TerminalDock {
         let blur_sub = cx.on_blur(&focus_handle, window, |this, _, cx| {
             this.terminal_focused = false;
             this.selecting = false;
+            this.drag_select_pos = None;
+            this.autoscroll_task = None;
             cx.notify();
         });
         let state_sub = cx.observe(&state, |this, state, cx| {
@@ -251,13 +255,15 @@ impl TerminalDock {
             viewport_rows: DEFAULT_ROWS,
             viewport_geom: Rc::new(Cell::new(ViewportGeometry::default())),
             selecting: false,
+            drag_select_pos: None,
+            autoscroll_task: None,
             context_menu_pos: None,
             pending_paste: None,
             find_open: false,
             find_input,
             find_matches: Vec::new(),
             find_active_idx: 0,
-            find_refresh_gen: 0,
+            find_refresh_pending: false,
             pending_find_focus: false,
             renaming_tab: None,
             rename_input,

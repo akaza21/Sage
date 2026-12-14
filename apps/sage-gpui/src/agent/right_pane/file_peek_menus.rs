@@ -12,52 +12,112 @@ use crate::theme::SagePalette;
 
 use super::AgentRightPane;
 
-/// Returns `true` for executable or script extensions that must NOT be launched directly by a
-/// one-click "Open externally" action (`A4` / S1).
-pub(super) fn is_executable_or_script_path(path: &str) -> bool {
-    let Some(ext) = path.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()) else {
+/// Fail-closed allow-list of non-executable document, media, config, and source-code extensions
+/// permitted for one-click "Open externally" (`A4` / `A5`). Everything else — including scripts,
+/// executables, macro-enabled Office files (`.docm`/`.xlsm`/`.pptm`), installers (`.appx`/`.msix`),
+/// `.py`/`.pyw`/`.dll`/`.url`/`.jar`/`.scr`/`.com`/`.hta`/`.wsf`/`.reg`, unknown extensions, and
+/// extension-less files — falls back to "Reveal in folder".
+pub fn is_safe_external_open_path(path: &str) -> bool {
+    let file_name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    let Some((stem, ext)) = file_name.rsplit_once('.') else {
         return false;
     };
+    if stem.is_empty() {
+        return false;
+    }
     matches!(
-        ext.as_str(),
-        "exe"
-            | "bat"
-            | "cmd"
-            | "ps1"
-            | "psm1"
-            | "psd1"
-            | "msi"
-            | "msp"
-            | "lnk"
-            | "vbs"
-            | "vbe"
-            | "js"
-            | "jse"
-            | "mjs"
-            | "cjs"
-            | "wsf"
-            | "wsh"
-            | "sh"
-            | "bash"
-            | "zsh"
-            | "com"
-            | "scr"
-            | "pif"
-            | "hta"
-            | "jar"
-            | "reg"
-            | "msc"
-            | "app"
-            | "command"
-            | "dll"
-            | "cpl"
-            | "dmg"
-            | "pkg"
-            | "appimage"
-            | "run"
-            | "py"
-            | "rb"
-            | "pl"
+        ext.to_ascii_lowercase().as_str(),
+        "txt"
+            | "md"
+            | "markdown"
+            | "mdx"
+            | "rst"
+            | "adoc"
+            | "log"
+            | "csv"
+            | "tsv"
+            | "json"
+            | "jsonc"
+            | "jsonl"
+            | "yaml"
+            | "yml"
+            | "toml"
+            | "ini"
+            | "cfg"
+            | "conf"
+            | "xml"
+            | "css"
+            | "scss"
+            | "less"
+            | "sql"
+            | "graphql"
+            | "gql"
+            | "proto"
+            | "rs"
+            | "go"
+            | "c"
+            | "h"
+            | "cc"
+            | "cpp"
+            | "hpp"
+            | "cxx"
+            | "java"
+            | "kt"
+            | "kts"
+            | "swift"
+            | "cs"
+            | "fs"
+            | "ts"
+            | "tsx"
+            | "jsx"
+            | "vue"
+            | "svelte"
+            | "dart"
+            | "zig"
+            | "nim"
+            | "lua"
+            | "ex"
+            | "exs"
+            | "erl"
+            | "hs"
+            | "ml"
+            | "clj"
+            | "scala"
+            | "r"
+            | "tf"
+            | "hcl"
+            | "nix"
+            | "lock"
+            | "diff"
+            | "patch"
+            | "pdf"
+            | "png"
+            | "jpg"
+            | "jpeg"
+            | "gif"
+            | "webp"
+            | "bmp"
+            | "ico"
+            | "avif"
+            | "tif"
+            | "tiff"
+            | "mp3"
+            | "wav"
+            | "ogg"
+            | "flac"
+            | "m4a"
+            | "mp4"
+            | "webm"
+            | "mov"
+            | "mkv"
+            | "docx"
+            | "xlsx"
+            | "pptx"
+            | "odt"
+            | "ods"
+            | "odp"
+            | "rtf"
+            | "epub"
     )
 }
 
@@ -268,7 +328,7 @@ pub(super) fn render_open_menu(
                 ),
         )
         .child({
-            let dangerous = is_executable_or_script_path(&res.relative_path);
+            let safe_open = is_safe_external_open_path(&res.relative_path);
             h_flex()
                 .id("rp-file-open-external")
                 .h(px(28.0))
@@ -283,17 +343,17 @@ pub(super) fn render_open_menu(
                         this.file_open_menu = false;
                         cx.notify();
                     });
-                    if dangerous {
-                        trigger_reveal_in_folder(&st_ext, &res_ext, cx);
-                    } else {
+                    if safe_open {
                         trigger_external_open(&st_ext, &res_ext, cx);
+                    } else {
+                        trigger_reveal_in_folder(&st_ext, &res_ext, cx);
                     }
                 })
                 .child(
-                    Icon::new(if dangerous {
-                        IconName::FolderOpen
-                    } else {
+                    Icon::new(if safe_open {
                         IconName::ExternalLink
+                    } else {
+                        IconName::FolderOpen
                     })
                     .size(px(13.0))
                     .text_color(p.text_muted),
@@ -302,10 +362,10 @@ pub(super) fn render_open_menu(
                     div()
                         .text_size(px(12.0))
                         .text_color(p.text_primary)
-                        .child(if dangerous {
-                            "Reveal in folder"
-                        } else {
+                        .child(if safe_open {
                             "Open externally"
+                        } else {
+                            "Reveal in folder"
                         }),
                 )
         })

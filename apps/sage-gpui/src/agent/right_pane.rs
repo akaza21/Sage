@@ -47,6 +47,7 @@ use crate::terminal::TerminalDock;
 
 pub(crate) use self::artifacts::collect_artifacts as collect_chat_artifacts;
 use self::changes::ChangeScope;
+pub use self::file_peek_menus::is_safe_external_open_path;
 use self::loaders::{drop_cached_file_image, empty_state, icon_btn, notice_row, split_path};
 use self::popovers::RightPopover;
 
@@ -354,18 +355,17 @@ impl Render for AgentRightPane {
                 file_peek::render_file_peek(self, s.right_pane_file.as_ref(), &palette, cx)
             }
             RightPaneLens::NewTab => new_tab::render_new_tab(self, s, &palette, cx),
-            RightPaneLens::Preview => self
-                .browser
-                .clone()
-                .map(|b| {
+            RightPaneLens::Preview => self.browser.clone().map_or_else(
+                || div().into_any_element(),
+                |b| {
                     div()
                         .flex_1()
                         .min_h_0()
                         .size_full()
                         .child(b)
                         .into_any_element()
-                })
-                .unwrap_or_else(|| div().into_any_element()),
+                },
+            ),
             RightPaneLens::Artifacts => artifact_render::render_artifacts(self, &palette, cx),
             RightPaneLens::Terminal => div()
                 .flex_1()

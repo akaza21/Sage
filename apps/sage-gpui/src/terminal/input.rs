@@ -130,6 +130,57 @@ impl TerminalDock {
         cx.notify();
     }
 
+    fn drag_autoscroll_delta(&self, pos: Point<Pixels>) -> i32 {
+        let (_, raw_y) = self.viewport_local_point(pos);
+        let vp_h = f32::from(self.viewport_geom.get().size.height);
+        if raw_y < VIEWPORT_PAD_Y {
+            1
+        } else if vp_h > VIEWPORT_PAD_Y * 2.0 && raw_y > vp_h - VIEWPORT_PAD_Y {
+            -1
+        } else {
+            0
+        }
+    }
+
+    fn start_autoscroll_loop(&mut self, cx: &mut Context<Self>) {
+        if self.autoscroll_task.is_some() {
+            return;
+        }
+        self.autoscroll_task = Some(cx.spawn(async move |weak, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(50))
+                    .await;
+                let keep = weak
+                    .update(cx, |this, cx| {
+                        let Some(pos) = this.drag_select_pos.filter(|_| this.selecting) else {
+                            this.autoscroll_task = None;
+                            return false;
+                        };
+                        let delta = this.drag_autoscroll_delta(pos);
+                        if delta == 0 {
+                            this.autoscroll_task = None;
+                            return false;
+                        }
+                        if let Some(tab) = this.active_tab_mut() {
+                            tab.term.scroll_display(Scroll::Delta(delta));
+                        }
+                        if let Some((pt, side, _, _)) = this.grid_coords_for_position(pos)
+                            && let Some(tab) = this.active_tab_mut()
+                        {
+                            update_selection(&mut tab.term, pt, side);
+                        }
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep {
+                    break;
+                }
+            }
+        }));
+    }
+
     pub(super) fn on_mouse_move(
         &mut self,
         event: &MouseMoveEvent,
@@ -139,21 +190,19 @@ impl TerminalDock {
         if self.selecting {
             if event.pressed_button != Some(MouseButton::Left) {
                 self.selecting = false;
+                self.drag_select_pos = None;
+                self.autoscroll_task = None;
                 return;
             }
-            let (_, raw_y) = self.viewport_local_point(event.position);
-            let vp_h = f32::from(self.viewport_geom.get().size.height);
-            let auto_scroll = if raw_y < VIEWPORT_PAD_Y {
-                1
-            } else if vp_h > VIEWPORT_PAD_Y * 2.0 && raw_y > vp_h - VIEWPORT_PAD_Y {
-                -1
+            self.drag_select_pos = Some(event.position);
+            let auto_scroll = self.drag_autoscroll_delta(event.position);
+            if auto_scroll != 0 {
+                if let Some(tab) = self.active_tab_mut() {
+                    tab.term.scroll_display(Scroll::Delta(auto_scroll));
+                }
+                self.start_autoscroll_loop(cx);
             } else {
-                0
-            };
-            if auto_scroll != 0
-                && let Some(tab) = self.active_tab_mut()
-            {
-                tab.term.scroll_display(Scroll::Delta(auto_scroll));
+                self.autoscroll_task = None;
             }
             if let Some((pt, side, _, _)) = self.grid_coords_for_position(event.position)
                 && let Some(tab) = self.active_tab_mut()
@@ -215,6 +264,8 @@ impl TerminalDock {
     ) {
         if button == MouseButton::Left && self.selecting {
             self.selecting = false;
+            self.drag_select_pos = None;
+            self.autoscroll_task = None;
             if let Some(tab) = self.active_tab_mut()
                 && is_selection_empty(&tab.term)
             {
