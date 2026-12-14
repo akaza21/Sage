@@ -58,6 +58,7 @@ pub fn compute_restored_scroll_y(
 #[derive(Default)]
 pub(super) struct ResizeScrollTracker {
     last_width_px: f32,
+    last_window_w_px: f32,
     anchor: Option<ResizeScrollAnchor>,
     restore_pending: bool,
     scroll_child_count: usize,
@@ -66,6 +67,7 @@ pub(super) struct ResizeScrollTracker {
 impl ResizeScrollTracker {
     pub(super) fn clear(&mut self) {
         self.last_width_px = 0.0;
+        self.last_window_w_px = 0.0;
         self.anchor = None;
         self.restore_pending = false;
         self.scroll_child_count = 0;
@@ -123,13 +125,18 @@ impl ResizeScrollTracker {
         let vp = scroll_handle.bounds();
         let cur_w = f32::from(vp.size.width);
         let cur_h = f32::from(vp.size.height);
+        let win_w = f32::from(window.viewport_size().width);
         if cur_w <= 1.0 || cur_h <= 1.0 {
             return;
         }
-        let width_changed = self.last_width_px > 1.0
+        let pane_changed = self.last_width_px > 1.0
             && (cur_w - self.last_width_px).abs() > WIDTH_CHANGE_EPSILON_PX;
+        let win_changed = self.last_window_w_px > 1.0
+            && (win_w - self.last_window_w_px).abs() > WIDTH_CHANGE_EPSILON_PX;
+        let width_changed = pane_changed || win_changed;
         if is_following_bottom {
             self.last_width_px = cur_w;
+            self.last_window_w_px = win_w;
             self.anchor = None;
             self.restore_pending = false;
             if width_changed {
@@ -143,6 +150,7 @@ impl ResizeScrollTracker {
         }
         if width_changed {
             self.last_width_px = cur_w;
+            self.last_window_w_px = win_w;
             if let Some(anchor) = self.anchor.clone() {
                 self.restore_pending = true;
                 schedule_anchor_restore(
@@ -155,10 +163,14 @@ impl ResizeScrollTracker {
             }
             return;
         }
+        self.last_window_w_px = win_w;
         self.capture_if_stable(scroll_handle, slot_tag, false, cx);
     }
 
-    pub(super) fn finish_restore(&mut self) {
+    pub(super) fn finish_restore(&mut self, settled_pane_w: f32) {
+        if settled_pane_w > 1.0 {
+            self.last_width_px = settled_pane_w;
+        }
         self.restore_pending = false;
     }
 }
@@ -279,10 +291,14 @@ fn schedule_anchor_restore(
             }
             let _ = pane.update(cx, |this, _: &mut Context<ChatPane>| {
                 this.follow_bottom.sync_offset((-next_y).max(0.0));
-                this.resize_anchor.finish_restore();
+                this.resize_anchor
+                    .finish_restore(f32::from(handle.bounds().size.width));
             });
         } else {
-            let _ = pane.update(cx, |this, _| this.resize_anchor.finish_restore());
+            let _ = pane.update(cx, |this, _| {
+                this.resize_anchor
+                    .finish_restore(f32::from(handle.bounds().size.width));
+            });
         }
     });
 }

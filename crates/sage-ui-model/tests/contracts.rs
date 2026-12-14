@@ -290,6 +290,7 @@ fn access_split_and_rail_status_contracts() {
                 sign_in,
                 background,
                 interrupted_on_close,
+                terminal_reason: None,
             },
         );
         let r = project_chat_rail_status(ts.as_ref());
