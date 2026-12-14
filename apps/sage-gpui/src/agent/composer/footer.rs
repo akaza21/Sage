@@ -14,9 +14,57 @@ use super::pill::access_mode_icon;
 use super::{ComposerPopover, ComposerView};
 use crate::theme::SagePalette;
 
+/// Resolved footer geometry for wide single-pane vs compact/split composer docks.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FooterLayoutSpec {
+    pub show_work_in_prefix: bool,
+    pub row_px: f32,
+    pub row_gap: f32,
+    pub pill_px: f32,
+    pub pill_gap: f32,
+    pub icon_px: f32,
+    pub device_max_w: f32,
+    pub project_max_w: f32,
+    pub branch_max_w: f32,
+    pub access_max_w: f32,
+}
+
+/// Computes composer footer spacing; hides the redundant `"Work in"` prefix and tightens pill
+/// geometry whenever 2 chats are split side-by-side or the pane is narrow.
+pub const fn resolve_footer_layout(narrow: bool, split_active: bool) -> FooterLayoutSpec {
+    if narrow || split_active {
+        FooterLayoutSpec {
+            show_work_in_prefix: false,
+            row_px: 2.0,
+            row_gap: 4.0,
+            pill_px: 6.0,
+            pill_gap: 3.5,
+            icon_px: 12.0,
+            device_max_w: 84.0,
+            project_max_w: 112.0,
+            branch_max_w: 112.0,
+            access_max_w: 144.0,
+        }
+    } else {
+        FooterLayoutSpec {
+            show_work_in_prefix: true,
+            row_px: 4.0,
+            row_gap: 5.0,
+            pill_px: 8.0,
+            pill_gap: 5.0,
+            icon_px: 13.0,
+            device_max_w: 120.0,
+            project_max_w: 160.0,
+            branch_max_w: 140.0,
+            access_max_w: 176.0,
+        }
+    }
+}
+
 pub(super) struct FooterProps<'a> {
     pub slot_tag: &'a str,
     pub narrow: bool,
+    pub split_active: bool,
     pub device_name: &'a str,
     pub has_project: bool,
     pub project_name: &'a str,
@@ -33,6 +81,7 @@ pub(super) fn render_composer_footer(
     palette: &SagePalette,
 ) -> impl IntoElement + use<> {
     let slot_tag = props.slot_tag;
+    let layout = resolve_footer_layout(props.narrow, props.split_active);
     let hover = palette.row_hover;
     let pill_bg = palette.row_hover.opacity(0.65);
     let is_full_access = props.access_mode == SessionAccessMode::FullAccess;
@@ -67,13 +116,14 @@ pub(super) fn render_composer_footer(
     h_flex()
         .h(px(34.0))
         .pt(px(5.0))
-        .px(px(4.0))
-        .gap(px(5.0))
+        .px(px(layout.row_px))
+        .gap(px(layout.row_gap))
         .items_center()
-        .when(!props.narrow, |row| {
+        .when(layout.show_work_in_prefix, |row| {
             row.child(
                 div()
                     .mr(px(1.0))
+                    .flex_shrink_0()
                     .text_size(px(11.5))
                     .text_color(palette.text_dim)
                     .child("Work in"),
@@ -85,8 +135,8 @@ pub(super) fn render_composer_footer(
                 .h(px(25.0))
                 .min_w_0()
                 .flex_shrink(1.0)
-                .px(px(8.0))
-                .gap(px(5.0))
+                .px(px(layout.pill_px))
+                .gap(px(layout.pill_gap))
                 .items_center()
                 .rounded_full()
                 .bg(pill_bg)
@@ -101,12 +151,14 @@ pub(super) fn render_composer_footer(
                 })
                 .child(
                     Icon::new(AssetIcon::Laptop)
-                        .size(px(13.0))
+                        .size(px(layout.icon_px))
+                        .flex_shrink_0()
                         .text_color(palette.text_muted),
                 )
                 .child(
                     div()
-                        .max_w(px(120.0))
+                        .min_w_0()
+                        .max_w(px(layout.device_max_w))
                         .truncate()
                         .text_size(px(11.5))
                         .text_color(palette.text_body)
@@ -119,8 +171,8 @@ pub(super) fn render_composer_footer(
                 .h(px(25.0))
                 .min_w_0()
                 .flex_shrink(1.0)
-                .px(px(8.0))
-                .gap(px(5.0))
+                .px(px(layout.pill_px))
+                .gap(px(layout.pill_gap))
                 .items_center()
                 .rounded_full()
                 .bg(pill_bg)
@@ -133,16 +185,20 @@ pub(super) fn render_composer_footer(
                         c.toggle_popover(ComposerPopover::Project, win, cx);
                     });
                 })
-                .child(Icon::new(IconName::Folder).size(px(13.0)).text_color(
-                    if props.has_project {
-                        palette.text_muted
-                    } else {
-                        palette.text_dim
-                    },
-                ))
+                .child(
+                    Icon::new(IconName::Folder)
+                        .size(px(layout.icon_px))
+                        .flex_shrink_0()
+                        .text_color(if props.has_project {
+                            palette.text_muted
+                        } else {
+                            palette.text_dim
+                        }),
+                )
                 .child(
                     div()
-                        .max_w(px(160.0))
+                        .min_w_0()
+                        .max_w(px(layout.project_max_w))
                         .truncate()
                         .text_size(px(11.5))
                         .text_color(if props.has_project {
@@ -161,8 +217,8 @@ pub(super) fn render_composer_footer(
                         .h(px(25.0))
                         .min_w_0()
                         .flex_shrink(1.0)
-                        .px(px(8.0))
-                        .gap(px(5.0))
+                        .px(px(layout.pill_px))
+                        .gap(px(layout.pill_gap))
                         .items_center()
                         .rounded_full()
                         .bg(pill_bg)
@@ -177,12 +233,14 @@ pub(super) fn render_composer_footer(
                         })
                         .child(
                             Icon::new(AssetIcon::GitBranch)
-                                .size(px(13.0))
+                                .size(px(layout.icon_px))
+                                .flex_shrink_0()
                                 .text_color(palette.text_muted),
                         )
                         .child(
                             div()
-                                .max_w(px(140.0))
+                                .min_w_0()
+                                .max_w(px(layout.branch_max_w))
                                 .truncate()
                                 .text_size(px(11.5))
                                 .text_color(palette.text_body)
@@ -191,16 +249,16 @@ pub(super) fn render_composer_footer(
                 )
             })
         })
-        .child(div().flex_1())
+        .child(div().flex_1().min_w_0())
         .child(
             h_flex()
                 .id(SharedString::from(format!("comp-foot-access-{slot_tag}")))
                 .h(px(25.0))
                 .min_w_0()
-                .flex_shrink(1.0)
-                .max_w(px(176.0))
-                .px(px(8.0))
-                .gap(px(5.0))
+                .flex_shrink(0.35)
+                .max_w(px(layout.access_max_w))
+                .px(px(layout.pill_px))
+                .gap(px(layout.pill_gap))
                 .items_center()
                 .rounded_full()
                 .bg(pill_bg)
@@ -223,7 +281,8 @@ pub(super) fn render_composer_footer(
                 })
                 .child(
                     Icon::new(access_mode_icon(props.access_mode))
-                        .size(px(13.0))
+                        .size(px(layout.icon_px))
+                        .flex_shrink_0()
                         .text_color(acc_icon_color),
                 )
                 .child(
@@ -237,6 +296,7 @@ pub(super) fn render_composer_footer(
                 .child(
                     Icon::new(IconName::ChevronDown)
                         .size(px(10.0))
+                        .flex_shrink_0()
                         .text_color(palette.text_dim),
                 ),
         )

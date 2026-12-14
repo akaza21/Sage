@@ -40,6 +40,7 @@ use super::{ChatSlot, resolve_slot_chat_id};
 use crate::runtime::SlashCommandEntry;
 use crate::state::{DRAFT_CHAT_KEY, WorkbenchState};
 
+pub use self::footer::{FooterLayoutSpec, resolve_footer_layout};
 pub use self::inline_popovers::ranked_slash_entries;
 pub use self::model_flyouts::composer_bar_harnesses;
 pub(in crate::agent) use self::project_menu::render_hero_project_popover;

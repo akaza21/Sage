@@ -2,6 +2,7 @@
 //! plus harness-agnostic feedback dispatch, copy, reset, and safe workspace persistence.
 
 use gpui::{ClipboardItem, Context};
+use sage_acp_protocol::lifecycle::TurnState;
 use sage_acp_store::{ItemContent, PlanEntryState, TextRole};
 
 use sage_core::time::now_millis;
@@ -55,13 +56,28 @@ fn new_artifact(
     }
 }
 
-/// Collects the newest `MAX_ARTIFACTS` chat artifacts ordered newest-first (`page.turns` is
-/// newest-first; `turn_num` counts chronologically from 1 for the oldest turn).
+fn is_aborted_turn_state(state: TurnState) -> bool {
+    matches!(
+        state,
+        TurnState::Cancelled | TurnState::Failed | TurnState::Cancelling | TurnState::Interrupted
+    )
+}
+
+/// Collects the newest `MAX_ARTIFACTS` explicit chat artifacts ordered newest-first
+/// (`page.turns` is newest-first; `turn_num` counts chronologically from 1 for the oldest turn).
+///
+/// Only explicit structured artifacts (`ItemContent::Plan`, Mermaid/SVG diagrams, and
+/// `ItemContent::ExtensionMessage`) are extracted from completed/active turns; ordinary assistant
+/// replies (even with Markdown headings or code blocks) and stopped/failed turns are never
+/// scraped into synthetic `"Doc"` artifacts.
 pub(crate) fn collect_artifacts(loaded: &LoadedChat) -> Vec<ChatArtifact> {
     let mut out = Vec::new();
     let turns = loaded.page.turns.as_slice();
     let total_turns = turns.len();
     'turns: for (t_idx, turn) in turns.iter().enumerate() {
+        if is_aborted_turn_state(turn.state) || turn.terminal_reason.is_some() {
+            continue;
+        }
         let turn_num = total_turns.saturating_sub(t_idx);
         for item in turn.items.as_slice().iter().rev() {
             if out.len() >= MAX_ARTIFACTS {
@@ -92,21 +108,16 @@ pub(crate) fn collect_artifacts(loaded: &LoadedChat) -> Vec<ChatArtifact> {
                     text,
                 } => {
                     let raw = text.as_str();
+                    if !(raw.contains("```") || raw.contains("<svg")) {
+                        continue;
+                    }
                     let mut diagrams: Vec<(&'static str, String)> = Vec::new();
-                    let mut has_prose = false;
-                    if raw.contains("```") || raw.contains("<svg") {
-                        for seg in split_mermaid_blocks(raw) {
-                            match seg {
-                                MarkdownSegment::Mermaid(src) => diagrams.push(("mermaid", src)),
-                                MarkdownSegment::Svg(src) => diagrams.push(("svg", src)),
-                                MarkdownSegment::Prose(p_txt) if !p_txt.trim().is_empty() => {
-                                    has_prose = true;
-                                }
-                                MarkdownSegment::Prose(_) => {}
-                            }
+                    for seg in split_mermaid_blocks(raw) {
+                        match seg {
+                            MarkdownSegment::Mermaid(src) => diagrams.push(("mermaid", src)),
+                            MarkdownSegment::Svg(src) => diagrams.push(("svg", src)),
+                            MarkdownSegment::Prose(_) => {}
                         }
-                    } else {
-                        has_prose = !raw.trim().is_empty();
                     }
                     for (idx, (lang, src)) in diagrams.iter().enumerate().rev() {
                         if out.len() >= MAX_ARTIFACTS {
@@ -124,34 +135,6 @@ pub(crate) fn collect_artifacts(loaded: &LoadedChat) -> Vec<ChatArtifact> {
                             )
                         };
                         out.push(new_artifact(id, title, "Diagram", lang, src.clone()));
-                    }
-                    let has_heading = raw.lines().any(|l| {
-                        l.starts_with("# ") || l.starts_with("## ") || l.starts_with("### ")
-                    });
-                    let has_code_fence = raw.lines().any(|l| {
-                        let t = l.trim_start();
-                        t.starts_with("```") && !t.starts_with("```mermaid")
-                    });
-                    if (has_heading || has_code_fence)
-                        && (diagrams.is_empty() || has_prose)
-                        && out.len() < MAX_ARTIFACTS
-                    {
-                        let title = raw
-                            .lines()
-                            .find(|l| !l.trim().is_empty())
-                            .map(|l| l.trim().trim_start_matches('#').trim())
-                            .filter(|l| !l.is_empty())
-                            .unwrap_or("Markdown response")
-                            .chars()
-                            .take(48)
-                            .collect();
-                        out.push(new_artifact(
-                            item.id.as_str().to_owned(),
-                            title,
-                            "Doc",
-                            "markdown",
-                            raw.to_owned(),
-                        ));
                     }
                 }
                 ItemContent::ExtensionMessage { label, text, .. } => {

@@ -72,10 +72,12 @@ fn record_to_chat_artifact(record: &ArtifactRecord) -> ChatArtifact {
     let summary =
         (!record.summary.summary.trim().is_empty()).then(|| record.summary.summary.clone());
     let latest = u32::try_from(record.summary.version.max(1)).unwrap_or(1);
-    let version = u32::try_from(record.requested_version.max(1)).unwrap_or(latest);
     let version_count = u32::try_from(record.versions.len())
         .unwrap_or(latest)
         .max(latest);
+    let version = u32::try_from(record.requested_version.max(1))
+        .unwrap_or(latest)
+        .clamp(1, version_count);
     ChatArtifact {
         id: record.summary.id.clone(),
         title: record.summary.title.clone(),
@@ -143,8 +145,12 @@ impl AgentRightPane {
                 .spawn(async move {
                     let summaries = runtime.list_chat_artifacts(&pid_bg, &cid_bg).ok()?;
                     let mut artifacts = Vec::with_capacity(summaries.len().min(MAX_ARTIFACTS));
+                    let mut seen_ids = HashSet::with_capacity(summaries.len().min(MAX_ARTIFACTS));
                     let mut annotations: Vec<ArtifactAnnotation> = Vec::new();
                     for summary in summaries.into_iter().take(MAX_ARTIFACTS) {
+                        if !seen_ids.insert(summary.id.clone()) {
+                            continue;
+                        }
                         if let Ok(record) =
                             runtime.read_artifact_with_versions(&pid_bg, &cid_bg, &summary.id, None)
                         {
@@ -249,6 +255,16 @@ impl AgentRightPane {
                 if pane.db_artifacts.version_requested.as_ref() == Some(&v_key) {
                     pane.db_artifacts.version_requested = None;
                 }
+                let still_active = {
+                    let s = pane.state.read(cx);
+                    s.active_project
+                        .as_ref()
+                        .is_some_and(|p| p.id == project_id)
+                        && s.active_chat_id.as_deref() == Some(chat_id.as_str())
+                };
+                if !still_active {
+                    return;
+                }
                 if let Some((content, summary)) = loaded {
                     pane.db_artifacts
                         .db_versions
@@ -289,6 +305,8 @@ impl AgentRightPane {
                 .map(|art| {
                     if sel_id == Some(art.id.as_str())
                         && let Some(ver) = sel_ver
+                        && ver >= 1
+                        && ver <= art.version_count
                         && let Some((content, summary)) =
                             self.db_artifacts.db_versions.get(&(art.id.clone(), ver))
                     {

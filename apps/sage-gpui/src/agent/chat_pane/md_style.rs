@@ -4,22 +4,26 @@
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClipboardItem, ElementId, Entity, FontFallbacks,
-    InteractiveElement as _, IntoElement as _, Overflow, ParentElement as _, Pixels, ScrollHandle,
-    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled as _, Subscription,
-    Window, div, hsla, point, prelude::FluentBuilder as _, px,
+    Hsla, InteractiveElement as _, IntoElement as _, Overflow, ParentElement as _, Pixels,
+    ScrollHandle, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled as _,
+    Subscription, Window, div, hsla, point, prelude::FluentBuilder as _, px,
 };
 use gpui_component::text::{RangeHighlight, RenderedText, TextView, TextViewState, TextViewStyle};
-use gpui_component::{ActiveTheme as _, Icon, IconName, h_flex};
+use gpui_component::{ActiveTheme as _, Icon, IconName, Theme, h_flex};
 
 use super::md_plain::find_case_insensitive_ranges;
 use super::md_preprocess::preprocess_chat_markdown;
 
 #[cfg(windows)]
-const CODE_BLOCK_MONO_FONT: &str = "Cascadia Mono";
+pub(super) const CODE_BLOCK_MONO_FONT: &str = "Cascadia Mono";
 #[cfg(not(windows))]
-const CODE_BLOCK_MONO_FONT: &str = "JetBrains Mono";
+pub(super) const CODE_BLOCK_MONO_FONT: &str = "JetBrains Mono";
 
-fn code_block_font_fallbacks() -> FontFallbacks {
+/// Top padding reserved inside fenced code blocks so the top-right language/Copy pill
+/// (`top: 8px`, height `~28px`) never collides with or covers line 1 of code.
+pub const CODE_BLOCK_TOP_CLEARANCE_PX: f32 = 42.0;
+
+pub(super) fn code_block_font_fallbacks() -> FontFallbacks {
     #[cfg(windows)]
     let list = vec![
         "Consolas".to_owned(),
@@ -35,13 +39,37 @@ fn code_block_font_fallbacks() -> FontFallbacks {
     FontFallbacks::from_fonts(list)
 }
 
+/// Theme-aware opaque pill palette for the top-right code-block corner (lang + Copy).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CodeBlockCornerColors {
+    pub bg: Hsla,
+    pub border: Hsla,
+    pub hover_bg: Hsla,
+    pub fg: Hsla,
+    pub fg_hover: Hsla,
+}
+
+pub fn code_block_corner_colors(theme: &Theme) -> CodeBlockCornerColors {
+    let mut bg = theme.background;
+    bg.a = 1.0;
+    CodeBlockCornerColors {
+        bg,
+        border: theme.ring,
+        hover_bg: theme.secondary_hover,
+        fg: theme.muted_foreground,
+        fg_hover: theme.foreground,
+    }
+}
+
 /// Builds the shared `TextViewStyle` for chat transcripts and Markdown artifacts:
-/// - Fenced code blocks never wrap (`whitespace_nowrap` + `overflow_x: scroll`) and use a
-///   consistent non-ligature monospace stack covering box-drawing and math glyphs (`≤`, `─`, `│`).
+/// - Fenced code blocks never wrap (`whitespace_nowrap` + `overflow_x: scroll`), reserve top
+///   clearance for the top-right Copy pill (`CODE_BLOCK_TOP_CLEARANCE_PX`), and use a consistent
+///   non-ligature monospace stack covering box-drawing and math glyphs (`≤`, `─`, `│`).
 /// - Tables scroll horizontally (`overflow_x: scroll`) with a cell floor so inline code tokens
 ///   like `--permission-prompt-tool stdio` never crush mid-token.
-pub(super) fn chat_text_view_style() -> TextViewStyle {
+pub fn chat_text_view_style() -> TextViewStyle {
     let mut code_block = StyleRefinement::default()
+        .pt(px(CODE_BLOCK_TOP_CLEARANCE_PX))
         .font_family(CODE_BLOCK_MONO_FONT)
         .whitespace_nowrap();
     code_block.text.font_fallbacks = Some(code_block_font_fallbacks());
@@ -58,7 +86,8 @@ pub(super) fn chat_text_view_style() -> TextViewStyle {
         .table_cell(table_cell)
 }
 
-/// Renders the quiet top-right language label + Copy button on fenced code blocks.
+/// Renders the quiet top-right language label + Copy button on fenced code blocks inside an
+/// opaque surface pill so long or scrolled code lines never bleed behind the controls.
 /// Supplying `code_block_actions` also gives `gpui-base`'s `CodeBlock` a stateful `ElementId`,
 /// enabling native horizontal scrolling for wide lines and ASCII diagrams.
 pub(super) fn render_code_block_corner(
@@ -66,30 +95,36 @@ pub(super) fn render_code_block_corner(
     code: SharedString,
     cx: &App,
 ) -> AnyElement {
-    let theme = cx.theme();
-    let muted = theme.muted_foreground;
-    let hover_bg = theme.secondary;
+    let colors = code_block_corner_colors(cx.theme());
+    let lang = lang.filter(|l| !l.trim().is_empty());
+    let has_lang = lang.is_some();
     h_flex()
         .items_center()
-        .gap(px(6.0))
-        .px(px(6.0))
+        .gap(px(4.0))
+        .pl(if has_lang { px(8.0) } else { px(2.0) })
+        .pr(px(2.0))
         .py(px(2.0))
-        .when_some(lang.filter(|l| !l.trim().is_empty()), |row, label| {
-            row.child(div().text_size(px(11.0)).text_color(muted).child(label))
+        .rounded(px(6.0))
+        .bg(colors.bg)
+        .border_1()
+        .border_color(colors.border)
+        .when_some(lang, |row, label| {
+            row.child(div().text_size(px(11.0)).text_color(colors.fg).child(label))
         })
         .child(
             h_flex()
                 .id("copy-code-block")
                 .size(px(22.0))
-                .rounded(px(5.0))
+                .rounded(px(4.5))
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .hover(move |s| s.bg(hover_bg))
+                .text_color(colors.fg)
+                .hover(move |s| s.bg(colors.hover_bg).text_color(colors.fg_hover))
                 .on_click(move |_, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(code.to_string()));
                 })
-                .child(Icon::new(IconName::Copy).size(px(11.5)).text_color(muted)),
+                .child(Icon::new(IconName::Copy).size(px(11.5))),
         )
         .into_any_element()
 }

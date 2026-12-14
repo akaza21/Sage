@@ -16,11 +16,25 @@
 //! 6. Attachment filename store persists across restarts (bounded to 512 entries) and the per-pane
 //!    cache serves repeat renders without re-decoding or re-hashing (S-48, S-60).
 //! 7. Harness switch preserves supported access modes and emits a notice on fallback (S-06, S-64).
+//! 8. Fenced code blocks reserve top clearance and an opaque theme-aware pill behind the Copy
+//!    corner (S-66).
+//! 9. Fallback artifact collection skips ordinary heading/code replies and stopped/failed turns,
+//!    keeping only explicit Plans, Mermaid/SVG diagrams, and ExtensionMessages (S-67).
+//! 10. User bubble fenced code blocks strip ` ``` ` delimiters, handle clamped unclosed fences,
+//!     and preserve Find occurrence counts across segments (S-70); split composer footer drops
+//!     `"Work in"` and tightens pill spacing.
 
+use gpui::{AbsoluteLength, DefiniteLength, Overflow, TestAppContext, px};
+use gpui_component::ActiveTheme as _;
 use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode as M};
-use sage_acp_protocol::contract::SafeText;
-use sage_acp_protocol::lifecycle::{TurnState, TurnTerminalReason};
-use sage_acp_store::{PlanEntry, PlanEntryState, TurnTerminalReasonProjection};
+use sage_acp_protocol::contract::{
+    BoundedVec, EntityRevision, RuntimeEpoch, SafeText, SageAgentSessionId, SageItemId, SageTurnId,
+};
+use sage_acp_protocol::lifecycle::{ItemLifecycle, TurnState, TurnTerminalReason};
+use sage_acp_store::{
+    ItemContent, ItemOrigin, ItemProjection, PlanEntry, PlanEntryState, TextRole, TurnProjection,
+    TurnTerminalReasonProjection,
+};
 use sage_gpui::agent::error_format::{
     TurnErrorSeverity, format_turn_error, should_render_turn_terminal_banner,
 };
@@ -30,8 +44,20 @@ use sage_gpui::agent::selectable_md::{
 };
 use sage_gpui::agent::transcript_format::{
     AttachmentNameCache, AttachmentNameStore, MAX_REMEMBERED_IMAGE_NAMES, PlanProceedGate,
-    build_plan_proceed_prompt, resolve_harness_switch_access_mode, should_show_plan_proceed,
+    build_plan_proceed_prompt, clamp_prompt_preview, resolve_harness_switch_access_mode,
+    should_show_plan_proceed,
 };
+use sage_gpui::agent::{
+    CODE_BLOCK_TOP_CLEARANCE_PX, UserBubbleSegment, chat_text_view_style, code_block_corner_colors,
+    parse_user_bubble_segments, resolve_footer_layout,
+};
+use sage_gpui::editor::collect_chat_artifact_summaries;
+use sage_gpui::runtime::BackendRuntime;
+use sage_gpui::state::LoadedChat;
+use sage_gpui::theme::apply_sage_theme;
+use sage_ui_model::ChatViewModelCache;
+use sage_workbench_store::UiTheme;
+use uuid::Uuid;
 
 #[test]
 fn pi_oauth_node_stack_trace_formats_calmly_as_auth_required() {
@@ -337,4 +363,269 @@ fn harness_switch_preserves_supported_access_mode_and_notifies_on_fallback() {
             .as_deref()
             .is_some_and(|n| n.contains("Workspace edits") && n.contains("Codex"))
     );
+}
+
+#[gpui::test]
+fn code_block_copy_pill_reserves_top_clearance_and_opaque_surface(cx: &mut TestAppContext) {
+    cx.update(gpui_component::init);
+
+    let style = chat_text_view_style();
+    assert_eq!(style.code_block.overflow.x, Some(Overflow::Scroll));
+    let Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(top_pad))) =
+        style.code_block.padding.top
+    else {
+        panic!(
+            "expected explicit pixel top clearance on code_block, got {:?}",
+            style.code_block.padding.top
+        );
+    };
+    assert_eq!(top_pad, px(CODE_BLOCK_TOP_CLEARANCE_PX));
+    assert!(f32::from(top_pad) >= 38.0);
+
+    for ui_theme in [UiTheme::Dark, UiTheme::Light] {
+        cx.update(|cx| {
+            apply_sage_theme(ui_theme, None, cx);
+            let colors = code_block_corner_colors(cx.theme());
+            assert_eq!(colors.bg.a, 1.0, "pill bg must be opaque for {ui_theme:?}");
+            assert_ne!(
+                colors.hover_bg, colors.bg,
+                "hover must contrast with pill bg"
+            );
+            assert_ne!(
+                colors.border, colors.bg,
+                "border must contrast with pill bg"
+            );
+        });
+    }
+}
+
+#[test]
+fn artifacts_ignore_ordinary_replies_and_aborted_turns_while_keeping_explicit_artifacts() {
+    let base = std::env::temp_dir().join(format!("sage-s67-art-{}", Uuid::new_v4()));
+    let profile = base.join("profile");
+    let repo = base.join("repo");
+    std::fs::create_dir_all(&profile).unwrap();
+    std::fs::create_dir_all(&repo).unwrap();
+    let runtime = BackendRuntime::open_in(profile).expect("open runtime");
+    let snap = runtime.create_project(&repo).expect("create project");
+    let project = snap.project.expect("active project");
+    let chat_id = runtime.create_chat(&project.id).expect("create chat");
+    let template = runtime
+        .load_chat_page(&project.id, &chat_id)
+        .expect("load empty page");
+
+    let pid = template.project_id.clone();
+    let cid = template.chat_id.clone();
+    let sid = SageAgentSessionId::parse(Uuid::new_v4().to_string()).unwrap();
+    let tid = SageTurnId::parse(Uuid::new_v4().to_string()).unwrap();
+    let make_item = |ordinal: u64, content: ItemContent| ItemProjection {
+        id: SageItemId::parse(Uuid::new_v4().to_string()).unwrap(),
+        project_id: pid.clone(),
+        chat_id: cid.clone(),
+        session_id: sid.clone(),
+        turn_id: tid.clone(),
+        runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+        ordinal,
+        origin: ItemOrigin::Primary,
+        activity_id: None,
+        lifecycle: ItemLifecycle::Completed,
+        revision: EntityRevision::new(1).unwrap(),
+        created_at: 1,
+        updated_at: 1,
+        terminal_at: Some(1),
+        tool_state: None,
+        content,
+    };
+    let make_turn =
+        |state: TurnState, reason: Option<TurnTerminalReason>, items: Vec<ItemProjection>| {
+            TurnProjection {
+                conversation_target: true,
+                attached_context: Vec::new(),
+                session_action: None,
+                command: None,
+                id: tid.clone(),
+                session_id: sid.clone(),
+                runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+                ordinal: 1,
+                state,
+                revision: EntityRevision::new(1).unwrap(),
+                created_at: 1,
+                updated_at: 1,
+                terminal_at: Some(1),
+                usage: None,
+                terminal_reason: reason.map(|kind| TurnTerminalReasonProjection {
+                    kind,
+                    message: None,
+                    remediation: None,
+                    resets_at_ms: None,
+                }),
+                items: BoundedVec::new("items", items).unwrap(),
+                activities: BoundedVec::new("activities", Vec::new()).unwrap(),
+                browser_operations: BoundedVec::new("browser_operations", Vec::new()).unwrap(),
+                browser_operations_collapsed: 0,
+                session_activities: Vec::new(),
+            }
+        };
+    let loaded_from = |turns: Vec<TurnProjection>| {
+        let mut page = template.clone();
+        page.turns = BoundedVec::new("turns", turns).unwrap();
+        let mut cache = ChatViewModelCache::new();
+        let view = cache.apply_page(&page).clone();
+        LoadedChat { page, cache, view }
+    };
+
+    // Ordinary completed replies with headings + non-mermaid code fences -> ZERO artifacts.
+    let ordinary = loaded_from(vec![make_turn(
+        TurnState::Completed,
+        None,
+        vec![make_item(
+            1,
+            ItemContent::Text {
+                role: TextRole::Assistant,
+                text: SafeText::new(
+                    "text",
+                    "# Summary\n\nHere is a snippet:\n\n```rust\nfn main() {}\n```\n",
+                )
+                .unwrap(),
+            },
+        )],
+    )]);
+    assert!(collect_chat_artifact_summaries(&ordinary).is_empty());
+
+    // Stopped / cancelled / failed / interrupted turns -> ZERO artifacts even with Plan/Mermaid.
+    let mermaid_text = || ItemContent::Text {
+        role: TextRole::Assistant,
+        text: SafeText::new("text", "```mermaid\nflowchart TD\n  A --> B\n```").unwrap(),
+    };
+    for (state, reason) in [
+        (TurnState::Cancelled, None),
+        (TurnState::Failed, None),
+        (TurnState::Cancelling, None),
+        (TurnState::Interrupted, None),
+        (
+            TurnState::Completed,
+            Some(TurnTerminalReason::CancelledByUser),
+        ),
+    ] {
+        let aborted = loaded_from(vec![make_turn(
+            state,
+            reason,
+            vec![make_item(1, mermaid_text())],
+        )]);
+        assert!(
+            collect_chat_artifact_summaries(&aborted).is_empty(),
+            "aborted turn ({state:?}, {reason:?}) must not produce artifacts"
+        );
+    }
+
+    // Completed explicit Plan, Mermaid, SVG, and ExtensionMessage ARE collected (never "Doc").
+    let plan = ItemContent::Plan {
+        entries: BoundedVec::new(
+            "entries",
+            vec![PlanEntry {
+                label: SafeText::new("label", "Ship fix").unwrap(),
+                state: PlanEntryState::Completed,
+            }],
+        )
+        .unwrap(),
+    };
+    let svg = ItemContent::Text {
+        role: TextRole::Assistant,
+        text: SafeText::new(
+            "text",
+            "## Diagram\n\n<svg viewBox=\"0 0 10 10\"><rect width=\"10\" height=\"10\"/></svg>",
+        )
+        .unwrap(),
+    };
+    let ext = ItemContent::ExtensionMessage {
+        label: SafeText::new("label", "Audit Note").unwrap(),
+        text: SafeText::new("text", "Detailed extension note").unwrap(),
+        details: None,
+    };
+    let explicit = loaded_from(vec![make_turn(
+        TurnState::Completed,
+        None,
+        vec![
+            make_item(1, plan),
+            make_item(2, mermaid_text()),
+            make_item(3, svg),
+            make_item(4, ext),
+        ],
+    )]);
+    let kinds: Vec<&'static str> = collect_chat_artifact_summaries(&explicit)
+        .into_iter()
+        .map(|(_, k)| k)
+        .collect();
+    assert_eq!(kinds, vec!["Note", "Diagram", "Diagram", "Plan"]);
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn user_bubble_segments_strip_fences_handle_unclosed_clamps_and_align_find_offsets() {
+    // Plain prose and inline triple-backtick spans stay Prose.
+    assert_eq!(
+        parse_user_bubble_segments("Hello\nRun ```cargo test``` now"),
+        vec![UserBubbleSegment::Prose(
+            "Hello\nRun ```cargo test``` now".to_owned()
+        )]
+    );
+
+    // Fenced ASCII box diagram strips ``` delimiters and keeps exact box-drawing alignment.
+    let prompt = "Check box:\n\n```text\n+-----+\n| OK! |\n+-----+\n```\n\nStill ok?";
+    let segs = parse_user_bubble_segments(prompt);
+    assert_eq!(
+        segs,
+        vec![
+            UserBubbleSegment::Prose("Check box:".to_owned()),
+            UserBubbleSegment::CodeBlock {
+                lang: Some("text".to_owned()),
+                code: "+-----+\n| OK! |\n+-----+".to_owned(),
+            },
+            UserBubbleSegment::Prose("Still ok?".to_owned()),
+        ]
+    );
+    // Find match count across rendered segments matches raw text 1-to-1.
+    let seg_matches: usize = segs
+        .iter()
+        .map(|seg| match seg {
+            UserBubbleSegment::Prose(s) => find_case_insensitive_ranges(s, "ok").len(),
+            UserBubbleSegment::CodeBlock { lang, code } => {
+                lang.as_deref()
+                    .map_or(0, |l| find_case_insensitive_ranges(l, "ok").len())
+                    + find_case_insensitive_ranges(code, "ok").len()
+            }
+        })
+        .sum();
+    assert_eq!(
+        seg_matches,
+        find_case_insensitive_ranges(prompt, "ok").len()
+    );
+    assert_eq!(seg_matches, 2);
+
+    // 6-line clamped prompt cutting mid-fence closes the trailing CodeBlock gracefully.
+    let long = "Intro\n```rust\nline1();\nline2();\nline3();\nline4();\nline5();\n```";
+    let (clamped, is_clamped) = clamp_prompt_preview(long);
+    assert!(is_clamped);
+    assert_eq!(
+        parse_user_bubble_segments(&clamped),
+        vec![
+            UserBubbleSegment::Prose("Intro".to_owned()),
+            UserBubbleSegment::CodeBlock {
+                lang: Some("rust".to_owned()),
+                code: "line1();\nline2();\nline3();\nline4();".to_owned(),
+            },
+        ]
+    );
+
+    // Split composer footer drops redundant "Work in" prefix and tightens pill geometry.
+    let wide = resolve_footer_layout(false, false);
+    let split = resolve_footer_layout(false, true);
+    let narrow = resolve_footer_layout(true, false);
+    assert!(wide.show_work_in_prefix);
+    assert!(!split.show_work_in_prefix);
+    assert!(!narrow.show_work_in_prefix);
+    assert!(split.pill_px < wide.pill_px);
+    assert!(split.row_gap < wide.row_gap);
+    assert!(split.access_max_w >= 140.0);
 }

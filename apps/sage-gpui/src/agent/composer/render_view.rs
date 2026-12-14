@@ -61,10 +61,19 @@ impl Render for ComposerView {
             48.0
         };
         let effective_split = s.split_chats.as_ref().filter(|_| vp_w >= 1080.0);
-        let right_w = if s.right_pane_open && effective_split.is_none() && vp_w >= 1080.0 {
-            s.resolved_agent_right_pane_width(vp_w)
-        } else {
-            0.0
+        let split_active = effective_split.is_some();
+        let right_mode = crate::state::resolve_agent_right_pane_mode(
+            vp_w,
+            sidebar_w,
+            crate::shell::splitter::SPLITTER_WIDTH_PX,
+            s.right_pane_open,
+            s.right_pane_open && s.right_pane_expanded && !split_active,
+            split_active,
+            s.resolved_agent_right_pane_width(vp_w),
+        );
+        let right_w = match right_mode {
+            crate::state::AgentRightPaneMode::Inline { width } => width,
+            _ => 0.0,
         };
         let center_w = (vp_w - sidebar_w - right_w).max(320.0);
         let pane_w = if let Some(split) = effective_split {
@@ -224,6 +233,7 @@ impl Render for ComposerView {
             &FooterProps {
                 slot_tag,
                 narrow,
+                split_active,
                 device_name: &device_name,
                 has_project,
                 project_name: &project_name,
