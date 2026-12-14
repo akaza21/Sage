@@ -19,10 +19,11 @@ pub mod viewport_hygiene;
 mod warm_start;
 mod worker;
 
-pub use chromium_launch::build_chromium_launch_args;
+pub use chromium_launch::{build_chromium_launch_args, build_chromium_launch_args_for_mode};
 pub use viewport_hygiene::{
-    compute_browser_viewport, desktop_viewport_needs_sync, emulated_color_scheme_params,
-    prefers_color_scheme_value, sanitize_url_for_prompt,
+    ARTIFACT_SANDBOX_GUARD_JS, ArtifactSandboxConfig, BrowserPaneMode, compute_browser_viewport,
+    desktop_viewport_needs_sync, emulated_color_scheme_params, is_sandbox_request_allowed,
+    prefers_color_scheme_value, sandbox_fetch_command, sanitize_url_for_prompt,
 };
 pub use warm_start::{BROWSER_WARM_IDLE_SLEEP, PreviewWarmLifecycle, PreviewWarmState};
 
@@ -114,11 +115,41 @@ pub struct BrowserPane {
     pub(super) autofill_task: Option<Task<()>>,
     pub(super) preview_focus: FocusHandle,
     pub(super) visible: bool,
+    pub(super) mode: BrowserPaneMode,
     _subscriptions: Vec<Subscription>,
 }
 
 impl BrowserPane {
     pub fn new(state: Entity<WorkbenchState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::new_with_mode(state, BrowserPaneMode::Standard, window, cx)
+    }
+
+    /// Creates a locked-down preview pane for a single sandboxed HTML artifact:
+    /// autofill, saved passwords, navigation, external links, and agent control are disabled.
+    pub fn new_artifact_sandbox(
+        state: Entity<WorkbenchState>,
+        allowed_url: String,
+        auth_token: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::new_with_mode(
+            state,
+            BrowserPaneMode::ArtifactSandbox(ArtifactSandboxConfig {
+                allowed_url,
+                auth_token,
+            }),
+            window,
+            cx,
+        )
+    }
+
+    fn new_with_mode(
+        state: Entity<WorkbenchState>,
+        mode: BrowserPaneMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let url_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("http://127.0.0.1:3000 or https://...")
         });
@@ -247,6 +278,7 @@ impl BrowserPane {
             autofill_task: None,
             preview_focus: cx.focus_handle(),
             visible: true,
+            mode,
             _subscriptions: vec![
                 url_sub,
                 find_sub,
@@ -256,13 +288,23 @@ impl BrowserPane {
                 quit_sub,
             ],
         };
-        pane.refresh_pinned_apps_async(project_id, cx);
-        pane.schedule_auto_warm_start(cx);
+        if !pane.mode.is_artifact_sandbox() {
+            pane.refresh_pinned_apps_async(project_id, cx);
+            pane.schedule_auto_warm_start(cx);
+        }
         pane
     }
 
     pub(super) fn is_live(&self) -> bool {
         self.worker.is_some()
+    }
+
+    pub fn is_artifact_sandbox(&self) -> bool {
+        self.mode.is_artifact_sandbox()
+    }
+
+    pub fn is_agent_drivable(&self) -> bool {
+        !self.mode.is_artifact_sandbox()
     }
 
     pub(crate) fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
@@ -290,40 +332,14 @@ impl BrowserPane {
         }
     }
 
-    pub(super) fn can_autofill(&self) -> bool {
-        self.is_live()
+    pub fn can_autofill(&self) -> bool {
+        !self.mode.is_artifact_sandbox()
+            && self.is_live()
             && self
                 .current_url
                 .as_deref()
                 .and_then(exact_autofill_origin)
                 .is_some()
-    }
-
-    pub(crate) fn load_url(&mut self, raw: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.menu_open = false;
-        self.clear_autofill_state();
-        let normalized = match fetch::validate_and_normalize_url(&raw) {
-            Ok(url) => url.to_string(),
-            Err(message) => {
-                self.replace_surface(
-                    EngineSurface::Fallback {
-                        state: PreviewState::Error {
-                            url: raw.trim().to_owned(),
-                            message,
-                        },
-                        engine_note: None,
-                    },
-                    cx,
-                );
-                cx.notify();
-                return;
-            }
-        };
-        self.url_input.update(cx, |input, cx| {
-            input.set_value(normalized.clone(), window, cx)
-        });
-        self.current_url = Some(normalized.clone());
-        self.navigate_live_or_fallback(normalized, cx);
     }
 
     pub(super) fn toast(&self, message: impl Into<String>, is_error: bool, cx: &mut Context<Self>) {
@@ -359,25 +375,28 @@ impl Render for BrowserPane {
         self.sync_color_scheme(cx);
         self.sync_desktop_viewport_if_needed(cx);
         let palette = self.state.read(cx).palette();
+        let sandbox = self.mode.is_artifact_sandbox();
         v_flex()
             .size_full()
             .min_h_0()
             .relative()
             .bg(palette.card)
             .text_color(palette.text_primary)
-            .child(toolbar::render_toolbar(self, palette, cx))
-            .when(self.find_open, |el| {
-                el.child(toolbar::render_find_bar(self, palette, cx))
+            .when(!sandbox, |el| {
+                el.child(toolbar::render_toolbar(self, palette, cx))
+                    .when(self.find_open, |el| {
+                        el.child(toolbar::render_find_bar(self, palette, cx))
+                    })
+                    .when(self.device_toolbar_open, |el| {
+                        el.child(toolbar::render_device_bar(self, palette, cx))
+                    })
+                    .child(pinned::render_pinned_strip(self, palette, cx))
             })
-            .when(self.device_toolbar_open, |el| {
-                el.child(toolbar::render_device_bar(self, palette, cx))
-            })
-            .child(pinned::render_pinned_strip(self, palette, cx))
             .child(preview::render_preview_surface(self, palette, cx))
-            .when(self.menu_open, |el| {
+            .when(!sandbox && self.menu_open, |el| {
                 el.child(menu::render_browser_menu(self, palette, cx))
             })
-            .when(self.autofill_open, |el| {
+            .when(!sandbox && self.autofill_open, |el| {
                 el.child(autofill::render_autofill_popover(self, palette, cx))
             })
     }

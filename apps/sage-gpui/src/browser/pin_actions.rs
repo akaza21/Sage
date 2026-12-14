@@ -18,6 +18,9 @@ const FIND_DEBOUNCE: Duration = Duration::from_millis(150);
 
 impl BrowserPane {
     pub(super) fn dispatch_inspect(&mut self, x: f64, y: f64, cx: &mut Context<Self>) {
+        if self.mode.is_artifact_sandbox() {
+            return;
+        }
         let Some(worker) = &self.worker else {
             return;
         };
@@ -79,6 +82,9 @@ impl BrowserPane {
     }
 
     pub(super) fn sync_pinned_apps(&mut self, cx: &mut Context<Self>) {
+        if self.mode.is_artifact_sandbox() {
+            return;
+        }
         let next = self
             .state
             .read(cx)

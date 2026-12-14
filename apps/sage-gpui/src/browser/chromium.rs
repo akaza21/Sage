@@ -1,22 +1,20 @@
 //! Lazy opt-in OS Chromium/Edge headless CDP session with deterministic cleanup.
 
-use std::path::PathBuf;
-use std::process::Child;
 use std::thread;
 use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-#[cfg(windows)]
-use sage_process::job::JobBoundary;
 use serde_json::{Value, json};
 
 use super::cdp_ws::CdpWs;
-use super::chromium_launch::{
-    LaunchedTarget, detect_chromium_binary, remove_profile_dir_retry, spawn_headless_target,
-};
+use super::chromium_launch::{LaunchedTarget, detect_chromium_binary, spawn_headless_target};
 use super::fetch::validate_and_normalize_url;
-use super::viewport_hygiene::emulated_color_scheme_params;
+use super::viewport_hygiene::{
+    ArtifactSandboxConfig, emulated_color_scheme_params, sandbox_fetch_command,
+    sandbox_init_commands,
+};
+use crate::mermaid::viewers::ARTIFACT_TOKEN_HEADER;
 
 const MAX_CDP_EVENTS_PER_CALL: usize = 256;
 pub(super) const MAX_SCREENSHOT_BYTES: usize = 16 * 1024 * 1024;
@@ -64,10 +62,7 @@ pub(super) struct InspectedElement {
 }
 
 pub(super) struct ChromiumSession {
-    child: Child,
-    #[cfg(windows)]
-    job: Option<JobBoundary>,
-    profile_dir: PathBuf,
+    _target: LaunchedTarget,
     pub(super) ws: CdpWs,
     pub(super) next_id: u64,
     pub(super) viewport_width: u32,
@@ -80,18 +75,7 @@ pub(super) struct ChromiumSession {
     pub(super) last_url: String,
     pub(super) last_can_go_back: bool,
     pub(super) last_can_go_forward: bool,
-}
-
-impl Drop for ChromiumSession {
-    fn drop(&mut self) {
-        #[cfg(windows)]
-        if let Some(job) = self.job.take() {
-            let _ = job.terminate();
-        }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        remove_profile_dir_retry(&self.profile_dir);
-    }
+    pub(super) sandbox: Option<ArtifactSandboxConfig>,
 }
 
 impl ChromiumSession {
@@ -101,35 +85,15 @@ impl ChromiumSession {
         scale: f64,
         mobile: bool,
         dark_mode: bool,
+        sandbox: Option<ArtifactSandboxConfig>,
     ) -> Result<Self, String> {
         let binary = detect_chromium_binary().ok_or_else(|| {
             "No Chromium, Chrome, or Edge binary found on this machine.".to_owned()
         })?;
-        let LaunchedTarget {
-            mut child,
-            #[cfg(windows)]
-            mut job,
-            profile_dir,
-            page_ws,
-        } = spawn_headless_target(&binary, width, height)?;
-        let ws = match CdpWs::connect(&page_ws) {
-            Ok(ws) => ws,
-            Err(err) => {
-                #[cfg(windows)]
-                if let Some(job) = job.take() {
-                    let _ = job.terminate();
-                }
-                let _ = child.kill();
-                let _ = child.wait();
-                remove_profile_dir_retry(&profile_dir);
-                return Err(err);
-            }
-        };
+        let target = spawn_headless_target(&binary, width, height, sandbox.is_some())?;
+        let ws = CdpWs::connect(&target.page_ws)?;
         let mut session = Self {
-            child,
-            #[cfg(windows)]
-            job,
-            profile_dir,
+            _target: target,
             ws,
             next_id: 1,
             viewport_width: width,
@@ -142,24 +106,40 @@ impl ChromiumSession {
             last_url: String::new(),
             last_can_go_back: false,
             last_can_go_forward: false,
+            sandbox,
         };
-        session
-            .send_cdp("Page.enable", json!({}))
-            .map_err(CdpError::into_message)?;
-        session
-            .apply_device_metrics()
-            .map_err(CdpError::into_message)?;
-        session
-            .apply_color_scheme()
-            .map_err(CdpError::into_message)?;
+        session.init_page().map_err(CdpError::into_message)?;
         Ok(session)
+    }
+
+    fn init_page(&mut self) -> Result<(), CdpError> {
+        self.send_cdp("Page.enable", json!({}))?;
+        self.apply_device_metrics()?;
+        self.apply_color_scheme()?;
+        if let Some(cfg) = self.sandbox.clone() {
+            for (method, params) in sandbox_init_commands(&cfg, ARTIFACT_TOKEN_HEADER) {
+                self.send_cdp(method, params)?;
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn navigate(&mut self, url: &str) -> Result<FrameSnapshot, CdpError> {
         let normalized = validate_and_normalize_url(url).map_err(CdpError::Command)?;
+        if self
+            .sandbox
+            .as_ref()
+            .is_some_and(|cfg| cfg.allowed_url != normalized.as_str())
+        {
+            return Err(CdpError::Command(
+                "Navigation blocked in sandboxed preview.".into(),
+            ));
+        }
         let nav = self.send_cdp("Page.navigate", json!({ "url": normalized.as_str() }))?;
-        if let Some(err) = nav.get("errorText").and_then(Value::as_str)
-            && !err.is_empty()
+        if let Some(err) = nav
+            .get("errorText")
+            .and_then(Value::as_str)
+            .filter(|e| !e.is_empty())
         {
             return Err(CdpError::Command(format!("Navigation failed: {err}")));
         }
@@ -251,6 +231,11 @@ impl ChromiumSession {
     }
 
     fn step_history(&mut self, delta: isize) -> Result<FrameSnapshot, CdpError> {
+        if self.sandbox.is_some() {
+            return Err(CdpError::Command(
+                "History disabled in sandboxed preview.".into(),
+            ));
+        }
         let hist = self.send_cdp("Page.getNavigationHistory", json!({}))?;
         let idx = hist["currentIndex"].as_i64().unwrap_or(0) as isize;
         let entries = hist["entries"]
@@ -358,22 +343,34 @@ impl ChromiumSession {
     }
 
     pub(super) fn ack_screencast_frame(&mut self, session_id: i64) -> Result<(), CdpError> {
+        self.send_cdp_async(
+            "Page.screencastFrameAck",
+            json!({ "sessionId": session_id }),
+        )
+    }
+
+    pub(super) fn handle_sandbox_cdp_event(&mut self, msg: &Value) -> Result<bool, CdpError> {
+        let Some((method, params)) = self
+            .sandbox
+            .as_ref()
+            .and_then(|cfg| sandbox_fetch_command(cfg, msg))
+        else {
+            return Ok(false);
+        };
+        self.send_cdp_async(method, params)?;
+        Ok(true)
+    }
+
+    fn send_cdp_async(&mut self, method: &str, params: Value) -> Result<(), CdpError> {
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1);
-        let payload = json!({
-            "id": id,
-            "method": "Page.screencastFrameAck",
-            "params": { "sessionId": session_id },
-        })
-        .to_string();
+        let payload = json!({ "id": id, "method": method, "params": params }).to_string();
         self.ws.send_text(&payload).map_err(CdpError::Transport)
     }
 
     pub(super) fn send_cdp(&mut self, method: &str, params: Value) -> Result<Value, CdpError> {
         let id = self.next_id;
-        self.next_id = self.next_id.wrapping_add(1);
-        let payload = json!({ "id": id, "method": method, "params": params }).to_string();
-        self.ws.send_text(&payload).map_err(CdpError::Transport)?;
+        self.send_cdp_async(method, params)?;
         self.recv_cdp_response(id, method)
     }
 
@@ -382,6 +379,9 @@ impl ChromiumSession {
             let raw = self.ws.recv_text().map_err(CdpError::Transport)?;
             let msg: Value = serde_json::from_str(&raw)
                 .map_err(|e| CdpError::Transport(format!("Bad CDP JSON: {e}")))?;
+            if self.handle_sandbox_cdp_event(&msg)? {
+                continue;
+            }
             if msg["method"].as_str() == Some("Page.screencastFrame")
                 && let Some(sid) = msg.pointer("/params/sessionId").and_then(Value::as_i64)
             {

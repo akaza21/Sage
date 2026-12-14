@@ -5,16 +5,26 @@
 //! 4. RFC 4180 CSV/TSV parsing (quotes, commas, escaped quotes, multiline, TSV auto-detect) + sorting/filtering.
 //! 5. Markdown TOC heading extraction (code-fence immunity, inline formatting strip, slug dedupe) & HTML/media viewer security contracts.
 
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::path::Path;
+
+use sage_gpui::browser::{
+    ARTIFACT_SANDBOX_GUARD_JS, ArtifactSandboxConfig, BrowserPaneMode,
+    build_chromium_launch_args_for_mode, sandbox_fetch_command,
+};
 use sage_gpui::mermaid::viewers::{
-    ArtifactViewerKind, CsvSort, SortDirection, build_sandboxed_html_data_url,
-    extract_markdown_toc, format_media_duration, parse_csv, sort_and_filter_rows,
-    validate_html_artifact, validate_safe_media_url,
+    ARTIFACT_TOKEN_HEADER, ArtifactViewerKind, CsvSort, EphemeralHtmlServer, SANDBOX_HTTP_CSP,
+    SortDirection, build_sandboxed_html_data_url, extract_markdown_toc, format_media_duration,
+    inject_sandbox_csp, parse_csv, sort_and_filter_rows, validate_html_artifact,
+    validate_safe_media_url,
 };
 use sage_gpui::mermaid::zoom_pan::{MAX_ZOOM, MIN_ZOOM, ZoomPanState};
 use sage_gpui::mermaid::{
     MarkdownSegment, encode_bgra_png, is_supported_mermaid_header, prepare_export_svg,
     render_mermaid, render_svg_diagram, sanitize_svg, split_mermaid_blocks, strip_and_sanitize_svg,
 };
+use serde_json::json;
 
 #[test]
 fn svg_and_mermaid_sanitization_blocks_unsafe_payloads_and_ascii_diagrams() {
@@ -230,4 +240,187 @@ fn markdown_toc_html_sandbox_and_viewer_registry_contracts() {
     ] {
         assert_eq!(ArtifactViewerKind::from_kind_str(raw), expected);
     }
+}
+
+fn send_http(addr: &str, raw_req: &str) -> String {
+    let mut stream = TcpStream::connect(addr).expect("connect ephemeral preview server");
+    stream
+        .write_all(raw_req.as_bytes())
+        .expect("write preview request");
+    let mut resp = String::new();
+    let _ = stream.read_to_string(&mut resp);
+    resp
+}
+
+#[test]
+fn html_artifact_sandbox_blocks_forms_navigation_popups_outbound_and_agent_probes() {
+    // 1. Meta refresh neutralization + CSP directives inside <head ...>.
+    let raw = r#"<html><head lang="en"><meta http-equiv="refresh" content="0;url=https://evil.example"></head><body><form action="https://evil.example" method="post"></form></body></html>"#;
+    let doc = inject_sandbox_csp(raw);
+    assert!(!doc.to_ascii_lowercase().contains("http-equiv=\"refresh\""));
+    for directive in [
+        "default-src 'none'",
+        "form-action 'none'",
+        "base-uri 'none'",
+        "connect-src 'none'",
+        "frame-src 'none'",
+        "object-src 'none'",
+        "worker-src 'none'",
+    ] {
+        assert!(doc.contains(directive), "meta CSP missing {directive}");
+        assert!(SANDBOX_HTTP_CSP.contains(directive));
+    }
+    assert!(SANDBOX_HTTP_CSP.contains("sandbox allow-scripts;"));
+    for forbidden in [
+        "allow-forms",
+        "allow-popups",
+        "allow-top-navigation",
+        "allow-same-origin",
+    ] {
+        assert!(
+            !SANDBOX_HTTP_CSP.contains(forbidden),
+            "HTTP sandbox must omit {forbidden}"
+        );
+    }
+
+    // 2. Real EphemeralHtmlServer enforces GET-only, unguessable path, per-session token, and non-cross-site.
+    let srv = EphemeralHtmlServer::start(doc).expect("start ephemeral server");
+    let parsed = url::Url::parse(&srv.url).expect("parse server url");
+    let addr = format!(
+        "{}:{}",
+        parsed.host_str().expect("host"),
+        parsed.port().expect("port")
+    );
+    let path = parsed.path();
+    let tok = &srv.auth_token;
+
+    let ok = send_http(
+        &addr,
+        &format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\n{ARTIFACT_TOKEN_HEADER}: {tok}\r\n\r\n"),
+    );
+    assert!(ok.starts_with("HTTP/1.1 200 OK"), "got: {ok}");
+    assert!(ok.contains("sandbox allow-scripts;"));
+    assert!(ok.contains("Cross-Origin-Resource-Policy: same-origin"));
+
+    let form_post = send_http(
+        &addr,
+        &format!("POST {path} HTTP/1.1\r\nHost: {addr}\r\n{ARTIFACT_TOKEN_HEADER}: {tok}\r\n\r\n"),
+    );
+    assert!(form_post.starts_with("HTTP/1.1 405"));
+
+    let agent_no_token = send_http(
+        &addr,
+        &format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\n\r\n"),
+    );
+    assert!(agent_no_token.starts_with("HTTP/1.1 403"));
+
+    let cross_site = send_http(
+        &addr,
+        &format!(
+            "GET {path} HTTP/1.1\r\nHost: {addr}\r\n{ARTIFACT_TOKEN_HEADER}: {tok}\r\nSec-Fetch-Site: cross-site\r\n\r\n"
+        ),
+    );
+    assert!(cross_site.starts_with("HTTP/1.1 403"));
+
+    let wrong_path = send_http(
+        &addr,
+        &format!(
+            "GET /preview.html HTTP/1.1\r\nHost: {addr}\r\n{ARTIFACT_TOKEN_HEADER}: {tok}\r\n\r\n"
+        ),
+    );
+    assert!(wrong_path.starts_with("HTTP/1.1 404"));
+
+    // 3. CDP Fetch.requestPaused gate allows only exact GET and blocks every outbound/POST/other-port route.
+    let cfg = ArtifactSandboxConfig {
+        allowed_url: srv.url.clone(),
+        auth_token: srv.auth_token.clone(),
+    };
+    let cases = [
+        ("GET", srv.url.as_str(), "Fetch.continueRequest"),
+        ("POST", srv.url.as_str(), "Fetch.failRequest"),
+        ("GET", "https://evil.example/exfil", "Fetch.failRequest"),
+        ("GET", "http://127.0.0.1:9999/other", "Fetch.failRequest"),
+    ];
+    for (method, req_url, expected_cmd) in cases {
+        let evt = json!({
+            "method": "Fetch.requestPaused",
+            "params": { "requestId": "req-1", "request": { "url": req_url, "method": method } }
+        });
+        let (cmd, _) = sandbox_fetch_command(&cfg, &evt).expect("fetch decision");
+        assert_eq!(cmd, expected_cmd, "{method} {req_url}");
+    }
+
+    // 4. JS guard neuters window.open, sendBeacon, fetch, WebSocket, and form submission.
+    for guard in [
+        "'open'",
+        "'sendBeacon'",
+        "'fetch'",
+        "'WebSocket'",
+        "'submit'",
+        "'requestSubmit'",
+    ] {
+        assert!(ARTIFACT_SANDBOX_GUARD_JS.contains(guard));
+    }
+
+    // 5. Chromium sandbox args disable DNS egress, autofill, and saved passwords; pane mode locks navigation.
+    let sandbox_args = build_chromium_launch_args_for_mode(Path::new("/tmp/p"), 800, 600, true);
+    assert!(
+        sandbox_args
+            .iter()
+            .any(|a| a == "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1")
+    );
+    assert!(sandbox_args.iter().any(|a| a == "--password-store=basic"));
+    assert!(
+        sandbox_args
+            .iter()
+            .any(|a| a.contains("AutofillServerCommunication") && a.contains("PasswordManager"))
+    );
+    let mode = BrowserPaneMode::ArtifactSandbox(cfg);
+    assert!(mode.allows_navigation_to(&srv.url));
+    assert!(!mode.allows_navigation_to("https://evil.example/"));
+}
+
+#[gpui::test]
+fn artifact_sandbox_browser_pane_blocks_autofill_agent_control_and_external_nav(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::AppContext as _;
+
+    cx.update(|cx| gpui_component::init(cx));
+    let root = std::env::temp_dir().join(format!("sage-html-sb-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&root).unwrap();
+    let runtime =
+        sage_gpui::runtime::BackendRuntime::open_in(root.join("profile")).expect("open runtime");
+    let state = cx.new(|_| sage_gpui::state::WorkbenchState::new(runtime));
+    let allowed = "http://127.0.0.1:41234/artifact/test-id.html".to_owned();
+    let (pane, vcx) = cx.add_window_view(|window, cx| {
+        sage_gpui::browser::BrowserPane::new_artifact_sandbox(
+            state.clone(),
+            allowed.clone(),
+            "tok-123".to_owned(),
+            window,
+            cx,
+        )
+    });
+    pane.read_with(vcx, |p, _| {
+        assert!(p.is_artifact_sandbox());
+        assert!(!p.can_autofill());
+        assert!(!p.is_agent_drivable());
+    });
+    vcx.update(|w, cx| {
+        pane.update(cx, |p, cx| {
+            p.load_url("https://evil.example/exfil".to_owned(), w, cx);
+        });
+    });
+    vcx.run_until_parked();
+    assert!(
+        state.read_with(vcx, |s, _| {
+            s.toasts.iter().any(|t| {
+                t.message
+                    .contains("Navigation blocked in sandboxed preview")
+            })
+        }),
+        "external navigation must be refused with a sandbox error toast"
+    );
+    let _ = std::fs::remove_dir_all(&root);
 }

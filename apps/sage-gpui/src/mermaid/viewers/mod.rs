@@ -19,7 +19,10 @@ pub use code::render_code_viewer;
 pub use csv::{
     CsvSort, CsvTable, SortDirection, parse_csv, render_csv_viewer, sort_and_filter_rows,
 };
-pub use html::{build_sandboxed_html_data_url, render_html_viewer, validate_html_artifact};
+pub use html::{
+    ARTIFACT_TOKEN_HEADER, EphemeralHtmlServer, SANDBOX_HTTP_CSP, SANDBOX_META_CSP,
+    build_sandboxed_html_data_url, inject_sandbox_csp, render_html_viewer, validate_html_artifact,
+};
 pub use markdown::{TocHeading, extract_markdown_toc, render_markdown_viewer};
 pub use media::{
     format_media_duration, render_audio_viewer, render_image_viewer, render_video_viewer,

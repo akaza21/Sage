@@ -4,7 +4,7 @@ use gpui::Context;
 
 use super::viewport_hygiene::compute_browser_viewport;
 use super::warm_start::{BROWSER_WARM_IDLE_SLEEP, BROWSER_WARM_START_DELAY};
-use super::worker::{SessionWorker, StartMode, ViewportSpec, WorkerBatch};
+use super::worker::{SessionWorker, StartMode, ViewportSpec, WorkerBatch, WorkerLaunch};
 use super::{BrowserPane, DeviceViewport, EngineSurface, LiveFrame};
 
 impl BrowserPane {
@@ -40,11 +40,15 @@ impl BrowserPane {
     /// standby (keeping the idle UI intact and respecting the 60 s idle-sleep
     /// teardown) so the first navigation starts immediately.
     pub fn warm_start(&mut self, cx: &mut Context<Self>) {
+        if self.mode.is_artifact_sandbox() {
+            return;
+        }
         self.request_warm_start(true, cx);
     }
 
     pub(super) fn schedule_auto_warm_start(&mut self, cx: &mut Context<Self>) {
-        if !self.visible
+        if self.mode.is_artifact_sandbox()
+            || !self.visible
             || self.worker.is_some()
             || !matches!(self.surface, EngineSurface::Idle)
             || self.warm_start_task.is_some()
@@ -120,15 +124,16 @@ impl BrowserPane {
         self.last_synced_desktop_vp =
             (self.viewport == DeviceViewport::Desktop).then_some((viewport.0, viewport.1));
         let svg_renderer = cx.svg_renderer();
-        let (worker, rx) = match SessionWorker::spawn(
-            worker_id,
+        let (worker, rx) = match SessionWorker::spawn(WorkerLaunch {
+            id: worker_id,
             seq,
             mode,
             viewport,
-            self.last_dark_mode,
-            self.visible && !is_standby,
-            svg_renderer,
-        ) {
+            dark_mode: self.last_dark_mode,
+            visible: self.visible && !is_standby,
+            sandbox: self.mode.sandbox_config().cloned(),
+            svg: svg_renderer,
+        }) {
             Ok(pair) => pair,
             Err(err) => {
                 self.warm_lifecycle.on_worker_closed();

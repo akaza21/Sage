@@ -173,3 +173,148 @@ fn fragment_has_sensitive_param(fragment: &str) -> bool {
             .is_some_and(|(k, _)| is_sensitive_param_key(k))
     })
 }
+
+/// Isolation config for a locked-down HTML artifact preview browser context.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArtifactSandboxConfig {
+    pub allowed_url: String,
+    pub auth_token: String,
+}
+
+/// Operating mode of a `BrowserPane`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum BrowserPaneMode {
+    #[default]
+    Standard,
+    ArtifactSandbox(ArtifactSandboxConfig),
+}
+
+impl BrowserPaneMode {
+    pub fn sandbox_config(&self) -> Option<&ArtifactSandboxConfig> {
+        match self {
+            Self::Standard => None,
+            Self::ArtifactSandbox(cfg) => Some(cfg),
+        }
+    }
+
+    pub fn is_artifact_sandbox(&self) -> bool {
+        matches!(self, Self::ArtifactSandbox(_))
+    }
+
+    pub fn allows_navigation_to(&self, normalized_url: &str) -> bool {
+        match self {
+            Self::Standard => true,
+            Self::ArtifactSandbox(cfg) => cfg.allowed_url == normalized_url,
+        }
+    }
+}
+
+/// Pre-document JS guard injected into sandboxed HTML artifact previews via CDP
+/// `Page.addScriptToEvaluateOnNewDocument` as defense-in-depth alongside CSP `sandbox`,
+/// `Fetch.enable` interception, and `--host-resolver-rules`.
+pub const ARTIFACT_SANDBOX_GUARD_JS: &str = r#"(() => {
+  'use strict';
+  const freeze = (obj, prop, value) => {
+    try { Object.defineProperty(obj, prop, { value, writable: false, configurable: false }); } catch (_) {}
+  };
+  const blocked = (name) => () => { throw new TypeError(name + ' is blocked in sandboxed preview'); };
+  freeze(window, 'open', () => null);
+  if (typeof Navigator !== 'undefined' && Navigator.prototype) {
+    freeze(Navigator.prototype, 'sendBeacon', () => false);
+  }
+  freeze(window, 'fetch', blocked('fetch'));
+  freeze(window, 'WebSocket', blocked('WebSocket'));
+  freeze(window, 'EventSource', blocked('EventSource'));
+  if (typeof XMLHttpRequest !== 'undefined' && XMLHttpRequest.prototype) {
+    freeze(XMLHttpRequest.prototype, 'open', blocked('XMLHttpRequest'));
+  }
+  if (typeof HTMLFormElement !== 'undefined' && HTMLFormElement.prototype) {
+    freeze(HTMLFormElement.prototype, 'submit', () => {});
+    freeze(HTMLFormElement.prototype, 'requestSubmit', () => {});
+  }
+  document.addEventListener('submit', (e) => {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }, true);
+  const blockNavClick = (e) => {
+    const a = e.target && e.target.closest ? e.target.closest('a[href],area[href]') : null;
+    if (!a) return;
+    const href = (a.getAttribute('href') || '').trim();
+    const target = (a.getAttribute('target') || '').trim().toLowerCase();
+    if (!href.startsWith('#') || (target && target !== '_self')) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+  };
+  document.addEventListener('click', blockNavClick, true);
+  document.addEventListener('auxclick', blockNavClick, true);
+})();"#;
+
+/// Returns `true` only when a CDP-intercepted request in artifact sandbox mode is a `GET`
+/// for the exact pre-authorized ephemeral preview URL.
+pub fn is_sandbox_request_allowed(
+    config: &ArtifactSandboxConfig,
+    request_url: &str,
+    method: &str,
+) -> bool {
+    method.eq_ignore_ascii_case("GET") && request_url == config.allowed_url
+}
+
+/// Returns the ordered CDP setup commands that lock down a Chromium page target for
+/// sandboxed HTML artifact preview (JS guard, per-session token header, `Fetch.enable`,
+/// and file-chooser interception).
+pub fn sandbox_init_commands(
+    config: &ArtifactSandboxConfig,
+    token_header: &str,
+) -> [(&'static str, Value); 5] {
+    [
+        (
+            "Page.addScriptToEvaluateOnNewDocument",
+            json!({ "source": ARTIFACT_SANDBOX_GUARD_JS }),
+        ),
+        ("Network.enable", json!({})),
+        (
+            "Network.setExtraHTTPHeaders",
+            json!({ "headers": { token_header: config.auth_token } }),
+        ),
+        (
+            "Fetch.enable",
+            json!({ "patterns": [{ "urlPattern": "*" }] }),
+        ),
+        (
+            "Page.setInterceptFileChooserDialog",
+            json!({ "enabled": true }),
+        ),
+    ]
+}
+
+/// Evaluates a CDP `Fetch.requestPaused` event under `ArtifactSandboxConfig`, returning the
+/// exact `(cdp_method, params)` command to continue the authorized document load or fail any
+/// outbound request, form submission, redirect, or subresource fetch.
+pub fn sandbox_fetch_command(
+    config: &ArtifactSandboxConfig,
+    cdp_msg: &Value,
+) -> Option<(&'static str, Value)> {
+    if cdp_msg["method"].as_str() != Some("Fetch.requestPaused") {
+        return None;
+    }
+    let request_id = cdp_msg
+        .pointer("/params/requestId")
+        .and_then(Value::as_str)?;
+    let url = cdp_msg
+        .pointer("/params/request/url")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let method = cdp_msg
+        .pointer("/params/request/method")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if is_sandbox_request_allowed(config, url, method) {
+        Some(("Fetch.continueRequest", json!({ "requestId": request_id })))
+    } else {
+        Some((
+            "Fetch.failRequest",
+            json!({ "requestId": request_id, "errorReason": "BlockedByClient" }),
+        ))
+    }
+}

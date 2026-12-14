@@ -5,7 +5,7 @@ use std::time::Duration;
 use gpui::{Context, KeyDownEvent, Window};
 
 use super::cdp_input::key_input_from_gpui;
-use super::fetch;
+use super::fetch::{self, PreviewState};
 use super::viewport_hygiene::desktop_viewport_needs_sync;
 use super::worker::{StartMode, WorkerCommand};
 use super::{BrowserPane, DeviceViewport, EngineSurface};
@@ -13,6 +13,36 @@ use super::{BrowserPane, DeviceViewport, EngineSurface};
 const RESIZE_SYNC_DEBOUNCE: Duration = Duration::from_millis(100);
 
 impl BrowserPane {
+    pub fn load_url(&mut self, raw: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu_open = false;
+        self.clear_autofill_state();
+        let normalized = match fetch::validate_and_normalize_url(&raw) {
+            Ok(url) => url.to_string(),
+            Err(message) => {
+                self.replace_surface(
+                    EngineSurface::Fallback {
+                        state: PreviewState::Error {
+                            url: raw.trim().to_owned(),
+                            message,
+                        },
+                        engine_note: None,
+                    },
+                    cx,
+                );
+                cx.notify();
+                return;
+            }
+        };
+        if !self.mode.allows_navigation_to(&normalized) {
+            self.toast("Navigation blocked in sandboxed preview.", true, cx);
+            return;
+        }
+        self.url_input.update(cx, |input, cx| {
+            input.set_value(normalized.clone(), window, cx)
+        });
+        self.current_url = Some(normalized.clone());
+        self.navigate_live_or_fallback(normalized, cx);
+    }
     pub(super) fn sync_color_scheme(&mut self, cx: &mut Context<Self>) {
         let is_dark = self.state.read(cx).palette().is_dark;
         if is_dark == self.last_dark_mode {
@@ -58,6 +88,9 @@ impl BrowserPane {
     }
 
     pub(super) fn open_external(&mut self, raw: String, cx: &mut Context<Self>) {
+        if self.mode.is_artifact_sandbox() {
+            return;
+        }
         self.menu_open = false;
         match fetch::validate_and_normalize_url(&raw) {
             Ok(parsed) => cx.open_url(parsed.as_str()),
@@ -67,6 +100,9 @@ impl BrowserPane {
     }
 
     pub(super) fn launch_live_engine(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mode.is_artifact_sandbox() {
+            return;
+        }
         self.menu_open = false;
         let raw = self.url_input.read(cx).value().trim().to_owned();
         if !raw.is_empty() {
@@ -146,10 +182,16 @@ impl BrowserPane {
     }
 
     pub(super) fn go_back(&mut self, cx: &mut Context<Self>) {
+        if self.mode.is_artifact_sandbox() {
+            return;
+        }
         self.submit_nav_cmd(WorkerCommand::GoBack, cx);
     }
 
     pub(super) fn go_forward(&mut self, cx: &mut Context<Self>) {
+        if self.mode.is_artifact_sandbox() {
+            return;
+        }
         self.submit_nav_cmd(WorkerCommand::GoForward, cx);
     }
 

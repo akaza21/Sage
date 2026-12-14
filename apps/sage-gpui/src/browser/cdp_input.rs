@@ -284,6 +284,11 @@ impl ChromiumSession {
     }
 
     pub(super) fn inspect_at(&mut self, x: f64, y: f64) -> Result<InspectedElement, CdpError> {
+        if self.sandbox.is_some() {
+            return Err(CdpError::Command(
+                "Element inspection is disabled in sandboxed preview.".into(),
+            ));
+        }
         let expr = build_inspect_script(x, y).map_err(CdpError::Command)?;
         let val = self.eval_value(&expr)?;
         parse_inspected_element(&val).map_err(CdpError::Command)
@@ -298,6 +303,9 @@ impl ChromiumSession {
         };
         let msg: Value = serde_json::from_str(&raw)
             .map_err(|e| CdpError::Transport(format!("Bad CDP JSON: {e}")))?;
+        if self.handle_sandbox_cdp_event(&msg)? {
+            return Ok(None);
+        }
         if msg["method"].as_str() != Some("Page.screencastFrame") {
             return Ok(None);
         }
@@ -331,6 +339,11 @@ impl ChromiumSession {
         username: &str,
         password: &sage_browser::PasswordSecret,
     ) -> Result<(AutofillOutcome, Option<FrameSnapshot>), CdpError> {
+        if self.sandbox.is_some() {
+            return Err(CdpError::Command(
+                "Autofill is disabled in sandboxed preview.".into(),
+            ));
+        }
         let tree = self.send_cdp("Page.getFrameTree", json!({}))?;
         let frame_id = tree
             .pointer("/frameTree/frame/id")

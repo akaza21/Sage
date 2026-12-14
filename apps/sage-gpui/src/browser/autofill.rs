@@ -30,6 +30,10 @@ impl BrowserPane {
         window: &gpui::Window,
         cx: &mut Context<Self>,
     ) {
+        if self.mode.is_artifact_sandbox() {
+            self.clear_autofill_state();
+            return;
+        }
         self.menu_open = false;
         if !crate::popover::PopoverDismissRegistry::should_open_on_toggle(
             "browser-autofill",
@@ -79,6 +83,10 @@ impl BrowserPane {
     }
 
     fn trigger_autofill(&mut self, cred: OriginCredential, cx: &mut Context<Self>) {
+        if self.mode.is_artifact_sandbox() {
+            self.clear_autofill_state();
+            return;
+        }
         self.autofill_open = false;
         self.autofill_loading = false;
         cx.notify();

@@ -11,12 +11,11 @@ use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use super::super::card::copy_toast;
 use super::super::export::{export_raw_bytes, sanitize_filename_stem};
 use super::code::render_code_viewer;
-use super::html_sandbox::{
-    EphemeralHtmlServer, extract_html_title, extract_text_preview, inject_sandbox_csp,
-};
 pub use super::html_sandbox::{
-    MAX_HTML_BYTES, build_sandboxed_html_data_url, validate_html_artifact,
+    ARTIFACT_TOKEN_HEADER, EphemeralHtmlServer, MAX_HTML_BYTES, SANDBOX_HTTP_CSP, SANDBOX_META_CSP,
+    build_sandboxed_html_data_url, inject_sandbox_csp, validate_html_artifact,
 };
+use super::html_sandbox::{extract_html_title, extract_text_preview};
 use crate::browser::BrowserPane;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
@@ -256,8 +255,15 @@ impl RenderOnce for HtmlViewerView {
                                     match EphemeralHtmlServer::start(doc) {
                                         Ok(srv) => {
                                             let url = srv.url.clone();
+                                            let token = srv.auth_token.clone();
                                             let bp = cx.new(|cx| {
-                                                BrowserPane::new(wb_launch.clone(), window, cx)
+                                                BrowserPane::new_artifact_sandbox(
+                                                    wb_launch.clone(),
+                                                    url.clone(),
+                                                    token,
+                                                    window,
+                                                    cx,
+                                                )
                                             });
                                             bp.update(cx, |b, cx| b.load_url(url, window, cx));
                                             hs_launch.update(cx, |s, cx| {
@@ -278,7 +284,7 @@ impl RenderOnce for HtmlViewerView {
                             div()
                                 .text_size(px(11.0))
                                 .text_color(p.text_dim)
-                                .child("Zero idle RAM · Strict CSP · No local file access"),
+                                .child("Zero idle RAM · Strict CSP sandbox · No autofill or outbound navigation"),
                         ),
                 )
                 .into_any_element()

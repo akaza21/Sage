@@ -17,12 +17,24 @@ use super::cdp_input::{KeyInputSpec, ScrollPending, dispatch_key};
 use super::chromium::{CdpError, ChromiumSession, FrameSnapshot, InspectedElement};
 use super::dom_scripts::AutofillOutcome;
 use super::fetch::{self, PreviewState};
+use super::viewport_hygiene::ArtifactSandboxConfig;
 pub(super) use super::warm_start::StartMode;
 
 const MAX_QUEUED_CMDS: usize = 64;
 const SCREENCAST_POLL_MS: u64 = 33;
 
 pub(super) type ViewportSpec = (u32, u32, f64, bool);
+
+pub(super) struct WorkerLaunch {
+    pub id: u64,
+    pub seq: u64,
+    pub mode: StartMode,
+    pub viewport: ViewportSpec,
+    pub dark_mode: bool,
+    pub visible: bool,
+    pub sandbox: Option<ArtifactSandboxConfig>,
+    pub svg: SvgRenderer,
+}
 
 pub(super) enum WorkerCommand {
     Navigate(String),
@@ -113,25 +125,19 @@ impl Drop for SessionWorker {
 }
 
 impl SessionWorker {
-    pub(super) fn spawn(
-        id: u64,
-        seq: u64,
-        mode: StartMode,
-        vp: ViewportSpec,
-        dark_mode: bool,
-        visible: bool,
-        svg: SvgRenderer,
-    ) -> Result<(Self, WorkerOutbox), String> {
+    pub(super) fn spawn(launch: WorkerLaunch) -> Result<(Self, WorkerOutbox), String> {
         let shared = Arc::new((Mutex::new(Slot::default()), Condvar::new()));
         let out = WorkerOutbox(Arc::new(Mutex::default()), Arc::new(Notify::new()));
         let ts = shared.clone();
+        let id = launch.id;
         let ctx = WorkerCtx {
-            svg,
+            svg: launch.svg.clone(),
             out: out.clone(),
+            is_sandbox: launch.sandbox.is_some(),
         };
         thread::Builder::new()
             .name("sage-browser-cdp".to_owned())
-            .spawn(move || run_worker(seq, mode, vp, dark_mode, visible, ts, ctx))
+            .spawn(move || run_worker(launch, ts, ctx))
             .map_err(|e| format!("Failed to spawn browser worker thread: {e}"))?;
         Ok((Self { id, shared }, out))
     }
@@ -224,6 +230,7 @@ impl Drop for DoneGuard {
 struct WorkerCtx {
     svg: SvgRenderer,
     out: WorkerOutbox,
+    is_sandbox: bool,
 }
 
 impl WorkerCtx {
@@ -240,13 +247,10 @@ impl WorkerCtx {
     }
 
     fn frame(&self, seq: u64, res: Result<FrameSnapshot, CdpError>) -> bool {
-        let snap = match res {
-            Ok(s) => s,
-            Err(err) => return self.err(seq, err),
-        };
-        match LiveFrame::decode(snap, &self.svg) {
-            Ok(frame) => self.ok(|b| b.frame = Some((seq, frame))),
-            Err(msg) => self.ok(|b| b.error = Some((seq, msg, false))),
+        match res.map(|snap| LiveFrame::decode(snap, &self.svg)) {
+            Ok(Ok(frame)) => self.ok(|b| b.frame = Some((seq, frame))),
+            Ok(Err(msg)) => self.ok(|b| b.error = Some((seq, msg, false))),
+            Err(err) => self.err(seq, err),
         }
     }
 
@@ -261,7 +265,7 @@ impl WorkerCtx {
         match cmd {
             C::Navigate(url) => match s.navigate(&url) {
                 Ok(snap) => self.frame(seq, Ok(snap)),
-                Err(e) if e.is_transport() => self.err(seq, e),
+                Err(e) if e.is_transport() || self.is_sandbox => self.err(seq, e),
                 Err(e) => {
                     let st = fetch::fetch_preview(&url);
                     self.ok(|b| b.fallback = Some((seq, st, Some(e.into_message()))))
@@ -325,6 +329,7 @@ fn report_launch_err(
     seq: u64,
     mode: StartMode,
     err: String,
+    is_sandbox: bool,
     slot: &Mutex<Slot>,
     out: &WorkerOutbox,
 ) {
@@ -343,42 +348,49 @@ fn report_launch_err(
                 })
         }
     };
-    if let Some((sq, Some(u))) = target {
+    let Some((sq, url)) = target else {
+        return;
+    };
+    if let Some(u) = url
+        && !is_sandbox
+    {
         let st = fetch::fetch_preview(&u);
         out.push(|b| b.fallback = Some((sq, st, Some(err))));
-    } else if let Some((sq, None)) = target {
+    } else {
         out.push(|b| b.error = Some((sq, err, true)));
     }
 }
 
-fn run_worker(
-    seq: u64,
-    mode: StartMode,
-    (w, h, sc, m): ViewportSpec,
-    dark_mode: bool,
-    mut screencast_enabled: bool,
-    shared: Arc<(Mutex<Slot>, Condvar)>,
-    ctx: WorkerCtx,
-) {
+fn run_worker(launch: WorkerLaunch, shared: Arc<(Mutex<Slot>, Condvar)>, ctx: WorkerCtx) {
     let _guard = DoneGuard(shared.clone(), ctx.out.clone());
-    let mut session = match ChromiumSession::launch(w, h, sc, m, dark_mode) {
+    let (w, h, sc, m) = launch.viewport;
+    let mut screencast_enabled = launch.visible;
+    let is_sandbox = launch.sandbox.is_some();
+    let mut session = match ChromiumSession::launch(w, h, sc, m, launch.dark_mode, launch.sandbox) {
         Ok(s) => s,
         Err(err) => {
-            report_launch_err(seq, mode, err, &shared.0, &ctx.out);
+            report_launch_err(
+                launch.seq,
+                launch.mode,
+                err,
+                is_sandbox,
+                &shared.0,
+                &ctx.out,
+            );
             return;
         }
     };
     if lock(&shared.0).shutdown {
         return;
     }
-    let alive = match mode {
+    let alive = match launch.mode {
         StartMode::Navigate(u) => ctx.run(
             &mut session,
-            seq,
+            launch.seq,
             WorkerCommand::Navigate(u),
             &mut screencast_enabled,
         ),
-        StartMode::BlankLive => ctx.frame(seq, session.capture_frame()),
+        StartMode::BlankLive => ctx.frame(launch.seq, session.capture_frame()),
         StartMode::WarmStandby => {
             screencast_enabled = false;
             ctx.ok(|b| b.warm_ready = true)
@@ -401,11 +413,7 @@ fn run_worker(
             break;
         }
         let next = s.pending_cmds.pop_front();
-        let scroll = if next.is_none() {
-            s.pending_scroll.take()
-        } else {
-            None
-        };
+        let scroll = next.is_none().then(|| s.pending_scroll.take()).flatten();
         drop(s);
         let ok = if let Some((sq, cmd)) = next {
             ctx.run(&mut session, sq, cmd, &mut screencast_enabled)

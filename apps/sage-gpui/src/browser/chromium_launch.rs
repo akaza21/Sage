@@ -32,6 +32,18 @@ pub(super) struct LaunchedTarget {
     pub page_ws: String,
 }
 
+impl Drop for LaunchedTarget {
+    fn drop(&mut self) {
+        #[cfg(windows)]
+        if let Some(job) = self.job.take() {
+            let _ = job.terminate();
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        remove_profile_dir_retry(&self.profile_dir);
+    }
+}
+
 /// Detects an installed OS Chromium/Edge binary without spawning any process.
 pub(super) fn detect_chromium_binary() -> Option<PathBuf> {
     if let Some(raw) = std::env::var_os("SAGE_CHROMIUM_PATH") {
@@ -198,6 +210,22 @@ fn create_profile_dir(path: &Path) -> Result<(), String> {
 ///   (`0700` on Unix), OS process-tree containment (Windows `JobBoundary` / Linux
 ///   `PR_SET_PDEATHSIG`), matching-port loopback WS validation, and 60 s idle-sleep teardown.
 pub fn build_chromium_launch_args(profile_dir: &Path, width: u32, height: u32) -> Vec<String> {
+    build_chromium_launch_args_for_mode(profile_dir, width, height, false)
+}
+
+/// Builds headless Chromium/Edge argv for either standard preview or locked-down HTML artifact
+/// sandbox mode (DNS blackholed outside `127.0.0.1`, password manager & autofill disabled).
+pub fn build_chromium_launch_args_for_mode(
+    profile_dir: &Path,
+    width: u32,
+    height: u32,
+    artifact_sandbox: bool,
+) -> Vec<String> {
+    let disabled_features = if artifact_sandbox {
+        "--disable-features=msEdgeSidebarV2,msUndersideButton,msHubApps,msEdgeShoppingAssist,msEdgeCollections,Translate,OptimizationHints,MediaRouter,SpareRendererForSitePerProcess,BackForwardCache,AutofillServerCommunication,PasswordManager,AutofillEnableAccountWalletStorage"
+    } else {
+        "--disable-features=msEdgeSidebarV2,msUndersideButton,msHubApps,msEdgeShoppingAssist,msEdgeCollections,Translate,OptimizationHints,MediaRouter,SpareRendererForSitePerProcess,BackForwardCache"
+    };
     let mut args: Vec<String> = [
         "--headless=new",
         "--disable-gpu",
@@ -214,13 +242,17 @@ pub fn build_chromium_launch_args(profile_dir: &Path, width: u32, height: u32) -
         "--no-pings",
         "--mute-audio",
         "--renderer-process-limit=2",
-        "--disable-features=msEdgeSidebarV2,msUndersideButton,msHubApps,msEdgeShoppingAssist,msEdgeCollections,Translate,OptimizationHints,MediaRouter,SpareRendererForSitePerProcess,BackForwardCache",
+        disabled_features,
         "--remote-debugging-address=127.0.0.1",
         "--remote-debugging-port=0",
     ]
     .into_iter()
     .map(str::to_owned)
     .collect();
+    if artifact_sandbox {
+        args.push("--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1".to_owned());
+        args.push("--password-store=basic".to_owned());
+    }
     args.push(format!("--user-data-dir={}", profile_dir.display()));
     args.push(format!("--window-size={width},{height}"));
     args.push("about:blank".to_owned());
@@ -233,21 +265,27 @@ pub(super) fn spawn_headless_target(
     binary: &Path,
     width: u32,
     height: u32,
+    artifact_sandbox: bool,
 ) -> Result<LaunchedTarget, String> {
     sweep_stale_profiles();
     let profile_dir = std::env::temp_dir().join(format!("sage-cdp-{}", Uuid::new_v4()));
     create_profile_dir(&profile_dir)?;
 
     let mut cmd = Command::new(binary);
-    cmd.args(build_chromium_launch_args(&profile_dir, width, height))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
+    cmd.args(build_chromium_launch_args_for_mode(
+        &profile_dir,
+        width,
+        height,
+        artifact_sandbox,
+    ))
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::piped());
 
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt as _;
-        cmd.creation_flags(0x0800_0000);
+        cmd.creation_flags(sage_process::console::CREATION_FLAGS);
     }
     #[cfg(target_os = "linux")]
     {
