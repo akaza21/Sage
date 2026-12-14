@@ -3,17 +3,18 @@
 
 use gpui::{
     AnyElement, App, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, deferred, div,
-    prelude::FluentBuilder as _, px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
+    px,
 };
 use gpui_component::input::{Input, InputState};
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use sage_domain::project::ProjectListItem;
 
-use super::ComposerView;
 use super::location_menus::popover_header;
-use super::popovers::popover_shell;
+use super::queued::composer_popover_id;
+use super::{ComposerPopover, ComposerView};
+use crate::popover::{popover_surface, render_anchored_popover};
 use crate::state::{WorkbenchState, prompt_open_project_folder};
 use crate::theme::SagePalette;
 
@@ -152,7 +153,7 @@ pub(super) fn render_project_popover(
         );
     }
 
-    popover_shell(palette)
+    popover_surface(palette)
         .w(px(304.0))
         .max_w_full()
         .gap(px(3.0))
@@ -272,7 +273,7 @@ pub(in crate::agent) fn render_hero_project_popover(
     state: &Entity<WorkbenchState>,
     composer: &Entity<ComposerView>,
     palette: &SagePalette,
-    cx: &App,
+    cx: &mut App,
 ) -> Option<AnyElement> {
     let comp_ref = composer.read(cx);
     if !comp_ref.is_hero_project_popover_open() {
@@ -295,24 +296,13 @@ pub(in crate::agent) fn render_hero_project_popover(
         composer,
     );
     let dismiss_c = composer.clone();
-    Some(
-        deferred(
-            div()
-                .id(SharedString::from(format!(
-                    "hero-proj-pop-anchor-{slot_tag}"
-                )))
-                .absolute()
-                .top_full()
-                .left(px(-96.0))
-                .mt(px(6.0))
-                .on_mouse_down_out(move |ev: &gpui::MouseDownEvent, _, cx| {
-                    dismiss_c.update(cx, |this, cx| {
-                        this.dismiss_popover_outside(ev.button, cx);
-                    });
-                })
-                .child(pop),
-        )
-        .with_priority(2)
-        .into_any_element(),
-    )
+    let anchor = div().absolute().top_full().left(px(-96.0)).mt(px(6.0));
+    let id = composer_popover_id(slot_tag, ComposerPopover::Project, true);
+    Some(render_anchored_popover(
+        id,
+        anchor,
+        pop,
+        move |cx| dismiss_c.update(cx, |this, cx| this.dismiss_popover_silent_if_open(cx)),
+        cx,
+    ))
 }

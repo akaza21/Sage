@@ -1,0 +1,239 @@
+//! Shared dismissible popover/menu host (`deferred` + anchored + `on_mouse_down_out` + Escape)
+//! and global `PopoverDismissRegistry` enforcing Sage's app-wide dismissal invariant:
+//! every dropdown, popover, picker, and context menu closes on outside click (any mouse button),
+//! Escape (independent of focus), item selection, window focus loss, or mode/chat/tab switch,
+//! and toggles cleanly when clicking the button that opened it.
+
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use gpui::{
+    AnyElement, App, Div, Global, InteractiveElement as _, IntoElement as _, KeyDownEvent,
+    MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, SharedString, Styled as _,
+    Window, deferred, px,
+};
+use gpui_component::v_flex;
+use sage_domain::chat::WorkbenchWindowMode;
+
+use crate::state::{ActiveOverlay, EditorRailTab, RightPaneLens, SidebarRailTab, WorkbenchState};
+use crate::theme::SagePalette;
+
+const TRIGGER_TOGGLE_GUARD: Duration = Duration::from_secs(2);
+const TRIGGER_TOGGLE_SLOP_PX: f32 = 24.0;
+
+type DismissCallback = Rc<dyn Fn(&mut App) -> bool>;
+
+/// Lightweight fingerprint of navigation/mode state; any change closes open popovers app-wide.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PopoverContextSig {
+    window_mode: WorkbenchWindowMode,
+    active_chat_id: Option<String>,
+    sidebar_rail_tab: SidebarRailTab,
+    right_pane_open: bool,
+    right_pane_lens: RightPaneLens,
+    right_pane_file: Option<(String, String)>,
+    active_editor_tab_id: Option<String>,
+    editor_rail_tab: EditorRailTab,
+    overlay: Option<ActiveOverlay>,
+    terminal_open: bool,
+}
+
+impl PopoverContextSig {
+    pub fn capture(s: &WorkbenchState) -> Self {
+        Self {
+            window_mode: s.window_mode,
+            active_chat_id: s.active_chat_id.clone(),
+            sidebar_rail_tab: s.sidebar_rail_tab,
+            right_pane_open: s.right_pane_open,
+            right_pane_lens: s.right_pane_lens,
+            right_pane_file: s
+                .right_pane_file
+                .as_ref()
+                .map(|r| (r.root_id.clone(), r.relative_path.clone())),
+            active_editor_tab_id: s.active_editor_tab_id.clone(),
+            editor_rail_tab: s.editor_rail_tab,
+            overlay: s.overlay,
+            terminal_open: s.terminal_open,
+        }
+    }
+}
+
+/// Global coordinator tracking mounted popovers so Escape (`DismissOverlay`), window deactivation,
+/// and mode/chat/tab switches close every open popover without requiring focus inside its pane.
+#[derive(Default)]
+pub struct PopoverDismissRegistry {
+    active: HashMap<String, DismissCallback>,
+    last_outside_dismiss: Option<(String, Point<Pixels>, Instant)>,
+    last_context: Option<PopoverContextSig>,
+}
+
+impl Global for PopoverDismissRegistry {}
+
+impl PopoverDismissRegistry {
+    fn ensure(cx: &mut App) -> &mut Self {
+        if !cx.has_global::<Self>() {
+            cx.set_global(Self::default());
+        }
+        cx.global_mut::<Self>()
+    }
+
+    /// Registers a mounted popover's dismiss callback. The callback must return `true` if the
+    /// popover was open and closed, or `false` if it was already closed.
+    pub fn register(id: &str, on_dismiss: DismissCallback, cx: &mut App) {
+        Self::ensure(cx).active.insert(id.to_owned(), on_dismiss);
+    }
+
+    /// Removes a popover from the active registry when closed directly by an item or trigger.
+    pub fn unregister(id: &str, cx: &mut App) {
+        if cx.has_global::<Self>() {
+            cx.global_mut::<Self>().active.remove(id);
+        }
+    }
+
+    /// Dismisses `id` in response to an outside mouse-down event at `pos` and records its
+    /// coordinates so clicking the opening button collapses instead of closing and reopening,
+    /// while clicking elsewhere and then clicking the button opens immediately.
+    pub fn dismiss_outside(id: &str, pos: Point<Pixels>, cx: &mut App) -> bool {
+        let cb = {
+            let reg = Self::ensure(cx);
+            reg.last_outside_dismiss = Some((id.to_owned(), pos, Instant::now()));
+            reg.active.remove(id)
+        };
+        cb.is_some_and(|f| f(cx))
+    }
+
+    /// Clears the pending outside-dismiss marker after a completed mouse-up cycle.
+    pub fn clear_outside_dismiss(cx: &mut App) {
+        if cx.has_global::<Self>() {
+            cx.global_mut::<Self>().last_outside_dismiss = None;
+        }
+    }
+
+    /// Dismisses all currently open popovers (Escape, window blur, mode/chat/tab switch).
+    /// Returns `true` if at least one popover was open and dismissed.
+    pub fn dismiss_all(cx: &mut App) -> bool {
+        if !cx.has_global::<Self>() {
+            return false;
+        }
+        let callbacks: Vec<DismissCallback> = cx
+            .global_mut::<Self>()
+            .active
+            .drain()
+            .map(|(_, cb)| cb)
+            .collect();
+        let mut any_closed = false;
+        for cb in callbacks {
+            if cb(cx) {
+                any_closed = true;
+            }
+        }
+        any_closed
+    }
+
+    /// Returns whether clicking the trigger button for `id` should open the popover.
+    /// Returns `false` if it is already open OR was just dismissed by the mouse-down of this click.
+    pub fn should_open_on_toggle(
+        id: &str,
+        currently_open: bool,
+        window: &Window,
+        cx: &mut App,
+    ) -> bool {
+        if currently_open {
+            Self::unregister(id, cx);
+            return false;
+        }
+        if cx.has_global::<Self>() {
+            let reg = cx.global_mut::<Self>();
+            if let Some((prev_id, prev_pos, at)) = reg.last_outside_dismiss.take() {
+                if prev_id == id && at.elapsed() <= TRIGGER_TOGGLE_GUARD {
+                    let cur = window.mouse_position();
+                    let dx = (f32::from(cur.x) - f32::from(prev_pos.x)).abs();
+                    let dy = (f32::from(cur.y) - f32::from(prev_pos.y)).abs();
+                    if dx <= TRIGGER_TOGGLE_SLOP_PX && dy <= TRIGGER_TOGGLE_SLOP_PX {
+                        return false;
+                    }
+                } else if at.elapsed() <= TRIGGER_TOGGLE_GUARD {
+                    reg.last_outside_dismiss = Some((prev_id, prev_pos, at));
+                }
+            }
+        }
+        true
+    }
+
+    /// Dismisses all open popovers whenever mode, active chat, right-pane tab/file, editor tab,
+    /// rail tab, overlay, or terminal dock visibility changes.
+    pub fn sync_context(sig: PopoverContextSig, cx: &mut App) {
+        let changed = {
+            let reg = Self::ensure(cx);
+            let prev = reg.last_context.replace(sig.clone());
+            prev.is_some_and(|p| p != sig)
+        };
+        if changed {
+            Self::defer_dismiss_all(cx);
+        }
+    }
+
+    /// Schedules `dismiss_all` on the next foreground turn so callers holding a mutable entity
+    /// borrow (such as `WorkbenchState::set_window_mode`) never hit re-entrancy conflicts.
+    pub fn defer_dismiss_all(cx: &mut App) {
+        cx.defer(|cx| {
+            Self::dismiss_all(cx);
+        });
+    }
+}
+
+/// Unified floating popover/menu card surface replacing per-area hand-rolled card helpers.
+pub fn popover_surface(palette: &SagePalette) -> Div {
+    v_flex()
+        .p(px(5.0))
+        .rounded(px(12.0))
+        .bg(palette.popover)
+        .border_1()
+        .border_color(palette.hairline_strong)
+        .shadow_lg()
+        .occlude()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+}
+
+/// Renders an anchored, deferred floating popover with unified outside-click (any mouse button),
+/// Escape, window-blur, and context-switch dismissal via `PopoverDismissRegistry`.
+pub fn render_anchored_popover(
+    id: impl Into<SharedString>,
+    anchor: Div,
+    content: AnyElement,
+    on_dismiss: impl Fn(&mut App) -> bool + 'static,
+    cx: &mut App,
+) -> AnyElement {
+    let id = id.into();
+    let dismiss_rc: DismissCallback = Rc::new(on_dismiss);
+    PopoverDismissRegistry::register(id.as_str(), dismiss_rc.clone(), cx);
+
+    let out_id = id.clone();
+    let out_cb = dismiss_rc.clone();
+    let esc_id = id.clone();
+    let esc_cb = dismiss_rc;
+
+    deferred(
+        anchor
+            .id(id)
+            .occlude()
+            .on_mouse_down_out(move |ev: &MouseDownEvent, _, cx| {
+                if !PopoverDismissRegistry::dismiss_outside(out_id.as_str(), ev.position, cx) {
+                    let _ = out_cb(cx);
+                }
+            })
+            .on_key_down(move |ev: &KeyDownEvent, _, cx| {
+                if ev.keystroke.key.eq_ignore_ascii_case("escape") {
+                    PopoverDismissRegistry::unregister(esc_id.as_str(), cx);
+                    if esc_cb(cx) {
+                        cx.stop_propagation();
+                    }
+                }
+            })
+            .child(content),
+    )
+    .with_priority(3)
+    .into_any_element()
+}

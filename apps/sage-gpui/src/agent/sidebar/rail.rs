@@ -318,7 +318,6 @@ fn render_split_quota_ring(
         .on_hover(move |hovered: &bool, _, cx| {
             hover_sb.update(cx, |this, cx| {
                 if *hovered {
-                    this.dismissed_usage_by_out = None;
                     if this.dismissed_hover_brand != Some(brand)
                         && this.hovered_usage_brand != Some(brand)
                     {
@@ -335,9 +334,6 @@ fn render_split_quota_ring(
                         this.dismissed_hover_brand = None;
                         changed = true;
                     }
-                    if this.dismissed_usage_by_out == Some(brand) {
-                        this.dismissed_usage_by_out = None;
-                    }
                     if changed {
                         cx.notify();
                     }
@@ -352,18 +348,20 @@ fn render_split_quota_ring(
                         cx.notify();
                     }
                 });
-                let just_closed = this.dismissed_usage_by_out.take() == Some(brand);
                 let pinned = matches!(
                     this.open_popover,
                     Some(SidebarPopover::ProviderUsage { brand: b }) if b == brand
                 );
-                if pinned || just_closed {
+                let id = super::menus::sidebar_popover_id(&SidebarPopover::ProviderUsage { brand });
+                if crate::popover::PopoverDismissRegistry::should_open_on_toggle(
+                    &id, pinned, win, cx,
+                ) {
+                    this.dismissed_hover_brand = None;
+                    this.set_popover(Some(SidebarPopover::ProviderUsage { brand }), win, cx);
+                } else {
                     this.hovered_usage_brand = None;
                     this.dismissed_hover_brand = Some(brand);
                     this.set_popover(None, win, cx);
-                } else {
-                    this.dismissed_hover_brand = None;
-                    this.set_popover(Some(SidebarPopover::ProviderUsage { brand }), win, cx);
                 }
             });
         })

@@ -18,8 +18,8 @@ use sage_workbench_store::ChatPullRequest;
 
 use super::ComposerView;
 use super::location_menus::popover_header;
-use super::popovers::popover_shell;
 use crate::editor::rail_git_tree::{format_branch_changed_label, is_root_truncated};
+use crate::popover::popover_surface;
 use crate::runtime::MAX_GIT_CHANGES;
 use crate::state::{EditorRailTab, WorkbenchState};
 use crate::theme::SagePalette;
@@ -46,7 +46,7 @@ pub(super) fn render_branch_popover(
     let hover = palette.row_hover;
     let slot_tag = props.slot_tag;
     let (ed_st, ed_c) = (state.clone(), composer.clone());
-    let mut pop = popover_shell(palette)
+    let mut pop = popover_surface(palette)
         .w(px(304.0))
         .max_w_full()
         .gap(px(3.0))

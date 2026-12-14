@@ -117,8 +117,8 @@ pub(super) fn render_toolbar(
                 .when(autofill_on, |d| {
                     d.cursor_pointer()
                         .hover(|h| h.bg(p.row_hover))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.toggle_autofill_popover(cx);
+                        .on_click(cx.listener(|this, _, win, cx| {
+                            this.toggle_autofill_popover(win, cx);
                         }))
                 })
                 .child(
@@ -145,8 +145,13 @@ pub(super) fn render_toolbar(
                 .cursor_pointer()
                 .when(pane.menu_open, |d| d.bg(p.row_selected))
                 .hover(|h| h.bg(p.row_hover))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.menu_open = !this.menu_open;
+                .on_click(cx.listener(|this, _, win, cx| {
+                    this.menu_open = crate::popover::PopoverDismissRegistry::should_open_on_toggle(
+                        "browser-menu",
+                        this.menu_open,
+                        win,
+                        cx,
+                    );
                     this.autofill_open = false;
                     cx.notify();
                 }))

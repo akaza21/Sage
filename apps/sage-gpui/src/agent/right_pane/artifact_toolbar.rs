@@ -68,9 +68,9 @@ fn render_selector_pill(
         .when(header.show_version_switcher, |d| {
             d.cursor_pointer()
                 .hover(|h| h.bg(p.row_hover).text_color(p.text_primary))
-                .on_click(cx.listener(|t, _, _, cx| {
+                .on_click(cx.listener(|t, _, win, cx| {
                     cx.stop_propagation();
-                    t.toggle_artifact_menu(ArtifactMenuKind::Versions, cx);
+                    t.toggle_artifact_menu(ArtifactMenuKind::Versions, win, cx);
                 }))
         })
         .child(header.version_badge.clone());
@@ -87,8 +87,8 @@ fn render_selector_pill(
         .when(header.show_artifact_count, |d| {
             d.cursor_pointer()
                 .hover(|h| h.bg(p.row_hover))
-                .on_click(cx.listener(|t, _, _, cx| {
-                    t.toggle_artifact_menu(ArtifactMenuKind::Selector, cx);
+                .on_click(cx.listener(|t, _, win, cx| {
+                    t.toggle_artifact_menu(ArtifactMenuKind::Selector, win, cx);
                 }))
         })
         .child(
@@ -211,7 +211,9 @@ fn render_header_controls(
         .compact()
         .icon(AssetIcon::ListTree)
         .tooltip("Table of contents")
-        .on_click(cx.listener(|t, _, _, cx| t.toggle_artifact_menu(ArtifactMenuKind::Toc, cx)));
+        .on_click(
+            cx.listener(|t, _, win, cx| t.toggle_artifact_menu(ArtifactMenuKind::Toc, win, cx)),
+        );
     h_flex()
         .flex_shrink_0()
         .items_center()
@@ -234,9 +236,9 @@ fn render_header_controls(
                 IconName::HardDrive,
                 "Save artifact to workspace file or copy",
             )
-            .on_click(
-                cx.listener(|t, _, _, cx| t.toggle_artifact_menu(ArtifactMenuKind::Export, cx)),
-            ),
+            .on_click(cx.listener(|t, _, win, cx| {
+                t.toggle_artifact_menu(ArtifactMenuKind::Export, win, cx)
+            })),
         )
         .child(comments_pill)
         .when(header.show_send_to_chat, |d| {

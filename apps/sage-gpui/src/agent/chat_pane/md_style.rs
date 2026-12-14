@@ -242,7 +242,10 @@ fn prepare_markdown_source(raw: &str, preserve_soft_breaks: bool) -> String {
 /// Synchronizes a keyed retained `TextViewState`, doing zero `rendered_text()` hashing when
 /// Find is inactive (`S-74`) and using `gpui-base`'s O(1) `RenderedText` revision equality to
 /// refresh Find counts and highlights whenever an async >4 KiB Markdown parse finishes (`S-62`).
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Markdown renderer passes scoped palette, link, find, and soft-break state"
+)]
 pub(super) fn sync_retained_markdown(
     id: &ElementId,
     text: SharedString,

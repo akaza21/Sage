@@ -2,8 +2,8 @@
 //! plus shared popover shell helpers.
 
 use gpui::{
-    AnyElement, Div, Entity, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, div, prelude::*, px,
+    AnyElement, Entity, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode};
@@ -11,20 +11,9 @@ use sage_domain::harness::HarnessBrand;
 
 use super::ComposerView;
 use super::pill::access_mode_icon;
+use crate::popover::popover_surface;
 use crate::state::{RightPaneLens, SettingsSection, WorkbenchState, access_mode_to_key};
 use crate::theme::{SagePalette, harness_brand_icon};
-
-pub(super) fn popover_shell(palette: &SagePalette) -> Div {
-    v_flex()
-        .p(px(6.0))
-        .rounded(px(14.0))
-        .bg(palette.popover)
-        .border_1()
-        .border_color(palette.hairline_strong)
-        .shadow_lg()
-        .occlude()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-}
 
 pub(super) fn section_head(label: &'static str, palette: &SagePalette) -> impl IntoElement {
     div()
@@ -111,7 +100,7 @@ pub(super) fn render_plus_popover(
         .child(div().size(px(11.0)).rounded_full().bg(palette.text_primary));
     let footer = format!("{} · {}", props.harness_name, props.access_label);
 
-    popover_shell(palette)
+    popover_surface(palette)
         .w(px(280.0))
         .child(section_head("Add to message", palette))
         .child(
@@ -236,7 +225,7 @@ pub(super) fn render_access_popover(
         );
     }
 
-    let mut pop = popover_shell(palette).w(px(360.0)).max_w_full().child(
+    let mut pop = popover_surface(palette).w(px(360.0)).max_w_full().child(
         div()
             .px(px(10.0))
             .py(px(6.0))

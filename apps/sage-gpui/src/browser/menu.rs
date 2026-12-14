@@ -1,12 +1,13 @@
 //! `⋮` Browser menu `#262624` popover (`R09`): zoom, Find, Device toolbar, URL & engine controls.
 
 use gpui::{
-    AnyElement, Context, Div, ElementId, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, Context, Div, ElementId, InteractiveElement, IntoElement, ParentElement,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _,
+    px,
 };
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{Icon, IconName, h_flex};
 
+use crate::popover::{popover_surface, render_anchored_popover};
 use crate::theme::SagePalette;
 
 use super::BrowserPane;
@@ -21,20 +22,9 @@ pub(super) fn render_browser_menu(
     let can_out = pane.zoom_pct > 50;
     let can_in = pane.zoom_pct < 200;
 
-    v_flex()
-        .id("browser-menu-popover")
-        .occlude()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .absolute()
-        .top(px(44.0))
-        .right(px(8.0))
+    let card = popover_surface(&p)
         .w(px(228.0))
         .p(px(4.0))
-        .rounded(px(10.0))
-        .bg(p.popover)
-        .border_1()
-        .border_color(p.hairline_strong)
-        .shadow_lg()
         .child(
             h_flex()
                 .h(px(32.0))
@@ -170,7 +160,25 @@ pub(super) fn render_browser_menu(
             )
             .on_click(cx.listener(|this, _, window, cx| this.launch_live_engine(window, cx)))
         })
-        .into_any_element()
+        .into_any_element();
+    let dismiss_ent = cx.entity();
+    let anchor = div().absolute().top(px(44.0)).right(px(8.0));
+    render_anchored_popover(
+        "browser-menu",
+        anchor,
+        card,
+        move |cx| {
+            dismiss_ent.update(cx, |this, cx| {
+                if std::mem::take(&mut this.menu_open) {
+                    cx.notify();
+                    true
+                } else {
+                    false
+                }
+            })
+        },
+        cx,
+    )
 }
 
 fn zoom_btn(id: &'static str, icon: IconName, enabled: bool, p: SagePalette) -> Stateful<Div> {

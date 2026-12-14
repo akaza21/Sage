@@ -4,12 +4,13 @@ use gpui::{Div, Entity, ParentElement as _, Styled as _, div, px};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{IconName, Sizable as _, h_flex};
 
+use crate::popover::popover_surface;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
 use super::AgentSidebar;
 use super::actions::remove_project_with_cleanup;
-use super::menus::{SidebarPopover, card, menu_row, sep};
+use super::menus::{SidebarPopover, menu_row, sep};
 
 pub(super) fn render_project_menu(
     pid: &str,
@@ -20,7 +21,7 @@ pub(super) fn render_project_menu(
     sidebar: &Entity<AgentSidebar>,
     palette: SagePalette,
 ) -> Div {
-    let box_el = card(232.0, palette);
+    let box_el = popover_surface(&palette).w(px(232.0)).gap(px(2.0));
     if confirm {
         let cancel_sb = sidebar.clone();
         let rm_st = state.clone();

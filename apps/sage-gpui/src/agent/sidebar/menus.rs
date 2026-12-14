@@ -3,15 +3,16 @@
 
 use gpui::{
     AnyElement, App, ClickEvent, ClipboardItem, Div, Entity, Hsla, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
-    Window, deferred, div, prelude::FluentBuilder as _, px,
+    IntoElement, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
 };
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{Icon, IconName, h_flex};
 use sage_acp_service::ProviderUsageSummaryDto;
 use sage_domain::chat::AgentChatSplit;
 use sage_domain::harness::{HarnessBrand, HarnessDefinition};
 use sage_workbench_store::SidebarEnrichment;
 
+use crate::popover::render_anchored_popover;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
@@ -73,6 +74,19 @@ pub(super) struct PopoverRenderCtx<'a> {
     pub(super) now_ms: i64,
 }
 
+pub(super) fn sidebar_popover_id(popover: &SidebarPopover) -> String {
+    match popover {
+        SidebarPopover::ProviderUsage { brand } => format!("sidebar-pop-usage-{brand:?}"),
+        SidebarPopover::InboxFilter => "sidebar-pop-inbox-filter".to_owned(),
+        SidebarPopover::ChatActions { target, .. } => {
+            format!("sidebar-pop-chat-{}", target.chat_id)
+        }
+        SidebarPopover::ProjectActions { project_id, .. } => {
+            format!("sidebar-pop-project-{project_id}")
+        }
+    }
+}
+
 pub(super) fn render_popover(
     popover: &SidebarPopover,
     state: &Entity<WorkbenchState>,
@@ -80,6 +94,7 @@ pub(super) fn render_popover(
     ctx: &PopoverRenderCtx<'_>,
     projects: &[(String, String)],
     palette: SagePalette,
+    cx: &mut App,
 ) -> AnyElement {
     let close_sb = sidebar.clone();
     let (box_el, anchor) = match popover {
@@ -198,41 +213,13 @@ pub(super) fn render_popover(
         ),
     };
 
-    deferred(
-        anchor
-            .id("sidebar-popover-anchor")
-            .occlude()
-            .on_mouse_down_out(move |_, _, cx| {
-                close_sb.update(cx, |this, cx| {
-                    match this.open_popover {
-                        Some(SidebarPopover::ProviderUsage { brand }) => {
-                            this.dismissed_usage_by_out = Some(brand);
-                        }
-                        Some(SidebarPopover::InboxFilter) => {
-                            this.dismissed_filter_by_out = true;
-                        }
-                        _ => {}
-                    }
-                    this.close_popover(cx);
-                });
-            })
-            .child(box_el),
+    render_anchored_popover(
+        sidebar_popover_id(popover),
+        anchor,
+        box_el,
+        move |cx| close_sb.update(cx, |this, cx| this.close_popover_if_open(cx)),
+        cx,
     )
-    .with_priority(3)
-    .into_any_element()
-}
-
-pub(super) fn card(width: f32, palette: SagePalette) -> Div {
-    v_flex()
-        .w(px(width))
-        .rounded(px(12.0))
-        .bg(palette.popover)
-        .border_1()
-        .border_color(palette.hairline_strong)
-        .shadow_lg()
-        .p(px(5.0))
-        .gap(px(2.0))
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
 pub(super) fn sep(palette: SagePalette) -> Div {

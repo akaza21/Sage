@@ -1,11 +1,12 @@
 //! Scope and diff view-options popovers for the Agent right-pane `Changes` view (`R02`, `R03`).
 
 use gpui::{
-    AnyElement, Context, Div, ElementId, FontWeight, InteractiveElement, IntoElement, MouseButton,
+    AnyElement, Context, Div, ElementId, FontWeight, InteractiveElement, IntoElement,
     ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{Icon, IconName, h_flex};
 
+use crate::popover::{popover_surface, render_anchored_popover};
 use crate::runtime::MAX_GIT_CHANGES;
 use crate::state::{WorkbenchState, git_status_is_staged, git_status_is_unstaged};
 use crate::theme::SagePalette;
@@ -19,29 +20,64 @@ pub(super) enum RightPopover {
     ViewOpts,
 }
 
+pub(super) fn right_popover_id(kind: RightPopover) -> &'static str {
+    match kind {
+        RightPopover::Scope => "rp-pop-Scope",
+        RightPopover::ViewOpts => "rp-pop-ViewOpts",
+    }
+}
+
 pub(super) fn render_popover(
     pane: &AgentRightPane,
     kind: RightPopover,
-    s: &WorkbenchState,
     active_count: usize,
     p: &SagePalette,
-    cx: &Context<AgentRightPane>,
+    cx: &mut Context<AgentRightPane>,
 ) -> AnyElement {
-    match kind {
-        RightPopover::Scope => render_scope_popover(pane, s, active_count, p, cx),
-        RightPopover::ViewOpts => render_view_opts_popover(pane, s.right_pane_expanded, p, cx),
-    }
+    let (counts, expanded) = {
+        let s = pane.state.read(cx);
+        (
+            scope_counts(s, pane.scope, active_count),
+            s.right_pane_expanded,
+        )
+    };
+    let (card, anchor) = match kind {
+        RightPopover::Scope => (
+            render_scope_popover(pane, &counts, p, cx),
+            div().absolute().top(px(82.0)).left(px(8.0)),
+        ),
+        RightPopover::ViewOpts => (
+            render_view_opts_popover(pane, expanded, p, cx),
+            div().absolute().top(px(82.0)).right(px(8.0)),
+        ),
+    };
+    let dismiss_ent = cx.entity();
+    render_anchored_popover(
+        right_popover_id(kind),
+        anchor,
+        card,
+        move |cx| {
+            dismiss_ent.update(cx, |t, cx| {
+                if t.open_popover.take().is_some() {
+                    cx.notify();
+                    true
+                } else {
+                    false
+                }
+            })
+        },
+        cx,
+    )
 }
 
 fn render_scope_popover(
     pane: &AgentRightPane,
-    s: &WorkbenchState,
-    active_count: usize,
+    counts: &[(ChangeScope, usize); 4],
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
-    let mut menu = popover_card("rp-scope-popover", 200.0, p).left(px(8.0));
-    for (scope, count) in scope_counts(s, pane.scope, active_count) {
+    let mut menu = popover_surface(p).w(px(200.0)).p(px(4.0));
+    for &(scope, count) in counts {
         let on = pane.scope == scope;
         let ent = cx.entity();
         menu = menu.child(
@@ -100,8 +136,9 @@ fn render_view_opts_popover(
     let e_spl = cx.entity();
     let e_lst = cx.entity();
     let e_ref = cx.entity();
-    popover_card("rp-view-opts-popover", 210.0, p)
-        .right(px(8.0))
+    popover_surface(p)
+        .w(px(210.0))
+        .p(px(4.0))
         .child(
             div()
                 .px(px(8.0))
@@ -219,22 +256,6 @@ fn scope_counts(
         (ChangeScope::Unstaged, unstaged.min(MAX_GIT_CHANGES)),
         (ChangeScope::Staged, staged.min(MAX_GIT_CHANGES)),
     ]
-}
-
-fn popover_card(id: &'static str, w: f32, p: &SagePalette) -> Stateful<Div> {
-    v_flex()
-        .id(id)
-        .occlude()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .absolute()
-        .top(px(82.0))
-        .w(px(w))
-        .p(px(4.0))
-        .rounded(px(10.0))
-        .bg(p.popover)
-        .border_1()
-        .border_color(p.hairline_strong)
-        .shadow_lg()
 }
 
 fn menu_row(id: impl Into<ElementId>, p: &SagePalette) -> Stateful<Div> {

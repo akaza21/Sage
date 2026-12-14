@@ -1,9 +1,8 @@
 //! Render implementation for `ComposerView` (kept separate from stateful handlers to stay <400 lines).
 
 use gpui::{
-    Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 
@@ -278,14 +277,6 @@ impl Render for ComposerView {
             .px(px(if narrow { 14.0 } else { 24.0 }))
             .pt(px(6.0))
             .pb(px(10.0))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|t, _, _, _| t.dismissed_popover = None),
-            )
-            .on_mouse_up_out(
-                MouseButton::Left,
-                cx.listener(|t, _, _, _| t.dismissed_popover = None),
-            )
             .on_action(
                 cx.listener(|this, _: &crate::shell::DismissOverlay, win, cx| {
                     if this.active_popover.is_some() {
@@ -353,7 +344,7 @@ impl Render for ComposerView {
                     .child(pill)
                     .when_some(pill_pop, |d, pop| {
                         d.child(render_popover_anchor(
-                            slot_tag, pop_kind, 6.0, narrow, pop, &this_ent,
+                            slot_tag, pop_kind, 6.0, narrow, pop, &this_ent, cx,
                         ))
                     }),
             )
@@ -364,7 +355,7 @@ impl Render for ComposerView {
                     .child(footer)
                     .when_some(footer_pop, |d, pop| {
                         d.child(render_popover_anchor(
-                            slot_tag, pop_kind, 4.0, narrow, pop, &this_ent,
+                            slot_tag, pop_kind, 4.0, narrow, pop, &this_ent, cx,
                         ))
                     }),
             )

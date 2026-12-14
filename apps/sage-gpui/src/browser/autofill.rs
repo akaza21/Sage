@@ -1,7 +1,7 @@
 //! Zero-exposure exact-origin Autofill popover and CDP injection flow for `BrowserPane`.
 
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString,
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
@@ -11,6 +11,7 @@ use tokio::sync::oneshot;
 
 use super::BrowserPane;
 use super::worker::WorkerCommand;
+use crate::popover::{popover_surface, render_anchored_popover};
 use crate::runtime::{OriginCredential, exact_autofill_origin};
 use crate::theme::SagePalette;
 
@@ -24,9 +25,18 @@ impl BrowserPane {
         self.autofill_task = None;
     }
 
-    pub(super) fn toggle_autofill_popover(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn toggle_autofill_popover(
+        &mut self,
+        window: &gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
         self.menu_open = false;
-        if self.autofill_open {
+        if !crate::popover::PopoverDismissRegistry::should_open_on_toggle(
+            "browser-autofill",
+            self.autofill_open,
+            window,
+            cx,
+        ) {
             self.clear_autofill_state();
             cx.notify();
             return;
@@ -163,21 +173,10 @@ pub(super) fn render_autofill_popover(
         .map(|(o, _)| o)
         .unwrap_or_else(|| "Unsupported origin".to_owned());
 
-    v_flex()
-        .id("browser-autofill-popover")
-        .occlude()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .absolute()
-        .top(px(44.0))
-        .right(px(36.0))
+    let card = popover_surface(&p)
         .w(px(284.0))
         .p(px(8.0))
         .gap(px(6.0))
-        .rounded(px(10.0))
-        .bg(p.popover)
-        .border_1()
-        .border_color(p.hairline_strong)
-        .shadow_lg()
         .child(
             h_flex()
                 .items_center()
@@ -322,5 +321,24 @@ pub(super) fn render_autofill_popover(
                     })),
             )
         })
-        .into_any_element()
+        .into_any_element();
+    let dismiss_ent = cx.entity();
+    let anchor = div().absolute().top(px(44.0)).right(px(36.0));
+    render_anchored_popover(
+        "browser-autofill",
+        anchor,
+        card,
+        move |cx| {
+            dismiss_ent.update(cx, |this, cx| {
+                if this.autofill_open {
+                    this.clear_autofill_state();
+                    cx.notify();
+                    true
+                } else {
+                    false
+                }
+            })
+        },
+        cx,
+    )
 }

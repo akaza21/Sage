@@ -26,9 +26,9 @@ const NON_SESSION_TABLES: &[&str] = &[
 
 #[derive(Clone, Copy)]
 enum OwnershipColumn {
-    ChatId,
-    SessionId,
-    TurnId,
+    Chat,
+    Session,
+    Turn,
 }
 
 /// Discovers every schema table holding `project_id` together with a chat/session/turn key
@@ -67,11 +67,11 @@ fn discover_retarget_tables(
             continue;
         }
         let key = if has("chat_id") {
-            Some(OwnershipColumn::ChatId)
+            Some(OwnershipColumn::Chat)
         } else if has("session_id") {
-            Some(OwnershipColumn::SessionId)
+            Some(OwnershipColumn::Session)
         } else if has("turn_id") {
-            Some(OwnershipColumn::TurnId)
+            Some(OwnershipColumn::Turn)
         } else {
             None
         };
@@ -232,15 +232,15 @@ pub(super) fn move_in(transaction: &Transaction<'_>, request: &MoveChatRequest) 
         .db()?;
     for (table, ownership) in tables {
         let sql = match ownership {
-            OwnershipColumn::ChatId => {
+            OwnershipColumn::Chat => {
                 format!("UPDATE \"{table}\" SET project_id=?2 WHERE project_id=?1 AND chat_id=?3")
             }
-            OwnershipColumn::SessionId => format!(
+            OwnershipColumn::Session => format!(
                 "UPDATE \"{table}\" SET project_id=?2
                  WHERE project_id=?1
                    AND session_id IN (SELECT id FROM agent_sessions WHERE chat_id=?3)"
             ),
-            OwnershipColumn::TurnId => format!(
+            OwnershipColumn::Turn => format!(
                 "UPDATE \"{table}\" SET project_id=?2
                  WHERE project_id=?1
                    AND turn_id IN (SELECT id FROM turns WHERE chat_id=?3)"

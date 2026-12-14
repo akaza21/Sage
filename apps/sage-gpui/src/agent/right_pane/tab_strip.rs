@@ -38,7 +38,7 @@ pub(super) fn render_tab_strip(
     s: &WorkbenchState,
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
-) -> impl IntoElement {
+) -> impl IntoElement + use<> {
     let active = s.right_pane_lens;
     let follow = s.right_pane_follow_latest;
     let expanded = s.right_pane_expanded;

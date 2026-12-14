@@ -9,13 +9,13 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use sage_workbench_store::SidebarEnrichment;
 
+use crate::popover::popover_surface;
 use crate::state::{SettingsSection, WorkbenchState};
 use crate::theme::SagePalette;
 
 use super::AgentSidebar;
 use super::menus::{
-    ChatActionTarget, ChatOp, ChatSubmenu, SidebarPopover, card, menu_row, run_chat_op, sep,
-    switch_row,
+    ChatActionTarget, ChatOp, ChatSubmenu, SidebarPopover, menu_row, run_chat_op, sep, switch_row,
 };
 
 pub(super) struct ChatMenuCtx<'a> {
@@ -49,7 +49,7 @@ pub(super) fn render_chat_menu(
         return sub;
     }
 
-    let mut box_el = card(224.0, palette).child(
+    let mut box_el = popover_surface(&palette).w(px(224.0)).gap(px(2.0)).child(
         div()
             .px(px(8.0))
             .py(px(3.0))
@@ -183,7 +183,7 @@ fn submenu_card(
     sidebar: &Entity<AgentSidebar>,
     palette: SagePalette,
 ) -> Div {
-    let mut box_el = card(width, palette);
+    let mut box_el = popover_surface(&palette).w(px(width)).gap(px(2.0));
     if menu.narrow {
         let back_sb = sidebar.clone();
         let back_target = menu.target.clone();

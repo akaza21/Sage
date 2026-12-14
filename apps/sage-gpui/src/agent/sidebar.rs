@@ -69,8 +69,6 @@ pub(super) struct AgentSidebar {
     pub(super) hovered_project_id: Option<String>,
     pub(super) hovered_usage_brand: Option<HarnessBrand>,
     pub(super) dismissed_hover_brand: Option<HarnessBrand>,
-    pub(super) dismissed_usage_by_out: Option<HarnessBrand>,
-    pub(super) dismissed_filter_by_out: bool,
     pub(super) expanded_projects: HashSet<String>,
     pub(super) expanded_all: HashSet<String>,
     pub(super) collapsed_buckets: HashSet<&'static str>,
@@ -162,8 +160,6 @@ impl AgentSidebar {
             hovered_project_id: None,
             hovered_usage_brand: None,
             dismissed_hover_brand: None,
-            dismissed_usage_by_out: None,
-            dismissed_filter_by_out: false,
             expanded_projects: HashSet::new(),
             expanded_all: HashSet::new(),
             collapsed_buckets: HashSet::new(),
@@ -382,6 +378,7 @@ impl Render for AgentSidebar {
                 &ctx,
                 &proj_pairs,
                 snap.palette,
+                cx,
             ));
         } else if !snap.has_overlay
             && let Some(brand) = effective_hover_brand

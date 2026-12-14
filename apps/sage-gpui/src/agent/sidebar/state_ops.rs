@@ -179,6 +179,17 @@ impl AgentSidebar {
         }
     }
 
+    pub(super) fn close_popover_if_open(&mut self, cx: &mut Context<Self>) -> bool {
+        self.hovered_chat_id = None;
+        self.hovered_pr_chat_id = None;
+        if self.open_popover.take().is_some() {
+            cx.notify();
+            true
+        } else {
+            false
+        }
+    }
+
     pub(super) fn set_popover(
         &mut self,
         next: Option<SidebarPopover>,

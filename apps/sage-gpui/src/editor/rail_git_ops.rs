@@ -47,8 +47,15 @@ impl GitRailState {
         cx.notify();
     }
 
-    pub(super) fn toggle_branch_picker(&mut self, root_id: String, cx: &mut Context<EditorRail>) {
-        if self.branch_picker_root.as_deref() == Some(root_id.as_str()) {
+    pub(super) fn toggle_branch_picker(
+        &mut self,
+        root_id: String,
+        window: &gpui::Window,
+        cx: &mut Context<EditorRail>,
+    ) {
+        let open = self.branch_picker_root.as_deref() == Some(root_id.as_str());
+        let id = format!("scm-branch-{root_id}");
+        if !crate::popover::PopoverDismissRegistry::should_open_on_toggle(&id, open, window, cx) {
             self.branch_picker_root = None;
             self.branch_create_mode = false;
             self.branch_confirm_switch = None;
@@ -62,8 +69,15 @@ impl GitRailState {
         cx.notify();
     }
 
-    pub(super) fn toggle_more_menu(&mut self, root_id: String, cx: &mut Context<EditorRail>) {
-        if self.more_menu_root.as_deref() == Some(root_id.as_str()) {
+    pub(super) fn toggle_more_menu(
+        &mut self,
+        root_id: String,
+        window: &gpui::Window,
+        cx: &mut Context<EditorRail>,
+    ) {
+        let open = self.more_menu_root.as_deref() == Some(root_id.as_str());
+        let id = format!("scm-more-{root_id}");
+        if !crate::popover::PopoverDismissRegistry::should_open_on_toggle(&id, open, window, cx) {
             self.more_menu_root = None;
             self.recent_commits_root = None;
         } else {

@@ -31,9 +31,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AppContext as _, Bounds, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    KeyDownEvent, MouseButton, ParentElement, Pixels, Render, Styled, Subscription, Task, Window,
-    div, prelude::FluentBuilder as _,
+    AppContext as _, Bounds, Context, Entity, FocusHandle, IntoElement, ParentElement, Pixels,
+    Render, Styled, Subscription, Task, Window, prelude::FluentBuilder as _,
 };
 use gpui_component::{
     input::{InputEvent, InputState},
@@ -360,21 +359,12 @@ impl Render for BrowserPane {
         self.sync_color_scheme(cx);
         self.sync_desktop_viewport_if_needed(cx);
         let palette = self.state.read(cx).palette();
-        let has_popover = self.menu_open || self.autofill_open;
         v_flex()
             .size_full()
             .min_h_0()
             .relative()
             .bg(palette.card)
             .text_color(palette.text_primary)
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
-                if ev.keystroke.key == "escape" && (this.menu_open || this.autofill_open) {
-                    this.menu_open = false;
-                    this.clear_autofill_state();
-                    cx.stop_propagation();
-                    cx.notify();
-                }
-            }))
             .child(toolbar::render_toolbar(self, palette, cx))
             .when(self.find_open, |el| {
                 el.child(toolbar::render_find_bar(self, palette, cx))
@@ -384,28 +374,11 @@ impl Render for BrowserPane {
             })
             .child(pinned::render_pinned_strip(self, palette, cx))
             .child(preview::render_preview_surface(self, palette, cx))
-            .when(has_popover, |el| {
-                el.child(
-                    div()
-                        .id("browser-popover-scrim")
-                        .absolute()
-                        .inset_0()
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.menu_open = false;
-                                this.clear_autofill_state();
-                                cx.notify();
-                            }),
-                        )
-                        .when(self.menu_open, |scrim| {
-                            scrim.child(menu::render_browser_menu(self, palette, cx))
-                        })
-                        .when(self.autofill_open, |scrim| {
-                            scrim.child(autofill::render_autofill_popover(self, palette, cx))
-                        }),
-                )
+            .when(self.menu_open, |el| {
+                el.child(menu::render_browser_menu(self, palette, cx))
+            })
+            .when(self.autofill_open, |el| {
+                el.child(autofill::render_autofill_popover(self, palette, cx))
             })
     }
 }

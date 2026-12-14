@@ -175,6 +175,10 @@ pub fn resolve_relative_path_with_cwd(
     shell_cwd: Option<&Path>,
     relative: &str,
 ) -> Vec<String> {
+    let norm_rel = relative.replace('\\', "/");
+    if norm_rel.is_empty() || norm_rel.split('/').any(|seg| seg == "..") {
+        return Vec::new();
+    }
     let mut candidates = Vec::new();
     if let Some(cwd) = shell_cwd
         && let Ok(rel_cwd) = cwd.strip_prefix(root_path)

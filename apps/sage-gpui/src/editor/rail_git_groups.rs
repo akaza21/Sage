@@ -190,8 +190,8 @@ fn render_root_section(
                             p.row_hover
                         })
                         .cursor_pointer()
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.git.toggle_branch_picker(rid_br.clone(), cx);
+                        .on_click(cx.listener(move |this, _, win, cx| {
+                            this.git.toggle_branch_picker(rid_br.clone(), win, cx);
                         }))
                         .child(
                             Icon::new(AssetIcon::GitBranch)
@@ -239,24 +239,25 @@ fn render_root_section(
                         .compact()
                         .icon(IconName::Ellipsis)
                         .tooltip("More Git Actions (Pull, Fetch, Push, Discard All, Commits)")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.git.toggle_more_menu(rid_more.clone(), cx);
+                        .on_click(cx.listener(move |this, _, win, cx| {
+                            this.git.toggle_more_menu(rid_more.clone(), win, cx);
                         })),
                 ),
         );
+
+    let mut header_host = div().relative().w_full().child(root_header);
+    if branch_open {
+        header_host = header_host.child(render_branch_drawer(git, root_idx, root, p, cx));
+    }
+    if more_open {
+        header_host = header_host.child(render_more_drawer(git, root_idx, root, p, cx));
+    }
 
     let mut sec = v_flex()
         .w_full()
         .border_b_1()
         .border_color(p.hairline)
-        .child(root_header);
-
-    if branch_open {
-        sec = sec.child(render_branch_drawer(git, root_idx, root, p, cx));
-    }
-    if more_open {
-        sec = sec.child(render_more_drawer(git, root_idx, root, p, cx));
-    }
+        .child(header_host);
 
     sec = sec.child(render_commit_and_transport(git, root_idx, root, seq, p, cx));
 

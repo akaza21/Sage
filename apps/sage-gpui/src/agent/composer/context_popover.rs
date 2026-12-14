@@ -6,7 +6,7 @@ use gpui::{
 };
 use gpui_component::h_flex;
 
-use super::popovers::popover_shell;
+use crate::popover::popover_surface;
 use crate::state::{ComposerAttachment, ComposerContextChip, LoadedChat};
 use crate::theme::SagePalette;
 
@@ -81,7 +81,7 @@ pub(super) fn render_context_popover(usage: &ContextUsage, palette: &SagePalette
         None => format!("{} tokens used", fmt_tokens(used)),
     };
 
-    let mut pop = popover_shell(palette)
+    let mut pop = popover_surface(palette)
         .w(px(300.0))
         .p(px(12.0))
         .child(

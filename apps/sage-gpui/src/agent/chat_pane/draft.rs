@@ -126,7 +126,7 @@ pub(super) fn render_draft_view(
     state: &Entity<WorkbenchState>,
     composer: &Entity<ComposerView>,
     palette: &SagePalette,
-    cx: &App,
+    cx: &mut App,
 ) -> AnyElement {
     let hover_bg = palette.row_hover;
     let slot_tag = props.slot_tag;

@@ -1,7 +1,7 @@
 //! Empty "Open file" landing and "Open ▾" dropdown menu for the right-pane file preview (`F2`, `F3`).
 
 use gpui::{
-    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
@@ -275,99 +275,105 @@ pub(super) fn render_open_menu(
     pane: &AgentRightPane,
     res: &ResourceRef,
     p: &SagePalette,
-    cx: &Context<AgentRightPane>,
+    cx: &mut Context<AgentRightPane>,
 ) -> AnyElement {
     let ent_ed = cx.entity();
     let ent_ext = cx.entity();
+    let ent_dismiss = cx.entity();
     let res_ed = res.clone();
     let res_ext = res.clone();
     let st_ed = pane.state.clone();
     let st_ext = pane.state.clone();
     let hover = p.row_hover;
 
-    v_flex()
-        .id("rp-file-open-menu")
-        .absolute()
-        .top(px(42.0))
-        .right(px(36.0))
-        .w(px(176.0))
-        .p(px(4.0))
-        .gap(px(2.0))
-        .rounded(px(9.0))
-        .bg(p.popover)
-        .border_1()
-        .border_color(p.hairline_strong)
-        .shadow_lg()
-        .occlude()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(
-            h_flex()
-                .id("rp-file-open-editor")
-                .h(px(28.0))
-                .px(px(8.0))
-                .gap(px(7.0))
-                .rounded(px(6.0))
-                .items_center()
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .on_click(move |_, _, cx| {
-                    ent_ed.update(cx, |this, _| this.file_open_menu = false);
-                    let r = res_ed.clone();
-                    st_ed.update(cx, |s, cx| s.open_file_tab(r, cx));
-                })
-                .child(
-                    Icon::new(IconName::FileText)
+    let card =
+        crate::popover::popover_surface(p)
+            .w(px(176.0))
+            .p(px(4.0))
+            .gap(px(2.0))
+            .child(
+                h_flex()
+                    .id("rp-file-open-editor")
+                    .h(px(28.0))
+                    .px(px(8.0))
+                    .gap(px(7.0))
+                    .rounded(px(6.0))
+                    .items_center()
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .on_click(move |_, _, cx| {
+                        ent_ed.update(cx, |this, _| this.file_open_menu = false);
+                        let r = res_ed.clone();
+                        st_ed.update(cx, |s, cx| s.open_file_tab(r, cx));
+                    })
+                    .child(
+                        Icon::new(IconName::FileText)
+                            .size(px(13.0))
+                            .text_color(p.text_muted),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.0))
+                            .text_color(p.text_primary)
+                            .child("Open in Editor"),
+                    ),
+            )
+            .child({
+                let safe_open = is_safe_external_open_path(&res.relative_path);
+                h_flex()
+                    .id("rp-file-open-external")
+                    .h(px(28.0))
+                    .px(px(8.0))
+                    .gap(px(7.0))
+                    .rounded(px(6.0))
+                    .items_center()
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .on_click(move |_, _, cx| {
+                        ent_ext.update(cx, |this, cx| {
+                            this.file_open_menu = false;
+                            cx.notify();
+                        });
+                        if safe_open {
+                            trigger_external_open(&st_ext, &res_ext, cx);
+                        } else {
+                            trigger_reveal_in_folder(&st_ext, &res_ext, cx);
+                        }
+                    })
+                    .child(
+                        Icon::new(if safe_open {
+                            IconName::ExternalLink
+                        } else {
+                            IconName::FolderOpen
+                        })
                         .size(px(13.0))
                         .text_color(p.text_muted),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .text_color(p.text_primary)
-                        .child("Open in Editor"),
-                ),
-        )
-        .child({
-            let safe_open = is_safe_external_open_path(&res.relative_path);
-            h_flex()
-                .id("rp-file-open-external")
-                .h(px(28.0))
-                .px(px(8.0))
-                .gap(px(7.0))
-                .rounded(px(6.0))
-                .items_center()
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .on_click(move |_, _, cx| {
-                    ent_ext.update(cx, |this, cx| {
-                        this.file_open_menu = false;
-                        cx.notify();
-                    });
-                    if safe_open {
-                        trigger_external_open(&st_ext, &res_ext, cx);
-                    } else {
-                        trigger_reveal_in_folder(&st_ext, &res_ext, cx);
-                    }
-                })
-                .child(
-                    Icon::new(if safe_open {
-                        IconName::ExternalLink
-                    } else {
-                        IconName::FolderOpen
-                    })
-                    .size(px(13.0))
-                    .text_color(p.text_muted),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .text_color(p.text_primary)
-                        .child(if safe_open {
+                    )
+                    .child(div().text_size(px(12.0)).text_color(p.text_primary).child(
+                        if safe_open {
                             "Open externally"
                         } else {
                             "Reveal in folder"
-                        }),
-                )
-        })
-        .into_any_element()
+                        },
+                    ))
+            })
+            .into_any_element();
+
+    let anchor = div().absolute().top(px(42.0)).right(px(36.0));
+    crate::popover::render_anchored_popover(
+        "rp-file-open-menu",
+        anchor,
+        card,
+        move |cx| {
+            ent_dismiss.update(cx, |this, cx| {
+                if std::mem::take(&mut this.file_open_menu) {
+                    cx.notify();
+                    true
+                } else {
+                    false
+                }
+            })
+        },
+        cx,
+    )
 }

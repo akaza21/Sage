@@ -66,7 +66,7 @@ pub(super) fn render_file_peek(
     pane: &AgentRightPane,
     resource: Option<&ResourceRef>,
     p: &SagePalette,
-    cx: &Context<AgentRightPane>,
+    cx: &mut Context<AgentRightPane>,
 ) -> AnyElement {
     let tree_el = pane
         .file_tree
@@ -90,7 +90,7 @@ fn render_selected_file(
     pane: &AgentRightPane,
     res: &ResourceRef,
     p: &SagePalette,
-    cx: &Context<AgentRightPane>,
+    cx: &mut Context<AgentRightPane>,
 ) -> AnyElement {
     let project_name = pane
         .state
@@ -285,9 +285,15 @@ fn render_selected_file(
                         .label("Open ▾")
                         .tooltip("Open in Editor or externally")
                         .when(open_menu_visible, |b| b.bg(p.row_selected))
-                        .on_click(move |_, _, cx| {
+                        .on_click(move |_, win, cx| {
                             ent_open_menu.update(cx, |this, cx| {
-                                this.file_open_menu = !this.file_open_menu;
+                                this.file_open_menu =
+                                    crate::popover::PopoverDismissRegistry::should_open_on_toggle(
+                                        "rp-file-open-menu",
+                                        this.file_open_menu,
+                                        win,
+                                        cx,
+                                    );
                                 cx.notify();
                             });
                         }),

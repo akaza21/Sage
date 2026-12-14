@@ -27,8 +27,7 @@ mod state_ops;
 mod voice_bar;
 
 use gpui::{
-    Context, Entity, FocusHandle, Focusable, MouseButton, ScrollHandle, Subscription, Task, Window,
-    prelude::*,
+    Context, Entity, FocusHandle, Focusable, ScrollHandle, Subscription, Task, Window, prelude::*,
 };
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use sage_domain::project::WorkspaceEntry;
@@ -93,7 +92,6 @@ pub(super) struct ComposerView {
     pub(super) branch_task: Option<Task<()>>,
     pub(super) slash_scroll: ScrollHandle,
     pub(super) active_popover: Option<ComposerPopover>,
-    pub(super) dismissed_popover: Option<ComposerPopover>,
     pub(super) model_flyout: ModelFlyout,
     pub(super) flyout_from_hover: bool,
     pub(super) confirm_full_access: bool,
@@ -256,7 +254,6 @@ impl ComposerView {
             branch_task: None,
             slash_scroll: ScrollHandle::new(),
             active_popover: None,
-            dismissed_popover: None,
             model_flyout: ModelFlyout::None,
             flyout_from_hover: false,
             confirm_full_access: false,
@@ -353,16 +350,11 @@ impl ComposerView {
         cx.notify();
     }
 
-    pub(super) fn dismiss_popover_outside(&mut self, button: MouseButton, cx: &mut Context<Self>) {
-        if let Some(prev) = self.active_popover.take() {
-            self.project_anchor_hero = false;
-            self.model_flyout = ModelFlyout::None;
-            self.flyout_from_hover = false;
-            self.confirm_full_access = false;
-            self.inline_selected_idx = 0;
-            self.inline_navigated = false;
-            self.dismissed_popover = (button == MouseButton::Left).then_some(prev);
-            cx.notify();
+    pub(super) fn dismiss_popover_silent_if_open(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.active_popover.is_none() {
+            return false;
         }
+        self.close_popover_silent(cx);
+        true
     }
 }

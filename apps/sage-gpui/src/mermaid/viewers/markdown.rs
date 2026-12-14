@@ -3,8 +3,9 @@
 use std::collections::HashMap;
 
 use gpui::{
-    AnyElement, App, Entity, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, SharedString, Styled as _, ViewElement, Window, div, prelude::*, px,
+    AnyElement, App, Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, ViewElement, Window, div,
+    prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::scroll::ScrollableElement as _;
@@ -14,6 +15,7 @@ use super::super::card::copy_toast;
 use super::super::export::{export_raw_bytes, sanitize_filename_stem};
 use super::super::markdown::render_markdown_with_mermaid;
 use super::super::split_mermaid_blocks;
+use crate::popover::{PopoverDismissRegistry, popover_surface, render_anchored_popover};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
@@ -169,6 +171,8 @@ impl RenderOnce for MarkdownViewerView {
         let (copy_src, copy_wb) = (self.source.clone(), self.state.clone());
         let (exp_src, exp_title, exp_wb) = (self.source, self.title, self.state.clone());
 
+        let toc_pop_id = format!("md-toc-{id}");
+        let toc_pop_btn_id = toc_pop_id.clone();
         let ms_btn = ms.clone();
         let toc_btn = (!headings.is_empty()).then(|| {
             Button::new(SharedString::from(format!("{id}-md-toc")))
@@ -176,9 +180,14 @@ impl RenderOnce for MarkdownViewerView {
                 .ghost()
                 .label(format!("Outline ({})", headings.len()))
                 .tooltip("Toggle Table of Contents")
-                .on_click(move |_, _, cx| {
+                .on_click(move |_, win, cx| {
                     ms_btn.update(cx, |s, cx| {
-                        s.toc_open = !s.toc_open;
+                        s.toc_open = PopoverDismissRegistry::should_open_on_toggle(
+                            &toc_pop_btn_id,
+                            s.toc_open,
+                            win,
+                            cx,
+                        );
                         cx.notify();
                     });
                 })
@@ -247,6 +256,7 @@ impl RenderOnce for MarkdownViewerView {
 
         let toc_popover = (toc_open && !headings.is_empty()).then(|| {
             let ms_close = ms.clone();
+            let ms_dismiss = ms.clone();
             let mut list = v_flex()
                 .id(SharedString::from(format!("{id}-toc-list")))
                 .max_h(px(240.0))
@@ -254,6 +264,8 @@ impl RenderOnce for MarkdownViewerView {
                 .overflow_y_scrollbar();
             for (idx, h) in headings.iter().enumerate() {
                 let indent = f32::from(h.level.saturating_sub(1)) * 10.0;
+                let (ms_row, st_row, h_text, h_line) =
+                    (ms.clone(), self.state.clone(), h.text.clone(), h.line);
                 list = list.child(
                     h_flex()
                         .id(SharedString::from(format!("{id}-toc-item-{idx}")))
@@ -263,7 +275,18 @@ impl RenderOnce for MarkdownViewerView {
                         .rounded(px(4.0))
                         .gap(px(6.0))
                         .items_center()
+                        .cursor_pointer()
                         .hover(|s| s.bg(p.row_hover))
+                        .on_click(move |_, _, cx| {
+                            ms_row.update(cx, |s, cx| {
+                                s.toc_open = false;
+                                cx.notify();
+                            });
+                            st_row.update(cx, |s, cx| {
+                                s.push_toast(format!("Section L{h_line}: {h_text}"), false);
+                                cx.notify();
+                            });
+                        })
                         .child(
                             div()
                                 .flex_1()
@@ -285,20 +308,10 @@ impl RenderOnce for MarkdownViewerView {
                         ),
                 );
             }
-            v_flex()
-                .absolute()
-                .top(px(40.0))
-                .right(px(10.0))
+            let card = popover_surface(&p)
                 .w(px(240.0))
                 .p(px(8.0))
                 .gap(px(6.0))
-                .rounded(px(9.0))
-                .bg(p.popover)
-                .border_1()
-                .border_color(p.hairline_strong)
-                .shadow_md()
-                .occlude()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(
                     h_flex()
                         .justify_between()
@@ -325,6 +338,24 @@ impl RenderOnce for MarkdownViewerView {
                         ),
                 )
                 .child(list)
+                .into_any_element();
+            let anchor = div().absolute().top(px(40.0)).right(px(10.0));
+            render_anchored_popover(
+                toc_pop_id,
+                anchor,
+                card,
+                move |cx| {
+                    ms_dismiss.update(cx, |s, cx| {
+                        if std::mem::take(&mut s.toc_open) {
+                            cx.notify();
+                            true
+                        } else {
+                            false
+                        }
+                    })
+                },
+                cx,
+            )
         });
 
         let body = div()

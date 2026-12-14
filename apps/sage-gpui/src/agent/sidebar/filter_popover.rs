@@ -10,10 +10,11 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use sage_workbench_store::SidebarEnrichment;
 
+use crate::popover::popover_surface;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
-use super::menus::{card, sep, switch_row};
+use super::menus::{sep, switch_row};
 
 pub(super) struct FilterPopoverProps {
     pub(super) enrichment: SidebarEnrichment,
@@ -361,5 +362,9 @@ pub(super) fn render_inbox_filter_popover(
             },
         ));
 
-    card(256.0, palette).child(header).child(body)
+    popover_surface(&palette)
+        .w(px(256.0))
+        .gap(px(2.0))
+        .child(header)
+        .child(body)
 }

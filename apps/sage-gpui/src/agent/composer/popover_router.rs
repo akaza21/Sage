@@ -3,8 +3,7 @@
 use std::collections::HashSet;
 
 use gpui::{
-    AnyElement, Context, Entity, Focusable as _, Hsla, IntoElement, ParentElement, ScrollHandle,
-    Styled, Window,
+    AnyElement, Context, Entity, Hsla, IntoElement, ParentElement, ScrollHandle, Styled, Window,
 };
 use gpui_component::h_flex;
 use gpui_component::input::InputState;
@@ -25,8 +24,10 @@ use super::popovers::{
     AccessPopoverProps, PlusMenuProps, render_access_popover, render_plus_popover,
 };
 use super::project_menu::{ProjectPopoverProps, render_project_popover};
+use super::queued::composer_popover_id;
 use super::{ComposerPopover, ComposerView, ModelFlyout};
 use crate::agent::resolve_slot_chat_id;
+use crate::popover::PopoverDismissRegistry;
 use crate::runtime::SlashCommandEntry;
 use crate::state::{DRAFT_CHAT_KEY, WorkbenchState};
 use crate::theme::SagePalette;
@@ -41,12 +42,17 @@ impl ComposerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.active_popover == Some(ComposerPopover::Project) && self.project_anchor_hero {
+        let id = composer_popover_id(self.slot.tag(), ComposerPopover::Project, true);
+        if !PopoverDismissRegistry::should_open_on_toggle(
+            &id,
+            self.is_hero_project_popover_open(),
+            window,
+            cx,
+        ) {
             self.close_popover(window, cx);
             return;
         }
         self.focus_slot_chat(cx);
-        self.dismissed_popover = None;
         self.model_flyout = ModelFlyout::None;
         self.confirm_full_access = false;
         self.project_anchor_hero = true;
@@ -84,47 +90,40 @@ impl ComposerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.dismissed_popover == Some(target) {
-            self.dismissed_popover = None;
-            let fh = self.textarea.focus_handle(cx);
-            window.focus(&fh, cx);
+        let id = composer_popover_id(self.slot.tag(), target, false);
+        let currently_open = self.active_popover == Some(target) && !self.project_anchor_hero;
+        if !PopoverDismissRegistry::should_open_on_toggle(&id, currently_open, window, cx) {
+            self.close_popover(window, cx);
             return;
         }
         self.focus_slot_chat(cx);
-        self.dismissed_popover = None;
         self.model_flyout = ModelFlyout::None;
         self.confirm_full_access = false;
         self.project_anchor_hero = false;
-        self.active_popover = if self.active_popover == Some(target) {
-            let fh = self.textarea.focus_handle(cx);
-            window.focus(&fh, cx);
-            None
-        } else {
-            if target == ComposerPopover::Model {
-                let ckey = resolve_slot_chat_id(self.state.read(cx), self.slot)
-                    .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
-                self.state.update(cx, |s, cx| {
-                    if let Some(hid) = s.harness_for_chat(&ckey).map(|h| h.id.clone()) {
-                        if s.cached_models_for_harness(&hid).is_empty() {
-                            s.request_harness_models_async(hid, cx);
-                        }
-                    } else {
-                        s.ensure_selected_models_cached(cx);
+        if target == ComposerPopover::Model {
+            let ckey = resolve_slot_chat_id(self.state.read(cx), self.slot)
+                .unwrap_or_else(|| DRAFT_CHAT_KEY.to_owned());
+            self.state.update(cx, |s, cx| {
+                if let Some(hid) = s.harness_for_chat(&ckey).map(|h| h.id.clone()) {
+                    if s.cached_models_for_harness(&hid).is_empty() {
+                        s.request_harness_models_async(hid, cx);
                     }
-                });
-                window.focus(&self.focus_handle, cx);
-            } else if target == ComposerPopover::Project {
-                self.project_filter_input.update(cx, |inp, cx| {
-                    inp.set_value("", window, cx);
-                    inp.focus(window, cx);
-                });
-            } else if target == ComposerPopover::Branch {
-                self.open_branch_popover(window, cx);
-            } else {
-                window.focus(&self.focus_handle, cx);
-            }
-            Some(target)
-        };
+                } else {
+                    s.ensure_selected_models_cached(cx);
+                }
+            });
+            window.focus(&self.focus_handle, cx);
+        } else if target == ComposerPopover::Project {
+            self.project_filter_input.update(cx, |inp, cx| {
+                inp.set_value("", window, cx);
+                inp.focus(window, cx);
+            });
+        } else if target == ComposerPopover::Branch {
+            self.open_branch_popover(window, cx);
+        } else {
+            window.focus(&self.focus_handle, cx);
+        }
+        self.active_popover = Some(target);
         cx.notify();
     }
 }

@@ -380,16 +380,28 @@ pub(super) fn render_row_more_button(
                 .tooltip("More actions")
                 .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
                     cx.stop_propagation();
-                    let pos = (f32::from(ev.position().x), f32::from(ev.position().y));
-                    this.set_popover(
-                        Some(SidebarPopover::ChatActions {
-                            target: menu_target.clone(),
-                            submenu: ChatSubmenu::None,
-                            anchor: pos,
-                        }),
-                        window,
-                        cx,
+                    let open = matches!(
+                        &this.open_popover,
+                        Some(SidebarPopover::ChatActions { target, .. })
+                            if target.chat_id == menu_target.chat_id
                     );
+                    let id = format!("sidebar-pop-chat-{}", menu_target.chat_id);
+                    if crate::popover::PopoverDismissRegistry::should_open_on_toggle(
+                        &id, open, window, cx,
+                    ) {
+                        let pos = (f32::from(ev.position().x), f32::from(ev.position().y));
+                        this.set_popover(
+                            Some(SidebarPopover::ChatActions {
+                                target: menu_target.clone(),
+                                submenu: ChatSubmenu::None,
+                                anchor: pos,
+                            }),
+                            window,
+                            cx,
+                        );
+                    } else {
+                        this.set_popover(None, window, cx);
+                    }
                 })),
         )
 }

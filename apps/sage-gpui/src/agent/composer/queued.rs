@@ -1,15 +1,15 @@
 //! Composer text helpers, popover anchor placement, and Full Access confirmation card.
 
 use gpui::{
-    AnyElement, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, deferred, div, hsla, prelude::*, px,
+    AnyElement, App, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, div, hsla, prelude::*, px,
 };
 use gpui_component::{Icon, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::access_mode::SessionAccessMode;
 
-use super::popovers::popover_shell;
 use super::{ComposerPopover, ComposerView};
+use crate::popover::{popover_surface, render_anchored_popover};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
@@ -88,6 +88,14 @@ pub(super) fn resolve_location_labels(s: &WorkbenchState) -> (bool, String, Opti
     (true, project.name.clone(), branch_name)
 }
 
+pub(super) fn composer_popover_id(slot_tag: &str, kind: ComposerPopover, hero: bool) -> String {
+    if hero && kind == ComposerPopover::Project {
+        format!("composer-pop-{slot_tag}-hero-project")
+    } else {
+        format!("composer-pop-{slot_tag}-{kind:?}")
+    }
+}
+
 pub(super) fn render_popover_anchor(
     slot_tag: &str,
     pop_kind: Option<ComposerPopover>,
@@ -95,7 +103,8 @@ pub(super) fn render_popover_anchor(
     narrow: bool,
     pop: AnyElement,
     composer: &Entity<ComposerView>,
-) -> impl IntoElement {
+    cx: &mut App,
+) -> AnyElement {
     let is_right = pop_kind == Some(ComposerPopover::Access);
     let is_full = matches!(
         pop_kind,
@@ -113,26 +122,24 @@ pub(super) fn render_popover_anchor(
             _ => 0.0,
         }
     };
+    let anchor = div()
+        .absolute()
+        .bottom_full()
+        .mb(px(gap_px))
+        .when(!is_right, |p| p.left(px(left_offset)))
+        .when(is_right || is_full, |p| p.right(px(0.0)))
+        .when(!is_full, |p| p.max_w(gpui::relative(0.98)));
+    let id = pop_kind
+        .map(|k| composer_popover_id(slot_tag, k, false))
+        .unwrap_or_else(|| format!("composer-pop-{slot_tag}"));
     let comp = composer.clone();
-    deferred(
-        div()
-            .id(SharedString::from(format!(
-                "composer-popover-anchor-{slot_tag}"
-            )))
-            .absolute()
-            .bottom_full()
-            .mb(px(gap_px))
-            .when(!is_right, |p| p.left(px(left_offset)))
-            .when(is_right || is_full, |p| p.right(px(0.0)))
-            .when(!is_full, |p| p.max_w(gpui::relative(0.98)))
-            .on_mouse_down_out(move |ev: &gpui::MouseDownEvent, _, cx| {
-                comp.update(cx, |this, cx| {
-                    this.dismiss_popover_outside(ev.button, cx);
-                });
-            })
-            .child(pop),
+    render_anchored_popover(
+        id,
+        anchor,
+        pop,
+        move |cx| comp.update(cx, |this, cx| this.dismiss_popover_silent_if_open(cx)),
+        cx,
     )
-    .with_priority(2)
 }
 
 pub(super) fn render_full_access_confirm(
@@ -158,7 +165,7 @@ pub(super) fn render_full_access_confirm(
     } else {
         hsla(0.0, 0.0, 0.0, 0.12)
     };
-    popover_shell(palette)
+    popover_surface(palette)
         .w(px(360.0))
         .max_w_full()
         .p(px(12.0))

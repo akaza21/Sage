@@ -34,7 +34,7 @@ use super::{AgentRightPane, empty_state};
 pub(super) fn render_artifacts(
     pane: &AgentRightPane,
     p: &SagePalette,
-    cx: &Context<AgentRightPane>,
+    cx: &mut Context<AgentRightPane>,
 ) -> AnyElement {
     let artifacts = pane.resolved_artifacts(pane.state.read(cx));
     let Some(sel) = pane
@@ -50,8 +50,13 @@ pub(super) fn render_artifacts(
         )
         .into_any_element();
     };
-    let chat_id = pane.state.read(cx).active_chat_id.as_deref().unwrap_or("");
-    let draft = pane.artifact_editor.draft_for(chat_id, &sel.id);
+    let chat_id = pane
+        .state
+        .read(cx)
+        .active_chat_id
+        .clone()
+        .unwrap_or_default();
+    let draft = pane.artifact_editor.draft_for(&chat_id, &sel.id);
     let original = draft.map(|d| d.original.as_str()).unwrap_or(&sel.markdown);
     let current = draft.map(|d| d.edited.as_str()).unwrap_or(&sel.markdown);
     let comments: &[ArtifactComment] = draft.map(|d| d.comments.as_slice()).unwrap_or(&[]);
@@ -101,7 +106,7 @@ pub(super) fn render_artifacts(
                 artifacts: &artifacts,
                 selected: sel,
                 current,
-                chat_id,
+                chat_id: &chat_id,
             },
             p,
             cx,

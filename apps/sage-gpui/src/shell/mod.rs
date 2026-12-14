@@ -104,14 +104,20 @@ impl WorkbenchView {
         let last_active_project_id = initial.active_project.as_ref().map(|p| p.id.clone());
         let last_mode = initial.window_mode;
         let last_shell_sig = ShellRenderSig::capture(initial);
+        let initial_popover_sig = crate::popover::PopoverContextSig::capture(initial);
         let last_tray_turn_sig = (
             initial.projection_revision,
             initial.rail_revision,
             initial.pending_send_turns.len(),
         );
         let last_tray_active_turns = initial.active_turn_count();
-        let activation_sub = cx.observe_window_activation(window, |_, window, _| {
-            sage_acp_core::visibility::set_window_minimized(!window.is_window_active());
+        crate::popover::PopoverDismissRegistry::sync_context(initial_popover_sig, cx);
+        let activation_sub = cx.observe_window_activation(window, |_, window, cx| {
+            let active = window.is_window_active();
+            sage_acp_core::visibility::set_window_minimized(!active);
+            if !active {
+                crate::popover::PopoverDismissRegistry::dismiss_all(cx);
+            }
         });
         let bounds_sub = cx.observe_window_bounds(window, |this, window, cx| {
             window_placement::schedule_debounced_window_placement(this, window, cx);
@@ -137,6 +143,7 @@ impl WorkbenchView {
                 proj_rev,
                 tray_turn_sig,
                 next_shell_sig,
+                popover_sig,
             ) = {
                 let snap = state.read(cx);
                 (
@@ -156,8 +163,10 @@ impl WorkbenchView {
                         snap.pending_send_turns.len(),
                     ),
                     ShellRenderSig::capture(snap),
+                    crate::popover::PopoverContextSig::capture(snap),
                 )
             };
+            crate::popover::PopoverDismissRegistry::sync_context(popover_sig, cx);
             if this.last_tray_turn_sig != tray_turn_sig {
                 this.last_tray_turn_sig = tray_turn_sig;
                 let active = state.read(cx).active_turn_count();
@@ -340,6 +349,9 @@ impl Render for WorkbenchView {
                     }
                 }),
             )
+            .capture_any_mouse_up(|_, _, cx| {
+                cx.defer(crate::popover::PopoverDismissRegistry::clear_outside_dismiss);
+            })
             .on_key_down(cx.listener(Self::on_workbench_key_down))
             .on_action(cx.listener(Self::on_dismiss))
             .on_action(cx.listener(Self::on_toggle_sidebar))
@@ -366,24 +378,15 @@ impl Render for WorkbenchView {
             .on_action(cx.listener(|this, _: &OpenChatSearch, _, cx| {
                 this.open_overlay(ActiveOverlay::ChatSearch, cx)
             }))
-            .on_action(cx.listener(|this, _: &ToggleOverview, _, cx| {
-                this.state.update(cx, |s, cx| {
-                    if s.overlay == Some(ActiveOverlay::Overview) {
-                        s.dismiss_overview_for_active_turn(cx);
-                    } else if s.window_mode == WorkbenchWindowMode::Agent {
-                        s.overlay = Some(ActiveOverlay::Overview);
-                        cx.notify();
-                    }
-                });
-            }))
+            .on_action(cx.listener(Self::on_toggle_overview))
             .on_action(cx.listener(|this, _: &ToggleTerminal, _, cx| {
                 this.state.update(cx, |s, cx| s.toggle_terminal(cx));
             }))
             .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
                 this.state.update(cx, |s, cx| s.open_settings(cx))
             }))
-            .on_action(cx.listener(|this, _: &ToggleTheme, window, cx| {
-                titlebar::toggle_theme(&this.state, window, cx)
+            .on_action(cx.listener(|this, _: &ToggleTheme, w, cx| {
+                titlebar::toggle_theme(&this.state, w, cx)
             }))
             .on_action(cx.listener(|this, _: &NavigateBack, _, cx| {
                 this.state.update(cx, |s, cx| s.navigate_back(cx))
@@ -391,8 +394,8 @@ impl Render for WorkbenchView {
             .on_action(cx.listener(|this, _: &NavigateForward, _, cx| {
                 this.state.update(cx, |s, cx| s.navigate_forward(cx))
             }))
-            .on_action(cx.listener(|this, _: &QuitApp, window, cx| {
-                close_guard::handle_explicit_quit(&this.state, window, cx)
+            .on_action(cx.listener(|this, _: &QuitApp, w, cx| {
+                close_guard::handle_explicit_quit(&this.state, w, cx)
             }))
             .child(titlebar::render_titlebar(&self.state, window, cx))
             .child(

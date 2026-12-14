@@ -1,6 +1,11 @@
 //! Text-pattern classifiers for OAuth refresh failures, auth/rate-limit errors, and exit codes.
 
-use super::error_format::AuthExpired;
+/// Normalized auth-expiry detail derived from the turn's typed harness metadata.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthExpired {
+    pub harness_display_name: Option<String>,
+    pub provider: Option<String>,
+}
 
 pub(super) fn contains_any(lower: &str, needles: &[&str]) -> bool {
     needles.iter().any(|n| lower.contains(n))

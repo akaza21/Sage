@@ -16,6 +16,9 @@ impl WorkbenchView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if crate::popover::PopoverDismissRegistry::dismiss_all(cx) {
+            return;
+        }
         let closed = self.state.update(cx, |s, cx| {
             if s.lightbox.take().is_some() {
                 cx.notify();
@@ -73,6 +76,22 @@ impl WorkbenchView {
         self.state.update(cx, |s, cx| {
             s.sidebar_collapsed = !s.sidebar_collapsed;
             cx.notify();
+        });
+    }
+
+    pub(super) fn on_toggle_overview(
+        &mut self,
+        _: &super::ToggleOverview,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.state.update(cx, |s, cx| {
+            if s.overlay == Some(ActiveOverlay::Overview) {
+                s.dismiss_overview_for_active_turn(cx);
+            } else if s.window_mode == WorkbenchWindowMode::Agent {
+                s.overlay = Some(ActiveOverlay::Overview);
+                cx.notify();
+            }
         });
     }
 

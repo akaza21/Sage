@@ -156,26 +156,19 @@ impl AgentSidebar {
                                 palette,
                             )
                             .when(filter_open, |b| b.bg(palette.row_selected))
-                            .on_click(cx.listener(
-                                |this, _, window, cx| {
-                                    let just_closed =
-                                        std::mem::take(&mut this.dismissed_filter_by_out);
-                                    if just_closed
-                                        || matches!(
-                                            this.open_popover,
-                                            Some(SidebarPopover::InboxFilter)
-                                        )
-                                    {
-                                        this.set_popover(None, window, cx);
-                                    } else {
-                                        this.set_popover(
-                                            Some(SidebarPopover::InboxFilter),
-                                            window,
-                                            cx,
-                                        );
-                                    }
-                                },
-                            )),
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                let open =
+                                    matches!(this.open_popover, Some(SidebarPopover::InboxFilter));
+                                let id =
+                                    super::menus::sidebar_popover_id(&SidebarPopover::InboxFilter);
+                                if crate::popover::PopoverDismissRegistry::should_open_on_toggle(
+                                    &id, open, window, cx,
+                                ) {
+                                    this.set_popover(Some(SidebarPopover::InboxFilter), window, cx);
+                                } else {
+                                    this.set_popover(None, window, cx);
+                                }
+                            })),
                         )
                         .when(filter_active, |b| {
                             b.child(
@@ -337,18 +330,30 @@ impl AgentSidebar {
                                 .icon(Icon::new(IconName::Ellipsis).size(px(13.0)))
                                 .tooltip("Project actions")
                                 .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
-                                    let pos =
-                                        (f32::from(ev.position().x), f32::from(ev.position().y));
-                                    this.set_popover(
-                                        Some(SidebarPopover::ProjectActions {
-                                            project_id: pid_menu.clone(),
-                                            project_name: pname_menu.clone(),
-                                            confirm_remove: false,
-                                            anchor: pos,
-                                        }),
-                                        window,
-                                        cx,
+                                    let open = matches!(
+                                        &this.open_popover,
+                                        Some(SidebarPopover::ProjectActions { project_id, .. })
+                                            if project_id == &pid_menu
                                     );
+                                    let id = format!("sidebar-pop-project-{pid_menu}");
+                                    if crate::popover::PopoverDismissRegistry::should_open_on_toggle(
+                                        &id, open, window, cx,
+                                    ) {
+                                        let pos =
+                                            (f32::from(ev.position().x), f32::from(ev.position().y));
+                                        this.set_popover(
+                                            Some(SidebarPopover::ProjectActions {
+                                                project_id: pid_menu.clone(),
+                                                project_name: pname_menu.clone(),
+                                                confirm_remove: false,
+                                                anchor: pos,
+                                            }),
+                                            window,
+                                            cx,
+                                        );
+                                    } else {
+                                        this.set_popover(None, window, cx);
+                                    }
                                 })),
                         )
                         .child(

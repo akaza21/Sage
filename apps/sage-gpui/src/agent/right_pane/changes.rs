@@ -229,9 +229,15 @@ fn render_changes_toolbar(
                 .rounded(px(7.0))
                 .bg(if scope_open { p.fill_soft } else { p.row_hover })
                 .cursor_pointer()
-                .on_click(move |_, _, cx| {
+                .on_click(move |_, win, cx| {
                     e_sc.update(cx, |t, cx| {
-                        t.open_popover = (!scope_open).then_some(RightPopover::Scope);
+                        let open = t.open_popover == Some(RightPopover::Scope);
+                        let id = super::popovers::right_popover_id(RightPopover::Scope);
+                        t.open_popover =
+                            crate::popover::PopoverDismissRegistry::should_open_on_toggle(
+                                id, open, win, cx,
+                            )
+                            .then_some(RightPopover::Scope);
                         cx.notify();
                     });
                 })
@@ -297,9 +303,14 @@ fn render_changes_toolbar(
                 p.row_hover,
             )
             .when(vo_open, |d| d.bg(p.fill_soft))
-            .on_click(move |_, _, cx| {
+            .on_click(move |_, win, cx| {
                 e_vo.update(cx, |t, cx| {
-                    t.open_popover = (!vo_open).then_some(RightPopover::ViewOpts);
+                    let open = t.open_popover == Some(RightPopover::ViewOpts);
+                    let id = super::popovers::right_popover_id(RightPopover::ViewOpts);
+                    t.open_popover = crate::popover::PopoverDismissRegistry::should_open_on_toggle(
+                        id, open, win, cx,
+                    )
+                    .then_some(RightPopover::ViewOpts);
                     cx.notify();
                 });
             }),

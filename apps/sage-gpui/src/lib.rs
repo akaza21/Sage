@@ -16,6 +16,7 @@ pub mod browser;
 pub mod editor;
 pub mod file_icons;
 pub mod mermaid;
+pub mod popover;
 pub mod runtime;
 pub mod settings;
 pub mod shell;

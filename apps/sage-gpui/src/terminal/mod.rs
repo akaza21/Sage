@@ -220,6 +220,7 @@ impl TerminalDock {
             if !visible && this.was_visible {
                 this.focus_epoch = this.focus_epoch.wrapping_add(1);
                 this.context_menu_pos = None;
+                this.other_projects_menu_open = false;
                 this.pending_paste = None;
                 this.find_matches.clear();
             }

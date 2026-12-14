@@ -1,7 +1,7 @@
 //! Floating Claude Artifacts header popovers (Selector, Versions, TOC, Export) and Save-to-File bar.
 
 use gpui::{
-    AnyElement, Context, Div, ElementId, FontWeight, InteractiveElement, IntoElement, MouseButton,
+    AnyElement, Context, Div, ElementId, FontWeight, InteractiveElement, IntoElement,
     ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
@@ -10,6 +10,7 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
+use crate::popover::{popover_surface, render_anchored_popover};
 use crate::theme::SagePalette;
 
 use super::AgentRightPane;
@@ -25,11 +26,15 @@ pub(super) struct HeaderMenuCtx<'a> {
     pub chat_id: &'a str,
 }
 
+pub(super) fn artifact_menu_popover_id(menu: ArtifactMenuKind) -> String {
+    format!("rp-art-menu-{menu:?}")
+}
+
 pub(super) fn render_header_menu_overlay(
     pane: &AgentRightPane,
     ctx: &HeaderMenuCtx<'_>,
     p: &SagePalette,
-    cx: &Context<AgentRightPane>,
+    cx: &mut Context<AgentRightPane>,
 ) -> AnyElement {
     let card = match ctx.menu {
         ArtifactMenuKind::Selector => {
@@ -47,35 +52,24 @@ pub(super) fn render_header_menu_overlay(
         .absolute()
         .top(px(4.0))
         .when(align_left, |d| d.left(px(8.0)))
-        .when(!align_left, |d| d.right(px(8.0)))
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(card);
-    div()
-        .id("rp-art-menu-scrim")
-        .absolute()
-        .inset_0()
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|t, _, _, cx| {
-                cx.stop_propagation();
-                t.close_artifact_menus(cx);
-            }),
-        )
-        .child(anchor)
-        .into_any_element()
-}
-
-fn menu_card(width: f32, p: &SagePalette) -> Div {
-    v_flex()
-        .w(px(width))
-        .max_h(px(280.0))
-        .p(px(4.0))
-        .gap(px(2.0))
-        .rounded(px(10.0))
-        .bg(p.popover)
-        .border_1()
-        .border_color(p.hairline_strong)
-        .shadow_lg()
+        .when(!align_left, |d| d.right(px(8.0)));
+    let dismiss_ent = cx.entity();
+    render_anchored_popover(
+        artifact_menu_popover_id(ctx.menu),
+        anchor,
+        card,
+        move |cx| {
+            dismiss_ent.update(cx, |t, cx| {
+                if t.artifact_editor.open_menu.take().is_some() {
+                    cx.notify();
+                    true
+                } else {
+                    false
+                }
+            })
+        },
+        cx,
+    )
 }
 
 fn menu_row(id: impl Into<ElementId>, selected: bool, p: &SagePalette) -> Stateful<Div> {
@@ -100,7 +94,11 @@ fn render_selector_menu(
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
-    let mut list = menu_card(296.0, p)
+    let mut list = popover_surface(p)
+        .w(px(296.0))
+        .max_h(px(280.0))
+        .p(px(4.0))
+        .gap(px(2.0))
         .id("rp-art-selector-menu")
         .overflow_y_scrollbar();
     for art in artifacts {
@@ -159,7 +157,11 @@ fn render_versions_menu(
         .unwrap_or(sel.version)
         .max(1);
     let total = sel.version_count.max(active_v);
-    let mut list = menu_card(180.0, p)
+    let mut list = popover_surface(p)
+        .w(px(180.0))
+        .max_h(px(280.0))
+        .p(px(4.0))
+        .gap(px(2.0))
         .id("rp-art-versions-menu")
         .overflow_y_scrollbar();
     for v in (1..=total).rev() {
@@ -188,7 +190,11 @@ fn render_versions_menu(
 
 fn render_toc_menu(current: &str, p: &SagePalette, cx: &Context<AgentRightPane>) -> AnyElement {
     let headings = extract_markdown_headings(current);
-    let mut card = menu_card(248.0, p)
+    let mut card = popover_surface(p)
+        .w(px(248.0))
+        .max_h(px(280.0))
+        .p(px(4.0))
+        .gap(px(2.0))
         .id("rp-art-toc-menu")
         .overflow_y_scrollbar()
         .child(
@@ -268,7 +274,11 @@ fn render_export_menu(p: &SagePalette, cx: &Context<AgentRightPane>) -> AnyEleme
                 .text_color(p.text_primary)
                 .child("Copy artifact content"),
         );
-    menu_card(214.0, p)
+    popover_surface(p)
+        .w(px(214.0))
+        .max_h(px(280.0))
+        .p(px(4.0))
+        .gap(px(2.0))
         .id("rp-art-export-menu")
         .child(save_row)
         .child(copy_row)

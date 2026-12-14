@@ -284,12 +284,17 @@ impl AgentRightPane {
         cx.notify();
     }
 
-    pub(super) fn toggle_artifact_menu(&mut self, menu: ArtifactMenuKind, cx: &mut Context<Self>) {
-        self.artifact_editor.open_menu = if self.artifact_editor.open_menu == Some(menu) {
-            None
-        } else {
-            Some(menu)
-        };
+    pub(super) fn toggle_artifact_menu(
+        &mut self,
+        menu: ArtifactMenuKind,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let open = self.artifact_editor.open_menu == Some(menu);
+        let id = super::artifact_menus::artifact_menu_popover_id(menu);
+        self.artifact_editor.open_menu =
+            crate::popover::PopoverDismissRegistry::should_open_on_toggle(&id, open, window, cx)
+                .then_some(menu);
         cx.notify();
     }
 

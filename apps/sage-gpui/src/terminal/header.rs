@@ -305,8 +305,14 @@ fn render_tab_strip(
                             .text_color(palette.text_muted)
                             .hover(|s| s.bg(palette.row_hover).text_color(palette.text_secondary))
                     })
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.other_projects_menu_open = !this.other_projects_menu_open;
+                    .on_click(cx.listener(|this, _, win, cx| {
+                        this.other_projects_menu_open =
+                            crate::popover::PopoverDismissRegistry::should_open_on_toggle(
+                                "term-other-projects",
+                                this.other_projects_menu_open,
+                                win,
+                                cx,
+                            );
                         cx.notify();
                     }))
                     .child(label),

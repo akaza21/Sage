@@ -9,7 +9,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_workbench_store::DevicePreferences;
 
 use super::ComposerView;
-use super::popovers::popover_shell;
+use crate::popover::popover_surface;
 use crate::state::{SettingsSection, WorkbenchState};
 use crate::theme::SagePalette;
 
@@ -122,7 +122,7 @@ pub(super) fn render_device_popover(
     let local_sub = format!("This computer · {}", os_platform_label());
     let (close_c, rename_c, rename_st) = (composer.clone(), composer.clone(), state.clone());
 
-    let mut pop = popover_shell(palette)
+    let mut pop = popover_surface(palette)
         .w(px(286.0))
         .max_w_full()
         .gap(px(2.0))

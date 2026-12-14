@@ -30,9 +30,8 @@ mod tab_strip;
 use std::sync::Arc;
 
 use gpui::{
-    Context, Entity, ImageFormat, InteractiveElement, IntoElement, KeyDownEvent, ListAlignment,
-    ListState, MouseButton, ParentElement, Render, RenderImage, Styled, Subscription, Task, Window,
-    div, prelude::*, px,
+    Context, Entity, ImageFormat, IntoElement, ListAlignment, ListState, ParentElement, Render,
+    RenderImage, Styled, Subscription, Task, Window, div, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::v_flex;
@@ -340,12 +339,12 @@ impl Render for AgentRightPane {
             self.sync_artifacts_lens(window, cx);
         }
 
-        let s = self.state.read(cx);
-        let tab_strip = tab_strip::render_tab_strip(self, s, &palette, cx);
+        let tab_strip = tab_strip::render_tab_strip(self, self.state.read(cx), &palette, cx);
+        let file_res = self.state.read(cx).right_pane_file.clone();
         let popover = (lens == RightPaneLens::Changes)
             .then_some(self.open_popover)
             .flatten()
-            .map(|kind| popovers::render_popover(self, kind, s, changes.len(), &palette, cx));
+            .map(|kind| popovers::render_popover(self, kind, changes.len(), &palette, cx));
         let floating_ask =
             expanded.then(|| diff_actions::render_floating_ask_pill(self, &palette, cx));
         let body = match lens {
@@ -353,9 +352,11 @@ impl Render for AgentRightPane {
                 changes::render_changes_view(self, &changes, expanded, &palette, cx)
             }
             RightPaneLens::File => {
-                file_peek::render_file_peek(self, s.right_pane_file.as_ref(), &palette, cx)
+                file_peek::render_file_peek(self, file_res.as_ref(), &palette, cx)
             }
-            RightPaneLens::NewTab => new_tab::render_new_tab(self, s, &palette, cx),
+            RightPaneLens::NewTab => {
+                new_tab::render_new_tab(self, self.state.read(cx), &palette, cx)
+            }
             RightPaneLens::Preview => self.browser.clone().map_or_else(
                 || div().into_any_element(),
                 |b| {
@@ -376,7 +377,6 @@ impl Render for AgentRightPane {
                 .into_any_element(),
         };
 
-        let dismiss_ent = cx.entity();
         let body_wrap = v_flex()
             .flex_1()
             .min_h_0()
@@ -390,33 +390,9 @@ impl Render for AgentRightPane {
             .size_full()
             .relative()
             .text_color(palette.text_primary)
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
-                if ev.keystroke.key == "escape"
-                    && (this.open_popover.take().is_some()
-                        || std::mem::take(&mut this.file_open_menu))
-                {
-                    cx.stop_propagation();
-                    cx.notify();
-                }
-            }))
             .child(tab_strip)
             .child(body_wrap)
-            .when_some(popover, |d, pop| {
-                d.child(
-                    div()
-                        .id("rp-popover-scrim")
-                        .absolute()
-                        .inset_0()
-                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                            cx.stop_propagation();
-                            dismiss_ent.update(cx, |t, cx| {
-                                t.open_popover = None;
-                                cx.notify();
-                            });
-                        })
-                        .child(pop),
-                )
-            })
+            .when_some(popover, |d, pop| d.child(pop))
             .when_some(floating_ask, |d, pill| d.child(pill))
     }
 }

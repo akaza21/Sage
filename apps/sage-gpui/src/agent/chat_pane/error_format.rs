@@ -7,6 +7,7 @@
 use sage_acp_protocol::lifecycle::{TurnState, TurnTerminalReason};
 use sage_acp_store::TurnTerminalReasonProjection;
 
+pub use super::error_match::AuthExpired;
 use super::error_match::{
     concise_human_summary, contains_any, detect_oauth_refresh_error, extract_exit_code,
     is_auth_error, is_cancelled_message, is_rate_limit_error, sentence_case,
@@ -41,13 +42,6 @@ pub enum TurnErrorSeverity {
     RateLimited,
     /// Calm Linear dark card with a subtle danger hairline for runtime/protocol/tool failures.
     Failure,
-}
-
-/// Normalized auth-expiry detail derived from the turn's typed harness metadata.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AuthExpired {
-    pub harness_display_name: Option<String>,
-    pub provider: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

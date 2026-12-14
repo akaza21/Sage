@@ -8,6 +8,7 @@ use gpui::{
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 
+use crate::popover::{popover_surface, render_anchored_popover};
 use crate::theme::SagePalette;
 
 use super::TerminalDock;
@@ -91,48 +92,53 @@ pub(super) fn render_other_projects_popover(
         );
     }
 
-    Some(
-        v_flex()
-            .id("term-other-projects-popover")
-            .absolute()
-            .top(px(HEADER_HEIGHT + 2.0))
-            .left(px(8.0))
-            .w(px(280.0))
-            .max_h(px(190.0))
-            .p(px(6.0))
-            .gap(px(4.0))
-            .rounded(px(10.0))
-            .bg(palette.popover)
-            .border_1()
-            .border_color(palette.hairline_strong)
-            .shadow_lg()
-            .occlude()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(
-                h_flex()
-                    .px(px(6.0))
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(palette.text_muted)
-                            .child("Terminals in other projects"),
-                    )
-                    .child(
-                        Button::new("term-other-close-all")
-                            .ghost()
-                            .xsmall()
-                            .compact()
-                            .label("Close all")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.close_all_other_project_tabs(cx);
-                            })),
-                    ),
-            )
-            .child(list)
-            .into_any_element(),
-    )
+    let card = popover_surface(&palette)
+        .w(px(280.0))
+        .max_h(px(190.0))
+        .p(px(6.0))
+        .gap(px(4.0))
+        .child(
+            h_flex()
+                .px(px(6.0))
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .text_color(palette.text_muted)
+                        .child("Terminals in other projects"),
+                )
+                .child(
+                    Button::new("term-other-close-all")
+                        .ghost()
+                        .xsmall()
+                        .compact()
+                        .label("Close all")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.close_all_other_project_tabs(cx);
+                        })),
+                ),
+        )
+        .child(list)
+        .into_any_element();
+    let dismiss_ent = cx.entity();
+    let anchor = div().absolute().top(px(HEADER_HEIGHT + 2.0)).left(px(8.0));
+    Some(render_anchored_popover(
+        "term-other-projects",
+        anchor,
+        card,
+        move |cx| {
+            dismiss_ent.update(cx, |this, cx| {
+                if std::mem::take(&mut this.other_projects_menu_open) {
+                    cx.notify();
+                    true
+                } else {
+                    false
+                }
+            })
+        },
+        cx,
+    ))
 }
 
 const MAX_PASTE_PREVIEW_LINES: usize = 4;
@@ -194,22 +200,10 @@ pub(super) fn render_context_menu(
                 })
         };
 
-    v_flex()
-        .id("term-context-menu")
-        .absolute()
-        .left(px(left))
-        .top(px(top))
+    let card = popover_surface(&palette)
         .w(px(204.0))
         .p(px(4.0))
         .gap(px(1.0))
-        .rounded(px(9.0))
-        .bg(palette.popover)
-        .border_1()
-        .border_color(palette.hairline_strong)
-        .shadow_lg()
-        .occlude()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
         .child(
             item(
                 "term-ctx-copy",
@@ -263,7 +257,25 @@ pub(super) fn render_context_menu(
                 cx.notify();
             })),
         )
-        .into_any_element()
+        .into_any_element();
+    let dismiss_ent = cx.entity();
+    let anchor = div().absolute().left(px(left)).top(px(top));
+    render_anchored_popover(
+        "term-context-menu",
+        anchor,
+        card,
+        move |cx| {
+            dismiss_ent.update(cx, |this, cx| {
+                if this.context_menu_pos.take().is_some() {
+                    cx.notify();
+                    true
+                } else {
+                    false
+                }
+            })
+        },
+        cx,
+    )
 }
 
 pub(super) fn render_paste_guard_bar(

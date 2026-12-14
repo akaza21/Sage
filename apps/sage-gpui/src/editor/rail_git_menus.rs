@@ -6,6 +6,7 @@ use gpui_component::input::Input;
 use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use sage_domain::repository::RootRepositoryStatus;
 
+use crate::popover::{popover_surface, render_anchored_popover};
 use crate::theme::SagePalette;
 
 use super::git_rules::{
@@ -37,61 +38,52 @@ pub(super) fn render_branch_drawer(
     let can_create = admit_local_branch_name(&query) && !root.branches.iter().any(|b| b == &query);
     let rid_create = rid.clone();
 
-    let mut box_el = v_flex()
-        .mx_2()
-        .mt_1p5()
-        .p_2()
-        .gap_1p5()
-        .rounded(px(8.0))
-        .bg(p.popover)
-        .border_1()
-        .border_color(p.hairline_strong)
-        .child(
-            h_flex()
-                .gap_1p5()
-                .items_center()
-                .child(
-                    h_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .h(px(34.0))
-                        .px(px(10.0))
-                        .gap(px(8.0))
-                        .items_center()
-                        .rounded(px(8.0))
-                        .bg(p.composer)
-                        .border_1()
-                        .border_color(p.hairline_strong)
-                        .child(
-                            Icon::new(IconName::Search)
-                                .size(px(14.0))
-                                .flex_shrink_0()
-                                .text_color(p.text_muted),
-                        )
-                        .child(
-                            div().flex_1().min_w_0().child(
-                                Input::new(&git.branch_input)
-                                    .small()
-                                    .appearance(false)
-                                    .bordered(false)
-                                    .cleanable(true)
-                                    .text_size(px(13.0))
-                                    .p_0(),
-                            ),
+    let mut box_el = popover_surface(&p).w(px(276.0)).p_2().gap_1p5().child(
+        h_flex()
+            .gap_1p5()
+            .items_center()
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(34.0))
+                    .px(px(10.0))
+                    .gap(px(8.0))
+                    .items_center()
+                    .rounded(px(8.0))
+                    .bg(p.composer)
+                    .border_1()
+                    .border_color(p.hairline_strong)
+                    .child(
+                        Icon::new(IconName::Search)
+                            .size(px(14.0))
+                            .flex_shrink_0()
+                            .text_color(p.text_muted),
+                    )
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            Input::new(&git.branch_input)
+                                .small()
+                                .appearance(false)
+                                .bordered(false)
+                                .cleanable(true)
+                                .text_size(px(13.0))
+                                .p_0(),
                         ),
-                )
-                .child(
-                    Button::new(("scm-br-create", root_idx))
-                        .small()
-                        .primary()
-                        .disabled(git.busy || !can_create)
-                        .icon(IconName::Plus)
-                        .label("Create")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.git.create_branch(&this.state, rid_create.clone(), cx);
-                        })),
-                ),
-        );
+                    ),
+            )
+            .child(
+                Button::new(("scm-br-create", root_idx))
+                    .small()
+                    .primary()
+                    .disabled(git.busy || !can_create)
+                    .icon(IconName::Plus)
+                    .label("Create")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.git.create_branch(&this.state, rid_create.clone(), cx);
+                    })),
+            ),
+    );
 
     if let Some((ref c_rid, ref target)) = git.branch_confirm_switch
         && c_rid == &rid
@@ -204,7 +196,24 @@ pub(super) fn render_branch_drawer(
                 .child(format!("Branch list capped at {MAX_LOCAL_BRANCHES}.")),
         );
     }
-    box_el.into_any_element()
+    let dismiss_ent = cx.entity();
+    render_anchored_popover(
+        format!("scm-branch-{rid}"),
+        div().absolute().top_full().left(px(8.0)).mt(px(4.0)),
+        box_el.into_any_element(),
+        move |cx| {
+            dismiss_ent.update(cx, |this, cx| {
+                let open = this.git.branch_picker_root.take().is_some();
+                if open {
+                    this.git.branch_create_mode = false;
+                    this.git.branch_confirm_switch = None;
+                    cx.notify();
+                }
+                open
+            })
+        },
+        cx,
+    )
 }
 
 pub(super) fn render_more_drawer(
@@ -221,15 +230,7 @@ pub(super) fn render_more_drawer(
     let has_branch = current_local_branch(root.branch.as_deref()).is_some();
     let has_safe_discard = !root.truncated && root.changes.iter().any(is_safe_discard);
 
-    let mut panel = v_flex()
-        .mx_2()
-        .mt_1p5()
-        .p_2()
-        .gap_1()
-        .rounded(px(8.0))
-        .bg(p.popover)
-        .border_1()
-        .border_color(p.hairline_strong);
+    let mut panel = popover_surface(&p).w(px(240.0)).p_2().gap_1();
 
     if show_commits {
         panel = panel.child(
@@ -300,90 +301,105 @@ pub(super) fn render_more_drawer(
                 );
             }
         }
-        return panel.into_any_element();
-    }
-
-    let rid_pull = rid.clone();
-    panel = panel.child(
-        Button::new(("scm-m-pull", root_idx))
-            .xsmall()
-            .ghost()
-            .w_full()
-            .disabled(!can_remote || root.upstream.is_none())
-            .label("Pull (Fast-Forward)")
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.git.pull_root(&this.state, rid_pull.clone(), cx);
-            })),
-    );
-    for (r_idx, remote) in remotes.into_iter().enumerate() {
-        let (r_f, rem_f) = (rid.clone(), remote.clone());
-        let (r_p, rem_p) = (rid.clone(), remote.clone());
+    } else {
+        let rid_pull = rid.clone();
         panel = panel.child(
-            h_flex()
-                .gap_1()
-                .child(
-                    Button::new(SharedString::from(format!("scm-fetch-{root_idx}-{r_idx}")))
-                        .xsmall()
-                        .ghost()
-                        .flex_1()
-                        .disabled(!can_remote)
-                        .label(format!("Fetch {remote}"))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.git.remote_transport(
-                                &this.state,
-                                r_f.clone(),
-                                rem_f.clone(),
-                                false,
-                                cx,
-                            );
-                        })),
-                )
-                .child(
-                    Button::new(SharedString::from(format!("scm-push-{root_idx}-{r_idx}")))
-                        .xsmall()
-                        .ghost()
-                        .flex_1()
-                        .disabled(!can_remote || !has_branch)
-                        .label(format!("Push {remote}"))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.git.remote_transport(
-                                &this.state,
-                                r_p.clone(),
-                                rem_p.clone(),
-                                true,
-                                cx,
-                            );
-                        })),
-                ),
-        );
-    }
-    if has_safe_discard {
-        let rid_da = rid.clone();
-        panel = panel.child(
-            Button::new(("scm-m-discall", root_idx))
+            Button::new(("scm-m-pull", root_idx))
                 .xsmall()
                 .ghost()
                 .w_full()
-                .disabled(git.busy)
-                .label("Discard All Changes…")
+                .disabled(!can_remote || root.upstream.is_none())
+                .label("Pull (Fast-Forward)")
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.git.more_menu_root = None;
-                    this.git.confirm_discard_all_root = Some(rid_da.clone());
+                    this.git.pull_root(&this.state, rid_pull.clone(), cx);
+                })),
+        );
+        for (r_idx, remote) in remotes.into_iter().enumerate() {
+            let (r_f, rem_f) = (rid.clone(), remote.clone());
+            let (r_p, rem_p) = (rid.clone(), remote.clone());
+            panel = panel.child(
+                h_flex()
+                    .gap_1()
+                    .child(
+                        Button::new(SharedString::from(format!("scm-fetch-{root_idx}-{r_idx}")))
+                            .xsmall()
+                            .ghost()
+                            .flex_1()
+                            .disabled(!can_remote)
+                            .label(format!("Fetch {remote}"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.git.remote_transport(
+                                    &this.state,
+                                    r_f.clone(),
+                                    rem_f.clone(),
+                                    false,
+                                    cx,
+                                );
+                            })),
+                    )
+                    .child(
+                        Button::new(SharedString::from(format!("scm-push-{root_idx}-{r_idx}")))
+                            .xsmall()
+                            .ghost()
+                            .flex_1()
+                            .disabled(!can_remote || !has_branch)
+                            .label(format!("Push {remote}"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.git.remote_transport(
+                                    &this.state,
+                                    r_p.clone(),
+                                    rem_p.clone(),
+                                    true,
+                                    cx,
+                                );
+                            })),
+                    ),
+            );
+        }
+        if has_safe_discard {
+            let rid_da = rid.clone();
+            panel = panel.child(
+                Button::new(("scm-m-discall", root_idx))
+                    .xsmall()
+                    .ghost()
+                    .w_full()
+                    .disabled(git.busy)
+                    .label("Discard All Changes…")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.git.more_menu_root = None;
+                        this.git.confirm_discard_all_root = Some(rid_da.clone());
+                        cx.notify();
+                    })),
+            );
+        }
+        let rid_rc = rid.clone();
+        panel = panel.child(
+            Button::new(("scm-m-commits", root_idx))
+                .xsmall()
+                .ghost()
+                .w_full()
+                .label(format!("Recent Commits ({})", root.recent_commits.len()))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.git.recent_commits_root = Some(rid_rc.clone());
                     cx.notify();
                 })),
         );
     }
-    let rid_rc = rid.clone();
-    panel = panel.child(
-        Button::new(("scm-m-commits", root_idx))
-            .xsmall()
-            .ghost()
-            .w_full()
-            .label(format!("Recent Commits ({})", root.recent_commits.len()))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.git.recent_commits_root = Some(rid_rc.clone());
-                cx.notify();
-            })),
-    );
-    panel.into_any_element()
+    let dismiss_ent = cx.entity();
+    render_anchored_popover(
+        format!("scm-more-{rid}"),
+        div().absolute().top_full().right(px(8.0)).mt(px(4.0)),
+        panel.into_any_element(),
+        move |cx| {
+            dismiss_ent.update(cx, |this, cx| {
+                let open = this.git.more_menu_root.take().is_some();
+                if open {
+                    this.git.recent_commits_root = None;
+                    cx.notify();
+                }
+                open
+            })
+        },
+        cx,
+    )
 }

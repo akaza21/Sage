@@ -17,7 +17,8 @@ mod slash_format;
 use self::slash_format::{format_slash_display_title, slash_semantic_icon, slash_shows_chevron};
 use super::ComposerView;
 use super::location_menus::render_mention_no_project_row;
-use super::popovers::{popover_shell, section_head};
+use super::popovers::section_head;
+use crate::popover::popover_surface;
 use crate::runtime::SlashCommandEntry;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
@@ -175,7 +176,7 @@ pub(super) fn render_slash_popover(
             ));
         }
     }
-    popover_shell(palette)
+    popover_surface(palette)
         .w_full()
         .overflow_hidden()
         .child(scroll)
@@ -289,7 +290,7 @@ pub(super) fn render_mention_popover(
         slot_tag,
     } = *props;
     let hover = palette.row_hover;
-    let mut box_el = popover_shell(palette)
+    let mut box_el = popover_surface(palette)
         .w(px(380.0))
         .max_w_full()
         .child(section_head("Mention a file", palette));
