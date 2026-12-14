@@ -90,6 +90,7 @@ fn tool_detail_estimate_bytes(detail: &ToolDetail) -> usize {
         ToolDetail::Execute { display_command } => {
             48 + display_command.as_ref().map_or(0, |c| c.as_str().len())
         }
+        ToolDetail::Unknown => 16,
     }
 }
 
@@ -147,9 +148,7 @@ pub(super) fn payload_estimate_bytes(
                 + usize::from(ex.output_total_bytes.is_some()) * 96
                 + ex.mcp_server.as_ref().map_or(0, |s| s.as_str().len())
                 + ex.progress.as_ref().map_or(0, |p| p.as_str().len())
-                + ex.display_command
-                    .as_ref()
-                    .map_or(0, |c| 24 + c.as_str().len())
+                + usize::from(ex.side_effect) * 20
                 + ex.detail.as_deref().map_or(0, tool_detail_estimate_bytes)
         }
         NormalizedPayload::FileChangeDiff {

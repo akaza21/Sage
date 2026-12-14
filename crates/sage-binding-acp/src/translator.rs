@@ -74,6 +74,7 @@ pub struct StandardAcpTranslator {
     tool_inputs: BTreeMap<String, SafeText<65536>>,
     command_outcomes: BTreeMap<String, tool_execution::CommandOutcome>,
     command_tail_bytes: usize,
+    pending_write_bytes: usize,
     diff_records: BTreeMap<String, diff_records::DiffRecord>,
     command_snapshots: BTreeMap<
         String,
@@ -129,6 +130,7 @@ impl StandardAcpTranslator {
             tool_inputs: BTreeMap::new(),
             command_outcomes: BTreeMap::new(),
             command_tail_bytes: 0,
+            pending_write_bytes: 0,
             diff_records: BTreeMap::new(),
             command_snapshots: BTreeMap::new(),
             command_snapshot_bytes: 0,
@@ -398,6 +400,7 @@ impl StandardAcpTranslator {
         self.tool_inputs.clear();
         self.command_outcomes.clear();
         self.command_tail_bytes = 0;
+        self.pending_write_bytes = 0;
         self.diff_records.clear();
         self.settled_reports.clear();
         self.carry.clear();

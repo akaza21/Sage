@@ -11,6 +11,7 @@ use super::decode::{lifecycle_for_tool, parse_tool_state, string, transition_too
 use super::diff_records::FrameState;
 use super::structural_tools::file_action_label;
 use super::tool_classify::{refine_category, structured_input_summary};
+use super::tool_detail::WriteCreateCtx;
 use super::tool_input::command_input_patch;
 use super::tool_mcp::mcp_tool_info;
 use super::tool_snapshots::{
@@ -87,12 +88,14 @@ impl StandardAcpTranslator {
         };
         let mut outcome = self.content_events(&id, update, resources, frame)?;
         let category = self.finalize_write_create(
-            &id,
-            category,
-            state,
-            update,
+            WriteCreateCtx {
+                id: &id,
+                category,
+                state,
+                update,
+                frame,
+            },
             resources,
-            frame,
             &mut outcome,
         )?;
         self.tool_categories
@@ -212,12 +215,14 @@ impl StandardAcpTranslator {
         };
         let mut outcome = self.content_events(&id, update, resources, frame)?;
         let category = self.finalize_write_create(
-            &id,
-            category,
-            next,
-            update,
+            WriteCreateCtx {
+                id: &id,
+                category,
+                state: next,
+                update,
+                frame,
+            },
             resources,
-            frame,
             &mut outcome,
         )?;
         let observed = std::mem::take(&mut outcome.observed);

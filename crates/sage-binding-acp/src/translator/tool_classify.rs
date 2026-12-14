@@ -7,7 +7,9 @@ use super::ResourceMapper;
 use super::decode::structural_subagent;
 use super::structural_tools::verified_write_file;
 use super::tool_input::web_search_query;
-use super::tool_mcp::{McpToolInfo, mcp_title_tool_name, mcp_tool_info, tool_name_candidates};
+use super::tool_mcp::{
+    McpToolInfo, first_non_empty, mcp_title_tool_name, mcp_tool_info, tool_name_candidates,
+};
 
 pub(super) fn refine_category(
     base: ToolCategory,
@@ -48,9 +50,6 @@ pub(super) fn refine_category(
     }
     if let Some(inferred) = classify_by_tool_name(update) {
         return inferred;
-    }
-    if web_search_query(update).is_some() {
-        return ToolCategory::WebSearch;
     }
     if update
         .get("title")
@@ -96,12 +95,13 @@ fn classify_tool_name(name: &str) -> Option<ToolCategory> {
         | "replace_file_content"
         | "multi_replace_file_content"
         | "edit"
+        | "multiedit"
         | "write"
         | "apply_patch"
         | "patch" => Some(ToolCategory::Edit),
         "delete_file" => Some(ToolCategory::Delete),
         "move_file" => Some(ToolCategory::Move),
-        "list" => Some(ToolCategory::List),
+        "list" | "list_dir" => Some(ToolCategory::List),
         "run_command" | "command_status" | "send_command_input" | "bash" | "PowerShell"
         | "powershell" => Some(ToolCategory::Execute),
         "search_web" | "web_search" | "websearch" => Some(ToolCategory::WebSearch),
@@ -109,21 +109,20 @@ fn classify_tool_name(name: &str) -> Option<ToolCategory> {
         | "webfetch" => Some(ToolCategory::Fetch),
         "grep_search"
         | "find_by_name"
-        | "list_dir"
         | "search_code"
         | "list_resources"
         | "search_marketplace"
         | "list_plugin_accounts"
         | "grep"
-        | "glob"
-        | "lsp" => Some(ToolCategory::Search),
+        | "glob" => Some(ToolCategory::Search),
         "invoke_subagent" | "define_subagent" | "manage_subagents" | "send_message" | "swarm"
         | "post_message" | "read_board" | "swarm_wait" | "browser_subagent" | "run_workflow"
         | "task" => Some(ToolCategory::Subagent),
-        "ask_question" | "thought" | "plan" | "question" => Some(ToolCategory::Think),
+        "ask_question" | "thought" | "plan" => Some(ToolCategory::Think),
         "image" | "view_image" | "generate_image" => Some(ToolCategory::ImageView),
         "call_mcp_tool" => Some(ToolCategory::Mcp),
-        "schedule" | "manage_task" | "skill" | "todowrite" => Some(ToolCategory::Other),
+        "schedule" | "manage_task" | "skill" | "todowrite" | "question" | "lsp" | "codesearch"
+        | "batch" => Some(ToolCategory::Other),
         _ => None,
     }
 }
@@ -310,15 +309,6 @@ pub(super) fn raw_input_path(update: &Map<String, Value>) -> Option<&str> {
             "filepath",
         ],
     )
-}
-
-fn first_non_empty<'a>(map: &'a Map<String, Value>, keys: &[&str]) -> Option<&'a str> {
-    keys.iter().find_map(|k| {
-        map.get(*k)
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|v| !v.is_empty() && !v.contains('\0'))
-    })
 }
 
 fn compact_value_summary(val: &Value) -> Option<String> {

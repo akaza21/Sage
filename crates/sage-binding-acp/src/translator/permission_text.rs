@@ -19,7 +19,7 @@ pub(super) fn card_summary(
 ) -> Result<SafeText<65536>, TranslationError> {
     let shown = match category {
         ToolCategory::SwitchMode => with_text_content(label, tool),
-        ToolCategory::Edit | ToolCategory::Delete => {
+        ToolCategory::Edit | ToolCategory::Create | ToolCategory::Delete => {
             pending_file_action(label).unwrap_or_else(|| label.to_owned())
         }
         _ => label.to_owned(),

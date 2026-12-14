@@ -1497,7 +1497,6 @@ fn transcript_duration_prompt_clamp_and_tool_grouping_contract() {
     let mk_exec = |cmd: &str| ToolPresentation::Execute {
         label: SafeText::new("l", cmd).unwrap(),
         display_command: None,
-        summary: None,
         cwd: None,
         exit_code: Some(0),
         output_tail: None,

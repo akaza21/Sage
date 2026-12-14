@@ -61,7 +61,6 @@ pub enum ToolPresentation {
     Move {
         label: SafeText<512>,
         resources: BoundedVec<SafeResourceLocation, COMMAND_RESOURCE_LIMIT>,
-        original_resources: BoundedVec<SafeResourceLocation, COMMAND_RESOURCE_LIMIT>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         additions: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -88,7 +87,6 @@ pub enum ToolPresentation {
         label: SafeText<512>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         display_command: Option<SafeText<2048>>,
-        summary: Option<SafeText<16384>>,
         cwd: Option<SafeResourceLocation>,
         exit_code: Option<i32>,
         output_tail: Option<SafeText<16384>>,
@@ -114,7 +112,6 @@ pub enum ToolPresentation {
         title: Option<SafeText<256>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         content_type: Option<SafeText<128>>,
-        summary: Option<SafeText<16384>>,
     },
     WebSearch {
         label: SafeText<512>,
@@ -129,7 +126,6 @@ pub enum ToolPresentation {
     },
     Think {
         label: SafeText<512>,
-        summary: Option<SafeText<16384>>,
     },
     SwitchMode {
         label: SafeText<512>,
@@ -146,8 +142,6 @@ pub enum ToolPresentation {
         display_title: Option<SafeText<256>>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         read_only: bool,
-        arguments_summary: Option<SafeText<16384>>,
-        result_summary: Option<SafeText<16384>>,
         /// Latest status line of a running call; absent once it is terminal.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         progress: Option<SafeText<{ sage_acp_protocol::intent::TOOL_PROGRESS_BYTES }>>,
@@ -161,6 +155,5 @@ pub enum ToolPresentation {
     Other {
         label: SafeText<512>,
         raw_kind: Option<SafeText<128>>,
-        summary: Option<SafeText<16384>>,
     },
 }

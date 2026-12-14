@@ -141,13 +141,18 @@ impl StandardAcpRuntime {
         };
         let access_mode = active.turn.as_ref().map(|turn| turn.access_mode);
         let unexpected_completion = events.iter().any(|event| {
-            let (external_key, category) = match event {
+            let (external_key, category, side_effect) = match event {
                 StandardEvent::Item {
                     external_key,
                     tool_state: Some(ToolState::Completed),
-                    payload: NormalizedPayload::ToolCall { category, .. },
+                    payload:
+                        NormalizedPayload::ToolCall {
+                            category,
+                            execution,
+                            ..
+                        },
                     ..
-                } => (external_key, *category),
+                } => (external_key, *category, execution.side_effect),
                 StandardEvent::Item {
                     external_key,
                     lifecycle: sage_acp_protocol::lifecycle::ItemLifecycle::Completed,
@@ -164,7 +169,7 @@ impl StandardAcpRuntime {
                     .iter()
                     .any(|(_, state)| state.as_str() == "completed") =>
                 {
-                    (external_key, ToolCategory::Subagent)
+                    (external_key, ToolCategory::Subagent, false)
                 }
                 _ => return false,
             };
@@ -220,30 +225,35 @@ impl StandardAcpRuntime {
                     }
                     Some(sage_acp_protocol::access_mode::SessionAccessMode::AcceptEdits) => {
                         unapproved_bound_request
-                            || (matches!(
+                            || ((matches!(
                                 category,
                                 ToolCategory::Delete | ToolCategory::Move | ToolCategory::Execute
-                            ) && !has_written_approval)
+                            ) || side_effect)
+                                && !has_written_approval)
                     }
                     Some(sage_acp_protocol::access_mode::SessionAccessMode::Ask) => {
                         unapproved_bound_request
-                            || (matches!(
+                            || ((matches!(
                                 category,
                                 ToolCategory::Edit
+                                    | ToolCategory::Create
                                     | ToolCategory::Delete
                                     | ToolCategory::Move
                                     | ToolCategory::Execute
-                            ) && !has_written_approval)
+                            ) || side_effect)
+                                && !has_written_approval)
                     }
                     Some(sage_acp_protocol::access_mode::SessionAccessMode::Plan) => {
                         unapproved_bound_request
                             || matches!(
                                 category,
                                 ToolCategory::Edit
+                                    | ToolCategory::Create
                                     | ToolCategory::Execute
                                     | ToolCategory::Delete
                                     | ToolCategory::Move
                             )
+                            || side_effect
                     }
                     Some(
                         sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly

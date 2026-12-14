@@ -47,11 +47,15 @@ pub struct ToolExecution {
     pub output_omitted_lines: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output_spill: Option<Box<SpillRef>>,
-    /// Clean unwrapped command text for shell rows when the harness wraps execution
-    /// in a shell launcher (e.g., `powershell.exe -NoProfile -Command '...'`).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub display_command: Option<Box<SafeText<2048>>>,
+    /// Explicitly marks non-shell/non-file tools (e.g., `schedule`, `manage_task`)
+    /// that mutate external/scheduler state and must stay gated in Plan/Ask modes.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub side_effect: bool,
     /// Typed per-category metadata populated by the adapter at the boundary.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<Box<ToolDetail>>,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }

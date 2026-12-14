@@ -291,8 +291,8 @@ fn step_checklist_plan(
             "in_progress" | "inProgress" => NormalizedPlanState::InProgress,
             "done" | "completed" => NormalizedPlanState::Completed,
             "failed" => NormalizedPlanState::Failed,
-            "skipped" | "cancelled" => NormalizedPlanState::Skipped,
-            _ => return Ok(None),
+            "skipped" | "cancelled" | "canceled" => NormalizedPlanState::Skipped,
+            _ => NormalizedPlanState::Pending,
         };
         normalized.push(NormalizedPlanEntry {
             label: normalized_label_text::<512>("planEntry", text)?,

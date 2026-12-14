@@ -204,16 +204,14 @@ fn content(
             command_activity,
             execution,
         } => ItemContent::ToolCall {
-            presentation: presentation(
+            presentation: presentation(PresentationInput {
                 category,
                 label,
-                input_summary.as_ref(),
-                output_summary.as_ref(),
                 locations,
                 command_activity,
                 execution,
-                activity.cloned(),
-            )?,
+                activity_id: activity.cloned(),
+            })?,
             input_summary,
             output_summary,
         },
@@ -367,7 +365,7 @@ pub(crate) mod legacy_text;
 pub(crate) mod tool_presentation;
 use file_pair::admitted_pair_view;
 use legacy_text::parse_legacy_text;
-use tool_presentation::{presentation, retain_live_progress};
+use tool_presentation::{PresentationInput, presentation, retain_live_progress};
 
 fn bounded_text<const N: usize>(
     field: &'static str,

@@ -1,7 +1,7 @@
 use serde_json::{Map, Value};
 
 use super::tool_input::{command_cwd, command_exit_code};
-use super::tool_mcp::McpToolInfo;
+use super::tool_mcp::{McpToolInfo, tool_name_candidates};
 use super::{ResourceMapper, StandardAcpTranslator, TranslationError};
 use sage_acp_protocol::{
     contract::SafeText,
@@ -10,6 +10,7 @@ use sage_acp_protocol::{
 use sage_core::limits::LIMITS;
 
 const OUTPUT_TAIL_BYTES: usize = 16_384;
+const MAX_PENDING_WRITE_BYTES: usize = 1_048_576;
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct CommandOutcome {
@@ -17,6 +18,7 @@ pub(super) struct CommandOutcome {
     exit_code: Option<i32>,
     tail: Option<SafeText<16384>>,
     truncated: bool,
+    side_effect: bool,
     mcp_server: Option<SafeText<128>>,
     mcp_tool: Option<SafeText<128>>,
     detail: Option<ToolDetail>,
@@ -100,6 +102,7 @@ impl StandardAcpTranslator {
             .then(|| effective_server.and_then(|server| canonical_mcp_tool_name(update, server)))
             .flatten()
             .and_then(|name| SafeText::<128>::new("mcpTool", name).ok());
+        let side_effect = is_side_effect_other_tool(update);
         let tail = terminal_output
             .filter(|output| !output.is_empty())
             .map(output_tail)
@@ -107,6 +110,7 @@ impl StandardAcpTranslator {
         if cwd.is_none()
             && exit_code.is_none()
             && tail.is_none()
+            && !side_effect
             && mcp_server.is_none()
             && mcp_tool.is_none()
         {
@@ -118,6 +122,9 @@ impl StandardAcpTranslator {
         }
         if exit_code.is_some() {
             outcome.exit_code = exit_code;
+        }
+        if side_effect {
+            outcome.side_effect = true;
         }
         if mcp_server.is_some() {
             outcome.mcp_server = mcp_server;
@@ -141,19 +148,44 @@ impl StandardAcpTranslator {
         Ok(())
     }
 
+    pub(super) fn has_pending_write(&self, id: &str) -> bool {
+        self.command_outcomes
+            .get(id)
+            .is_some_and(|outcome| outcome.pending_write.is_some())
+    }
+
     pub(super) fn record_pending_write(&mut self, id: &str, write: Option<(String, String)>) {
-        if let Some(pair) = write {
-            self.command_outcomes
-                .entry(id.to_owned())
-                .or_default()
-                .pending_write = Some(pair);
+        let Some((path, content)) = write else {
+            return;
+        };
+        let bytes = path.len().saturating_add(content.len());
+        let old = self
+            .command_outcomes
+            .get(id)
+            .and_then(|o| o.pending_write.as_ref())
+            .map_or(0, |(p, c)| p.len().saturating_add(c.len()));
+        let next_total = self
+            .pending_write_bytes
+            .saturating_sub(old)
+            .saturating_add(bytes);
+        if next_total > MAX_PENDING_WRITE_BYTES {
+            return;
         }
+        self.pending_write_bytes = next_total;
+        self.command_outcomes
+            .entry(id.to_owned())
+            .or_default()
+            .pending_write = Some((path, content));
     }
 
     pub(super) fn take_pending_write(&mut self, id: &str) -> Option<(String, String)> {
-        self.command_outcomes
+        let taken = self
+            .command_outcomes
             .get_mut(id)
-            .and_then(|outcome| outcome.pending_write.take())
+            .and_then(|outcome| outcome.pending_write.take())?;
+        let bytes = taken.0.len().saturating_add(taken.1.len());
+        self.pending_write_bytes = self.pending_write_bytes.saturating_sub(bytes);
+        Some(taken)
     }
 
     pub(super) fn record_tool_detail(&mut self, id: &str, detail: Option<ToolDetail>) {
@@ -188,12 +220,22 @@ impl StandardAcpTranslator {
             mcp_server: outcome
                 .and_then(|outcome| outcome.mcp_server.clone())
                 .map(Box::new),
+            side_effect: outcome.is_some_and(|outcome| outcome.side_effect),
             detail: outcome
                 .and_then(|outcome| outcome.detail.clone())
                 .map(Box::new),
             ..Default::default()
         })
     }
+}
+
+fn is_side_effect_other_tool(update: &Map<String, Value>) -> bool {
+    let matches_name = |name: &str| matches!(name.trim(), "schedule" | "manage_task");
+    tool_name_candidates(update).any(matches_name)
+        || update
+            .get("title")
+            .and_then(Value::as_str)
+            .is_some_and(matches_name)
 }
 
 fn canonical_mcp_tool_name<'a>(

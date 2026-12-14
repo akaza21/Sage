@@ -202,6 +202,7 @@ pub(crate) fn render_overview_popover(
                             });
                         }
                         ToolPresentation::Edit { resources, .. }
+                        | ToolPresentation::Create { resources, .. }
                         | ToolPresentation::Delete { resources, .. }
                         | ToolPresentation::Move { resources, .. } => {
                             for loc in resources.as_slice() {

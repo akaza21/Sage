@@ -92,6 +92,9 @@ pub fn chat_edited_files(
                         ToolPresentation::Edit { resources, .. } => {
                             ("modified", resources.as_slice())
                         }
+                        ToolPresentation::Create { resources, .. } => {
+                            ("added", resources.as_slice())
+                        }
                         ToolPresentation::Delete { resources, .. } => {
                             ("deleted", resources.as_slice())
                         }

@@ -16,22 +16,6 @@ fn contract(_: sage_acp_protocol::contract::ContractError) -> StoreError {
     StoreError::Corrupt("projection contract")
 }
 
-fn clip_safe_text<const MAX: usize>(
-    field: &'static str,
-    value: Option<&SafeText<65536>>,
-) -> Result<Option<SafeText<MAX>>, StoreError> {
-    let Some(text) = value.map(SafeText::as_str).filter(|s| !s.is_empty()) else {
-        return Ok(None);
-    };
-    let mut end = text.len().min(MAX);
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    SafeText::new(field, &text[..end])
-        .map(Some)
-        .map_err(contract)
-}
-
 /// Drops a stored status line unless the call is still running. The store
 /// terminalizes items (interrupt, crash, close) by lifecycle and tool state
 /// alone, so the payload can still hold the last running line.
@@ -45,6 +29,15 @@ pub(super) fn retain_live_progress(
     {
         execution.progress = None;
     }
+}
+
+pub(super) struct PresentationInput {
+    pub category: ToolCategory,
+    pub label: SafeText<512>,
+    pub locations: BoundedVec<SafeResourceLocation, { COMMAND_RESOURCE_LIMIT }>,
+    pub command_activity: CommandActivity,
+    pub execution: ToolExecution,
+    pub activity_id: Option<SageActivityId>,
 }
 
 struct FileChangeFields {
@@ -77,20 +70,15 @@ fn extract_file_change(detail: Option<ToolDetail>) -> FileChangeFields {
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Maps normalized tool call payload, detail, and execution fields into ToolPresentation"
-)]
-pub(super) fn presentation(
-    category: ToolCategory,
-    label: SafeText<512>,
-    input_summary: Option<&SafeText<65536>>,
-    output_summary: Option<&SafeText<65536>>,
-    locations: BoundedVec<SafeResourceLocation, { COMMAND_RESOURCE_LIMIT }>,
-    command_activity: CommandActivity,
-    execution: ToolExecution,
-    activity_id: Option<SageActivityId>,
-) -> Result<ToolPresentation, StoreError> {
+pub(super) fn presentation(input: PresentationInput) -> Result<ToolPresentation, StoreError> {
+    let PresentationInput {
+        category,
+        label,
+        locations,
+        command_activity,
+        execution,
+        activity_id,
+    } = input;
     let detail = execution.detail.map(|boxed| *boxed);
     Ok(match category {
         ToolCategory::Read => {
@@ -146,8 +134,6 @@ pub(super) fn presentation(
             ToolPresentation::Move {
                 label,
                 resources: locations,
-                original_resources: BoundedVec::new("originalResources", vec![])
-                    .map_err(contract)?,
                 additions: fc.additions,
                 deletions: fc.deletions,
                 diff_item_id: fc.diff_item_id,
@@ -166,14 +152,13 @@ pub(super) fn presentation(
             }
         }
         ToolCategory::Execute => {
-            let display_command = execution.display_command.map(|cmd| *cmd).or(match detail {
+            let display_command = match detail {
                 Some(ToolDetail::Execute { display_command }) => display_command,
                 _ => None,
-            });
+            };
             ToolPresentation::Execute {
                 label,
                 display_command,
-                summary: clip_safe_text("summary", input_summary)?,
                 cwd: execution.cwd,
                 exit_code: execution.exit_code,
                 output_tail: execution.output_tail,
@@ -231,7 +216,6 @@ pub(super) fn presentation(
                 url,
                 title,
                 content_type,
-                summary: clip_safe_text("summary", output_summary.or(input_summary))?,
             }
         }
         ToolCategory::WebSearch => {
@@ -252,10 +236,7 @@ pub(super) fn presentation(
             label,
             resources: locations,
         },
-        ToolCategory::Think => ToolPresentation::Think {
-            label,
-            summary: clip_safe_text("summary", output_summary.or(input_summary))?,
-        },
+        ToolCategory::Think => ToolPresentation::Think { label },
         ToolCategory::SwitchMode => {
             let (mode_id, mode_label, plan_markdown) = match detail {
                 Some(ToolDetail::SwitchMode {
@@ -315,8 +296,6 @@ pub(super) fn presentation(
                 tool_label,
                 display_title,
                 read_only,
-                arguments_summary: clip_safe_text("argumentsSummary", input_summary)?,
-                result_summary: clip_safe_text("resultSummary", output_summary)?,
                 progress: execution.progress.map(|progress| *progress),
             }
         }
@@ -328,12 +307,10 @@ pub(super) fn presentation(
         ToolCategory::Extension => ToolPresentation::Other {
             label,
             raw_kind: Some(SafeText::new("rawKind", "extension").map_err(contract)?),
-            summary: clip_safe_text("summary", output_summary.or(input_summary))?,
         },
         ToolCategory::Other => ToolPresentation::Other {
             label,
             raw_kind: None,
-            summary: clip_safe_text("summary", output_summary.or(input_summary))?,
         },
     })
 }

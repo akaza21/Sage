@@ -23,7 +23,6 @@ pub(super) struct ShellRowProps<'a> {
     pub item_id: &'a str,
     pub label: &'a str,
     pub input_summary: Option<&'a str>,
-    pub summary: Option<&'a str>,
     pub output_summary: Option<&'a str>,
     pub exit_code: Option<i32>,
     pub output_head: Option<&'a str>,
@@ -45,7 +44,6 @@ pub(super) fn render_shell_row(
         item_id,
         label,
         input_summary,
-        summary,
         output_summary,
         exit_code,
         output_head,
@@ -59,7 +57,7 @@ pub(super) fn render_shell_row(
     let body = format_shell_output(
         output_head,
         output_tail,
-        summary.or(output_summary),
+        output_summary,
         output_omitted_lines,
     );
     let has_body = !body.is_empty();

@@ -302,7 +302,9 @@ pub(super) fn group_summary_label(group: &ToolRunGroup<'_>, live: bool) -> Strin
         for item in &group.items {
             if let ItemContent::ToolCall { presentation, .. } = &item.content {
                 match presentation {
-                    ToolPresentation::Read { .. } | ToolPresentation::ImageView { .. } => {
+                    ToolPresentation::Read { .. }
+                    | ToolPresentation::List { .. }
+                    | ToolPresentation::ImageView { .. } => {
                         reads += 1;
                     }
                     ToolPresentation::Search { .. } => searches += 1,

@@ -264,7 +264,7 @@ pub(crate) fn project_turn(
             matches!(
                 item.content,
                 ItemContent::ToolCall {
-                    presentation: ToolPresentation::Edit { .. },
+                    presentation: ToolPresentation::Edit { .. } | ToolPresentation::Create { .. },
                     ..
                 }
             ) && item.tool_state.is_some_and(|s| !s.is_terminal())

@@ -68,7 +68,6 @@ fn mcp_and_file_tool_display_contracts() {
     let mcp_exec = ToolPresentation::Execute {
         label: SafeText::new("label", "MCP Tool sage_list_artifacts").unwrap(),
         display_command: None,
-        summary: None,
         cwd: None,
         exit_code: None,
         output_tail: None,

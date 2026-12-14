@@ -105,7 +105,7 @@ pub(super) fn render_tool_item(
         }
         ToolPresentation::Execute {
             label,
-            summary,
+            display_command,
             exit_code,
             output_head,
             output_tail,
@@ -115,9 +115,11 @@ pub(super) fn render_tool_item(
             &ShellRowProps {
                 slot_tag,
                 item_id,
-                label: effective_shell_label(label.as_str(), input_summary),
+                label: effective_shell_label(
+                    opt_str(display_command).unwrap_or(label.as_str()),
+                    input_summary,
+                ),
                 input_summary,
-                summary: opt_str(summary),
                 output_summary,
                 exit_code: *exit_code,
                 output_head: opt_str(output_head),
@@ -192,15 +194,13 @@ pub(super) fn render_tool_item(
         ToolPresentation::Mcp {
             server_label,
             tool_label,
-            arguments_summary,
-            result_summary,
             progress,
             ..
         } => render_mcp_row(
             server_label.as_str(),
             tool_label.as_str(),
-            opt_str(arguments_summary).or(input_summary),
-            opt_str(result_summary).or(output_summary),
+            input_summary,
+            output_summary,
             opt_str(progress),
             &env,
         ),
@@ -213,16 +213,11 @@ pub(super) fn render_tool_item(
             };
             render_web_row(&display, output_summary, &env)
         }
-        ToolPresentation::Fetch {
-            label,
-            url,
-            summary,
-            ..
-        } => render_web_row(
+        ToolPresentation::Fetch { label, url, .. } => render_web_row(
             opt_str(url)
                 .or_else(|| input_summary.filter(|s| !s.trim().is_empty()))
                 .unwrap_or(label.as_str()),
-            opt_str(summary).or(output_summary),
+            output_summary,
             &env,
         ),
         ToolPresentation::ImageView { label, resources } => render_image_view_row(
@@ -231,9 +226,9 @@ pub(super) fn render_tool_item(
             resources.as_slice(),
             &env,
         ),
-        ToolPresentation::Think { label, summary } => render_think_row(
+        ToolPresentation::Think { label } => render_think_row(
             label.as_str(),
-            opt_str(summary).or(output_summary).or(input_summary),
+            output_summary.or(input_summary),
             tool_state,
             props.shimmer_phase,
             palette,
@@ -251,21 +246,22 @@ pub(super) fn render_tool_item(
             tool_state,
             palette,
         ),
-        ToolPresentation::Other {
-            label,
-            raw_kind,
-            summary,
-        } => {
-            let out = opt_str(summary).or(output_summary);
+        ToolPresentation::Other { label, raw_kind } => {
             if raw_kind.is_none()
                 && !is_mcp_tool_label(label.as_str())
                 && input_summary.is_none_or(|s| s.trim().is_empty())
-                && out.is_none_or(|s| s.trim().is_empty())
+                && output_summary.is_none_or(|s| s.trim().is_empty())
                 && !is_tool_live(tool_state)
             {
                 render_tool_row(presentation, tool_state, palette).into_any_element()
             } else {
-                render_other_row(label.as_str(), opt_str(raw_kind), input_summary, out, &env)
+                render_other_row(
+                    label.as_str(),
+                    opt_str(raw_kind),
+                    input_summary,
+                    output_summary,
+                    &env,
+                )
             }
         }
     }

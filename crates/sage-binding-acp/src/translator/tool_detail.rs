@@ -18,31 +18,43 @@ use super::tool_web::{
 };
 use super::{ResourceMapper, StandardAcpTranslator, TranslationError};
 
+pub(super) struct WriteCreateCtx<'a> {
+    pub id: &'a ExternalId,
+    pub category: ToolCategory,
+    pub state: ToolState,
+    pub update: &'a Map<String, Value>,
+    pub frame: FrameState,
+}
+
 impl StandardAcpTranslator {
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "internal helper threading translator frame inputs without allocating a wrapper"
-    )]
     pub(super) fn finalize_write_create(
         &mut self,
-        id: &ExternalId,
-        mut category: ToolCategory,
-        state: ToolState,
-        update: &Map<String, Value>,
+        ctx: WriteCreateCtx<'_>,
         resources: &impl ResourceMapper,
-        frame: FrameState,
         outcome: &mut ContentOutcome,
     ) -> Result<ToolCategory, TranslationError> {
-        self.record_pending_write(id.as_str(), capture_pending_write(category, update));
-        if state == ToolState::Completed
-            && outcome.observed.is_empty()
-            && self
-                .diff_record(&format!("{}:diff:0", id.as_str()))
-                .is_none()
-            && let Some(pending) = self.take_pending_write(id.as_str())
-            && let Some((path, content)) = should_synthesize_write_create(update, Some(&pending))
-        {
-            self.synthesize_created_diff(id, &path, &content, resources, frame, outcome)?;
+        let WriteCreateCtx {
+            id,
+            mut category,
+            state,
+            update,
+            frame,
+        } = ctx;
+        if !self.has_pending_write(id.as_str()) {
+            self.record_pending_write(id.as_str(), capture_pending_write(category, update));
+        }
+        if state.is_terminal() {
+            let pending = self.take_pending_write(id.as_str());
+            if state == ToolState::Completed
+                && outcome.observed.is_empty()
+                && self
+                    .diff_record(&format!("{}:diff:0", id.as_str()))
+                    .is_none()
+                && let Some((path, content)) =
+                    should_synthesize_write_create(update, pending.as_ref())
+            {
+                self.synthesize_created_diff(id, &path, &content, resources, frame, outcome)?;
+            }
         }
         if category == ToolCategory::Edit
             && !outcome.observed.is_empty()
@@ -85,8 +97,18 @@ impl StandardAcpTranslator {
             .tracked_mcp_tool(id)
             .map(|(s, t)| (s.to_owned(), t.to_owned()));
         let mcp_pair = mcp
-            .map(|m| (m.server.as_str(), m.tool_label.as_str()))
-            .or_else(|| tracked_mcp.as_ref().map(|(s, t)| (s.as_str(), t.as_str())));
+            .map(|m| {
+                (
+                    m.server.as_str(),
+                    m.tool_name.as_str(),
+                    m.display_title.as_ref().map(SafeText::as_str),
+                )
+            })
+            .or_else(|| {
+                tracked_mcp
+                    .as_ref()
+                    .map(|(s, t)| (s.as_str(), t.as_str(), None))
+            });
         let detail = build_tool_detail(
             category,
             update,
@@ -186,9 +208,7 @@ fn should_synthesize_write_create(
         .get("rawOutput")
         .and_then(|v| v.get("metadata"))
         .and_then(Value::as_object);
-    let exists = meta.and_then(|m| m.get("exists")).and_then(Value::as_bool);
-    let explicit_write = update.get("kind").and_then(Value::as_str) == Some("write");
-    if exists != Some(false) && !explicit_write {
+    if meta.and_then(|m| m.get("exists")).and_then(Value::as_bool) != Some(false) {
         return None;
     }
     let path = meta
@@ -204,7 +224,7 @@ fn build_tool_detail(
     update: &Map<String, Value>,
     observed: &[(String, DiffFacts)],
     input_summary: Option<&str>,
-    mcp: Option<(&str, &str)>,
+    mcp: Option<(&str, &str, Option<&str>)>,
     previous: Option<&ToolDetail>,
 ) -> Option<ToolDetail> {
     match category {
@@ -215,7 +235,7 @@ fn build_tool_detail(
         ToolCategory::Edit | ToolCategory::Create | ToolCategory::Delete | ToolCategory::Move => {
             build_file_change_detail(observed).or_else(|| previous.cloned())
         }
-        ToolCategory::Mcp => build_mcp_detail(mcp),
+        ToolCategory::Mcp => build_mcp_detail(mcp, previous),
         _ => previous.cloned(),
     }
 }
@@ -291,22 +311,44 @@ fn build_search_detail(
 }
 
 fn build_file_change_detail(observed: &[(String, DiffFacts)]) -> Option<ToolDetail> {
-    let (diff_key, facts) = observed.first()?;
+    let (diff_key, first) = observed.first()?;
+    let (mut additions, mut deletions) = (None::<u64>, None::<u64>);
+    for (_, facts) in observed {
+        if let Some(a) = facts.additions {
+            additions = Some(additions.unwrap_or(0).saturating_add(a));
+        }
+        if let Some(d) = facts.deletions {
+            deletions = Some(deletions.unwrap_or(0).saturating_add(d));
+        }
+    }
+    let diff_item_id = (observed.len() == 1)
+        .then(|| bounded_required::<512>("diffItemId", diff_key))
+        .flatten();
     Some(ToolDetail::FileChange {
-        operation: facts.operation,
-        additions: facts.additions,
-        deletions: facts.deletions,
-        diff_item_id: bounded_required::<512>("diffItemId", diff_key),
+        operation: first.operation,
+        additions,
+        deletions,
+        diff_item_id,
         preview_hunk: None,
     })
 }
 
-fn build_mcp_detail(mcp: Option<(&str, &str)>) -> Option<ToolDetail> {
-    let (server_str, tool_str) = mcp?;
+fn build_mcp_detail(
+    mcp: Option<(&str, &str, Option<&str>)>,
+    previous: Option<&ToolDetail>,
+) -> Option<ToolDetail> {
+    let (server_str, tool_str, title_str) = mcp?;
+    let prev_title = match previous {
+        Some(ToolDetail::Mcp { display_title, .. }) => display_title.clone(),
+        _ => None,
+    };
+    let display_title = title_str
+        .and_then(|t| normalized_label_text::<256>("mcpTitle", t).ok())
+        .or(prev_title);
     Some(ToolDetail::Mcp {
         server: normalized_label_text::<128>("mcpServer", server_str).ok()?,
         tool: normalized_label_text::<128>("mcpTool", tool_str).ok()?,
-        display_title: None,
+        display_title,
         read_only: false,
     })
 }

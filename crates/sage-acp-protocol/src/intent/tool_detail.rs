@@ -91,4 +91,6 @@ pub enum ToolDetail {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         display_command: Option<SafeText<2048>>,
     },
+    #[serde(other)]
+    Unknown,
 }

@@ -31,12 +31,13 @@ fn category_icon(category: ToolCategory, summary: &str) -> Icon {
     }
     match category {
         ToolCategory::Execute => Icon::new(IconName::SquareTerminal),
-        ToolCategory::Edit | ToolCategory::Delete | ToolCategory::Move => {
+        ToolCategory::Edit | ToolCategory::Create | ToolCategory::Delete | ToolCategory::Move => {
             Icon::new(AssetIcon::Pencil)
         }
-        ToolCategory::Read | ToolCategory::Search | ToolCategory::ImageView => {
-            Icon::new(IconName::FileText)
-        }
+        ToolCategory::Read
+        | ToolCategory::List
+        | ToolCategory::Search
+        | ToolCategory::ImageView => Icon::new(IconName::FileText),
         ToolCategory::WebSearch | ToolCategory::Fetch => Icon::new(IconName::Globe),
         _ => Icon::new(AssetIcon::ShieldCheck),
     }

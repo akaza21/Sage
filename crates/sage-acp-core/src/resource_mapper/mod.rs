@@ -299,7 +299,7 @@ pub(crate) fn strip_windows_leading_slash(path: &str) -> &str {
 
 #[cfg(windows)]
 fn windows_comparison_spelling(path: &str) -> String {
-    let path = strip_windows_leading_slash(path).replace('\\', "/");
+    let path = path.replace('\\', "/");
     if let Some(rest) = path.strip_prefix("//?/UNC/") {
         format!("//{rest}")
     } else if let Some(rest) = path.strip_prefix("//?/") {
