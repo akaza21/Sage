@@ -38,6 +38,7 @@ const STARTER_PROMPTS: [(&str, &str); 3] = [
 pub(super) struct DraftViewProps<'a> {
     pub slot_tag: &'a str,
     pub project_label: String,
+    pub is_projectless: bool,
     pub harness_label: String,
 }
 
@@ -92,7 +93,8 @@ impl<'a> ChatPaneRenderSnapshot<'a> {
             &hdr_palette,
         )
         .into_any_element();
-        let project_label = (!state.is_active_project_private())
+        let is_projectless = state.is_active_project_private() || state.active_project.is_none();
+        let project_label = (!is_projectless)
             .then(|| state.active_project.as_ref().map(|p| p.name.clone()))
             .flatten()
             .unwrap_or_else(|| "Choose project".into());
@@ -102,6 +104,7 @@ impl<'a> ChatPaneRenderSnapshot<'a> {
         let draft = DraftViewProps {
             slot_tag,
             project_label,
+            is_projectless,
             harness_label,
         };
         Self {
@@ -134,6 +137,7 @@ pub(super) fn render_draft_view(
         .px(px(24.0))
         .pt(px(12.0));
 
+    let projectless = props.is_projectless;
     for (idx, (label, prompt)) in STARTER_PROMPTS.iter().enumerate() {
         let comp = composer.clone();
         let text = (*prompt).to_owned();
@@ -149,12 +153,23 @@ pub(super) fn render_draft_view(
                 .flex()
                 .items_center()
                 .cursor_pointer()
+                .when(projectless, |d| d.opacity(0.55))
                 .hover(move |s| s.bg(hover_bg))
                 .on_click(move |_, win, cx| {
-                    comp.update(cx, |c, cx| c.set_draft(&text, win, cx));
+                    if projectless {
+                        comp.update(cx, |c, cx| {
+                            c.toggle_project_popover_from_hero(win, cx);
+                        });
+                    } else {
+                        comp.update(cx, |c, cx| c.set_draft(&text, win, cx));
+                    }
                 })
                 .text_size(px(12.5))
-                .text_color(palette.text_secondary)
+                .text_color(if projectless {
+                    palette.text_muted
+                } else {
+                    palette.text_secondary
+                })
                 .child(*label),
         );
     }
@@ -234,6 +249,14 @@ pub(super) fn render_draft_view(
                         .child(harness_subtitle),
                 )
                 .child(pills)
+                .when(projectless, |d| {
+                    d.child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(palette.text_muted)
+                            .child("Choose a project first to run workspace suggestions."),
+                    )
+                })
                 .child(
                     h_flex()
                         .pt(px(8.0))

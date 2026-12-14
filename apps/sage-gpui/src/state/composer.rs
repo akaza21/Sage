@@ -136,7 +136,61 @@ pub fn resolve_harness_switch_access_mode(
     }
 }
 
+/// Resolves a durable `binding_id` (e.g. `"pi-rpc"`, `"claude-code-sdk"`) to its matching
+/// `HarnessDefinition::id` in `harnesses` so sidebar, composer, model picker, and error banners
+/// always agree on which harness a chat belongs to.
+pub fn resolve_harness_id_for_binding(
+    harnesses: &[sage_domain::harness::HarnessDefinition],
+    binding_id: &str,
+) -> Option<String> {
+    let bid = binding_id.trim();
+    if bid.is_empty() {
+        return None;
+    }
+    if let Some(h) = harnesses.iter().find(|h| {
+        h.binding_id
+            .as_deref()
+            .is_some_and(|hb| crate::runtime::same_binding(hb, bid))
+            || h.id == bid
+    }) {
+        return Some(h.id.clone());
+    }
+    let fallback_id = match sage_acp_service::canonical_access_binding_key(bid) {
+        "claude-code-sdk" | "claude-acp" => Some("claude-code"),
+        "codex-app-server" => Some("codex"),
+        "antigravity-acp" => Some("antigravity"),
+        "pi-rpc" => Some("pi"),
+        "opencode-acp" => Some("opencode"),
+        _ => None,
+    }?;
+    harnesses
+        .iter()
+        .find(|h| h.id == fallback_id)
+        .map(|h| h.id.clone())
+}
+
 impl WorkbenchState {
+    pub(super) fn selection_from_rail_binding(
+        &self,
+        chat_id: &str,
+    ) -> Option<super::ChatComposerSelection> {
+        let bid = self
+            .all_chat_containers()
+            .flat_map(|p| p.rail_chats.iter())
+            .find(|c| c.id == chat_id)
+            .and_then(|c| c.last_binding_id.as_deref())?;
+        let hid = resolve_harness_id_for_binding(&self.harnesses, bid)?;
+        let model_id =
+            sage_domain::harness::ModelOption::launched(self.cached_models_for_harness(&hid), None)
+                .map(|m| m.id.clone());
+        Some(super::ChatComposerSelection {
+            harness_id: Some(hid),
+            model_id,
+            effort: None,
+            access_mode: None,
+        })
+    }
+
     pub fn next_attachment_id(&mut self) -> String {
         let id = self.next_attach_id;
         self.next_attach_id += 1;

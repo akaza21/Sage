@@ -155,6 +155,21 @@ pub fn format_turn_error(
     format_failure(kind, raw_message, &lower, remediation, details)
 }
 
+fn make_failure(
+    title: &str,
+    body: String,
+    details: Option<String>,
+    show_open_settings: bool,
+) -> FormattedTurnError {
+    FormattedTurnError {
+        severity: TurnErrorSeverity::Failure,
+        title: title.to_owned(),
+        body: Some(body),
+        details,
+        show_open_settings,
+    }
+}
+
 fn format_failure(
     kind: Option<TurnTerminalReason>,
     raw_message: Option<&str>,
@@ -163,17 +178,11 @@ fn format_failure(
     details: Option<String>,
 ) -> FormattedTurnError {
     if kind == Some(TurnTerminalReason::RefusedVersion) {
-        return FormattedTurnError {
-            severity: TurnErrorSeverity::Failure,
-            title: "Unsupported harness version".to_owned(),
-            body: Some(remediation.map(sentence_case).unwrap_or_else(|| {
-                "Update this harness in Settings, then retry your prompt.".to_owned()
-            })),
-            details,
-            show_open_settings: true,
-        };
+        let body = remediation.map(sentence_case).unwrap_or_else(|| {
+            "Update this harness in Settings, then retry your prompt.".to_owned()
+        });
+        return make_failure("Unsupported harness version", body, details, true);
     }
-
     if kind == Some(TurnTerminalReason::HarnessExited)
         || lower.contains("harness process exited")
         || lower.contains("process exited with code")
@@ -187,59 +196,43 @@ fn format_failure(
                 "The agent process stopped unexpectedly. Retry to start a fresh turn.".to_owned()
             }
         });
-        return FormattedTurnError {
-            severity: TurnErrorSeverity::Failure,
-            title: "Agent process exited".to_owned(),
-            body: Some(body),
-            details,
-            show_open_settings: false,
-        };
+        return make_failure("Agent process exited", body, details, false);
     }
-
     if kind == Some(TurnTerminalReason::Timeout)
         || lower.contains("timed out")
         || lower.contains("timeout")
         || lower.contains("shutdown deadline")
     {
-        return FormattedTurnError {
-            severity: TurnErrorSeverity::Failure,
-            title: "Request timed out".to_owned(),
-            body: Some(remediation.map(sentence_case).unwrap_or_else(|| {
-                "The agent took too long to respond. Retry to try again.".to_owned()
-            })),
-            details,
-            show_open_settings: false,
-        };
+        let body = remediation.map(sentence_case).unwrap_or_else(|| {
+            "The agent took too long to respond. Retry to try again.".to_owned()
+        });
+        return make_failure("Request timed out", body, details, false);
     }
-
+    if lower.contains("durable adapter journal")
+        || lower.contains("adapter journal")
+        || lower.contains("scopeorshape")
+    {
+        return make_failure(
+            "Connection interrupted",
+            "The agent's connection reset mid-turn. Retry to continue.".to_owned(),
+            details.or_else(|| raw_message.map(str::to_owned)),
+            false,
+        );
+    }
     if kind == Some(TurnTerminalReason::ProtocolError)
         || lower.contains("stream failed")
         || lower.contains("protocol error")
     {
-        return FormattedTurnError {
-            severity: TurnErrorSeverity::Failure,
-            title: "Connection interrupted".to_owned(),
-            body: Some(remediation.map(sentence_case).unwrap_or_else(|| {
-                "The agent stream ended before the response completed. Retry to try again."
-                    .to_owned()
-            })),
-            details,
-            show_open_settings: false,
-        };
+        let body = remediation.map(sentence_case).unwrap_or_else(|| {
+            "The agent stream ended before the response completed. Retry to try again.".to_owned()
+        });
+        return make_failure("Connection interrupted", body, details, false);
     }
-
     let body = remediation
         .map(sentence_case)
         .or_else(|| raw_message.and_then(concise_human_summary))
         .unwrap_or_else(|| "An unexpected error interrupted this turn.".to_owned());
-
-    FormattedTurnError {
-        severity: TurnErrorSeverity::Failure,
-        title: "Turn couldn't finish".to_owned(),
-        body: Some(body),
-        details,
-        show_open_settings: false,
-    }
+    make_failure("Turn couldn't finish", body, details, false)
 }
 
 /// Formats a future epoch-millisecond reset timestamp relative to `now_ms`.
@@ -360,37 +353,44 @@ fn format_provider_name(raw: &str) -> String {
 }
 
 fn is_auth_error(lower: &str) -> bool {
-    let auth_kw = lower.contains("auth")
-        && (lower.contains("required")
-            || lower.contains("failed")
-            || lower.contains("expired")
-            || lower.contains("invalid")
-            || lower.contains("unauthenticated"));
-    auth_kw
-        || lower.contains("sign in")
-        || lower.contains("sign-in")
-        || lower.contains("not logged in")
-        || lower.contains("login required")
-        || lower.contains("please log in")
-        || lower.contains("token expired")
-        || lower.contains("expired token")
-        || lower.contains("invalid api key")
+    const AUTH_KW: &[&str] = &[
+        "required",
+        "failed",
+        "expired",
+        "invalid",
+        "unauthenticated",
+    ];
+    const PHRASES: &[&str] = &[
+        "sign in",
+        "sign-in",
+        "not logged in",
+        "login required",
+        "please log in",
+        "token expired",
+        "expired token",
+        "invalid api key",
+        "unauthorized",
+        "http 401",
+        "status 401",
+        "401 ",
+    ];
+    (lower.contains("auth") && AUTH_KW.iter().any(|k| lower.contains(k)))
         || (lower.contains("api key") && lower.contains("missing"))
-        || lower.contains("unauthorized")
-        || lower.contains("http 401")
-        || lower.contains("status 401")
-        || lower.contains("401 ")
+        || PHRASES.iter().any(|p| lower.contains(p))
         || lower.ends_with(" 401")
 }
 
 fn is_rate_limit_error(lower: &str) -> bool {
-    lower.contains("rate limit")
-        || lower.contains("rate-limit")
-        || lower.contains("ratelimit")
-        || lower.contains("usage limit")
-        || lower.contains("quota")
-        || lower.contains("too many requests")
-        || lower.contains("429")
+    const PHRASES: &[&str] = &[
+        "rate limit",
+        "rate-limit",
+        "ratelimit",
+        "usage limit",
+        "quota",
+        "too many requests",
+        "429",
+    ];
+    PHRASES.iter().any(|p| lower.contains(p))
         || (lower.contains("capacity") && lower.contains("limit"))
 }
 

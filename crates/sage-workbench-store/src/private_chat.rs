@@ -167,6 +167,7 @@ pub fn set_project(
     let result = (|| {
         let mut connection = database.write_connection()?;
         let transaction = connection.transaction().db()?;
+        let source_is_private = is_internal(&transaction, &current.project_id)?;
         let sessions: bool = transaction
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM agent_sessions WHERE chat_id=?1)",
@@ -174,7 +175,7 @@ pub fn set_project(
                 |row| row.get(0),
             )
             .db()?;
-        if sessions {
+        if sessions && (!source_is_private || target.is_none()) {
             return Err(AppError::InvalidRequest(
                 "A Chat with a session cannot change project".into(),
             ));

@@ -22,11 +22,15 @@ impl WorkbenchState {
         if let Some(sel) = self.chat_selections.get(chat_key) {
             return sel.clone();
         }
-        if chat_key != DRAFT_CHAT_KEY
-            && let Some(loaded) = self.chat_pages.get(chat_key)
-            && let Some(seeded) = self.selection_from_loaded_chat(loaded)
-        {
-            return seeded;
+        if chat_key != DRAFT_CHAT_KEY {
+            if let Some(loaded) = self.chat_pages.get(chat_key)
+                && let Some(seeded) = self.selection_from_loaded_chat(loaded)
+            {
+                return seeded;
+            }
+            if let Some(seeded) = self.selection_from_rail_binding(chat_key) {
+                return seeded;
+            }
         }
         ChatComposerSelection {
             harness_id: self.selected_harness_id.clone(),
@@ -48,33 +52,34 @@ impl WorkbenchState {
         if self.chat_selections.contains_key(chat_id) {
             return;
         }
-        let Some(loaded) = self.chat_pages.get(chat_id) else {
-            return;
-        };
-        if let Some(seeded) = self.selection_from_loaded_chat(loaded) {
+        let seeded = self
+            .chat_pages
+            .get(chat_id)
+            .and_then(|loaded| self.selection_from_loaded_chat(loaded))
+            .or_else(|| self.selection_from_rail_binding(chat_id));
+        if let Some(seeded) = seeded {
             self.insert_chat_selection(chat_id.to_owned(), seeded);
         }
     }
 
     fn selection_from_loaded_chat(&self, loaded: &LoadedChat) -> Option<ChatComposerSelection> {
-        let sid = loaded.page.current_session_id.as_ref()?;
         let session = loaded
             .page
-            .sessions
-            .as_slice()
-            .iter()
-            .find(|s| &s.id == sid)?;
-        let bid = session.binding_id.as_str();
-        let harness_id = self
-            .harnesses
-            .iter()
-            .find(|h| {
-                h.binding_id
-                    .as_deref()
-                    .is_some_and(|hb| crate::runtime::same_binding(hb, bid))
-                    || h.id == bid
+            .current_session_id
+            .as_ref()
+            .and_then(|sid| {
+                loaded
+                    .page
+                    .sessions
+                    .as_slice()
+                    .iter()
+                    .find(|s| &s.id == sid)
             })
-            .map(|h| h.id.clone());
+            .or_else(|| loaded.page.sessions.as_slice().last())?;
+        let harness_id = super::composer::resolve_harness_id_for_binding(
+            &self.harnesses,
+            session.binding_id.as_str(),
+        );
         let mut model_id = session.model_id.as_ref().map(|m| m.as_str().to_owned());
         let mut effort: Option<String> = None;
         if let Some(opts) = loaded
@@ -106,6 +111,12 @@ impl WorkbenchState {
                     }
                 }
             }
+        }
+        if model_id.is_none()
+            && let Some(hid) = harness_id.as_deref()
+        {
+            model_id = ModelOption::launched(self.cached_models_for_harness(hid), None)
+                .map(|m| m.id.clone());
         }
         Some(ChatComposerSelection {
             harness_id,

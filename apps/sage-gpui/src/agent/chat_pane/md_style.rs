@@ -12,8 +12,12 @@ use gpui_component::text::{RangeHighlight, RenderedText, TextView, TextViewState
 use gpui_component::{ActiveTheme as _, Icon, IconName, Theme, h_flex};
 
 use super::find_registry::{RenderedFindRegistry, find_case_insensitive_ranges};
+use super::md_links::{
+    MarkdownLinkTarget, handle_markdown_link_click, render_table_scroll_footer, resolve_cached_link,
+};
 use super::md_preprocess::preprocess_chat_markdown;
-use super::selectable_md::SelectionScope;
+use super::selection_scope::SelectionScope;
+use crate::state::WorkbenchState;
 
 #[cfg(windows)]
 pub(super) const CODE_BLOCK_MONO_FONT: &str = "Cascadia Mono";
@@ -319,17 +323,36 @@ pub(super) fn sync_retained_markdown(
     tv_state
 }
 
-/// Builds a configured `TextView` element with Sage's shared code-block/table styling and
+/// Builds a configured `TextView` element with Sage's shared code-block/table styling,
+/// safe link resolution/routing (`S-117`), horizontal-scroll table cue (`S-123`), and
 /// optional line-accurate reveal scrolling into an enclosing `ScrollHandle`.
 pub(super) fn build_markdown_text_view(
     tv_state: &Entity<TextViewState>,
     selectable: bool,
     reveal_scroll: Option<ScrollHandle>,
+    state: Option<Entity<WorkbenchState>>,
 ) -> AnyElement {
+    let link_state = state.clone();
+    let click_state = state;
     TextView::new(tv_state)
         .selectable(selectable)
         .style(chat_text_view_style())
         .code_block_actions(|block, _, cx| render_code_block_corner(block.lang(), block.code(), cx))
+        .table_actions(|table, _, cx| render_table_scroll_footer(table, cx))
+        .when_some(link_state, |tv, st| {
+            tv.link(move |link, cx| {
+                if resolve_cached_link(link.url.as_str(), &st, cx) == MarkdownLinkTarget::Dead {
+                    None
+                } else {
+                    Some(link.clone())
+                }
+            })
+        })
+        .when_some(click_state, |tv, st| {
+            tv.on_link_click(move |url, _, _, cx| {
+                handle_markdown_link_click(url.as_str(), &st, cx);
+            })
+        })
         .when_some(reveal_scroll, |tv, handle| {
             tv.on_reveal(move |line_bounds, _, _| {
                 scroll_handle_reveal_bounds(&handle, line_bounds);

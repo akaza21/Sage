@@ -301,6 +301,13 @@ impl Render for AgentRightPane {
         if let Some(url) = self.state.update(cx, |s, _| s.pending_preview_url.take()) {
             self.open_preview_url(url, window, cx);
         }
+        if let Some((rid, rel)) = self
+            .state
+            .update(cx, |s, _| s.pending_right_pane_folder.take())
+        {
+            let st = self.state.clone();
+            self.file_tree.sync_and_reveal(rid, rel, &st, window, cx);
+        }
         let (lens, expanded, palette) = {
             let s = self.state.read(cx);
             (s.right_pane_lens, s.right_pane_expanded, s.palette())

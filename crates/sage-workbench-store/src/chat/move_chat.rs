@@ -12,6 +12,7 @@ use sage_domain::chat::MoveChatRequest;
 const MAX_CHATS_PER_PROJECT: i64 = 512;
 
 mod legacy_welcome;
+mod session_move;
 
 pub trait ChatMoveStore {
     fn move_chat(&self, request: &MoveChatRequest) -> AppResult<()>;
@@ -93,8 +94,10 @@ pub(crate) fn move_chat_in(
             |row| row.get(0),
         )
         .db()?;
+    let source_is_private = crate::private_chat::is_internal(transaction, &request.project_id)?;
     let welcome = sage_acp_store::legacy_welcome_turn_id(transaction, &request.chat_id).db()?;
-    if sessions > 0 && (sessions != 1 || welcome.is_none()) {
+    let move_private_sessions = sessions > 0 && source_is_private && welcome.is_none();
+    if sessions > 0 && !move_private_sessions && (sessions != 1 || welcome.is_none()) {
         return Err(AppError::InvalidRequest(
             "Chat with an agent session cannot move yet".into(),
         ));
@@ -133,6 +136,8 @@ pub(crate) fn move_chat_in(
         .db()?;
     if let Some(turn) = welcome {
         legacy_welcome::move_in(transaction, request, &turn)?;
+    } else if move_private_sessions {
+        session_move::move_in(transaction, request)?;
     }
     transaction.execute(
             "UPDATE chats SET project_id=?2, ordinal=?3, updated_at=?4 WHERE project_id=?1 AND id=?5",

@@ -188,13 +188,13 @@ pub fn format_shell_header_line(label: &str, is_mcp: bool) -> (String, bool) {
         match (lines.next(), lines.next()) {
             (Some(first), Some(_)) => {
                 let cmd = first.strip_prefix("$ ").unwrap_or(first);
-                (format!("$ {cmd} …"), true)
+                (format!("{cmd} …"), true)
             }
             (Some(first), None) => {
                 let cmd = first.strip_prefix("$ ").unwrap_or(first);
-                (format!("$ {cmd}"), false)
+                (cmd.to_owned(), false)
             }
-            (None, _) => ("$ (command)".to_owned(), false),
+            (None, _) => ("(command)".to_owned(), false),
         }
     }
 }

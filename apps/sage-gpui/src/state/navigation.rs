@@ -250,6 +250,19 @@ impl WorkbenchState {
         self.open_right_pane_lens(RightPaneLens::File, cx);
     }
 
+    /// Opens the right-pane Files tree expanded to `rel_path` (`S-117`).
+    pub fn open_folder_in_right_pane(
+        &mut self,
+        root_id: String,
+        rel_path: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.right_pane_file = None;
+        self.right_pane_file_line = None;
+        self.pending_right_pane_folder = Some((root_id, rel_path));
+        self.open_right_pane_lens(RightPaneLens::File, cx);
+    }
+
     /// Opens a file according to the current window mode (`F1`): in Agent mode opens as a right-pane
     /// tab next to the chat; in Editor mode opens as an Editor tab.
     pub fn open_file_for_current_mode(&mut self, resource: ResourceRef, cx: &mut Context<Self>) {
@@ -290,5 +303,35 @@ impl WorkbenchState {
     pub fn dismiss_toast(&mut self, id: u64, cx: &mut Context<Self>) {
         self.toasts.retain(|t| t.id != id);
         cx.notify();
+    }
+
+    pub fn set_transcript_display(
+        &mut self,
+        prefs: sage_workbench_store::TranscriptDisplayPrefs,
+        cx: &mut Context<Self>,
+    ) {
+        match self.runtime.settings().set_transcript_display_prefs(prefs) {
+            Ok(saved) => self.transcript_display = saved,
+            Err(err) => self.push_toast(
+                format!("Failed to save transcript display setting: {err}"),
+                true,
+            ),
+        }
+        cx.notify();
+    }
+
+    pub fn set_harness_enabled(
+        &mut self,
+        harness_id: &str,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> sage_core::error::AppResult<Vec<String>> {
+        let disabled = self
+            .runtime
+            .settings()
+            .set_harness_enabled(harness_id, enabled)?;
+        self.disabled_harnesses = disabled.clone();
+        cx.notify();
+        Ok(disabled)
     }
 }

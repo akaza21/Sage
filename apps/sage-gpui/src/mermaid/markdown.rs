@@ -202,7 +202,7 @@ pub fn render_markdown_with_mermaid(
         let child = match seg {
             MarkdownSegment::Prose(md) => {
                 let id = SharedString::from(format!("{id_prefix}-p{idx}"));
-                let mut md_el = SelectableMarkdown::new(id, md, scope);
+                let mut md_el = SelectableMarkdown::new(id, md, scope).state(state.clone());
                 if let Some(ref fctx) = find_ctx {
                     md_el = md_el
                         .find_item(fctx.item_id.to_owned(), idx)

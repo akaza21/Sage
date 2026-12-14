@@ -1,8 +1,8 @@
 //! Collapsible Shell command card with live left-to-right shimmer and bounded output preview.
 
 use gpui::{
-    AnyElement, Entity, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, hsla, prelude::*, px,
+    AnyElement, Entity, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, div, hsla, prelude::*, px,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -65,13 +65,20 @@ pub(super) fn render_shell_row(
     let has_body = !body.is_empty();
     let is_mcp = is_mcp_tool_label(label);
     let (first_cmd_line, is_multiline) = format_shell_header_line(label, is_mcp);
+    let full_cmd = if is_mcp {
+        strip_mcp_prefix(label)
+    } else {
+        label.trim().strip_prefix("$ ").unwrap_or(label.trim())
+    };
+    let is_long_cmd = full_cmd.chars().count() > 56;
     let distinct_input = input_summary.map(str::trim).filter(|s| {
         !s.is_empty()
             && !s.eq_ignore_ascii_case(label.trim())
             && !s.eq_ignore_ascii_case(strip_mcp_prefix(label))
     });
-    let drawer_input = distinct_input.or_else(|| is_multiline.then_some(label.trim()));
-    let expandable = has_body || drawer_input.is_some();
+    let drawer_input = distinct_input;
+    let has_drawer_content = has_body || drawer_input.is_some();
+    let expandable = has_drawer_content || is_multiline || is_long_cmd;
     let live = is_tool_live(tool_state);
     let failed = exit_code.is_some_and(|c| c != 0) || tool_state == Some(ToolState::Failed);
     let (dot_color, status_label) = shell_status(exit_code, tool_state, palette);
@@ -96,17 +103,30 @@ pub(super) fn render_shell_row(
         None
     };
 
+    let show_full_header = expandable && shell_expanded;
+    let cmd_display = if show_full_header && !full_cmd.is_empty() {
+        full_cmd
+    } else {
+        first_cmd_line.as_str()
+    };
+
     let header = h_flex()
         .id(SharedString::from(key))
-        .h(px(26.0))
+        .w_full()
+        .min_w_0()
+        .when(!show_full_header, |d| {
+            d.h(px(26.0)).items_center().overflow_hidden()
+        })
+        .when(show_full_header, |d| {
+            d.min_h(px(26.0)).py(px(4.0)).items_start()
+        })
         .px(px(6.0))
         .gap(px(7.0))
-        .items_center()
-        .overflow_hidden()
         .rounded(px(6.0))
         .when(expandable, |row| {
             row.cursor_pointer()
                 .hover(move |s| s.bg(hover))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(move |_, _, cx| {
                     toggle_pane.update(cx, |this, cx| {
                         toggle_disclosure(
@@ -119,25 +139,34 @@ pub(super) fn render_shell_row(
                 })
         })
         .child(
-            Icon::new(if is_mcp {
-                AssetIcon::Plug
-            } else {
-                AssetIcon::Terminal
-            })
-            .size(px(12.5))
-            .text_color(dot_color),
+            div()
+                .flex_shrink_0()
+                .when(show_full_header, |d| d.pt(px(2.0)))
+                .child(
+                    Icon::new(if is_mcp {
+                        AssetIcon::Plug
+                    } else {
+                        AssetIcon::Terminal
+                    })
+                    .size(px(12.5))
+                    .text_color(dot_color),
+                ),
         )
         .child(
             div()
-                .when(mcp_inline_arg.is_none(), |d| d.flex_1())
-                .when(mcp_inline_arg.is_some(), |d| d.flex_shrink_0())
+                .when(mcp_inline_arg.is_none() || show_full_header, |d| d.flex_1())
+                .when(mcp_inline_arg.is_some() && !show_full_header, |d| {
+                    d.flex_shrink_0()
+                })
                 .min_w_0()
-                .truncate()
+                .when(!show_full_header, |d| d.truncate())
+                .when(show_full_header, |d| d.whitespace_normal())
                 .font_family(MONO_FONT_FAMILY)
                 .text_size(px(12.0))
+                .when(show_full_header, |d| d.line_height(px(17.5)))
                 .text_color(cmd_base)
                 .child(render_shimmer_text(
-                    &first_cmd_line,
+                    cmd_display,
                     live,
                     shimmer_phase,
                     cmd_base,
@@ -186,9 +215,11 @@ pub(super) fn render_shell_row(
         });
 
     v_flex()
+        .w_full()
+        .min_w_0()
         .gap(px(3.0))
         .child(header)
-        .when(expandable && shell_expanded, |d| {
+        .when(has_drawer_content && shell_expanded, |d| {
             d.child(render_tool_io_drawer(
                 drawer_input,
                 has_body.then_some(body.as_str()),

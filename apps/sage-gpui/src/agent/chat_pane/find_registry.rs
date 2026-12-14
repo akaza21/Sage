@@ -7,7 +7,7 @@ use std::rc::Rc;
 use gpui::{App, Entity, Global, WeakEntity};
 use gpui_component::text::TextViewState;
 
-use super::selectable_md::SelectionScope;
+use super::selection_scope::SelectionScope;
 
 const PRUNE_EVERY_REGISTRATIONS: usize = 64;
 

@@ -108,10 +108,10 @@ pub(super) fn render_harness_bar(
         bar = bar.child(
             v_flex()
                 .id(SharedString::from(format!("h-tab-{slot_tag}-{}", h.id)))
-                .when(!scrollable, |d| d.flex_1().min_w(px(50.0)))
-                .when(scrollable, |d| d.flex_shrink_0().w(px(56.0)))
+                .when(!scrollable, |d| d.flex_1().min_w(px(64.0)))
+                .when(scrollable, |d| d.flex_shrink_0().min_w(px(68.0)))
                 .h(px(46.0))
-                .px(px(2.0))
+                .px(px(6.0))
                 .gap(px(3.0))
                 .items_center()
                 .justify_center()
@@ -129,8 +129,7 @@ pub(super) fn render_harness_bar(
                 .child(harness_brand_icon(h.brand, 15.0, dot))
                 .child(
                     div()
-                        .max_w_full()
-                        .truncate()
+                        .whitespace_nowrap()
                         .text_size(px(10.5))
                         .when(is_sel, |d| d.font_weight(FontWeight::MEDIUM))
                         .text_color(if is_sel {

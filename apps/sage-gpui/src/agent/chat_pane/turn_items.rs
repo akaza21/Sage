@@ -24,8 +24,8 @@ use super::format::format_work_duration;
 use super::header::FindMatch;
 use super::image_cache::CollectedImage;
 use super::items::{
-    AssistantMdProps, FindHighlight, match_pill, render_assistant_footer,
-    render_assistant_markdown, render_info_pill, render_working_markdown,
+    AssistantMdProps, FindHighlight, render_assistant_footer, render_assistant_markdown,
+    render_info_pill, render_working_markdown,
 };
 use super::rollup::{ThoughtRenderProps, render_thought};
 use super::selectable_md::{ChatScopeSlot, SelectionScope};
@@ -389,16 +389,16 @@ pub(super) fn render_working_md(
                 pane.state.clone(),
                 p,
             );
-            if hl.is_match {
-                return v_flex()
-                    .w_full()
-                    .gap(px(4.0))
-                    .child(h_flex().child(match_pill(hl.is_active, p)))
-                    .child(md)
-                    .into_any_element();
-            }
             return md;
         }
     }
-    render_working_markdown(tag, id, text.to_owned(), hl, pane.scroll_handle.clone(), p)
+    render_working_markdown(
+        tag,
+        id,
+        text.to_owned(),
+        hl,
+        pane.scroll_handle.clone(),
+        pane.state.clone(),
+        p,
+    )
 }

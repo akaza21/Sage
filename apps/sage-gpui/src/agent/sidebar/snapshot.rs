@@ -41,32 +41,34 @@ impl SidebarSnapshot {
     pub(super) fn capture(state: &WorkbenchState) -> Self {
         let flat_changes = state.flattened_repo_changes();
         let brand_for_harness = |hid: &str| {
-            state
-                .harnesses
-                .iter()
-                .find(|h| h.id == hid || h.binding_id.as_deref() == Some(hid))
+            crate::state::resolve_harness_id_for_binding(&state.harnesses, hid)
+                .and_then(|resolved| state.harnesses.iter().find(|h| h.id == resolved))
                 .and_then(|h| h.brand)
         };
         let mut chat_brands: HashMap<String, HarnessBrand> = state
             .chat_pages
             .iter()
             .filter_map(|(cid, loaded)| {
-                let bid = loaded.page.sessions.as_slice().last()?.binding_id.as_str();
+                let bid = loaded
+                    .page
+                    .current_session_id
+                    .as_ref()
+                    .and_then(|sid| {
+                        loaded
+                            .page
+                            .sessions
+                            .as_slice()
+                            .iter()
+                            .find(|s| &s.id == sid)
+                    })
+                    .or_else(|| loaded.page.sessions.as_slice().last())?
+                    .binding_id
+                    .as_str();
                 Some((cid.clone(), brand_for_harness(bid)?))
             })
             .collect();
-        let has_binding: HashSet<&str> = state
-            .projects
-            .iter()
-            .chain(state.unscoped_chats.iter())
-            .flat_map(|p| p.rail_chats.iter())
-            .filter(|c| c.last_binding_id.is_some())
-            .map(|c| c.id.as_str())
-            .collect();
         for (cid, sel) in &state.chat_selections {
-            if !chat_brands.contains_key(cid)
-                && !has_binding.contains(cid.as_str())
-                && let Some(hid) = sel.harness_id.as_deref()
+            if let Some(hid) = sel.harness_id.as_deref()
                 && let Some(brand) = brand_for_harness(hid)
             {
                 chat_brands.insert(cid.clone(), brand);

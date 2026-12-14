@@ -117,6 +117,44 @@ impl RightPaneFileTree {
         self.load_roots(state, cx);
     }
 
+    pub(super) fn sync_and_reveal(
+        &mut self,
+        root_id: String,
+        rel_path: String,
+        state: &Entity<WorkbenchState>,
+        window: &mut Window,
+        cx: &mut Context<AgentRightPane>,
+    ) {
+        self.sync_for_active_project(state, cx);
+        self.reveal_folder(root_id, rel_path, state, window, cx);
+    }
+
+    pub(super) fn reveal_folder(
+        &mut self,
+        root_id: String,
+        rel_path: String,
+        state: &Entity<WorkbenchState>,
+        window: &mut Window,
+        cx: &mut Context<AgentRightPane>,
+    ) {
+        self.open = true;
+        self.filter_input
+            .update(cx, |inp, cx| inp.set_value("", window, cx));
+        let cleaned = rel_path.trim().trim_matches('/');
+        if !cleaned.is_empty() {
+            let mut acc = String::new();
+            for seg in cleaned.split('/').filter(|s| !s.is_empty()) {
+                if !acc.is_empty() {
+                    acc.push('/');
+                }
+                acc.push_str(seg);
+                self.expanded_dirs.insert((root_id.clone(), acc.clone()));
+            }
+        }
+        self.load_roots(state, cx);
+        cx.notify();
+    }
+
     pub(super) fn refresh(
         &mut self,
         state: &Entity<WorkbenchState>,

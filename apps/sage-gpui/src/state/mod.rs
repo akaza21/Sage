@@ -48,7 +48,8 @@ pub use changes::{
 pub use clipboard::{ClipboardPastePayload, classify_clipboard_paste};
 pub use composer::{
     DRAFT_CHAT_KEY, HarnessAccessSwitchOutcome, MAX_ATTACHMENTS, access_mode_label,
-    access_mode_to_key, resolve_harness_access_mode, resolve_harness_switch_access_mode,
+    access_mode_to_key, resolve_harness_access_mode, resolve_harness_id_for_binding,
+    resolve_harness_switch_access_mode,
 };
 pub use draft_ops::{
     eligible_default_harnesses, is_default_harness_eligible, is_reusable_empty_rail_draft,
@@ -144,6 +145,7 @@ pub struct WorkbenchState {
     pub editor_pending_line: Option<(ResourceRef, usize)>,
     pub pending_focus_artifact: Option<PendingArtifactFocus>,
     pub pending_preview_url: Option<String>,
+    pub pending_right_pane_folder: Option<(String, String)>,
     pub chat_find_open: bool,
     pub queued_prompts: HashMap<String, Vec<QueuedPrompt>>,
     pub composer_context_chips: HashMap<String, Vec<ComposerContextChip>>,
@@ -308,6 +310,7 @@ impl WorkbenchState {
             editor_pending_line: None,
             pending_focus_artifact: None,
             pending_preview_url: None,
+            pending_right_pane_folder: None,
             chat_find_open: false,
             queued_prompts: HashMap::new(),
             composer_context_chips: HashMap::new(),
@@ -352,36 +355,6 @@ impl WorkbenchState {
         this
     }
 
-    pub fn set_transcript_display(
-        &mut self,
-        prefs: TranscriptDisplayPrefs,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        match self.runtime.settings().set_transcript_display_prefs(prefs) {
-            Ok(saved) => self.transcript_display = saved,
-            Err(err) => self.push_toast(
-                format!("Failed to save transcript display setting: {err}"),
-                true,
-            ),
-        }
-        cx.notify();
-    }
-
-    pub fn set_harness_enabled(
-        &mut self,
-        harness_id: &str,
-        enabled: bool,
-        cx: &mut gpui::Context<Self>,
-    ) -> sage_core::error::AppResult<Vec<String>> {
-        let disabled = self
-            .runtime
-            .settings()
-            .set_harness_enabled(harness_id, enabled)?;
-        self.disabled_harnesses = disabled.clone();
-        cx.notify();
-        Ok(disabled)
-    }
-
     pub fn all_chat_containers(&self) -> impl Iterator<Item = &ProjectListItem> {
         self.projects.iter().chain(self.unscoped_chats.iter())
     }
@@ -413,7 +386,6 @@ impl WorkbenchState {
         else {
             return Vec::new();
         };
-        let repo_changes = self.flattened_repo_changes();
-        chat_edited_files(pid, loaded, last_turn_only, &repo_changes)
+        chat_edited_files(pid, loaded, last_turn_only, &self.flattened_repo_changes())
     }
 }

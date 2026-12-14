@@ -34,7 +34,7 @@ pub use self::chat_pane::{
     build_user_input_answers, chat_text_view_style, code_block_corner_colors,
     compute_scroll_offset_after_top_change, count_loaded_turns_find_matches,
     count_user_bubble_find_matches, display_prefs as transcript_display_prefs, error_format,
-    format as transcript_format, parse_user_bubble_segments, selectable_md,
+    format as transcript_format, md_links, parse_user_bubble_segments, selectable_md,
     should_reattach_live_for_activity,
 };
 pub use self::composer::dispatch::resolve_composer_slash_commands;

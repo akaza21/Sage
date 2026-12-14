@@ -291,27 +291,39 @@ impl WorkbenchState {
             .find(|u| u.rail_chats.iter().any(|c| c.id == cid))
             .map(|u| u.id.clone());
 
-        if is_unstarted
-            && has_no_sessions
-            && let Some(priv_pid) = private_container_pid.as_deref()
-        {
+        if let Some(priv_pid) = private_container_pid.as_deref() {
             if self.active_project.as_ref().map(|p| p.id.as_str()) != Some(priv_pid) {
                 let _ = self.runtime.switch_project(priv_pid);
             }
-            if self
+            match self
                 .runtime
                 .set_private_chat_project(&cid, Some(target_project_id))
-                .is_ok()
             {
-                self.reload_bootstrap_selecting(Some(cid.clone()));
-                if self.active_project.as_ref().map(|p| p.id.as_str()) != Some(target_project_id) {
-                    self.select_chat_in_project(target_project_id, cid.clone(), cx);
-                } else {
-                    self.mark_chat_read(&target, &cid);
+                Ok(()) => {
+                    let _ = self
+                        .runtime
+                        .settings()
+                        .clear_agent_chat_split(target_project_id);
+                    self.split_chats = None;
+                    self.reload_bootstrap_selecting(Some(cid.clone()));
+                    if self.active_project.as_ref().map(|p| p.id.as_str())
+                        != Some(target_project_id)
+                    {
+                        self.select_chat_in_project(target_project_id, cid.clone(), cx);
+                    } else {
+                        self.mark_chat_read(&target, &cid);
+                    }
+                    self.refresh_active_repositories_async(target, cx);
+                    cx.notify();
+                    return;
                 }
-                self.refresh_active_repositories_async(target, cx);
-                cx.notify();
-                return;
+                Err(err) => {
+                    if !is_unstarted {
+                        self.push_toast(format!("Couldn't attach chat to project: {err}"), true);
+                        cx.notify();
+                        return;
+                    }
+                }
             }
         }
 

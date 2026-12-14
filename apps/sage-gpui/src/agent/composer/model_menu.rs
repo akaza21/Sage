@@ -245,7 +245,7 @@ pub(super) fn render_model_popover(
     );
 
     let main_card = v_flex()
-        .w(px(296.0))
+        .w(px(if props.narrow { 340.0 } else { 384.0 }))
         .bg(palette.popover)
         .rounded(px(13.0))
         .border_1()

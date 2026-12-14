@@ -372,7 +372,8 @@ pub(super) fn render_turn(
                 details_expanded,
                 retry_prompt: first_prompt_text,
                 chat_id: ctx.chat_id,
-                can_retry: !ctx.chat_running
+                can_retry: ctx.is_latest_turn
+                    && !ctx.chat_running
                     && (vm.terminal
                         || turn.state == TurnState::Cancelled
                         || turn.terminal_reason.is_some()),

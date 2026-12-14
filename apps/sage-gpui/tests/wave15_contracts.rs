@@ -130,3 +130,129 @@ fn a4_svg_external_references_and_executable_reveal_safety() {
         );
     }
 }
+
+#[test]
+fn s117_s121_s123_s124_links_harness_tables_and_journal_errors() {
+    use gpui_component::text::TableData;
+    use sage_domain::harness::{HarnessBrand, HarnessDefinition, HarnessTransport};
+    use sage_gpui::agent::error_format::format_turn_error;
+    use sage_gpui::agent::md_links::{
+        MarkdownLinkTarget, classify_markdown_link, table_needs_horizontal_scroll,
+    };
+    use sage_gpui::state::resolve_harness_id_for_binding;
+
+    // S-117: workspace file/dir resolve cleanly; scratch UUIDs and non-existent paths are Dead.
+    let tmp_root = std::env::temp_dir().join(format!("sage-s117-links-{}", uuid::Uuid::new_v4()));
+    let sub = tmp_root.join("crates").join("demo");
+    std::fs::create_dir_all(&sub).unwrap();
+    std::fs::write(sub.join("lib.rs"), "fn main() {}\n").unwrap();
+    let roots = vec![("r1".to_owned(), tmp_root.clone())];
+
+    assert_eq!(
+        classify_markdown_link("crates/demo/lib.rs:1", &roots, false),
+        MarkdownLinkTarget::WorkspaceFile {
+            root_id: "r1".to_owned(),
+            rel_path: "crates/demo/lib.rs".to_owned(),
+            line: Some(1),
+        }
+    );
+    assert_eq!(
+        classify_markdown_link("crates/demo", &roots, false),
+        MarkdownLinkTarget::WorkspaceDir {
+            root_id: "r1".to_owned(),
+            rel_path: "crates/demo".to_owned(),
+        }
+    );
+    assert_eq!(
+        classify_markdown_link("https://example.com/docs", &roots, false),
+        MarkdownLinkTarget::WebUrl("https://example.com/docs".to_owned())
+    );
+    for dead in [
+        "8bb83247-11cb-4860-99f8-5fd8d921f8cd",
+        "C:/Users/me/chat-workspaces/8bb83247-11cb-4860-99f8-5fd8d921f8cd",
+        "crates/does-not-exist",
+        "../outside.rs",
+        "\\\\server\\share\\file.rs",
+    ] {
+        assert_eq!(
+            classify_markdown_link(dead, &roots, false),
+            MarkdownLinkTarget::Dead,
+            "dead link must not render clickable: {dead}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&tmp_root);
+
+    // S-121: binding IDs resolve to their owning harness so Pi chats never drift to Claude.
+    let mk = |id: &str, binding: Option<&str>, brand: HarnessBrand| HarnessDefinition {
+        id: id.to_owned(),
+        name: id.to_owned(),
+        description: String::new(),
+        install_state: "available".to_owned(),
+        source: "curated".to_owned(),
+        transport: HarnessTransport::Acp,
+        binding_id: binding.map(str::to_owned),
+        account_model_discovery: false,
+        access_modes: Vec::new(),
+        version: None,
+        version_checking: false,
+        bound_version: None,
+        characterisation: None,
+        unavailable_reason: None,
+        sign_in: None,
+        brand: Some(brand),
+        update: None,
+        latest_version: None,
+        requires_project_root: false,
+        resolved_path: None,
+        binary_source: None,
+        install_command: None,
+        config_dir_env_var: None,
+    };
+    let harnesses = vec![
+        mk("claude-code", Some("claude-code-sdk"), HarnessBrand::Claude),
+        mk("pi", None, HarnessBrand::Pi),
+        mk("codex", Some("codex-app-server"), HarnessBrand::Codex),
+    ];
+    assert_eq!(
+        resolve_harness_id_for_binding(&harnesses, "pi-rpc").as_deref(),
+        Some("pi")
+    );
+    assert_eq!(
+        resolve_harness_id_for_binding(&harnesses, "claude-agent-acp").as_deref(),
+        Some("claude-code")
+    );
+
+    // S-123: wide tables advertise horizontal scrolling; compact 2-column tables stay clean.
+    let narrow = TableData {
+        headers: vec!["Key".into(), "Value".into()],
+        rows: vec![vec!["a".into(), "1".into()]],
+        markdown: String::new(),
+        span: None,
+    };
+    assert!(!table_needs_horizontal_scroll(&narrow));
+    let wide = TableData {
+        headers: vec![
+            "Binding crate".into(),
+            "Harnesses".into(),
+            "Transport & Wire Protocol".into(),
+        ],
+        rows: vec![vec![
+            "sage-binding-claude".into(),
+            "Claude Code (claude)".into(),
+            "Stdio bidirectional stream-json (--permission-prompt-tool stdio --include-partial-messages)".into(),
+        ]],
+        markdown: String::new(),
+        span: None,
+    };
+    assert!(table_needs_horizontal_scroll(&wide));
+
+    // S-124: internal journal error gets plain user copy with raw text preserved in Details.
+    let raw = "Durable adapter journal rejected the batch (class: scopeOrShape, resource: journal)";
+    let formatted = format_turn_error(None, Some(raw), false, 1_000);
+    assert_eq!(formatted.title, "Connection interrupted");
+    assert_eq!(
+        formatted.body.as_deref(),
+        Some("The agent's connection reset mid-turn. Retry to continue.")
+    );
+    assert_eq!(formatted.details.as_deref(), Some(raw));
+}

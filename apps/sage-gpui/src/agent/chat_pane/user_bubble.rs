@@ -13,7 +13,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 
 use super::ChatPane;
 use super::format::{clamp_prompt_preview, format_relative_clock};
-use super::items::{FindHighlight, copy_button, match_pill, retry_button};
+use super::items::{FindHighlight, copy_button, retry_button};
 use super::user_bubble_body::render_user_bubble_body;
 use crate::state::{LightboxImageItem, QueuedPrompt, WorkbenchState};
 use crate::theme::SagePalette;
@@ -196,9 +196,6 @@ pub(super) fn render_user_bubble(
             h_flex()
                 .gap(px(6.0))
                 .items_center()
-                .when(props.hl.is_match, |d| {
-                    d.child(match_pill(props.hl.is_active, palette))
-                })
                 .when(!time_label.is_empty(), |d| {
                     d.child(
                         div()

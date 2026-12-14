@@ -3,8 +3,8 @@
 //! working Markdown blocks, Find match badges, and info pills.
 
 use gpui::{
-    AnyElement, ClipboardItem, Div, Entity, FontWeight, IntoElement, ParentElement, ScrollHandle,
-    SharedString, Styled, div, prelude::*, px,
+    AnyElement, ClipboardItem, Div, Entity, IntoElement, ParentElement, ScrollHandle, SharedString,
+    Styled, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
@@ -31,26 +31,6 @@ pub(super) fn subcard_box(palette: &SagePalette) -> Div {
         .border_1()
         .border_color(palette.hairline_strong)
         .overflow_hidden()
-}
-
-pub(super) fn match_pill(active: bool, palette: &SagePalette) -> impl IntoElement {
-    div()
-        .px(px(7.0))
-        .py(px(2.0))
-        .rounded_full()
-        .bg(if active {
-            palette.accent
-        } else {
-            palette.accent_surface
-        })
-        .text_size(px(10.5))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(if active {
-            palette.text_inverse
-        } else {
-            palette.accent_text
-        })
-        .child(if active { "Active match" } else { "Match" })
 }
 
 pub(super) fn copy_button(
@@ -140,9 +120,6 @@ pub(super) fn render_assistant_footer(
                     .child(time_label),
             )
         })
-        .when(props.hl.is_match, |d| {
-            d.child(match_pill(props.hl.is_active, palette))
-        })
         .into_any_element()
 }
 
@@ -172,6 +149,7 @@ pub(super) fn render_assistant_markdown(
                 props.text.to_owned(),
                 SelectionScope::ChatPane(ChatScopeSlot::from_tag(props.slot_tag)),
             )
+            .state(st.clone())
             .find_item(props.item_id.to_owned(), 0)
             .find_highlight(
                 props.hl.query.map(|q| SharedString::from(q.to_owned())),
@@ -198,6 +176,7 @@ pub(super) fn render_working_markdown(
     text: String,
     hl: FindHighlight<'_>,
     scroll_handle: ScrollHandle,
+    st: Entity<WorkbenchState>,
     palette: &SagePalette,
 ) -> AnyElement {
     v_flex()
@@ -214,15 +193,13 @@ pub(super) fn render_working_markdown(
         })
         .when(hl.is_active, |d| d.border_2())
         .when(hl.is_match && !hl.is_active, |d| d.border_1())
-        .when(hl.is_match, |d| {
-            d.child(h_flex().child(match_pill(hl.is_active, palette)))
-        })
         .child(
             SelectableMarkdown::new(
                 SharedString::from(format!("wmd-{slot_tag}-{item_id}")),
                 text,
                 SelectionScope::ChatPane(ChatScopeSlot::from_tag(slot_tag)),
             )
+            .state(st)
             .find_item(item_id.to_owned(), 0)
             .find_highlight(
                 hl.query.map(|q| SharedString::from(q.to_owned())),

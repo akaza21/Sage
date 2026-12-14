@@ -88,7 +88,7 @@ fn mcp_and_file_tool_display_contracts() {
     );
     assert_eq!(
         format_shell_header_line("$ git status", false),
-        ("$ git status".to_owned(), false)
+        ("git status".to_owned(), false)
     );
 
     let unavailable = vec![SafeResourceLocation::Unavailable {
