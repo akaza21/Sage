@@ -251,6 +251,7 @@ fn render_tab_strip(
                 .child(
                     div()
                         .id(("term-tab-close", tab_id))
+                        .debug_selector(move || format!("term-tab-close-{tab_id}"))
                         .size(px(16.0))
                         .rounded(px(4.0))
                         .flex()

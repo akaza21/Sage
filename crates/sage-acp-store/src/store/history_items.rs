@@ -244,7 +244,23 @@ fn load_turn_items(
         .then(|| last_accepted_ordinal.ok_or(StoreError::Corrupt("item cursor boundary")))
         .transpose()?;
     items.reverse();
-    super::projection_decode::file_change_enrich::enrich_file_change_presentations(&mut items);
+    let trailing = match turn.item_before {
+        Some(from_ordinal) => {
+            super::projection_decode::file_change_enrich::load_trailing_diff_context(
+                connection,
+                &turn.project_id,
+                &turn.chat_id,
+                &turn.session_id,
+                &turn.id,
+                from_ordinal,
+                project_roots,
+            )?
+        }
+        None => Vec::new(),
+    };
+    super::projection_decode::file_change_enrich::enrich_file_change_presentations(
+        &mut items, &trailing,
+    );
     Ok(LoadedItems { items, more_before })
 }
 

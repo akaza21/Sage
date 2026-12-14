@@ -236,6 +236,27 @@ fn par01_store_v40_rows_and_lossless_tool_detail_contract() {
         resource: SafeResourceRef::new(root_id, "src/lib.rs").unwrap(),
     };
     let locs = |items: Vec<SafeResourceLocation>| BoundedVec::new("locations", items).unwrap();
+    let mk_edit = |label: &str, out: Option<&str>| NormalizedPayload::ToolCall {
+        category: ToolCategory::Edit,
+        label: SafeText::new("label", label).unwrap(),
+        input_summary: None,
+        output_summary: out.map(|s| SafeText::new("err", s).unwrap()),
+        locations: locs(vec![diff_loc.clone()]),
+        command_activity: CommandActivity::default(),
+        execution: ToolExecution::default(),
+    };
+    let mk_diff = |sum: &str, add: u64, del: u64| {
+        NormalizedPayload::file_summary_only(
+            sage_acp_protocol::intent::FileChangeFacts {
+                resource: diff_loc.clone(),
+                summary: SafeText::new("sum", sum).unwrap(),
+                additions: Some(add),
+                deletions: Some(del),
+                operation: FileChangeOperation::Updated,
+            },
+            false,
+        )
+    };
     let fixtures: Vec<(&str, NormalizedPayload, Option<ToolState>)> = vec![
         (
             "text-commentary",
@@ -319,42 +340,42 @@ fn par01_store_v40_rows_and_lossless_tool_detail_contract() {
         ),
         (
             "tool-edit-failed",
-            NormalizedPayload::ToolCall {
-                category: ToolCategory::Edit,
-                label: SafeText::new("label", "Edited src/lib.rs").unwrap(),
-                input_summary: None,
-                output_summary: Some(SafeText::new("err", "old_string not found").unwrap()),
-                locations: locs(vec![diff_loc.clone()]),
-                command_activity: CommandActivity::default(),
-                execution: ToolExecution::default(),
-            },
+            mk_edit("Edited src/lib.rs", Some("old_string not found")),
             Some(ToolState::Failed),
         ),
         (
             "tool-edit-derived",
-            NormalizedPayload::ToolCall {
-                category: ToolCategory::Edit,
-                label: SafeText::new("label", "Edited src/lib.rs").unwrap(),
-                input_summary: None,
-                output_summary: None,
-                locations: locs(vec![diff_loc.clone()]),
-                command_activity: CommandActivity::default(),
-                execution: ToolExecution::default(),
-            },
+            mk_edit("Edited src/lib.rs", None),
             Some(ToolState::Completed),
         ),
         (
             "tool-edit-derived-diff",
-            NormalizedPayload::file_summary_only(
-                sage_acp_protocol::intent::FileChangeFacts {
-                    resource: diff_loc,
-                    summary: SafeText::new("sum", "Edited src/lib.rs").unwrap(),
-                    additions: Some(5),
-                    deletions: Some(2),
-                    operation: FileChangeOperation::Updated,
-                },
-                false,
-            ),
+            mk_diff("Edited src/lib.rs", 5, 2),
+            None,
+        ),
+        (
+            "tool-edit-derived-diff-2",
+            mk_diff("Edited src/lib.rs part 2", 3, 1),
+            None,
+        ),
+        (
+            "tool-edit-waiting",
+            mk_edit("Waiting edit", None),
+            Some(ToolState::WaitingForApproval),
+        ),
+        (
+            "tool-edit-waiting-diff",
+            mk_diff("Waiting diff", 4, 1),
+            None,
+        ),
+        (
+            "tool-edit-cancelled",
+            mk_edit("Cancelled edit", None),
+            Some(ToolState::Cancelled),
+        ),
+        (
+            "tool-edit-cancelled-diff",
+            mk_diff("Cancelled diff", 2, 0),
             None,
         ),
         (
@@ -518,15 +539,19 @@ fn par01_store_v40_rows_and_lossless_tool_detail_contract() {
         ),
     ];
 
-    for (idx, (key, payload, tool_state)) in fixtures.into_iter().enumerate() {
+    let ingress = |conn: &mut rusqlite::Connection,
+                   key: &str,
+                   payload: NormalizedPayload,
+                   tool_state: Option<ToolState>,
+                   now_millis: i64| {
         let json = serde_json::to_string(&payload).unwrap();
-        let lifecycle = if tool_state == Some(ToolState::InProgress) {
+        let lifecycle = if tool_state.is_some_and(|state| !state.is_terminal()) {
             ItemLifecycle::Streaming
         } else {
             ItemLifecycle::Completed
         };
         apply_item_ingress(
-            &mut conn,
+            conn,
             ItemIngressCommand {
                 project_id: project_id.clone(),
                 chat_id: chat_id.clone(),
@@ -540,15 +565,18 @@ fn par01_store_v40_rows_and_lossless_tool_detail_contract() {
                 payload,
                 payload_digest: sha256_hex(&json),
                 encoded_payload: None,
-                now_millis: 10 + idx as i64,
+                now_millis,
             },
         )
         .unwrap();
+    };
+    for (idx, (key, payload, tool_state)) in fixtures.into_iter().enumerate() {
+        ingress(&mut conn, key, payload, tool_state, 10 + idx as i64);
     }
 
-    let page = load_chat_page(&conn, project_id, chat_id, None).unwrap();
+    let page = load_chat_page(&conn, project_id.clone(), chat_id.clone(), None).unwrap();
     let items = page.turns.as_slice()[0].items.as_slice();
-    assert_eq!(items.len(), 22);
+    assert_eq!(items.len(), 27);
 
     // Every inserted legacy v40 row decodes losslessly in order.
     assert!(matches!(
@@ -629,7 +657,8 @@ fn par01_store_v40_rows_and_lossless_tool_detail_contract() {
             ..
         } if original_resources.as_slice() == std::slice::from_ref(&old_loc)
     ));
-    // Reproducer (W20-1): failed edit must NOT steal its retry's diff counts.
+    // Reproducer (W20-1 + W21-A2): failed edit steals nothing; retry sums BOTH diffs (+8/-3);
+    // WaitingForApproval (+4/-1) and Cancelled-after-write (+2/-0) edits also receive their counts.
     assert!(matches!(
         &items[11].content,
         ItemContent::ToolCall {
@@ -645,12 +674,7 @@ fn par01_store_v40_rows_and_lossless_tool_detail_contract() {
     assert!(matches!(
         &items[12].content,
         ItemContent::ToolCall {
-            presentation: ToolPresentation::Edit {
-                label,
-                additions: Some(5),
-                deletions: Some(2),
-                ..
-            },
+            presentation: ToolPresentation::Edit { label, additions: Some(8), deletions: Some(3), .. },
             ..
         } if label.as_str() == "Edited src/lib.rs"
     ));
@@ -660,6 +684,40 @@ fn par01_store_v40_rows_and_lossless_tool_detail_contract() {
     ));
     assert!(matches!(
         &items[14].content,
+        ItemContent::FileChangeDiff { .. }
+    ));
+    assert!(matches!(
+        &items[15].content,
+        ItemContent::ToolCall {
+            presentation: ToolPresentation::Edit {
+                additions: Some(4),
+                deletions: Some(1),
+                ..
+            },
+            ..
+        }
+    ));
+    assert!(matches!(
+        &items[16].content,
+        ItemContent::FileChangeDiff { .. }
+    ));
+    assert!(matches!(
+        &items[17].content,
+        ItemContent::ToolCall {
+            presentation: ToolPresentation::Edit {
+                additions: Some(2),
+                deletions: Some(0),
+                ..
+            },
+            ..
+        }
+    ));
+    assert!(matches!(
+        &items[18].content,
+        ItemContent::FileChangeDiff { .. }
+    ));
+    assert!(matches!(
+        &items[19].content,
         ItemContent::ToolCall {
             presentation: ToolPresentation::List {
                 entry_count: Some(7),
@@ -669,19 +727,14 @@ fn par01_store_v40_rows_and_lossless_tool_detail_contract() {
         }
     ));
     assert!(matches!(
-        &items[15].content,
+        &items[20].content,
         ItemContent::ToolCall {
-            presentation: ToolPresentation::Search {
-                query_summary,
-                match_count: Some(3),
-                truncated: true,
-                ..
-            },
+            presentation: ToolPresentation::Search { query_summary, match_count: Some(3), truncated: true, .. },
             ..
         } if query_summary.as_str() == "fn main"
     ));
     assert!(matches!(
-        &items[16].content,
+        &items[21].content,
         ItemContent::ToolCall {
             presentation: ToolPresentation::Execute { display_command: Some(cmd), exit_code: Some(0), .. },
             output_summary: Some(out),
@@ -689,7 +742,7 @@ fn par01_store_v40_rows_and_lossless_tool_detail_contract() {
         } if cmd.as_str() == "git status" && out.as_str() == "On branch main"
     ));
     assert!(matches!(
-        &items[17].content,
+        &items[22].content,
         ItemContent::ToolCall {
             presentation: ToolPresentation::WebSearch { query: Some(q), sources, .. },
             ..
@@ -698,7 +751,7 @@ fn par01_store_v40_rows_and_lossless_tool_detail_contract() {
             && sources.as_slice()[0].domain.as_str() == "mermaid.js.org"
     ));
     assert!(matches!(
-        &items[18].content,
+        &items[23].content,
         ItemContent::ToolCall {
             presentation: ToolPresentation::Fetch { url: Some(u), title: Some(t), content_type: Some(ct), .. },
             output_summary: None,
@@ -706,7 +759,7 @@ fn par01_store_v40_rows_and_lossless_tool_detail_contract() {
         } if u.as_str() == "https://example.com" && t.as_str() == "Example" && ct.as_str() == "text/html"
     ));
     assert!(matches!(
-        &items[19].content,
+        &items[24].content,
         ItemContent::ToolCall {
             presentation: ToolPresentation::Mcp { server_label, tool_label, display_title: Some(dt), read_only: true, .. },
             input_summary: Some(inp),
@@ -714,21 +767,49 @@ fn par01_store_v40_rows_and_lossless_tool_detail_contract() {
         } if server_label.as_str() == "agent-desktop" && tool_label.as_str() == "desktop_version" && dt.as_str() == "Version" && inp.as_str() == "{}" && out.as_str() == "1.3.1"
     ));
     assert!(matches!(
-        &items[20].content,
+        &items[25].content,
         ItemContent::ToolCall {
-            presentation: ToolPresentation::SwitchMode {
-                mode_id: Some(mid),
-                mode_label: Some(mlbl),
-                plan_markdown: Some(pm),
-                ..
-            },
+            presentation: ToolPresentation::SwitchMode { mode_id: Some(mid), mode_label: Some(mlbl), plan_markdown: Some(pm), .. },
             ..
         } if mid.as_str() == "plan" && mlbl.as_str() == "Plan" && pm.as_str() == long_plan_md
     ));
     assert!(matches!(
-        &items[21].content,
+        &items[26].content,
         ItemContent::Error { reason: Some(ErrorReason::AuthExpired(a)), .. }
             if a.harness_display_name.as_ref().map(SafeText::as_str) == Some("Pi")
                 && a.provider.as_ref().map(SafeText::as_str) == Some("Anthropic")
+    ));
+
+    // W21-A2 cross-page split (>256 items): Edit on older page still receives its FileChangeDiff on newer page.
+    ingress(
+        &mut conn,
+        "boundary-edit",
+        mk_edit("Boundary edit", None),
+        Some(ToolState::Completed),
+        90,
+    );
+    ingress(
+        &mut conn,
+        "boundary-diff",
+        mk_diff("Boundary diff", 9, 4),
+        None,
+        91,
+    );
+    for i in 0..255 {
+        let text = NormalizedPayload::Text {
+            text: SafeText::new("t", format!("pad {i}")).unwrap(),
+            phase: None,
+        };
+        ingress(&mut conn, &format!("pad-{i}"), text, None, 100 + i);
+    }
+    let newer_page = load_chat_page(&conn, project_id.clone(), chat_id.clone(), None).unwrap();
+    let older_page = load_chat_page(&conn, project_id, chat_id, newer_page.next_cursor).unwrap();
+    let older_items = older_page.turns.as_slice()[0].items.as_slice();
+    assert!(matches!(
+        &older_items.last().unwrap().content,
+        ItemContent::ToolCall {
+            presentation: ToolPresentation::Edit { label, additions: Some(9), deletions: Some(4), .. },
+            ..
+        } if label.as_str() == "Boundary edit"
     ));
 }

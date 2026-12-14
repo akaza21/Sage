@@ -8,7 +8,9 @@ use gpui::{
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 
-use crate::popover::{popover_surface, render_anchored_popover};
+use crate::popover::{
+    PopoverAnchor, PopoverPlacement, clamp_popover_rect, popover_surface, render_anchored_popover,
+};
 use crate::theme::SagePalette;
 
 use super::TerminalDock;
@@ -152,10 +154,20 @@ pub(super) fn render_context_menu(
 ) -> AnyElement {
     let has_tab = dock.active_tab().is_some();
     let geom = dock.viewport_geom.get();
-    let max_left = (f32::from(geom.size.width) - 212.0).max(6.0);
-    let max_top = (f32::from(geom.size.height) - 136.0).max(6.0);
-    let left = f32::from(pos.x).clamp(6.0, max_left);
-    let top = f32::from(pos.y).clamp(6.0, max_top);
+    let placed = clamp_popover_rect(PopoverPlacement {
+        anchor: PopoverAnchor::Cursor(f32::from(pos.x), f32::from(pos.y)),
+        width: 204.0,
+        height: 136.0,
+        viewport_w: f32::from(geom.size.width),
+        viewport_h: f32::from(geom.size.height),
+        container_origin: (0.0, 0.0),
+        min_left: 6.0,
+        prefer_below: true,
+        center_horizontally: false,
+        gap_above: 0.0,
+        gap_below: 0.0,
+    });
+    let (left, top) = (placed.left, placed.top);
     let hover = palette.row_hover;
 
     let item =

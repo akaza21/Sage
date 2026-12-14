@@ -219,11 +219,11 @@ impl TerminalDock {
             let can_auto_start = active_pid.is_some() || !is_agent;
             if visible && (!this.was_visible || project_switched) {
                 let focus_after = !project_switched;
-                if focus_after {
-                    this.pending_focus = true;
-                }
                 if can_auto_start {
                     this.auto_start_session_for_active_project(focus_after, cx);
+                }
+                if focus_after && this.registry.project_count(&this.active_project_key()) > 0 {
+                    this.pending_focus = true;
                 }
             }
             if !visible && this.was_visible {
@@ -330,12 +330,6 @@ impl TerminalDock {
         let project_key = self.active_project_key();
         let id = self.registry.active_tab_id(&project_key)?;
         self.sessions.get_mut(&id)
-    }
-}
-
-impl gpui::Focusable for TerminalDock {
-    fn focus_handle(&self, _cx: &gpui::App) -> FocusHandle {
-        self.focus_handle.clone()
     }
 }
 

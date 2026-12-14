@@ -11,8 +11,7 @@ use gpui::{
 use gpui_component::{Icon, IconName, h_flex};
 
 use super::TextSelectionAnchor;
-pub use crate::popover::ClampedPopoverPos;
-use crate::popover::{PopoverAnchor, PopoverPlacement, clamp_popover_rect};
+use crate::popover::{ClampedPopoverPos, PopoverAnchor, PopoverPlacement, clamp_popover_rect};
 use crate::theme::SagePalette;
 
 pub const SELECTION_POPOVER_WIDTH: f32 = 252.0;

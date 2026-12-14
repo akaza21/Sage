@@ -26,8 +26,8 @@ pub use self::panel::{
     compose_transcript_quotes_feedback, render_annotation_panel,
 };
 pub use self::popover::{
-    ClampedPopoverPos, SELECTION_POPOVER_HEIGHT, SELECTION_POPOVER_WIDTH,
-    SelectionPopoverCallbacks, clamp_selection_popover, render_selection_popover,
+    SELECTION_POPOVER_HEIGHT, SELECTION_POPOVER_WIDTH, SelectionPopoverCallbacks,
+    clamp_selection_popover, render_selection_popover,
 };
 
 pub const MAX_ANNOTATIONS_PER_TARGET: usize = 64;

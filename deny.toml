@@ -41,6 +41,11 @@ allow = [
 [licenses.private]
 ignore = true
 
+[[licenses.exceptions]]
+# Owner decision (2026-12-15): allow CDLA-Permissive-2.0 for webpki-roots only (used by ureq for voice model download).
+crate = "webpki-roots"
+allow = ["CDLA-Permissive-2.0"]
+
 [bans]
 multiple-versions = "warn"
 deny = [

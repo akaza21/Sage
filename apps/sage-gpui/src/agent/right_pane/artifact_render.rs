@@ -17,9 +17,9 @@ use gpui_kit_assets::IconName as AssetIcon;
 use crate::agent::chat_pane::selectable_md::{
     SelectionCaptureCallback, SelectionScope, scope_container,
 };
+use crate::popover::bounds_tracker;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 
-use super::artifact_annotations::bounds_tracker;
 use super::artifact_body::{ArtifactBodyHooks, render_artifact_body};
 use super::artifact_diff::{render_code_comment_gutter, render_comments_drawer, render_diff_mode};
 use super::artifact_menus::{HeaderMenuCtx, render_header_menu_overlay, render_save_bar};

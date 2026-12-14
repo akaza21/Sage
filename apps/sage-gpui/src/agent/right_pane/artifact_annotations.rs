@@ -85,8 +85,6 @@ impl ArtifactAnnotationsState {
     }
 }
 
-pub(super) use crate::popover::bounds_tracker;
-
 fn local_anchor(capture: &SelectionCapture, bounds: Bounds<Pixels>) -> (f32, f32, f32, f32) {
     let (bw, bh) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     if bw > 20.0 && bh > 20.0 {

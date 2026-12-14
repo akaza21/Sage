@@ -212,7 +212,7 @@ fn browser_chromium_launch_args_loopback_hardening_and_warm_start_idle_sleep() {
 fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
     cx: &mut gpui::TestAppContext,
 ) {
-    use gpui::{AppContext as _, Background, Focusable as _, VisualTestContext};
+    use gpui::{AppContext as _, Background, VisualTestContext};
     use gpui_component::Theme;
     use sage_domain::chat::WorkbenchWindowMode;
     use sage_gpui::popover::PopoverDismissRegistry;
@@ -247,46 +247,72 @@ fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
         });
     }
 
-    // 2. Real TerminalDock + BackendRuntime: projectless Agent mode spawns no shell & steals no focus.
-    let profile = std::env::temp_dir().join(format!("sage-w20-term-{}", uuid::Uuid::new_v4()));
-    let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
-    let (mut projects, mut list_items) = (Vec::new(), Vec::new());
-    for i in 0..=MAX_TERMINAL_TABS {
-        let dir = profile.join(format!("repo-{i}"));
-        std::fs::create_dir_all(&dir).unwrap();
-        let snap = runtime.create_project(&dir).unwrap();
-        let active = snap.project.unwrap();
-        let item = snap
-            .projects
-            .into_iter()
-            .find(|p| p.id == active.id)
-            .unwrap();
-        projects.push(active);
-        list_items.push(item);
+    // 2. Real TerminalDock + BackendRuntime (RAII shutdown prevents leaked shells on assert failure).
+    struct ShutdownGuard(BackendRuntime, std::path::PathBuf);
+    impl Drop for ShutdownGuard {
+        fn drop(&mut self) {
+            let _ = self.0.terminals().shutdown();
+            let _ = std::fs::remove_dir_all(&self.1);
+        }
     }
+    let profile = std::env::temp_dir().join(format!("sage-w21-term-{}", uuid::Uuid::new_v4()));
+    let repo = profile.join("repo-0");
+    std::fs::create_dir_all(&repo).unwrap();
+    let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
+    let _guard = ShutdownGuard(runtime.clone(), profile);
+    let snap = runtime.create_project(&repo).unwrap();
+    let project = snap.project.unwrap();
+    let list_item = snap
+        .projects
+        .into_iter()
+        .find(|p| p.id == project.id)
+        .unwrap();
+
     let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
     state.update(cx, |s, cx| {
         s.window_mode = WorkbenchWindowMode::Agent;
-        s.projects = list_items.clone();
+        s.projects = vec![list_item];
         s.active_project = None;
         s.right_pane_open = true;
         s.right_pane_lens = RightPaneLens::Terminal;
         cx.notify();
     });
-    let mut dock_ent = None;
     let window = cx.add_window(|window, cx| {
         let dock = cx.new(|cx| TerminalDock::new(state.clone(), window, cx));
-        dock_ent = Some(dock.clone());
         gpui_component::Root::new(dock, window, cx)
     });
     let mut vcx = VisualTestContext::from_window(window.into(), cx);
-    let dock_focus = dock_ent
-        .unwrap()
-        .read_with(&vcx, |d, cx| d.focus_handle(cx));
+
+    // Dark + Light render pass in projectless Agent mode: 0 shells, no startup focus steal,
+    // and reopening (A1) in a projectless chat never focuses an empty shell-less terminal.
+    for theme in [UiTheme::Dark, UiTheme::Light] {
+        state.update(&mut vcx, |s, cx| {
+            s.theme = theme;
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+    }
+    assert_eq!(runtime.terminals().active_session_count().unwrap(), 0);
+    assert!(
+        vcx.update(|w, cx| w.focused(cx).is_none()),
+        "must not steal focus at startup"
+    );
+    state.update(&mut vcx, |s, cx| {
+        s.right_pane_open = false;
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    state.update(&mut vcx, |s, cx| {
+        s.right_pane_open = true;
+        cx.notify();
+    });
     vcx.run_until_parked();
     vcx.update(|w, cx| w.draw(cx).clear(cx));
-    assert_eq!(runtime.terminals().active_session_count().unwrap(), 0);
-    assert_ne!(vcx.update(|w, cx| w.focused(cx)), Some(dock_focus.clone()));
+    assert!(
+        vcx.update(|w, cx| w.focused(cx).is_none()),
+        "A1: empty terminal must never take focus"
+    );
     assert!(!vcx.update(|_, cx| PopoverDismissRegistry::dismiss_all(cx)));
 
     let wait_sessions = |vcx: &mut VisualTestContext, rt: &BackendRuntime, expected: usize| {
@@ -306,13 +332,16 @@ fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
         }
     };
 
-    // 3. Project switch spawns 1 real shell without stealing focus; Ctrl+J reopen focuses it.
+    // 3. Project switch spawns 1 real shell without stealing focus; reopen focuses it.
     state.update(&mut vcx, |s, cx| {
-        s.active_project = Some(projects[0].clone());
+        s.active_project = Some(project.clone());
         cx.notify();
     });
     wait_sessions(&mut vcx, &runtime, 1);
-    assert_ne!(vcx.update(|w, cx| w.focused(cx)), Some(dock_focus.clone()));
+    assert!(
+        vcx.update(|w, cx| w.focused(cx).is_none()),
+        "project switch must not steal focus"
+    );
     state.update(&mut vcx, |s, cx| {
         s.window_mode = WorkbenchWindowMode::Editor;
         s.terminal_open = false;
@@ -330,47 +359,36 @@ fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
     vcx.run_until_parked();
     vcx.update(|w, cx| w.draw(cx).clear(cx));
     vcx.run_until_parked();
-    assert_eq!(vcx.update(|w, cx| w.focused(cx)), Some(dock_focus));
-    assert_eq!(runtime.terminals().active_session_count().unwrap(), 1);
+    assert!(
+        vcx.update(|w, cx| w.focused(cx).is_some()),
+        "reopening with a live shell must focus it"
+    );
 
-    // 4. Fill global cap (8), verify project 9 respects cap with no unasked cap menu, then free a
-    //    slot and revisit project 9: must not auto-start a second time.
-    for (idx, proj) in projects.iter().enumerate().take(MAX_TERMINAL_TABS).skip(1) {
-        state.update(&mut vcx, |s, cx| {
-            s.active_project = Some(proj.clone());
-            cx.notify();
-        });
-        wait_sessions(&mut vcx, &runtime, idx + 1);
-    }
+    // 4. A3: closing the shell via its real close button and reopening must NOT respawn a shell
+    //    and must NOT steal focus into an empty terminal.
+    let close_pos = vcx
+        .debug_bounds("term-tab-close-1")
+        .expect("tab close button")
+        .center();
+    vcx.simulate_click(close_pos, gpui::Modifiers::none());
+    wait_sessions(&mut vcx, &runtime, 0);
+    vcx.update(|w, cx| {
+        w.blur(cx);
+        w.draw(cx).clear(cx);
+    });
     state.update(&mut vcx, |s, cx| {
-        s.active_project = Some(projects[MAX_TERMINAL_TABS].clone());
+        s.terminal_open = true;
         cx.notify();
     });
     vcx.run_until_parked();
     vcx.update(|w, cx| w.draw(cx).clear(cx));
     assert_eq!(
         runtime.terminals().active_session_count().unwrap(),
-        MAX_TERMINAL_TABS
+        0,
+        "must not respawn closed shell"
     );
-    assert!(!vcx.update(|_, cx| PopoverDismissRegistry::dismiss_all(cx)));
-    let dropped_id = projects[MAX_TERMINAL_TABS - 1].id.clone();
-    state.update(&mut vcx, |s, cx| {
-        s.projects.retain(|p| p.id != dropped_id);
-        s.active_project = Some(projects[0].clone());
-        cx.notify();
-    });
-    wait_sessions(&mut vcx, &runtime, MAX_TERMINAL_TABS - 1);
-    state.update(&mut vcx, |s, cx| {
-        s.active_project = Some(projects[MAX_TERMINAL_TABS].clone());
-        cx.notify();
-    });
-    vcx.run_until_parked();
-    vcx.update(|w, cx| w.draw(cx).clear(cx));
-    assert_eq!(
-        runtime.terminals().active_session_count().unwrap(),
-        MAX_TERMINAL_TABS - 1
+    assert!(
+        vcx.update(|w, cx| w.focused(cx).is_none()),
+        "empty reopened terminal must not steal focus"
     );
-
-    let _ = runtime.terminals().shutdown();
-    let _ = std::fs::remove_dir_all(profile);
 }

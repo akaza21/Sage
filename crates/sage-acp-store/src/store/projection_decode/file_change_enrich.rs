@@ -1,6 +1,17 @@
+use rusqlite::params;
+
+use crate::StoreError;
 use crate::projection::{ItemContent, ItemProjection, ToolPresentation};
-use sage_acp_protocol::{contract::BoundedVec, intent::SafeResourceLocation, lifecycle::ToolState};
+use sage_acp_protocol::{
+    contract::{BoundedVec, SageRootId},
+    intent::SafeResourceLocation,
+    lifecycle::ToolState,
+};
 use sage_core::limits::COMMAND_RESOURCE_LIMIT;
+
+use super::{ItemRow, decode_item};
+
+const CROSS_PAGE_DIFF_LOOKAHEAD: i64 = 64;
 
 struct DiffMeta {
     index: usize,
@@ -12,7 +23,7 @@ struct DiffMeta {
 
 struct FileToolSlot {
     index: usize,
-    completed: bool,
+    eligible: bool,
     resources: Vec<SafeResourceLocation>,
 }
 
@@ -32,13 +43,76 @@ fn file_tool_resources(presentation: &ToolPresentation) -> Option<&[SafeResource
     }
 }
 
+/// Fetches a bounded look-ahead of newer `fileChangeDiff`/`toolCall` rows past a 256-item page
+/// boundary so edits near the end of an older page still receive their diff counts without
+/// crossing a later edit on the same resource.
+pub(in crate::store) fn load_trailing_diff_context(
+    connection: &rusqlite::Connection,
+    project_id: &str,
+    chat_id: &str,
+    session_id: &str,
+    turn_id: &str,
+    from_ordinal: i64,
+    project_roots: &[SageRootId],
+) -> Result<Vec<ItemProjection>, StoreError> {
+    let mut statement = connection.prepare(
+        "SELECT id,project_id,chat_id,session_id,turn_id,runtime_epoch,
+                ordinal,origin,activity_id,kind,lifecycle,tool_state,
+                external_item_id,payload_json,payload_bytes,payload_digest,
+                revision,created_at,updated_at,terminal_at
+         FROM items
+         WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND turn_id=?4
+           AND ordinal>=?5 AND kind IN ('fileChangeDiff','toolCall')
+         ORDER BY ordinal ASC, id ASC LIMIT ?6",
+    )?;
+    let mut rows = statement.query(params![
+        project_id,
+        chat_id,
+        session_id,
+        turn_id,
+        from_ordinal,
+        CROSS_PAGE_DIFF_LOOKAHEAD,
+    ])?;
+    let mut trailing = Vec::new();
+    while let Some(row) = rows.next()? {
+        let item = ItemRow {
+            id: row.get(0)?,
+            project_id: row.get(1)?,
+            chat_id: row.get(2)?,
+            session_id: row.get(3)?,
+            turn_id: row.get(4)?,
+            runtime_epoch: row.get(5)?,
+            ordinal: row.get(6)?,
+            origin: row.get(7)?,
+            activity_id: row.get(8)?,
+            kind: row.get(9)?,
+            lifecycle: row.get(10)?,
+            tool_state: row.get(11)?,
+            external_item_id: row.get(12)?,
+            payload_json: row.get(13)?,
+            payload_bytes: row.get(14)?,
+            payload_digest: row.get(15)?,
+            revision: row.get(16)?,
+            created_at: row.get(17)?,
+            updated_at: row.get(18)?,
+            terminal_at: row.get(19)?,
+        };
+        trailing.push(decode_item(item, None, project_roots)?);
+    }
+    Ok(trailing)
+}
+
 /// Derives `Edit`/`Create`/`Delete`/`Move` line counts (and `Move.original_resources`) once in
 /// the shared store layer from persisted `FileChangeDiff` items in the same turn so every
 /// harness projects identical counts without adapter-specific duplication.
-pub(in crate::store) fn enrich_file_change_presentations(items: &mut [ItemProjection]) {
+pub(in crate::store) fn enrich_file_change_presentations(
+    items: &mut [ItemProjection],
+    trailing_items: &[ItemProjection],
+) {
+    let page_len = items.len();
     let mut diffs = Vec::new();
     let mut file_tools = Vec::new();
-    for (idx, item) in items.iter().enumerate() {
+    for (idx, item) in items.iter().chain(trailing_items.iter()).enumerate() {
         match &item.content {
             ItemContent::FileChangeDiff { changes, .. } => {
                 let mut resources = Vec::new();
@@ -64,7 +138,10 @@ pub(in crate::store) fn enrich_file_change_presentations(items: &mut [ItemProjec
                 if let Some(resources) = file_tool_resources(presentation) {
                     file_tools.push(FileToolSlot {
                         index: idx,
-                        completed: matches!(item.tool_state, None | Some(ToolState::Completed)),
+                        eligible: !matches!(
+                            item.tool_state,
+                            Some(ToolState::Failed | ToolState::Declined)
+                        ),
                         resources: resources.to_vec(),
                     });
                 }
@@ -78,7 +155,7 @@ pub(in crate::store) fn enrich_file_change_presentations(items: &mut [ItemProjec
 
     let mut used = vec![false; diffs.len()];
     for (pos, slot) in file_tools.iter().enumerate() {
-        if !slot.completed {
+        if slot.index >= page_len || !slot.eligible {
             continue;
         }
         let tool_idx = slot.index;
