@@ -1,8 +1,8 @@
 //! Collapsible Shell command card with live left-to-right shimmer and bounded output preview.
 
 use gpui::{
-    AnyElement, Entity, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, div, hsla, prelude::*, px,
+    AnyElement, Entity, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, div, hsla, prelude::*, px,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
@@ -126,8 +126,8 @@ pub(super) fn render_shell_row(
         .when(expandable, |row| {
             row.cursor_pointer()
                 .hover(move |s| s.bg(hover))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
                     toggle_pane.update(cx, |this, cx| {
                         toggle_disclosure(
                             &mut this.shell_overrides,
