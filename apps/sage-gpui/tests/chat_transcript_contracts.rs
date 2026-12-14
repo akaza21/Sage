@@ -1,4 +1,4 @@
-//! Black-box contract tests for Wave 8 chat transcript & markdown UX fixes.
+//! Black-box contract tests for chat transcript, composer, and markdown UX invariants.
 //!
 //! Contracts locked in:
 //! 1. Pi / Node OAuth refresh stack traces classify as `AuthRequired` with a clean human title
@@ -7,19 +7,30 @@
 //! 2. `CancelledByUser` / `TurnState::Cancelled` turns render their quiet `"Stopped"` row even
 //!    when `vm_failed == false` and there is no partial output (S-41).
 //! 3. Chat Markdown preprocessing turns single newlines in prose into CommonMark hard breaks while
-//!    preserving fenced code blocks and GFM tables untouched, and parses/replaces literal `"[-]"`
-//!    plan markers cleanly (S-42, S-35).
-//! 4. Find-in-chat occurrence matching counts every non-overlapping case-insensitive match within
-//!    a message (not 1 per message) with valid UTF-8 byte ranges (S-45).
+//!    preserving fenced code blocks and GFM tables untouched, and formats Plan checklists into
+//!    selectable Markdown with clean Unicode glyphs (`◉`, `○`, `✓`, `✕`) (S-42, S-35, S-63).
+//! 4. Find-in-chat counts every non-overlapping case-insensitive match against rendered plain text
+//!    (ignoring link URLs and Markdown syntax) so `"k of N"` matches highlights 1-to-1 (S-45, S-62).
+//! 5. Plan `Proceed` hides on failed/stopped/cancelled/torn-down turns and sends remaining plan
+//!    step titles concisely when clicked (S-51).
+//! 6. Attachment filename store persists across restarts (bounded to 512 entries) and the per-pane
+//!    cache serves repeat renders without re-decoding or re-hashing (S-48, S-60).
+//! 7. Harness switch preserves supported access modes and emits a notice on fallback (S-06, S-64).
 
+use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode as M};
+use sage_acp_protocol::contract::SafeText;
 use sage_acp_protocol::lifecycle::{TurnState, TurnTerminalReason};
-use sage_acp_store::TurnTerminalReasonProjection;
+use sage_acp_store::{PlanEntry, PlanEntryState, TurnTerminalReasonProjection};
 use sage_gpui::agent::error_format::{
     TurnErrorSeverity, format_turn_error, should_render_turn_terminal_banner,
 };
 use sage_gpui::agent::selectable_md::{
-    PlanStepKind, find_case_insensitive_ranges, parse_plan_checklist_markdown,
-    preprocess_chat_markdown,
+    PlanStepKind, count_rendered_markdown_find_matches, find_case_insensitive_ranges,
+    markdown_to_rendered_plain_text, parse_plan_checklist_markdown, preprocess_chat_markdown,
+};
+use sage_gpui::agent::transcript_format::{
+    AttachmentNameCache, AttachmentNameStore, MAX_REMEMBERED_IMAGE_NAMES, PlanProceedGate,
+    build_plan_proceed_prompt, resolve_harness_switch_access_mode, should_show_plan_proceed,
 };
 
 #[test]
@@ -107,4 +118,223 @@ fn find_in_chat_counts_every_occurrence_case_insensitively() {
     }
     assert!(find_case_insensitive_ranges(msg, "").is_empty());
     assert!(find_case_insensitive_ranges(msg, "nonexistent").is_empty());
+}
+
+#[test]
+fn plan_proceed_hides_on_unclean_turns_and_includes_remaining_steps() {
+    let base = PlanProceedGate {
+        is_latest_turn: true,
+        chat_running: false,
+        vm_failed: false,
+        vm_stopped: false,
+        has_failure_item: false,
+        turn_state: TurnState::Completed,
+        has_terminal_reason: false,
+        done: 1,
+        total: 3,
+    };
+    assert!(should_show_plan_proceed(base));
+
+    let blocked_cases = [
+        PlanProceedGate {
+            is_latest_turn: false,
+            ..base
+        },
+        PlanProceedGate {
+            chat_running: true,
+            ..base
+        },
+        PlanProceedGate {
+            vm_failed: true,
+            ..base
+        },
+        PlanProceedGate {
+            vm_stopped: true,
+            ..base
+        },
+        PlanProceedGate {
+            has_failure_item: true,
+            ..base
+        },
+        PlanProceedGate {
+            turn_state: TurnState::Cancelled,
+            ..base
+        },
+        PlanProceedGate {
+            turn_state: TurnState::Failed,
+            ..base
+        },
+        PlanProceedGate {
+            has_terminal_reason: true,
+            ..base
+        },
+        PlanProceedGate { done: 3, ..base },
+    ];
+    for gate in blocked_cases {
+        assert!(!should_show_plan_proceed(gate), "expected hidden: {gate:?}");
+    }
+
+    let step = |label: &str, state: PlanEntryState| PlanEntry {
+        label: SafeText::new("planStep", label).expect("valid plan label"),
+        state,
+    };
+    let entries = vec![
+        step("Inspect logs", PlanEntryState::Completed),
+        step("Patch parser", PlanEntryState::InProgress),
+        step("Run contract tests", PlanEntryState::Pending),
+    ];
+    let prompt = build_plan_proceed_prompt(&entries);
+    assert!(prompt.starts_with("Proceed with this plan:\n"));
+    assert!(prompt.contains("- Patch parser"));
+    assert!(prompt.contains("- Run contract tests"));
+    assert!(!prompt.contains("Inspect logs"));
+}
+
+#[test]
+fn attachment_name_store_persists_with_bound_and_cache_avoids_rehash() {
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "sage-att-names-test-{}-{}",
+        std::process::id(),
+        sage_core::time::now_millis()
+    ));
+    let store_path = tmp_dir.join("attachment-names.json");
+
+    let mut store = AttachmentNameStore::default();
+    assert!(store.remember(b"png-bytes-alpha", "architecture-diagram.png"));
+    assert!(store.remember(b"jpg-bytes-beta", "screenshot-2026.jpg"));
+    store.save(&store_path);
+
+    let reloaded = AttachmentNameStore::load(&store_path);
+    assert_eq!(
+        reloaded.lookup(b"png-bytes-alpha").as_deref(),
+        Some("architecture-diagram.png")
+    );
+    assert_eq!(
+        reloaded.lookup(b"jpg-bytes-beta").as_deref(),
+        Some("screenshot-2026.jpg")
+    );
+
+    // Bounded capacity (512 entries): oldest evicted when cap exceeded.
+    let mut bounded = AttachmentNameStore::default();
+    for i in 0..(MAX_REMEMBERED_IMAGE_NAMES + 8) {
+        let payload = format!("img-payload-{i}");
+        bounded.remember(payload.as_bytes(), &format!("shot-{i}.png"));
+    }
+    assert_eq!(bounded.len(), MAX_REMEMBERED_IMAGE_NAMES);
+    assert_eq!(bounded.lookup(b"img-payload-0"), None);
+    assert_eq!(
+        bounded
+            .lookup(format!("img-payload-{}", MAX_REMEMBERED_IMAGE_NAMES + 7).as_bytes())
+            .as_deref(),
+        Some(format!("shot-{}.png", MAX_REMEMBERED_IMAGE_NAMES + 7).as_str())
+    );
+
+    // Per-pane cache invokes resolver once and serves repeat frames without re-hashing.
+    let mut cache = AttachmentNameCache::default();
+    let mut calls = 0usize;
+    let first = cache.resolve_or_insert("item-1", 0, 128, || {
+        calls += 1;
+        Some("architecture-diagram.png".to_owned())
+    });
+    let second = cache.resolve_or_insert("item-1", 0, 128, || {
+        calls += 1;
+        Some("should-not-run.png".to_owned())
+    });
+    assert_eq!(first.as_deref(), Some("architecture-diagram.png"));
+    assert_eq!(second, first);
+    assert_eq!(calls, 1);
+
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn find_in_chat_counts_rendered_plain_text_not_markdown_syntax_or_urls() {
+    let md = "See [the guide](https://example.com/secret-needle) with **bold** and `inline_code`.\n\
+        Also check **guide** in plain prose.\n\
+        ```rust\n\
+        let guide = \"secret-needle\";\n\
+        ```";
+    let rendered = markdown_to_rendered_plain_text(md);
+    assert!(!rendered.contains("https://example.com/secret-needle"));
+    assert!(!rendered.contains("**"));
+    assert!(!rendered.contains('`'));
+    assert!(rendered.contains("inline_code"));
+    // "secret-needle" appears only inside the fenced code block, NOT in the link URL.
+    assert_eq!(count_rendered_markdown_find_matches(md, "secret-needle"), 1);
+    // "guide" appears in the link label, bold prose, and code block (3 times).
+    assert_eq!(count_rendered_markdown_find_matches(md, "guide"), 3);
+    // Markdown syntax tokens do not inflate Find counts.
+    assert_eq!(count_rendered_markdown_find_matches(md, "**"), 0);
+}
+
+#[test]
+fn plan_checklist_renders_through_selectable_markdown_with_unicode_glyphs() {
+    let plan_md = "### Plan\n\n- [x] Read codebase\n- [-] Implement fix\n- [ ] Verify live\n- [!] Blocked check\n";
+    let processed = preprocess_chat_markdown(plan_md);
+    assert!(processed.contains("✓ Read codebase"));
+    assert!(processed.contains("◉ **Implement fix**"));
+    assert!(processed.contains("○ Verify live"));
+    assert!(processed.contains("✕ Blocked check"));
+    assert!(!processed.contains("[-]"));
+    assert!(!processed.contains("[ ]"));
+    assert!(!processed.contains("[x]"));
+    // Find against rendered plan text finds step labels cleanly.
+    assert_eq!(
+        count_rendered_markdown_find_matches(plan_md, "implement fix"),
+        1
+    );
+}
+
+#[test]
+fn harness_switch_preserves_supported_access_mode_and_notifies_on_fallback() {
+    let cap = |id: M, label: &str, fallback: bool| AccessModeCapability {
+        id,
+        label: label.to_owned(),
+        description: String::new(),
+        session_mode_id: None,
+        fallback,
+    };
+    let claude_modes = vec![
+        cap(M::ReadOnly, "Read-only", true),
+        cap(M::Auto, "Auto", false),
+        cap(M::FullAccess, "Full access", false),
+    ];
+    let pi_modes = vec![
+        cap(M::ReadOnly, "Read-only", true),
+        cap(M::Ask, "Ask each time", false),
+    ];
+    let codex_modes = vec![
+        cap(M::ReadOnly, "Read-only", true),
+        cap(M::WorkspaceWrite, "Workspace edits", false),
+    ];
+
+    let keep = resolve_harness_switch_access_mode(M::Auto, &claude_modes, "Claude Code");
+    assert_eq!(keep.resolved_mode, M::Auto);
+    assert!(!keep.changed);
+    assert_eq!(keep.notice, None);
+
+    let unprobed = resolve_harness_switch_access_mode(M::Auto, &[], "Claude Code");
+    assert_eq!(unprobed.resolved_mode, M::Auto);
+    assert!(!unprobed.changed);
+    assert_eq!(unprobed.notice, None);
+
+    let fallback_pi = resolve_harness_switch_access_mode(M::Auto, &pi_modes, "Pi");
+    assert_eq!(fallback_pi.resolved_mode, M::Ask);
+    assert!(fallback_pi.changed);
+    assert!(
+        fallback_pi
+            .notice
+            .as_deref()
+            .is_some_and(|n| n.contains("Ask each time") && n.contains("Pi"))
+    );
+
+    let fallback_codex = resolve_harness_switch_access_mode(M::Auto, &codex_modes, "Codex");
+    assert_eq!(fallback_codex.resolved_mode, M::WorkspaceWrite);
+    assert!(fallback_codex.changed);
+    assert!(
+        fallback_codex
+            .notice
+            .as_deref()
+            .is_some_and(|n| n.contains("Workspace edits") && n.contains("Codex"))
+    );
 }

@@ -60,7 +60,34 @@ pub fn parse_plan_checklist_markdown(raw: &str) -> Option<ParsedPlanChecklist> {
     })
 }
 
+/// Formats a parsed Plan checklist into selectable Markdown using crisp Unicode status glyphs
+/// (`✓`, `◉`, `✕`, `○`) so Plan messages render through `TextView` + `ActiveSelectionScope`
+/// (preserving native drag-selection, Ctrl+C copy, Highlight-to-Annotate, and Find highlights).
+pub fn format_plan_checklist_markdown(plan: &ParsedPlanChecklist) -> String {
+    let mut out = format!("### {}\n\n", plan.heading);
+    let last_idx = plan.steps.len().saturating_sub(1);
+    for (i, (kind, label)) in plan.steps.iter().enumerate() {
+        let glyph = match kind {
+            PlanStepKind::Completed => "✓",
+            PlanStepKind::InProgress => "◉",
+            PlanStepKind::Failed => "✕",
+            PlanStepKind::Pending => "○",
+        };
+        if *kind == PlanStepKind::InProgress {
+            out.push_str(&format!("{glyph} **{label}**"));
+        } else {
+            out.push_str(&format!("{glyph} {label}"));
+        }
+        if i < last_idx {
+            out.push_str("  \n");
+        }
+    }
+    out
+}
+
 /// Preprocesses chat/artifact Markdown before handing it to `gpui_component::TextView`:
+/// - Formats pure Plan checklists with Unicode status glyphs (`✓`, `◉`, `✕`, `○`) so they stay
+///   selectable inside `TextView` without leaking literal `"[-]"`.
 /// - Converts single newlines (`\n`) inside normal prose paragraphs (and blockquotes) into
 ///   CommonMark hard line breaks (`"  \n"`) so line-separated prose like `"1\n2\n3"` renders on
 ///   separate lines instead of collapsing into spaces.
@@ -69,6 +96,9 @@ pub fn parse_plan_checklist_markdown(raw: &str) -> Option<ParsedPlanChecklist> {
 /// - Replaces any standalone `- [-]` / `- [!]` task markers outside code fences with clean
 ///   semantic glyphs so literal `"[-]"` never leaks into rendered prose.
 pub fn preprocess_chat_markdown(raw: &str) -> String {
+    if let Some(plan) = parse_plan_checklist_markdown(raw) {
+        return format_plan_checklist_markdown(&plan);
+    }
     if !raw.contains('\n') && !raw.contains("[-]") && !raw.contains("[!]") {
         return raw.to_owned();
     }

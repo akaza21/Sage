@@ -1,69 +1,14 @@
 //! Native file picker dialog (centered on parent window, optional initial directory & extension
-//! filters) and bounded original-filename registry for user-attached images.
+//! filters) and re-exports for the persistent user-attached image filename registry.
 
-use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
 
-use base64::Engine as _;
 use gpui::{Context, Window};
 
-const MAX_REMEMBERED_IMAGE_NAMES: usize = 128;
-
-fn image_name_registry() -> &'static Mutex<VecDeque<(u64, String)>> {
-    static REGISTRY: OnceLock<Mutex<VecDeque<(u64, String)>>> = OnceLock::new();
-    REGISTRY.get_or_init(|| Mutex::new(VecDeque::new()))
-}
-
-fn fnv1a_64(bytes: &[u8]) -> u64 {
-    let mut hash: u64 = 0xcbf29ce484222325;
-    for &b in bytes {
-        hash ^= u64::from(b);
-        hash = hash.wrapping_mul(0x100000001b3);
-    }
-    hash
-}
-
-/// Records the original filename for a user-attached image so sent message bubbles display it
-/// instead of a synthetic `"image-1.jpeg"` fallback.
-pub(in crate::agent) fn remember_attached_image_name(bytes: &[u8], label: &str) {
-    let clean = label.trim();
-    if bytes.is_empty() || clean.is_empty() {
-        return;
-    }
-    let key = fnv1a_64(bytes);
-    let Ok(mut guard) = image_name_registry().lock() else {
-        return;
-    };
-    if let Some(pos) = guard.iter().position(|(k, _)| *k == key) {
-        guard.remove(pos);
-    }
-    if guard.len() >= MAX_REMEMBERED_IMAGE_NAMES {
-        guard.pop_front();
-    }
-    guard.push_back((key, clean.to_owned()));
-}
-
-/// Looks up a previously remembered filename for raw image bytes.
-pub(in crate::agent) fn lookup_attached_image_name(bytes: &[u8]) -> Option<String> {
-    if bytes.is_empty() {
-        return None;
-    }
-    let key = fnv1a_64(bytes);
-    let guard = image_name_registry().lock().ok()?;
-    guard
-        .iter()
-        .rev()
-        .find(|(k, _)| *k == key)
-        .map(|(_, name)| name.clone())
-}
-
-/// Looks up a previously remembered filename for a `data:image/...;base64,...` URL.
-pub(in crate::agent) fn lookup_attached_image_name_for_data_url(data_url: &str) -> Option<String> {
-    let (_, b64) = data_url.split_once(";base64,")?;
-    let bytes = base64::engine::general_purpose::STANDARD.decode(b64).ok()?;
-    lookup_attached_image_name(&bytes)
-}
+pub(in crate::agent) use super::attachment_names::{
+    lookup_attached_image_name, lookup_attached_image_name_for_data_url,
+    remember_attached_image_name,
+};
 
 #[derive(Clone)]
 pub(super) struct FileFilter {

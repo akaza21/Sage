@@ -7,12 +7,14 @@ mod approval_ui;
 mod cards;
 pub mod display_prefs;
 mod draft;
+mod earlier_turns;
 pub mod error_format;
 mod file_edits;
 pub mod format;
 mod header;
 mod images_strip;
 mod items;
+mod md_plain;
 mod md_preprocess;
 mod md_style;
 mod pane_ops;
@@ -46,9 +48,9 @@ use gpui_component::v_flex;
 
 use sage_domain::chat::WorkbenchWindowMode;
 
-use self::approval::latest_pending_permission_item;
 pub use self::approval::{ApprovalOptionSpec, build_approval_options};
 use self::draft::{DraftViewProps, render_draft_view};
+use self::earlier_turns::EarlierTurnsState;
 pub use self::header::FollowBottomState;
 use self::header::{FindMatch, render_find_bar, render_header};
 pub(crate) use self::images_strip::{decode_data_url_image, decode_workspace_image};
@@ -61,10 +63,11 @@ use self::shimmer::shimmer_phase_now;
 use self::subagent_view::render_subagent_transcript_view;
 pub(crate) use self::tool_extra::resolve_subagent_child_binding;
 use super::composer::ComposerView;
+use super::composer::attachment_names::AttachmentNameCache;
 use super::{ChatSlot, resolve_slot_chat_id};
 use crate::state::{ActiveOverlay, WorkbenchState};
 
-type FindCacheKey = (Option<String>, u64, String);
+type FindCacheKey = (Option<String>, u64, u64, String);
 
 pub(super) struct ChatPane {
     pub(super) state: Entity<WorkbenchState>,
@@ -94,6 +97,9 @@ pub(super) struct ChatPane {
     pub(super) collapsed_image_strips: HashSet<String>,
     pub(super) image_cache: HashMap<String, Option<Arc<Image>>>,
     pub(super) image_cache_order: VecDeque<String>,
+    attachment_name_cache: AttachmentNameCache,
+    earlier_turns: EarlierTurnsState,
+    scroll_turn_offset: usize,
     pub(super) shimmer_task: Option<Task<()>>,
     pub(super) pending_shimmer_task: Option<Task<()>>,
     selection: selection_overlay::ChatSelectionState,
@@ -187,6 +193,9 @@ impl ChatPane {
             collapsed_image_strips: HashSet::new(),
             image_cache: HashMap::new(),
             image_cache_order: VecDeque::new(),
+            attachment_name_cache: AttachmentNameCache::default(),
+            earlier_turns: EarlierTurnsState::default(),
+            scroll_turn_offset: 0,
             shimmer_task: None,
             pending_shimmer_task: None,
             selection,
@@ -221,26 +230,9 @@ impl Render for ChatPane {
             self.approval_input
                 .update(cx, |inp, cx| inp.set_value("", window, cx));
         }
-        let pending_approval_id = {
-            let s = self.state.read(cx);
-            chat_id
-                .as_deref()
-                .and_then(|id| s.chat_pages.get(id))
-                .and_then(latest_pending_permission_item)
-                .map(|item| item.id.as_str().to_owned())
-        };
-        if self.last_approval_request_id != pending_approval_id {
-            let has_new = pending_approval_id.is_some();
-            self.last_approval_request_id = pending_approval_id;
-            self.selected_approval_idx = 0;
-            self.question_choices.clear();
-            self.approval_input
-                .update(cx, |inp, cx| inp.set_value("", window, cx));
-            self.sync_question_inputs(chat_id.as_deref(), window, cx);
-            if has_new && self.state.read(cx).overlay.is_none() && self.question_inputs.is_empty() {
-                window.focus(&self.approval_focus, cx);
-            }
-        }
+        self.earlier_turns
+            .flush_scroll_restore(&self.scroll_handle, window);
+        self.sync_pending_approval_state(chat_id.as_deref(), window, cx);
         if show_find {
             let s = self.state.read(cx);
             let loaded = chat_id.as_deref().and_then(|id| s.chat_pages.get(id));
