@@ -1,42 +1,69 @@
-//! Direct-VT GPU-native integrated terminal dock.
-//!
-//! Sends real VT100/xterm keystrokes straight into `sage_terminal::TerminalSessionPort`
-//! (`ConPTY`/Unix PTY) and renders the `alacritty_terminal` grid directly on the GPU.
+//! GPU-native integrated terminal hosted in the Agent right pane (`RightPaneLens::Terminal`)
+//! and the Editor bottom dock (`T1`–`T5`).
 
 mod ansi;
 pub mod authority;
+pub mod events;
 mod header;
+mod input;
+mod menu;
 mod pty;
 pub mod registry;
 mod render;
+pub mod selection;
 mod session;
 pub mod vt_keys;
 
+use std::cell::Cell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use alacritty_terminal::grid::Scroll;
-use alacritty_terminal::term::TermMode;
 use gpui::{
-    ClipboardItem, Context, Entity, FocusHandle, IntoElement, KeyDownEvent, Keystroke, Render,
-    ScrollDelta, ScrollEvent, Subscription, Window,
+    Context, Entity, FocusHandle, IntoElement, Pixels, Point, Render, Size, Subscription, Window,
+    px,
 };
+use sage_domain::chat::WorkbenchWindowMode;
 
-use crate::state::WorkbenchState;
+use crate::state::{RightPaneLens, WorkbenchState};
 
-use self::ansi::extract_visible_text;
 pub use self::authority::{HOME_TERMINAL_PROJECT_ID, TerminalProjectAuthority};
+pub use self::events::{TerminalEventListener, TerminalUiEvent};
 pub use self::registry::{
     CompleteSpawnOutcome, LiveTabSlot, MAX_TERMINAL_TABS, MAX_TERMINALS_PER_PROJECT, PendingSpawn,
     TerminalCapacityError, TerminalTabRegistry,
 };
 use self::session::TerminalTab;
-use self::vt_keys::{
-    encode_keystroke_with_mode, is_copy_shortcut, is_paste_shortcut, is_toggle_dock_shortcut,
-    should_intercept_before_workbench, wrap_bracketed_paste,
-};
+use self::vt_keys::should_intercept_before_workbench;
 
 const DEFAULT_COLS: u16 = 120;
-const DEFAULT_ROWS: u16 = 12;
+const DEFAULT_ROWS: u16 = 16;
+
+#[derive(Clone, Copy)]
+pub(super) struct ViewportGeometry {
+    pub(super) origin: Point<Pixels>,
+    pub(super) size: Size<Pixels>,
+    pub(super) cell_width: f32,
+}
+
+impl Default for ViewportGeometry {
+    fn default() -> Self {
+        Self {
+            origin: Point::default(),
+            size: Size::new(px(640.0), px(280.0)),
+            cell_width: 7.5,
+        }
+    }
+}
+
+pub(crate) fn is_terminal_visible_in_ui(state: &WorkbenchState) -> bool {
+    match state.window_mode {
+        WorkbenchWindowMode::Agent => {
+            state.right_pane_open && state.right_pane_lens == RightPaneLens::Terminal
+        }
+        WorkbenchWindowMode::Editor => state.terminal_open,
+    }
+}
 
 pub struct TerminalDock {
     pub(super) state: Entity<WorkbenchState>,
@@ -48,9 +75,13 @@ pub struct TerminalDock {
     pub(super) status_note: Option<String>,
     pub(super) viewport_cols: u16,
     pub(super) viewport_rows: u16,
+    pub(super) viewport_geom: Rc<Cell<ViewportGeometry>>,
+    pub(super) selecting: bool,
+    pub(super) context_menu_pos: Option<Point<Pixels>>,
+    pub(super) pending_paste: Option<String>,
     pub(super) pending_focus: bool,
     pub(super) other_projects_menu_open: bool,
-    was_open: bool,
+    was_visible: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -72,10 +103,18 @@ impl TerminalDock {
                 cx.stop_propagation();
             }
         });
-        let focus_sub = cx.on_focus(&focus_handle, window, |_, _, cx| cx.notify());
-        let blur_sub = cx.on_blur(&focus_handle, window, |_, _, cx| cx.notify());
+        let focus_sub = cx.on_focus(&focus_handle, window, |this, _, cx| {
+            if let Some(tab) = this.active_tab_mut() {
+                tab.bell_active = false;
+            }
+            cx.notify();
+        });
+        let blur_sub = cx.on_blur(&focus_handle, window, |this, _, cx| {
+            this.selecting = false;
+            cx.notify();
+        });
         let state_sub = cx.observe(&state, |this, state, cx| {
-            let (terminal_open, has_pending_cmd, active_pid, active_roots, live_ids, runtime) = {
+            let (visible, has_pending_cmd, active_pid, active_roots, live_ids, runtime) = {
                 let snap = state.read(cx);
                 let active_proj = snap.active_project.as_ref().filter(|p| !p.roots.is_empty());
                 let pid = active_proj.map(|p| p.id.clone());
@@ -86,7 +125,7 @@ impl TerminalDock {
                     live.push(p.clone());
                 }
                 (
-                    snap.terminal_open,
+                    is_terminal_visible_in_ui(snap),
                     snap.pending_terminal_command.is_some(),
                     pid,
                     roots,
@@ -99,11 +138,10 @@ impl TerminalDock {
                 .sync_project(active_pid.as_deref())
                 .is_some()
             {
-                // Switching projects changes only the visible tab filter; other
-                // projects' live and exited terminals stay open until closed or
-                // displaced at the global cap (`S-105`).
                 this.status_note = None;
                 this.other_projects_menu_open = false;
+                this.context_menu_pos = None;
+                this.pending_paste = None;
             }
             if let (Some(pid), Some(roots)) = (active_pid.as_deref(), active_roots) {
                 let roots_changed = this
@@ -125,35 +163,17 @@ impl TerminalDock {
                     this.run_command(pending.command, cx);
                 }
             }
-            if terminal_open && !this.was_open {
+            if visible && !this.was_visible {
                 this.pending_focus = true;
             }
-            this.was_open = terminal_open;
-            if terminal_open {
-                let active_key = this.active_project_key();
-                if this.registry.project_count(&active_key) == 0 {
-                    if this.registry.can_spawn_for(&active_key)
-                        == Err(TerminalCapacityError::GlobalLimit)
-                    {
-                        this.reap_oldest_exited_background_session(&active_key);
-                    }
-                    match this.registry.can_spawn_for(&active_key) {
-                        Ok(()) => this.spawn_session(None, cx),
-                        Err(cap) => {
-                            if cap == TerminalCapacityError::GlobalLimit
-                                && !this.registry.other_project_tabs(&active_key).is_empty()
-                            {
-                                this.other_projects_menu_open = true;
-                            }
-                            this.status_note = Some(cap.message().to_owned());
-                        }
-                    }
-                }
+            this.was_visible = visible;
+            if visible {
+                this.ensure_session_for_active_project(cx);
             }
             cx.notify();
         });
 
-        let (was_open, initial_pid, initial_roots) = {
+        let (was_visible, initial_pid, initial_roots) = {
             let snap = state.read(cx);
             let active_proj = snap.active_project.as_ref().filter(|p| !p.roots.is_empty());
             let pid = active_proj.map(|p| p.id.clone());
@@ -163,7 +183,7 @@ impl TerminalDock {
                     p.roots.iter().map(|r| r.id.clone()).collect::<Vec<_>>(),
                 )
             });
-            (snap.terminal_open, pid, roots)
+            (is_terminal_visible_in_ui(snap), pid, roots)
         };
         let mut known_project_roots = HashMap::new();
         if let Some((pid, roots)) = initial_roots {
@@ -179,9 +199,13 @@ impl TerminalDock {
             status_note: None,
             viewport_cols: DEFAULT_COLS,
             viewport_rows: DEFAULT_ROWS,
-            pending_focus: was_open,
+            viewport_geom: Rc::new(Cell::new(ViewportGeometry::default())),
+            selecting: false,
+            context_menu_pos: None,
+            pending_paste: None,
+            pending_focus: was_visible,
             other_projects_menu_open: false,
-            was_open,
+            was_visible,
             _subscriptions: vec![key_sub, focus_sub, blur_sub, state_sub],
         }
     }
@@ -196,6 +220,78 @@ impl TerminalDock {
 
     pub(crate) fn is_focus_handle(&self, handle: &FocusHandle) -> bool {
         self.focus_handle == *handle
+    }
+
+    /// Visible terminal tabs for the active project: `(tab_id, display_label, is_active, ended)`.
+    pub(crate) fn visible_tab_headers(&self) -> Vec<(usize, String, bool, bool)> {
+        let project_key = self.active_project_key();
+        let active_id = self.registry.active_tab_id(&project_key);
+        self.registry
+            .visible_tab_ids(&project_key)
+            .into_iter()
+            .map(|(tab_id, is_pending)| {
+                let (label, ended) = if is_pending {
+                    ("Starting...".to_owned(), false)
+                } else {
+                    self.sessions
+                        .get(&tab_id)
+                        .map(|t| (t.display_label().to_owned(), t.ended))
+                        .unwrap_or_else(|| ("Terminal".to_owned(), false))
+                };
+                (tab_id, label, active_id == Some(tab_id), ended)
+            })
+            .collect()
+    }
+
+    pub(crate) fn ensure_session_for_active_project(&mut self, cx: &mut Context<Self>) {
+        let active_key = self.active_project_key();
+        if self.registry.project_count(&active_key) == 0 {
+            if self.registry.can_spawn_for(&active_key) == Err(TerminalCapacityError::GlobalLimit) {
+                self.reap_oldest_exited_background_session(&active_key);
+            }
+            match self.registry.can_spawn_for(&active_key) {
+                Ok(()) => self.spawn_session(None, cx),
+                Err(cap) => {
+                    if cap == TerminalCapacityError::GlobalLimit
+                        && !self.registry.other_project_tabs(&active_key).is_empty()
+                    {
+                        self.other_projects_menu_open = true;
+                    }
+                    self.status_note = Some(cap.message().to_owned());
+                }
+            }
+        }
+    }
+
+    pub(crate) fn open_or_spawn_tab(&mut self, spawn_new: bool, cx: &mut Context<Self>) {
+        let active_key = self.active_project_key();
+        if self.registry.project_count(&active_key) == 0 || spawn_new {
+            if self.registry.can_spawn_for(&active_key).is_ok()
+                || self.reap_oldest_exited_background_session(&active_key)
+            {
+                self.spawn_session(None, cx);
+                return;
+            }
+            if self.registry.project_count(&active_key) == 0 {
+                self.ensure_session_for_active_project(cx);
+                return;
+            }
+        }
+        self.pending_focus = true;
+        cx.notify();
+    }
+
+    pub(crate) fn select_tab_by_id(
+        &mut self,
+        tab_id: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select_tab(tab_id, window, cx);
+    }
+
+    pub(crate) fn close_tab_by_id(&mut self, tab_id: usize, cx: &mut Context<Self>) {
+        self.close_tab(tab_id, cx);
     }
 
     pub(super) fn active_project_key(&self) -> String {
@@ -214,13 +310,6 @@ impl TerminalDock {
         self.sessions.get_mut(&id)
     }
 
-    pub(super) fn active_is_pending(&self) -> bool {
-        let project_key = self.active_project_key();
-        self.registry
-            .active_tab_id(&project_key)
-            .is_some_and(|id| self.registry.is_pending(id))
-    }
-
     pub(super) fn select_tab(
         &mut self,
         tab_id: usize,
@@ -230,6 +319,8 @@ impl TerminalDock {
         let project_key = self.active_project_key();
         if self.registry.select_tab(&project_key, tab_id) {
             self.other_projects_menu_open = false;
+            self.context_menu_pos = None;
+            self.pending_paste = None;
             window.focus(&self.focus_handle, cx);
             cx.notify();
         }
@@ -237,132 +328,18 @@ impl TerminalDock {
 
     pub(super) fn clear_active(&mut self, cx: &mut Context<Self>) {
         if let Some(tab) = self.active_tab_mut() {
+            tab.term.selection = None;
             tab.parser.advance(&mut tab.term, b"\x1b[2J\x1b[3J\x1b[H");
             tab.term.scroll_display(Scroll::Bottom);
             cx.notify();
         }
     }
 
-    pub(super) fn copy_visible_output(&self, cx: &mut Context<Self>) {
-        if let Some(tab) = self.active_tab() {
-            let text = extract_visible_text(&tab.term);
-            if !text.is_empty() {
-                cx.write_to_clipboard(ClipboardItem::new_string(text));
-            }
-        }
-    }
-
-    pub(super) fn paste_clipboard(&mut self, cx: &mut Context<Self>) {
-        let Some(text) = cx
-            .read_from_clipboard()
-            .and_then(|item| item.text())
-            .filter(|t| !t.is_empty())
-        else {
-            return;
-        };
-        let wrote = {
-            let Some(tab) = self.active_tab_mut() else {
-                return;
-            };
-            let bracketed = tab.term.mode().contains(TermMode::BRACKETED_PASTE);
-            let payload = wrap_bracketed_paste(&text, bracketed);
-            if tab.term.grid().display_offset() > 0 {
-                tab.term.scroll_display(Scroll::Bottom);
-                cx.notify();
-            }
-            tab.pty.write_bytes(payload)
-        };
-        if !wrote {
-            self.notify_input_buffer_full(cx);
-        }
-    }
-
-    fn notify_input_buffer_full(&self, cx: &mut Context<Self>) {
+    pub(super) fn notify_input_buffer_full(&self, cx: &mut Context<Self>) {
         self.state.update(cx, |state, cx| {
             state.push_toast("Terminal input buffer full", true);
             cx.notify();
         });
-    }
-
-    pub(super) fn on_key_down(
-        &mut self,
-        event: &KeyDownEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.handle_keystroke(&event.keystroke, cx) {
-            cx.stop_propagation();
-        }
-    }
-
-    fn handle_keystroke(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
-        if !self.state.read(cx).terminal_open || is_toggle_dock_shortcut(keystroke) {
-            return false;
-        }
-        if is_copy_shortcut(keystroke) {
-            self.copy_visible_output(cx);
-            return true;
-        }
-        if is_paste_shortcut(keystroke) {
-            self.paste_clipboard(cx);
-            return true;
-        }
-
-        let wrote = {
-            let Some(tab) = self.active_tab_mut() else {
-                return false;
-            };
-            let mods = keystroke.modifiers;
-            if mods.shift
-                && !mods.control
-                && !mods.alt
-                && !mods.platform
-                && !tab.term.mode().contains(TermMode::ALT_SCREEN)
-                && let Some(scroll) = match keystroke.key.as_str() {
-                    "pageup" => Some(Scroll::PageUp),
-                    "pagedown" => Some(Scroll::PageDown),
-                    _ => None,
-                }
-            {
-                tab.term.scroll_display(scroll);
-                cx.notify();
-                return true;
-            }
-
-            let app_cursor = tab.term.mode().contains(TermMode::APP_CURSOR);
-            let Some(bytes) = encode_keystroke_with_mode(keystroke, app_cursor) else {
-                return false;
-            };
-            if tab.term.grid().display_offset() > 0 {
-                tab.term.scroll_display(Scroll::Bottom);
-                cx.notify();
-            }
-            tab.pty.write_bytes(bytes)
-        };
-        if !wrote {
-            self.notify_input_buffer_full(cx);
-        }
-        true
-    }
-
-    pub(super) fn on_scroll(
-        &mut self,
-        event: &ScrollEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let delta = match event.delta {
-            ScrollDelta::Lines(pt) => pt.y.round() as i32,
-            ScrollDelta::Pixels(pt) => {
-                (f32::from(pt.y) / render::TERMINAL_LINE_HEIGHT).round() as i32
-            }
-        };
-        if delta != 0
-            && let Some(tab) = self.active_tab_mut()
-        {
-            tab.term.scroll_display(Scroll::Delta(delta));
-            cx.notify();
-        }
     }
 
     pub(super) fn scroll_to_bottom(&mut self, cx: &mut Context<Self>) {

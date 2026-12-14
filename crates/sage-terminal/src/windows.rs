@@ -33,7 +33,7 @@ use crate::{
     types::{OUTPUT_CHUNK_BYTES, TerminalError},
 };
 
-use environment::{checked_cmd_local_dos_path, environment_block};
+use environment::{checked_cmd_local_dos_path, environment_block, resolve_windows_shell};
 
 const DESCENDANT_LIMIT: u32 = 128;
 const SETTLE_DEADLINE: Duration = Duration::from_secs(3);
@@ -48,15 +48,19 @@ impl TerminalFactory for ConPtyFactory {
         rows: u16,
         output: TerminalOutputBuffer,
     ) -> Result<Box<dyn TerminalProcess>, TerminalSpawnFailure> {
+        self.spawn_with_shell(root, columns, rows, output, None)
+    }
+
+    fn spawn_with_shell(
+        &self,
+        root: &ProjectRootAuthority,
+        columns: u16,
+        rows: u16,
+        output: TerminalOutputBuffer,
+        shell_override: Option<&str>,
+    ) -> Result<Box<dyn TerminalProcess>, TerminalSpawnFailure> {
         root.revalidate().map_err(|_| TerminalError::InvalidScope)?;
-        let shell = std::env::var_os("ComSpec").ok_or(TerminalError::Backend)?;
-        let shell = Path::new(&shell)
-            .canonicalize()
-            .map_err(|_| TerminalError::Backend)?;
-        if !shell.is_absolute() || !shell.is_file() {
-            return Err(TerminalError::Backend.into());
-        }
-        let shell = checked_cmd_local_dos_path(&shell)?;
+        let shell = resolve_windows_shell(shell_override)?;
         let cwd = checked_cmd_local_dos_path(root.as_path())?;
         let shell_wide = wide(&shell);
         let root_wide = wide(&cwd);

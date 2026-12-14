@@ -103,6 +103,76 @@ pub(super) fn checked_cmd_local_dos_path(path: &Path) -> Result<PathBuf, Termina
     Ok(dos_path)
 }
 
+fn validated_shell_path(candidate: &Path) -> Option<PathBuf> {
+    let canonical = candidate.canonicalize().ok()?;
+    if !canonical.is_absolute() || !canonical.is_file() {
+        return None;
+    }
+    checked_cmd_local_dos_path(&canonical).ok()
+}
+
+fn default_windows_powershell() -> Option<PathBuf> {
+    let root = std::env::var_os("SystemRoot").or_else(|| std::env::var_os("windir"))?;
+    let candidate = PathBuf::from(root)
+        .join("System32")
+        .join("WindowsPowerShell")
+        .join("v1.0")
+        .join("powershell.exe");
+    validated_shell_path(&candidate)
+}
+
+fn find_pwsh_on_host() -> Option<PathBuf> {
+    for base_var in ["ProgramW6432", "ProgramFiles"] {
+        if let Some(base) = std::env::var_os(base_var) {
+            let candidate = PathBuf::from(base)
+                .join("PowerShell")
+                .join("7")
+                .join("pwsh.exe");
+            if let Some(found) = validated_shell_path(&candidate) {
+                return Some(found);
+            }
+        }
+    }
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            let candidate = dir.join("pwsh.exe");
+            if let Some(found) = validated_shell_path(&candidate) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+fn default_comspec() -> Option<PathBuf> {
+    let comspec = std::env::var_os("ComSpec")?;
+    validated_shell_path(Path::new(&comspec))
+}
+
+/// Resolves the Windows ConPTY shell: honors an explicit user setting (`powershell`, `pwsh`,
+/// `cmd`, or a verified local executable path) and defaults to Windows PowerShell (`powershell.exe`)
+/// with `ComSpec` fallback (`T4`).
+pub(super) fn resolve_windows_shell(
+    shell_override: Option<&str>,
+) -> Result<PathBuf, TerminalError> {
+    if let Some(raw) = shell_override.map(str::trim).filter(|s| !s.is_empty()) {
+        let lower = raw.to_ascii_lowercase();
+        let resolved = match lower.as_str() {
+            "auto" | "default" => None,
+            "powershell" | "powershell.exe" => default_windows_powershell(),
+            "pwsh" | "pwsh.exe" => find_pwsh_on_host().or_else(default_windows_powershell),
+            "cmd" | "cmd.exe" => default_comspec(),
+            _ => validated_shell_path(Path::new(raw)),
+        };
+        if let Some(path) = resolved {
+            return Ok(path);
+        }
+    }
+    default_windows_powershell()
+        .or_else(default_comspec)
+        .ok_or(TerminalError::Backend)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

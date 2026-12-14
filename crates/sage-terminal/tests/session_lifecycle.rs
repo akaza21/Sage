@@ -73,6 +73,14 @@ async fn real_pty_lifecycle_env_allowlist_and_descendant_containment() {
         .await
         .unwrap();
     assert!(!c.shell_path.is_empty() && port.active_session_count().unwrap() == 1);
+    #[cfg(windows)]
+    assert!(
+        c.shell_path
+            .to_ascii_lowercase()
+            .ends_with("powershell.exe"),
+        "Windows default shell must be PowerShell, got {}",
+        c.shell_path
+    );
     port.resize(&auth, &scope, c.handle, 100, 32).await.unwrap();
 
     assert!(
@@ -81,7 +89,7 @@ async fn real_pty_lifecycle_env_allowlist_and_descendant_containment() {
     );
     let env_file = temp.path().join("child.env");
     let env_cmd = if cfg!(windows) {
-        "set > child.env & echo ENV_%NoDefaultCurrentDirectoryInExePath%_DONE\r\n"
+        "Get-ChildItem Env: | ForEach-Object { \"$($_.Name)=$($_.Value)\" } | Set-Content child.env; Write-Output \"ENV_$($env:NoDefaultCurrentDirectoryInExePath)_DONE\"\r\n"
     } else {
         "env > child.env && printf 'ENV_%s_DONE\\n' 1\n"
     };
@@ -119,7 +127,7 @@ async fn real_pty_lifecycle_env_allowlist_and_descendant_containment() {
 
     let pid_file = temp.path().join("child.pid");
     let spawn_cmd = if cfg!(windows) {
-        "start /b powershell -NoProfile -Command \"$PID | Set-Content child.pid; Start-Sleep 30\"\r\n"
+        "Start-Process powershell -NoNewWindow -ArgumentList '-NoProfile','-Command','$PID | Set-Content child.pid; Start-Sleep 30'\r\n"
     } else {
         "sh -c 'trap \"\" HUP; sleep 60 & echo $! > child.pid'\n"
     };
@@ -151,8 +159,17 @@ async fn real_pty_lifecycle_env_allowlist_and_descendant_containment() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 
-    // Clean exit path reports Ended on subsequent input.
-    let c2 = port.create(&auth, &scope, 80, 24, None).await.unwrap();
+    // Clean exit path reports Ended on subsequent input, and shell override is honored.
+    let c2 = port
+        .create_with_shell(&auth, &scope, 80, 24, None, Some("cmd"))
+        .await
+        .unwrap();
+    #[cfg(windows)]
+    assert!(
+        c2.shell_path.to_ascii_lowercase().ends_with("cmd.exe"),
+        "explicit cmd override must resolve to cmd.exe, got {}",
+        c2.shell_path
+    );
     port.write_input(
         &auth,
         &scope,

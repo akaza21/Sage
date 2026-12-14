@@ -323,8 +323,7 @@ pub(super) fn render_surfaces_and_host(
                 .on_click(move |_, _, cx| {
                     term_st.update(cx, |s, cx| {
                         s.dismiss_overview_for_active_turn(cx);
-                        s.terminal_open = !s.terminal_open;
-                        cx.notify();
+                        s.open_terminal_surface(cx);
                     });
                 })
                 .child(

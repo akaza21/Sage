@@ -225,6 +225,7 @@ pub(super) fn spawn_pty(
     scope: TerminalScope,
     cols: u16,
     rows: u16,
+    shell_override: Option<String>,
 ) -> mpsc::Receiver<Result<SpawnedSession, String>> {
     let cols = cols.clamp(1, MAX_COLUMNS);
     let rows = rows.clamp(1, MAX_ROWS);
@@ -236,7 +237,7 @@ pub(super) fn spawn_pty(
         };
         let created = match runtime
             .terminals()
-            .create(&auth, &scope, cols, rows, None)
+            .create_with_shell(&auth, &scope, cols, rows, None, shell_override.as_deref())
             .await
         {
             Ok(created) => created,

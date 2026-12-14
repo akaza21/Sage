@@ -1,11 +1,18 @@
-//! Razor-thin `32px` `sage-ui-refresh` header bar for `TerminalDock`.
+//! Clean header bar for the Editor-mode bottom terminal dock (`T4`).
+//!
+//! Renders terminal tabs (terminal glyph + live shell title + hover close `x`), `+` immediately
+//! after the last tab, optional other-projects menu when background terminals exist, and a close
+//! icon button. Copy/Paste/Select all/Clear live in the right-click context menu (`menu.rs`).
 
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
+    px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{Disableable as _, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
+use gpui_component::{
+    Disableable as _, Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex,
+};
 
 use crate::theme::SagePalette;
 
@@ -13,17 +20,15 @@ use super::TerminalDock;
 use super::authority::HOME_TERMINAL_PROJECT_ID;
 use super::registry::TerminalCapacityError;
 
-const HEADER_HEIGHT: f32 = 32.0;
+const HEADER_HEIGHT: f32 = 36.0;
 
 pub(super) fn render_header(
     dock: &TerminalDock,
     palette: SagePalette,
-    focused: bool,
     cx: &mut Context<TerminalDock>,
 ) -> impl IntoElement {
     let state = dock.state.clone();
     let active_project = dock.active_project_key();
-    let has_session = dock.active_tab().is_some();
     let spawn_capacity = dock.registry.can_spawn_for(&active_project);
 
     h_flex()
@@ -44,70 +49,19 @@ pub(super) fn render_header(
             cx,
         ))
         .child(
-            h_flex()
-                .items_center()
-                .gap(px(4.0))
-                .flex_shrink_0()
-                .child(render_direct_vt_badge(palette, focused, cx))
-                .child(
-                    action_button(
-                        "term-copy",
-                        "Copy",
-                        has_session,
-                        "Copy output (Ctrl+Shift+C)",
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| this.copy_visible_output(cx))),
-                )
-                .child(
-                    action_button(
-                        "term-paste",
-                        "Paste",
-                        has_session,
-                        "Paste (Ctrl+V / Shift+Insert)",
-                    )
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.paste_clipboard(cx);
-                        window.focus(&this.focus_handle, cx);
-                    })),
-                )
-                .child(
-                    action_button("term-clear", "Clear", has_session, "Clear terminal").on_click(
-                        cx.listener(|this, _, window, cx| {
-                            this.clear_active(cx);
-                            window.focus(&this.focus_handle, cx);
-                        }),
-                    ),
-                )
-                .child(
-                    Button::new("term-close-dock")
-                        .ghost()
-                        .xsmall()
-                        .compact()
-                        .icon(IconName::Close)
-                        .tooltip("Close Terminal (Ctrl+`)")
-                        .on_click(move |_, _, cx| {
-                            state.update(cx, |s, cx| {
-                                s.terminal_open = false;
-                                cx.notify();
-                            });
-                        }),
-                ),
+            Button::new("term-close-dock")
+                .ghost()
+                .xsmall()
+                .compact()
+                .icon(IconName::Close)
+                .tooltip("Close Terminal (Ctrl+`)")
+                .on_click(move |_, _, cx| {
+                    state.update(cx, |s, cx| {
+                        s.terminal_open = false;
+                        cx.notify();
+                    });
+                }),
         )
-}
-
-fn action_button(
-    id: &'static str,
-    label: &'static str,
-    enabled: bool,
-    tip: &'static str,
-) -> Button {
-    Button::new(id)
-        .ghost()
-        .xsmall()
-        .compact()
-        .label(label)
-        .disabled(!enabled)
-        .tooltip(tip)
 }
 
 fn render_tab_strip(
@@ -124,7 +78,7 @@ fn render_tab_strip(
     let global_full = matches!(spawn_capacity, Err(TerminalCapacityError::GlobalLimit));
     let can_click_add = can_add_tab || (global_full && other_count > 0);
     let add_tooltip = match spawn_capacity {
-        Ok(()) => "New Terminal Tab",
+        Ok(()) => "New Terminal",
         Err(cap) => cap.message(),
     };
     let menu_open = dock.other_projects_menu_open;
@@ -138,21 +92,28 @@ fn render_tab_strip(
         .children(visible_tabs.into_iter().map(|(tab_id, is_pending)| {
             let active = active_tab_id == Some(tab_id);
             let label = if is_pending {
-                format!("Starting #{tab_id}...")
+                "Starting...".to_owned()
             } else {
                 dock.sessions
                     .get(&tab_id)
-                    .map(|t| t.label.clone())
-                    .unwrap_or_else(|| format!("shell #{tab_id}"))
+                    .map(|t| t.display_label().to_owned())
+                    .unwrap_or_else(|| "Terminal".to_owned())
             };
+            let fg = if active {
+                palette.text_primary
+            } else {
+                palette.text_muted
+            };
+            let group_name = SharedString::from(format!("grp-term-tab-{tab_id}"));
             h_flex()
                 .id(("term-tab", tab_id))
+                .group(group_name.clone())
                 .items_center()
-                .gap(px(4.0))
-                .h(px(22.0))
+                .gap(px(5.0))
+                .h(px(28.0))
                 .px(px(7.0))
-                .rounded(px(6.0))
-                .text_size(px(11.5))
+                .rounded(px(7.0))
+                .text_size(px(12.0))
                 .cursor_pointer()
                 .flex_shrink_0()
                 .when(active, |this| {
@@ -167,17 +128,35 @@ fn render_tab_strip(
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.select_tab(tab_id, window, cx);
                 }))
-                .child(label)
                 .child(
-                    Button::new(("term-tab-close", tab_id))
-                        .ghost()
-                        .xsmall()
-                        .compact()
-                        .icon(IconName::Close)
+                    Icon::new(IconName::SquareTerminal)
+                        .size(px(13.0))
+                        .flex_shrink_0()
+                        .text_color(fg),
+                )
+                .child(div().max_w(px(160.0)).truncate().child(label))
+                .child(
+                    div()
+                        .id(("term-tab-close", tab_id))
+                        .size(px(16.0))
+                        .rounded(px(4.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .when(!active, |d| {
+                            d.invisible().group_hover(group_name, |s| s.visible())
+                        })
+                        .hover(|h| h.bg(palette.fill_soft))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.close_tab(tab_id, cx);
-                        })),
+                        }))
+                        .child(
+                            Icon::new(IconName::Close)
+                                .size(px(10.0))
+                                .text_color(palette.text_muted),
+                        ),
                 )
         }))
         .child(
@@ -258,12 +237,12 @@ pub(super) fn render_other_projects_popover(
                 .unwrap_or_else(|| pid.clone())
         };
         let shell_label = if is_pending {
-            format!("Starting #{tab_id}...")
+            "Starting...".to_owned()
         } else {
             dock.sessions
                 .get(&tab_id)
-                .map(|t| t.label.clone())
-                .unwrap_or_else(|| format!("shell #{tab_id}"))
+                .map(|t| t.display_label().to_owned())
+                .unwrap_or_else(|| "Terminal".to_owned())
         };
         let status = if ended { " · exited" } else { "" };
         list = list.child(
@@ -341,44 +320,4 @@ pub(super) fn render_other_projects_popover(
             .child(list)
             .into_any_element(),
     )
-}
-
-fn render_direct_vt_badge(
-    palette: SagePalette,
-    focused: bool,
-    cx: &mut Context<TerminalDock>,
-) -> impl IntoElement {
-    let dot_color = if focused {
-        palette.accent
-    } else {
-        palette.text_dim
-    };
-    let text_color = if focused {
-        palette.text_secondary
-    } else {
-        palette.text_muted
-    };
-
-    h_flex()
-        .id("term-direct-vt-badge")
-        .items_center()
-        .gap(px(5.0))
-        .h(px(20.0))
-        .px(px(7.0))
-        .rounded(px(999.0))
-        .bg(palette.subcard)
-        .border_1()
-        .border_color(palette.hairline)
-        .cursor_pointer()
-        .on_click(cx.listener(|this, _, window, cx| {
-            window.focus(&this.focus_handle, cx);
-            cx.notify();
-        }))
-        .child(div().size(px(6.0)).rounded(px(999.0)).bg(dot_color))
-        .child(
-            div()
-                .text_size(px(11.0))
-                .text_color(text_color)
-                .child("Direct VT"),
-        )
 }

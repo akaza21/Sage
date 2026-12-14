@@ -169,14 +169,14 @@ impl WorkbenchState {
         cx.notify();
     }
 
-    /// Opens Sage's integrated Terminal dock and queues a command (e.g. `agy login` / `codex login`).
+    /// Opens Sage's integrated terminal (right-pane tab in Agent mode, bottom dock in Editor mode)
+    /// and queues a command (e.g. `agy login` / `codex login`).
     pub fn run_command_in_terminal(
         &mut self,
         command: String,
         hint: String,
         cx: &mut Context<Self>,
     ) {
-        self.terminal_open = true;
         self.pending_terminal_command = Some(PendingTerminalCommand {
             command: command.clone(),
             hint: hint.clone(),
@@ -189,7 +189,7 @@ impl WorkbenchState {
             format!("Running `{command}` in Terminal. {hint}")
         };
         self.push_toast(msg, false);
-        cx.notify();
+        self.open_terminal_surface(cx);
     }
 
     /// Initiates interactive sign-in for `harness_id` (native ACP auth or integrated terminal login).

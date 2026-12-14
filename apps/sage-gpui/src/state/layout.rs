@@ -292,6 +292,39 @@ impl WorkbenchState {
         self.open_right_pane_lens(super::RightPaneLens::Artifacts, cx);
     }
 
+    /// Opens or focuses the terminal surface (`T4`): right-pane Terminal tab in Agent mode,
+    /// bottom dock in Editor mode.
+    pub fn open_terminal_surface(&mut self, cx: &mut Context<Self>) {
+        match self.window_mode {
+            WorkbenchWindowMode::Agent => {
+                self.open_right_pane_lens(super::RightPaneLens::Terminal, cx);
+            }
+            WorkbenchWindowMode::Editor => {
+                self.terminal_open = true;
+                cx.notify();
+            }
+        }
+    }
+
+    /// Toggles the terminal surface (`Ctrl+J` / `Ctrl+\``): opens/focuses the right-pane Terminal
+    /// tab in Agent mode (hiding the right pane if already showing Terminal), or toggles the
+    /// bottom dock in Editor mode (`T4`).
+    pub fn toggle_terminal(&mut self, cx: &mut Context<Self>) {
+        match self.window_mode {
+            WorkbenchWindowMode::Agent => {
+                if self.right_pane_open && self.right_pane_lens == super::RightPaneLens::Terminal {
+                    self.set_right_pane(false, false, cx);
+                } else {
+                    self.open_right_pane_lens(super::RightPaneLens::Terminal, cx);
+                }
+            }
+            WorkbenchWindowMode::Editor => {
+                self.terminal_open = !self.terminal_open;
+                cx.notify();
+            }
+        }
+    }
+
     pub fn persist_layout(&self) {
         let layout = WorkbenchLayout {
             editor_tool_rail_width: f64::from(clamp_bounds(

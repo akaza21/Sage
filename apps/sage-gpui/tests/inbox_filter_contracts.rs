@@ -161,7 +161,10 @@ fn agent_sidebar_renders_all_inbox_modes_branch_pills_and_archived_search(cx: &m
         cx.notify();
     });
 
-    let window = cx.add_window(|window, cx| AgentView::new(state.clone(), window, cx));
+    let window = cx.add_window(|window, cx| {
+        let dock = cx.new(|cx| sage_gpui::terminal::TerminalDock::new(state.clone(), window, cx));
+        AgentView::new(state.clone(), dock, window, cx)
+    });
     let mut vcx = VisualTestContext::from_window(window.into(), cx);
     vcx.run_until_parked();
 

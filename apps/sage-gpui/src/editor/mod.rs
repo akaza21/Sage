@@ -55,6 +55,7 @@ use crate::shell::splitter::{
     SPLITTER_WIDTH_PX, SplitterDrag, SplitterKind, render_vertical_splitter_with_click,
 };
 use crate::state::WorkbenchState;
+use crate::terminal::TerminalDock;
 
 use self::code_tab::CodeTabView;
 pub use self::code_tab::format_line_ending_label;
@@ -82,9 +83,16 @@ pub fn collect_chat_artifact_summaries(
         .collect()
 }
 
+const DEFAULT_EDITOR_TERMINAL_HEIGHT: f32 = 240.0;
+const MIN_EDITOR_TERMINAL_HEIGHT: f32 = 100.0;
+
+#[derive(Clone, Copy)]
+struct TerminalHeightDrag;
+
 pub struct EditorView {
     pub state: Entity<WorkbenchState>,
     rail: Entity<EditorRail>,
+    terminal_dock: Entity<TerminalDock>,
     review_popover: Entity<ReviewPopover>,
     code_tabs: HashMap<String, (Entity<CodeTabView>, Subscription)>,
     image_tabs: HashMap<String, Entity<ImageTabView>>,
@@ -96,11 +104,17 @@ pub struct EditorView {
     pending_diff_scope: Option<(String, Option<GitDiffScope>)>,
     active_line_col: (usize, usize),
     drag_rail_width: Option<f32>,
+    terminal_height: f32,
     _subs: Vec<Subscription>,
 }
 
 impl EditorView {
-    pub fn new(state: Entity<WorkbenchState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        state: Entity<WorkbenchState>,
+        terminal_dock: Entity<TerminalDock>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let rail = cx.new(|cx| EditorRail::new(state.clone(), window, cx));
         let review_popover = cx.new(|cx| ReviewPopover::new(state.clone(), window, cx));
         let state_sub = cx.observe(&state, |this, _, cx| {
@@ -142,6 +156,7 @@ impl EditorView {
         Self {
             state,
             rail,
+            terminal_dock,
             review_popover,
             code_tabs: HashMap::new(),
             image_tabs: HashMap::new(),
@@ -153,6 +168,7 @@ impl EditorView {
             pending_diff_scope: None,
             active_line_col: (1, 1),
             drag_rail_width: None,
+            terminal_height: DEFAULT_EDITOR_TERMINAL_HEIGHT,
             _subs: vec![state_sub, rail_sub],
         }
     }
@@ -231,7 +247,7 @@ impl Render for EditorView {
         if self.drag_rail_width.is_some() && !cx.has_active_drag() {
             self.finish_rail_drag(cx);
         }
-        let (palette, tabs, active_id, popover_mode, show_status, sidebar_collapsed) = {
+        let (palette, tabs, active_id, popover_mode, show_status, sidebar_collapsed, terminal_open) = {
             let st = self.state.read(cx);
             let mode = st
                 .editor_review
@@ -246,6 +262,7 @@ impl Render for EditorView {
                 mode,
                 st.show_editor_status_bar,
                 st.sidebar_collapsed,
+                st.terminal_open,
             )
         };
 
@@ -277,6 +294,12 @@ impl Render for EditorView {
             EditorChatPopoverMode::Floating | EditorChatPopoverMode::Pill
         );
 
+        let viewport_h = f32::from(window.viewport_size().height);
+        let max_term_h = (viewport_h * 0.6).max(MIN_EDITOR_TERMINAL_HEIGHT);
+        let term_h = self
+            .terminal_height
+            .clamp(MIN_EDITOR_TERMINAL_HEIGHT, max_term_h);
+
         let center_canvas = v_flex()
             .flex_1()
             .min_w_0()
@@ -285,10 +308,44 @@ impl Render for EditorView {
             .border_l_1()
             .border_color(palette.hairline)
             .overflow_hidden()
+            .on_drag_move::<TerminalHeightDrag>(cx.listener(
+                move |this, event: &DragMoveEvent<TerminalHeightDrag>, window, cx| {
+                    let bottom_y = f32::from(event.bounds.origin.y + event.bounds.size.height);
+                    let status_h = if show_status { 24.0 } else { 0.0 };
+                    let raw = bottom_y - status_h - f32::from(event.event.position.y);
+                    let max_h = (f32::from(window.viewport_size().height) * 0.6)
+                        .max(MIN_EDITOR_TERMINAL_HEIGHT);
+                    let clamped = raw.round().clamp(MIN_EDITOR_TERMINAL_HEIGHT, max_h);
+                    if (this.terminal_height - clamped).abs() >= 1.0 {
+                        this.terminal_height = clamped;
+                        cx.notify();
+                    }
+                },
+            ))
             .when_some(review_bar, |this, bar| this.child(bar))
             .child(tab_strip)
             .when_some(confirm_banner, |this, banner| this.child(banner))
             .child(div().flex_1().min_h_0().w_full().child(body))
+            .when(terminal_open, |this| {
+                this.child(
+                    div()
+                        .id("editor-terminal-resize-handle")
+                        .h(gpui::px(5.0))
+                        .w_full()
+                        .flex_shrink_0()
+                        .cursor_row_resize()
+                        .hover(|s| s.bg(palette.accent.opacity(0.35)))
+                        .on_drag(TerminalHeightDrag, |_, _, _, cx| cx.new(|_| gpui::Empty)),
+                )
+                .child(
+                    div()
+                        .h(gpui::px(term_h))
+                        .w_full()
+                        .flex_shrink_0()
+                        .overflow_hidden()
+                        .child(self.terminal_dock.clone()),
+                )
+            })
             .when_some(status, |this, bar| this.child(bar));
 
         let viewport_w = f32::from(window.viewport_size().width);

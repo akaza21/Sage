@@ -132,6 +132,7 @@ pub enum RightPaneLens {
     File,
     Preview,
     Artifacts,
+    Terminal,
     NewTab,
 }
 

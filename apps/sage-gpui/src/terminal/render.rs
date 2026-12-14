@@ -1,4 +1,5 @@
-//! GPU grid viewport, block/outline cursor, and resize observer for `TerminalDock`.
+//! GPU terminal viewport, block/outline cursor, selection, resize observer, paste guard, and
+//! context menu for `TerminalDock` (`T2`, `T3`, `T4`, `T5`).
 
 use gpui::{
     Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
@@ -6,42 +7,57 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::v_flex;
+use sage_domain::chat::WorkbenchWindowMode;
 use sage_terminal::{MAX_COLUMNS, MAX_ROWS};
 
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 
-use super::TerminalDock;
 use super::ansi::{VisibleCursor, extract_viewport};
 use super::header::{render_header, render_other_projects_popover};
+use super::menu::{render_context_menu, render_paste_guard_bar};
 use super::session::TerminalTab;
+use super::{TerminalDock, ViewportGeometry};
 
-pub(super) const TERMINAL_LINE_HEIGHT: f32 = 17.0;
+pub(super) const TERMINAL_LINE_HEIGHT: f32 = 18.0;
+pub(super) const VIEWPORT_PAD_X: f32 = 12.0;
+pub(super) const VIEWPORT_PAD_Y: f32 = 10.0;
 
-const TERMINAL_FONT_SIZE: f32 = 12.0;
-const VIEWPORT_PAD_X: f32 = 10.0;
-const VIEWPORT_PAD_Y: f32 = 6.0;
-const FALLBACK_CELL_WIDTH: f32 = 7.2;
+const TERMINAL_FONT_SIZE: f32 = 12.5;
+const FALLBACK_CELL_WIDTH: f32 = 7.5;
 
 pub(super) fn render_dock(
     dock: &TerminalDock,
     window: &mut Window,
     cx: &mut Context<TerminalDock>,
 ) -> impl IntoElement {
-    let palette = dock.state.read(cx).palette();
+    let (palette, embedded) = {
+        let s = dock.state.read(cx);
+        (s.palette(), s.window_mode == WorkbenchWindowMode::Agent)
+    };
     let focused = dock.focus_handle.is_focused(window);
     let cell_width = measure_cell_width(window);
+    dock.sync_listener_metrics(palette.is_dark, cell_width);
 
     let other_popover = render_other_projects_popover(dock, palette, cx);
+    let paste_bar = dock
+        .pending_paste
+        .as_deref()
+        .map(|text| render_paste_guard_bar(text, palette, cx));
 
-    v_flex()
+    let mut root = v_flex()
         .relative()
         .size_full()
-        .rounded(px(10.0))
         .bg(palette.card)
-        .border_1()
-        .border_color(palette.hairline)
-        .overflow_hidden()
-        .child(render_header(dock, palette, focused, cx))
+        .overflow_hidden();
+
+    if !embedded {
+        root = root
+            .border_t_1()
+            .border_color(palette.hairline)
+            .child(render_header(dock, palette, cx));
+    }
+
+    root.when_some(paste_bar, |el, bar| el.child(bar))
         .child(render_viewport(dock, palette, focused, cell_width, cx))
         .when_some(other_popover, |dock_el, pop| dock_el.child(pop))
 }
@@ -74,28 +90,27 @@ fn render_viewport(
 ) -> impl IntoElement {
     let body = if let Some(tab) = dock.active_tab() {
         render_grid(tab, palette, focused, cell_width, cx).into_any_element()
-    } else if dock.active_is_pending() {
-        div()
-            .p_3()
-            .text_xs()
-            .text_color(palette.text_muted)
-            .child("Starting shell...")
-            .into_any_element()
     } else {
         let note = dock
             .status_note
             .clone()
-            .unwrap_or_else(|| "Click + to start a terminal session.".to_owned());
+            .unwrap_or_else(|| "Starting shell...".to_owned());
         div()
-            .p_3()
-            .text_xs()
+            .px(px(VIEWPORT_PAD_X))
+            .py(px(VIEWPORT_PAD_Y))
+            .font_family(MONO_FONT_FAMILY)
+            .text_size(px(TERMINAL_FONT_SIZE))
             .text_color(palette.text_muted)
             .child(note)
             .into_any_element()
     };
 
+    let ctx_menu = dock
+        .context_menu_pos
+        .map(|pos| render_context_menu(dock, pos, palette, cx));
+
     div()
-        .id("terminal-direct-vt-viewport")
+        .id("terminal-viewport")
         .flex_1()
         .min_h_0()
         .w_full()
@@ -105,18 +120,21 @@ fn render_viewport(
         .cursor_text()
         .track_focus(&dock.focus_handle)
         .key_context("Terminal")
+        .on_mouse_down(MouseButton::Left, cx.listener(TerminalDock::on_mouse_down))
+        .on_mouse_down(MouseButton::Right, cx.listener(TerminalDock::on_mouse_down))
         .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, _, window, cx| {
-                this.other_projects_menu_open = false;
-                window.focus(&this.focus_handle, cx);
-                cx.notify();
-            }),
+            MouseButton::Middle,
+            cx.listener(TerminalDock::on_mouse_down),
         )
+        .on_mouse_move(cx.listener(TerminalDock::on_mouse_move))
+        .on_mouse_up(MouseButton::Left, cx.listener(TerminalDock::on_mouse_up))
+        .on_mouse_up(MouseButton::Right, cx.listener(TerminalDock::on_mouse_up))
+        .on_mouse_up(MouseButton::Middle, cx.listener(TerminalDock::on_mouse_up))
         .on_key_down(cx.listener(TerminalDock::on_key_down))
         .on_scroll(cx.listener(TerminalDock::on_scroll))
         .child(render_resize_observer(dock, cell_width, cx))
         .child(body)
+        .when_some(ctx_menu, |vp, menu| vp.child(menu))
 }
 
 fn render_resize_observer(
@@ -125,10 +143,16 @@ fn render_resize_observer(
     cx: &mut Context<TerminalDock>,
 ) -> impl IntoElement {
     let weak = cx.weak_entity();
+    let geom = dock.viewport_geom.clone();
     let (current_cols, current_rows) = (dock.viewport_cols, dock.viewport_rows);
 
     canvas(
         move |bounds, _window, cx| {
+            geom.set(ViewportGeometry {
+                origin: bounds.origin,
+                size: bounds.size,
+                cell_width,
+            });
             let width = f32::from(bounds.size.width);
             let height = f32::from(bounds.size.height);
             if width < 32.0 || height < 24.0 {

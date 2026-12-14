@@ -33,14 +33,14 @@ mod workbench_actions;
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     MouseButton, ParentElement as _, Render, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, px,
+    prelude::FluentBuilder as _,
 };
 use gpui_component::v_flex;
 use sage_domain::chat::WorkbenchWindowMode;
 
 use crate::agent::AgentView;
 use crate::editor::EditorView;
-use crate::state::{ActiveOverlay, WorkbenchState};
+use crate::state::{ActiveOverlay, RightPaneLens, WorkbenchState};
 use crate::terminal::TerminalDock;
 use crate::theme::UI_FONT_FAMILY;
 
@@ -62,7 +62,12 @@ pub(crate) use self::overview::render_overview_popover;
 use self::shell_sig::ShellRenderSig;
 pub use self::titlebar_parts::display_chat_title;
 
-const TERMINAL_DOCK_HEIGHT: f32 = 240.0;
+fn focus_tracks_terminal_open(s: &WorkbenchState) -> bool {
+    s.terminal_open
+        || (s.window_mode == WorkbenchWindowMode::Agent
+            && s.right_pane_open
+            && s.right_pane_lens == RightPaneLens::Terminal)
+}
 
 pub struct WorkbenchView {
     pub(super) state: Entity<WorkbenchState>,
@@ -92,7 +97,7 @@ pub struct WorkbenchView {
 impl WorkbenchView {
     pub fn new(state: Entity<WorkbenchState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let initial = state.read(cx);
-        let was_terminal_open = initial.terminal_open;
+        let was_terminal_open = focus_tracks_terminal_open(initial);
         let was_chat_find_open = initial.chat_find_open;
         let was_lightbox_open = initial.lightbox.is_some();
         let last_overlay = initial.overlay;
@@ -136,7 +141,7 @@ impl WorkbenchView {
                 let snap = state.read(cx);
                 (
                     snap.overlay,
-                    snap.terminal_open,
+                    focus_tracks_terminal_open(snap),
                     snap.chat_find_open,
                     snap.lightbox.is_some(),
                     snap.window_mode,
@@ -247,9 +252,11 @@ impl WorkbenchView {
                 cx.notify();
             }
         });
-        let agent_view = cx.new(|cx| AgentView::new(state.clone(), window, cx));
-        let editor_view = cx.new(|cx| EditorView::new(state.clone(), window, cx));
         let terminal_dock = cx.new(|cx| TerminalDock::new(state.clone(), window, cx));
+        let agent_view =
+            cx.new(|cx| AgentView::new(state.clone(), terminal_dock.clone(), window, cx));
+        let editor_view =
+            cx.new(|cx| EditorView::new(state.clone(), terminal_dock.clone(), window, cx));
         let overlay_host = cx.new(|cx| OverlayHost::new(state.clone(), window, cx));
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
@@ -312,7 +319,6 @@ impl Render for WorkbenchView {
         let snap = self.state.read(cx);
         let palette = snap.palette();
         let mode = snap.window_mode;
-        let terminal_open = snap.terminal_open;
         let show_overlay_layer = snap.overlay.is_some()
             || snap.lightbox.is_some()
             || !snap.toasts.is_empty()
@@ -371,10 +377,7 @@ impl Render for WorkbenchView {
                 });
             }))
             .on_action(cx.listener(|this, _: &ToggleTerminal, _, cx| {
-                this.state.update(cx, |s, cx| {
-                    s.terminal_open = !s.terminal_open;
-                    cx.notify();
-                });
+                this.state.update(cx, |s, cx| s.toggle_terminal(cx));
             }))
             .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
                 this.state.update(cx, |s, cx| s.open_settings(cx))
@@ -404,17 +407,6 @@ impl Render for WorkbenchView {
                         WorkbenchWindowMode::Editor => self.editor_view.clone().into_any_element(),
                     }),
             )
-            .when(terminal_open, |this| {
-                this.child(
-                    div()
-                        .h(px(TERMINAL_DOCK_HEIGHT))
-                        .w_full()
-                        .flex_shrink_0()
-                        .px(px(8.0))
-                        .pb(px(8.0))
-                        .child(self.terminal_dock.clone()),
-                )
-            })
             .when(show_overlay_layer, |this| {
                 this.child(div().absolute().inset_0().child(self.overlay_host.clone()))
             })

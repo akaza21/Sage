@@ -3,9 +3,8 @@
 use std::ops::Range;
 
 use alacritty_terminal::Term;
-use alacritty_terminal::event::VoidListener;
 use alacritty_terminal::grid::Dimensions;
-use alacritty_terminal::index::{Column, Line};
+use alacritty_terminal::index::{Column, Line, Point};
 use alacritty_terminal::term::TermMode;
 use alacritty_terminal::term::cell::{Cell, Flags as CellFlags};
 use alacritty_terminal::vte::ansi::{Color as AnsiColor, NamedColor, Rgb as AnsiRgb};
@@ -15,14 +14,16 @@ use gpui::{
 
 use crate::theme::SagePalette;
 
-/// Strictly bounded scrollback history per `AGENTS.md` (`<= 5,000` lines).
+use super::events::TerminalEventListener;
+
+/// Strictly bounded scrollback history per `AGENTS.md`.
 pub(super) const SCROLLBACK_HISTORY: usize = 2_000;
 
-const DARK_ANSI: [u32; 16] = [
+pub(super) const DARK_ANSI: [u32; 16] = [
     0x4b4e57, 0xef6d67, 0x7aae66, 0xe5c07b, 0x4c9df3, 0xc678dd, 0x56b6c2, 0xdcdbd4, 0x6c6b65,
     0xff8a80, 0x98cf84, 0xf3c949, 0x75b4f7, 0xd2a8ff, 0x76e3ea, 0xeeede6,
 ];
-const LIGHT_ANSI: [u32; 16] = [
+pub(super) const LIGHT_ANSI: [u32; 16] = [
     0x1f2328, 0xb82e2b, 0x256d34, 0x9a6700, 0x2563eb, 0x8250df, 0x1b7c83, 0x57606a, 0x5c606a,
     0xd1242f, 0x116329, 0x7d4e00, 0x1d4ed8, 0x6639ba, 0x136a70, 0x111114,
 ];
@@ -63,7 +64,7 @@ pub(super) struct TerminalSnapshot {
 }
 
 pub(super) fn extract_viewport(
-    term: &Term<VoidListener>,
+    term: &Term<TerminalEventListener>,
     palette: SagePalette,
     focused: bool,
 ) -> TerminalSnapshot {
@@ -72,6 +73,7 @@ pub(super) fn extract_viewport(
     let screen_lines = grid.screen_lines();
     let display_offset = grid.display_offset();
     let topmost = grid.topmost_line().0;
+    let selection_range = term.selection.as_ref().and_then(|sel| sel.to_range(term));
 
     let cursor_point = grid.cursor.point;
     let cursor_screen_row = cursor_point.line.0 + display_offset as i32;
@@ -93,11 +95,15 @@ pub(super) fn extract_viewport(
             rows.push((String::new(), Vec::new()));
             continue;
         }
-        let row = &grid[Line(line_num)];
+        let line = Line(line_num);
+        let row = &grid[line];
         let cursor_col = cursor.filter(|c| c.row == row_idx).map(|c| c.col);
         let mut last_col = (0..cols)
             .rev()
-            .find(|&c| cell_has_visual_content(&row[Column(c)]))
+            .find(|&c| {
+                cell_has_visual_content(&row[Column(c)])
+                    || selection_range.is_some_and(|r| r.contains(Point::new(line, Column(c))))
+            })
             .map_or(0, |c| c + 1);
         if focused && let Some(col) = cursor_col {
             last_col = last_col.max((col + 1).min(cols));
@@ -113,7 +119,9 @@ pub(super) fn extract_viewport(
                 continue;
             }
             let is_focused_cursor = focused && cursor_col == Some(col);
-            let style = cell_highlight_style(cell, palette, is_focused_cursor);
+            let is_selected =
+                selection_range.is_some_and(|r| r.contains(Point::new(line, Column(col))));
+            let style = cell_highlight_style(cell, palette, is_focused_cursor, is_selected);
             let pos = text.len();
 
             match active_run {
@@ -142,7 +150,7 @@ pub(super) fn extract_viewport(
     }
 }
 
-pub(super) fn extract_visible_text(term: &Term<VoidListener>) -> String {
+pub(super) fn extract_visible_text(term: &Term<TerminalEventListener>) -> String {
     let grid = term.grid();
     let cols = grid.columns();
     let screen_lines = grid.screen_lines();
@@ -185,6 +193,7 @@ fn cell_highlight_style(
     cell: &Cell,
     palette: SagePalette,
     is_focused_cursor: bool,
+    is_selected: bool,
 ) -> HighlightStyle {
     let flags = cell.flags;
     let mut fg = resolve_ansi_color(cell.fg, palette, false);
@@ -198,6 +207,10 @@ fn cell_highlight_style(
     }
     if flags.contains(CellFlags::HIDDEN) {
         fg = Some(bg.unwrap_or(palette.card));
+    }
+    if is_selected && !is_focused_cursor {
+        let alpha = if palette.is_dark { 0.34 } else { 0.24 };
+        bg = Some(palette.accent.opacity(alpha));
     }
     if is_focused_cursor {
         fg = Some(palette.text_inverse);

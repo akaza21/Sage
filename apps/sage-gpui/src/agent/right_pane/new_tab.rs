@@ -1,5 +1,7 @@
 //! New tab launcher (`R07`): live URL bar, Tools grid, real Pinned Apps, and Active chats.
 
+use std::time::Duration;
+
 use gpui::{
     AnyElement, Context, Div, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
     Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
@@ -8,6 +10,7 @@ use gpui_component::input::Input;
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 
+use crate::browser::BrowserPane;
 use crate::state::{ActiveOverlay, EditorTabKind, RightPaneLens, WorkbenchState};
 use crate::theme::SagePalette;
 
@@ -15,7 +18,51 @@ use super::AgentRightPane;
 use super::changes::{collect_changes, total_stats};
 use super::new_tab_lists::{render_active_chats, render_pinned_apps};
 
+const BROWSER_IDLE_SLEEP_SECS: u64 = 60;
+
 impl AgentRightPane {
+    pub(super) fn cancel_browser_idle_sleep(&mut self) {
+        self.browser_idle_task = None;
+    }
+
+    pub(super) fn schedule_browser_idle_sleep(&mut self, cx: &mut Context<Self>) {
+        if self.browser_idle_task.is_some() || self.browser.is_none() {
+            return;
+        }
+        self.browser_idle_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_secs(BROWSER_IDLE_SLEEP_SECS))
+                .await;
+            let _ = this.update(cx, |pane, cx| {
+                pane.browser_idle_task = None;
+                let s = pane.state.read(cx);
+                let visible = s.window_mode == sage_domain::chat::WorkbenchWindowMode::Agent
+                    && s.right_pane_open
+                    && s.right_pane_lens == RightPaneLens::Preview;
+                if !visible {
+                    pane.browser = None;
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    pub(super) fn ensure_browser(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<BrowserPane> {
+        self.cancel_browser_idle_sleep();
+        if let Some(browser) = &self.browser {
+            browser.update(cx, |b, cx| b.set_visible(true, cx));
+            return browser.clone();
+        }
+        let state = self.state.clone();
+        let browser = cx.new(|cx| BrowserPane::new(state, window, cx));
+        self.browser = Some(browser.clone());
+        browser
+    }
+
     pub(super) fn submit_new_tab_url(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let url = self.new_tab_url_input.read(cx).value().trim().to_owned();
         if url.is_empty() {
@@ -66,6 +113,7 @@ pub(super) fn render_new_tab(
 
     let st_files = pane.state.clone();
     let st_term = pane.state.clone();
+    let term_dock = pane.terminal_dock.clone();
     let open_files_count = s
         .editor_tabs
         .iter()
@@ -112,9 +160,9 @@ pub(super) fn render_new_tab(
                 p,
             )
             .on_click(move |_, _, cx| {
+                term_dock.update(cx, |d, cx| d.open_or_spawn_tab(true, cx));
                 st_term.update(cx, |s, cx| {
-                    s.terminal_open = !s.terminal_open;
-                    cx.notify();
+                    s.open_right_pane_lens(RightPaneLens::Terminal, cx);
                 });
             }),
         );

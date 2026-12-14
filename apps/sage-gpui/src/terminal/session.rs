@@ -1,30 +1,48 @@
 //! Terminal tab session lifecycle: PTY spawning, output reader attachment, resize, and close.
 
 use alacritty_terminal::Term;
-use alacritty_terminal::event::VoidListener;
 use alacritty_terminal::term::Config as TermConfig;
 use alacritty_terminal::vte::ansi::Processor;
-use gpui::{Context, Task};
+use gpui::{ClipboardItem, Context, Task};
 use sage_acp_protocol::contract::SageProjectId;
+use sage_domain::chat::WorkbenchWindowMode;
+use sage_workbench_store::EditorValue;
 
 use crate::runtime::BackendRuntime;
+use crate::state::RightPaneLens;
 
 use super::TerminalDock;
 use super::ansi::{SCROLLBACK_HISTORY, TermDimensions};
+use super::events::{TerminalEventListener, TerminalUiEvent};
 use super::pty::{
     PtyChunk, PtyClient, SpawnedSession, spawn_output_reader, spawn_pty, terminate_spawned_session,
 };
 use super::registry::{CompleteSpawnOutcome, TerminalCapacityError};
+use super::render::TERMINAL_LINE_HEIGHT;
 
 pub(super) struct TerminalTab {
-    pub(super) label: String,
+    pub(super) default_label: String,
+    pub(super) shell_title: Option<String>,
+    pub(super) custom_title: Option<String>,
     pub(super) pty: PtyClient,
-    pub(super) term: Term<VoidListener>,
+    pub(super) term: Term<TerminalEventListener>,
+    pub(super) listener: TerminalEventListener,
     pub(super) parser: Processor,
     pub(super) cols: u16,
     pub(super) rows: u16,
     pub(super) ended: bool,
+    pub(super) bell_active: bool,
     _reader_task: Task<()>,
+}
+
+impl TerminalTab {
+    pub(super) fn display_label(&self) -> &str {
+        self.custom_title
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .or_else(|| self.shell_title.as_deref().filter(|s| !s.is_empty()))
+            .unwrap_or(&self.default_label)
+    }
 }
 
 impl TerminalDock {
@@ -57,7 +75,17 @@ impl TerminalDock {
             }
         };
         let tab_id = pending.tab_id;
-        let runtime = self.state.read(cx).runtime.clone();
+        let (runtime, shell_override) = {
+            let snap = self.state.read(cx);
+            let shell = snap
+                .editor_settings
+                .get("terminal.shell")
+                .and_then(|v| match v {
+                    EditorValue::Text(s) => Some((*s).to_owned()),
+                    _ => None,
+                });
+            (snap.runtime.clone(), shell)
+        };
         self.status_note = Some("Starting shell...".into());
         cx.notify();
 
@@ -68,6 +96,7 @@ impl TerminalDock {
             scope,
             self.viewport_cols,
             self.viewport_rows,
+            shell_override,
         );
         cx.spawn(async move |weak, cx| {
             let result = rx.recv().await;
@@ -131,6 +160,10 @@ impl TerminalDock {
     ) {
         let cols = self.viewport_cols;
         let rows = self.viewport_rows;
+        let is_dark = self.state.read(cx).palette().is_dark;
+        let cell_w = self.viewport_geom.get().cell_width.round().max(1.0) as u16;
+        let cell_h = TERMINAL_LINE_HEIGHT.round().max(1.0) as u16;
+        let listener = TerminalEventListener::new(is_dark, cols, rows, cell_w, cell_h);
         let config = TermConfig {
             scrolling_history: SCROLLBACK_HISTORY,
             ..TermConfig::default()
@@ -139,7 +172,7 @@ impl TerminalDock {
             cols: usize::from(cols),
             rows: usize::from(rows),
         };
-        let term = Term::new(config, &dims, VoidListener);
+        let term = Term::new(config, &dims, listener.clone());
 
         let runtime = self.state.read(cx).runtime.clone();
         let authority = self.project_authority.clone();
@@ -164,6 +197,25 @@ impl TerminalDock {
                         match chunk {
                             PtyChunk::Bytes(bytes) => {
                                 tab.parser.advance(&mut tab.term, &bytes);
+                                for ev in tab.listener.drain_events() {
+                                    match ev {
+                                        TerminalUiEvent::PtyWrite(reply) => {
+                                            let _ = tab.pty.write_bytes(reply.into_bytes());
+                                        }
+                                        TerminalUiEvent::Title(title) => {
+                                            tab.shell_title = Some(title);
+                                        }
+                                        TerminalUiEvent::ResetTitle => {
+                                            tab.shell_title = None;
+                                        }
+                                        TerminalUiEvent::Bell => {
+                                            tab.bell_active = true;
+                                        }
+                                        TerminalUiEvent::ClipboardStore(text) => {
+                                            cx.write_to_clipboard(ClipboardItem::new_string(text));
+                                        }
+                                    }
+                                }
                             }
                             PtyChunk::Ended => {
                                 tab.ended = true;
@@ -183,13 +235,17 @@ impl TerminalDock {
         self.sessions.insert(
             tab_id,
             TerminalTab {
-                label: format!("{} #{tab_id}", spawned.shell_name),
+                default_label: spawned.shell_name,
+                shell_title: None,
+                custom_title: None,
                 pty,
                 term,
+                listener,
                 parser: Processor::new(),
                 cols,
                 rows,
                 ended: false,
+                bell_active: false,
                 _reader_task: reader_task,
             },
         );
@@ -221,14 +277,27 @@ impl TerminalDock {
         if let Some(tab) = self.sessions.remove(&tab_id) {
             tab.pty.close();
         }
-        if self
-            .registry
-            .other_project_tabs(&self.active_project_key())
-            .is_empty()
-        {
+        let active_key = self.active_project_key();
+        if self.registry.other_project_tabs(&active_key).is_empty() {
             self.other_projects_menu_open = false;
         }
+        self.context_menu_pos = None;
+        self.pending_paste = None;
         self.status_note = None;
+        if self.registry.project_count(&active_key) == 0 {
+            self.state.update(cx, |s, cx| {
+                if s.window_mode == WorkbenchWindowMode::Agent {
+                    if s.right_pane_tabs.contains(&RightPaneLens::Terminal)
+                        || s.right_pane_lens == RightPaneLens::Terminal
+                    {
+                        s.close_right_pane_tab(RightPaneLens::Terminal, cx);
+                    }
+                } else if s.terminal_open {
+                    s.terminal_open = false;
+                    cx.notify();
+                }
+            });
+        }
         cx.notify();
     }
 
@@ -275,11 +344,16 @@ impl TerminalDock {
         }
         self.viewport_cols = cols;
         self.viewport_rows = rows;
+        let is_dark = self.state.read(cx).palette().is_dark;
+        let cell_w = self.viewport_geom.get().cell_width.round().max(1.0) as u16;
+        let cell_h = TERMINAL_LINE_HEIGHT.round().max(1.0) as u16;
         let dims = TermDimensions {
             cols: usize::from(cols),
             rows: usize::from(rows),
         };
         for tab in self.sessions.values_mut() {
+            tab.listener
+                .update_theme_and_metrics(is_dark, cols, rows, cell_w, cell_h);
             if tab.cols != cols || tab.rows != rows {
                 tab.term.resize(dims);
                 tab.pty.resize(rows, cols);
@@ -288,5 +362,19 @@ impl TerminalDock {
             }
         }
         cx.notify();
+    }
+
+    pub(super) fn sync_listener_metrics(&self, is_dark: bool, cell_width: f32) {
+        let cell_w = cell_width.round().max(1.0) as u16;
+        let cell_h = TERMINAL_LINE_HEIGHT.round().max(1.0) as u16;
+        for tab in self.sessions.values() {
+            tab.listener.update_theme_and_metrics(
+                is_dark,
+                self.viewport_cols,
+                self.viewport_rows,
+                cell_w,
+                cell_h,
+            );
+        }
     }
 }

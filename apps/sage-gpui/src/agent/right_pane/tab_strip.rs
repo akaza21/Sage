@@ -23,6 +23,7 @@ fn icon_for_lens(lens: RightPaneLens) -> IconName {
         RightPaneLens::File => IconName::File,
         RightPaneLens::Preview => IconName::Globe,
         RightPaneLens::Artifacts => IconName::LayoutDashboard,
+        RightPaneLens::Terminal => IconName::SquareTerminal,
         RightPaneLens::NewTab => IconName::Plus,
     }
 }
@@ -56,11 +57,7 @@ pub(super) fn render_tab_strip(
     let is_split = s.split_chats.is_some();
     let has_open_tabs = !s.right_pane_tabs.is_empty();
     let tips = right_pane_toolbar_tooltips(expanded, follow);
-
-    let mut tabs = h_flex().flex_1().min_w_0().gap(px(2.0)).overflow_hidden();
-    for spec in pills {
-        tabs = tabs.child(render_tab_pill(pane, spec, p, cx));
-    }
+    let term_headers = pane.terminal_dock.read(cx).visible_tab_headers();
 
     let new_st = pane.state.clone();
     let follow_st = pane.state.clone();
@@ -87,8 +84,32 @@ pub(super) fn render_tab_strip(
             });
         });
 
+    let mut tabs = h_flex()
+        .flex_1()
+        .min_w_0()
+        .items_center()
+        .gap(px(3.0))
+        .overflow_hidden();
+    for spec in pills {
+        if spec.lens == RightPaneLens::Terminal && !term_headers.is_empty() {
+            for (tab_id, label, is_active_term, _ended) in &term_headers {
+                tabs = tabs.child(render_terminal_tab_pill(
+                    pane,
+                    *tab_id,
+                    label.clone(),
+                    active == RightPaneLens::Terminal && *is_active_term,
+                    p,
+                    cx,
+                ));
+            }
+        } else {
+            tabs = tabs.child(render_tab_pill(pane, spec, p, cx));
+        }
+    }
+    tabs = tabs.child(new_btn);
+
     h_flex()
-        .h(px(44.0))
+        .h(px(40.0))
         .flex_shrink_0()
         .items_center()
         .gap(px(4.0))
@@ -97,7 +118,6 @@ pub(super) fn render_tab_strip(
         .border_b_1()
         .border_color(p.hairline)
         .child(tabs)
-        .child(new_btn)
         .when(show_follow, |bar| {
             bar.child(
                 Button::new("rp-follow-toggle")
@@ -244,4 +264,81 @@ fn render_tab_pill(
                     ),
             )
         })
+}
+
+fn render_terminal_tab_pill(
+    pane: &AgentRightPane,
+    tab_id: usize,
+    label: String,
+    active: bool,
+    p: &SagePalette,
+    cx: &Context<AgentRightPane>,
+) -> impl IntoElement {
+    let st_sel = pane.state.clone();
+    let dock_sel = pane.terminal_dock.clone();
+    let dock_cls = pane.terminal_dock.clone();
+    let ent = cx.entity();
+    let fg = if active { p.text_primary } else { p.text_muted };
+    let tag = format!("rp-tab-term-{tab_id}");
+    let group_name = SharedString::from(format!("grp-{tag}"));
+
+    h_flex()
+        .id(SharedString::from(tag.clone()))
+        .group(group_name.clone())
+        .h(px(28.0))
+        .flex_shrink_0()
+        .items_center()
+        .rounded(px(7.0))
+        .px(px(7.0))
+        .gap(px(5.0))
+        .cursor_pointer()
+        .when(active, |d| d.bg(p.row_selected))
+        .when(!active, |d| d.hover(|h| h.bg(p.row_hover)))
+        .on_click(move |_, window, cx| {
+            dock_sel.update(cx, |d, cx| d.select_tab_by_id(tab_id, window, cx));
+            st_sel.update(cx, |st, cx| {
+                st.open_right_pane_lens(RightPaneLens::Terminal, cx);
+            });
+            ent.update(cx, |pane, cx| {
+                pane.open_popover = None;
+                cx.notify();
+            });
+        })
+        .child(
+            Icon::new(IconName::SquareTerminal)
+                .size(px(13.0))
+                .flex_shrink_0()
+                .text_color(fg),
+        )
+        .child(
+            div()
+                .max_w(px(144.0))
+                .truncate()
+                .text_size(px(12.0))
+                .text_color(fg)
+                .child(label),
+        )
+        .child(
+            div()
+                .id(SharedString::from(format!("{tag}-x")))
+                .size(px(16.0))
+                .rounded(px(4.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .when(!active, |d| {
+                    d.invisible().group_hover(group_name, |s| s.visible())
+                })
+                .hover(|h| h.bg(p.fill_soft))
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    dock_cls.update(cx, |d, cx| d.close_tab_by_id(tab_id, cx));
+                })
+                .child(
+                    Icon::new(IconName::Close)
+                        .size(px(10.0))
+                        .text_color(p.text_muted),
+                ),
+        )
 }

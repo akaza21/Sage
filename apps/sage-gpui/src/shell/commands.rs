@@ -135,7 +135,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     },
     CommandSpec {
         id: CommandId::ToggleTerminal,
-        label: "Toggle Terminal Dock",
+        label: "Toggle Terminal",
         shortcut: SHORTCUT_TERMINAL,
         icon: IconName::SquareTerminal,
     },
@@ -238,10 +238,7 @@ pub(super) fn execute_command(
             });
         }
         CommandId::ToggleTerminal => {
-            state.update(cx, |s, cx| {
-                s.terminal_open = !s.terminal_open;
-                cx.notify();
-            });
+            state.update(cx, |s, cx| s.toggle_terminal(cx));
         }
         CommandId::FindInChat => {
             state.update(cx, |s, cx| {

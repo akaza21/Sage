@@ -21,6 +21,7 @@ use crate::shell::splitter::{
     render_vertical_splitter_with_click,
 };
 use crate::state::{AgentRightPaneMode, WorkbenchState, resolve_agent_layout};
+use crate::terminal::TerminalDock;
 use crate::theme::SagePalette;
 
 use self::chat_pane::ChatPane;
@@ -113,12 +114,17 @@ pub struct AgentView {
 }
 
 impl AgentView {
-    pub fn new(state: Entity<WorkbenchState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        state: Entity<WorkbenchState>,
+        terminal_dock: Entity<TerminalDock>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let sidebar = cx.new(|cx| AgentSidebar::new(state.clone(), window, cx));
         let primary_chat = cx.new(|cx| ChatPane::new(state.clone(), ChatSlot::Primary, window, cx));
         let secondary_chat =
             cx.new(|cx| ChatPane::new(state.clone(), ChatSlot::Secondary, window, cx));
-        let right_pane = cx.new(|cx| AgentRightPane::new(state.clone(), window, cx));
+        let right_pane = cx.new(|cx| AgentRightPane::new(state.clone(), terminal_dock, window, cx));
         let was_agent_mode = state.read(cx).window_mode == WorkbenchWindowMode::Agent;
 
         let sub = cx.observe(&state, |this, state, cx| {

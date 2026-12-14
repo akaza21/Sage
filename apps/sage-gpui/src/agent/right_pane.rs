@@ -24,7 +24,6 @@ mod popovers;
 mod tab_strip;
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use gpui::{
     Context, Entity, ImageFormat, InteractiveElement, IntoElement, KeyDownEvent, ListAlignment,
@@ -39,6 +38,7 @@ use sage_workbench_store::PinnedAppRecord;
 use crate::browser::BrowserPane;
 use crate::editor::diff_model::PreparedDiff;
 use crate::state::{RightPaneLens, WorkbenchState};
+use crate::terminal::TerminalDock;
 
 pub(crate) use self::artifacts::collect_artifacts as collect_chat_artifacts;
 use self::changes::ChangeScope;
@@ -46,7 +46,6 @@ use self::loaders::{drop_cached_file_image, empty_state, icon_btn, notice_row, s
 use self::popovers::RightPopover;
 
 pub(super) const MAX_DIFF_LINES: usize = 800;
-const BROWSER_IDLE_SLEEP_SECS: u64 = 60;
 
 /// Cache key incorporating `(project_id, root_id, relative_path, revision, scope_tag)`.
 pub(super) type CacheKey = (String, String, String, u64, u8);
@@ -68,8 +67,9 @@ pub(super) enum FilePeekContent {
 
 pub(super) struct AgentRightPane {
     pub(super) state: Entity<WorkbenchState>,
+    pub(super) terminal_dock: Entity<TerminalDock>,
     pub(super) browser: Option<Entity<BrowserPane>>,
-    browser_idle_task: Option<Task<()>>,
+    pub(super) browser_idle_task: Option<Task<()>>,
     scope: ChangeScope,
     open_popover: Option<RightPopover>,
     pub(super) split_diff_override: Option<bool>,
@@ -105,6 +105,7 @@ pub(super) struct AgentRightPane {
 impl AgentRightPane {
     pub(super) fn new(
         state: Entity<WorkbenchState>,
+        terminal_dock: Entity<TerminalDock>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -120,6 +121,7 @@ impl AgentRightPane {
             cx.observe_in(&state, window, |this, state, window, cx| {
                 this.on_workbench_state_changed(&state, window, cx);
             }),
+            cx.observe(&terminal_dock, |_, _, cx| cx.notify()),
             cx.subscribe_in(
                 &comment_input,
                 window,
@@ -202,6 +204,7 @@ impl AgentRightPane {
         };
         Self {
             state,
+            terminal_dock,
             browser: None,
             browser_idle_task: None,
             scope: ChangeScope::ThisChat,
@@ -237,32 +240,6 @@ impl AgentRightPane {
         }
     }
 
-    pub(super) fn cancel_browser_idle_sleep(&mut self) {
-        self.browser_idle_task = None;
-    }
-
-    pub(super) fn schedule_browser_idle_sleep(&mut self, cx: &mut Context<Self>) {
-        if self.browser_idle_task.is_some() || self.browser.is_none() {
-            return;
-        }
-        self.browser_idle_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_secs(BROWSER_IDLE_SLEEP_SECS))
-                .await;
-            let _ = this.update(cx, |pane, cx| {
-                pane.browser_idle_task = None;
-                let s = pane.state.read(cx);
-                let visible = s.window_mode == sage_domain::chat::WorkbenchWindowMode::Agent
-                    && s.right_pane_open
-                    && s.right_pane_lens == RightPaneLens::Preview;
-                if !visible {
-                    pane.browser = None;
-                    cx.notify();
-                }
-            });
-        }));
-    }
-
     pub(super) fn effective_split(&self, expanded: bool) -> bool {
         self.split_diff_override.unwrap_or(expanded)
     }
@@ -290,22 +267,6 @@ impl AgentRightPane {
             s.push_toast(msg, is_error);
             cx.notify();
         });
-    }
-
-    pub(super) fn ensure_browser(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<BrowserPane> {
-        self.cancel_browser_idle_sleep();
-        if let Some(browser) = &self.browser {
-            browser.update(cx, |b, cx| b.set_visible(true, cx));
-            return browser.clone();
-        }
-        let state = self.state.clone();
-        let browser = cx.new(|cx| BrowserPane::new(state, window, cx));
-        self.browser = Some(browser.clone());
-        browser
     }
 }
 
@@ -370,10 +331,16 @@ impl Render for AgentRightPane {
                 })
                 .unwrap_or_else(|| div().into_any_element()),
             RightPaneLens::Artifacts => artifact_render::render_artifacts(self, &palette, cx),
+            RightPaneLens::Terminal => div()
+                .flex_1()
+                .min_h_0()
+                .size_full()
+                .child(self.terminal_dock.clone())
+                .into_any_element(),
         };
 
         let dismiss_ent = cx.entity();
-        let body_wrap = if lens == RightPaneLens::Preview {
+        let body_wrap = if matches!(lens, RightPaneLens::Preview | RightPaneLens::Terminal) {
             v_flex().flex_1().min_h_0().w_full().child(body)
         } else {
             v_flex()

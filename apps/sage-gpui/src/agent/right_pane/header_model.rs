@@ -112,6 +112,7 @@ fn tab_spec_for_lens(
             .unwrap_or("Preview")
             .to_owned(),
         RightPaneLens::Artifacts => "Artifacts".to_owned(),
+        RightPaneLens::Terminal => "Terminal".to_owned(),
         RightPaneLens::NewTab => return None,
     };
     let has_unread_badge = lens == RightPaneLens::Artifacts && unread_artifacts && !active;
@@ -152,7 +153,10 @@ pub fn resolve_artifact_update_focus(
     let user_viewing_active_lens = prev_open
         && matches!(
             prev_lens,
-            RightPaneLens::Preview | RightPaneLens::Changes | RightPaneLens::File
+            RightPaneLens::Preview
+                | RightPaneLens::Changes
+                | RightPaneLens::File
+                | RightPaneLens::Terminal
         );
     if user_viewing_active_lens && current_lens == RightPaneLens::Artifacts {
         return ArtifactFocusResolution {

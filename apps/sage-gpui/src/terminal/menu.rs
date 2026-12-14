@@ -1,0 +1,229 @@
+//! Right-click terminal context menu and multi-line paste guard bar (`T4`, `T5`).
+
+use gpui::{
+    AnyElement, Context, InteractiveElement as _, IntoElement as _, MouseButton,
+    ParentElement as _, Pixels, Point, StatefulInteractiveElement as _, Styled as _, div,
+    prelude::FluentBuilder as _, px,
+};
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
+
+use crate::theme::SagePalette;
+
+use super::TerminalDock;
+
+const MAX_PASTE_PREVIEW_LINES: usize = 4;
+const MAX_PASTE_PREVIEW_CHARS: usize = 100;
+
+pub(super) fn render_context_menu(
+    dock: &TerminalDock,
+    pos: Point<Pixels>,
+    palette: SagePalette,
+    cx: &mut Context<TerminalDock>,
+) -> AnyElement {
+    let has_tab = dock.active_tab().is_some();
+    let geom = dock.viewport_geom.get();
+    let max_left = (f32::from(geom.size.width) - 212.0).max(6.0);
+    let max_top = (f32::from(geom.size.height) - 136.0).max(6.0);
+    let left = f32::from(pos.x).clamp(6.0, max_left);
+    let top = f32::from(pos.y).clamp(6.0, max_top);
+    let hover = palette.row_hover;
+
+    let item = |id: &'static str, label: &'static str, shortcut: &'static str, icon: IconName| {
+        h_flex()
+            .id(id)
+            .h(px(26.0))
+            .px(px(8.0))
+            .gap(px(8.0))
+            .rounded(px(6.0))
+            .items_center()
+            .justify_between()
+            .cursor_pointer()
+            .text_size(px(12.0))
+            .text_color(if has_tab {
+                palette.text_primary
+            } else {
+                palette.text_dim
+            })
+            .when(has_tab, |el| el.hover(move |s| s.bg(hover)))
+            .child(
+                h_flex()
+                    .gap(px(7.0))
+                    .items_center()
+                    .child(
+                        Icon::new(icon)
+                            .size(px(12.5))
+                            .text_color(palette.text_muted),
+                    )
+                    .child(label),
+            )
+            .when(!shortcut.is_empty(), |el| {
+                el.child(
+                    div()
+                        .text_size(px(10.5))
+                        .text_color(palette.text_dim)
+                        .child(shortcut),
+                )
+            })
+    };
+
+    v_flex()
+        .id("term-context-menu")
+        .absolute()
+        .left(px(left))
+        .top(px(top))
+        .w(px(204.0))
+        .p(px(4.0))
+        .gap(px(1.0))
+        .rounded(px(9.0))
+        .bg(palette.popover)
+        .border_1()
+        .border_color(palette.hairline_strong)
+        .shadow_lg()
+        .occlude()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+        .child(
+            item("term-ctx-copy", "Copy", "Ctrl+Shift+C", IconName::Copy).on_click(cx.listener(
+                |this, _, window, cx| {
+                    this.context_menu_pos = None;
+                    this.copy_selection_or_visible(cx);
+                    window.focus(&this.focus_handle, cx);
+                    cx.notify();
+                },
+            )),
+        )
+        .child(
+            item("term-ctx-paste", "Paste", "Ctrl+V", IconName::FileText).on_click(cx.listener(
+                |this, _, window, cx| {
+                    this.context_menu_pos = None;
+                    this.paste_clipboard(cx);
+                    window.focus(&this.focus_handle, cx);
+                    cx.notify();
+                },
+            )),
+        )
+        .child(
+            item("term-ctx-select-all", "Select all", "", IconName::Check).on_click(cx.listener(
+                |this, _, window, cx| {
+                    this.context_menu_pos = None;
+                    this.select_all_active(cx);
+                    window.focus(&this.focus_handle, cx);
+                    cx.notify();
+                },
+            )),
+        )
+        .child(div().my(px(3.0)).h(px(1.0)).w_full().bg(palette.hairline))
+        .child(
+            item("term-ctx-clear", "Clear scrollback", "", IconName::Delete).on_click(cx.listener(
+                |this, _, window, cx| {
+                    this.context_menu_pos = None;
+                    this.clear_active(cx);
+                    window.focus(&this.focus_handle, cx);
+                    cx.notify();
+                },
+            )),
+        )
+        .into_any_element()
+}
+
+pub(super) fn render_paste_guard_bar(
+    pending_text: &str,
+    palette: SagePalette,
+    cx: &mut Context<TerminalDock>,
+) -> AnyElement {
+    let lines: Vec<&str> = pending_text.lines().collect();
+    let total_lines = lines.len().max(1);
+    let preview: String = lines
+        .iter()
+        .take(MAX_PASTE_PREVIEW_LINES)
+        .map(|line| {
+            let trimmed: String = line.chars().take(MAX_PASTE_PREVIEW_CHARS).collect();
+            if line.chars().count() > MAX_PASTE_PREVIEW_CHARS {
+                format!("{trimmed}…")
+            } else {
+                trimmed
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let extra = total_lines.saturating_sub(MAX_PASTE_PREVIEW_LINES);
+
+    v_flex()
+        .id("term-paste-guard-bar")
+        .flex_shrink_0()
+        .mx(px(10.0))
+        .my(px(6.0))
+        .p(px(10.0))
+        .gap(px(6.0))
+        .rounded(px(8.0))
+        .bg(palette.popover)
+        .border_1()
+        .border_color(palette.hairline_strong)
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(
+            h_flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
+                .child(
+                    h_flex()
+                        .gap(px(6.0))
+                        .items_center()
+                        .child(
+                            Icon::new(IconName::CircleAlert)
+                                .size(px(13.0))
+                                .text_color(palette.warning),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.0))
+                                .text_color(palette.text_primary)
+                                .child(format!(
+                                    "Paste {total_lines} lines into terminal? Each line may run immediately."
+                                )),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .gap(px(6.0))
+                        .child(
+                            Button::new("term-paste-guard-cancel")
+                                .ghost()
+                                .xsmall()
+                                .label("Cancel")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.pending_paste = None;
+                                    window.focus(&this.focus_handle, cx);
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("term-paste-guard-confirm")
+                                .primary()
+                                .xsmall()
+                                .label("Paste")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.confirm_pending_paste(cx);
+                                    window.focus(&this.focus_handle, cx);
+                                })),
+                        ),
+                ),
+        )
+        .child(
+            div()
+                .px(px(8.0))
+                .py(px(5.0))
+                .rounded(px(5.0))
+                .bg(palette.subcard)
+                .font_family(crate::theme::MONO_FONT_FAMILY)
+                .text_size(px(11.0))
+                .text_color(palette.text_secondary)
+                .child(if extra > 0 {
+                    format!("{preview}\n… +{extra} more lines")
+                } else {
+                    preview
+                }),
+        )
+        .into_any_element()
+}

@@ -12,7 +12,9 @@
   reopen this decision.
 - Agent view: project and persistent chat navigation live on the left; the
   center is one or two concurrent Chat panes. The right pane shows only that
-  chat’s files, diffs, and in-app browser Preview. There is no Explorer /
+  chat’s files, diffs, in-app browser Preview, and terminal tabs scoped to
+  the chat’s project (owner decision 2026-12-14; Editor mode keeps the
+  bottom terminal dock). There is no Explorer /
   Search / Git / Problems / Outline chrome in Agent mode.
 - Editor view is a pure editor: Explorer, Search, Git, Outline (and Problems
   once a diagnostics backend is admitted) live on the left tool rail; the center

@@ -161,4 +161,11 @@ pub(crate) const EDITOR_SETTINGS: &[SettingSpec] = &[
         },
         default: SettingValue::Int(12),
     },
+    SettingSpec {
+        key: "terminal.shell",
+        kind: SettingKind::Choice {
+            choices: &["auto", "powershell", "pwsh", "cmd"],
+        },
+        default: SettingValue::Text("auto"),
+    },
 ];

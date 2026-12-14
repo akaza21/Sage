@@ -36,6 +36,17 @@ pub trait TerminalFactory: Send + Sync {
         rows: u16,
         output: TerminalOutputBuffer,
     ) -> Result<Box<dyn TerminalProcess>, TerminalSpawnFailure>;
+
+    fn spawn_with_shell(
+        &self,
+        root: &ProjectRootAuthority,
+        columns: u16,
+        rows: u16,
+        output: TerminalOutputBuffer,
+        _shell_override: Option<&str>,
+    ) -> Result<Box<dyn TerminalProcess>, TerminalSpawnFailure> {
+        self.spawn(root, columns, rows, output)
+    }
 }
 
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]

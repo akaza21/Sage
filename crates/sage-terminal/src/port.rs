@@ -135,6 +135,19 @@ impl TerminalSessionPort {
         rows: u16,
         event_sink: Option<Arc<dyn TerminalEventSink>>,
     ) -> Result<CreatedTerminal, TerminalError> {
+        self.create_with_shell(authority, scope, columns, rows, event_sink, None)
+            .await
+    }
+
+    pub async fn create_with_shell(
+        &self,
+        authority: &dyn TerminalAuthority,
+        scope: &TerminalScope,
+        columns: u16,
+        rows: u16,
+        event_sink: Option<Arc<dyn TerminalEventSink>>,
+        shell_override: Option<&str>,
+    ) -> Result<CreatedTerminal, TerminalError> {
         validate_dimensions(columns, rows)?;
         let (_lease, root) = authority.resolve_launch_root(scope).await?;
         if !self.admits(scope)? {
@@ -148,12 +161,17 @@ impl TerminalSessionPort {
         let shutdowns = self.shutdowns.load(Ordering::SeqCst);
         root.revalidate().map_err(|_| TerminalError::InvalidScope)?;
         let output = TerminalOutputBuffer::new();
-        let (mut process, mut cleanup_unknown) =
-            match self.factory.spawn(&root, columns, rows, output.clone()) {
-                Ok(process) => (process, false),
-                Err(TerminalSpawnFailure::Clean(error)) => return Err(error),
-                Err(TerminalSpawnFailure::Retained(process)) => (process, true),
-            };
+        let (mut process, mut cleanup_unknown) = match self.factory.spawn_with_shell(
+            &root,
+            columns,
+            rows,
+            output.clone(),
+            shell_override,
+        ) {
+            Ok(process) => (process, false),
+            Err(TerminalSpawnFailure::Clean(error)) => return Err(error),
+            Err(TerminalSpawnFailure::Retained(process)) => (process, true),
+        };
         let id = TerminalSessionId::new();
         let revision = TerminalRevision::new(1);
         let shell_path = process.shell_path().to_owned();
