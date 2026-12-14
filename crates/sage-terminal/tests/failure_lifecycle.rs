@@ -12,11 +12,11 @@ use std::sync::{
 };
 
 use common::TestAuthority;
-use sage_acp_protocol::contract::SageChatId;
+use sage_acp_protocol::contract::{ProjectGeneration, SageChatId, SageProjectId};
 use sage_project::ProjectRootAuthority;
 use sage_terminal::{
     MAX_PER_CHAT, TerminalError, TerminalFactory, TerminalOutputBuffer, TerminalProcess,
-    TerminalSessionPort, TerminalSpawnFailure,
+    TerminalScope, TerminalSessionPort, TerminalSpawnFailure,
 };
 use sage_test_support::temp_dir::TestTempDir;
 
@@ -112,4 +112,56 @@ async fn failed_termination_retains_capacity_and_shutdown_during_spawn_kills_she
     assert_eq!(task.await.unwrap(), Err(TerminalError::Ended));
     assert_eq!(state.terminated.load(Ordering::SeqCst), MAX_PER_CHAT + 1);
     assert_eq!(port.active_session_count().unwrap(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn close_project_isolates_projects_and_terminate_session_reaps_orphan_spawn() {
+    let temp = TestTempDir::new("sage-terminal-project-isolation");
+    let chat = SageChatId::new();
+    let auth_a = TestAuthority::new(temp.path().to_path_buf(), chat.clone());
+    let mut auth_b = TestAuthority::new(temp.path().to_path_buf(), chat.clone());
+    auth_b.project = SageProjectId::parse("project-2").unwrap();
+
+    let scope_a = auth_a.scope(None);
+    let scope_b = auth_b.scope(None);
+    let state = Arc::new(FakeState {
+        fail_terminate: AtomicBool::new(false),
+        terminated: AtomicUsize::new(0),
+        spawn_gate: Mutex::new(None),
+    });
+    let port = TerminalSessionPort::with_factory(Box::new(FakeFactory(Arc::clone(&state))));
+
+    let created_a = port.create(&auth_a, &scope_a, 80, 24, None).await.unwrap();
+    let created_b = port.create(&auth_b, &scope_b, 80, 24, None).await.unwrap();
+    assert_eq!(port.active_session_count().unwrap(), 2);
+
+    // Closing Project A leaves Project B running and writable.
+    port.close_project(&auth_a.project).unwrap();
+    assert_eq!(port.active_session_count().unwrap(), 1);
+    assert_eq!(
+        port.write_input(&auth_a, &scope_a, created_a.handle, "echo a")
+            .await,
+        Err(TerminalError::UnknownSession)
+    );
+    port.write_input(&auth_b, &scope_b, created_b.handle, "echo b")
+        .await
+        .unwrap();
+
+    // `terminate_session` reaps a session directly even after its project generation bumped.
+    auth_b.generation.store(1, Ordering::SeqCst);
+    assert_eq!(
+        port.close(&auth_b, &scope_b, created_b.handle).await,
+        Err(TerminalError::InvalidScope)
+    );
+    let wrong_scope = TerminalScope {
+        generation: ProjectGeneration::new(1).unwrap(),
+        ..scope_b.clone()
+    };
+    assert_eq!(
+        port.terminate_session(&wrong_scope, created_b.handle),
+        Err(TerminalError::InvalidScope)
+    );
+    port.terminate_session(&scope_b, created_b.handle).unwrap();
+    assert_eq!(port.active_session_count().unwrap(), 0);
+    assert_eq!(state.terminated.load(Ordering::SeqCst), 2);
 }
