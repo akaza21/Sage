@@ -1,13 +1,15 @@
 //! Editor Mode `48px` Activity Rail strip and deterministic hover tooltip overlay.
 
-use gpui::{AnyElement, Context, FontWeight, deferred, div, prelude::*, px};
+use std::rc::Rc;
+
+use gpui::{AnyElement, App, FontWeight, deferred, div, prelude::*, px};
 use gpui_component::{Icon, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::state::EditorRailTab;
 use crate::theme::SagePalette;
 
-use super::rail::{ACTIVITY_RAIL_WIDTH_PX, EditorRail};
+pub(super) const ACTIVITY_RAIL_WIDTH_PX: f32 = 48.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum RailTooltipAnchor {
@@ -15,12 +17,21 @@ pub(super) enum RailTooltipAnchor {
     BottomSettings,
 }
 
+type HoverTipCb = Rc<dyn Fn(RailTooltipAnchor, &'static str, bool, &mut App)>;
+type SelectTabCb = Rc<dyn Fn(EditorRailTab, &mut App)>;
+
+pub(super) struct ActivityRailCallbacks {
+    pub(super) on_hover_tip: HoverTipCb,
+    pub(super) on_select_tab: SelectTabCb,
+    pub(super) on_open_settings: Box<dyn Fn(&mut App)>,
+}
+
 pub(super) fn render_activity_rail(
     active_tab: EditorRailTab,
     collapsed: bool,
     dirty_count: usize,
     palette: SagePalette,
-    cx: &mut Context<EditorRail>,
+    callbacks: ActivityRailCallbacks,
 ) -> impl IntoElement {
     const ITEMS: [(EditorRailTab, &str, AssetIcon, &str); 4] = [
         (
@@ -70,6 +81,8 @@ pub(super) fn render_activity_rail(
             dirty_count.to_string()
         };
         let anchor = RailTooltipAnchor::TopIndex(idx);
+        let on_hover = callbacks.on_hover_tip.clone();
+        let on_select = callbacks.on_select_tab.clone();
         rail = rail.child(
             div()
                 .w_full()
@@ -99,34 +112,17 @@ pub(super) fn render_activity_rail(
                         .cursor_pointer()
                         .when(active, |b| b.bg(palette.row_selected))
                         .when(!active, |b| b.hover(move |s| s.bg(palette.row_hover)))
-                        .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                            if *hovered {
-                                this.hovered_rail_tip = Some((anchor, tip));
-                            } else if this.hovered_rail_tip.is_some_and(|(a, _)| a == anchor) {
-                                this.hovered_rail_tip = None;
-                            }
-                            cx.notify();
-                        }))
+                        .on_hover(move |hovered: &bool, _, cx| {
+                            on_hover(anchor, tip, *hovered, cx);
+                        })
                         .child(Icon::new(icon).size(px(16.0)).text_color(if active {
                             palette.text_primary
                         } else {
                             palette.text_muted
                         }))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.hovered_rail_tip = None;
-                            this.state.update(cx, |st, cx| {
-                                if st.editor_rail_tab == tab && !st.sidebar_collapsed {
-                                    st.sidebar_collapsed = true;
-                                } else {
-                                    st.editor_rail_tab = tab;
-                                    st.sidebar_collapsed = false;
-                                }
-                                cx.notify();
-                            });
-                            if tab == EditorRailTab::Outline {
-                                this.outline.refresh_if_needed(&this.state, true, cx);
-                            }
-                        })),
+                        .on_click(move |_, _, cx| {
+                            on_select(tab, cx);
+                        }),
                 )
                 .when(show_badge, |wrap| {
                     wrap.child(
@@ -152,6 +148,8 @@ pub(super) fn render_activity_rail(
     }
 
     let settings_anchor = RailTooltipAnchor::BottomSettings;
+    let on_hover_settings = callbacks.on_hover_tip;
+    let on_open_settings = callbacks.on_open_settings;
     rail.child(div().flex_1()).child(
         h_flex()
             .id("editor-rail-settings")
@@ -161,26 +159,17 @@ pub(super) fn render_activity_rail(
             .justify_center()
             .cursor_pointer()
             .hover(move |s| s.bg(palette.row_hover))
-            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                if *hovered {
-                    this.hovered_rail_tip = Some((settings_anchor, "Settings (Ctrl+,)"));
-                } else if this
-                    .hovered_rail_tip
-                    .is_some_and(|(a, _)| a == settings_anchor)
-                {
-                    this.hovered_rail_tip = None;
-                }
-                cx.notify();
-            }))
+            .on_hover(move |hovered: &bool, _, cx| {
+                on_hover_settings(settings_anchor, "Settings (Ctrl+,)", *hovered, cx);
+            })
             .child(
                 Icon::new(AssetIcon::Settings)
                     .size(px(16.0))
                     .text_color(palette.text_muted),
             )
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.hovered_rail_tip = None;
-                this.state.update(cx, |s, cx| s.open_settings(cx));
-            })),
+            .on_click(move |_, _, cx| {
+                on_open_settings(cx);
+            }),
     )
 }
 

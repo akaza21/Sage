@@ -29,6 +29,17 @@ use super::rail_git_tree::{
     resolve_scm_view_mode, truncated_group_flags,
 };
 
+impl GitRailState {
+    pub(super) fn render(
+        &self,
+        rail: &EditorRail,
+        palette: SagePalette,
+        cx: &mut Context<EditorRail>,
+    ) -> AnyElement {
+        render_git_rail(self, rail, palette, cx)
+    }
+}
+
 pub(super) fn render_git_rail(
     git: &GitRailState,
     rail: &EditorRail,

@@ -196,3 +196,37 @@ impl RightPaneFocusTracker {
         }
     }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum ChangeScope {
+    ThisTurn,
+    #[default]
+    ThisChat,
+    Unstaged,
+    Staged,
+}
+
+impl ChangeScope {
+    pub(super) const fn label(self) -> &'static str {
+        match self {
+            Self::ThisTurn => "This turn",
+            Self::ThisChat => "This chat",
+            Self::Unstaged => "Unstaged",
+            Self::Staged => "Staged",
+        }
+    }
+
+    pub(super) const fn empty_message(self) -> &'static str {
+        match self {
+            Self::ThisTurn => "No files edited in this turn yet.",
+            Self::ThisChat => "No files edited in this chat yet.",
+            Self::Unstaged => "No unstaged changes in this workspace.",
+            Self::Staged => "No staged changes in this workspace.",
+        }
+    }
+}
+
+pub(super) fn is_svg_path(path: &str) -> bool {
+    path.rsplit_once('.')
+        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("svg"))
+}

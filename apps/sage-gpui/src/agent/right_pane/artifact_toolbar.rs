@@ -16,8 +16,8 @@ use super::artifact_model::{
     ArtifactComment, ArtifactHeaderModel, ArtifactMenuKind, ArtifactViewMode, CommentSide,
     artifact_kind_icon, comment_badge_label,
 };
-use super::artifact_render::{ghost_icon_btn, pill_badge};
 use super::artifacts::ChatArtifact;
+use super::popovers::{ghost_icon_btn, pill_badge};
 
 /// Renders the compact single-row (`40px`) Claude Artifacts header with zero wasted vertical gap.
 pub(super) fn render_artifact_header(

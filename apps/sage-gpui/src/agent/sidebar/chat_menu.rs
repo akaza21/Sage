@@ -14,9 +14,8 @@ use crate::state::{SettingsSection, WorkbenchState};
 use crate::theme::SagePalette;
 
 use super::AgentSidebar;
-use super::menus::{
-    ChatActionTarget, ChatOp, ChatSubmenu, SidebarPopover, menu_row, run_chat_op, sep, switch_row,
-};
+use super::menus::{ChatActionTarget, ChatOp, ChatSubmenu, SidebarPopover, menu_row, run_chat_op};
+use super::project_menu::{sep, switch_row};
 
 pub(super) struct ChatMenuCtx<'a> {
     pub(super) target: &'a ChatActionTarget,

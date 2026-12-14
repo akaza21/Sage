@@ -15,7 +15,6 @@ use super::cdp_ws::CdpWs;
 use super::chromium_launch::{
     LaunchedTarget, detect_chromium_binary, remove_profile_dir_retry, spawn_headless_target,
 };
-use super::dom_scripts::{build_find_script, build_inspect_script, parse_inspected_element};
 use super::fetch::validate_and_normalize_url;
 use super::viewport_hygiene::emulated_color_scheme_params;
 
@@ -228,31 +227,27 @@ impl ChromiumSession {
         })
     }
 
-    pub(super) fn click_at(&mut self, x: f64, y: f64) -> Result<FrameSnapshot, CdpError> {
-        if !x.is_finite() || !y.is_finite() {
-            return Err(CdpError::Command("Invalid click coordinates".to_owned()));
-        }
-        for kind in ["mousePressed", "mouseReleased"] {
-            self.send_cdp(
-                "Input.dispatchMouseEvent",
-                json!({ "type": kind, "x": x, "y": y, "button": "left", "clickCount": 1 }),
-            )?;
-        }
-        thread::sleep(Duration::from_millis(120));
-        self.capture_frame()
+    pub(super) fn start_screencast(&mut self) -> Result<(), CdpError> {
+        self.send_cdp(
+            "Page.startScreencast",
+            json!({
+                "format": "jpeg",
+                "quality": 75,
+                "maxWidth": self.viewport_width,
+                "maxHeight": self.viewport_height,
+                "everyNthFrame": 1,
+            }),
+        )?;
+        self.screencast_active = true;
+        Ok(())
     }
 
-    pub(super) fn find_in_page(&mut self, query: &str) -> Result<usize, CdpError> {
-        let Some(expr) = build_find_script(query).map_err(CdpError::Command)? else {
-            return Ok(0);
-        };
-        Ok(self.eval_value(&expr)?.as_u64().unwrap_or(0) as usize)
-    }
-
-    pub(super) fn inspect_at(&mut self, x: f64, y: f64) -> Result<InspectedElement, CdpError> {
-        let expr = build_inspect_script(x, y).map_err(CdpError::Command)?;
-        let val = self.eval_value(&expr)?;
-        parse_inspected_element(&val).map_err(CdpError::Command)
+    pub(super) fn stop_screencast(&mut self) -> Result<(), CdpError> {
+        if !self.screencast_active {
+            return Ok(());
+        }
+        self.screencast_active = false;
+        self.send_cdp("Page.stopScreencast", json!({})).map(|_| ())
     }
 
     fn step_history(&mut self, delta: isize) -> Result<FrameSnapshot, CdpError> {
@@ -342,7 +337,7 @@ impl ChromiumSession {
         }
     }
 
-    fn eval_value(&mut self, expression: &str) -> Result<Value, CdpError> {
+    pub(super) fn eval_value(&mut self, expression: &str) -> Result<Value, CdpError> {
         let res = self.send_cdp(
             "Runtime.evaluate",
             json!({ "expression": expression, "returnByValue": true }),

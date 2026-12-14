@@ -6,30 +6,10 @@ use gpui::{
 };
 use gpui_component::{Icon, IconName, v_flex};
 use sage_acp_protocol::intent::SafeResourceLocation;
-use sage_acp_protocol::lifecycle::ToolState;
-use sage_acp_store::ToolPresentation;
-use sage_workbench_store::TranscriptDisplayPrefs;
 
 use super::ChatPane;
-use super::display_prefs::{default_shell_expanded, toggle_disclosure};
-use super::tool_rows::ToolRowEnv;
+use super::display_prefs::{ToolRowEnv, toggle_disclosure};
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
-
-/// Default disclosure state for a tool item: shell commands obey `TranscriptDisplayPrefs`,
-/// while all other tools stay collapsed by default (including failed tools, keeping full error
-/// details calmly tucked inside the expandable drawer).
-pub(super) fn default_tool_expanded(
-    presentation: &ToolPresentation,
-    _tool_state: Option<ToolState>,
-    prefs: TranscriptDisplayPrefs,
-) -> bool {
-    match presentation {
-        ToolPresentation::Execute { label, .. } if !is_mcp_tool_label(label.as_str()) => {
-            default_shell_expanded(prefs)
-        }
-        _ => false,
-    }
-}
 
 /// Renders the expand/collapse chevron for a tool row's Input/Output drawer.
 pub(super) fn render_io_chevron(
@@ -121,8 +101,6 @@ pub(super) fn wrap_with_io_drawer(
         row.into_any_element()
     }
 }
-
-use super::format::is_mcp_tool_label;
 
 fn concise_path_display(raw: &str) -> String {
     let trimmed = raw.trim().trim_matches('"').trim_matches('\'');

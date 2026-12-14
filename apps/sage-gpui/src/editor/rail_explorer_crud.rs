@@ -10,14 +10,7 @@ use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
 use super::rail::{EditorRail, project_and_runtime};
-use super::rail_explorer::ExplorerState;
-
-#[derive(Clone)]
-pub(super) enum ExplorerCrudMode {
-    NewFile(ResourceRef),
-    NewFolder(ResourceRef),
-    Rename(ResourceRef),
-}
+use super::rail_explorer::{ExplorerCrudMode, ExplorerState};
 
 impl ExplorerState {
     pub(super) fn sync_crud_input(&mut self, window: &mut Window, cx: &mut Context<EditorRail>) {

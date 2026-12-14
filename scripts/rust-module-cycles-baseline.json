@@ -1,5 +1,5 @@
 {
-  "total": 130,
+  "total": 127,
   "crates": {
     "sage-acp-core": {
       "count": 12,
@@ -180,12 +180,10 @@
       ]
     },
     "sage-gpui": {
-      "count": 16,
+      "count": 13,
       "pairs": [
-        "sage_gpui::agent::right_pane::changes <-> sage_gpui::agent::right_pane::popovers",
         "sage_gpui::agent::sidebar::chat_menu <-> sage_gpui::agent::sidebar::menus",
         "sage_gpui::agent::sidebar::menus <-> sage_gpui::agent::sidebar::project_menu",
-        "sage_gpui::browser::chromium <-> sage_gpui::browser::dom_scripts",
         "sage_gpui::browser::preview <-> sage_gpui::browser::preview_fallback",
         "sage_gpui::editor::code_tab <-> sage_gpui::editor::code_tab_bar",
         "sage_gpui::editor::code_tab <-> sage_gpui::editor::code_tab_find",
@@ -195,7 +193,6 @@
         "sage_gpui::editor::rail <-> sage_gpui::editor::rail_git",
         "sage_gpui::editor::rail <-> sage_gpui::editor::rail_outline",
         "sage_gpui::editor::rail <-> sage_gpui::editor::rail_search",
-        "sage_gpui::editor::rail_git <-> sage_gpui::editor::rail_rows",
         "sage_gpui::shell::commands <-> sage_gpui::shell::overlays",
         "sage_gpui::shell::overlays <-> sage_gpui::shell::quick_open"
       ]

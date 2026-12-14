@@ -16,37 +16,9 @@ use crate::theme::SagePalette;
 
 use super::diff_view::render_diff_panel;
 use super::file_list::render_file_list;
+use super::header_model::ChangeScope;
 use super::popovers::RightPopover;
 use super::{AgentRightPane, empty_state, icon_btn};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(super) enum ChangeScope {
-    ThisTurn,
-    #[default]
-    ThisChat,
-    Unstaged,
-    Staged,
-}
-
-impl ChangeScope {
-    pub(super) const fn label(self) -> &'static str {
-        match self {
-            Self::ThisTurn => "This turn",
-            Self::ThisChat => "This chat",
-            Self::Unstaged => "Unstaged",
-            Self::Staged => "Staged",
-        }
-    }
-
-    pub(super) const fn empty_message(self) -> &'static str {
-        match self {
-            Self::ThisTurn => "No files edited in this turn yet.",
-            Self::ThisChat => "No files edited in this chat yet.",
-            Self::Unstaged => "No unstaged changes in this workspace.",
-            Self::Staged => "No staged changes in this workspace.",
-        }
-    }
-}
 
 /// Collects file changes for `scope`.
 ///

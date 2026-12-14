@@ -11,7 +11,8 @@ use gpui_component::{h_flex, v_flex};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
-use super::rail::{EditorRail, EditorRailEvent, active_tab_project_resource, section_header};
+use super::rail::{EditorRail, EditorRailEvent, active_tab_project_resource};
+use super::rail_rows::section_header;
 
 const MAX_OUTLINE_SYMBOLS: usize = 300;
 

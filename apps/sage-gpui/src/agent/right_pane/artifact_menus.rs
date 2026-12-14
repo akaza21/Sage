@@ -15,8 +15,8 @@ use crate::theme::SagePalette;
 
 use super::AgentRightPane;
 use super::artifact_model::{ArtifactMenuKind, artifact_kind_icon, extract_markdown_headings};
-use super::artifact_render::pill_badge;
 use super::artifacts::ChatArtifact;
+use super::popovers::pill_badge;
 
 pub(super) struct HeaderMenuCtx<'a> {
     pub menu: ArtifactMenuKind,

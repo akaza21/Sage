@@ -11,18 +11,19 @@ use sage_domain::harness::HarnessBrand;
 use sage_workbench_store::TranscriptDisplayPrefs;
 
 use super::ChatPane;
-use super::display_prefs::{default_tool_group_expanded, resolve_disclosure, toggle_disclosure};
+use super::display_prefs::{
+    ToolRowEnv, default_tool_expanded, default_tool_group_expanded, family_icon,
+    group_summary_label, is_tool_live, resolve_disclosure, toggle_disclosure,
+};
 use super::format::{ToolRunGroup, format_work_duration, is_mcp_tool_label};
-use super::rollup::{family_icon, group_summary_label};
 use super::shell_card::{ShellRowProps, render_shell_row};
 use super::shimmer::render_shimmer_text;
 use super::subagent_view::{SubagentRowProps, render_subagent_row};
-use super::tool_detail::default_tool_expanded;
 use super::tool_extra::{render_switch_mode_row, render_think_row, resolve_subagent_child_binding};
 use super::tool_net_rows::{render_mcp_row, render_other_row, render_web_row};
 use super::tool_rows::{
-    ToolRowEnv, effective_search_query, effective_shell_label, is_tool_live, render_edit_row,
-    render_image_view_row, render_read_row, render_search_row,
+    effective_search_query, effective_shell_label, render_edit_row, render_image_view_row,
+    render_read_row, render_search_row,
 };
 use crate::agent::render_tool_row;
 use crate::state::WorkbenchState;

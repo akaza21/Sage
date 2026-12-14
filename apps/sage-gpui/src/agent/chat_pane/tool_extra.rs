@@ -14,8 +14,8 @@ use sage_acp_protocol::lifecycle::ToolState;
 use sage_acp_store::{ItemContent, ItemProjection};
 use sage_domain::resource::ResourceRef;
 
+use super::display_prefs::is_tool_live;
 use super::shimmer::render_shimmer_text;
-use super::tool_rows::is_tool_live;
 use crate::state::WorkbenchState;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 

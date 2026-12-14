@@ -1,8 +1,7 @@
 //! Shared Linear-grade card, header, row, and search layout primitives for `SettingsView`.
 
 use gpui::{
-    Div, Entity, Hsla, IntoElement, ParentElement, SharedString, Styled, div,
-    prelude::FluentBuilder, px,
+    Div, Entity, IntoElement, ParentElement, SharedString, Styled, div, prelude::FluentBuilder, px,
 };
 use gpui_component::input::{Input, InputState};
 use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
@@ -11,18 +10,10 @@ pub(super) use super::ui_controls::{
     action_button, chevron_button, icon_action_button, meta_kv, segment_pill, segmented_bar,
     status_badge, subtle_action_button, switch_control,
 };
-pub(super) use super::ui_metrics::{format_mb, metric_tile, utilization_bar};
+pub(super) use super::ui_metrics::{
+    card_surface, format_mb, linear_card, metric_tile, utilization_bar,
+};
 use crate::theme::{SagePalette, density_px};
-
-/// Subtle elevated charcoal surface for Linear multi-row cards on dark canvases,
-/// and clean tinted paper surface on light canvases.
-pub(super) fn card_surface(palette: SagePalette) -> Hsla {
-    if palette.is_dark {
-        palette.raised
-    } else {
-        palette.subcard
-    }
-}
 
 /// Page-level title (`22px` SemiBold) + `13px` muted subtitle with generous bottom rhythm.
 pub(super) fn section_header(
@@ -157,28 +148,10 @@ pub(super) fn card_section(
         .child(card)
 }
 
-/// Unified zero-padding multi-row Linear card (`rounded(10)`, single hairline, elevated surface).
-pub(super) fn linear_card(palette: SagePalette) -> Div {
-    v_flex()
-        .w_full()
-        .min_w_0()
-        .rounded(px(10.0))
-        .bg(card_surface(palette))
-        .border_1()
-        .border_color(palette.hairline)
-        .overflow_hidden()
-}
-
 /// Standard padded row container inside a `linear_card` (`px(16)` / `py(13)` at default density).
 pub(super) fn card_row() -> Div {
     let py = density_px(10.0, 13.0, 15.0);
     v_flex().w_full().min_w_0().px(px(16.0)).py(px(py))
-}
-
-/// Padded single-block card for metric tiles or compact standalone blocks.
-pub(super) fn subcard(palette: SagePalette) -> Div {
-    let pad = density_px(12.0, 16.0, 18.0);
-    linear_card(palette).p(px(pad))
 }
 
 pub(super) fn divider(palette: SagePalette) -> Div {

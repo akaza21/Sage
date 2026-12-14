@@ -6,9 +6,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use flate2::read::DeflateDecoder;
-use serde::Serialize;
 use sha2::{Digest, Sha256};
 
+pub use crate::download_http::VoiceDownloadProgress;
 use crate::download_http::{
     CopyProgress, atomic_replace, copy_with_progress, ensure_plain_directory,
     open_allowlisted_stream,
@@ -18,16 +18,6 @@ use crate::manifest::{
     ModelFileSpec, OrtRuntimeSpec, PARAKEET_V3_FILES, VoicePaths, file_matches_size, hex_lower,
     total_download_bytes, verify_file_digest,
 };
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct VoiceDownloadProgress {
-    pub stage: String,
-    pub bytes_downloaded: u64,
-    pub total_bytes: u64,
-    pub current_file: Option<String>,
-    pub message: Option<String>,
-}
 
 pub fn download_all_artifacts(
     paths: &VoicePaths,

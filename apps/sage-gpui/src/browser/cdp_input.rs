@@ -11,9 +11,12 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 use super::cdp_ws::wipe_string;
-use super::chromium::{CdpError, ChromiumSession, FrameSnapshot, MAX_SCREENSHOT_BYTES};
+use super::chromium::{
+    CdpError, ChromiumSession, FrameSnapshot, InspectedElement, MAX_SCREENSHOT_BYTES,
+};
 use super::dom_scripts::{
-    AutofillOutcome, build_autofill_script, encode_json_string_prealloc, parse_autofill_outcome,
+    AutofillOutcome, build_autofill_script, build_find_script, build_inspect_script,
+    encode_json_string_prealloc, parse_autofill_outcome, parse_inspected_element,
 };
 
 pub(super) struct LiveFrame {
@@ -194,48 +197,51 @@ pub(super) fn cdp_key_mapping<'a>(key: &'a str, text: Option<&'a str>) -> (&'a s
     }
 }
 
-impl ChromiumSession {
-    pub(super) fn dispatch_key(&mut self, spec: &KeyInputSpec) -> Result<FrameSnapshot, CdpError> {
-        let (cdp_key, code, vk) = cdp_key_mapping(&spec.key, spec.text.as_deref());
-        self.send_cdp(
+pub(super) fn dispatch_key(
+    session: &mut ChromiumSession,
+    spec: &KeyInputSpec,
+) -> Result<FrameSnapshot, CdpError> {
+    let (cdp_key, code, vk) = cdp_key_mapping(&spec.key, spec.text.as_deref());
+    session.send_cdp(
+        "Input.dispatchKeyEvent",
+        json!({
+            "type": "rawKeyDown",
+            "key": cdp_key,
+            "code": code,
+            "windowsVirtualKeyCode": vk,
+            "nativeVirtualKeyCode": vk,
+            "modifiers": spec.modifiers,
+        }),
+    )?;
+    if let Some(ref text) = spec.text
+        && !text.is_empty()
+    {
+        session.send_cdp(
             "Input.dispatchKeyEvent",
             json!({
-                "type": "rawKeyDown",
-                "key": cdp_key,
-                "code": code,
-                "windowsVirtualKeyCode": vk,
-                "nativeVirtualKeyCode": vk,
+                "type": "char",
+                "text": text,
+                "unmodifiedText": text,
                 "modifiers": spec.modifiers,
             }),
         )?;
-        if let Some(ref text) = spec.text
-            && !text.is_empty()
-        {
-            self.send_cdp(
-                "Input.dispatchKeyEvent",
-                json!({
-                    "type": "char",
-                    "text": text,
-                    "unmodifiedText": text,
-                    "modifiers": spec.modifiers,
-                }),
-            )?;
-        }
-        self.send_cdp(
-            "Input.dispatchKeyEvent",
-            json!({
-                "type": "keyUp",
-                "key": cdp_key,
-                "code": code,
-                "windowsVirtualKeyCode": vk,
-                "nativeVirtualKeyCode": vk,
-                "modifiers": spec.modifiers,
-            }),
-        )?;
-        thread::sleep(Duration::from_millis(40));
-        self.capture_frame()
     }
+    session.send_cdp(
+        "Input.dispatchKeyEvent",
+        json!({
+            "type": "keyUp",
+            "key": cdp_key,
+            "code": code,
+            "windowsVirtualKeyCode": vk,
+            "nativeVirtualKeyCode": vk,
+            "modifiers": spec.modifiers,
+        }),
+    )?;
+    thread::sleep(Duration::from_millis(40));
+    session.capture_frame()
+}
 
+impl ChromiumSession {
     pub(super) fn scroll_at(
         &mut self,
         x: f64,
@@ -256,27 +262,31 @@ impl ChromiumSession {
         self.capture_frame()
     }
 
-    pub(super) fn start_screencast(&mut self) -> Result<(), CdpError> {
-        self.send_cdp(
-            "Page.startScreencast",
-            json!({
-                "format": "jpeg",
-                "quality": 75,
-                "maxWidth": self.viewport_width,
-                "maxHeight": self.viewport_height,
-                "everyNthFrame": 1,
-            }),
-        )?;
-        self.screencast_active = true;
-        Ok(())
+    pub(super) fn click_at(&mut self, x: f64, y: f64) -> Result<FrameSnapshot, CdpError> {
+        if !x.is_finite() || !y.is_finite() {
+            return Err(CdpError::Command("Invalid click coordinates".to_owned()));
+        }
+        for kind in ["mousePressed", "mouseReleased"] {
+            self.send_cdp(
+                "Input.dispatchMouseEvent",
+                json!({ "type": kind, "x": x, "y": y, "button": "left", "clickCount": 1 }),
+            )?;
+        }
+        thread::sleep(Duration::from_millis(120));
+        self.capture_frame()
     }
 
-    pub(super) fn stop_screencast(&mut self) -> Result<(), CdpError> {
-        if !self.screencast_active {
-            return Ok(());
-        }
-        self.screencast_active = false;
-        self.send_cdp("Page.stopScreencast", json!({})).map(|_| ())
+    pub(super) fn find_in_page(&mut self, query: &str) -> Result<usize, CdpError> {
+        let Some(expr) = build_find_script(query).map_err(CdpError::Command)? else {
+            return Ok(0);
+        };
+        Ok(self.eval_value(&expr)?.as_u64().unwrap_or(0) as usize)
+    }
+
+    pub(super) fn inspect_at(&mut self, x: f64, y: f64) -> Result<InspectedElement, CdpError> {
+        let expr = build_inspect_script(x, y).map_err(CdpError::Command)?;
+        let val = self.eval_value(&expr)?;
+        parse_inspected_element(&val).map_err(CdpError::Command)
     }
 
     pub(super) fn poll_screencast_frame(

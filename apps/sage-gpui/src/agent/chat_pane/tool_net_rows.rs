@@ -8,10 +8,11 @@ use gpui_component::{Icon, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::lifecycle::ToolState;
 
+use super::display_prefs::{ToolRowEnv, is_tool_live};
 use super::format::{is_mcp_tool_label, strip_mcp_prefix};
 use super::shimmer::render_shimmer_text;
 use super::tool_detail::{attach_io_toggle, wrap_with_io_drawer};
-use super::tool_rows::{ToolRowEnv, is_tool_live, shimmer_glow};
+use super::tool_rows::shimmer_glow;
 use crate::theme::MONO_FONT_FAMILY;
 
 pub(super) fn render_mcp_row(

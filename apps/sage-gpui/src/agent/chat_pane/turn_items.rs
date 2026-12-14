@@ -18,7 +18,7 @@ use super::super::{TurnErrorBannerProps, render_turn_error_banner};
 use super::ChatPane;
 use super::approval_ui::render_resolved_permission_pill;
 use super::cards::{ToolItemProps, render_tool_item};
-use super::display_prefs::resolve_disclosure;
+use super::display_prefs::{default_tool_expanded, resolve_disclosure};
 use super::error_format::format_turn_error_for_harness;
 use super::format::format_work_duration;
 use super::header::FindMatch;
@@ -30,7 +30,6 @@ use super::items::{
 use super::rollup::{ThoughtRenderProps, render_thought};
 use super::selectable_md::{ChatScopeSlot, SelectionScope};
 use super::subagent_view::{SubagentRowProps, render_subagent_row};
-use super::tool_detail::default_tool_expanded;
 use super::tool_extra::{render_compaction_notice, render_unsupported_pill};
 use super::user_bubble::{UserBubbleProps, render_user_bubble};
 use crate::mermaid::{

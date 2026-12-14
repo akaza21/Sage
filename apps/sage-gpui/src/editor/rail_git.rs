@@ -6,17 +6,15 @@
 
 use std::collections::{HashMap, HashSet};
 
-use gpui::{AnyElement, Context, Entity, Subscription, Task, Window, prelude::*};
+use gpui::{Context, Entity, Subscription, Task, Window, prelude::*};
 use gpui_component::input::{InputEvent, InputState};
 use sage_domain::file_operations::GitFileMutationAction;
 use sage_domain::repository::ProjectRepositoryStatus;
 use sage_domain::resource::ResourceRef;
 
 use crate::state::WorkbenchState;
-use crate::theme::SagePalette;
 
 use super::rail::{EditorRail, project_and_runtime};
-use super::rail_git_groups::render_git_rail;
 use super::rail_git_tree::ScmViewMode;
 
 pub(super) fn discard_key(res: &ResourceRef) -> String {
@@ -368,14 +366,5 @@ impl GitRailState {
             },
             cx,
         );
-    }
-
-    pub(super) fn render(
-        &self,
-        rail: &EditorRail,
-        palette: SagePalette,
-        cx: &mut Context<EditorRail>,
-    ) -> AnyElement {
-        render_git_rail(self, rail, palette, cx)
     }
 }

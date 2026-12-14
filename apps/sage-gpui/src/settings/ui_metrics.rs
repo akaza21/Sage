@@ -1,10 +1,37 @@
 //! Metric tiles, utilization bars, and byte formatting helpers for `SettingsView`.
 
 use gpui::{Div, Hsla, ParentElement, SharedString, Styled, div, px, relative};
-use gpui_component::StyledExt as _;
+use gpui_component::{StyledExt as _, v_flex};
 
-use super::ui::subcard;
-use crate::theme::SagePalette;
+use crate::theme::{SagePalette, density_px};
+
+/// Subtle elevated charcoal surface for Linear multi-row cards on dark canvases,
+/// and clean tinted paper surface on light canvases.
+pub(super) fn card_surface(palette: SagePalette) -> Hsla {
+    if palette.is_dark {
+        palette.raised
+    } else {
+        palette.subcard
+    }
+}
+
+/// Unified zero-padding multi-row Linear card (`rounded(10)`, single hairline, elevated surface).
+pub(super) fn linear_card(palette: SagePalette) -> Div {
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .rounded(px(10.0))
+        .bg(card_surface(palette))
+        .border_1()
+        .border_color(palette.hairline)
+        .overflow_hidden()
+}
+
+/// Padded single-block card for metric tiles or compact standalone blocks.
+pub(super) fn subcard(palette: SagePalette) -> Div {
+    let pad = density_px(12.0, 16.0, 18.0);
+    linear_card(palette).p(px(pad))
+}
 
 pub(super) fn metric_tile(
     label: &'static str,

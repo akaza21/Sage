@@ -9,11 +9,11 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_acp_protocol::lifecycle::ToolState;
 
 use super::ChatPane;
+use super::display_prefs::is_tool_live;
 use super::display_prefs::toggle_disclosure;
 use super::format::{format_shell_header_line, is_mcp_tool_label, strip_mcp_prefix};
 use super::shimmer::render_shimmer_text;
 use super::tool_detail::render_tool_io_drawer;
-use super::tool_rows::is_tool_live;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 
 const MAX_SHELL_OUTPUT_CHARS: usize = 1200;

@@ -11,14 +11,15 @@ use sage_git::diff::GitDiffScope;
 use crate::runtime::{BackendRuntime, MAX_GIT_CHANGES};
 use crate::state::{EditorRailTab, EditorTabKind, WorkbenchState};
 
-use super::rail_activity::{RailTooltipAnchor, render_activity_rail, render_rail_tooltip};
+use super::rail_activity::{
+    ACTIVITY_RAIL_WIDTH_PX, ActivityRailCallbacks, RailTooltipAnchor, render_activity_rail,
+    render_rail_tooltip,
+};
 use super::rail_explorer::ExplorerState;
 use super::rail_git::GitRailState;
 use super::rail_outline::OutlineState;
 use super::rail_search::SearchState;
 use super::rail_search_model::SearchJumpTarget;
-
-pub(super) const ACTIVITY_RAIL_WIDTH_PX: f32 = 48.0;
 
 pub(super) enum EditorRailEvent {
     JumpToLine(usize),
@@ -183,7 +184,51 @@ impl Render for EditorRail {
         let max_rail = (viewport_w - ACTIVITY_RAIL_WIDTH_PX - docked_reserve - 240.0).max(200.0);
         let effective_rail_w = rail_width.min(max_rail);
 
-        let activity = render_activity_rail(active_tab, collapsed, dirty_count, palette, cx);
+        let rail_ent = cx.entity();
+        let hover_ent = rail_ent.clone();
+        let tab_ent = rail_ent.clone();
+        let settings_ent = rail_ent;
+        let activity = render_activity_rail(
+            active_tab,
+            collapsed,
+            dirty_count,
+            palette,
+            ActivityRailCallbacks {
+                on_hover_tip: std::rc::Rc::new(move |anchor, tip, hovered, cx| {
+                    hover_ent.update(cx, |this, cx| {
+                        if hovered {
+                            this.hovered_rail_tip = Some((anchor, tip));
+                        } else if this.hovered_rail_tip.is_some_and(|(a, _)| a == anchor) {
+                            this.hovered_rail_tip = None;
+                        }
+                        cx.notify();
+                    });
+                }),
+                on_select_tab: std::rc::Rc::new(move |tab, cx| {
+                    tab_ent.update(cx, |this, cx| {
+                        this.hovered_rail_tip = None;
+                        this.state.update(cx, |st, cx| {
+                            if st.editor_rail_tab == tab && !st.sidebar_collapsed {
+                                st.sidebar_collapsed = true;
+                            } else {
+                                st.editor_rail_tab = tab;
+                                st.sidebar_collapsed = false;
+                            }
+                            cx.notify();
+                        });
+                        if tab == EditorRailTab::Outline {
+                            this.outline.refresh_if_needed(&this.state, true, cx);
+                        }
+                    });
+                }),
+                on_open_settings: Box::new(move |cx| {
+                    settings_ent.update(cx, |this, cx| {
+                        this.hovered_rail_tip = None;
+                        this.state.update(cx, |s, cx| s.open_settings(cx));
+                    });
+                }),
+            },
+        );
         let rail_tooltip = render_rail_tooltip(self.hovered_rail_tip, palette);
         let mut root = h_flex()
             .relative()
@@ -214,8 +259,6 @@ impl Render for EditorRail {
         root
     }
 }
-
-pub(super) use super::rail_rows::section_header;
 
 pub(super) fn project_and_runtime(
     state: &Entity<WorkbenchState>,

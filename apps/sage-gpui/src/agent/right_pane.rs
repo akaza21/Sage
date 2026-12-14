@@ -45,8 +45,8 @@ use crate::state::{RightPaneLens, WorkbenchState};
 use crate::terminal::TerminalDock;
 
 pub(crate) use self::artifacts::collect_artifacts as collect_chat_artifacts;
-use self::changes::ChangeScope;
 pub use self::file_peek_menus::is_safe_external_open_path;
+use self::header_model::ChangeScope;
 use self::loaders::{drop_cached_file_image, empty_state, icon_btn, notice_row, split_path};
 use self::popovers::RightPopover;
 

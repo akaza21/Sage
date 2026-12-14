@@ -1,6 +1,9 @@
 //! Project actions popover and inline Remove project confirmation (`S07–S08`).
 
-use gpui::{Div, Entity, ParentElement as _, Styled as _, div, px};
+use gpui::{
+    App, ClickEvent, Div, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+};
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{IconName, Sizable as _, h_flex};
 
@@ -10,7 +13,54 @@ use crate::theme::SagePalette;
 
 use super::AgentSidebar;
 use super::actions::remove_project_with_cleanup;
-use super::menus::{SidebarPopover, menu_row, sep};
+use super::menus::{SidebarPopover, menu_row};
+
+pub(super) fn sep(palette: SagePalette) -> Div {
+    div()
+        .h(px(1.0))
+        .mx(px(6.0))
+        .my(px(4.0))
+        .bg(palette.hairline)
+}
+
+pub(super) fn switch_row(
+    id: &'static str,
+    label: &'static str,
+    on: bool,
+    palette: SagePalette,
+    click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    h_flex()
+        .h(px(28.0))
+        .px(px(8.0))
+        .justify_between()
+        .items_center()
+        .child(div().text_xs().text_color(palette.text_body).child(label))
+        .child(
+            div()
+                .id(id)
+                .w(px(28.0))
+                .h(px(16.0))
+                .flex_shrink_0()
+                .rounded_full()
+                .p(px(2.0))
+                .bg(if on {
+                    palette.accent
+                } else {
+                    palette.hairline_strong
+                })
+                .flex()
+                .items_center()
+                .when(on, |d| d.justify_end())
+                .cursor_pointer()
+                .on_click(click)
+                .child(div().size(px(12.0)).rounded_full().bg(if on {
+                    palette.text_inverse
+                } else {
+                    palette.text_secondary
+                })),
+        )
+}
 
 pub(super) fn render_project_menu(
     pid: &str,

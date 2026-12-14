@@ -9,12 +9,13 @@ use gpui::{
 };
 use gpui_component::{Icon, IconName, h_flex};
 use gpui_kit_assets::IconName as AssetIcon;
-use sage_acp_protocol::lifecycle::ServerRequestState;
-use sage_acp_store::{ItemContent, ItemProjection};
+use sage_acp_protocol::lifecycle::{ServerRequestState, ToolState};
+use sage_acp_store::{ItemContent, ItemProjection, ToolPresentation};
 use sage_workbench_store::{ToolTurnDisplay, TranscriptDisplayPrefs};
 
 use super::ChatPane;
-use super::format::format_work_duration;
+use super::format::{ToolFamily, ToolRunGroup, format_work_duration, is_mcp_tool_label};
+use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
 /// Resolves whether a collapsible transcript element is currently open given optional
@@ -60,6 +61,101 @@ pub fn default_tool_group_expanded(prefs: TranscriptDisplayPrefs, group_live: bo
 /// Default open state for collapsible shell command cards.
 pub fn default_shell_expanded(prefs: TranscriptDisplayPrefs) -> bool {
     prefs.tool_turn_display == ToolTurnDisplay::Expanded
+}
+
+/// Default disclosure state for a tool item: shell commands obey `TranscriptDisplayPrefs`,
+/// while all other tools stay collapsed by default.
+pub(super) fn default_tool_expanded(
+    presentation: &ToolPresentation,
+    _tool_state: Option<ToolState>,
+    prefs: TranscriptDisplayPrefs,
+) -> bool {
+    match presentation {
+        ToolPresentation::Execute { label, .. } if !is_mcp_tool_label(label.as_str()) => {
+            default_shell_expanded(prefs)
+        }
+        _ => false,
+    }
+}
+
+pub(super) fn is_tool_live(state: Option<ToolState>) -> bool {
+    matches!(state, Some(ToolState::InProgress | ToolState::Pending))
+}
+
+pub(super) struct ToolRowEnv<'a> {
+    pub slot_tag: &'a str,
+    pub item_id: &'a str,
+    pub tool_state: Option<ToolState>,
+    pub input_summary: Option<&'a str>,
+    pub output_summary: Option<&'a str>,
+    pub detail_expanded: bool,
+    pub detail_default_expanded: bool,
+    pub shimmer_phase: f32,
+    pub pane: &'a Entity<ChatPane>,
+    pub state: &'a Entity<WorkbenchState>,
+    pub palette: &'a SagePalette,
+}
+
+impl ToolRowEnv<'_> {
+    pub(super) fn toggle_key(&self) -> String {
+        format!("{}-sh-{}", self.slot_tag, self.item_id)
+    }
+}
+
+pub(super) fn family_icon(family: ToolFamily) -> AssetIcon {
+    match family {
+        ToolFamily::Shell => AssetIcon::Terminal,
+        ToolFamily::Explored => AssetIcon::Eye,
+        ToolFamily::Edited => AssetIcon::FileDiff,
+        ToolFamily::Web => AssetIcon::Globe,
+        ToolFamily::Mcp => AssetIcon::Plug,
+        ToolFamily::Other => AssetIcon::Wrench,
+        ToolFamily::Subagents => AssetIcon::Bot,
+    }
+}
+
+pub(super) fn group_summary_label(group: &ToolRunGroup<'_>, live: bool) -> String {
+    if live {
+        return match group.family {
+            ToolFamily::Edited => format!("Editing {} files…", group.items.len()),
+            ToolFamily::Explored => format!("Exploring {} files…", group.items.len()),
+            ToolFamily::Web => format!("Searching the web ({})…", group.items.len()),
+            ToolFamily::Shell => format!("Running {} commands…", group.items.len()),
+            ToolFamily::Subagents => format!("Running {} subagents…", group.items.len()),
+            ToolFamily::Mcp => format!("Calling {} MCP tools…", group.items.len()),
+            ToolFamily::Other => format!("Running {} tools…", group.items.len()),
+        };
+    }
+    if group.family == ToolFamily::Explored {
+        let (mut reads, mut searches) = (0usize, 0usize);
+        for item in &group.items {
+            if let ItemContent::ToolCall { presentation, .. } = &item.content {
+                match presentation {
+                    ToolPresentation::Read { .. }
+                    | ToolPresentation::List { .. }
+                    | ToolPresentation::ImageView { .. } => {
+                        reads += 1;
+                    }
+                    ToolPresentation::Search { .. } => searches += 1,
+                    _ => {}
+                }
+            }
+        }
+        return match (reads, searches) {
+            (r, s) if r > 0 && s > 0 => format!(
+                "Read {} {}, searched workspace",
+                r,
+                if r == 1 { "file" } else { "files" }
+            ),
+            (r, 0) if r > 0 => format!("Read {} {}", r, if r == 1 { "file" } else { "files" }),
+            (0, s) if s > 0 => format!(
+                "Searched workspace ({s} {})",
+                if s == 1 { "query" } else { "queries" }
+            ),
+            _ => group.family.group_label(group.items.len()),
+        };
+    }
+    group.family.group_label(group.items.len())
 }
 
 /// Returns true if a working item produces visible transcript content under `prefs`.

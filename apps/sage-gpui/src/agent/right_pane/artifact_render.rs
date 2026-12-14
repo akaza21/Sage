@@ -5,8 +5,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, Context, Div, ElementId, FontWeight, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Styled, div, prelude::*, px, relative,
+    AnyElement, Context, InteractiveElement, IntoElement, MouseButton, ParentElement, Styled, div,
+    prelude::*, px, relative,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Textarea;
@@ -291,30 +291,4 @@ fn render_code_mode(
         .child(status)
         .child(body)
         .into_any_element()
-}
-
-pub(super) fn pill_badge(label: String, p: &SagePalette) -> Div {
-    div()
-        .px(px(5.0))
-        .py(px(1.0))
-        .rounded(px(4.0))
-        .bg(p.accent_surface)
-        .text_size(px(10.0))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(p.accent_text)
-        .flex_shrink_0()
-        .child(label)
-}
-
-pub(super) fn ghost_icon_btn(
-    id: impl Into<ElementId>,
-    icon: IconName,
-    tip: &'static str,
-) -> Button {
-    Button::new(id)
-        .xsmall()
-        .ghost()
-        .compact()
-        .icon(icon)
-        .tooltip(tip)
 }

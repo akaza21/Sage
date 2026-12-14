@@ -15,8 +15,7 @@ use crate::editor::image_tab::{decode_render_image, image_format_for_path};
 use crate::mermaid::highlight::highlight_code_lines;
 use crate::theme::SagePalette;
 
-use super::changes::ChangeScope;
-use super::file_peek::is_svg_path;
+use super::header_model::{ChangeScope, is_svg_path};
 use super::{AgentRightPane, CacheKey, FilePeekContent, LoadedImagePeek, MAX_DIFF_LINES};
 
 const MAX_INLINE_PREVIEW_BYTES: u64 = 2 * 1024 * 1024;

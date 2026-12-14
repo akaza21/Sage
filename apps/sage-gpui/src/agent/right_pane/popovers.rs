@@ -4,7 +4,8 @@ use gpui::{
     AnyElement, Context, Div, ElementId, FontWeight, InteractiveElement, IntoElement,
     ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
-use gpui_component::{Icon, IconName, h_flex};
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::{Icon, IconName, Sizable as _, h_flex};
 
 use crate::popover::{popover_surface, render_anchored_popover};
 use crate::runtime::MAX_GIT_CHANGES;
@@ -12,7 +13,7 @@ use crate::state::{WorkbenchState, git_status_is_staged, git_status_is_unstaged}
 use crate::theme::SagePalette;
 
 use super::AgentRightPane;
-use super::changes::ChangeScope;
+use super::header_model::ChangeScope;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum RightPopover {
@@ -286,4 +287,30 @@ fn check_row(id: &'static str, label: &'static str, on: bool, p: &SagePalette) -
                     .text_color(p.accent),
             )
         })
+}
+
+pub(super) fn pill_badge(label: String, p: &SagePalette) -> Div {
+    div()
+        .px(px(5.0))
+        .py(px(1.0))
+        .rounded(px(4.0))
+        .bg(p.accent_surface)
+        .text_size(px(10.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(p.accent_text)
+        .flex_shrink_0()
+        .child(label)
+}
+
+pub(super) fn ghost_icon_btn(
+    id: impl Into<ElementId>,
+    icon: IconName,
+    tip: &'static str,
+) -> Button {
+    Button::new(id)
+        .xsmall()
+        .ghost()
+        .compact()
+        .icon(icon)
+        .tooltip(tip)
 }

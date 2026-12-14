@@ -11,8 +11,14 @@ use crate::runtime::MAX_EXPLORER_ENTRIES;
 use crate::state::WorkbenchState;
 
 use super::rail::{EditorRail, project_and_runtime};
-use super::rail_explorer_crud::ExplorerCrudMode;
 use super::rail_rows::TreeRow;
+
+#[derive(Clone)]
+pub(super) enum ExplorerCrudMode {
+    NewFile(ResourceRef),
+    NewFolder(ResourceRef),
+    Rename(ResourceRef),
+}
 
 const MAX_REFRESH_EXPANDED_DIRS: usize = 16;
 type DirRefreshEntry = ((String, String), Result<DirectoryListing, (String, bool)>);

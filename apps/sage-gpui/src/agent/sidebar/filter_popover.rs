@@ -14,7 +14,7 @@ use crate::popover::popover_surface;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
-use super::menus::{sep, switch_row};
+use super::project_menu::{sep, switch_row};
 
 pub(super) struct FilterPopoverProps {
     pub(super) enrichment: SidebarEnrichment,

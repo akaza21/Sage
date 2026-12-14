@@ -16,6 +16,7 @@ use super::file_peek_body::{
     render_unpreviewable_card,
 };
 use super::file_peek_menus::{render_open_file_empty, render_open_menu};
+use super::header_model::is_svg_path;
 use super::{AgentRightPane, FilePeekContent, notice_row};
 
 pub(super) fn is_markdown_path(path: &str) -> bool {
@@ -25,11 +26,6 @@ pub(super) fn is_markdown_path(path: &str) -> bool {
             .as_deref(),
         Some("md" | "markdown" | "mdx")
     )
-}
-
-pub(super) fn is_svg_path(path: &str) -> bool {
-    path.rsplit_once('.')
-        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("svg"))
 }
 
 pub(super) fn sync_target_line_scroll(pane: &mut AgentRightPane, cx: &Context<AgentRightPane>) {

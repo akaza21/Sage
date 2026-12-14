@@ -13,7 +13,7 @@ use gpui::SvgRenderer;
 use tokio::sync::Notify;
 
 use super::LiveFrame;
-use super::cdp_input::{KeyInputSpec, ScrollPending};
+use super::cdp_input::{KeyInputSpec, ScrollPending, dispatch_key};
 use super::chromium::{CdpError, ChromiumSession, FrameSnapshot, InspectedElement};
 use super::dom_scripts::AutofillOutcome;
 use super::fetch::{self, PreviewState};
@@ -274,7 +274,7 @@ impl WorkerCtx {
             C::SetViewport((w, h, sc, m)) => self.frame(seq, s.set_viewport(w, h, sc, m)),
             C::SetColorScheme(dark) => self.frame(seq, s.set_color_scheme(dark)),
             C::Click(x, y) => self.frame(seq, s.click_at(x, y)),
-            C::Key(spec) => self.frame(seq, s.dispatch_key(&spec)),
+            C::Key(spec) => self.frame(seq, dispatch_key(s, &spec)),
             C::Find(q) => match s.find_in_page(&q) {
                 Ok(n) => self.ok(|b| b.find = Some((seq, n))),
                 Err(e) if e.is_transport() => self.err(seq, e),

@@ -1,7 +1,7 @@
 //! Clickable Read/Edit/Search rows, structured MCP/Web rows, and Shell helpers with live shimmer.
 
 use gpui::{
-    AnyElement, Entity, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString,
+    AnyElement, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
@@ -10,17 +10,11 @@ use sage_acp_protocol::intent::SafeResourceLocation;
 use sage_acp_protocol::lifecycle::ToolState;
 use sage_domain::resource::ResourceRef;
 
-use super::ChatPane;
-use super::display_prefs::toggle_disclosure;
+use super::display_prefs::{ToolRowEnv, is_tool_live, toggle_disclosure};
 use super::shimmer::render_shimmer_text;
 use super::tool_detail::{format_file_tool_display, render_io_chevron, render_tool_io_drawer};
 use super::tool_extra::{extract_resources, render_extra_resources};
-use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
-
-pub(super) fn is_tool_live(state: Option<ToolState>) -> bool {
-    matches!(state, Some(ToolState::InProgress | ToolState::Pending))
-}
 
 pub(super) fn effective_shell_label<'a>(label: &'a str, input: Option<&'a str>) -> &'a str {
     let generic = matches!(
@@ -58,26 +52,6 @@ pub(super) fn shimmer_glow(palette: &SagePalette) -> Hsla {
         gpui::hsla(0.0, 0.0, 0.98, 1.0)
     } else {
         palette.accent
-    }
-}
-
-pub(super) struct ToolRowEnv<'a> {
-    pub slot_tag: &'a str,
-    pub item_id: &'a str,
-    pub tool_state: Option<ToolState>,
-    pub input_summary: Option<&'a str>,
-    pub output_summary: Option<&'a str>,
-    pub detail_expanded: bool,
-    pub detail_default_expanded: bool,
-    pub shimmer_phase: f32,
-    pub pane: &'a Entity<ChatPane>,
-    pub state: &'a Entity<WorkbenchState>,
-    pub palette: &'a SagePalette,
-}
-
-impl ToolRowEnv<'_> {
-    pub(super) fn toggle_key(&self) -> String {
-        format!("{}-sh-{}", self.slot_tag, self.item_id)
     }
 }
 

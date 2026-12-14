@@ -7,9 +7,19 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use serde::Serialize;
+
 use crate::manifest::is_allowed_download_host;
 
-use super::download::VoiceDownloadProgress;
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceDownloadProgress {
+    pub stage: String,
+    pub bytes_downloaded: u64,
+    pub total_bytes: u64,
+    pub current_file: Option<String>,
+    pub message: Option<String>,
+}
 
 const MAX_REDIRECTS: usize = 5;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
