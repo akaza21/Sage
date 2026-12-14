@@ -11,7 +11,8 @@ use sha2::{Digest, Sha256};
 
 use super::super::{
     bridge::TurnOutcome,
-    tools::{ToolSpec, spec_execution, spec_input_summary},
+    tools::ToolSpec,
+    tools_result::{spec_execution, spec_input_summary},
 };
 use super::{SdkTranslator, TrackedTool, TurnIds};
 use crate::SIGN_IN_REMEDIATION;

@@ -6,6 +6,14 @@ const APP_AND_AGENTS: u8 = 2;
 const HARNESSES: u8 = 4;
 const WEBVIEW: u8 = 8;
 
+pub fn normalize_cpu_percent(cpu: f64) -> f64 {
+    if !cpu.is_finite() || cpu.abs() < 0.005 {
+        0.0
+    } else {
+        cpu
+    }
+}
+
 pub(crate) fn membership(category: ProcessCategory, harness_group: Option<&str>) -> u8 {
     let webview = matches!(
         category,
@@ -58,7 +66,9 @@ impl GroupAcc {
         let secs = members.first().map_or(1.0, |tick| tick.elapsed_secs);
         ResourceAggregate {
             process_count: members.len(),
-            current_cpu_percent: members.iter().map(|tick| tick.cpu_percent).sum(),
+            current_cpu_percent: normalize_cpu_percent(
+                members.iter().map(|tick| tick.cpu_percent).sum(),
+            ),
             observed_cpu_time_ms: self.cpu_ms as u64,
             current_rss_bytes: rss,
             peak_rss_bytes: self.peak_rss,

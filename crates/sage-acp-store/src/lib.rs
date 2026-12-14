@@ -60,6 +60,7 @@ pub use projection::{
     TurnProjection, TurnTerminalReasonProjection, TurnUsageProjection,
 };
 pub use recovery::{RecoveryReport, recover_after_restart};
+pub use sage_acp_protocol::intent::PageCursor as TurnPageCursor;
 pub use session_config::choices::{
     Awaiting, RestoredSessionConfig, get as session_config_choice,
     load as load_session_config_choices, record as record_session_config_choice,
@@ -170,7 +171,8 @@ pub use store::session_close::{
     FinalizeCloseCommand, close_session, finalize_close_after_zero_process,
 };
 pub use store::session_head::{
-    EndedHead, ended_head, preceding_session, runs_next_send, session_chat_and_binding,
+    EndedHead, chat_head_session_binding, ended_head, preceding_session, runs_next_send,
+    session_chat_and_binding,
 };
 pub use store::session_notice::{SessionNoticeCommand, record_session_notice};
 pub use store::session_restart::{RestartSessionCommand, restart_undone_session};

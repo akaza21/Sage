@@ -9,7 +9,8 @@ use sage_acp_protocol::{
 
 use super::super::{
     bridge::{BridgeChildEvent, ChildOutcome},
-    tools::{ToolSpec, spec_execution, spec_input_summary},
+    tools::ToolSpec,
+    tools_result::{spec_execution, spec_input_summary},
 };
 use super::diffs::DiffStore;
 use super::{SdkTranslator, TurnIds, map_locations};

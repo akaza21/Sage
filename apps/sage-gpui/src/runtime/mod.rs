@@ -28,6 +28,7 @@ mod preferences;
 mod quota_and_activity;
 mod session_lifecycle;
 mod slash_catalog;
+mod turn_access;
 mod turn_ops;
 mod voice;
 mod workspace;
@@ -39,10 +40,7 @@ pub use self::voice::VoiceProgressDto;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use sage_acp_core::{DisplayVersionCache, ProjectionChangedV1};
-use sage_acp_runtime::{
-    NotificationError, NotificationRecovery, NotificationSink, NotificationSinkFuture,
-};
+use sage_acp_core::DisplayVersionCache;
 use sage_acp_service::{AcpService, BindingRegistry, ServiceHostConfig};
 use sage_acp_store::open_migrated_database;
 use sage_core::error::{AppError, AppResult};
@@ -128,57 +126,7 @@ pub enum BackendEvent {
     Resync,
 }
 
-struct GpuiProjectionSink {
-    tx: broadcast::Sender<BackendEvent>,
-    active_project_id: Arc<Mutex<Option<String>>>,
-    last_layout: Arc<Mutex<Option<ProjectLayoutRequest>>>,
-}
-
-impl GpuiProjectionSink {
-    fn invalidate_layout(&self) {
-        *self
-            .last_layout
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-    }
-}
-
-impl NotificationSink for GpuiProjectionSink {
-    fn observe_turn_notice(&self, event: &ProjectionChangedV1) {
-        self.invalidate_layout();
-        // Active-project events are delivered by `publish()`; only forward turn notices for
-        // inactive projects whose `publish()` is suppressed so background chats still update.
-        let is_active = self
-            .active_project_id
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_deref()
-            == Some(event.project_id.as_str());
-        if !is_active {
-            let _ = self.tx.send(BackendEvent::ProjectionChanged {
-                project_id: event.project_id.as_str().to_owned(),
-                chat_id: event.chat_id.as_str().to_owned(),
-            });
-        }
-    }
-
-    fn observe_recovery_required(&self, _reason: NotificationRecovery) {
-        self.invalidate_layout();
-        let _ = self.tx.send(BackendEvent::Resync);
-    }
-
-    fn publish<'a>(&'a self, event: ProjectionChangedV1) -> NotificationSinkFuture<'a> {
-        self.invalidate_layout();
-        let tx = self.tx.clone();
-        Box::pin(async move {
-            let _ = tx.send(BackendEvent::ProjectionChanged {
-                project_id: event.project_id.as_str().to_owned(),
-                chat_id: event.chat_id.as_str().to_owned(),
-            });
-            Ok::<(), NotificationError>(())
-        })
-    }
-}
+use self::event_batch::GpuiProjectionSink;
 
 /// Shared, thread-safe handle to all Sage backend engines.
 #[derive(Clone)]
@@ -308,6 +256,7 @@ impl BackendRuntime {
         inner.acp.set_commands_notice_sink(Arc::new(move |_ev| {
             let _ = cmd_events.send(BackendEvent::CommandsChanged);
         }));
+        turn_access::install_harness_turn_access(&inner);
         let runtime = Self { inner };
         runtime.sync_active_project_to_acp();
         Ok(runtime)

@@ -4,7 +4,7 @@ use sage_acp_protocol::{contract::SafeText, intent::ToolCategory};
 
 use super::TranslationError;
 use super::decode::fits_permission_payload;
-use sage_acp_core::{CommandSummaryError, sanitize_permission_command_with_roots};
+use sage_acp_core::{CommandSummaryError, sanitize_permission_command_with_cwd};
 
 const SWITCH_TEXT_CHARS: usize = 16_384;
 const COMMAND_TOO_LONG: &str = "command too long to display";
@@ -68,21 +68,28 @@ pub(super) fn permission_command(
     tool: &Map<String, Value>,
     workspace_roots: &[&std::path::Path],
 ) -> Result<Option<SafeText<65536>>, TranslationError> {
-    let Some(command) = tool
-        .get("rawInput")
-        .and_then(Value::as_object)
-        .and_then(|input| {
-            input
-                .get("command")
-                .or_else(|| input.get("CommandLine"))
-                .or_else(|| input.get("cmd"))
-        })
+    let Some(input) = tool.get("rawInput").and_then(Value::as_object) else {
+        return Ok(None);
+    };
+    let Some(command) = input
+        .get("command")
+        .or_else(|| input.get("CommandLine"))
+        .or_else(|| input.get("cmd"))
         .and_then(Value::as_str)
         .filter(|command| !command.trim().is_empty())
     else {
         return Ok(None);
     };
-    let shown = match displayable_command(command, workspace_roots) {
+    let cwd = input
+        .get("cwd")
+        .or_else(|| input.get("Cwd"))
+        .or_else(|| input.get("WorkingDirectory"))
+        .or_else(|| input.get("workingDirectory"))
+        .or_else(|| input.get("working_directory"))
+        .or_else(|| input.get("workdir"))
+        .and_then(Value::as_str)
+        .filter(|dir| !dir.trim().is_empty());
+    let shown = match displayable_command(command, cwd, workspace_roots) {
         Ok(shown) => shown,
         Err(placeholder) => SafeText::new("permissionCommand", placeholder)?,
     };
@@ -91,10 +98,11 @@ pub(super) fn permission_command(
 
 fn displayable_command(
     command: &str,
+    cwd: Option<&str>,
     workspace_roots: &[&std::path::Path],
 ) -> Result<SafeText<65536>, &'static str> {
     let shown =
-        sanitize_permission_command_with_roots(command, workspace_roots).map_err(|error| {
+        sanitize_permission_command_with_cwd(command, cwd, workspace_roots).map_err(|error| {
             match error {
                 CommandSummaryError::TooLong => COMMAND_TOO_LONG,
                 CommandSummaryError::Undisplayable => COMMAND_UNDISPLAYABLE,

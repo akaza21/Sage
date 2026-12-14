@@ -59,7 +59,9 @@ fn store_live_item_in(
              LEFT JOIN acp_child_thread_states s ON s.native_child_thread_id=b.native_child_thread_id
              WHERE b.native_child_thread_id=?1 AND b.project_id=?2 AND b.chat_id=?3
                AND b.session_id=?4 AND b.runtime_epoch=?5
-               AND o.parent_thread_id=?6 AND o.source='codexSubAgentActivity'",
+               AND o.project_id=b.project_id AND o.chat_id=b.chat_id
+               AND o.session_id=b.session_id AND o.runtime_epoch=b.runtime_epoch
+               AND o.parent_thread_id=?6 AND length(o.source) > 0",
             params![
                 command.child_thread_id.as_str(),
                 owner.project_id.as_str(),
@@ -233,7 +235,9 @@ fn store_turn_status_in(
          JOIN acp_child_thread_owners o ON o.native_child_thread_id=b.native_child_thread_id
          WHERE b.native_child_thread_id=?1 AND b.project_id=?2 AND b.chat_id=?3
            AND b.session_id=?4 AND b.runtime_epoch=?5
-           AND o.parent_thread_id=?6 AND o.source='codexSubAgentActivity'",
+           AND o.project_id=b.project_id AND o.chat_id=b.chat_id
+           AND o.session_id=b.session_id AND o.runtime_epoch=b.runtime_epoch
+           AND o.parent_thread_id=?6 AND length(o.source) > 0",
             params![
                 child_thread_id.as_str(),
                 owner.project_id.as_str(),

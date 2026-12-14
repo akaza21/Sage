@@ -185,7 +185,7 @@ pub fn child_thread_parent_id(
            AND b.native_child_thread_id=?6
            AND o.project_id=b.project_id AND o.chat_id=b.chat_id
            AND o.session_id=b.session_id AND o.runtime_epoch=b.runtime_epoch
-           AND o.source='codexSubAgentActivity'",
+           AND length(o.source) > 0",
             params![
                 item_id,
                 project_id,

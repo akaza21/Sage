@@ -20,6 +20,7 @@ use super::model_discovery::{
     format_activation_error, resolve_launch_effort_choice, resolve_launch_model_for_session,
 };
 use super::session_lifecycle::{SessionReusePlan, apply_session_model, plan_session_reuse};
+use super::turn_access::{record_turn_access, sync_session_access_choice};
 use super::turn_ops::{build_session_prompt, parse_slash_goal_action};
 use super::{BackendEvent, BackendRuntime};
 
@@ -40,11 +41,20 @@ impl BackendRuntime {
     }
 
     pub fn load_chat_page(&self, project_id: &str, chat_id: &str) -> AppResult<AcpChatPage> {
+        self.load_chat_page_with_cursor(project_id, chat_id, None)
+    }
+
+    pub fn load_chat_page_with_cursor(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+        cursor: Option<sage_acp_store::TurnPageCursor>,
+    ) -> AppResult<AcpChatPage> {
         let project = SageProjectId::parse(project_id).map_err(invalid)?;
         let chat = SageChatId::parse(chat_id).map_err(invalid)?;
         self.inner
             .acp
-            .load_chat_page(project, chat, None)
+            .load_chat_page(project, chat, cursor)
             .map_err(invalid)
     }
 
@@ -305,6 +315,7 @@ impl BackendRuntime {
             );
         }
 
+        sync_session_access_choice(self, owner.session_id.as_str(), req.access_mode);
         apply_session_access_mode(&self.inner, &owner, &req.binding_id, req.access_mode).await?;
         if let Some(prev_model) = existing_model_id {
             apply_session_model(
@@ -406,21 +417,4 @@ impl BackendRuntime {
 
 fn invalid(err: impl std::fmt::Display) -> AppError {
     AppError::InvalidRequest(err.to_string())
-}
-
-fn record_turn_access(rt: &BackendRuntime, req: &SendPromptRequest, binding_id: &str) {
-    static GRANTS: std::sync::OnceLock<sage_acp_core::HarnessTurnAccessRegistry> =
-        std::sync::OnceLock::new();
-    let key = Arc::as_ptr(&rt.inner) as usize;
-    let reg = GRANTS.get_or_init(sage_acp_core::HarnessTurnAccessRegistry::new);
-    reg.record(
-        key,
-        &req.project_id,
-        &req.chat_id,
-        binding_id,
-        req.access_mode,
-    );
-    rt.inner.acp.set_harness_turn_access(Arc::new(move |owner| {
-        reg.lookup(key, owner.project_id.as_str(), owner.chat_id.as_str())
-    }));
 }

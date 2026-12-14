@@ -1,17 +1,18 @@
 use std::{
     path::{Path, PathBuf},
-    sync::{
-        Arc, Condvar, Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
 use rusqlite::Connection;
 use sage_core::error::AppResult;
 
+pub use crate::read_pool::PathAnchor;
 #[cfg(any(test, feature = "store-sql", feature = "test-support"))]
-const READ_POOL_SIZE: usize = 2;
+pub use crate::read_pool::READ_POOL_ACQUIRE_TIMEOUT;
+#[cfg(any(test, feature = "store-sql", feature = "test-support"))]
+use crate::read_pool::READ_POOL_SIZE;
+use crate::read_pool::ReadPool;
 
 #[cfg(any(test, feature = "store-sql", feature = "test-support"))]
 use crate::database_guards::ReadConnectionInner;
@@ -26,115 +27,12 @@ use crate::{
     physical_storage::{PhysicalStorage, StorageLimits},
 };
 
-/// Proves the database file at a path is still the one the migration opened
-/// and anchored. The migration lives in the app, so it hands its anchor in.
-pub trait PathAnchor: std::fmt::Debug + Send + Sync {
-    fn verify_path(&self, path: &Path) -> AppResult<()>;
-}
-
 /// How `Database::open` sets up the connections it hands out.
 #[derive(Debug, Clone, Copy)]
 pub struct DatabaseOptions {
     /// How long the chat search reader waits for a writer's lock.
     pub reader_busy_timeout: Duration,
     pub storage_limits: StorageLimits,
-}
-
-#[derive(Debug)]
-pub(crate) struct ReadPool {
-    idle: Mutex<Vec<Connection>>,
-    available: Condvar,
-    closed: AtomicBool,
-}
-
-#[cfg(any(test, feature = "store-sql", feature = "test-support"))]
-impl ReadPool {
-    fn open(
-        path: &Path,
-        anchor: &dyn PathAnchor,
-        busy_timeout: Duration,
-        size: usize,
-    ) -> AppResult<Self> {
-        let mut connections = Vec::with_capacity(size);
-        for _ in 0..size {
-            anchor.verify_path(path)?;
-            let reader = Connection::open_with_flags(
-                path,
-                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
-                    | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-            )
-            .db()?;
-            reader.busy_timeout(busy_timeout).db()?;
-            reader.pragma_update(None, "query_only", true).db()?;
-            reader.pragma_update(None, "cache_size", -1024).db()?;
-            anchor.verify_path(path)?;
-            connections.push(reader);
-        }
-        Ok(Self {
-            idle: Mutex::new(connections),
-            available: Condvar::new(),
-            closed: AtomicBool::new(false),
-        })
-    }
-
-    fn acquire(&self) -> Option<Connection> {
-        let mut idle = self
-            .idle
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        loop {
-            if self.closed.load(Ordering::Acquire) {
-                return None;
-            }
-            if let Some(connection) = idle.pop() {
-                return Some(connection);
-            }
-            idle = self
-                .available
-                .wait(idle)
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-        }
-    }
-
-    fn try_acquire(&self) -> Option<Connection> {
-        let mut idle = self
-            .idle
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if self.closed.load(Ordering::Acquire) {
-            return None;
-        }
-        idle.pop()
-    }
-
-    pub(crate) fn release(&self, connection: Connection) {
-        if self.closed.load(Ordering::Acquire) {
-            drop(connection);
-            return;
-        }
-        let mut idle = self
-            .idle
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if self.closed.load(Ordering::Acquire) {
-            drop(connection);
-            return;
-        }
-        idle.push(connection);
-        self.available.notify_one();
-    }
-}
-
-impl ReadPool {
-    fn close(&self) {
-        self.closed.store(true, Ordering::Release);
-        let mut idle = self
-            .idle
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        idle.clear();
-        self.available.notify_all();
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -269,12 +167,8 @@ impl Database {
         if let Ok(conn) = self.connection.try_lock() {
             let _ = conn.execute_batch("PRAGMA shrink_memory;");
         }
-        if let Some(pool) = &self.read_pool
-            && let Ok(idle) = pool.idle.try_lock()
-        {
-            for conn in idle.iter() {
-                let _ = conn.execute_batch("PRAGMA shrink_memory;");
-            }
+        if let Some(pool) = &self.read_pool {
+            pool.shrink_memory();
         }
         if let Some(reader) = &self.search_reader
             && let Ok(guard) = reader.try_lock()
@@ -386,7 +280,7 @@ impl Database {
 
     pub fn read_connection(&self) -> ReadConnection<'_> {
         if let Some(pool) = self.read_pool.as_deref()
-            && let Some(connection) = pool.acquire()
+            && let Ok(Some(connection)) = pool.acquire_within(READ_POOL_ACQUIRE_TIMEOUT)
         {
             return ReadConnection(ReadConnectionInner::Pooled {
                 pool,
@@ -394,6 +288,22 @@ impl Database {
             });
         }
         ReadConnection(ReadConnectionInner::Fallback(self.lock_connection()))
+    }
+
+    /// Acquires a pooled read-only connection within `timeout`, returning a clean
+    /// `ResourceLimit` busy error instead of waiting indefinitely when the pool is saturated.
+    pub fn read_connection_timeout(&self, timeout: Duration) -> AppResult<ReadConnection<'_>> {
+        if let Some(pool) = self.read_pool.as_deref()
+            && let Some(connection) = pool.acquire_within(timeout)?
+        {
+            return Ok(ReadConnection(ReadConnectionInner::Pooled {
+                pool,
+                connection: Some(connection),
+            }));
+        }
+        Ok(ReadConnection(ReadConnectionInner::Fallback(
+            self.lock_connection(),
+        )))
     }
 
     pub fn try_pooled_read_connection(&self) -> Option<ReadConnection<'_>> {
@@ -426,112 +336,5 @@ impl Database {
             connection,
             physical_storage: &self.physical_storage,
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[derive(Debug)]
-    struct Unanchored;
-
-    impl PathAnchor for Unanchored {
-        fn verify_path(&self, _path: &Path) -> AppResult<()> {
-            Ok(())
-        }
-    }
-
-    fn options() -> DatabaseOptions {
-        DatabaseOptions {
-            reader_busy_timeout: Duration::from_millis(250),
-            storage_limits: crate::physical_storage::StorageLimits::production(),
-        }
-    }
-
-    struct Profile(sage_test_support::temp_dir::TestTempDir);
-
-    impl Profile {
-        fn new(name: &str) -> Self {
-            Self(sage_test_support::temp_dir::TestTempDir::new(&format!(
-                "sage-db-{name}"
-            )))
-        }
-
-        fn open(&self) -> Database {
-            let path = self.0.join("sage.db");
-            let connection = Connection::open(&path).unwrap();
-            connection
-                .execute_batch("CREATE TABLE facts(value INTEGER); INSERT INTO facts VALUES (7);")
-                .unwrap();
-            Database::open(&path, connection, Unanchored, options()).unwrap()
-        }
-    }
-
-    fn read_fact(connection: &Connection) -> i64 {
-        connection
-            .query_row("SELECT value FROM facts", [], |row| row.get(0))
-            .unwrap()
-    }
-
-    #[test]
-    fn an_in_memory_store_has_no_pooled_reader_and_never_waits_for_the_writer() {
-        let database = Database::open(
-            Path::new(":memory:"),
-            Connection::open_in_memory().unwrap(),
-            Unanchored,
-            options(),
-        )
-        .unwrap();
-        let writer = database.connection();
-        assert!(database.try_pooled_read_connection().is_none());
-        assert!(database.try_pooled_read_connection().is_none());
-        drop(writer);
-    }
-
-    #[test]
-    fn pooled_readers_are_read_only_bounded_and_returned_on_drop() {
-        let profile = Profile::new("try-pooled");
-        let database = profile.open();
-        let writer = database.connection();
-        let readers: Vec<_> = (0..READ_POOL_SIZE)
-            .map(|_| {
-                database
-                    .try_pooled_read_connection()
-                    .expect("idle pooled reader")
-            })
-            .collect();
-        for reader in &readers {
-            assert_eq!(read_fact(reader), 7);
-            assert!(reader.execute("INSERT INTO facts VALUES (8)", []).is_err());
-        }
-        assert!(database.try_pooled_read_connection().is_none());
-        drop(writer);
-        assert!(database.try_pooled_read_connection().is_none());
-        drop(readers);
-        for _ in 0..2 {
-            let reader = database
-                .try_pooled_read_connection()
-                .expect("returned reader");
-            assert_eq!(read_fact(&reader), 7);
-        }
-        let all: Vec<_> = (0..READ_POOL_SIZE)
-            .filter_map(|_| database.try_pooled_read_connection())
-            .collect();
-        assert_eq!(all.len(), READ_POOL_SIZE);
-    }
-
-    #[test]
-    fn a_closed_pool_yields_no_reader_while_the_fallback_still_reads() {
-        let profile = Profile::new("try-closed");
-        let database = profile.open();
-        let held = database
-            .try_pooled_read_connection()
-            .expect("pooled reader");
-        database.checkpoint_and_close().unwrap();
-        assert!(database.try_pooled_read_connection().is_none());
-        drop(held);
-        assert!(database.try_pooled_read_connection().is_none());
-        assert_eq!(read_fact(&database.read_connection()), 7);
     }
 }

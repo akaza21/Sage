@@ -2,7 +2,10 @@ use std::{borrow::Cow, fmt::Write, path::Path};
 
 #[path = "command_summary/exact.rs"]
 mod exact;
-pub use exact::{collapse_windows_path_backslashes, sanitize_permission_command_with_roots};
+pub use exact::{
+    collapse_windows_path_backslashes, sanitize_permission_command_with_cwd,
+    sanitize_permission_command_with_roots, sanitize_permission_cwd,
+};
 
 use sage_acp_protocol::contract::SafeText;
 

@@ -92,6 +92,7 @@ impl ChatPurgeStore for Database {
         };
 
         remove_image_files(self, &images);
+        let _ = self.chat_search_index().delete_chat(project, chat);
         crate::private_chat::cleanup_empty(self);
         Ok(())
     }

@@ -70,11 +70,11 @@ fn is_path_delimiter(byte: u8) -> bool {
 }
 
 /// Sanitizes a shell command for permission approval cards while preserving exact
-/// workspace-rooted paths (e.g. `git -C D:\Sage log --oneline -3` stays verbatim
-/// instead of rewriting `D:\Sage` to `.`), shortening well-known system shell
-/// executables to their basename and home paths to `~/...`, collapsing doubled
-/// Windows backslashes, failing closed on non-admitted paths or `..`, and strictly
-/// redacting all secrets.
+/// workspace-rooted paths and safe explicit user-specified paths (e.g.
+/// `git -C D:\Sage log --oneline -3` or `git -C D:\OtherRepo status`), shortening
+/// well-known system shell executables to their basename and home paths to `~/...`,
+/// collapsing doubled Windows backslashes, failing closed on traversal (`..`), UNC
+/// paths, sensitive/secret paths, and redacting all secrets.
 pub fn sanitize_permission_command_with_roots(
     command: &str,
     workspace_roots: &[&Path],
@@ -121,6 +121,117 @@ pub fn sanitize_permission_command_with_roots(
         return Err(CommandSummaryError::TooLong);
     }
     SafeText::new("permissionCommand", shown).map_err(|_| CommandSummaryError::TooLong)
+}
+
+/// Sanitizes a working directory for display in permission approval cards:
+/// workspace paths shorten cleanly (`.` or workspace-relative), home paths
+/// shorten to `~/...`, safe explicit absolute paths outside workspace/home stay
+/// readable with doubled Windows backslashes collapsed, and traversal (`..`),
+/// UNC paths, hidden/control characters, or sensitive/secret segments fail closed (`None`).
+pub fn sanitize_permission_cwd(cwd: &str, workspace_roots: &[&Path]) -> Option<String> {
+    let trimmed = cwd.trim();
+    if trimmed.is_empty()
+        || trimmed.contains('\0')
+        || trimmed
+            .chars()
+            .any(|ch| is_hidden_format(ch) || ch.is_control())
+        || contains_token(trimmed)
+        || has_userinfo(trimmed)
+    {
+        return None;
+    }
+    let unescaped = collapse_windows_path_backslashes(trimmed);
+    let candidate = unescaped.as_ref();
+    let parsed = LexicalPath::parse(candidate)?;
+    if has_sensitive_segment(&parsed) {
+        return None;
+    }
+    let home = HomePrefix::current().map(HomePrefix::as_str);
+    if let Some(shortened) = rewrite_admitted_path(candidate, workspace_roots, home) {
+        return Some(shortened);
+    }
+    Some(candidate.to_owned())
+}
+
+/// Sanitizes a permission approval command and appends a sanitized working directory
+/// (`<cmd> (cwd: <dir>)`) whenever `cwd` is present and safe to display.
+pub fn sanitize_permission_command_with_cwd(
+    command: &str,
+    cwd: Option<&str>,
+    workspace_roots: &[&Path],
+) -> Result<SafeText<MAX_COMMAND_BYTES>, CommandSummaryError> {
+    let shown = sanitize_permission_command_with_roots(command, workspace_roots)?;
+    let Some(dir) = cwd.and_then(|dir| sanitize_permission_cwd(dir, workspace_roots)) else {
+        return Ok(shown);
+    };
+    let combined = format!("{} (cwd: {})", shown.as_str(), dir);
+    if combined.len() > MAX_COMMAND_BYTES {
+        return Err(CommandSummaryError::TooLong);
+    }
+    SafeText::new("permissionCommand", combined).map_err(|_| CommandSummaryError::TooLong)
+}
+
+fn is_sensitive_path_segment(segment: &str) -> bool {
+    let lower = segment.to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        ".ssh"
+            | ".gnupg"
+            | ".aws"
+            | ".kube"
+            | ".docker"
+            | ".npmrc"
+            | ".netrc"
+            | ".pypirc"
+            | ".git-credentials"
+            | ".env"
+            | "shadow"
+            | "passwd"
+            | "id_rsa"
+            | "id_ed25519"
+            | "id_ecdsa"
+            | "id_dsa"
+            | "ntds.dit"
+            | "sam"
+    ) || lower.starts_with(".env.")
+        || lower.ends_with(".pem")
+        || lower.ends_with(".key")
+        || lower.ends_with(".p12")
+        || lower.ends_with(".pfx")
+        || lower.ends_with(".kdbx")
+    {
+        return true;
+    }
+    [
+        "secret",
+        "password",
+        "credential",
+        "private_key",
+        "private-key",
+        "apikey",
+        "api_key",
+        "api-key",
+        "token",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+}
+
+fn has_sensitive_segment(parsed: &LexicalPath) -> bool {
+    parsed
+        .segments
+        .iter()
+        .any(|seg| is_sensitive_path_segment(seg))
+}
+
+fn is_safe_explicit_path(candidate: &str) -> bool {
+    if contains_token(candidate) || has_userinfo(candidate) {
+        return false;
+    }
+    let Some(parsed) = LexicalPath::parse(candidate) else {
+        return false;
+    };
+    !has_sensitive_segment(&parsed)
 }
 
 fn is_admitted_workspace_path(candidate: &str, workspace_roots: &[&Path]) -> bool {
@@ -207,8 +318,15 @@ fn stage_shell_token(
                 let marker = next_marker(value.to_owned());
                 return Some(format_flag_path(prefix, &marker, val_quote));
             }
-            if let Some(rel) = rewrite_admitted_path(value, workspace_roots, home) {
-                return Some(format_flag_path(prefix, &rel, val_quote));
+            if let Some(shell_name) = paths::system_shell_basename(value) {
+                return Some(format_flag_path(prefix, shell_name, val_quote));
+            }
+            if is_safe_explicit_path(value) {
+                if let Some(rel) = rewrite_admitted_path(value, workspace_roots, home) {
+                    return Some(format_flag_path(prefix, &rel, val_quote));
+                }
+                let marker = next_marker(value.to_owned());
+                return Some(format_flag_path(prefix, &marker, val_quote));
             }
         }
         return None;
@@ -217,8 +335,13 @@ fn stage_shell_token(
     paths::absolute_path(candidate, Mode::Permission)?;
     let shown = if is_admitted_workspace_path(candidate, workspace_roots) {
         next_marker(candidate.to_owned())
+    } else if let Some(shell_name) = paths::system_shell_basename(candidate) {
+        shell_name.to_owned()
+    } else if is_safe_explicit_path(candidate) {
+        rewrite_admitted_path(candidate, workspace_roots, home)
+            .unwrap_or_else(|| next_marker(candidate.to_owned()))
     } else {
-        rewrite_admitted_path(candidate, workspace_roots, home)?
+        return None;
     };
     Some(match quote {
         Some(q) => format!("{q}{shown}{q}"),

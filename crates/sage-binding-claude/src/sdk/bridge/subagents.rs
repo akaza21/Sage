@@ -7,7 +7,7 @@ use super::{
     notices::prose,
 };
 use crate::OPEN_CHILDREN;
-use crate::sdk::tools::result_text;
+use crate::sdk::tools_result::result_text;
 
 #[derive(Debug, Default)]
 pub(super) struct Subagent {

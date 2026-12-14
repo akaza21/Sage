@@ -1,7 +1,7 @@
 use serde_json::Value;
 
 use super::{BridgeEvent, Inbound, SdkBridge};
-use crate::sdk::tools::{result_images, result_text};
+use crate::sdk::tools_result::{result_images, result_text};
 
 impl SdkBridge {
     pub(super) fn stream_tool_block_start(&mut self, event: &Value, inbound: &mut Inbound) {

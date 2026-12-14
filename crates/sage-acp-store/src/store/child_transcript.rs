@@ -121,7 +121,7 @@ pub fn verify_current_binding(
              AND b.runtime_epoch=?5 AND b.native_child_thread_id=?6
              AND o.project_id=b.project_id AND o.chat_id=b.chat_id
              AND o.session_id=b.session_id AND o.runtime_epoch=b.runtime_epoch
-             AND o.parent_thread_id=?7 AND o.source='codexSubAgentActivity'
+             AND o.parent_thread_id=?7 AND length(o.source) > 0
              AND i.project_id=b.project_id AND i.chat_id=b.chat_id
              AND i.session_id=b.session_id AND i.turn_id=b.turn_id
              AND i.runtime_epoch=b.runtime_epoch AND i.kind='collaboration'
@@ -330,7 +330,7 @@ pub fn load_earlier_snapshot(
            AND b.runtime_epoch=?5 AND b.native_child_thread_id=?6
            AND o.project_id=b.project_id AND o.chat_id=b.chat_id
            AND o.session_id=b.session_id AND o.runtime_epoch=b.runtime_epoch
-           AND o.parent_thread_id=?7 AND o.source='codexSubAgentActivity'
+           AND o.parent_thread_id=?7 AND length(o.source) > 0
            AND i.project_id=b.project_id AND i.chat_id=b.chat_id
            AND i.session_id=b.session_id AND i.turn_id=b.turn_id
            AND i.runtime_epoch=b.runtime_epoch AND i.kind='collaboration'

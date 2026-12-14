@@ -1,8 +1,68 @@
 //! Coalescing helper for draining bursts of `BackendEvent` messages in one UI turn.
 
 use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
+
+use sage_acp_core::ProjectionChangedV1;
+use sage_acp_runtime::{
+    NotificationError, NotificationRecovery, NotificationSink, NotificationSinkFuture,
+};
+use sage_domain::chat::ProjectLayoutRequest;
+use tokio::sync::broadcast;
 
 use super::BackendEvent;
+
+pub(super) struct GpuiProjectionSink {
+    pub(super) tx: broadcast::Sender<BackendEvent>,
+    pub(super) active_project_id: Arc<Mutex<Option<String>>>,
+    pub(super) last_layout: Arc<Mutex<Option<ProjectLayoutRequest>>>,
+}
+
+impl GpuiProjectionSink {
+    fn invalidate_layout(&self) {
+        *self
+            .last_layout
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
+}
+
+impl NotificationSink for GpuiProjectionSink {
+    fn observe_turn_notice(&self, event: &ProjectionChangedV1) {
+        self.invalidate_layout();
+        // Active-project events are delivered by `publish()`; only forward turn notices for
+        // inactive projects whose `publish()` is suppressed so background chats still update.
+        let is_active = self
+            .active_project_id
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_deref()
+            == Some(event.project_id.as_str());
+        if !is_active {
+            let _ = self.tx.send(BackendEvent::ProjectionChanged {
+                project_id: event.project_id.as_str().to_owned(),
+                chat_id: event.chat_id.as_str().to_owned(),
+            });
+        }
+    }
+
+    fn observe_recovery_required(&self, _reason: NotificationRecovery) {
+        self.invalidate_layout();
+        let _ = self.tx.send(BackendEvent::Resync);
+    }
+
+    fn publish<'a>(&'a self, event: ProjectionChangedV1) -> NotificationSinkFuture<'a> {
+        self.invalidate_layout();
+        let tx = self.tx.clone();
+        Box::pin(async move {
+            let _ = tx.send(BackendEvent::ProjectionChanged {
+                project_id: event.project_id.as_str().to_owned(),
+                chat_id: event.chat_id.as_str().to_owned(),
+            });
+            Ok::<(), NotificationError>(())
+        })
+    }
+}
 
 /// Coalesces a drained burst of `BackendEvent`s while preserving causal order for discrete events.
 ///

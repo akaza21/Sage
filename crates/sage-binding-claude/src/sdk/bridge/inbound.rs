@@ -6,7 +6,8 @@ use super::{
 };
 use crate::sdk::{
     config::{self, SessionSettings},
-    tools::{ToolSpec, command_exit_code, plan_entries, result_images, result_text},
+    tools::ToolSpec,
+    tools_result::{command_exit_code, plan_entries, result_images, result_text},
 };
 use sage_acp_protocol::intent::ToolCategory;
 use sage_core::limits::DIFF_SIDE_BYTES_MAX;

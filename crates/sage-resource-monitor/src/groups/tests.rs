@@ -32,4 +32,8 @@ fn fold_computes_rates_peaks_and_totals() {
     assert_eq!(second.peak_rss_bytes, 1000);
     assert_eq!(second.current_rss_bytes, 400);
     assert_eq!(second.io_read_bytes_total, 5000);
+    let empty = acc.fold(8, &[]);
+    assert_eq!(empty.process_count, 0);
+    assert!(!empty.current_cpu_percent.is_sign_negative());
+    assert_eq!(empty.current_cpu_percent.to_bits(), 0.0_f64.to_bits());
 }

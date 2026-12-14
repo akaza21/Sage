@@ -12,7 +12,8 @@ use sage_acp_core::{
     AccessDowngradeReason, CommandSummaryError, HarnessTurnAccessRegistry, Mode, Unavailable,
     admitted_modes, collapse_windows_path_backslashes, discover_windows_claude_desktop_bundle,
     redact_token, reply_text, resolve_turn_among, sanitize_command_summary_with_roots,
-    sanitize_diagnostic_text, sanitize_permission_command_with_roots,
+    sanitize_diagnostic_text, sanitize_permission_command_with_cwd,
+    sanitize_permission_command_with_roots,
 };
 use sage_acp_protocol::access_mode::SessionAccessMode::{
     AcceptEdits, Ask, Auto, FullAccess, ReadOnly, WorkspaceWrite,
@@ -258,4 +259,61 @@ fn wave8_claude_desktop_bundle_and_harness_turn_access_contracts() {
         Some((AcceptEdits, Some("acceptEdits")))
     );
     assert_eq!(registry.lookup(2, "p1", "c1"), None);
+
+    // S-57: lowering FullAccess -> ReadOnly via update_mode updates immediately while preserving binding.
+    registry.record(1, "p1", "c3", "claude-code-sdk", FullAccess);
+    assert_eq!(
+        registry.lookup(1, "p1", "c3"),
+        Some((FullAccess, Some("bypassPermissions")))
+    );
+    registry.update_mode(1, "p1", "c3", None, ReadOnly);
+    assert_eq!(registry.lookup(1, "p1", "c3"), Some((ReadOnly, None)));
+    registry.update_mode(1, "p1", "c3", None, Ask);
+    assert_eq!(registry.lookup(1, "p1", "c3"), Some((Ask, Some("default"))));
+
+    // S-39 partial: cwd shown alongside exact command and safe outside paths stay readable
+    // without mangling to `.`, while traversal/secrets/UNC still fail closed.
+    let root = Path::new(r"D:\Sage");
+    assert_eq!(
+        sanitize_permission_command_with_cwd(
+            r"cargo test --package sage-db",
+            Some(r"D:\Sage\crates\sage-db"),
+            &[root],
+        )
+        .unwrap()
+        .as_str(),
+        "cargo test --package sage-db (cwd: crates/sage-db)"
+    );
+    assert_eq!(
+        sanitize_permission_command_with_cwd(
+            r"git -C D:\OtherRepo status",
+            Some(r"D:\OtherRepo"),
+            &[root],
+        )
+        .unwrap()
+        .as_str(),
+        r"git -C D:\OtherRepo status (cwd: D:\OtherRepo)"
+    );
+    // Traversal / sensitive cwd is omitted rather than leaked; traversal / secret commands fail closed.
+    assert_eq!(
+        sanitize_permission_command_with_cwd(
+            r"git status",
+            Some(r"D:\Sage\..\Other\.ssh"),
+            &[root],
+        )
+        .unwrap()
+        .as_str(),
+        "git status"
+    );
+    for blocked in [
+        r"type D:\Other\..\secret.txt",
+        r"type \\server\share\file.txt",
+        r"cat D:\Other\.env",
+    ] {
+        assert_eq!(
+            sanitize_permission_command_with_cwd(blocked, None, &[root]),
+            Err(CommandSummaryError::Hidden),
+            "{blocked}"
+        );
+    }
 }

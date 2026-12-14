@@ -1,0 +1,137 @@
+//! Live access-mode resolution and synchronization for harness-started follow-up turns.
+
+use std::sync::{Arc, OnceLock};
+
+use sage_acp_core::{HarnessTurnAccessRegistry, session_mode};
+use sage_acp_protocol::access_mode::SessionAccessMode;
+use sage_acp_protocol::scheduler::RuntimeOwner;
+use sage_core::error::AppResult;
+
+use super::model_discovery::SendPromptRequest;
+use super::{BackendRuntime, RuntimeInner};
+
+fn grants() -> &'static HarnessTurnAccessRegistry {
+    static GRANTS: OnceLock<HarnessTurnAccessRegistry> = OnceLock::new();
+    GRANTS.get_or_init(HarnessTurnAccessRegistry::new)
+}
+
+pub(super) fn install_harness_turn_access(inner: &Arc<RuntimeInner>) {
+    let weak = Arc::downgrade(inner);
+    inner.acp.set_harness_turn_access(Arc::new(move |owner| {
+        let rt = weak.upgrade()?;
+        resolve_live_harness_turn_access(&rt, owner)
+    }));
+}
+
+pub(super) fn record_turn_access(rt: &BackendRuntime, req: &SendPromptRequest, binding_id: &str) {
+    let key = Arc::as_ptr(&rt.inner) as usize;
+    grants().record(
+        key,
+        &req.project_id,
+        &req.chat_id,
+        binding_id,
+        req.access_mode,
+    );
+    install_harness_turn_access(&rt.inner);
+}
+
+pub(super) fn sync_session_access_choice(
+    rt: &BackendRuntime,
+    session_id: &str,
+    mode: SessionAccessMode,
+) {
+    let _ = persist_session_access(&rt.inner.settings, session_id, mode);
+}
+
+pub(super) fn resolve_live_harness_turn_access(
+    inner: &Arc<RuntimeInner>,
+    owner: &RuntimeOwner,
+) -> Option<(SessionAccessMode, Option<&'static str>)> {
+    let key = Arc::as_ptr(inner) as usize;
+    let project_id = owner.project_id.as_str();
+    let chat_id = owner.chat_id.as_str();
+    let session_id = owner.session_id.as_str();
+
+    let session_override = inner.settings.chat_access(session_id).ok().flatten();
+    let draft_override = if session_override.is_none() {
+        inner.settings.chat_draft_access(chat_id).ok().flatten()
+    } else {
+        None
+    };
+    let persisted_mode = session_override.or_else(|| draft_override.as_ref().map(|d| d.mode));
+    let reg = grants();
+    let effective_mode =
+        persisted_mode.or_else(|| reg.lookup(key, project_id, chat_id).map(|(mode, _)| mode))?;
+
+    let binding_id = reg
+        .lookup_binding(key, project_id, chat_id)
+        .or_else(|| draft_override.map(|d| d.binding_id))
+        .or_else(|| {
+            sage_acp_store::session_chat_and_binding(&inner.database, &owner.session_id)
+                .ok()
+                .flatten()
+                .map(|(_, binding)| binding)
+        });
+    let native_mode = binding_id
+        .as_deref()
+        .and_then(|binding| session_mode(binding, effective_mode));
+    Some((effective_mode, native_mode))
+}
+
+impl BackendRuntime {
+    /// Persists the chat's live access mode and updates the in-memory harness-turn grant
+    /// immediately so any harness-started follow-up turn observes the new (lowered) mode.
+    pub fn set_chat_access_mode(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+        binding_id: Option<&str>,
+        mode: SessionAccessMode,
+    ) -> AppResult<()> {
+        let key = Arc::as_ptr(&self.inner) as usize;
+        let head =
+            sage_acp_store::chat_head_session_binding(&self.inner.database, project_id, chat_id)
+                .ok()
+                .flatten();
+        let resolved_binding = binding_id
+            .filter(|b| !b.trim().is_empty())
+            .map(str::to_owned)
+            .or_else(|| head.as_ref().map(|(_, b)| b.clone()));
+        grants().update_mode(key, project_id, chat_id, resolved_binding.as_deref(), mode);
+        if let Some((session_id, _)) = head {
+            persist_session_access(&self.inner.settings, &session_id, mode)?;
+            let _ = self.inner.settings.clear_chat_draft_access(chat_id);
+        } else if let Some(binding) = resolved_binding.as_deref() {
+            self.inner.settings.set_chat_draft_access(
+                chat_id,
+                binding,
+                mode,
+                sage_core::time::now_millis(),
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Resolves the live `(SessionAccessMode, Option<&'static str>)` grant used for a
+    /// harness-started follow-up turn on `owner`.
+    pub fn resolve_harness_turn_access(
+        &self,
+        owner: &RuntimeOwner,
+    ) -> Option<(SessionAccessMode, Option<&'static str>)> {
+        resolve_live_harness_turn_access(&self.inner, owner)
+    }
+}
+
+fn persist_session_access(
+    settings: &sage_workbench_store::SettingsStore,
+    session_id: &str,
+    mode: SessionAccessMode,
+) -> AppResult<()> {
+    let now = sage_core::time::now_millis();
+    if mode.needs_confirmation() {
+        let token = settings.prepare_chat_access(session_id, mode, now)?;
+        settings.grant_chat_access(session_id, mode, &token, now)
+    } else {
+        settings.set_chat_access(session_id, mode, now)
+    }
+}

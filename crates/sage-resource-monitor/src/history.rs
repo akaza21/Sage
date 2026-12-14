@@ -1,3 +1,4 @@
+use crate::groups::normalize_cpu_percent;
 use crate::types::{
     ProcessCategory, ResourceHistoryBucket, ResourceHistoryResponse, ResourceTopProcess,
 };
@@ -108,8 +109,8 @@ fn buckets(samples: &[&HistorySample], start: u64, bucket_ms: u64) -> Vec<Resour
                 bucket_start_ms: start + index * bucket_ms,
                 bucket_end_ms: start + (index + 1) * bucket_ms,
                 sample_count: count,
-                avg_cpu_percent: cpu.clone().sum::<f64>() / count as f64,
-                max_cpu_percent: cpu.fold(0.0, f64::max),
+                avg_cpu_percent: normalize_cpu_percent(cpu.clone().sum::<f64>() / count as f64),
+                max_cpu_percent: normalize_cpu_percent(cpu.fold(0.0, f64::max)),
                 avg_rss_bytes: rss.clone().sum::<u64>() / count as u64,
                 max_rss_bytes: rss.max().unwrap_or(0),
                 io_read_bytes: members.iter().map(|sample| sample.io_read).sum(),
@@ -136,7 +137,8 @@ fn top_processes(samples: &[&HistorySample]) -> Vec<ResourceTopProcess> {
     let mut ranked: Vec<(f64, ResourceTopProcess)> = totals
         .into_values()
         .map(|(mut top, cpu_ms)| {
-            top.avg_cpu_percent /= samples.len().max(1) as f64;
+            top.avg_cpu_percent =
+                normalize_cpu_percent(top.avg_cpu_percent / samples.len().max(1) as f64);
             let io = (top.io_read_bytes + top.io_write_bytes) as f64 / 1024.0;
             (cpu_ms + io, top)
         })

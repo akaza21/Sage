@@ -31,9 +31,29 @@ impl BackendRuntime {
         whole_word: bool,
         use_regex: bool,
     ) -> AppResult<Vec<SearchHit>> {
+        self.search_workspace_with_options_bounded(
+            project_id,
+            query,
+            case_sensitive,
+            whole_word,
+            use_regex,
+        )
+        .map(|(hits, _)| hits)
+    }
+
+    /// Multi-root `.gitignore`-aware search returning `(hits, truncated)` with explicit
+    /// fail-closed truncation propagation from the bounded file walk.
+    pub fn search_workspace_with_options_bounded(
+        &self,
+        project_id: &str,
+        query: &str,
+        case_sensitive: bool,
+        whole_word: bool,
+        use_regex: bool,
+    ) -> AppResult<(Vec<SearchHit>, bool)> {
         let trimmed = query.trim();
         if trimmed.is_empty() {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), false));
         }
         let matcher = if case_sensitive || whole_word || use_regex {
             let replacer = Replacer::new(&ReplaceSpec {
@@ -52,8 +72,10 @@ impl BackendRuntime {
         let global_excludes = global_excludes_path();
         let mut hits = Vec::new();
         let mut scanned = 0usize;
+        let mut truncated = false;
         for workspace in workspaces {
             if hits.len() >= MAX_SEARCH_MATCHES || scanned >= MAX_WALK_FILES {
+                truncated = true;
                 break;
             }
             let root_id = workspace.root_id().to_owned();
@@ -63,7 +85,7 @@ impl BackendRuntime {
                 "",
                 RuleFiles::probe(workspace.root()),
             );
-            let _ = walk_files_bounded(
+            let root_trunc = match walk_files_bounded(
                 workspace.root(),
                 "",
                 &rules,
@@ -97,9 +119,12 @@ impl BackendRuntime {
                     }
                     ControlFlow::Continue(())
                 },
-            );
+            ) {
+                ControlFlow::Break(t) | ControlFlow::Continue(t) => t,
+            };
+            truncated |= root_trunc;
         }
-        Ok(hits)
+        Ok((hits, truncated))
     }
 
     /// Walks all project roots respecting `.gitignore` with explicit fail-closed truncation.

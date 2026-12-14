@@ -112,7 +112,9 @@ fn collect_raw(detail: &System, cpu: &System) -> Vec<RawProcessInfo> {
             parent_pid: process.parent().map(Pid::as_u32),
             start_time_secs: process.start_time(),
             name: process.name().to_string_lossy().into_owned(),
-            cpu_percent: cpu.process(*pid).map_or(0.0, |p| f64::from(p.cpu_usage())),
+            cpu_percent: crate::groups::normalize_cpu_percent(
+                cpu.process(*pid).map_or(0.0, |p| f64::from(p.cpu_usage())),
+            ),
             rss_bytes: process.memory(),
             read_total: process.disk_usage().total_read_bytes,
             write_total: process.disk_usage().total_written_bytes,

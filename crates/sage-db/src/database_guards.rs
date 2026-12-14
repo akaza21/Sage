@@ -5,7 +5,7 @@ use std::{
 
 use rusqlite::Connection;
 
-use crate::{database::ReadPool, physical_storage::PhysicalStorage};
+use crate::{physical_storage::PhysicalStorage, read_pool::ReadPool};
 
 pub struct WriteConnection<'a> {
     pub(crate) connection: MutexGuard<'a, Connection>,

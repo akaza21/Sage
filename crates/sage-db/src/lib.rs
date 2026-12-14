@@ -22,6 +22,7 @@ pub(crate) mod error;
 )]
 pub mod physical_storage;
 pub mod provider_usage;
+mod read_pool;
 
 #[cfg(any(test, feature = "test-support", feature = "fixture"))]
 pub use rusqlite;

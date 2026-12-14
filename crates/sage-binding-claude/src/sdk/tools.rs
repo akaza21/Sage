@@ -2,10 +2,6 @@ use serde_json::Value;
 
 use sage_acp_protocol::intent::ToolCategory;
 
-pub(super) use super::tools_result::{
-    command_exit_code, plan_entries, result_images, result_text, spec_execution, spec_input_summary,
-};
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ToolDiff {
     pub(super) path: String,

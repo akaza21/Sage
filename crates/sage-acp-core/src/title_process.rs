@@ -19,6 +19,7 @@ pub(crate) mod platform;
 use platform::{OwnedTree, Process, exit_code};
 
 pub const TITLE_DEADLINE: Duration = Duration::from_secs(15);
+pub const TITLE_EXIT_GRACE: Duration = Duration::from_millis(2_500);
 pub const MAX_TITLE_INPUT_BYTES: usize = 4096;
 
 pub type TitleStdout = DuplexStream;
@@ -130,7 +131,7 @@ impl TitleProcess {
                         tokio::time::sleep(Duration::from_millis(5)).await;
                     }
                 };
-                let status = tokio::time::timeout(Duration::from_millis(500), exit).await;
+                let status = tokio::time::timeout(TITLE_EXIT_GRACE, exit).await;
                 tracing::info!(harness, exit_code = ?status.as_ref().ok(), "Isolated title exit observed");
                 match status {
                     Ok(0) | Err(_) => Some(title),
@@ -157,7 +158,9 @@ impl TitleProcess {
             }
             process.tree.terminate();
             drop(stdin);
-            let _ = process.child.start_kill();
+            if exit_code(&process.child).is_none() {
+                let _ = process.child.start_kill();
+            }
             let cleanup = async {
                 process.child.wait().await.ok()?;
                 while !process.tree.is_empty() {

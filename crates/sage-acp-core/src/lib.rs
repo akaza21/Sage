@@ -114,7 +114,8 @@ pub use command_list::{
 pub use command_summary::{
     CommandSummaryError, collapse_windows_path_backslashes, escape_hidden_format, is_hidden_format,
     sanitize_command_summary, sanitize_command_summary_with_roots,
-    sanitize_permission_command_with_roots,
+    sanitize_permission_command_with_cwd, sanitize_permission_command_with_roots,
+    sanitize_permission_cwd,
 };
 pub use config_channel::{
     ChoiceRecorder, ConfigChannel, ConfigChannelError, NoticeSink, SnapshotRecorder,
@@ -271,8 +272,8 @@ pub use terminal_detail::{
 };
 pub use title_admission::{ForegroundLease, Lease, TitleAdmission};
 pub use title_process::{
-    MAX_TITLE_INPUT_BYTES, TITLE_DEADLINE, TitleExchange, TitleOutcome, TitleProcess, TitleReply,
-    TitleStdout,
+    MAX_TITLE_INPUT_BYTES, TITLE_DEADLINE, TITLE_EXIT_GRACE, TitleExchange, TitleOutcome,
+    TitleProcess, TitleReply, TitleStdout,
 };
 pub use transport::{
     BoundedMethodTag, CommandWirePath, EnvelopeId, EnvelopeKind, EnvelopeReason, EnvelopeScanner,

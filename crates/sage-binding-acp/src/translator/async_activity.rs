@@ -214,7 +214,7 @@ impl StandardAcpTranslator {
                 .collaborations
                 .tracks
                 .contains_key(&track_key);
-        if self.terminal.is_some() && !resolved_existing {
+        if (self.terminal.is_some() || self.turn_scope().is_none()) && !resolved_existing {
             return Ok(vec![AdapterEvent::Absorbed]);
         }
         self.async_activity

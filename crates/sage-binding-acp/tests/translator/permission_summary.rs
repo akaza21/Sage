@@ -303,3 +303,34 @@ fn embedded_absolute_paths_hide_the_whole_permission_command() {
         );
     }
 }
+
+#[test]
+fn shell_permission_includes_sanitized_cwd_when_provided() {
+    let mut translator = started(curated(), json!({ "title": "PowerShell" }));
+    let events = translator
+        .translate_permission_request_value_with_roots(
+            json!({
+                "jsonrpc": "2.0",
+                "id": 8,
+                "method": "session/request_permission",
+                "params": {
+                    "sessionId": "session-1",
+                    "toolCall": {
+                        "toolCallId": "tool-1",
+                        "title": "PowerShell",
+                        "rawInput": {
+                            "command": "git -C D:\\OtherRepo status",
+                            "cwd": "D:\\Sage\\crates\\sage-db"
+                        }
+                    },
+                    "options": [{ "optionId": "allow-once", "name": "Yes", "kind": "allow_once" }],
+                },
+            }),
+            &[std::path::Path::new(r"D:\Sage")],
+        )
+        .expect("permission with cwd translates");
+    assert_eq!(
+        summary_of(&events),
+        r"git -C D:\OtherRepo status (cwd: crates/sage-db)"
+    );
+}
