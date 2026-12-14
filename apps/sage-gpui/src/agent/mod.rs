@@ -352,6 +352,29 @@ impl Render for AgentView {
             root = root.child(right_card);
         }
 
+        let drawer_card = |width: f32| {
+            div()
+                .id("agent-right-drawer")
+                .absolute()
+                .top_0()
+                .bottom(px(8.0))
+                .right(px(8.0))
+                .w(px(width))
+                .rounded(px(10.0))
+                .bg(palette.card)
+                .border_1()
+                .border_color(palette.hairline_strong)
+                .shadow_lg()
+                .overflow_hidden()
+                .occlude()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(self.right_pane.clone())
+        };
+
+        if let AgentRightPaneMode::FloatingDrawer { width } = right_mode {
+            root = root.child(drawer_card(width));
+        }
+
         if let AgentRightPaneMode::OverlaySheet { width } = right_mode {
             let dismiss_st = self.state.clone();
             let scrim_alpha = if palette.is_dark { 0.48 } else { 0.24 };
@@ -365,24 +388,7 @@ impl Render for AgentView {
                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                         dismiss_st.update(cx, |s, cx| s.set_right_pane(false, false, cx));
                     })
-                    .child(
-                        div()
-                            .id("agent-right-drawer")
-                            .absolute()
-                            .top_0()
-                            .bottom(px(8.0))
-                            .right(px(8.0))
-                            .w(px(width))
-                            .rounded(px(10.0))
-                            .bg(palette.card)
-                            .border_1()
-                            .border_color(palette.hairline_strong)
-                            .shadow_lg()
-                            .overflow_hidden()
-                            .occlude()
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .child(self.right_pane.clone()),
-                    ),
+                    .child(drawer_card(width)),
             );
         }
 

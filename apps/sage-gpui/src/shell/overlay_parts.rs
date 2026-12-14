@@ -9,6 +9,8 @@ use gpui::{
     Task, Window, div, prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::input::{Input, InputState};
+use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 
 use crate::state::{ArchivedUndo, ToastMessage, WorkbenchState};
@@ -149,16 +151,56 @@ pub(super) fn empty_hint(text: &'static str, palette: SagePalette) -> impl IntoE
         .child(text)
 }
 
+pub(super) fn render_palette_shell(
+    width: f32,
+    title: &'static str,
+    icon: IconName,
+    query_input: &Entity<InputState>,
+    body: impl IntoElement,
+    palette: SagePalette,
+    on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    modal_card(width, palette)
+        .rounded(px(12.0))
+        .max_h(px(460.0))
+        .child(modal_header(title, icon, palette, on_close))
+        .child(
+            div()
+                .px_3()
+                .py_2()
+                .border_b_1()
+                .border_color(palette.hairline)
+                .child(Input::new(query_input).small().cleanable(true)),
+        )
+        .child(
+            v_flex()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .pr(px(3.0))
+                .pb(px(6.0))
+                .child(
+                    v_flex()
+                        .id("overlay-results-scroll")
+                        .max_h(px(334.0))
+                        .p_1()
+                        .gap(px(2.0))
+                        .overflow_y_scrollbar()
+                        .child(body),
+                ),
+        )
+}
+
 pub(super) fn settings_modal_shell(
     content: impl IntoElement,
     viewport: Size<Pixels>,
     palette: SagePalette,
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    let vp_w = f32::from(viewport.width);
-    let vp_h = f32::from(viewport.height);
-    let modal_w = (vp_w * 0.78).clamp(760.0, 1120.0);
-    let modal_h = (vp_h * 0.84).clamp(560.0, 920.0);
+    let (modal_w, modal_h) = crate::settings::settings_modal_dimensions(
+        f32::from(viewport.width),
+        f32::from(viewport.height),
+    );
     modal_card(modal_w, palette)
         .max_w(relative(0.94))
         .h(px(modal_h))

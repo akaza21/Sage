@@ -20,6 +20,25 @@ use crate::theme::SagePalette;
 
 const MAX_DISPLAY_PROCESSES: usize = 12;
 
+/// Formats a CPU usage percentage, clamping negative zero / sub-0.05 noise to `0.0%`.
+pub fn format_cpu_percent(raw: f64) -> String {
+    let cpu = if !raw.is_finite() || raw < 0.0 || raw.abs() < 0.05 {
+        0.0
+    } else {
+        raw
+    };
+    format!("{cpu:.1}%")
+}
+
+/// Formats a process count with proper singular/plural grammar (`1 proc` vs `N procs`).
+pub fn format_process_count(count: usize) -> String {
+    if count == 1 {
+        "1 proc".to_owned()
+    } else {
+        format!("{count} procs")
+    }
+}
+
 pub(super) fn render_resources(
     view: &SettingsView,
     palette: SagePalette,
@@ -167,10 +186,10 @@ fn render_summary(
         ))
         .child(metric_tile(
             "Total CPU",
-            format!("{:.1}%", snapshot.all.current_cpu_percent),
+            format_cpu_percent(snapshot.all.current_cpu_percent),
             format!(
-                "{} procs · {:.1} ms",
-                snapshot.all.process_count,
+                "{} · {:.1} ms",
+                format_process_count(snapshot.all.process_count),
                 snapshot.collection_duration_micros as f64 / 1000.0
             ),
             palette,
@@ -222,9 +241,9 @@ fn render_categories(
                                 .font_family(mono.clone())
                                 .text_color(palette.text_secondary)
                                 .child(format!(
-                                    "{} · {:.1}% CPU",
+                                    "{} · {} CPU",
                                     format_mb(agg.current_rss_bytes),
-                                    agg.current_cpu_percent
+                                    format_cpu_percent(agg.current_cpu_percent)
                                 )),
                         ),
                 )
@@ -331,9 +350,9 @@ fn render_process_row(
                         .text_color(palette.text_secondary)
                         .flex_shrink_0()
                         .child(format!(
-                            "{} · {:.1}%",
+                            "{} · {}",
                             format_mb(proc_item.rss_bytes),
-                            proc_item.cpu_percent
+                            format_cpu_percent(proc_item.cpu_percent)
                         )),
                 ),
         )

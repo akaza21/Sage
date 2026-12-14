@@ -1,0 +1,199 @@
+//! Workbench Back/Forward navigation history across projects, chats, rail views, and modes.
+
+use gpui::Context;
+use sage_domain::chat::WorkbenchWindowMode;
+
+use super::{ActiveOverlay, NavHistoryEntry, SidebarRailTab, WorkbenchState};
+
+const MAX_NAV_HISTORY: usize = 64;
+
+impl WorkbenchState {
+    pub(super) fn current_nav_entry(&self) -> Option<NavHistoryEntry> {
+        match self.window_mode {
+            WorkbenchWindowMode::Editor => Some(NavHistoryEntry::Editor {
+                project_id: self.active_project.as_ref().map(|p| p.id.clone()),
+                tab_id: self.active_editor_tab_id.clone(),
+            }),
+            WorkbenchWindowMode::Agent => match (&self.active_project, &self.active_chat_id) {
+                (Some(proj), Some(cid)) => Some(NavHistoryEntry::AgentChat {
+                    project_id: proj.id.clone(),
+                    chat_id: cid.clone(),
+                    rail_tab: self.sidebar_rail_tab,
+                }),
+                _ => Some(NavHistoryEntry::AgentRailView {
+                    rail_tab: self.sidebar_rail_tab,
+                }),
+            },
+        }
+    }
+
+    pub(super) fn ensure_nav_history_seeded(&mut self) {
+        if self.nav_history.is_empty()
+            && !self.nav_replaying
+            && let Some(entry) = self.current_nav_entry()
+        {
+            self.nav_history.push(entry);
+            self.nav_cursor = 0;
+        }
+    }
+
+    pub(super) fn push_nav_history(&mut self, entry: NavHistoryEntry) {
+        if self.nav_replaying || self.nav_history.get(self.nav_cursor) == Some(&entry) {
+            return;
+        }
+        if self.nav_cursor + 1 < self.nav_history.len() {
+            self.nav_history.truncate(self.nav_cursor + 1);
+        }
+        self.nav_history.push(entry);
+        if self.nav_history.len() > MAX_NAV_HISTORY {
+            self.nav_history.remove(0);
+        }
+        self.nav_cursor = self.nav_history.len().saturating_sub(1);
+    }
+
+    pub(super) fn record_current_nav_entry(&mut self) {
+        if let Some(entry) = self.current_nav_entry() {
+            self.push_nav_history(entry);
+        }
+    }
+
+    /// Switches the Agent sidebar icon-rail destination, closing the Settings modal if open,
+    /// uncollapsing the sidebar, and recording a navigation history entry.
+    pub fn set_sidebar_rail_tab(&mut self, tab: SidebarRailTab, cx: &mut Context<Self>) {
+        if self.overlay == Some(ActiveOverlay::SettingsModal) {
+            self.overlay = None;
+        }
+        let changed =
+            self.sidebar_rail_tab != tab || self.window_mode != WorkbenchWindowMode::Agent;
+        self.ensure_nav_history_seeded();
+        if self.window_mode != WorkbenchWindowMode::Agent {
+            self.window_mode = WorkbenchWindowMode::Agent;
+            self.persist_layout();
+        }
+        self.sidebar_rail_tab = tab;
+        self.sidebar_collapsed = false;
+        if changed {
+            self.push_nav_history(NavHistoryEntry::AgentRailView { rail_tab: tab });
+        }
+        cx.notify();
+    }
+
+    pub fn prune_chat_from_history(&mut self, chat_id: &str) {
+        let is_target = |e: &NavHistoryEntry| matches!(e, NavHistoryEntry::AgentChat { chat_id: id, .. } if id == chat_id);
+        if self.nav_history.iter().any(is_target) {
+            let mut next_cursor = self.nav_cursor;
+            let mut kept: Vec<NavHistoryEntry> = Vec::with_capacity(self.nav_history.len());
+            for (idx, entry) in self.nav_history.drain(..).enumerate() {
+                if is_target(&entry) || kept.last() == Some(&entry) {
+                    if idx <= self.nav_cursor && next_cursor > 0 {
+                        next_cursor -= 1;
+                    }
+                    continue;
+                }
+                kept.push(entry);
+            }
+            self.nav_history = kept;
+            self.nav_cursor = if self.nav_history.is_empty() {
+                0
+            } else {
+                next_cursor.min(self.nav_history.len() - 1)
+            };
+        }
+        if self
+            .active_subagent
+            .as_ref()
+            .is_some_and(|sub| sub.parent_chat_id == chat_id)
+        {
+            self.active_subagent = None;
+        }
+        if self
+            .return_thread
+            .as_ref()
+            .is_some_and(|ret| ret.chat_id == chat_id || ret.target_chat_id == chat_id)
+        {
+            self.return_thread = None;
+        }
+        self.clear_review_if_chat(chat_id);
+    }
+
+    pub fn can_navigate_back(&self) -> bool {
+        self.nav_cursor > 0 && !self.nav_history.is_empty()
+    }
+
+    pub fn can_navigate_forward(&self) -> bool {
+        self.nav_cursor + 1 < self.nav_history.len()
+    }
+
+    pub fn navigate_back(&mut self, cx: &mut Context<Self>) {
+        if self.can_navigate_back() {
+            self.nav_cursor -= 1;
+            if let Some(target) = self.nav_history.get(self.nav_cursor).cloned() {
+                self.apply_nav_entry(target, cx);
+            }
+        }
+    }
+
+    pub fn navigate_forward(&mut self, cx: &mut Context<Self>) {
+        if self.can_navigate_forward() {
+            self.nav_cursor += 1;
+            if let Some(target) = self.nav_history.get(self.nav_cursor).cloned() {
+                self.apply_nav_entry(target, cx);
+            }
+        }
+    }
+
+    fn apply_nav_entry(&mut self, entry: NavHistoryEntry, cx: &mut Context<Self>) {
+        self.nav_replaying = true;
+        match entry {
+            NavHistoryEntry::AgentChat {
+                project_id,
+                chat_id,
+                rail_tab,
+            } => {
+                self.sidebar_rail_tab = rail_tab;
+                if self.window_mode != WorkbenchWindowMode::Agent {
+                    self.set_window_mode(WorkbenchWindowMode::Agent, cx);
+                }
+                let same_project = self
+                    .active_project
+                    .as_ref()
+                    .is_some_and(|p| p.id == project_id);
+                if same_project {
+                    self.reset_per_chat_transients(&chat_id);
+                    self.apply_chat_focus(chat_id.clone());
+                    self.mark_chat_read(&project_id, &chat_id);
+                } else if self.ensure_project_active_selecting(
+                    &project_id,
+                    Some(chat_id.clone()),
+                    cx,
+                ) {
+                    self.mark_chat_read(&project_id, &chat_id);
+                }
+            }
+            NavHistoryEntry::AgentRailView { rail_tab } => {
+                if self.window_mode != WorkbenchWindowMode::Agent {
+                    self.set_window_mode(WorkbenchWindowMode::Agent, cx);
+                }
+                self.sidebar_rail_tab = rail_tab;
+                self.sidebar_collapsed = false;
+            }
+            NavHistoryEntry::Editor { project_id, tab_id } => {
+                if let Some(pid) = project_id
+                    && self.active_project.as_ref().is_none_or(|p| p.id != pid)
+                {
+                    let _ = self.ensure_project_active(&pid, cx);
+                }
+                if let Some(tid) = tab_id
+                    && self.editor_tabs.iter().any(|t| t.id == tid)
+                {
+                    self.active_editor_tab_id = Some(tid);
+                }
+                if self.window_mode != WorkbenchWindowMode::Editor {
+                    self.set_window_mode(WorkbenchWindowMode::Editor, cx);
+                }
+            }
+        }
+        self.nav_replaying = false;
+        cx.notify();
+    }
+}

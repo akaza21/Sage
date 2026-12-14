@@ -142,14 +142,39 @@ pub(super) fn render_harness_row(
                         palette,
                         move |_, _, cx| {
                             st.update(cx, |s, cx| {
+                                let existing = s.runtime.settings().new_chat_defaults().ok();
+                                let cached = s.cached_models_for_harness(&use_id);
+                                let models = if !cached.is_empty() {
+                                    cached.to_vec()
+                                } else {
+                                    s.runtime.known_models_for_harness(&use_id)
+                                };
+                                let active_model = (s.selected_harness_id.as_deref()
+                                    == Some(use_id.as_str()))
+                                .then(|| s.selected_model_id.clone())
+                                .flatten();
+                                let (model_id, effort) =
+                                    crate::state::resolve_default_model_for_harness(
+                                        existing.as_ref(),
+                                        &use_id,
+                                        &models,
+                                        active_model.as_deref(),
+                                        s.selected_effort.as_deref(),
+                                    );
                                 let _ =
                                     s.runtime.settings().set_new_chat_defaults(NewChatDefaults {
                                         harness_id: Some(use_id.clone()),
-                                        model_id: None,
-                                        effort: s.selected_effort.clone(),
+                                        model_id: model_id.clone(),
+                                        effort: effort.clone(),
                                     });
                                 let chat_key = s.active_chat_key();
-                                s.select_harness_for_chat(&chat_key, use_id.clone(), cx);
+                                s.select_harness_for_chat_notifying(&chat_key, use_id.clone(), cx);
+                                if let Some(mid) = model_id {
+                                    s.select_model_for_chat(&chat_key, mid, cx);
+                                }
+                                if effort.is_some() {
+                                    s.select_effort_for_chat(&chat_key, effort, cx);
+                                }
                             });
                         },
                     ))

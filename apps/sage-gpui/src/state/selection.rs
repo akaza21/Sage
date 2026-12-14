@@ -156,14 +156,58 @@ impl WorkbenchState {
         harness_id: String,
         cx: &mut Context<Self>,
     ) {
+        let _ = self.select_harness_for_chat_with_notice(chat_key, harness_id, cx);
+    }
+
+    /// Switches `chat_key` to `harness_id`, preserving its `SessionAccessMode` whenever
+    /// supported and pushing a calm non-error toast if the new harness required a fallback.
+    pub fn select_harness_for_chat_notifying(
+        &mut self,
+        chat_key: &str,
+        harness_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(notice) = self.select_harness_for_chat_with_notice(chat_key, harness_id, cx) {
+            self.push_toast(notice, false);
+            cx.notify();
+        }
+    }
+
+    /// Canonical harness switch preserving `SessionAccessMode` whenever supported by the target
+    /// harness; returns a calm fallback notice only when the mode had to step down.
+    pub fn select_harness_for_chat_with_notice(
+        &mut self,
+        chat_key: &str,
+        harness_id: String,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
+        let prev_sel = self.selection_for_chat(chat_key);
+        let same_harness = prev_sel.harness_id.as_deref() == Some(harness_id.as_str());
         let cached_default =
             ModelOption::launched(self.cached_models_for_harness(&harness_id), None)
                 .map(|m| m.id.clone());
-        let prev_access = self.selection_for_chat(chat_key).access_mode;
-        let next_access = if prev_access == Some(SessionAccessMode::FullAccess) {
-            None
+        let had_mode = prev_sel.access_mode.is_some()
+            || self
+                .harness_for_chat(chat_key)
+                .is_some_and(|h| !h.access_modes.is_empty());
+        let (next_access, notice) = if same_harness {
+            (prev_sel.access_mode, None)
+        } else if had_mode {
+            let prev_mode = self.effective_access_mode_for(chat_key, false);
+            let (admitted, target_name) = self
+                .harnesses
+                .iter()
+                .find(|h| h.id == harness_id)
+                .map(|h| (h.access_modes.as_slice(), h.name.as_str()))
+                .unwrap_or((&[], ""));
+            let outcome = super::composer::resolve_harness_switch_access_mode(
+                prev_mode,
+                admitted,
+                target_name,
+            );
+            (Some(outcome.resolved_mode), outcome.notice)
         } else {
-            prev_access
+            (None, None)
         };
         let sel = ChatComposerSelection {
             harness_id: Some(harness_id.clone()),
@@ -180,6 +224,7 @@ impl WorkbenchState {
         }
         cx.notify();
         self.request_harness_models_async(harness_id, cx);
+        notice
     }
 
     pub fn select_model_for_chat(

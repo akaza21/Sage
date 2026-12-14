@@ -15,15 +15,19 @@ use std::fs;
 use std::path::PathBuf;
 
 use gpui::{AppContext as _, TestAppContext};
+use sage_acp_service::{HarnessQuotaDto, ProviderUsageSummaryDto};
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::harness::{
-    HarnessBrand, HarnessDefinition, HarnessTransport, HarnessUnavailableReason,
+    HarnessBrand, HarnessDefinition, HarnessSignIn, HarnessTransport, HarnessUnavailableReason,
+    OfferedAuthKind, OfferedAuthMethod,
 };
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::settings::{
-    CURATED_THEMES, RESOURCES_AUTO_POLL_INTERVAL_SECS, SettingsView, active_curated_theme_id,
-    curated_theme_by_id, default_selector_harnesses, is_settings_visible, should_poll_resources,
-    visible_harnesses_grouped,
+    CURATED_THEMES, HarnessAuthDisplay, HarnessSummaryCounts, RESOURCES_AUTO_POLL_INTERVAL_SECS,
+    SettingsView, active_curated_theme_id, classify_harness_auth, classify_harness_readiness,
+    curated_theme_by_id, default_selector_harnesses, format_cpu_percent, format_process_count,
+    is_settings_visible, resolve_displayed_default_harness_id, settings_modal_dimensions,
+    should_poll_resources, summarize_harnesses, visible_harnesses_grouped,
 };
 use sage_gpui::state::{ActiveOverlay, EditorTab, EditorTabKind, SettingsSection, WorkbenchState};
 use sage_gpui::theme::{DarkThemePreset, parse_hex_rgb};
@@ -390,4 +394,149 @@ fn persisted_settings_sqlite_round_trip_contract() {
     );
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn harness_readiness_default_consistency_resources_and_modal_dimensions_contracts() {
+    let static_sign_in = |cmd: &str, needs_auth: bool| HarnessSignIn {
+        command: cmd.into(),
+        hint: "Sign in".into(),
+        status_check: None,
+        offered_methods: needs_auth.then(|| {
+            vec![OfferedAuthMethod {
+                id: "oauth".into(),
+                name: "OAuth".into(),
+                description: None,
+                kind: OfferedAuthKind::Terminal,
+                terminal_args: Vec::new(),
+                env_var: None,
+            }]
+        }),
+    };
+    let mut agy = harness_def(
+        "antigravity",
+        "Antigravity",
+        "available",
+        "curated",
+        Some(HarnessBrand::Antigravity),
+        None,
+    );
+    agy.sign_in = Some(static_sign_in("agy login", false));
+    let mut codex = harness_def(
+        "codex",
+        "Codex",
+        "available",
+        "curated",
+        Some(HarnessBrand::Codex),
+        None,
+    );
+    codex.sign_in = Some(static_sign_in("codex login", false));
+    let mut pi_auth = harness_def(
+        "pi",
+        "Pi",
+        "available",
+        "curated",
+        Some(HarnessBrand::Pi),
+        None,
+    );
+    pi_auth.sign_in = Some(static_sign_in("pi", true));
+    let claude_missing = harness_def(
+        "claude-code",
+        "Claude Code",
+        "notInstalled",
+        "curated",
+        Some(HarnessBrand::Claude),
+        None,
+    );
+    let gemini_setup = harness_def(
+        "gemini-cli",
+        "Gemini CLI",
+        "unavailable",
+        "curated",
+        None,
+        Some(HarnessUnavailableReason::ObservationOnly),
+    );
+    let harnesses = vec![
+        agy.clone(),
+        codex.clone(),
+        claude_missing.clone(),
+        gemini_setup.clone(),
+    ];
+
+    // S-52: unavailable configured default falls back deterministically to first installed
+    // available harness, never jumping to transient selected_harness_id ("codex").
+    assert_eq!(
+        resolve_displayed_default_harness_id(&harnesses, &[], Some("claude-code"), Some("codex")),
+        Some("antigravity")
+    );
+    assert_eq!(
+        resolve_displayed_default_harness_id(&harnesses, &[], Some("codex"), Some("antigravity")),
+        Some("codex")
+    );
+    assert_eq!(
+        resolve_displayed_default_harness_id(
+            &harnesses,
+            &["antigravity".into()],
+            Some("antigravity"),
+            Some("antigravity"),
+        ),
+        Some("codex")
+    );
+    assert_eq!(
+        resolve_displayed_default_harness_id(
+            &[claude_missing.clone(), gemini_setup.clone()],
+            &[],
+            Some("claude-code"),
+            Some("claude-code"),
+        ),
+        None
+    );
+
+    let usage = ProviderUsageSummaryDto {
+        quotas: vec![HarnessQuotaDto {
+            harness_id: "antigravity-acp".into(),
+            plan: Some("Pro".into()),
+            limit_reached: false,
+            remaining_credits: None,
+            updated_at_ms: 1,
+            windows: Vec::new(),
+        }],
+        providers: Vec::new(),
+        updated_at_ms: 1,
+    };
+    assert_eq!(
+        classify_harness_auth(&agy, classify_harness_readiness(&agy), Some(&usage)),
+        HarnessAuthDisplay::SignedIn
+    );
+    assert_eq!(
+        classify_harness_auth(&pi_auth, classify_harness_readiness(&pi_auth), Some(&usage)),
+        HarnessAuthDisplay::NeedsSignIn
+    );
+    assert_eq!(
+        summarize_harnesses(&[agy, pi_auth, gemini_setup, claude_missing], &[]),
+        HarnessSummaryCounts {
+            ready: 1,
+            detecting: 0,
+            needs_attention: 2,
+            not_installed: 1,
+        }
+    );
+
+    // S-53: CPU clamps -0.0 / sub-0.05 to "0.0%" and process count singularizes "1 proc".
+    for (raw, expected) in [
+        (-0.0, "0.0%"),
+        (-0.01, "0.0%"),
+        (0.04, "0.0%"),
+        (12.34, "12.3%"),
+    ] {
+        assert_eq!(format_cpu_percent(raw), expected);
+    }
+    assert_eq!(format_process_count(0), "0 procs");
+    assert_eq!(format_process_count(1), "1 proc");
+    assert_eq!(format_process_count(4), "4 procs");
+
+    // S-32 / N7: canonical settings_modal_dimensions bounds.
+    assert_eq!(settings_modal_dimensions(1920.0, 1080.0), (1120.0, 907.0));
+    assert_eq!(settings_modal_dimensions(800.0, 600.0), (760.0, 560.0));
+    assert_eq!(settings_modal_dimensions(2560.0, 1440.0), (1120.0, 920.0));
 }

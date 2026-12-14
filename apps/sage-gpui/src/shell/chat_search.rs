@@ -4,38 +4,21 @@
 
 use std::collections::HashMap;
 
-use gpui::{
-    App, ClickEvent, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Task, Window, div, prelude::FluentBuilder as _,
-    px,
-};
-use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use sage_db::database::Database;
 use sage_domain::project::ProjectListItem;
 use sage_workbench_store::{ProjectChatSearchRequest, search_project_chats};
 
-use crate::state::WorkbenchState;
-use crate::theme::SagePalette;
+use crate::runtime::BackendRuntime;
 
-use super::overlays::OverlayHost;
+pub use super::chat_search_text::ChatSearchHitRow;
+use super::chat_search_text::clean_search_snippet_markdown;
 use super::titlebar_parts::display_chat_title;
 
 const MAX_CHAT_SEARCH_RESULTS: usize = 60;
 const MAX_SNIPPET_CHARS: usize = 128;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ChatSearchHitRow {
-    pub project_id: String,
-    pub project_name: String,
-    pub chat_id: String,
-    pub title: String,
-    pub snippet: Option<String>,
-    pub updated_at: i64,
-    pub matched_title: bool,
-}
-
 fn extract_snippet(raw: &str, needle_lower: &str) -> Option<String> {
-    let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let collapsed = clean_search_snippet_markdown(raw);
     if collapsed.is_empty() {
         return None;
     }
@@ -228,11 +211,18 @@ pub fn search_chats_full_text(
     rows
 }
 
+pub(super) struct PendingChatSearchJob {
+    pub search_gen: u64,
+    pub runtime: BackendRuntime,
+    pub containers: Vec<ProjectListItem>,
+    pub query: String,
+}
+
 pub(super) struct ChatSearchState {
     query: String,
     results: Vec<ChatSearchHitRow>,
     search_gen: u64,
-    task: Option<Task<()>>,
+    search_pending: bool,
 }
 
 impl ChatSearchState {
@@ -241,7 +231,7 @@ impl ChatSearchState {
             query: String::new(),
             results: Vec::new(),
             search_gen: 0,
-            task: None,
+            search_pending: false,
         }
     }
 
@@ -249,37 +239,40 @@ impl ChatSearchState {
         self.query.clear();
         self.results.clear();
         self.search_gen = self.search_gen.wrapping_add(1);
-        self.task = None;
+        self.search_pending = false;
     }
 
     pub(super) fn results(&self) -> &[ChatSearchHitRow] {
         &self.results
     }
 
-    pub(super) fn refresh(
+    pub(super) fn query(&self) -> &str {
+        &self.query
+    }
+
+    pub(super) fn is_pending(&self) -> bool {
+        self.search_pending
+    }
+
+    pub(super) fn begin_refresh(
         &mut self,
-        state: &Entity<WorkbenchState>,
+        runtime: BackendRuntime,
+        containers: Vec<ProjectListItem>,
         query: String,
-        cx: &mut Context<OverlayHost>,
-    ) {
-        let (runtime, containers) = {
-            let s = state.read(cx);
-            let containers: Vec<ProjectListItem> = s.all_chat_containers().cloned().collect();
-            (s.runtime.clone(), containers)
-        };
+    ) -> Option<PendingChatSearchJob> {
         self.query = query.clone();
         self.search_gen = self.search_gen.wrapping_add(1);
         let search_gen = self.search_gen;
 
         if query.trim().is_empty() {
-            self.task = None;
+            self.search_pending = false;
             self.results = search_chats_full_text(
                 runtime.database(),
                 &containers,
                 "",
                 MAX_CHAT_SEARCH_RESULTS,
             );
-            return;
+            return None;
         }
 
         // Immediate title-match preview while FTS5 runs off the UI thread.
@@ -311,101 +304,31 @@ impl ChatSearchState {
         preview.sort_by_key(|b| std::cmp::Reverse(b.updated_at));
         preview.truncate(MAX_CHAT_SEARCH_RESULTS);
         self.results = preview;
+        self.search_pending = true;
 
-        self.task = Some(cx.spawn(async move |this, cx| {
-            let hits = cx
-                .background_executor()
-                .spawn(async move {
-                    search_chats_full_text(
-                        runtime.database(),
-                        &containers,
-                        &query,
-                        MAX_CHAT_SEARCH_RESULTS,
-                    )
-                })
-                .await;
-            let _ = this.update(cx, |host, cx| {
-                host.apply_chat_search_results(search_gen, hits, cx);
-            });
-        }));
+        Some(PendingChatSearchJob {
+            search_gen,
+            runtime,
+            containers,
+            query,
+        })
     }
 
     pub(super) fn apply_results(&mut self, search_gen: u64, hits: Vec<ChatSearchHitRow>) -> bool {
         if self.search_gen != search_gen {
             return false;
         }
-        self.task = None;
+        self.search_pending = false;
         self.results = hits;
         true
     }
 }
 
-pub(super) fn render_chat_search_row(
-    ix: usize,
-    row: &ChatSearchHitRow,
-    selected: bool,
-    palette: SagePalette,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    let has_snippet = row.snippet.is_some();
-    v_flex()
-        .id(("chat-search-row", ix))
-        .min_h(if has_snippet { px(48.0) } else { px(34.0) })
-        .justify_center()
-        .gap(px(2.0))
-        .px_2p5()
-        .py(if has_snippet { px(6.0) } else { px(4.0) })
-        .rounded(px(8.0))
-        .cursor_pointer()
-        .when(selected, |d| d.bg(palette.row_selected))
-        .hover(move |s| s.bg(palette.fill_soft))
-        .on_click(on_click)
-        .child(
-            h_flex()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .child(
-                    h_flex()
-                        .items_center()
-                        .gap_2()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            Icon::new(IconName::Bot)
-                                .xsmall()
-                                .text_color(palette.text_muted),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(palette.text_primary)
-                                .truncate()
-                                .child(row.title.clone()),
-                        ),
-                )
-                .when(!row.project_name.is_empty(), |d| {
-                    d.child(
-                        div()
-                            .px_1p5()
-                            .py(px(1.0))
-                            .rounded(px(5.0))
-                            .bg(palette.fill_soft)
-                            .text_xs()
-                            .text_color(palette.text_muted)
-                            .flex_shrink_0()
-                            .child(row.project_name.clone()),
-                    )
-                }),
-        )
-        .when_some(row.snippet.as_ref(), |col, snippet| {
-            col.child(
-                div()
-                    .pl(px(22.0))
-                    .text_size(px(11.0))
-                    .text_color(palette.text_muted)
-                    .truncate()
-                    .child(snippet.clone()),
-            )
-        })
+pub(super) fn run_chat_search_job(job: PendingChatSearchJob) -> Vec<ChatSearchHitRow> {
+    search_chats_full_text(
+        job.runtime.database(),
+        &job.containers,
+        &job.query,
+        MAX_CHAT_SEARCH_RESULTS,
+    )
 }

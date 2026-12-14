@@ -294,7 +294,7 @@ impl WorkbenchState {
                         state.unscoped_chats = snap.unscoped_chats;
                         state.active_project = snap.project;
                         state.active_chat_id = Some(chat_id.clone());
-                        state.last_rail_refresh = Some(Instant::now());
+                        state.async_refresh.last_rail_refresh = Some(Instant::now());
                         state.rail_revision = state.rail_revision.wrapping_add(1);
                         state.projection_revision = state.projection_revision.wrapping_add(1);
                         if state.window_mode != WorkbenchWindowMode::Agent {

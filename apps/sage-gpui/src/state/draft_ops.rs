@@ -2,25 +2,111 @@
 //! and project attachment that always keeps the active draft selected.
 
 use gpui::Context;
-use sage_domain::harness::{HarnessDefinition, ModelOption};
+use sage_domain::harness::{HarnessDefinition, HarnessUnavailableReason, ModelOption};
 use sage_domain::project::AgentRailChat;
+use sage_workbench_store::NewChatDefaults;
 
 use super::{ChatComposerSelection, DRAFT_CHAT_KEY, WorkbenchState};
 
-/// Pure helper selecting the Settings Default Agent when configured and available.
+/// True when `harness` is visible, enabled, installed/usable, and eligible as a Default Agent.
+pub fn is_default_harness_eligible(
+    harness: &HarnessDefinition,
+    disabled_harnesses: &[String],
+) -> bool {
+    if harness.unavailable_reason == Some(HarnessUnavailableReason::BindingMissing)
+        || harness.source == "development"
+        || disabled_harnesses.iter().any(|id| id == &harness.id)
+    {
+        return false;
+    }
+    let usable = matches!(harness.install_state.as_str(), "available" | "detecting")
+        || harness.version_checking;
+    usable && (harness.brand.is_some() || harness.source == "custom")
+}
+
+/// Returns enabled, installed/usable harnesses sorted alphabetically by display name.
+pub fn eligible_default_harnesses<'a>(
+    harnesses: &'a [HarnessDefinition],
+    disabled_harnesses: &[String],
+) -> Vec<&'a HarnessDefinition> {
+    let mut items: Vec<&HarnessDefinition> = harnesses
+        .iter()
+        .filter(|h| is_default_harness_eligible(h, disabled_harnesses))
+        .collect();
+    items.sort_by(|a, b| {
+        a.name
+            .to_ascii_lowercase()
+            .cmp(&b.name.to_ascii_lowercase())
+    });
+    items
+}
+
+/// Single canonical Default Agent resolver shared by Settings (`Harnesses`, `Chats`) and `Ctrl+N`:
+/// uses `default_harness_id` when installed and enabled; otherwise falls back consistently to the
+/// first eligible installed harness (never returning `None` while an installed harness exists).
 pub fn resolve_default_agent_harness<'a>(
     default_harness_id: Option<&str>,
     harnesses: &'a [HarnessDefinition],
     disabled_harnesses: &[String],
 ) -> Option<&'a HarnessDefinition> {
-    let target = default_harness_id
+    let eligible = eligible_default_harnesses(harnesses, disabled_harnesses);
+    if let Some(target) = default_harness_id.map(str::trim).filter(|s| !s.is_empty())
+        && let Some(found) = eligible.iter().find(|h| h.id == target)
+    {
+        return Some(*found);
+    }
+    eligible.into_iter().next()
+}
+
+/// Preserves an existing default `model_id` / `effort` when it belongs to `target_harness_id`
+/// instead of blindly wiping `NewChatDefaults.model_id` on `"Make default"`.
+pub fn resolve_default_model_for_harness(
+    existing: Option<&NewChatDefaults>,
+    target_harness_id: &str,
+    target_models: &[ModelOption],
+    active_model_for_target: Option<&str>,
+    fallback_effort: Option<&str>,
+) -> (Option<String>, Option<String>) {
+    let belongs = |mid: &str| target_models.is_empty() || target_models.iter().any(|m| m.id == mid);
+    let same_harness = existing
+        .and_then(|d| d.harness_id.as_deref())
+        .is_some_and(|h| h == target_harness_id);
+    let existing_model = existing
+        .and_then(|d| d.model_id.as_deref())
         .map(str::trim)
-        .filter(|s| !s.is_empty())?;
-    harnesses.iter().find(|h| {
-        h.id == target
-            && h.install_state != "notInstalled"
-            && !disabled_harnesses.iter().any(|d| d == &h.id)
-    })
+        .filter(|s| !s.is_empty());
+    let model_id = existing_model
+        .filter(|m| (same_harness && belongs(m)) || (!target_models.is_empty() && belongs(m)))
+        .map(str::to_owned)
+        .or_else(|| {
+            active_model_for_target
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && belongs(s))
+                .map(str::to_owned)
+        })
+        .or_else(|| ModelOption::launched(target_models, None).map(|m| m.id.clone()));
+
+    let candidate_effort = existing
+        .filter(|_| same_harness)
+        .and_then(|d| d.effort.as_deref())
+        .or(fallback_effort)
+        .map(str::trim)
+        .filter(|e| !e.is_empty());
+    let effort = candidate_effort
+        .filter(|eff| {
+            if target_models.is_empty() {
+                same_harness
+            } else {
+                model_id.as_deref().is_some_and(|mid| {
+                    target_models
+                        .iter()
+                        .find(|m| m.id == mid)
+                        .is_some_and(|m| m.lists_effort(eff))
+                })
+            }
+        })
+        .map(str::to_owned);
+    (model_id, effort)
 }
 
 /// Pure helper identifying an untouched placeholder `"New chat"` draft that can be reused.
@@ -32,29 +118,28 @@ pub fn is_reusable_empty_rail_draft(chat: &AgentRailChat) -> bool {
 
 impl WorkbenchState {
     pub(super) fn resolve_new_chat_default_selection(&self) -> Option<ChatComposerSelection> {
-        let defaults = self.runtime.settings().new_chat_defaults().ok()?;
+        let defaults = self.runtime.settings().new_chat_defaults().ok();
+        let configured_id = defaults.as_ref().and_then(|d| d.harness_id.as_deref());
         let harness = resolve_default_agent_harness(
-            defaults.harness_id.as_deref(),
+            configured_id,
             &self.harnesses,
             &self.disabled_harnesses,
         )?;
         let hid = harness.id.clone();
         let cached = self.cached_models_for_harness(&hid);
-        let model_id = defaults
-            .model_id
-            .filter(|m| !m.trim().is_empty())
-            .or_else(|| {
-                if !cached.is_empty() {
-                    ModelOption::launched(cached, None).map(|m| m.id.clone())
-                } else {
-                    let known = self.runtime.known_models_for_harness(&hid);
-                    ModelOption::launched(&known, None).map(|m| m.id.clone())
-                }
-            });
+        let known_owned;
+        let models = if !cached.is_empty() {
+            cached
+        } else {
+            known_owned = self.runtime.known_models_for_harness(&hid);
+            known_owned.as_slice()
+        };
+        let (model_id, effort) =
+            resolve_default_model_for_harness(defaults.as_ref(), &hid, models, None, None);
         Some(ChatComposerSelection {
             harness_id: Some(hid),
             model_id,
-            effort: defaults.effort.filter(|e| !e.trim().is_empty()),
+            effort,
             access_mode: None,
         })
     }

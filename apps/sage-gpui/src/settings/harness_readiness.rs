@@ -133,42 +133,25 @@ pub fn classify_harness_auth(
 }
 
 pub fn is_default_eligible(harness: &HarnessDefinition, disabled_harnesses: &[String]) -> bool {
-    if !is_harness_visible_in_settings(harness)
-        || disabled_harnesses.iter().any(|id| id == &harness.id)
-    {
-        return false;
-    }
-    let state = classify_harness_readiness(harness);
-    let usable = matches!(
-        state,
-        HarnessCardState::Ready | HarnessCardState::Detecting | HarnessCardState::NeedsSignIn
-    );
-    usable && (harness.brand.is_some() || harness.source == "custom")
+    crate::state::is_default_harness_eligible(harness, disabled_harnesses)
 }
 
-/// Resolves the single displayed Default harness ID for Settings > Harnesses.
-///
-/// Honors the user's explicit configured default whenever it is eligible (installed/usable &
-/// enabled), falling back to the active selected harness or the first eligible installed harness.
-/// Never returns an uninstalled, setup-incomplete, or disabled harness.
+/// Resolves the single displayed Default harness ID for Settings (`Harnesses` and `Chats`),
+/// sharing the exact same canonical resolver as `Ctrl+N`:
+/// uses `configured_default_id` when installed/enabled, else falls back consistently to the
+/// first eligible installed harness (never jumping to the current chat's transient harness).
 pub fn resolve_displayed_default_harness_id<'a>(
     harnesses: &'a [HarnessDefinition],
     disabled_harnesses: &[String],
     configured_default_id: Option<&str>,
-    selected_harness_id: Option<&str>,
+    _selected_harness_id: Option<&str>,
 ) -> Option<&'a str> {
-    let eligible = default_selector_harnesses(harnesses, disabled_harnesses);
-    if let Some(cfg) = configured_default_id
-        && let Some(found) = eligible.iter().find(|h| h.id == cfg)
-    {
-        return Some(found.id.as_str());
-    }
-    if let Some(sel) = selected_harness_id
-        && let Some(found) = eligible.iter().find(|h| h.id == sel)
-    {
-        return Some(found.id.as_str());
-    }
-    eligible.first().map(|h| h.id.as_str())
+    crate::state::resolve_default_agent_harness(
+        configured_default_id,
+        harnesses,
+        disabled_harnesses,
+    )
+    .map(|h| h.id.as_str())
 }
 
 pub fn summarize_harnesses(
@@ -207,16 +190,7 @@ pub fn default_selector_harnesses<'a>(
     harnesses: &'a [HarnessDefinition],
     disabled_harnesses: &[String],
 ) -> Vec<&'a HarnessDefinition> {
-    let mut items: Vec<&HarnessDefinition> = harnesses
-        .iter()
-        .filter(|h| is_default_eligible(h, disabled_harnesses))
-        .collect();
-    items.sort_by(|a, b| {
-        a.name
-            .to_ascii_lowercase()
-            .cmp(&b.name.to_ascii_lowercase())
-    });
-    items
+    crate::state::eligible_default_harnesses(harnesses, disabled_harnesses)
 }
 
 pub fn visible_harnesses_grouped(

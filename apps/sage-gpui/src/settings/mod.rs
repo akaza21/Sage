@@ -16,8 +16,6 @@ mod harness_actions;
 mod harness_card;
 mod harness_drawer;
 mod harness_readiness;
-#[cfg(test)]
-mod harness_readiness_tests;
 mod harness_strip;
 mod harnesses;
 mod init;
@@ -58,6 +56,7 @@ pub fn settings_modal_dimensions(viewport_width: f32, viewport_height: f32) -> (
 }
 pub use self::onboarding_flow::OnboardingStep;
 pub use self::probes::RESOURCES_AUTO_POLL_INTERVAL_SECS;
+pub use self::resources::{format_cpu_percent, format_process_count};
 pub use self::shortcuts::{EDITOR_SHORTCUTS, TERMINAL_SHORTCUTS, WORKBENCH_SHORTCUTS};
 
 use gpui::{

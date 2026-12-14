@@ -4,7 +4,6 @@ use std::collections::HashSet;
 use std::time::Instant;
 
 use gpui::Context;
-use sage_acp_protocol::lifecycle::TurnState;
 use sage_domain::project::BootstrapSnapshot;
 use sage_ui_model::ChatViewModelCache;
 
@@ -27,8 +26,8 @@ impl WorkbenchState {
         snap: BootstrapSnapshot,
         preferred_chat_id: Option<String>,
     ) {
-        self.rail_refresh_gen = self.rail_refresh_gen.wrapping_add(1);
-        self.rail_refresh_in_flight = false;
+        self.async_refresh.rail_refresh_gen = self.async_refresh.rail_refresh_gen.wrapping_add(1);
+        self.async_refresh.rail_refresh_in_flight = false;
         let prev_project = self.active_project.as_ref().map(|p| p.id.clone());
         self.projects = snap.projects;
         self.unscoped_chats = snap.unscoped_chats;
@@ -67,15 +66,12 @@ impl WorkbenchState {
             self.repositories = snap.repositories;
             self.git_revision = self.git_revision.wrapping_add(1);
         }
-        self.last_rail_refresh = Some(Instant::now());
+        self.async_refresh.last_rail_refresh = Some(Instant::now());
         self.rail_revision = self.rail_revision.wrapping_add(1);
         self.projection_revision = self.projection_revision.wrapping_add(1);
 
         if let Some(project) = self.active_project.clone() {
             if prev_project.as_deref() != Some(project.id.as_str()) {
-                self.nav_history.clear();
-                self.nav_cursor = 0;
-                self.nav_project_id = Some(project.id.clone());
                 self.active_chat_id = None;
             }
             let rail_ids: HashSet<&str> = self
@@ -123,18 +119,10 @@ impl WorkbenchState {
                     .and_then(|p| p.rail_chats.first())
                     .map(|c| c.id.clone());
             }
-            if self.nav_history.is_empty()
-                && let Some(cid) = self.active_chat_id.clone()
-            {
-                self.nav_history.push(cid);
-                self.nav_cursor = 0;
-            }
+            self.ensure_nav_history_seeded();
         } else {
             self.active_chat_id = None;
             self.split_chats = None;
-            self.nav_history.clear();
-            self.nav_cursor = 0;
-            self.nav_project_id = None;
         }
         self.reload_visible_chats();
         self.sync_active_selection_fields();
@@ -161,6 +149,12 @@ impl WorkbenchState {
         let visible = self.visible_chat_ids();
         self.runtime.set_shown_chats(visible.clone());
         self.chat_pages.retain(|id, _| visible.contains(id));
+        self.async_refresh
+            .last_chat_page_refresh
+            .retain(|id, _| visible.contains(id));
+        self.async_refresh
+            .pending_chat_page_reloads
+            .retain(|id, _| visible.contains(id));
         for chat_id in visible {
             self.reload_chat_page(&project_id, &chat_id);
         }
@@ -187,7 +181,16 @@ impl WorkbenchState {
         if events.is_empty() {
             return;
         }
+        let mut seen_proj: HashSet<(String, String)> = HashSet::new();
         for event in events {
+            if let BackendEvent::ProjectionChanged {
+                ref project_id,
+                ref chat_id,
+            } = event
+                && !seen_proj.insert((project_id.clone(), chat_id.clone()))
+            {
+                continue;
+            }
             self.apply_backend_event(event, cx);
         }
         cx.notify();
@@ -210,35 +213,7 @@ impl WorkbenchState {
                     .as_ref()
                     .is_some_and(|p| p.id == project_id);
                 if active_matches && self.visible_chat_ids().iter().any(|id| id == &chat_id) {
-                    let was_running = self
-                        .chat_pages
-                        .get(&chat_id)
-                        .is_some_and(|l| l.view.cancellable_turn_id.is_some());
-                    self.reload_chat_page(&project_id, &chat_id);
-                    let now_running = self
-                        .chat_pages
-                        .get(&chat_id)
-                        .is_some_and(|l| l.view.cancellable_turn_id.is_some());
-                    self.reconcile_pending_send_for_chat(&chat_id);
-                    if self.active_chat_id.as_deref() == Some(chat_id.as_str()) {
-                        self.maybe_auto_open_overview(&chat_id);
-                    }
-                    if was_running && !now_running {
-                        self.mark_chat_read(&project_id, &chat_id);
-                        if !self.is_active_project_private() {
-                            self.refresh_active_repositories_async(project_id.clone(), cx);
-                        }
-                        let ended_ok = self.chat_pages.get(&chat_id).is_some_and(|l| {
-                            l.page
-                                .turns
-                                .as_slice()
-                                .first()
-                                .is_none_or(|t| t.state == TurnState::Completed)
-                        });
-                        if ended_ok {
-                            self.drain_queued_prompt_if_idle(&chat_id, cx);
-                        }
-                    }
+                    self.schedule_visible_chat_reload(project_id, chat_id, cx);
                 } else {
                     self.pending_send_turns.remove(&chat_id);
                     self.pending_sends.remove(&chat_id);
