@@ -386,7 +386,7 @@ fn artifact_sandbox_browser_pane_blocks_autofill_agent_control_and_external_nav(
 ) {
     use gpui::AppContext as _;
 
-    cx.update(|cx| gpui_component::init(cx));
+    cx.update(gpui_component::init);
     let root = std::env::temp_dir().join(format!("sage-html-sb-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&root).unwrap();
     let runtime =

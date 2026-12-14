@@ -168,7 +168,7 @@ impl WorkbenchState {
                 })
                 .await;
             if let Ok((src_done, img)) = rendered {
-                let _ = cx.update(|cx| {
+                cx.update(|cx| {
                     if let Some(ent) = this.upgrade() {
                         ent.update(cx, |s, cx| {
                             s.set_lightbox_hi_res(index, src_done, dark, img, cx);

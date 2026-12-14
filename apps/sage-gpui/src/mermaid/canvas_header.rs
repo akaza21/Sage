@@ -13,7 +13,7 @@ use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{IconName, Sizable as _, h_flex};
 
 use super::card::DiagramEntryState;
-use super::highlight::HighlightedLine;
+use super::highlight::{HighlightedLine, highlight_code_lines, render_highlighted_code_list};
 use crate::popover::{BoundsCell, PopoverDismissRegistry, bounds_tracker};
 use crate::state::{LightboxImageItem, WorkbenchState};
 use crate::theme::SagePalette;
@@ -208,5 +208,58 @@ pub(super) fn render_hover_controls(ctx: HoverControlsCtx<'_>, cx: &App) -> AnyE
         .group_hover(ctx.group, |s| s.opacity(1.0))
         .child(more_btn)
         .when_some(expand_btn, |r, b| r.child(b))
+        .into_any_element()
+}
+
+/// Renders a cached syntax-highlighted Mermaid/SVG source viewer frame for `DiagramCanvas`.
+pub(super) fn render_diagram_source_body(
+    id: &str,
+    source: &str,
+    is_raw_svg: bool,
+    max_h: f32,
+    cs: &Entity<DiagramCanvasState>,
+    p: SagePalette,
+    cx: &mut App,
+) -> AnyElement {
+    use gpui_component::ActiveTheme as _;
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+
+    let mut h = DefaultHasher::new();
+    source.hash(&mut h);
+    let hash = h.finish();
+    let (lines, max_chars) = {
+        let existing = cs
+            .read(cx)
+            .cached_source
+            .as_ref()
+            .and_then(|(k, d, l, m)| (*k == hash && *d == p.is_dark).then(|| (l.clone(), *m)));
+        if let Some(hit) = existing {
+            hit
+        } else {
+            let lang = if is_raw_svg { "xml" } else { "mermaid" };
+            let (hl_lines, mc, _) =
+                highlight_code_lines(source, lang, cx.theme().highlight_theme.as_ref());
+            let arc = Arc::new(hl_lines);
+            cs.update(cx, |s, _| {
+                s.cached_source = Some((hash, p.is_dark, arc.clone(), mc));
+            });
+            (arc, mc)
+        }
+    };
+    div()
+        .w_full()
+        .rounded(px(8.0))
+        .bg(p.subcard)
+        .border_1()
+        .border_color(p.hairline)
+        .overflow_hidden()
+        .child(render_highlighted_code_list(
+            format!("{id}-src"),
+            lines,
+            max_chars,
+            Some(max_h),
+            p,
+        ))
         .into_any_element()
 }

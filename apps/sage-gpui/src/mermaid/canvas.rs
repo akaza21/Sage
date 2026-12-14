@@ -9,12 +9,11 @@ use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Sizable as _, h_flex, v_flex};
 
 pub use super::canvas_header::{DiagramCanvasOptions, DiagramCanvasState, DiagramMode};
-use super::canvas_header::{HoverControlsCtx, render_hover_controls};
+use super::canvas_header::{HoverControlsCtx, render_diagram_source_body, render_hover_controls};
 use super::canvas_menu::{DiagramMenuCtx, render_diagram_more_popover};
 use super::card::{
     CachedDiagram, DiagramEntryState, DiagramRasterSpec, cached_diagram, retry_cached_diagram,
 };
-use super::highlight::render_diagram_source_body;
 use super::normalize::compute_diagram_display_layout;
 use super::svg_safe::MAX_DISPLAY_H;
 use super::zoom_stage::{ZoomStageOptions, ZoomStageState, render_zoom_stage};
@@ -145,7 +144,7 @@ impl RenderOnce for DiagramCanvasView {
         });
 
         let tracker = visibility_bounds_tracker(&canvas_state, viewport, cx);
-        let container = v_flex()
+        v_flex()
             .id(SharedString::from(format!("{id}-wrap")))
             .group(group)
             .relative()
@@ -163,8 +162,7 @@ impl RenderOnce for DiagramCanvasView {
             .when(in_viewport || mode == DiagramMode::Source, |d| {
                 d.child(hover_controls)
             })
-            .when_some(popover, |d, pop| d.child(pop));
-        container
+            .when_some(popover, |d, pop| d.child(pop))
     }
 }
 
