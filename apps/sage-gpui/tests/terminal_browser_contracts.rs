@@ -364,6 +364,41 @@ fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
         "reopening with a live shell must focus it"
     );
 
+    // 3b. W21 P2: char-only / VK_PACKET / IME input (empty virtual key, UTF-8 key_char)
+    //     routes through the registered EntityInputHandler to the real PTY as UTF-8 bytes.
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    let ime_out = repo.join("ime.txt");
+    let expected_utf8 = "ok नमस्ते 🚀";
+    #[cfg(windows)]
+    let cmd = format!("[IO.File]::WriteAllText((Join-Path $PWD ime.txt),'{expected_utf8}')");
+    #[cfg(not(windows))]
+    let cmd = format!("printf '%s' '{expected_utf8}' > ime.txt");
+    let char_only = gpui::Keystroke {
+        modifiers: gpui::Modifiers::none(),
+        key: String::new(),
+        key_char: Some(cmd),
+    };
+    assert!(
+        vcx.update(|w, cx| w.dispatch_keystroke(char_only, cx)),
+        "char-only input must be handled by the terminal's registered EntityInputHandler"
+    );
+    vcx.update(|w, cx| w.dispatch_keystroke(gpui::Keystroke::parse("enter").unwrap(), cx));
+    let ime_deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        vcx.run_until_parked();
+        if let Ok(contents) = std::fs::read_to_string(&ime_out)
+            && contents == expected_utf8
+        {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < ime_deadline,
+            "char-only UTF-8 command was not executed by PTY (got {:?})",
+            std::fs::read_to_string(&ime_out)
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
     // 4. A3: closing the shell via its real close button and reopening must NOT respawn a shell
     //    and must NOT steal focus into an empty terminal.
     let close_pos = vcx

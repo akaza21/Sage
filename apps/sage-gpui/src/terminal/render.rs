@@ -2,8 +2,8 @@
 //! context menu for `TerminalDock` (`T2`–`T8`).
 
 use gpui::{
-    Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, font,
+    Context, ElementInputHandler, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, canvas, div, font,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
@@ -254,7 +254,10 @@ fn render_resize_observer(
     line_height: f32,
     cx: &mut Context<TerminalDock>,
 ) -> impl IntoElement {
-    let weak = cx.weak_entity();
+    let entity = cx.entity();
+    let weak = entity.downgrade();
+    let focus_handle = dock.focus_handle.clone();
+    let has_active_tab = dock.active_tab().is_some();
     let geom = dock.viewport_geom.clone();
     let (current_cols, current_rows) = dock
         .active_tab()
@@ -284,7 +287,15 @@ fn render_resize_observer(
                 });
             }
         },
-        |_, _, _, _| {},
+        move |bounds, _, window, cx| {
+            if has_active_tab {
+                window.handle_input(
+                    &focus_handle,
+                    ElementInputHandler::new(bounds, entity.clone()),
+                    cx,
+                );
+            }
+        },
     )
     .absolute()
     .inset_0()

@@ -105,6 +105,7 @@ pub struct TerminalDock {
     pub(super) last_osc52_write: Option<Instant>,
     pub(super) other_projects_menu_open: bool,
     pub(super) auto_started_projects: HashSet<String>,
+    pub(super) ime_marked_text: Option<String>,
     was_visible: bool,
     _subscriptions: Vec<Subscription>,
 }
@@ -161,6 +162,7 @@ impl TerminalDock {
             this.selecting = false;
             this.drag_select_pos = None;
             this.autoscroll_task = None;
+            this.ime_marked_text = None;
             cx.notify();
         });
         let state_sub = cx.observe(&state, |this, state, cx| {
@@ -297,6 +299,7 @@ impl TerminalDock {
             last_osc52_write: None,
             other_projects_menu_open: false,
             auto_started_projects: HashSet::new(),
+            ime_marked_text: None,
             was_visible,
             _subscriptions: vec![
                 key_sub, focus_sub, blur_sub, state_sub, find_sub, rename_sub,

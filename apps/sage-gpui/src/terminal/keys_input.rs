@@ -1,11 +1,17 @@
 //! Terminal keyboard, paste, and multi-line paste guard handlers (`T5`, `A3`, `A8`).
 
+use std::ops::Range;
+
 use alacritty_terminal::grid::Scroll;
 use alacritty_terminal::term::TermMode;
-use gpui::{Context, Focusable as _, Window};
+use gpui::{
+    Bounds, ClipboardItem, Context, EntityInputHandler, Focusable as _, Pixels, Point, Size,
+    UTF16Selection, Window, px,
+};
 
 use super::TerminalDock;
 use super::is_terminal_visible_in_ui;
+use super::render::{VIEWPORT_PAD_X, VIEWPORT_PAD_Y};
 use super::selection::needs_multiline_paste_guard;
 use super::vt_keys::{
     encode_keystroke_with_mode, is_copy_shortcut, is_find_shortcut, is_paste_shortcut,
@@ -21,16 +27,45 @@ impl TerminalDock {
         else {
             return;
         };
+        self.paste_text_with_guard(&text, cx);
+    }
+
+    fn paste_text_with_guard(&mut self, text: &str, cx: &mut Context<Self>) {
         let Some(tab) = self.active_tab() else {
             return;
         };
         let bracketed = tab.term.mode().contains(TermMode::BRACKETED_PASTE);
-        if needs_multiline_paste_guard(&text, bracketed) {
-            self.pending_paste = Some(text);
+        if needs_multiline_paste_guard(text, bracketed) {
+            self.pending_paste = Some(text.to_owned());
             cx.notify();
             return;
         }
-        self.write_paste_text(&text, cx);
+        self.write_paste_text(text, cx);
+    }
+
+    fn write_committed_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        if text.is_empty() || !is_terminal_visible_in_ui(self.state.read(cx)) {
+            return;
+        }
+        let bytes = if text.contains('\n') {
+            text.replace("\r\n", "\r").replace('\n', "\r").into_bytes()
+        } else {
+            text.as_bytes().to_vec()
+        };
+        let wrote = {
+            let Some(tab) = self.active_tab_mut() else {
+                return;
+            };
+            tab.term.selection = None;
+            if tab.term.grid().display_offset() > 0 {
+                tab.term.scroll_display(Scroll::Bottom);
+                cx.notify();
+            }
+            tab.pty.write_bytes(bytes)
+        };
+        if !wrote {
+            self.notify_input_buffer_full(cx);
+        }
     }
 
     pub(super) fn confirm_pending_paste(&mut self, cx: &mut Context<Self>) {
@@ -91,6 +126,14 @@ impl TerminalDock {
                 }
                 cx.stop_propagation();
             }
+            return;
+        }
+        let mods = event.keystroke.modifiers;
+        if (event.prefer_character_input || event.keystroke.key.is_empty())
+            && !mods.control
+            && !mods.alt
+            && !mods.platform
+        {
             return;
         }
         if self.handle_keystroke(&event.keystroke, cx) {
@@ -166,5 +209,107 @@ impl TerminalDock {
             self.notify_input_buffer_full(cx);
         }
         true
+    }
+}
+
+impl EntityInputHandler for TerminalDock {
+    fn text_for_range(
+        &mut self,
+        _range: Range<usize>,
+        _adjusted_range: &mut Option<Range<usize>>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<String> {
+        None
+    }
+
+    fn selected_text_range(
+        &mut self,
+        _ignore_disabled_input: bool,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
+        self.active_tab().map(|_| UTF16Selection {
+            range: 0..0,
+            reversed: false,
+        })
+    }
+
+    fn marked_text_range(
+        &self,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<Range<usize>> {
+        self.ime_marked_text
+            .as_deref()
+            .map(|text| 0..text.encode_utf16().count())
+    }
+
+    fn unmark_text(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
+        self.ime_marked_text = None;
+    }
+
+    fn paste(&mut self, item: ClipboardItem, _window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(text) = item.text().filter(|text| !text.is_empty()) {
+            self.paste_text_with_guard(&text, cx);
+        }
+    }
+
+    fn replace_text_in_range(
+        &mut self,
+        _range: Option<Range<usize>>,
+        text: &str,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ime_marked_text = None;
+        self.write_committed_text(text, cx);
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        _range: Option<Range<usize>>,
+        new_text: &str,
+        _new_selected_range: Option<Range<usize>>,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ime_marked_text = (!new_text.is_empty()).then(|| new_text.to_owned());
+        cx.notify();
+    }
+
+    fn bounds_for_range(
+        &mut self,
+        _range_utf16: Range<usize>,
+        element_bounds: Bounds<Pixels>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        let tab = self.active_tab()?;
+        let geom = self.viewport_geom.get();
+        let grid = tab.term.grid();
+        let cursor = grid.cursor.point;
+        let row = (cursor.line.0 + grid.display_offset() as i32).max(0) as f32;
+        let col = cursor.column.0 as f32;
+        Some(Bounds::new(
+            Point::new(
+                element_bounds.origin.x + px(VIEWPORT_PAD_X + col * geom.cell_width),
+                element_bounds.origin.y + px(VIEWPORT_PAD_Y + row * geom.line_height),
+            ),
+            Size::new(px(geom.cell_width), px(geom.line_height)),
+        ))
+    }
+
+    fn character_index_for_point(
+        &mut self,
+        _point: Point<Pixels>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<usize> {
+        None
+    }
+
+    fn accepts_text_input(&self, _window: &mut Window, cx: &mut Context<Self>) -> bool {
+        is_terminal_visible_in_ui(self.state.read(cx)) && self.active_tab().is_some()
     }
 }
