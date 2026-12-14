@@ -9,14 +9,12 @@ use super::ChatPane;
 use super::approval::{
     deny_and_send_alternative, latest_pending_permission, latest_pending_permission_item,
 };
-use super::find_registry::{
-    RenderedFindRegistry, UnmountedFindParseCache, count_text_view_find_matches,
-};
+use super::find_cache::collect_find_pass_zero_clone;
+use super::find_registry::RenderedFindRegistry;
 use super::header::FindMatch;
 use super::items::FindHighlight;
 use super::return_banner::chat_has_live_work;
 use super::selectable_md::{ChatScopeSlot, SelectionScope};
-use super::user_bubble_body::count_user_bubble_find_matches;
 use crate::agent::resolve_slot_chat_id;
 
 pub(super) fn resolve_pane_harness_brand(
@@ -160,6 +158,11 @@ impl ChatPane {
         self.attachment_name_cache.clear();
         self.earlier_turns.clear();
         self.find_parse_cache.clear();
+        self.find_temp_expanded_turn = None;
+        self.find_saved_scroll = None;
+        self.find_has_jumped = false;
+        self.find_debounce_task = None;
+        self.find_debounced_query.clear();
         self.last_live_turn_id = None;
         self.had_pending_send = false;
         self.scroll_turn_offset = 0;
@@ -174,19 +177,94 @@ impl ChatPane {
         RenderedFindRegistry::clear_scope(scope, cx);
     }
 
+    pub(super) fn schedule_find_query_change(&mut self, cx: &mut Context<Self>) {
+        let next = self.find_input.read(cx).value().trim().to_lowercase();
+        self.find_match_idx = 0;
+        self.find_has_jumped = false;
+        self.find_temp_expanded_turn = None;
+        if next.is_empty() {
+            self.find_debounce_task = None;
+            self.find_debounced_query.clear();
+            self.find_matches.clear();
+            self.find_cache_key = None;
+            self.restore_pre_find_scroll();
+            cx.notify();
+            return;
+        }
+        self.find_debounce_task = Some(cx.spawn(async move |weak, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(100))
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                this.find_debounce_task = None;
+                let latest = this.find_input.read(cx).value().trim().to_lowercase();
+                if this.find_debounced_query != latest {
+                    this.find_debounced_query = latest;
+                    this.find_match_idx = 0;
+                    this.find_has_jumped = false;
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    pub(super) fn submit_find_enter(&mut self, cx: &mut Context<Self>) {
+        self.find_debounce_task = None;
+        let latest = self.find_input.read(cx).value().trim().to_lowercase();
+        let query_changed = self.find_debounced_query != latest;
+        if query_changed {
+            self.find_debounced_query = latest.clone();
+            self.find_match_idx = 0;
+            self.find_has_jumped = false;
+        }
+        let (chat_id, revision) = {
+            let s = self.state.read(cx);
+            (resolve_slot_chat_id(s, self.slot), s.projection_revision)
+        };
+        self.sync_find_cache(chat_id.as_deref(), revision, &latest, cx);
+        if self.find_matches.is_empty() {
+            cx.notify();
+            return;
+        }
+        if !self.find_has_jumped {
+            self.find_has_jumped = true;
+            self.jump_to_current_find_match(cx);
+        } else {
+            self.step_find_match(1, cx);
+        }
+    }
+
+    pub(super) fn restore_pre_find_scroll(&mut self) {
+        if let Some((saved_offset, was_following)) = self.find_saved_scroll {
+            if was_following {
+                self.follow_bottom.reset();
+                self.scroll_handle.scroll_to_bottom();
+            } else {
+                self.scroll_handle.set_offset(saved_offset);
+            }
+        }
+    }
+
     pub(super) fn step_find_match(&mut self, delta: isize, cx: &mut Context<Self>) {
         let total = self.find_matches.len();
         if total == 0 {
             return;
         }
-        let next = if delta >= 0 {
+        let next = if !self.find_has_jumped && delta >= 0 {
+            self.find_match_idx.min(total - 1)
+        } else if delta >= 0 {
             (self.find_match_idx + 1) % total
         } else {
             (self.find_match_idx + total - 1) % total
         };
         self.find_match_idx = next;
-        if let Some(found) = self.find_matches.get(next).copied() {
-            self.expand_turn_for_find_match(found.turn_idx, cx);
+        self.find_has_jumped = true;
+        self.jump_to_current_find_match(cx);
+    }
+
+    fn jump_to_current_find_match(&mut self, cx: &mut Context<Self>) {
+        if let Some(found) = self.find_matches.get(self.find_match_idx).copied() {
+            self.temp_expand_turn_for_find_match(found.turn_idx, cx);
             self.follow_bottom.pause();
             self.scroll_handle
                 .scroll_to_item(found.turn_idx + self.scroll_turn_offset);
@@ -194,7 +272,7 @@ impl ChatPane {
         cx.notify();
     }
 
-    fn expand_turn_for_find_match(&mut self, turn_idx: usize, cx: &App) {
+    fn temp_expand_turn_for_find_match(&mut self, turn_idx: usize, cx: &App) {
         let turn_id = {
             let s = self.state.read(cx);
             self.last_chat_id
@@ -207,10 +285,7 @@ impl ChatPane {
                         .map(|(_, p, _)| p.id.as_str().to_owned())
                 })
         };
-        if let Some(tid) = turn_id {
-            self.expanded_turns
-                .insert(format!("{}-turn-{tid}", self.slot.tag()));
-        }
+        self.find_temp_expanded_turn = turn_id.map(|tid| format!("{}-turn-{tid}", self.slot.tag()));
     }
 
     pub(super) fn highlight_for<'a>(
@@ -250,12 +325,6 @@ impl ChatPane {
             self.find_cache_key = None;
             return;
         }
-        let should_scroll = match &self.find_cache_key {
-            Some((prev_chat, _, _, _, prev_query)) => {
-                prev_chat.as_deref() != chat_id || prev_query != query
-            }
-            None => true,
-        };
         let earlier_rev = self.earlier_turns.revision;
         let key = (
             chat_id.map(str::to_owned),
@@ -267,140 +336,59 @@ impl ChatPane {
         if self.find_cache_key.as_ref() == Some(&key) {
             return;
         }
-        let items = {
+        let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(self.slot.tag()));
+        self.find_parse_cache.begin_pass();
+
+        // Pass 1 (zero-clone): count all user prompts (including TextRole::User), mounted
+        // markdown views, and already-cached unmounted items directly by borrowing from state.
+        let (mut matches, misses) = {
             let s = self.state.read(cx);
             chat_id
                 .and_then(|id| s.chat_pages.get(id))
                 .map(|chat| {
                     let turns = self.earlier_turns.chronological_turns(chat);
-                    extract_searchable_find_items(turns.iter().map(|&(_, p, _)| p))
+                    collect_find_pass_zero_clone(
+                        &turns,
+                        query,
+                        scope,
+                        &mut self.find_parse_cache,
+                        cx,
+                    )
                 })
                 .unwrap_or_default()
         };
-        let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(self.slot.tag()));
-        self.find_matches =
-            collect_find_matches_from_items(&items, query, scope, &mut self.find_parse_cache, cx);
+
+        // Pass 2 (cache misses only): parse newly encountered unmounted markdown items once.
+        if !misses.is_empty() {
+            for miss in misses {
+                for (seg_idx, count) in self.find_parse_cache.count_unmounted_markdown_matches(
+                    &miss.item_id,
+                    miss.revision,
+                    &miss.text,
+                    query,
+                    scope,
+                    cx,
+                ) {
+                    for occurrence_in_item in 0..count {
+                        matches.push(FindMatch {
+                            turn_idx: miss.turn_idx,
+                            item_idx: miss.item_idx,
+                            seg_idx,
+                            occurrence_in_item,
+                        });
+                    }
+                }
+            }
+            matches.sort_by_key(|m| (m.turn_idx, m.item_idx, m.seg_idx, m.occurrence_in_item));
+        }
+
+        self.find_matches = matches;
         self.find_cache_key = Some(key);
         if self.find_match_idx >= self.find_matches.len() {
             self.find_match_idx = 0;
         }
-        if should_scroll && let Some(found) = self.find_matches.get(self.find_match_idx).copied() {
-            self.expand_turn_for_find_match(found.turn_idx, cx);
-            self.follow_bottom.pause();
-            self.scroll_handle
-                .scroll_to_item(found.turn_idx + self.scroll_turn_offset);
+        if self.find_matches.is_empty() {
+            self.find_temp_expanded_turn = None;
         }
     }
-}
-
-enum SearchableFindItem {
-    UserPrompt {
-        turn_idx: usize,
-        item_idx: usize,
-        text: String,
-    },
-    Markdown {
-        turn_idx: usize,
-        item_idx: usize,
-        item_id: String,
-        text: String,
-    },
-}
-
-fn extract_searchable_find_items<'a>(
-    turns: impl Iterator<Item = &'a sage_acp_store::TurnProjection>,
-) -> Vec<SearchableFindItem> {
-    let mut out = Vec::new();
-    let mut item_idx = 0usize;
-    for (turn_idx, turn) in turns.enumerate() {
-        for item in turn.items.as_slice() {
-            match &item.content {
-                sage_acp_store::ItemContent::UserPrompt { text } if !text.as_str().is_empty() => {
-                    out.push(SearchableFindItem::UserPrompt {
-                        turn_idx,
-                        item_idx,
-                        text: text.as_str().to_owned(),
-                    });
-                }
-                sage_acp_store::ItemContent::Text { text, .. } if !text.as_str().is_empty() => {
-                    out.push(SearchableFindItem::Markdown {
-                        turn_idx,
-                        item_idx,
-                        item_id: item.id.as_str().to_owned(),
-                        text: text.as_str().to_owned(),
-                    });
-                }
-                _ => {}
-            }
-            item_idx += 1;
-        }
-    }
-    out
-}
-
-fn collect_find_matches_from_items(
-    items: &[SearchableFindItem],
-    needle: &str,
-    scope: SelectionScope,
-    parse_cache: &mut UnmountedFindParseCache,
-    cx: &mut App,
-) -> Vec<FindMatch> {
-    if needle.is_empty() {
-        return Vec::new();
-    }
-    let mut matches = Vec::new();
-    for item in items {
-        match item {
-            SearchableFindItem::UserPrompt {
-                turn_idx,
-                item_idx,
-                text,
-            } => {
-                let count = count_user_bubble_find_matches(text, needle);
-                for occurrence_in_item in 0..count {
-                    matches.push(FindMatch {
-                        turn_idx: *turn_idx,
-                        item_idx: *item_idx,
-                        seg_idx: 0,
-                        occurrence_in_item,
-                    });
-                }
-            }
-            SearchableFindItem::Markdown {
-                turn_idx,
-                item_idx,
-                item_id,
-                text,
-            } => {
-                let mounted = RenderedFindRegistry::views_for_item(scope, item_id, cx);
-                if !mounted.is_empty() {
-                    for (seg_idx, tv_state) in mounted {
-                        let count = count_text_view_find_matches(&tv_state, needle, cx);
-                        for occurrence_in_item in 0..count {
-                            matches.push(FindMatch {
-                                turn_idx: *turn_idx,
-                                item_idx: *item_idx,
-                                seg_idx,
-                                occurrence_in_item,
-                            });
-                        }
-                    }
-                } else {
-                    for (seg_idx, count) in parse_cache
-                        .count_unmounted_markdown_matches(item_id, text, needle, scope, cx)
-                    {
-                        for occurrence_in_item in 0..count {
-                            matches.push(FindMatch {
-                                turn_idx: *turn_idx,
-                                item_idx: *item_idx,
-                                seg_idx,
-                                occurrence_in_item,
-                            });
-                        }
-                    }
-                }
-            }
-        }
-    }
-    matches
 }

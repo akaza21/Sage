@@ -104,12 +104,12 @@ pub(super) fn render_code_block_corner(
     let lang = lang.filter(|l| !l.trim().is_empty());
     let has_lang = lang.is_some();
     h_flex()
-        .mt(px(-4.0))
-        .h(px(20.0))
+        .mt(px(-5.0))
+        .h(px(22.0))
         .items_center()
         .gap(px(4.0))
-        .pl(if has_lang { px(6.0) } else { px(2.0) })
-        .pr(px(2.0))
+        .pl(if has_lang { px(6.0) } else { px(1.0) })
+        .pr(px(1.0))
         .rounded(px(5.0))
         .bg(colors.bg)
         .border_1()
@@ -127,7 +127,7 @@ pub(super) fn render_code_block_corner(
         .child(
             h_flex()
                 .id("copy-code-block")
-                .size(px(16.0))
+                .size(px(20.0))
                 .rounded(px(4.0))
                 .items_center()
                 .justify_center()
@@ -137,7 +137,7 @@ pub(super) fn render_code_block_corner(
                 .on_click(move |_, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(code.to_string()));
                 })
-                .child(Icon::new(IconName::Copy).size(px(10.5))),
+                .child(Icon::new(IconName::Copy).size(px(11.0))),
         )
         .into_any_element()
 }

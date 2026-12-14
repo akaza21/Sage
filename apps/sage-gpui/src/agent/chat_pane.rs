@@ -7,18 +7,19 @@ mod approval_ui;
 mod cards;
 pub mod display_prefs;
 mod draft;
-pub mod earlier_turns;
+mod earlier_turns;
 mod earlier_turns_ui;
 pub mod error_format;
 mod file_edits;
-pub mod find_registry;
+mod find_cache;
+mod find_registry;
 pub mod format;
 mod header;
 mod image_cache;
 mod images_strip;
 mod items;
 mod md_preprocess;
-pub mod md_style;
+mod md_style;
 mod pane_ops;
 mod pending_turn;
 mod question_card;
@@ -36,7 +37,7 @@ mod tool_rows;
 mod turn;
 mod turn_items;
 mod user_bubble;
-pub mod user_bubble_body;
+mod user_bubble_body;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -52,11 +53,23 @@ use gpui_component::v_flex;
 use sage_domain::chat::WorkbenchWindowMode;
 
 pub use self::approval::{ApprovalOptionSpec, build_approval_options};
-use self::draft::{DraftViewProps, render_draft_view};
-use self::find_registry::UnmountedFindParseCache;
+use self::draft::{ChatPaneRenderSnapshot, render_draft_view};
+pub use self::earlier_turns::{
+    EarlierPageEntry, EarlierTurnsState, LOAD_ERROR_BACKOFF_SECS, MAX_EARLIER_WINDOW_PAGES,
+    MAX_UNLOADED_NEWER_CURSORS, PendingScrollRestore, compute_scroll_offset_after_top_change,
+    should_reattach_live_for_activity,
+};
+pub use self::find_cache::{
+    MAX_FIND_PARSE_CACHE, UnmountedFindParseCache, count_loaded_turns_find_matches,
+};
+pub use self::find_registry::RenderedFindRegistry;
 pub use self::header::FollowBottomState;
-use self::header::{FindMatch, render_find_bar, render_header};
+use self::header::{FindMatch, render_find_bar};
 pub(crate) use self::image_cache::{decode_data_url_image, decode_workspace_image};
+pub use self::md_style::{
+    CODE_BLOCK_BOTTOM_PADDING_PX, CODE_BLOCK_HEADER_CLEARANCE_PX, CODE_BLOCK_HORIZONTAL_PADDING_PX,
+    CodeBlockCornerColors, chat_text_view_style, code_block_corner_colors,
+};
 use self::pane_ops::register_chat_find_invalidator;
 pub use self::question_card::build_user_input_answers;
 use self::return_banner::{
@@ -66,10 +79,13 @@ use self::return_banner::{
 use self::shimmer::shimmer_phase_now;
 use self::subagent_view::render_subagent_transcript_view;
 pub(crate) use self::tool_extra::resolve_subagent_child_binding;
+pub use self::user_bubble_body::{
+    UserBubbleSegment, count_user_bubble_find_matches, parse_user_bubble_segments,
+};
 use super::composer::ComposerView;
 use super::composer::attachment_names::AttachmentNameCache;
 use super::{ChatSlot, resolve_slot_chat_id};
-use crate::state::{ActiveOverlay, WorkbenchState};
+use crate::state::WorkbenchState;
 
 type FindCacheKey = (Option<String>, u64, u64, u64, String);
 
@@ -79,7 +95,12 @@ pub(super) struct ChatPane {
     pub(super) composer: Entity<ComposerView>,
     pub(super) scroll_handle: ScrollHandle,
     find_input: Entity<InputState>,
+    find_debounced_query: String,
+    find_debounce_task: Option<Task<()>>,
     find_match_idx: usize,
+    find_has_jumped: bool,
+    find_saved_scroll: Option<(gpui::Point<gpui::Pixels>, bool)>,
+    find_temp_expanded_turn: Option<String>,
     find_cache_key: Option<FindCacheKey>,
     find_matches: Vec<FindMatch>,
     find_parse_cache: UnmountedFindParseCache,
@@ -139,8 +160,7 @@ impl ChatPane {
                 this.pending_shimmer_task = None;
                 return;
             }
-            let is_split =
-                snap.split_chats.is_some() && f32::from(win.viewport_size().width) >= 1080.0;
+            let is_split = snap.split_chats.is_some() && !snap.split_temporarily_collapsed.get();
             let cid = resolve_slot_chat_id(snap, this.slot);
             let owns = if is_split {
                 cid.is_some() && snap.active_chat_id == cid
@@ -149,17 +169,26 @@ impl ChatPane {
             };
             let open = snap.chat_find_open && owns;
             if open && !this.was_find_open {
+                this.find_saved_scroll = Some((
+                    this.scroll_handle.offset(),
+                    this.follow_bottom.is_following(),
+                ));
+                this.find_has_jumped = false;
+                this.find_debounced_query = this.find_input.read(cx).value().trim().to_lowercase();
                 this.find_input.update(cx, |inp, cx| inp.focus(win, cx));
+            } else if !open && this.was_find_open {
+                this.find_debounce_task = None;
+                this.find_temp_expanded_turn = None;
+                this.restore_pre_find_scroll();
+                this.find_saved_scroll = None;
+                this.find_has_jumped = false;
             }
             this.was_find_open = open;
             cx.notify();
         });
         let find_sub = cx.subscribe(&find_input, |this, _, event: &InputEvent, cx| match event {
-            InputEvent::Change => {
-                this.find_match_idx = 0;
-                cx.notify();
-            }
-            InputEvent::PressEnter { .. } => this.step_find_match(1, cx),
+            InputEvent::Change => this.schedule_find_query_change(cx),
+            InputEvent::PressEnter { .. } => this.submit_find_enter(cx),
             _ => {}
         });
         let approval_sub = cx.subscribe_in(
@@ -178,7 +207,12 @@ impl ChatPane {
             composer,
             scroll_handle: ScrollHandle::new(),
             find_input,
+            find_debounced_query: String::new(),
+            find_debounce_task: None,
             find_match_idx: 0,
+            find_has_jumped: false,
+            find_saved_scroll: None,
+            find_temp_expanded_turn: None,
             find_cache_key: None,
             find_matches: Vec::new(),
             find_parse_cache: UnmountedFindParseCache::default(),
@@ -219,10 +253,9 @@ impl Render for ChatPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pane = cx.entity();
         let slot_tag = self.slot.tag();
-        let find_query = self.find_input.read(cx).value().trim().to_lowercase();
+        let find_query = self.find_debounced_query.clone();
 
-        let viewport = window.viewport_size();
-        let (viewport_w, viewport_h) = (f32::from(viewport.width), f32::from(viewport.height));
+        let viewport_h = f32::from(window.viewport_size().height);
         let slot = self.slot;
         let is_owner_for_slot = |s: &WorkbenchState, cid: &Option<String>, split: bool| {
             if split {
@@ -234,7 +267,7 @@ impl Render for ChatPane {
         let (chat_id, revision, is_split, show_find) = {
             let s = self.state.read(cx);
             let cid = resolve_slot_chat_id(s, self.slot);
-            let split = s.split_chats.is_some() && viewport_w >= 1080.0;
+            let split = s.split_chats.is_some() && !s.split_temporarily_collapsed.get();
             let find = s.chat_find_open && is_owner_for_slot(s, &cid, split);
             (cid, s.projection_revision, split, find)
         };
@@ -277,87 +310,37 @@ impl Render for ChatPane {
         } else {
             0.0
         };
-        let (
-            palette,
-            owns_overview,
-            active_sub,
-            return_pill,
-            parent_title,
-            harness_brand,
-            active_pid,
-            hdr,
-            draft_props,
-        ) = {
+        let snap = {
             let s = self.state.read(cx);
-            let palette = s.palette();
-            let loaded = chat_id.as_deref().and_then(|id| s.chat_pages.get(id));
-            let owns_overview = s.overlay == Some(ActiveOverlay::Overview)
-                && is_owner_for_slot(s, &chat_id, is_split);
-            let active_sub = s.active_subagent.as_ref().and_then(|sub| {
-                (chat_id.as_deref() == Some(sub.parent_chat_id.as_str())).then(|| sub.clone())
-            });
-            let return_pill = s
-                .return_thread
-                .clone()
-                .filter(|ret| chat_id.as_deref() == Some(ret.target_chat_id.as_str()));
-            let parent_title = loaded
-                .map(|l| l.page.title.as_str().to_owned())
-                .filter(|t| !t.trim().is_empty())
-                .unwrap_or_else(|| "Parent chat".to_owned());
-            let chat_key = chat_id.as_deref().unwrap_or(crate::state::DRAFT_CHAT_KEY);
-            let harness_brand = pane_ops::resolve_pane_harness_brand(s, loaded, chat_key);
-            let active_pid = s.active_project.as_ref().map(|p| p.id.clone());
-            let mut hdr_palette = palette;
-            hdr_palette.card = gpui::transparent_black();
-            let hdr = render_header(
+            let owns = is_owner_for_slot(s, &chat_id, is_split);
+            ChatPaneRenderSnapshot::capture(
                 &self.state,
-                self.slot,
                 s,
-                chat_id.as_deref(),
-                loaded,
-                is_split,
-                &hdr_palette,
-            );
-            let project_label = (!s.is_active_project_private())
-                .then(|| s.active_project.as_ref().map(|p| p.name.clone()))
-                .flatten()
-                .unwrap_or_else(|| "Choose project".into());
-            let harness_label = s
-                .harness_for_chat(chat_key)
-                .map_or_else(|| "No harness".into(), |h| h.name.clone());
-            let draft = DraftViewProps {
+                self.slot,
                 slot_tag,
-                project_label,
-                harness_label,
-            };
-            (
-                palette,
-                owns_overview,
-                active_sub,
-                return_pill,
-                parent_title,
-                harness_brand,
-                active_pid,
-                hdr,
-                draft,
+                chat_id.as_deref(),
+                is_split,
+                owns,
             )
         };
-        let body: AnyElement = if let Some(sub) = active_sub {
-            render_subagent_transcript_view(&sub, &parent_title, &self.state, &palette)
+        let palette = snap.palette;
+        let body: AnyElement = if let Some(sub) = snap.active_sub {
+            render_subagent_transcript_view(&sub, &snap.parent_title, &self.state, &palette)
         } else if has_loaded_turns || has_pending_send {
             let props = LoadedChatBodyProps {
                 chat_id: chat_id.as_deref(),
-                harness_brand,
-                active_pid: active_pid.as_deref(),
+                harness_brand: snap.harness_brand,
+                active_pid: snap.active_pid.as_deref(),
                 active_find,
                 find_query: active_find_query,
                 shimmer_phase,
             };
             render_loaded_chat_body(self, &props, &palette, &pane, cx)
         } else {
-            render_draft_view(&draft_props, &self.state, &self.composer, &palette, cx)
+            render_draft_view(&snap.draft, &self.state, &self.composer, &palette, cx)
         };
-        let overview_el = owns_overview
+        let overview_el = snap
+            .owns_overview
             .then(|| render_chat_overview_overlay(&self.state, slot_tag, viewport_h, palette, cx));
         let (focus_st, focus_cid) = (self.state.clone(), chat_id);
         v_flex()
@@ -368,8 +351,8 @@ impl Render for ChatPane {
                     focus_st.update(cx, |st, cx| st.focus_visible_chat(cid.clone(), cx));
                 }
             })
-            .child(hdr)
-            .when_some(return_pill, |this, origin| {
+            .child(snap.hdr)
+            .when_some(snap.return_pill, |this, origin| {
                 this.child(render_return_thread_banner(
                     origin.title,
                     &self.state,

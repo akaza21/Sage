@@ -158,7 +158,8 @@ pub(super) fn render_turn(
         should_collapse_completed_turn(ctx.transcript_display, !vm.running && vm.terminal)
             && visible_action_count > 0;
     let turn_key = format!("{slot_tag}-turn-{}", turn.id.as_str());
-    let turn_expanded = pane_ref.expanded_turns.contains(&turn_key);
+    let turn_expanded = pane_ref.expanded_turns.contains(&turn_key)
+        || pane_ref.find_temp_expanded_turn.as_deref() == Some(turn_key.as_str());
 
     let mut working_nodes = Vec::new();
     if !collapse_turn || turn_expanded {

@@ -1,19 +1,15 @@
-//! Live renderer-backed Find-in-chat registry (`S-62`) and UTF-8 case-insensitive range finder.
+//! Live renderer-backed Find-in-chat registry (`S-62`, `S-102`) and UTF-8 case-insensitive finder.
 
-use std::collections::{HashMap, VecDeque};
-use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 
-use gpui::{App, AppContext as _, Entity, Global, Subscription, WeakEntity};
-use gpui_component::text::{RenderedText, TextViewState};
+use gpui::{App, Entity, Global, WeakEntity};
+use gpui_component::text::TextViewState;
 
-use super::md_preprocess::preprocess_chat_markdown;
 use super::selectable_md::SelectionScope;
-use crate::mermaid::{MarkdownSegment, has_mermaid_blocks, split_mermaid_blocks};
 
-/// Maximum number of unmounted Markdown segments cached for Find-in-chat (`S-86`).
-pub const MAX_FIND_PARSE_CACHE: usize = 64;
+const PRUNE_EVERY_REGISTRATIONS: usize = 64;
 
 /// Finds all non-overlapping case-insensitive UTF-8 byte ranges of `needle_lower` in `haystack`.
 ///
@@ -73,6 +69,7 @@ type FindInvalidator = Rc<dyn Fn(&mut App)>;
 pub struct RenderedFindRegistry {
     views: HashMap<(SelectionScope, String), SegmentViewList>,
     invalidators: HashMap<SelectionScope, FindInvalidator>,
+    registrations_since_prune: usize,
 }
 
 impl Global for RenderedFindRegistry {}
@@ -89,6 +86,22 @@ impl RenderedFindRegistry {
         Self::ensure(cx).invalidators.insert(scope, callback);
     }
 
+    /// Prunes dead weak references in `scope` and drops empty item keys in O(n) (`S-102`).
+    pub fn prune_dead_scope(scope: SelectionScope, cx: &mut App) {
+        if cx.has_global::<Self>() {
+            let reg = cx.global_mut::<Self>();
+            reg.views.retain(|(sc, _), list| {
+                if *sc == scope {
+                    list.retain(|(_, w)| w.upgrade().is_some());
+                    !list.is_empty()
+                } else {
+                    true
+                }
+            });
+            reg.registrations_since_prune = 0;
+        }
+    }
+
     pub fn register_view(
         scope: SelectionScope,
         item_id: &str,
@@ -100,15 +113,20 @@ impl RenderedFindRegistry {
         let target_id = view.entity_id();
         let (changed, cb) = {
             let reg = Self::ensure(cx);
-            reg.views.retain(|(sc, _), list| {
-                if *sc == scope {
-                    list.retain(|(_, w)| w.upgrade().is_some());
-                    !list.is_empty()
-                } else {
-                    true
-                }
-            });
+            reg.registrations_since_prune = reg.registrations_since_prune.saturating_add(1);
+            if reg.registrations_since_prune >= PRUNE_EVERY_REGISTRATIONS {
+                reg.views.retain(|(sc, _), list| {
+                    if *sc == scope {
+                        list.retain(|(_, w)| w.upgrade().is_some());
+                        !list.is_empty()
+                    } else {
+                        true
+                    }
+                });
+                reg.registrations_since_prune = 0;
+            }
             let entry = reg.views.entry((scope, item_id.to_owned())).or_default();
+            entry.retain(|(_, w)| w.upgrade().is_some());
             let mut changed = false;
             if let Some(slot) = entry.iter_mut().find(|(idx, _)| *idx == seg_idx) {
                 if slot.1.entity_id() != target_id {
@@ -169,124 +187,6 @@ impl RenderedFindRegistry {
         list.iter()
             .filter_map(|(idx, w)| w.upgrade().map(|e| (*idx, e)))
             .collect()
-    }
-}
-
-struct CachedFindSegment {
-    source_hash: u64,
-    state: Entity<TextViewState>,
-    _sub: Subscription,
-}
-
-/// Bounded per-pane cache of `TextViewState::markdown` parses for loaded but currently unmounted
-/// (collapsed or off-screen) transcript items (`S-86`). Uses the exact same `gpui-base` parser
-/// as rendered turns with zero duplicate Markdown interpreter.
-#[derive(Default)]
-pub struct UnmountedFindParseCache {
-    entries: HashMap<(String, usize), CachedFindSegment>,
-    order: VecDeque<(String, usize)>,
-}
-
-impl UnmountedFindParseCache {
-    pub fn clear(&mut self) {
-        self.entries.clear();
-        self.order.clear();
-    }
-
-    pub fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
-    fn get_or_parse(
-        &mut self,
-        item_id: &str,
-        seg_idx: usize,
-        raw_markdown: &str,
-        scope: SelectionScope,
-        cx: &mut App,
-    ) -> Entity<TextViewState> {
-        let mut hasher = DefaultHasher::new();
-        raw_markdown.hash(&mut hasher);
-        let source_hash = hasher.finish();
-        let key = (item_id.to_owned(), seg_idx);
-        if let Some(existing) = self.entries.get(&key)
-            && existing.source_hash == source_hash
-        {
-            return existing.state.clone();
-        }
-        let processed = preprocess_chat_markdown(raw_markdown);
-        let state = cx.new(|cx| TextViewState::markdown(processed.as_str(), cx));
-        let mut last_rendered: RenderedText = state.read(cx).rendered_text();
-        let sub = cx.observe(&state, move |tv, cx| {
-            let cur = tv.read(cx).rendered_text();
-            if cur != last_rendered {
-                last_rendered = cur;
-                RenderedFindRegistry::notify_scope_dirty(scope, cx);
-            }
-        });
-        if !self.entries.contains_key(&key) {
-            while self.entries.len() >= MAX_FIND_PARSE_CACHE {
-                let Some(evict) = self.order.pop_front() else {
-                    break;
-                };
-                self.entries.remove(&evict);
-            }
-            self.order.push_back(key.clone());
-        }
-        self.entries.insert(
-            key,
-            CachedFindSegment {
-                source_hash,
-                state: state.clone(),
-                _sub: sub,
-            },
-        );
-        state
-    }
-
-    /// Counts Find matches across an unmounted `ItemContent::Text` item by running the exact
-    /// same Mermaid split + `preprocess_chat_markdown` + `TextViewState::markdown` pipeline as
-    /// rendered items. Returns `(seg_idx, match_count)` pairs.
-    pub fn count_unmounted_markdown_matches(
-        &mut self,
-        item_id: &str,
-        raw_text: &str,
-        needle_lower: &str,
-        scope: SelectionScope,
-        cx: &mut App,
-    ) -> Vec<(usize, usize)> {
-        if needle_lower.is_empty() || raw_text.is_empty() {
-            return Vec::new();
-        }
-        if raw_text.contains("```") || raw_text.contains("<svg") {
-            let segs = split_mermaid_blocks(raw_text);
-            if has_mermaid_blocks(&segs) {
-                let mut out = Vec::new();
-                for (seg_idx, seg) in segs.into_iter().enumerate() {
-                    if let MarkdownSegment::Prose(prose) = seg
-                        && !prose.trim().is_empty()
-                    {
-                        let tv = self.get_or_parse(item_id, seg_idx, &prose, scope, cx);
-                        let count = count_text_view_find_matches(&tv, needle_lower, cx);
-                        if count > 0 {
-                            out.push((seg_idx, count));
-                        }
-                    }
-                }
-                return out;
-            }
-        }
-        let tv = self.get_or_parse(item_id, 0, raw_text, scope, cx);
-        let count = count_text_view_find_matches(&tv, needle_lower, cx);
-        if count > 0 {
-            vec![(0, count)]
-        } else {
-            Vec::new()
-        }
     }
 }
 

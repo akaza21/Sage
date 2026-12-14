@@ -6,9 +6,13 @@ use gpui::{
 };
 use gpui_component::{h_flex, v_flex};
 
+use super::super::ChatSlot;
 use super::super::composer::{ComposerView, render_hero_project_popover};
-use crate::state::WorkbenchState;
+use super::header::render_header;
+use super::pane_ops;
+use crate::state::{ActiveOverlay, ReferencedThreadReturn, SubagentTranscriptView, WorkbenchState};
 use crate::theme::{SagePalette, sage_mark_icon};
+use sage_domain::harness::HarnessBrand;
 
 const MOD_KEY: &str = if cfg!(target_os = "macos") {
     "Cmd"
@@ -35,6 +39,83 @@ pub(super) struct DraftViewProps<'a> {
     pub slot_tag: &'a str,
     pub project_label: String,
     pub harness_label: String,
+}
+
+pub(super) struct ChatPaneRenderSnapshot<'a> {
+    pub palette: SagePalette,
+    pub owns_overview: bool,
+    pub active_sub: Option<SubagentTranscriptView>,
+    pub return_pill: Option<ReferencedThreadReturn>,
+    pub parent_title: String,
+    pub harness_brand: Option<HarnessBrand>,
+    pub active_pid: Option<String>,
+    pub hdr: AnyElement,
+    pub draft: DraftViewProps<'a>,
+}
+
+impl<'a> ChatPaneRenderSnapshot<'a> {
+    pub(super) fn capture(
+        state_entity: &Entity<WorkbenchState>,
+        state: &WorkbenchState,
+        slot: ChatSlot,
+        slot_tag: &'a str,
+        chat_id: Option<&str>,
+        is_split: bool,
+        owns_overview: bool,
+    ) -> Self {
+        let palette = state.palette();
+        let loaded = chat_id.and_then(|id| state.chat_pages.get(id));
+        let active_sub = state
+            .active_subagent
+            .as_ref()
+            .and_then(|sub| (chat_id == Some(sub.parent_chat_id.as_str())).then(|| sub.clone()));
+        let return_pill = state
+            .return_thread
+            .clone()
+            .filter(|ret| chat_id == Some(ret.target_chat_id.as_str()));
+        let parent_title = loaded
+            .map(|l| l.page.title.as_str().to_owned())
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or_else(|| "Parent chat".to_owned());
+        let chat_key = chat_id.unwrap_or(crate::state::DRAFT_CHAT_KEY);
+        let harness_brand = pane_ops::resolve_pane_harness_brand(state, loaded, chat_key);
+        let active_pid = state.active_project.as_ref().map(|p| p.id.clone());
+        let mut hdr_palette = palette;
+        hdr_palette.card = gpui::transparent_black();
+        let hdr = render_header(
+            state_entity,
+            slot,
+            state,
+            chat_id,
+            loaded,
+            is_split,
+            &hdr_palette,
+        )
+        .into_any_element();
+        let project_label = (!state.is_active_project_private())
+            .then(|| state.active_project.as_ref().map(|p| p.name.clone()))
+            .flatten()
+            .unwrap_or_else(|| "Choose project".into());
+        let harness_label = state
+            .harness_for_chat(chat_key)
+            .map_or_else(|| "No harness".into(), |h| h.name.clone());
+        let draft = DraftViewProps {
+            slot_tag,
+            project_label,
+            harness_label,
+        };
+        Self {
+            palette,
+            owns_overview: state.overlay == Some(ActiveOverlay::Overview) && owns_overview,
+            active_sub,
+            return_pill,
+            parent_title,
+            harness_brand,
+            active_pid,
+            hdr,
+            draft,
+        }
+    }
 }
 
 pub(super) fn render_draft_view(
