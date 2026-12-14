@@ -142,11 +142,8 @@ fn load_turn_items(
         - (*page_item_count).min(sage_core::limits::LIMITS.durable.history_page_items as usize);
     let query_limit = i64::try_from(remaining.saturating_add(1).max(1))
         .map_err(|_| StoreError::Corrupt("history page limit"))?;
-    let mut statement = connection.prepare(
-        "SELECT i.id,i.project_id,i.chat_id,i.session_id,i.turn_id,i.runtime_epoch,
-                i.ordinal,i.origin,i.activity_id,i.kind,i.lifecycle,i.tool_state,
-                i.external_item_id,i.payload_json,i.payload_bytes,i.payload_digest,
-                i.revision,i.created_at,i.updated_at,i.terminal_at,
+    let sql = format!(
+        "SELECT {},
                 r.id,r.state,r.normalized_payload_json,r.kind
          FROM items i
          JOIN agent_sessions s ON s.id=i.session_id
@@ -160,7 +157,9 @@ fn load_turn_items(
          WHERE i.project_id=?1 AND i.chat_id=?2 AND i.session_id=?3 AND i.turn_id=?4
            AND (?5 IS NULL OR i.ordinal<?5)
          ORDER BY i.ordinal DESC,i.id DESC LIMIT ?6",
-    )?;
+        super::item_rows::item_columns_sql(Some("i"))
+    );
+    let mut statement = connection.prepare(&sql)?;
     let mut rows = statement.query(params![
         turn.project_id,
         turn.chat_id,
@@ -174,28 +173,7 @@ fn load_turn_items(
     let mut last_accepted_ordinal = None;
     let mut more = false;
     while let Some(row) = rows.next()? {
-        let item = ItemRow {
-            id: row.get(0)?,
-            project_id: row.get(1)?,
-            chat_id: row.get(2)?,
-            session_id: row.get(3)?,
-            turn_id: row.get(4)?,
-            runtime_epoch: row.get(5)?,
-            ordinal: row.get(6)?,
-            origin: row.get(7)?,
-            activity_id: row.get(8)?,
-            kind: row.get(9)?,
-            lifecycle: row.get(10)?,
-            tool_state: row.get(11)?,
-            external_item_id: row.get(12)?,
-            payload_json: row.get(13)?,
-            payload_bytes: row.get(14)?,
-            payload_digest: row.get(15)?,
-            revision: row.get(16)?,
-            created_at: row.get(17)?,
-            updated_at: row.get(18)?,
-            terminal_at: row.get(19)?,
-        };
+        let item = super::item_rows::item_row_from_sql(row)?;
         if previous_id.as_deref() == Some(item.id.as_str()) {
             return Err(StoreError::Corrupt("duplicate permission item link"));
         }
@@ -245,17 +223,18 @@ fn load_turn_items(
         .transpose()?;
     items.reverse();
     let trailing = match turn.item_before {
-        Some(from_ordinal) => {
-            super::projection_decode::file_change_enrich::load_trailing_diff_context(
-                connection,
-                &turn.project_id,
-                &turn.chat_id,
-                &turn.session_id,
-                &turn.id,
-                from_ordinal,
-                project_roots,
-            )?
-        }
+        Some(from_ordinal) => super::item_rows::load_turn_file_tool_context(
+            connection,
+            &super::item_rows::TurnItemScope {
+                project_id: &turn.project_id,
+                chat_id: &turn.chat_id,
+                session_id: &turn.session_id,
+                turn_id: &turn.id,
+            },
+            Some(from_ordinal),
+            super::item_rows::CROSS_PAGE_DIFF_LOOKAHEAD,
+            project_roots,
+        )?,
         None => Vec::new(),
     };
     super::projection_decode::file_change_enrich::enrich_file_change_presentations(

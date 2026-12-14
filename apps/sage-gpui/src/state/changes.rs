@@ -78,11 +78,6 @@ pub fn git_status_badge(
     git_status_badge_for_field(pick)
 }
 
-/// Normalizes a `sage-git` word or single-letter status into the shared Git badge letter (`A`/`D`/`R`/`C`/`M`/`U`/`!`).
-pub fn git_status_letter(worktree_status: &str, index_status: &str) -> &'static str {
-    git_status_badge(worktree_status, index_status).0
-}
-
 /// Extracts file changes strictly edited by `loaded`'s turns (never repo-wide).
 ///
 /// `loaded.page.turns` is ordered newest-first, so `last_turn_only` inspects `turns.first()`.

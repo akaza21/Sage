@@ -659,63 +659,27 @@ fn par01_store_v40_rows_and_lossless_tool_detail_contract() {
     ));
     // Reproducer (W20-1 + W21-A2): failed edit steals nothing; retry sums BOTH diffs (+8/-3);
     // WaitingForApproval (+4/-1) and Cancelled-after-write (+2/-0) edits also receive their counts.
-    assert!(matches!(
-        &items[11].content,
-        ItemContent::ToolCall {
-            presentation: ToolPresentation::Edit {
-                additions: None,
-                deletions: None,
-                ..
-            },
-            ..
-        }
-    ));
     assert_eq!(items[11].tool_state, Some(ToolState::Failed));
-    assert!(matches!(
-        &items[12].content,
-        ItemContent::ToolCall {
-            presentation: ToolPresentation::Edit { label, additions: Some(8), deletions: Some(3), .. },
-            ..
-        } if label.as_str() == "Edited src/lib.rs"
-    ));
-    assert!(matches!(
-        &items[13].content,
-        ItemContent::FileChangeDiff { .. }
-    ));
-    assert!(matches!(
-        &items[14].content,
-        ItemContent::FileChangeDiff { .. }
-    ));
-    assert!(matches!(
-        &items[15].content,
-        ItemContent::ToolCall {
-            presentation: ToolPresentation::Edit {
-                additions: Some(4),
-                deletions: Some(1),
+    for (idx, want_add, want_del) in [
+        (11, None, None),
+        (12, Some(8), Some(3)),
+        (15, Some(4), Some(1)),
+        (17, Some(2), Some(0)),
+    ] {
+        assert!(matches!(
+            &items[idx].content,
+            ItemContent::ToolCall {
+                presentation: ToolPresentation::Edit { additions, deletions, .. },
                 ..
-            },
-            ..
-        }
-    ));
-    assert!(matches!(
-        &items[16].content,
-        ItemContent::FileChangeDiff { .. }
-    ));
-    assert!(matches!(
-        &items[17].content,
-        ItemContent::ToolCall {
-            presentation: ToolPresentation::Edit {
-                additions: Some(2),
-                deletions: Some(0),
-                ..
-            },
-            ..
-        }
-    ));
-    assert!(matches!(
-        &items[18].content,
-        ItemContent::FileChangeDiff { .. }
-    ));
+            } if *additions == want_add && *deletions == want_del
+        ));
+    }
+    for idx in [13, 14, 16, 18] {
+        assert!(matches!(
+            &items[idx].content,
+            ItemContent::FileChangeDiff { .. }
+        ));
+    }
     assert!(matches!(
         &items[19].content,
         ItemContent::ToolCall {

@@ -205,12 +205,16 @@ pub fn find_local_executable_in_path(name: &str, path_var: Option<&OsStr>) -> Op
         return None;
     }
     #[cfg(windows)]
-    let names = [
-        format!("{name}.exe"),
-        format!("{name}.cmd"),
-        format!("{name}.bat"),
-        name.to_owned(),
-    ];
+    let names: Vec<String> = if Path::new(name).extension().is_some() {
+        vec![name.to_owned()]
+    } else {
+        vec![
+            format!("{name}.exe"),
+            format!("{name}.cmd"),
+            format!("{name}.bat"),
+            name.to_owned(),
+        ]
+    };
     #[cfg(not(windows))]
     let names = [name.to_owned()];
     path_roots_from(path_var)

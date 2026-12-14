@@ -41,7 +41,12 @@ pub struct ProjectionDeltaV1 {
 
 use super::{
     StoreError,
-    projection_decode::{ItemRow, decode_item},
+    item_rows::{
+        DELTA_FILE_TOOL_CONTEXT_LIMIT, TurnItemScope, load_single_item, load_turn_file_tool_context,
+    },
+    projection_decode::file_change_enrich::{
+        enrich_file_change_presentations, is_file_tool_presentation,
+    },
 };
 
 const MAX_TRACKED_STREAMS: usize = 32;
@@ -185,6 +190,50 @@ impl ProjectionDeltaTracker {
             };
             classify_delta_item(state, item, &mut items, &mut item_appends);
         }
+        let has_file_tool = items.iter().any(|item| {
+            matches!(
+                &item.content,
+                ItemContent::ToolCall { presentation, .. } if is_file_tool_presentation(presentation)
+            )
+        });
+        if has_file_tool {
+            let scope = TurnItemScope {
+                project_id: event.project_id.as_str(),
+                chat_id: event.chat_id.as_str(),
+                session_id: event.session_id.as_str(),
+                turn_id: &turn_id_str,
+            };
+            let Ok(mut context) = load_turn_file_tool_context(
+                connection,
+                &scope,
+                None,
+                DELTA_FILE_TOOL_CONTEXT_LIMIT,
+                &project_roots,
+            ) else {
+                state.streaming_texts.clear();
+                return None;
+            };
+            enrich_file_change_presentations(&mut context, &[]);
+            for item in &mut items {
+                let ItemContent::ToolCall { presentation, .. } = &mut item.content else {
+                    continue;
+                };
+                if !is_file_tool_presentation(presentation) {
+                    continue;
+                }
+                let Some(enriched) = context.iter().find(|c| c.id == item.id) else {
+                    state.streaming_texts.clear();
+                    return None;
+                };
+                if let ItemContent::ToolCall {
+                    presentation: enriched_pres,
+                    ..
+                } = &enriched.content
+                {
+                    *presentation = enriched_pres.clone();
+                }
+            }
+        }
         let items_bytes = encoded_len(&items).ok()?;
         let appends_bytes = encoded_len(&item_appends).ok()?;
         if items_bytes.saturating_add(appends_bytes) > MAX_DELTA_BYTES {
@@ -317,44 +366,6 @@ fn load_project_roots(
         }
     }
     Ok(roots)
-}
-
-fn load_single_item(
-    connection: &Connection,
-    item_id: &str,
-    project_roots: &[SageRootId],
-) -> Result<ItemProjection, StoreError> {
-    let mut statement = connection.prepare_cached(
-        "SELECT id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,origin,activity_id,
-                kind,lifecycle,tool_state,external_item_id,payload_json,payload_bytes,
-                payload_digest,revision,created_at,updated_at,terminal_at
-         FROM items WHERE id=?1",
-    )?;
-    let row = statement.query_row([item_id], |row| {
-        Ok(ItemRow {
-            id: row.get(0)?,
-            project_id: row.get(1)?,
-            chat_id: row.get(2)?,
-            session_id: row.get(3)?,
-            turn_id: row.get(4)?,
-            runtime_epoch: row.get(5)?,
-            ordinal: row.get(6)?,
-            origin: row.get(7)?,
-            activity_id: row.get(8)?,
-            kind: row.get(9)?,
-            lifecycle: row.get(10)?,
-            tool_state: row.get(11)?,
-            external_item_id: row.get(12)?,
-            payload_json: row.get(13)?,
-            payload_bytes: row.get(14)?,
-            payload_digest: row.get(15)?,
-            revision: row.get(16)?,
-            created_at: row.get(17)?,
-            updated_at: row.get(18)?,
-            terminal_at: row.get(19)?,
-        })
-    })?;
-    decode_item(row, None, project_roots)
 }
 
 #[cfg(test)]

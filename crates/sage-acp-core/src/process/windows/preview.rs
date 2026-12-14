@@ -240,19 +240,9 @@ fn preview_cmd_exe() -> Result<PathBuf, LaunchError> {
 }
 
 fn preview_npm_cmd() -> Result<PathBuf, LaunchError> {
-    let path = std::env::var_os("PATH").ok_or(LaunchError::InvalidAbsolutePath)?;
-    for directory in std::env::split_paths(&path) {
-        if !directory.is_absolute() {
-            continue;
-        }
-        let candidate = directory.join("npm.cmd");
-        if candidate.is_file() {
-            return candidate
-                .canonicalize()
-                .map_err(|_| LaunchError::InvalidAbsolutePath);
-        }
-    }
-    Err(LaunchError::InvalidAbsolutePath)
+    let path = std::env::var_os("PATH");
+    crate::harness_discovery::find_local_executable_in_path("npm.cmd", path.as_deref())
+        .ok_or(LaunchError::InvalidAbsolutePath)
 }
 
 fn launcher_metadata(path: &Path) -> Result<(u64, std::time::SystemTime), LaunchError> {

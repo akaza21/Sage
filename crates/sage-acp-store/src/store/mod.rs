@@ -20,6 +20,7 @@ pub(crate) mod history_cursor;
 pub(crate) mod history_items;
 pub(crate) mod history_sessions;
 pub(crate) mod item_ingress;
+pub(crate) mod item_rows;
 pub(crate) mod item_usage;
 pub(crate) mod kept_answers;
 pub(crate) mod legacy_welcome;
