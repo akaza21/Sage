@@ -41,7 +41,7 @@ use sage_domain::chat::WorkbenchWindowMode;
 
 use crate::agent::AgentView;
 use crate::editor::EditorView;
-use crate::state::{ActiveOverlay, RightPaneLens, WorkbenchState};
+use crate::state::{ActiveOverlay, WorkbenchState};
 use crate::terminal::TerminalDock;
 use crate::theme::UI_FONT_FAMILY;
 
@@ -63,29 +63,25 @@ pub(crate) use self::overview::render_overview_popover;
 use self::shell_sig::ShellRenderSig;
 pub use self::titlebar_parts::display_chat_title;
 
-fn focus_tracks_terminal_open(s: &WorkbenchState) -> bool {
-    s.terminal_open
-        || (s.window_mode == WorkbenchWindowMode::Agent
-            && s.right_pane_open
-            && s.right_pane_lens == RightPaneLens::Terminal)
-}
+use self::workbench_actions::{FocusTransition, focus_tracks_terminal_open};
 
 pub struct WorkbenchView {
     pub(super) state: Entity<WorkbenchState>,
-    agent_view: Entity<AgentView>,
+    pub(super) agent_view: Entity<AgentView>,
     editor_view: Entity<EditorView>,
-    terminal_dock: Entity<TerminalDock>,
+    pub(super) terminal_dock: Entity<TerminalDock>,
     overlay_host: Entity<OverlayHost>,
-    focus_handle: FocusHandle,
-    saved_focus: Option<FocusHandle>,
-    was_terminal_open: bool,
-    was_chat_find_open: bool,
-    was_lightbox_open: bool,
-    last_overlay: Option<ActiveOverlay>,
+    pub(super) focus_handle: FocusHandle,
+    pub(super) saved_focus: Option<FocusHandle>,
+    pub(super) was_terminal_open: bool,
+    pub(super) was_chat_find_open: bool,
+    pub(super) was_lightbox_open: bool,
+    pub(super) last_overlay: Option<ActiveOverlay>,
     last_overview_chat_id: Option<String>,
     last_overview_proj_rev: u64,
     last_active_project_id: Option<String>,
-    last_mode: WorkbenchWindowMode,
+    pub(super) last_composer_focus_seq: u64,
+    pub(super) last_mode: WorkbenchWindowMode,
     last_shell_sig: ShellRenderSig,
     last_tray_turn_sig: (u64, u64, usize),
     last_tray_active_turns: usize,
@@ -103,6 +99,7 @@ impl WorkbenchView {
         let was_lightbox_open = initial.lightbox.is_some();
         let last_overlay = initial.overlay;
         let last_active_project_id = initial.active_project.as_ref().map(|p| p.id.clone());
+        let last_composer_focus_seq = initial.composer_focus_seq;
         let last_mode = initial.window_mode;
         let last_shell_sig = ShellRenderSig::capture(initial);
         let initial_popover_sig = crate::popover::PopoverContextSig::capture(initial);
@@ -143,6 +140,7 @@ impl WorkbenchView {
                 overview_chat,
                 proj_rev,
                 tray_turn_sig,
+                composer_focus_seq,
                 next_shell_sig,
                 popover_sig,
             ) = {
@@ -163,6 +161,7 @@ impl WorkbenchView {
                         snap.rail_revision,
                         snap.pending_send_turns.len(),
                     ),
+                    snap.composer_focus_seq,
                     ShellRenderSig::capture(snap),
                     crate::popover::PopoverContextSig::capture(snap),
                 )
@@ -183,22 +182,6 @@ impl WorkbenchView {
                 state.update(cx, |s, cx| s.refresh_active_repositories_if_needed(cx));
             }
 
-            let mode_changed = this.last_mode != mode;
-            let terminal_closed = this.was_terminal_open && !terminal_open;
-            let find_closed = this.was_chat_find_open && !chat_find_open;
-            let lightbox_opened = !this.was_lightbox_open && lightbox_open;
-            let overlay_opened = this.last_overlay.is_none() && overlay.is_some();
-            let overlay_closed = this.last_overlay.is_some() && overlay.is_none();
-            let overlay_swapped =
-                this.last_overlay.is_some() && overlay.is_some() && this.last_overlay != overlay;
-            let non_input_overlay = matches!(
-                overlay,
-                Some(
-                    ActiveOverlay::SettingsModal
-                        | ActiveOverlay::Overview
-                        | ActiveOverlay::ConfirmQuit
-                )
-            );
             if overlay == Some(ActiveOverlay::Overview)
                 && (this.last_overlay != Some(ActiveOverlay::Overview)
                     || this.last_overview_chat_id != overview_chat
@@ -208,55 +191,19 @@ impl WorkbenchView {
                 state.update(cx, |s, cx| s.refresh_active_repositories_if_needed(cx));
                 this.last_overview_proj_rev = proj_rev;
             }
-            if lightbox_opened {
-                window.focus(&this.focus_handle, cx);
-            }
-            if overlay_opened {
-                this.saved_focus = window.focused(cx);
-            }
-            if find_closed && overlay.is_some() {
-                this.saved_focus = None;
-            }
-            if mode_changed {
-                this.saved_focus = None;
-                if overlay.is_none() || non_input_overlay {
-                    window.focus(&this.focus_handle, cx);
-                }
-            } else if overlay_closed {
-                let saved = this.saved_focus.take();
-                let was_overview = this.last_overlay == Some(ActiveOverlay::Overview);
-                let restore_allowed = !was_overview
-                    || window
-                        .focused(cx)
-                        .is_none_or(|cur| cur == this.focus_handle);
-                if restore_allowed {
-                    let saved_is_closed_terminal = !terminal_open
-                        && saved
-                            .as_ref()
-                            .is_some_and(|h| this.terminal_dock.read(cx).is_focus_handle(h));
-                    let target = if saved_is_closed_terminal {
-                        this.focus_handle.clone()
-                    } else {
-                        saved.unwrap_or_else(|| this.focus_handle.clone())
-                    };
-                    window.focus(&target, cx);
-                }
-            } else if (overlay_opened || overlay_swapped) && non_input_overlay {
-                window.focus(&this.focus_handle, cx);
-            } else if terminal_closed {
-                if this.terminal_dock.read(cx).has_focus(window) || window.focused(cx).is_none() {
-                    window.focus(&this.focus_handle, cx);
-                }
-            } else if find_closed && overlay.is_none() {
-                window.focus(&this.focus_handle, cx);
-            }
-
-            this.was_terminal_open = terminal_open;
-            this.was_chat_find_open = chat_find_open;
-            this.was_lightbox_open = lightbox_open;
-            this.last_overlay = overlay;
+            this.sync_focus_transitions(
+                FocusTransition {
+                    overlay,
+                    terminal_open,
+                    chat_find_open,
+                    lightbox_open,
+                    mode,
+                    composer_focus_seq,
+                },
+                window,
+                cx,
+            );
             this.last_overview_chat_id = overview_chat;
-            this.last_mode = mode;
             if this.last_shell_sig != next_shell_sig {
                 this.last_shell_sig = next_shell_sig;
                 cx.notify();
@@ -287,6 +234,7 @@ impl WorkbenchView {
             last_overview_chat_id: None,
             last_overview_proj_rev: 0,
             last_active_project_id,
+            last_composer_focus_seq,
             last_mode,
             last_shell_sig,
             last_tray_turn_sig,
@@ -326,6 +274,7 @@ impl WorkbenchView {
 
 impl Render for WorkbenchView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.ensure_fallback_focus(window, cx);
         let snap = self.state.read(cx);
         let palette = snap.palette();
         let mode = snap.window_mode;

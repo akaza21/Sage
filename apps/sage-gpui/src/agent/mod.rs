@@ -9,8 +9,8 @@ mod sidebar;
 mod widgets;
 
 use gpui::{
-    Context, Entity, Focusable, Hsla, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement, Render, Styled, Subscription, Window, div, hsla, prelude::*, px,
+    Context, Entity, Hsla, InteractiveElement as _, IntoElement, MouseButton, ParentElement,
+    Render, Styled, Subscription, Window, div, hsla, prelude::*, px,
 };
 use gpui_component::h_flex;
 use sage_domain::chat::{DEFAULT_SPLIT_PERCENT, WorkbenchWindowMode};
@@ -145,38 +145,6 @@ impl AgentView {
             was_agent_mode,
             _subscriptions: vec![sub],
         }
-    }
-
-    pub fn composer_snapshot(
-        &self,
-        secondary: bool,
-        cx: &gpui::App,
-    ) -> (gpui::FocusHandle, String, bool, bool) {
-        let pane = if secondary {
-            &self.secondary_chat
-        } else {
-            &self.primary_chat
-        };
-        let c = pane.read(cx).composer.read(cx);
-        let ta = c.textarea.read(cx);
-        (
-            ta.focus_handle(cx),
-            ta.value().to_string(),
-            c.plan_mode,
-            c.active_popover == Some(self::composer::ComposerPopover::Model),
-        )
-    }
-
-    pub fn primary_composer_textarea(
-        &self,
-        cx: &gpui::App,
-    ) -> Entity<gpui_component::input::TextareaState> {
-        self.primary_chat
-            .read(cx)
-            .composer
-            .read(cx)
-            .textarea
-            .clone()
     }
 }
 

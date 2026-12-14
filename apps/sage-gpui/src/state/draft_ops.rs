@@ -227,6 +227,7 @@ impl WorkbenchState {
             self.active_subagent = None;
             self.return_thread = None;
             self.apply_new_chat_defaults_to_chat(&cid, cx);
+            self.request_composer_focus();
             cx.notify();
             return;
         }
@@ -235,6 +236,7 @@ impl WorkbenchState {
             self.return_thread = None;
             self.select_chat_in_project(&pid, cid.clone(), cx);
             self.apply_new_chat_defaults_to_chat(&cid, cx);
+            self.request_composer_focus();
             cx.notify();
             return;
         }
@@ -245,6 +247,7 @@ impl WorkbenchState {
                 self.return_thread = None;
                 let created = self.finish_created_chat(from_draft, chat_id, cx);
                 self.apply_new_chat_defaults_to_chat(&created, cx);
+                self.request_composer_focus();
                 cx.notify();
             }
             Err(err) => {

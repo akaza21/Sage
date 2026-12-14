@@ -106,6 +106,7 @@ impl WorkbenchState {
             self.mark_chat_read(&pid, &chat_id);
         }
         self.drain_queued_prompt_if_idle(&chat_id, cx);
+        self.request_composer_focus();
         cx.notify();
     }
 
@@ -123,6 +124,7 @@ impl WorkbenchState {
         if let Some(pid) = self.active_project.as_ref().map(|p| p.id.clone()) {
             self.mark_chat_read(&pid, &chat_id);
         }
+        self.request_composer_focus();
         cx.notify();
     }
 
@@ -182,6 +184,7 @@ impl WorkbenchState {
             self.record_current_nav_entry();
             self.mark_chat_read(project_id, &chat_id);
             self.drain_queued_prompt_if_idle(&chat_id, cx);
+            self.request_composer_focus();
             cx.notify();
         } else {
             self.select_chat(chat_id, cx);

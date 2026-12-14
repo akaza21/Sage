@@ -7,16 +7,33 @@ use super::WorkbenchView;
 use super::keybindings::{
     DismissOverlay, FindInChat, NewChat, ToggleRightPane, ToggleSidebar, ToggleWindowMode,
 };
-use crate::state::ActiveOverlay;
+use crate::state::{ActiveOverlay, RightPaneLens, WorkbenchState};
+
+pub(super) fn focus_tracks_terminal_open(s: &WorkbenchState) -> bool {
+    s.terminal_open
+        || (s.window_mode == WorkbenchWindowMode::Agent
+            && s.right_pane_open
+            && s.right_pane_lens == RightPaneLens::Terminal)
+}
+
+pub(super) struct FocusTransition {
+    pub overlay: Option<ActiveOverlay>,
+    pub terminal_open: bool,
+    pub chat_find_open: bool,
+    pub lightbox_open: bool,
+    pub mode: WorkbenchWindowMode,
+    pub composer_focus_seq: u64,
+}
 
 impl WorkbenchView {
     pub(super) fn on_dismiss(
         &mut self,
         _: &DismissOverlay,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if crate::popover::PopoverDismissRegistry::dismiss_all(cx) {
+            self.restore_focus_after_popover(window, cx);
             return;
         }
         let closed = self.state.update(cx, |s, cx| {
@@ -154,5 +171,148 @@ impl WorkbenchView {
             s.overlay = Some(target);
             cx.notify();
         });
+    }
+
+    pub(super) fn schedule_focus_active_composer(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let agent = self.agent_view.clone();
+        let state = self.state.clone();
+        window.defer(cx, move |window, cx| {
+            let can_focus = {
+                let s = state.read(cx);
+                s.window_mode == WorkbenchWindowMode::Agent
+                    && s.overlay.is_none()
+                    && s.lightbox.is_none()
+            };
+            if can_focus {
+                let ta = agent.read(cx).active_composer_textarea(cx);
+                ta.update(cx, |st, cx| st.focus(window, cx));
+            }
+        });
+    }
+
+    pub(super) fn restore_focus_after_popover(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.defer_fallback_focus(true, window, cx);
+    }
+
+    pub(super) fn ensure_fallback_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if window.focused(cx).is_none() {
+            self.defer_fallback_focus(false, window, cx);
+        }
+    }
+
+    fn defer_fallback_focus(
+        &self,
+        allow_composer_when_terminal_open: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let agent = self.agent_view.clone();
+        let root_focus = self.focus_handle.clone();
+        let state = self.state.clone();
+        window.defer(cx, move |window, cx| {
+            if window.focused(cx).is_none() {
+                let to_composer = {
+                    let s = state.read(cx);
+                    s.window_mode == WorkbenchWindowMode::Agent
+                        && s.overlay.is_none()
+                        && s.lightbox.is_none()
+                        && !s.chat_find_open
+                        && (allow_composer_when_terminal_open || !focus_tracks_terminal_open(s))
+                };
+                if to_composer {
+                    let ta = agent.read(cx).active_composer_textarea(cx);
+                    ta.update(cx, |st, cx| st.focus(window, cx));
+                } else {
+                    window.focus(&root_focus, cx);
+                }
+            }
+        });
+    }
+
+    pub(super) fn sync_focus_transitions(
+        &mut self,
+        tr: FocusTransition,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let FocusTransition {
+            overlay,
+            terminal_open,
+            chat_find_open,
+            lightbox_open,
+            mode,
+            composer_focus_seq,
+        } = tr;
+        let mode_changed = self.last_mode != mode;
+        let terminal_closed = self.was_terminal_open && !terminal_open;
+        let find_closed = self.was_chat_find_open && !chat_find_open;
+        let lightbox_opened = !self.was_lightbox_open && lightbox_open;
+        let overlay_opened = self.last_overlay.is_none() && overlay.is_some();
+        let overlay_closed = self.last_overlay.is_some() && overlay.is_none();
+        let overlay_swapped =
+            self.last_overlay.is_some() && overlay.is_some() && self.last_overlay != overlay;
+        let non_input_overlay = matches!(
+            overlay,
+            Some(
+                ActiveOverlay::SettingsModal | ActiveOverlay::Overview | ActiveOverlay::ConfirmQuit
+            )
+        );
+        if lightbox_opened {
+            window.focus(&self.focus_handle, cx);
+        }
+        if overlay_opened {
+            self.saved_focus = window.focused(cx);
+        }
+        if find_closed && overlay.is_some() {
+            self.saved_focus = None;
+        }
+        if mode_changed {
+            self.saved_focus = None;
+            if overlay.is_none() || non_input_overlay {
+                window.focus(&self.focus_handle, cx);
+            }
+        } else if overlay_closed {
+            let saved = self.saved_focus.take();
+            let was_overview = self.last_overlay == Some(ActiveOverlay::Overview);
+            let restore_allowed = !was_overview
+                || window
+                    .focused(cx)
+                    .is_none_or(|cur| cur == self.focus_handle);
+            if restore_allowed {
+                let saved_is_closed_terminal = !terminal_open
+                    && saved
+                        .as_ref()
+                        .is_some_and(|h| self.terminal_dock.read(cx).is_focus_handle(h));
+                let target = if saved_is_closed_terminal {
+                    self.focus_handle.clone()
+                } else {
+                    saved.unwrap_or_else(|| self.focus_handle.clone())
+                };
+                window.focus(&target, cx);
+            }
+        } else if (overlay_opened || overlay_swapped) && non_input_overlay {
+            window.focus(&self.focus_handle, cx);
+        } else if terminal_closed {
+            if self.terminal_dock.read(cx).has_focus(window) || window.focused(cx).is_none() {
+                window.focus(&self.focus_handle, cx);
+            }
+        } else if find_closed && overlay.is_none() {
+            window.focus(&self.focus_handle, cx);
+        }
+        if composer_focus_seq != self.last_composer_focus_seq {
+            self.last_composer_focus_seq = composer_focus_seq;
+            if mode == WorkbenchWindowMode::Agent && overlay.is_none() && !lightbox_open {
+                self.schedule_focus_active_composer(window, cx);
+            }
+        }
+        self.was_terminal_open = terminal_open;
+        self.was_chat_find_open = chat_find_open;
+        self.was_lightbox_open = lightbox_open;
+        self.last_overlay = overlay;
+        self.last_mode = mode;
     }
 }

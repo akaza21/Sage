@@ -185,6 +185,7 @@ pub struct WorkbenchState {
     pub toasts: Vec<ToastMessage>,
     async_refresh: AsyncRefreshState,
     pub(crate) split_temporarily_collapsed: std::cell::Cell<bool>,
+    pub(crate) composer_focus_seq: u64,
     pub(super) next_chip_id: u64,
     pub(super) next_attach_id: u64,
     pub(super) next_queue_id: u64,
@@ -349,6 +350,7 @@ impl WorkbenchState {
             annotation_voice: AnnotationVoiceState::default(),
             toasts: Vec::new(),
             async_refresh: AsyncRefreshState::default(),
+            composer_focus_seq: 0,
             next_chip_id: 1,
             next_attach_id: 1,
             next_queue_id: 1,
@@ -356,6 +358,10 @@ impl WorkbenchState {
         };
         this.reload_bootstrap();
         this
+    }
+
+    pub(crate) fn request_composer_focus(&mut self) {
+        self.composer_focus_seq = self.composer_focus_seq.wrapping_add(1);
     }
 
     pub fn all_chat_containers(&self) -> impl Iterator<Item = &ProjectListItem> {

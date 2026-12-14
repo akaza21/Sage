@@ -1011,6 +1011,52 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
         assert_eq!(split.secondary_chat_id, s_b);
     });
 
+    // 14. W21 Live P2: New chat focuses the composer immediately so typing lands in it and
+    //     Ctrl+J toggles the terminal; clearing focus restores fallback focus so Ctrl+J still fires.
+    state.update(&mut vcx, |s, cx| {
+        s.right_pane_open = false;
+        s.split_chats = None;
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    vcx.update(|w, cx| w.blur(cx));
+    state.update(&mut vcx, |s, cx| s.create_projectless_new_chat(cx));
+    vcx.run_until_parked();
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("h i");
+    vcx.run_until_parked();
+    let (_, typed, _, _) = window
+        .update(&mut vcx, |v, _, cx| v.composer_snapshot(false, cx))
+        .unwrap();
+    assert_eq!(typed, "hi", "typing after New chat must reach the composer");
+    let term_chord = if cfg!(target_os = "macos") {
+        "cmd-j"
+    } else {
+        "ctrl-j"
+    };
+    vcx.simulate_keystrokes(term_chord);
+    vcx.run_until_parked();
+    assert!(
+        state.read_with(&vcx, |s, _| s.right_pane_open),
+        "Ctrl+J must open the terminal right pane from a new chat"
+    );
+    vcx.update(|w, cx| {
+        w.blur(cx);
+        w.draw(cx).clear(cx);
+    });
+    vcx.run_until_parked();
+    assert!(
+        vcx.update(|w, cx| w.focused(cx).is_some()),
+        "root fallback focus must be restored when no child holds focus"
+    );
+    vcx.simulate_keystrokes(term_chord);
+    vcx.run_until_parked();
+    assert!(
+        state.read_with(&vcx, |s, _| !s.right_pane_open),
+        "Ctrl+J must still toggle when focus falls back to root"
+    );
+
     let _ = fs::remove_dir_all(&split_repo);
     let _ = fs::remove_dir_all(&profile);
 }
