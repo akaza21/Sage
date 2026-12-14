@@ -364,9 +364,23 @@ fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
         "reopening with a live shell must focus it"
     );
 
-    // 3b. W21 P2: char-only / VK_PACKET / IME input (empty virtual key, UTF-8 key_char)
-    //     routes through the registered EntityInputHandler to the real PTY as UTF-8 bytes.
+    // 3b. R3 (W21 P2/P3): key-less KeyDown propagates (fails on W20 which consumed it in
+    //     on_key_down), then char-only / VK_PACKET / IME text routes through the registered
+    //     EntityInputHandler to the real PTY as UTF-8 bytes.
     vcx.update(|w, cx| w.draw(cx).clear(cx));
+    let propagate_probe = gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke {
+            modifiers: gpui::Modifiers::none(),
+            key: String::new(),
+            key_char: Some("x".to_owned()),
+        },
+        is_held: false,
+        prefer_character_input: false,
+    });
+    assert!(
+        vcx.update(|w, cx| w.dispatch_event(propagate_probe, cx).propagate),
+        "R3: key-less KeyDown must propagate to the platform input handler instead of being consumed"
+    );
     let ime_out = repo.join("ime.txt");
     let expected_utf8 = "ok नमस्ते 🚀";
     #[cfg(windows)]
@@ -399,14 +413,19 @@ fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
         std::thread::sleep(Duration::from_millis(50));
     }
 
-    // 4. A3: closing the shell via its real close button and reopening must NOT respawn a shell
-    //    and must NOT steal focus into an empty terminal.
+    // 4. R2 (A3): close the shell via its real close button, ACTUALLY hide (terminal_open=false)
+    //    and reopen (terminal_open=true): must NOT respawn a shell and must NOT steal focus.
     let close_pos = vcx
         .debug_bounds("term-tab-close-1")
         .expect("tab close button")
         .center();
     vcx.simulate_click(close_pos, gpui::Modifiers::none());
     wait_sessions(&mut vcx, &runtime, 0);
+    state.update(&mut vcx, |s, cx| {
+        s.terminal_open = false;
+        cx.notify();
+    });
+    vcx.run_until_parked();
     vcx.update(|w, cx| {
         w.blur(cx);
         w.draw(cx).clear(cx);
@@ -420,10 +439,47 @@ fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
     assert_eq!(
         runtime.terminals().active_session_count().unwrap(),
         0,
-        "must not respawn closed shell"
+        "must not respawn closed shell on real hide->reopen"
     );
     assert!(
         vcx.update(|w, cx| w.focused(cx).is_none()),
         "empty reopened terminal must not steal focus"
+    );
+
+    // 5. S5-L3: Scratch terminal tab derives is_scratch from its own project_id, not active chat.
+    let scratch_dir = repo.parent().unwrap().join("scratch-ws");
+    std::fs::create_dir_all(&scratch_dir).unwrap();
+    let scratch_snap = runtime.create_project(&scratch_dir).unwrap();
+    let scratch_proj = scratch_snap.project.unwrap();
+    let scratch_item = scratch_snap
+        .projects
+        .into_iter()
+        .find(|p| p.id == scratch_proj.id)
+        .unwrap();
+    state.update(&mut vcx, |s, cx| {
+        s.unscoped_chats.push(scratch_item);
+        s.active_project = Some(scratch_proj.clone());
+        cx.notify();
+    });
+    wait_sessions(&mut vcx, &runtime, 1);
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(
+        vcx.debug_bounds("term-tab-scratch-2").is_some(),
+        "private/unscoped project terminal tab must be labelled Scratch"
+    );
+    state.update(&mut vcx, |s, cx| {
+        s.active_project = Some(project.clone());
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    state.update(&mut vcx, |s, cx| {
+        s.active_project = Some(scratch_proj);
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(
+        vcx.debug_bounds("term-tab-scratch-2").is_some(),
+        "Scratch label must persist across project switches"
     );
 }

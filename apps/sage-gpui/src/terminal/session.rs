@@ -298,7 +298,7 @@ impl TerminalDock {
         });
 
         let is_scratch = project_id == super::authority::HOME_TERMINAL_PROJECT_ID
-            || self.state.read(cx).is_active_project_private();
+            || self.state.read(cx).is_project_private(&project_id);
         self.sessions.insert(
             tab_id,
             TerminalTab {

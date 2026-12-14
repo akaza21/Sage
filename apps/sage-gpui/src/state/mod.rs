@@ -362,10 +362,14 @@ impl WorkbenchState {
         self.projects.iter().chain(self.unscoped_chats.iter())
     }
 
+    pub fn is_project_private(&self, project_id: &str) -> bool {
+        self.unscoped_chats.iter().any(|u| u.id == project_id)
+    }
+
     pub fn is_active_project_private(&self) -> bool {
         self.active_project
             .as_ref()
-            .is_some_and(|p| self.unscoped_chats.iter().any(|u| u.id == p.id))
+            .is_some_and(|p| self.is_project_private(&p.id))
     }
 
     /// Flattens real Git changes across all roots of the active project (replaces dead `turn_changes`).

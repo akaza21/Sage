@@ -172,7 +172,8 @@ impl TerminalDock {
                 let pid = active_proj.map(|p| p.id.clone());
                 let roots =
                     active_proj.map(|p| p.roots.iter().map(|r| r.id.clone()).collect::<Vec<_>>());
-                let mut live: Vec<String> = snap.projects.iter().map(|p| p.id.clone()).collect();
+                let mut live: Vec<String> =
+                    snap.all_chat_containers().map(|p| p.id.clone()).collect();
                 if let Some(ref p) = pid {
                     live.push(p.clone());
                 }
@@ -224,7 +225,7 @@ impl TerminalDock {
                 if can_auto_start {
                     this.auto_start_session_for_active_project(focus_after, cx);
                 }
-                if focus_after && this.registry.project_count(&this.active_project_key()) > 0 {
+                if focus_after {
                     this.pending_focus = true;
                 }
             }
@@ -357,6 +358,7 @@ impl Render for TerminalDock {
             if self.state.read(cx).overlay.is_none()
                 && !self.find_open
                 && self.renaming_tab.is_none()
+                && self.active_tab().is_some_and(|t| !t.ended)
             {
                 let handle = self.focus_handle.clone();
                 window.defer(cx, move |window, cx| window.focus(&handle, cx));

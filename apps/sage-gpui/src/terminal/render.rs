@@ -323,6 +323,30 @@ fn render_grid(
         dock.find_active_idx,
     );
     let offset = snapshot.display_offset;
+    let ime_overlay = dock
+        .ime_marked_text
+        .as_deref()
+        .filter(|s| !s.is_empty() && !tab.ended)
+        .map(|marked| {
+            let cursor = tab.term.grid().cursor.point;
+            let row = (cursor.line.0 + offset as i32).max(0) as f32;
+            let col = cursor.column.0 as f32;
+            div()
+                .absolute()
+                .left(px(VIEWPORT_PAD_X + col * cell_width))
+                .top(px(VIEWPORT_PAD_Y + row * line_height))
+                .h(px(line_height))
+                .px(px(2.0))
+                .bg(palette.subcard)
+                .border_b_2()
+                .border_color(palette.accent)
+                .font_family(MONO_FONT_FAMILY)
+                .text_size(px(font_size))
+                .line_height(px(line_height))
+                .text_color(palette.text_primary)
+                .whitespace_nowrap()
+                .child(marked.to_owned())
+        });
 
     div()
         .relative()
@@ -337,6 +361,7 @@ fn render_grid(
             line_height,
             cell_width,
         ))
+        .when_some(ime_overlay, |this, el| this.child(el))
         .when(offset > 0, |this| {
             this.child(
                 div()

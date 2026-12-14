@@ -185,8 +185,14 @@ fn render_tab_strip(
             let group_name = SharedString::from(format!("grp-term-tab-{tab_id}"));
             let is_renaming = dock.renaming_tab == Some(tab_id);
             let rename_input = dock.rename_input.clone();
+            let debug_tab = if label == "Scratch" {
+                format!("term-tab-scratch-{tab_id}")
+            } else {
+                format!("term-tab-{tab_id}")
+            };
             h_flex()
                 .id(("term-tab", tab_id))
+                .debug_selector(move || debug_tab.clone())
                 .group(group_name.clone())
                 .when_some(tab_tip, |this, tip| {
                     this.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
