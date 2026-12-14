@@ -248,3 +248,72 @@ fn f2_f4_file_type_icons_and_open_file_tab_contract() {
     );
     assert_eq!(named_file_tabs[0].label, "README.md");
 }
+
+#[test]
+fn t7_t8_terminal_links_find_and_tab_reorder_contracts() {
+    use sage_acp_protocol::contract::SageProjectId;
+    use sage_gpui::terminal::authority::TerminalProjectAuthority;
+    use sage_gpui::terminal::find::find_in_terminal;
+    use sage_gpui::terminal::links::{
+        TerminalLinkTarget, classify_link_token, detect_link_at_cell,
+    };
+    use sage_gpui::terminal::registry::TerminalTabRegistry;
+
+    // T7: OSC 8 hyperlinks, inline URLs, and safe relative path:line:col targets.
+    let listener = TerminalEventListener::new(true, 80, 6, 8, 18);
+    let mut term = Term::new(
+        TermConfig::default(),
+        &TestDims { cols: 80, rows: 6 },
+        listener,
+    );
+    let mut parser: Processor = Processor::new();
+    parser.advance(
+        &mut term,
+        b"\x1b]8;;https://example.com/docs\x07Docs\x1b]8;;\x07 see https://sage.dev/app and src/main.rs:42:7\r\nFindMe target findme",
+    );
+    assert_eq!(
+        detect_link_at_cell(&term, Point::new(Line(0), Column(1))),
+        Some(TerminalLinkTarget::Url("https://example.com/docs".into()))
+    );
+    assert_eq!(
+        detect_link_at_cell(&term, Point::new(Line(0), Column(15))),
+        Some(TerminalLinkTarget::Url("https://sage.dev/app".into()))
+    );
+    assert_eq!(
+        detect_link_at_cell(&term, Point::new(Line(0), Column(42))),
+        Some(TerminalLinkTarget::FilePath {
+            path: "src/main.rs".into(),
+            line: Some(42),
+            col: Some(7),
+        })
+    );
+    // Reject UNC and path traversal tokens.
+    assert_eq!(classify_link_token(r"\\server\share\secret.txt"), None);
+    assert_eq!(classify_link_token("../../etc/passwd:1"), None);
+
+    // T8: Find-in-terminal locates case-insensitive matches across lines.
+    let hits = find_in_terminal(&term, "findme");
+    assert_eq!(hits.len(), 2);
+    assert_eq!(hits[0].line, 1);
+    assert_eq!(hits[0].start_col, 0);
+    assert_eq!(hits[1].start_col, 14);
+
+    // T8: Tab drag reorder updates visible order within the project.
+    let auth = TerminalProjectAuthority::new(Some("proj-a"));
+    let scope = auth.current_scope().expect("scope");
+    let mut reg = TerminalTabRegistry::new();
+    let p1 = reg.begin_spawn(&scope, None).unwrap();
+    let p2 = reg.begin_spawn(&scope, None).unwrap();
+    let _ = reg.complete_spawn(p1.tab_id, &scope, &auth);
+    let _ = reg.complete_spawn(p2.tab_id, &scope, &auth);
+    let _ = SageProjectId::parse("proj-a".to_owned());
+    assert_eq!(
+        reg.visible_tab_ids("proj-a"),
+        vec![(p1.tab_id, false), (p2.tab_id, false)]
+    );
+    assert!(reg.reorder_tab("proj-a", p2.tab_id, p1.tab_id));
+    assert_eq!(
+        reg.visible_tab_ids("proj-a"),
+        vec![(p2.tab_id, false), (p1.tab_id, false)]
+    );
+}

@@ -237,19 +237,39 @@ pub(super) fn render_editor(
             cx,
         ));
     }
-    files_card = files_card.child(divider(palette)).child(editor_int_row(
-        IntRowSpec {
-            title: "Terminal Font Size",
-            desc: "Integrated Direct-VT terminal font size in pixels.",
-            key: "terminal.fontSize",
-            id_prefix: "term-font",
-            choices: TERMINAL_FONT_SIZES,
-            suffix: "px",
-        },
-        int_val("terminal.fontSize", 12),
-        palette,
-        cx,
-    ));
+    files_card = files_card
+        .child(divider(palette))
+        .child(editor_int_row(
+            IntRowSpec {
+                title: "Terminal Font Size",
+                desc: "Integrated terminal font size in pixels.",
+                key: "terminal.fontSize",
+                id_prefix: "term-font",
+                choices: TERMINAL_FONT_SIZES,
+                suffix: "px",
+            },
+            int_val("terminal.fontSize", 12),
+            palette,
+            cx,
+        ))
+        .child(divider(palette))
+        .child(editor_choice_row(
+            ChoiceRowSpec {
+                title: "Terminal Shell",
+                desc: "Default shell launched for new terminal tabs.",
+                key: "terminal.shell",
+                id_prefix: "term-shell",
+                choices: &[
+                    ("auto", "Auto"),
+                    ("powershell", "PowerShell"),
+                    ("pwsh", "PowerShell 7"),
+                    ("cmd", "Command Prompt"),
+                ],
+            },
+            text_val("terminal.shell", "auto"),
+            palette,
+            cx,
+        ));
 
     v_flex()
         .gap(px(24.0))
@@ -260,7 +280,7 @@ pub(super) fn render_editor(
         ))
         .child(card_section(
             "Typography & Display",
-            Some("Font rendering, line gutters, wrapping, and status bar Chrome."),
+            Some("Font rendering, line gutters, wrapping, and status bar visibility."),
             typography_card,
             palette,
         ))
@@ -272,7 +292,7 @@ pub(super) fn render_editor(
         ))
         .child(card_section(
             "Files & Terminal",
-            Some("Auto-save behavior, whitespace normalization, and Direct-VT font size."),
+            Some("Auto-save behavior, whitespace normalization, and terminal preferences."),
             files_card,
             palette,
         ))

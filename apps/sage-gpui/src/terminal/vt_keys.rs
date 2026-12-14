@@ -18,6 +18,7 @@ pub fn encode_keystroke_with_mode(keystroke: &Keystroke, app_cursor: bool) -> Op
         || is_toggle_dock_shortcut(keystroke)
         || is_copy_shortcut(keystroke)
         || is_paste_shortcut(keystroke)
+        || is_find_shortcut(keystroke)
     {
         return None;
     }
@@ -65,13 +66,22 @@ pub fn is_paste_shortcut(keystroke: &Keystroke) -> bool {
     ctrl_v || cmd_v || shift_insert
 }
 
+/// Returns `true` when the keystroke triggers Find in Terminal (`Ctrl+Shift+F` or `Cmd+F`).
+pub fn is_find_shortcut(keystroke: &Keystroke) -> bool {
+    let mods = keystroke.modifiers;
+    let is_f = keystroke.key.eq_ignore_ascii_case("f");
+    let ctrl_shift = mods.control && mods.shift && !mods.alt && !mods.platform;
+    let cmd_only = mods.platform && !mods.control && !mods.alt && !mods.shift;
+    is_f && (ctrl_shift || cmd_only)
+}
+
 /// Returns `true` when the keystroke should be intercepted before `"Workbench"` bindings
 /// while the terminal viewport has focus.
 pub(super) fn should_intercept_before_workbench(keystroke: &Keystroke) -> bool {
     if is_toggle_dock_shortcut(keystroke) {
         return false;
     }
-    if is_copy_shortcut(keystroke) || is_paste_shortcut(keystroke) {
+    if is_copy_shortcut(keystroke) || is_paste_shortcut(keystroke) || is_find_shortcut(keystroke) {
         return true;
     }
     let mods = keystroke.modifiers;

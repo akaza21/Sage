@@ -71,7 +71,7 @@ pub(super) fn render_diff_panel(
                 .icon(IconName::Eye)
                 .ghost()
                 .xsmall()
-                .tooltip("Peek read-only file")
+                .tooltip("Open file preview")
                 .on_click(move |_, _, cx| {
                     peek_st.update(cx, |s, cx| {
                         s.peek_file_in_right_pane(peek_res.clone(), cx);

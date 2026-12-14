@@ -1,6 +1,5 @@
-//! `alacritty_terminal` viewport extraction, ANSI 16/256/truecolor mapping, and cursor state.
-
-use std::ops::Range;
+//! `alacritty_terminal` cell-grid snapshot extraction (`T6`), ANSI 16/256/truecolor mapping,
+//! selection/find-match highlights, and cursor state (`T2`, `T8`, `T9`).
 
 use alacritty_terminal::Term;
 use alacritty_terminal::grid::Dimensions;
@@ -8,16 +7,16 @@ use alacritty_terminal::index::{Column, Line, Point};
 use alacritty_terminal::term::TermMode;
 use alacritty_terminal::term::cell::{Cell, Flags as CellFlags};
 use alacritty_terminal::vte::ansi::{Color as AnsiColor, NamedColor, Rgb as AnsiRgb};
-use gpui::{
-    FontStyle, FontWeight, HighlightStyle, Hsla, StrikethroughStyle, UnderlineStyle, px, rgb,
-};
+use gpui::{Hsla, rgb};
 
 use crate::theme::SagePalette;
 
 use super::events::TerminalEventListener;
+use super::find::TerminalFindMatch;
 
-/// Strictly bounded scrollback history per `AGENTS.md`.
-pub(super) const SCROLLBACK_HISTORY: usize = 2_000;
+/// Bounded scrollback history (`T9`: 10,000 lines matching Zed/OpenCode; lazily allocated per tab,
+/// capped globally at `MAX_TERMINAL_TABS = 8` / `MAX_TERMINALS_PER_PROJECT = 4`).
+pub(super) const SCROLLBACK_HISTORY: usize = 10_000;
 
 pub(super) const DARK_ANSI: [u32; 16] = [
     0x4b4e57, 0xef6d67, 0x7aae66, 0xe5c07b, 0x4c9df3, 0xc678dd, 0x56b6c2, 0xdcdbd4, 0x6c6b65,
@@ -48,8 +47,6 @@ impl Dimensions for TermDimensions {
     }
 }
 
-pub(super) type StyledLine = (String, Vec<(Range<usize>, HighlightStyle)>);
-
 #[derive(Clone, Copy)]
 pub(super) struct VisibleCursor {
     pub(super) row: usize,
@@ -57,17 +54,53 @@ pub(super) struct VisibleCursor {
     pub(super) wide: bool,
 }
 
-pub(super) struct TerminalSnapshot {
-    pub(super) rows: Vec<StyledLine>,
+#[derive(Clone, Copy)]
+pub(super) struct GridBgRect {
+    pub(super) row: usize,
+    pub(super) start_col: usize,
+    pub(super) col_span: usize,
+    pub(super) color: Hsla,
+}
+
+#[derive(Clone)]
+pub(super) struct GridTextRun {
+    pub(super) row: usize,
+    pub(super) start_col: usize,
+    pub(super) text: String,
+    pub(super) fg: Hsla,
+    pub(super) bold: bool,
+    pub(super) italic: bool,
+    pub(super) underline: bool,
+    pub(super) strikeout: bool,
+    pub(super) dim: bool,
+    pub(super) wide: bool,
+}
+
+pub(super) struct TerminalGridSnapshot {
+    pub(super) bg_rects: Vec<GridBgRect>,
+    pub(super) text_runs: Vec<GridTextRun>,
     pub(super) cursor: Option<VisibleCursor>,
     pub(super) display_offset: usize,
 }
 
-pub(super) fn extract_viewport(
+#[derive(Clone, Copy, PartialEq)]
+struct RunAttrs {
+    fg: Hsla,
+    bold: bool,
+    italic: bool,
+    underline: bool,
+    strikeout: bool,
+    dim: bool,
+    wide: bool,
+}
+
+pub(super) fn extract_grid_snapshot(
     term: &Term<TerminalEventListener>,
     palette: SagePalette,
     focused: bool,
-) -> TerminalSnapshot {
+    find_matches: &[TerminalFindMatch],
+    find_active_idx: usize,
+) -> TerminalGridSnapshot {
     let grid = term.grid();
     let cols = grid.columns();
     let screen_lines = grid.screen_lines();
@@ -88,66 +121,206 @@ pub(super) fn extract_viewport(
         VisibleCursor { row, col, wide }
     });
 
-    let mut rows = Vec::with_capacity(screen_lines);
+    let mut bg_rects: Vec<GridBgRect> = Vec::new();
+    let mut text_runs: Vec<GridTextRun> = Vec::new();
+
     for row_idx in 0..screen_lines {
         let line_num = row_idx as i32 - display_offset as i32;
         if line_num < topmost {
-            rows.push((String::new(), Vec::new()));
             continue;
         }
         let line = Line(line_num);
         let row = &grid[line];
         let cursor_col = cursor.filter(|c| c.row == row_idx).map(|c| c.col);
-        let mut last_col = (0..cols)
-            .rev()
-            .find(|&c| {
-                cell_has_visual_content(&row[Column(c)])
-                    || selection_range.is_some_and(|r| r.contains(Point::new(line, Column(c))))
-            })
-            .map_or(0, |c| c + 1);
-        if focused && let Some(col) = cursor_col {
-            last_col = last_col.max((col + 1).min(cols));
-        }
 
-        let mut text = String::with_capacity(last_col);
-        let mut highlights = Vec::new();
-        let mut active_run: Option<(usize, HighlightStyle)> = None;
+        let mut cur_bg: Option<GridBgRect> = None;
+        let mut cur_run: Option<(RunAttrs, GridTextRun, usize)> = None;
 
-        for col in 0..last_col {
+        for col in 0..cols {
             let cell = &row[Column(col)];
             if cell.flags.contains(CellFlags::WIDE_CHAR_SPACER) {
                 continue;
             }
+            let wide = cell.flags.contains(CellFlags::WIDE_CHAR);
+            let span = if wide { 2 } else { 1 };
             let is_focused_cursor = focused && cursor_col == Some(col);
             let is_selected =
                 selection_range.is_some_and(|r| r.contains(Point::new(line, Column(col))));
-            let style = cell_highlight_style(cell, palette, is_focused_cursor, is_selected);
-            let pos = text.len();
+            let find_hit = find_match_state(find_matches, find_active_idx, line_num, col);
 
-            match active_run {
-                Some((start, prev)) if prev != style => {
-                    push_highlight(&mut highlights, start..pos, prev);
-                    active_run = Some((pos, style));
+            let (fg, bg) =
+                resolve_cell_colors(cell, palette, is_focused_cursor, is_selected, find_hit);
+
+            // Batch contiguous equal-color background rects.
+            if let Some(bg_color) = bg {
+                match cur_bg.as_mut() {
+                    Some(rect)
+                        if rect.color == bg_color && rect.start_col + rect.col_span == col =>
+                    {
+                        rect.col_span += span;
+                    }
+                    _ => {
+                        if let Some(prev) = cur_bg.replace(GridBgRect {
+                            row: row_idx,
+                            start_col: col,
+                            col_span: span,
+                            color: bg_color,
+                        }) {
+                            bg_rects.push(prev);
+                        }
+                    }
                 }
-                None => active_run = Some((pos, style)),
-                _ => {}
+            } else if let Some(prev) = cur_bg.take() {
+                bg_rects.push(prev);
             }
 
             let ch = if cell.c == '\0' { ' ' } else { cell.c };
-            text.push(ch);
+            let needs_glyph = ch != ' '
+                || cell
+                    .flags
+                    .intersects(CellFlags::UNDERLINE | CellFlags::STRIKEOUT);
+            if !needs_glyph {
+                if let Some((_, run, _)) = cur_run.take() {
+                    text_runs.push(run);
+                }
+                continue;
+            }
+
+            let attrs = RunAttrs {
+                fg,
+                bold: cell.flags.contains(CellFlags::BOLD),
+                italic: cell.flags.contains(CellFlags::ITALIC),
+                underline: cell.flags.contains(CellFlags::UNDERLINE),
+                strikeout: cell.flags.contains(CellFlags::STRIKEOUT),
+                dim: cell.flags.contains(CellFlags::DIM) && !is_focused_cursor,
+                wide,
+            };
+
+            // Keep wide characters in individual runs so `force_width = 2 * cell_width` aligns cleanly.
+            let can_extend = !wide
+                && cur_run
+                    .as_ref()
+                    .is_some_and(|(a, _, next_col)| *a == attrs && *next_col == col);
+            if can_extend {
+                if let Some((_, run, next_col)) = cur_run.as_mut() {
+                    run.text.push(ch);
+                    *next_col = col + span;
+                }
+            } else {
+                if let Some((_, run, _)) = cur_run.take() {
+                    text_runs.push(run);
+                }
+                let mut text = String::with_capacity(if wide { 4 } else { 16 });
+                text.push(ch);
+                cur_run = Some((
+                    attrs,
+                    GridTextRun {
+                        row: row_idx,
+                        start_col: col,
+                        text,
+                        fg: attrs.fg,
+                        bold: attrs.bold,
+                        italic: attrs.italic,
+                        underline: attrs.underline,
+                        strikeout: attrs.strikeout,
+                        dim: attrs.dim,
+                        wide,
+                    },
+                    col + span,
+                ));
+            }
         }
 
-        if let Some((start, style)) = active_run {
-            push_highlight(&mut highlights, start..text.len(), style);
+        if let Some(prev) = cur_bg {
+            bg_rects.push(prev);
         }
-        rows.push((text, highlights));
+        if let Some((_, run, _)) = cur_run {
+            text_runs.push(run);
+        }
     }
 
-    TerminalSnapshot {
-        rows,
+    TerminalGridSnapshot {
+        bg_rects,
+        text_runs,
         cursor,
         display_offset,
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FindHit {
+    None,
+    Match,
+    Active,
+}
+
+fn find_match_state(
+    matches: &[TerminalFindMatch],
+    active_idx: usize,
+    line_num: i32,
+    col: usize,
+) -> FindHit {
+    if matches.is_empty() {
+        return FindHit::None;
+    }
+    let mut hit = FindHit::None;
+    for (idx, m) in matches.iter().enumerate() {
+        if m.line == line_num && col >= m.start_col && col < m.end_col {
+            if idx == active_idx {
+                return FindHit::Active;
+            }
+            hit = FindHit::Match;
+        }
+    }
+    hit
+}
+
+fn resolve_cell_colors(
+    cell: &Cell,
+    palette: SagePalette,
+    is_focused_cursor: bool,
+    is_selected: bool,
+    find_hit: FindHit,
+) -> (Hsla, Option<Hsla>) {
+    let flags = cell.flags;
+    let mut fg = resolve_ansi_color(cell.fg, palette, false).unwrap_or(palette.text_primary);
+    let mut bg = resolve_ansi_color(cell.bg, palette, true);
+
+    if flags.contains(CellFlags::INVERSE) {
+        let eff_bg = bg.unwrap_or(palette.card);
+        bg = Some(fg);
+        fg = eff_bg;
+    }
+    if flags.contains(CellFlags::HIDDEN) {
+        fg = bg.unwrap_or(palette.card);
+    }
+    match find_hit {
+        FindHit::Active => {
+            bg = Some(
+                palette
+                    .warning
+                    .opacity(if palette.is_dark { 0.55 } else { 0.45 }),
+            );
+            fg = palette.text_primary;
+        }
+        FindHit::Match => {
+            bg = Some(
+                palette
+                    .warning
+                    .opacity(if palette.is_dark { 0.26 } else { 0.22 }),
+            );
+        }
+        FindHit::None => {}
+    }
+    if is_selected && !is_focused_cursor {
+        let alpha = if palette.is_dark { 0.34 } else { 0.24 };
+        bg = Some(palette.accent.opacity(alpha));
+    }
+    if is_focused_cursor {
+        fg = palette.text_inverse;
+        bg = Some(palette.accent);
+    }
+    (fg, bg)
 }
 
 pub(super) fn extract_visible_text(term: &Term<TerminalEventListener>) -> String {
@@ -179,76 +352,6 @@ pub(super) fn extract_visible_text(term: &Term<TerminalEventListener>) -> String
         lines.pop();
     }
     lines.join("\n")
-}
-
-fn cell_has_visual_content(cell: &Cell) -> bool {
-    !matches!(cell.c, ' ' | '\0')
-        || !matches!(cell.bg, AnsiColor::Named(NamedColor::Background))
-        || cell
-            .flags
-            .intersects(CellFlags::INVERSE | CellFlags::UNDERLINE | CellFlags::STRIKEOUT)
-}
-
-fn cell_highlight_style(
-    cell: &Cell,
-    palette: SagePalette,
-    is_focused_cursor: bool,
-    is_selected: bool,
-) -> HighlightStyle {
-    let flags = cell.flags;
-    let mut fg = resolve_ansi_color(cell.fg, palette, false);
-    let mut bg = resolve_ansi_color(cell.bg, palette, true);
-
-    if flags.contains(CellFlags::INVERSE) {
-        let eff_fg = fg.unwrap_or(palette.text_primary);
-        let eff_bg = bg.unwrap_or(palette.card);
-        fg = Some(eff_bg);
-        bg = Some(eff_fg);
-    }
-    if flags.contains(CellFlags::HIDDEN) {
-        fg = Some(bg.unwrap_or(palette.card));
-    }
-    if is_selected && !is_focused_cursor {
-        let alpha = if palette.is_dark { 0.34 } else { 0.24 };
-        bg = Some(palette.accent.opacity(alpha));
-    }
-    if is_focused_cursor {
-        fg = Some(palette.text_inverse);
-        bg = Some(palette.accent);
-    }
-
-    HighlightStyle {
-        color: fg,
-        font_weight: flags.contains(CellFlags::BOLD).then_some(FontWeight::BOLD),
-        font_style: flags
-            .contains(CellFlags::ITALIC)
-            .then_some(FontStyle::Italic),
-        background_color: bg,
-        underline: flags
-            .contains(CellFlags::UNDERLINE)
-            .then_some(UnderlineStyle {
-                thickness: px(1.0),
-                color: fg,
-                wavy: false,
-            }),
-        strikethrough: flags
-            .contains(CellFlags::STRIKEOUT)
-            .then_some(StrikethroughStyle {
-                thickness: px(1.0),
-                color: fg,
-            }),
-        fade_out: (flags.contains(CellFlags::DIM) && !is_focused_cursor).then_some(0.35),
-    }
-}
-
-fn push_highlight(
-    out: &mut Vec<(Range<usize>, HighlightStyle)>,
-    range: Range<usize>,
-    style: HighlightStyle,
-) {
-    if !range.is_empty() && style != HighlightStyle::default() {
-        out.push((range, style));
-    }
 }
 
 fn resolve_ansi_color(color: AnsiColor, palette: SagePalette, is_bg: bool) -> Option<Hsla> {

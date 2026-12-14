@@ -91,7 +91,7 @@ pub(super) fn render_shortcuts(
         .gap(px(24.0))
         .child(section_header(
             "Keyboard Shortcuts",
-            "Active global workbench bindings, Code Editor shortcuts, and Direct-VT terminal keys.",
+            "Active global workbench bindings, Code Editor shortcuts, and terminal keys.",
             palette,
         ))
         .child(render_shortcut_table(
@@ -109,7 +109,7 @@ pub(super) fn render_shortcuts(
             &mono,
         ))
         .child(render_shortcut_table(
-            "Direct-VT Terminal",
+            "Terminal",
             "Clipboard keys inside the integrated terminal dock.",
             TERMINAL_SHORTCUTS,
             palette,

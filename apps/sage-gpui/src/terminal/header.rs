@@ -5,14 +5,71 @@
 //! icon button. Copy/Paste/Select all/Clear live in the right-click context menu (`menu.rs`).
 
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
-    px,
+    AnyElement, AppContext as _, Context, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::input::Input;
 use gpui_component::{
     Disableable as _, Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex,
 };
+
+#[derive(Clone, Copy)]
+struct TerminalTabDrag(usize);
+
+impl TerminalDock {
+    /// Visible terminal tabs for the active project: `(tab_id, display_label, is_active, ended)`.
+    pub(crate) fn visible_tab_headers(&self) -> Vec<(usize, String, bool, bool)> {
+        let project_key = self.active_project_key();
+        let active_id = self.registry.active_tab_id(&project_key);
+        self.registry
+            .visible_tab_ids(&project_key)
+            .into_iter()
+            .map(|(tab_id, is_pending)| {
+                let (label, ended) = if is_pending {
+                    ("Starting...".to_owned(), false)
+                } else {
+                    self.sessions
+                        .get(&tab_id)
+                        .map(|t| (t.display_label().to_owned(), t.ended))
+                        .unwrap_or_else(|| ("Terminal".to_owned(), false))
+                };
+                (tab_id, label, active_id == Some(tab_id), ended)
+            })
+            .collect()
+    }
+
+    pub(crate) fn start_rename_tab(
+        &mut self,
+        tab_id: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let current = self
+            .sessions
+            .get(&tab_id)
+            .map(|t| t.display_label().to_owned())
+            .unwrap_or_default();
+        self.renaming_tab = Some(tab_id);
+        self.pending_rename_focus = true;
+        self.rename_input
+            .update(cx, |input, cx| input.set_value(current, window, cx));
+        cx.notify();
+    }
+
+    pub(crate) fn commit_rename_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab_id) = self.renaming_tab.take() else {
+            return;
+        };
+        let next = self.rename_input.read(cx).value().trim().to_owned();
+        if let Some(tab) = self.sessions.get_mut(&tab_id) {
+            tab.custom_title = (!next.is_empty()).then_some(next);
+        }
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+}
 
 use crate::theme::SagePalette;
 
@@ -105,6 +162,8 @@ fn render_tab_strip(
                 palette.text_muted
             };
             let group_name = SharedString::from(format!("grp-term-tab-{tab_id}"));
+            let is_renaming = dock.renaming_tab == Some(tab_id);
+            let rename_input = dock.rename_input.clone();
             h_flex()
                 .id(("term-tab", tab_id))
                 .group(group_name.clone())
@@ -125,8 +184,18 @@ fn render_tab_strip(
                     this.text_color(palette.text_muted)
                         .hover(|s| s.bg(palette.row_hover).text_color(palette.text_secondary))
                 })
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.select_tab(tab_id, window, cx);
+                .on_drag(TerminalTabDrag(tab_id), |_, _, _, cx| {
+                    cx.new(|_| gpui::Empty)
+                })
+                .on_drop(cx.listener(move |this, drag: &TerminalTabDrag, _, cx| {
+                    this.reorder_tab_by_id(drag.0, tab_id, cx);
+                }))
+                .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
+                    if ev.click_count() >= 2 && !is_pending {
+                        this.start_rename_tab(tab_id, window, cx);
+                    } else {
+                        this.select_tab(tab_id, window, cx);
+                    }
                 }))
                 .child(
                     Icon::new(IconName::SquareTerminal)
@@ -134,7 +203,25 @@ fn render_tab_strip(
                         .flex_shrink_0()
                         .text_color(fg),
                 )
-                .child(div().max_w(px(160.0)).truncate().child(label))
+                .child(if is_renaming {
+                    div()
+                        .w(px(110.0))
+                        .child(
+                            Input::new(&rename_input)
+                                .xsmall()
+                                .appearance(false)
+                                .bordered(false)
+                                .text_size(px(12.0))
+                                .p_0(),
+                        )
+                        .into_any_element()
+                } else {
+                    div()
+                        .max_w(px(160.0))
+                        .truncate()
+                        .child(label)
+                        .into_any_element()
+                })
                 .child(
                     div()
                         .id(("term-tab-close", tab_id))

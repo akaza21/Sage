@@ -33,7 +33,7 @@ const CAPABILITIES: &[(&str, &str, IconName)] = &[
     ),
     (
         "Pure Editor & Source Control",
-        "Switch cleanly to Editor mode for Explorer, Search, Git diffs, and Direct-VT terminal.",
+        "Switch cleanly to Editor mode for Explorer, Search, Git diffs, and integrated terminal.",
         IconName::File,
     ),
     (

@@ -4,8 +4,11 @@
 mod ansi;
 pub mod authority;
 pub mod events;
+pub mod find;
+mod grid_paint;
 mod header;
 mod input;
+pub mod links;
 mod menu;
 mod pty;
 pub mod registry;
@@ -20,15 +23,17 @@ use std::rc::Rc;
 
 use alacritty_terminal::grid::Scroll;
 use gpui::{
-    Context, Entity, FocusHandle, IntoElement, Pixels, Point, Render, Size, Subscription, Window,
-    px,
+    AppContext as _, Context, Entity, FocusHandle, IntoElement, Pixels, Point, Render, Size,
+    Subscription, Window, px,
 };
+use gpui_component::input::{InputEvent, InputState};
 use sage_domain::chat::WorkbenchWindowMode;
 
 use crate::state::{RightPaneLens, WorkbenchState};
 
 pub use self::authority::{HOME_TERMINAL_PROJECT_ID, TerminalProjectAuthority};
 pub use self::events::{TerminalEventListener, TerminalUiEvent};
+use self::find::TerminalFindMatch;
 pub use self::registry::{
     CompleteSpawnOutcome, LiveTabSlot, MAX_TERMINAL_TABS, MAX_TERMINALS_PER_PROJECT, PendingSpawn,
     TerminalCapacityError, TerminalTabRegistry,
@@ -44,6 +49,7 @@ pub(super) struct ViewportGeometry {
     pub(super) origin: Point<Pixels>,
     pub(super) size: Size<Pixels>,
     pub(super) cell_width: f32,
+    pub(super) line_height: f32,
 }
 
 impl Default for ViewportGeometry {
@@ -52,6 +58,7 @@ impl Default for ViewportGeometry {
             origin: Point::default(),
             size: Size::new(px(640.0), px(280.0)),
             cell_width: 7.5,
+            line_height: 18.0,
         }
     }
 }
@@ -79,6 +86,14 @@ pub struct TerminalDock {
     pub(super) selecting: bool,
     pub(super) context_menu_pos: Option<Point<Pixels>>,
     pub(super) pending_paste: Option<String>,
+    pub(super) find_open: bool,
+    pub(super) find_input: Entity<InputState>,
+    pub(super) find_matches: Vec<TerminalFindMatch>,
+    pub(super) find_active_idx: usize,
+    pub(super) pending_find_focus: bool,
+    pub(super) renaming_tab: Option<usize>,
+    pub(super) rename_input: Entity<InputState>,
+    pub(super) pending_rename_focus: bool,
     pub(super) pending_focus: bool,
     pub(super) other_projects_menu_open: bool,
     was_visible: bool,
@@ -88,6 +103,29 @@ pub struct TerminalDock {
 impl TerminalDock {
     pub fn new(state: Entity<WorkbenchState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus_handle = cx.focus_handle();
+        let find_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Find in terminal..."));
+        let rename_input = cx.new(|cx| InputState::new(window, cx).placeholder("Tab name..."));
+        let find_sub =
+            cx.subscribe_in(
+                &find_input,
+                window,
+                |this, _, ev: &InputEvent, _, cx| match ev {
+                    InputEvent::Change => this.refresh_find_matches(cx),
+                    InputEvent::PressEnter { .. } => this.step_find_match(1, cx),
+                    _ => {}
+                },
+            );
+        let rename_sub = cx.subscribe_in(
+            &rename_input,
+            window,
+            |this, _, ev: &InputEvent, window, cx| match ev {
+                InputEvent::PressEnter { .. } | InputEvent::Blur => {
+                    this.commit_rename_tab(window, cx);
+                }
+                _ => {}
+            },
+        );
         let weak = cx.weak_entity();
         let interceptor_focus = focus_handle.clone();
         let key_sub = cx.intercept_keystrokes(move |event, window, cx| {
@@ -166,6 +204,11 @@ impl TerminalDock {
             if visible && !this.was_visible {
                 this.pending_focus = true;
             }
+            if !visible && this.was_visible {
+                this.context_menu_pos = None;
+                this.pending_paste = None;
+                this.find_matches.clear();
+            }
             this.was_visible = visible;
             if visible {
                 this.ensure_session_for_active_project(cx);
@@ -203,10 +246,20 @@ impl TerminalDock {
             selecting: false,
             context_menu_pos: None,
             pending_paste: None,
+            find_open: false,
+            find_input,
+            find_matches: Vec::new(),
+            find_active_idx: 0,
+            pending_find_focus: false,
+            renaming_tab: None,
+            rename_input,
+            pending_rename_focus: false,
             pending_focus: was_visible,
             other_projects_menu_open: false,
             was_visible,
-            _subscriptions: vec![key_sub, focus_sub, blur_sub, state_sub],
+            _subscriptions: vec![
+                key_sub, focus_sub, blur_sub, state_sub, find_sub, rename_sub,
+            ],
         }
     }
 
@@ -220,27 +273,6 @@ impl TerminalDock {
 
     pub(crate) fn is_focus_handle(&self, handle: &FocusHandle) -> bool {
         self.focus_handle == *handle
-    }
-
-    /// Visible terminal tabs for the active project: `(tab_id, display_label, is_active, ended)`.
-    pub(crate) fn visible_tab_headers(&self) -> Vec<(usize, String, bool, bool)> {
-        let project_key = self.active_project_key();
-        let active_id = self.registry.active_tab_id(&project_key);
-        self.registry
-            .visible_tab_ids(&project_key)
-            .into_iter()
-            .map(|(tab_id, is_pending)| {
-                let (label, ended) = if is_pending {
-                    ("Starting...".to_owned(), false)
-                } else {
-                    self.sessions
-                        .get(&tab_id)
-                        .map(|t| (t.display_label().to_owned(), t.ended))
-                        .unwrap_or_else(|| ("Terminal".to_owned(), false))
-                };
-                (tab_id, label, active_id == Some(tab_id), ended)
-            })
-            .collect()
     }
 
     pub(crate) fn ensure_session_for_active_project(&mut self, cx: &mut Context<Self>) {
@@ -373,7 +405,19 @@ impl TerminalDock {
 
 impl Render for TerminalDock {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.pending_focus {
+        if self.pending_find_focus {
+            self.pending_find_focus = false;
+            let input = self.find_input.clone();
+            window.defer(cx, move |window, cx| {
+                input.update(cx, |s, cx| s.focus(window, cx));
+            });
+        } else if self.pending_rename_focus {
+            self.pending_rename_focus = false;
+            let input = self.rename_input.clone();
+            window.defer(cx, move |window, cx| {
+                input.update(cx, |s, cx| s.focus(window, cx));
+            });
+        } else if self.pending_focus {
             self.pending_focus = false;
             if self.state.read(cx).overlay.is_none() {
                 let handle = self.focus_handle.clone();

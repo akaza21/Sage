@@ -226,10 +226,9 @@ impl TerminalTabRegistry {
         self.pending_spawns.iter().any(|p| p.tab_id == tab_id)
     }
 
-    /// Returns ordered `(tab_id, is_pending)` entries visible for `project_id`.
+    /// Returns ordered `(tab_id, is_pending)` entries visible for `project_id` in display order.
     pub fn visible_tab_ids(&self, project_id: &str) -> Vec<(usize, bool)> {
-        let mut items: Vec<(usize, bool)> = self
-            .live_tabs
+        self.live_tabs
             .iter()
             .filter(|t| t.project_id == project_id)
             .map(|t| (t.tab_id, false))
@@ -239,9 +238,31 @@ impl TerminalTabRegistry {
                     .filter(|p| p.project_id == project_id)
                     .map(|p| (p.tab_id, true)),
             )
-            .collect();
-        items.sort_by_key(|&(id, _)| id);
-        items
+            .collect()
+    }
+
+    /// Reorders live tab `from_tab_id` before/at `to_tab_id` within `project_id` (`T8`).
+    pub fn reorder_tab(&mut self, project_id: &str, from_tab_id: usize, to_tab_id: usize) -> bool {
+        if from_tab_id == to_tab_id {
+            return false;
+        }
+        let Some(from_idx) = self
+            .live_tabs
+            .iter()
+            .position(|t| t.tab_id == from_tab_id && t.project_id == project_id)
+        else {
+            return false;
+        };
+        let Some(to_idx) = self
+            .live_tabs
+            .iter()
+            .position(|t| t.tab_id == to_tab_id && t.project_id == project_id)
+        else {
+            return false;
+        };
+        let moved = self.live_tabs.remove(from_idx);
+        self.live_tabs.insert(to_idx, moved);
+        true
     }
 
     /// Marks `tab_id` as exited so it can be reaped once in the background.

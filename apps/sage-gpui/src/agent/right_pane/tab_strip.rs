@@ -9,7 +9,11 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::input::Input;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex};
+
+#[derive(Clone, Copy)]
+struct RightPaneTermDrag(usize);
 
 use crate::file_icons::render_file_icon;
 use crate::state::{RightPaneLens, WorkbenchState};
@@ -293,6 +297,9 @@ fn render_terminal_tab_pill(
     let st_sel = pane.state.clone();
     let dock_sel = pane.terminal_dock.clone();
     let dock_cls = pane.terminal_dock.clone();
+    let dock_drop = pane.terminal_dock.clone();
+    let (renaming_id, rename_input) = pane.terminal_dock.read(cx).renaming_tab_state();
+    let is_renaming = renaming_id == Some(tab_id);
     let ent = cx.entity();
     let fg = if active { p.text_primary } else { p.text_muted };
     let tag = format!("rp-tab-term-{tab_id}");
@@ -310,8 +317,18 @@ fn render_terminal_tab_pill(
         .cursor_pointer()
         .when(active, |d| d.bg(p.row_selected))
         .when(!active, |d| d.hover(|h| h.bg(p.row_hover)))
-        .on_click(move |_, window, cx| {
-            dock_sel.update(cx, |d, cx| d.select_tab_by_id(tab_id, window, cx));
+        .on_drag(RightPaneTermDrag(tab_id), |_, _, _, cx| {
+            cx.new(|_| gpui::Empty)
+        })
+        .on_drop(move |drag: &RightPaneTermDrag, _, cx| {
+            dock_drop.update(cx, |d, cx| d.reorder_tab_by_id(drag.0, tab_id, cx));
+        })
+        .on_click(move |ev, window, cx| {
+            if ev.click_count() >= 2 {
+                dock_sel.update(cx, |d, cx| d.start_rename_tab(tab_id, window, cx));
+            } else {
+                dock_sel.update(cx, |d, cx| d.select_tab_by_id(tab_id, window, cx));
+            }
             st_sel.update(cx, |st, cx| {
                 st.open_right_pane_lens(RightPaneLens::Terminal, cx);
             });
@@ -326,14 +343,27 @@ fn render_terminal_tab_pill(
                 .flex_shrink_0()
                 .text_color(fg),
         )
-        .child(
+        .child(if is_renaming {
+            div()
+                .w(px(110.0))
+                .child(
+                    Input::new(&rename_input)
+                        .xsmall()
+                        .appearance(false)
+                        .bordered(false)
+                        .text_size(px(12.0))
+                        .p_0(),
+                )
+                .into_any_element()
+        } else {
             div()
                 .max_w(px(144.0))
                 .truncate()
                 .text_size(px(12.0))
                 .text_color(fg)
-                .child(label),
-        )
+                .child(label)
+                .into_any_element()
+        })
         .child(
             div()
                 .id(SharedString::from(format!("{tag}-x")))

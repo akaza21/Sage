@@ -12,15 +12,16 @@ use gpui::{
 use super::TerminalDock;
 use super::ansi::extract_visible_text;
 use super::is_terminal_visible_in_ui;
-use super::render::{TERMINAL_LINE_HEIGHT, VIEWPORT_PAD_X, VIEWPORT_PAD_Y};
+use super::links::{activate_terminal_link, detect_link_at_cell};
+use super::render::{VIEWPORT_PAD_X, VIEWPORT_PAD_Y};
 use super::selection::{
     encode_sgr_mouse, encode_wheel_for_mode, is_selection_empty, mouse_button_code,
     needs_multiline_paste_guard, pixel_to_grid_point, select_all, selected_text,
     should_forward_mouse, start_selection, update_selection,
 };
 use super::vt_keys::{
-    encode_keystroke_with_mode, is_copy_shortcut, is_paste_shortcut, is_toggle_dock_shortcut,
-    wrap_bracketed_paste,
+    encode_keystroke_with_mode, is_copy_shortcut, is_find_shortcut, is_paste_shortcut,
+    is_toggle_dock_shortcut, wrap_bracketed_paste,
 };
 
 impl TerminalDock {
@@ -44,17 +45,17 @@ impl TerminalDock {
         let cols = grid.columns();
         let rows = grid.screen_lines();
         let display_offset = grid.display_offset();
+        let line_h = geom.line_height.max(1.0);
         let (pt, side) = pixel_to_grid_point(
             local_x,
             local_y,
             cols,
             rows,
             geom.cell_width,
-            TERMINAL_LINE_HEIGHT,
+            line_h,
             display_offset,
         );
-        let screen_row = ((local_y / TERMINAL_LINE_HEIGHT).floor().max(0.0) as usize)
-            .min(rows.saturating_sub(1));
+        let screen_row = ((local_y / line_h).floor().max(0.0) as usize).min(rows.saturating_sub(1));
         Some((pt, side, pt.column.0, screen_row))
     }
 
@@ -107,6 +108,18 @@ impl TerminalDock {
         let forward = self
             .active_tab()
             .is_some_and(|tab| should_forward_mouse(*tab.term.mode(), event.modifiers.shift));
+        let link_mod = event.modifiers.control || event.modifiers.platform;
+        if link_mod
+            && !forward
+            && let Some(target) = self
+                .active_tab()
+                .and_then(|tab| detect_link_at_cell(&tab.term, pt))
+        {
+            activate_terminal_link(&self.state, target, cx);
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         if forward {
             self.selecting = false;
             if let Some(code) = mouse_button_code(MouseButton::Left) {
@@ -214,9 +227,10 @@ impl TerminalDock {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let line_h = self.viewport_geom.get().line_height.max(1.0);
         let delta = match event.delta {
             ScrollDelta::Lines(pt) => pt.y.round() as i32,
-            ScrollDelta::Pixels(pt) => (f32::from(pt.y) / TERMINAL_LINE_HEIGHT).round() as i32,
+            ScrollDelta::Pixels(pt) => (f32::from(pt.y) / line_h).round() as i32,
         };
         if delta == 0 {
             return;
@@ -336,9 +350,17 @@ impl TerminalDock {
             return false;
         }
         if keystroke.key.eq_ignore_ascii_case("escape")
-            && (self.context_menu_pos.take().is_some() || self.pending_paste.take().is_some())
+            && (self.context_menu_pos.take().is_some()
+                || self.pending_paste.take().is_some()
+                || std::mem::take(&mut self.find_open))
         {
+            self.find_matches.clear();
+            self.find_active_idx = 0;
             cx.notify();
+            return true;
+        }
+        if is_find_shortcut(keystroke) {
+            self.open_find(cx);
             return true;
         }
         if is_copy_shortcut(keystroke) {
