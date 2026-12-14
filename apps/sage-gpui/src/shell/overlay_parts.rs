@@ -101,6 +101,29 @@ pub(super) fn palette_row(
     palette: SagePalette,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    palette_row_with_icon(
+        id,
+        Icon::new(icon)
+            .xsmall()
+            .text_color(palette.text_muted)
+            .into_any_element(),
+        title,
+        subtitle,
+        selected,
+        palette,
+        on_click,
+    )
+}
+
+pub(super) fn palette_row_with_icon(
+    id: impl Into<ElementId>,
+    icon: gpui::AnyElement,
+    title: String,
+    subtitle: String,
+    selected: bool,
+    palette: SagePalette,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
     h_flex()
         .id(id)
         .h(px(34.0))
@@ -114,18 +137,13 @@ pub(super) fn palette_row(
         .hover(move |s| s.bg(palette.fill_soft))
         .on_click(on_click)
         .child(
-            h_flex()
-                .items_center()
-                .gap_2()
-                .min_w_0()
-                .child(Icon::new(icon).xsmall().text_color(palette.text_muted))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(palette.text_primary)
-                        .truncate()
-                        .child(title),
-                ),
+            h_flex().items_center().gap_2().min_w_0().child(icon).child(
+                div()
+                    .text_xs()
+                    .text_color(palette.text_primary)
+                    .truncate()
+                    .child(title),
+            ),
         )
         .when(!subtitle.is_empty(), |this| {
             this.child(

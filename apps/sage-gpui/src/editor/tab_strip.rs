@@ -6,6 +6,7 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex};
 use sage_domain::resource::ResourceRef;
 
+use crate::file_icons::render_file_icon;
 use crate::state::{EditorTab, EditorTabKind, WorkbenchState};
 use crate::theme::SagePalette;
 
@@ -38,10 +39,35 @@ pub(super) fn render_tab_strip(
     let tab_items = tabs.iter().enumerate().map(|(idx, tab)| {
         let is_active = active_id == Some(tab.id.as_str());
         let is_hovered = hovered_id == Some(tab.id.as_str());
-        let (icon, is_dirty) = match &tab.kind {
-            EditorTabKind::File { dirty, .. } => (IconName::FileText, *dirty),
-            EditorTabKind::Diff { .. } => (IconName::Replace, false),
-            EditorTabKind::Settings => (IconName::Settings, false),
+        let (icon_el, is_dirty): (AnyElement, bool) = match &tab.kind {
+            EditorTabKind::File {
+                resource, dirty, ..
+            } => (
+                render_file_icon(&resource.relative_path, 13.0, &palette),
+                *dirty,
+            ),
+            EditorTabKind::Diff { .. } => (
+                Icon::new(IconName::Replace)
+                    .size(px(13.0))
+                    .text_color(if is_active {
+                        palette.text_primary
+                    } else {
+                        palette.text_muted
+                    })
+                    .into_any_element(),
+                false,
+            ),
+            EditorTabKind::Settings => (
+                Icon::new(IconName::Settings)
+                    .size(px(13.0))
+                    .text_color(if is_active {
+                        palette.text_primary
+                    } else {
+                        palette.text_muted
+                    })
+                    .into_any_element(),
+                false,
+            ),
         };
         let id_hover = tab.id.clone();
         let id_select = tab.id.clone();
@@ -95,11 +121,7 @@ pub(super) fn render_tab_strip(
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.select_tab(id_select.clone(), cx);
                     }))
-                    .child(Icon::new(icon).size(px(13.0)).text_color(if is_active {
-                        palette.text_primary
-                    } else {
-                        palette.text_muted
-                    }))
+                    .child(icon_el)
                     .child(
                         div()
                             .max_w(px(180.0))

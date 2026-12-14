@@ -16,6 +16,10 @@ mod diff_actions;
 mod diff_view;
 mod file_list;
 mod file_peek;
+mod file_peek_body;
+mod file_peek_menus;
+mod file_tree;
+mod file_tree_view;
 mod header_model;
 mod loaders;
 mod new_tab;
@@ -27,8 +31,8 @@ use std::sync::Arc;
 
 use gpui::{
     Context, Entity, ImageFormat, InteractiveElement, IntoElement, KeyDownEvent, ListAlignment,
-    ListState, MouseButton, ParentElement, Render, RenderImage, SharedString, Styled, Subscription,
-    Task, Window, div, prelude::*, px,
+    ListState, MouseButton, ParentElement, Render, RenderImage, Styled, Subscription, Task, Window,
+    div, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::v_flex;
@@ -37,6 +41,7 @@ use sage_workbench_store::PinnedAppRecord;
 
 use crate::browser::BrowserPane;
 use crate::editor::diff_model::PreparedDiff;
+use crate::mermaid::highlight::HighlightedLine;
 use crate::state::{RightPaneLens, WorkbenchState};
 use crate::terminal::TerminalDock;
 
@@ -59,10 +64,19 @@ pub(super) struct LoadedImagePeek {
 
 pub(super) enum FilePeekContent {
     Text {
-        lines: Arc<Vec<SharedString>>,
+        raw: Arc<String>,
+        lines: Arc<Vec<HighlightedLine>>,
         max_chars: usize,
     },
-    Image(LoadedImagePeek),
+    Image {
+        peek: LoadedImagePeek,
+        svg_lines: Option<Arc<Vec<HighlightedLine>>>,
+        svg_max_chars: usize,
+    },
+    Unpreviewable {
+        reason: String,
+        byte_len: u64,
+    },
 }
 
 pub(super) struct AgentRightPane {
@@ -86,6 +100,10 @@ pub(super) struct AgentRightPane {
     pub(super) file_requested_key: Option<CacheKey>,
     pub(super) file_loading: bool,
     pub(super) file_task: Option<Task<()>>,
+    pub(super) file_view_source: bool,
+    pub(super) file_word_wrap: bool,
+    pub(super) file_open_menu: bool,
+    file_tree: file_tree::RightPaneFileTree,
     pub(super) git_task: Option<Task<()>>,
     pub(super) pinned_apps_cache: Vec<PinnedAppRecord>,
     pub(super) pinned_apps_project: Option<Option<String>>,
@@ -113,7 +131,8 @@ impl AgentRightPane {
             cx.new(|cx| InputState::new(window, cx).placeholder("Add a comment for the agent..."));
         let ask_input = cx.new(|cx| InputState::new(window, cx).placeholder("Ask anything"));
         let new_tab_url_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Enter a URL to preview"));
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search files or enter a URL"));
+        let file_tree = file_tree::RightPaneFileTree::new(window, cx);
         let artifact_editor = artifact_diff::new_artifact_editor(window, cx);
         let artifact_annotations = artifact_annotations::ArtifactAnnotationsState::new(window, cx);
 
@@ -143,12 +162,20 @@ impl AgentRightPane {
             cx.subscribe_in(
                 &new_tab_url_input,
                 window,
-                |this, _, event: &InputEvent, window, cx| {
-                    if matches!(event, InputEvent::PressEnter { .. }) {
-                        this.submit_new_tab_url(window, cx);
+                |this, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::Change => {
+                        let q = this.new_tab_url_input.read(cx).value().trim().to_owned();
+                        if !q.is_empty() {
+                            this.file_tree.sync_for_active_project(&this.state, cx);
+                            this.file_tree.ensure_flat_index(&this.state, cx);
+                        }
+                        cx.notify();
                     }
+                    InputEvent::PressEnter { .. } => this.submit_new_tab_url(window, cx),
+                    _ => {}
                 },
             ),
+            file_tree::RightPaneFileTree::subscribe_filter(&file_tree.filter_input, window, cx),
             cx.subscribe_in(
                 &artifact_editor.editor_input,
                 window,
@@ -223,6 +250,10 @@ impl AgentRightPane {
             file_requested_key: None,
             file_loading: false,
             file_task: None,
+            file_view_source: false,
+            file_word_wrap: false,
+            file_open_menu: false,
+            file_tree,
             git_task: None,
             pinned_apps_cache: Vec::new(),
             pinned_apps_project: None,
@@ -246,10 +277,6 @@ impl AgentRightPane {
 
     pub(super) fn is_diff_loading(&self) -> bool {
         self.diff_loading || self.diff_task.is_some()
-    }
-
-    pub(super) fn is_file_loading(&self) -> bool {
-        self.file_loading || self.file_task.is_some()
     }
 
     pub(super) fn is_git_refreshing(&self) -> bool {
@@ -292,6 +319,8 @@ impl Render for AgentRightPane {
             Vec::new()
         };
         if lens == RightPaneLens::File {
+            let st = self.state.clone();
+            self.file_tree.sync_for_active_project(&st, cx);
             self.sync_active_file(cx);
         }
         if lens == RightPaneLens::NewTab {
@@ -356,7 +385,10 @@ impl Render for AgentRightPane {
             .relative()
             .text_color(palette.text_primary)
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
-                if ev.keystroke.key == "escape" && this.open_popover.take().is_some() {
+                if ev.keystroke.key == "escape"
+                    && (this.open_popover.take().is_some()
+                        || std::mem::take(&mut this.file_open_menu))
+                {
                     cx.stop_propagation();
                     cx.notify();
                 }

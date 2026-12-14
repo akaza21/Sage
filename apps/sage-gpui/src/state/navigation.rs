@@ -240,6 +240,19 @@ impl WorkbenchState {
         self.open_right_pane_lens(RightPaneLens::File, cx);
     }
 
+    /// Opens a file according to the current window mode (`F1`): in Agent mode opens as a right-pane
+    /// tab next to the chat; in Editor mode opens as an Editor tab.
+    pub fn open_file_for_current_mode(&mut self, resource: ResourceRef, cx: &mut Context<Self>) {
+        match self.window_mode {
+            sage_domain::chat::WorkbenchWindowMode::Agent => {
+                self.peek_file_in_right_pane(resource, cx);
+            }
+            sage_domain::chat::WorkbenchWindowMode::Editor => {
+                self.open_file_tab(resource, cx);
+            }
+        }
+    }
+
     pub fn push_toast(&mut self, message: impl Into<String>, is_error: bool) {
         let id = self.next_toast_id;
         self.next_toast_id += 1;

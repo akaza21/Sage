@@ -104,7 +104,8 @@ fn tab_spec_for_lens(
         RightPaneLens::Changes => "Changes".to_owned(),
         RightPaneLens::File => file_name
             .map(str::trim)
-            .filter(|s| !s.is_empty())?
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Open file")
             .to_owned(),
         RightPaneLens::Preview => preview_title
             .map(str::trim)

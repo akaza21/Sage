@@ -1,13 +1,14 @@
 //! Background Quick Open workspace index with cancellation on reopen/close.
 
 use gpui::{Context, Entity, IntoElement, ParentElement as _, Styled as _, Task, div, px};
-use gpui_component::{IconName, v_flex};
+use gpui_component::v_flex;
 use sage_domain::project::WorkspaceEntry;
 
+use crate::file_icons::render_file_icon;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
-use super::overlay_parts::{empty_hint, palette_row};
+use super::overlay_parts::{empty_hint, palette_row_with_icon};
 use super::overlays::OverlayHost;
 
 pub(super) struct QuickOpenState {
@@ -116,9 +117,9 @@ impl QuickOpenState {
             .gap(px(2.0))
             .children(filtered.into_iter().enumerate().map(|(ix, entry)| {
                 let (resource, st) = (entry.resource.clone(), state.clone());
-                palette_row(
+                palette_row_with_icon(
                     ("quick-open-row", ix),
-                    IconName::File,
+                    render_file_icon(&entry.resource.relative_path, 14.0, &palette),
                     entry.name.clone(),
                     entry.resource.relative_path.clone(),
                     ix == 0,
@@ -127,7 +128,7 @@ impl QuickOpenState {
                         let res = resource.clone();
                         st.update(cx, |s, cx| {
                             s.overlay = None;
-                            s.open_file_tab(res, cx);
+                            s.open_file_for_current_mode(res, cx);
                         });
                     },
                 )

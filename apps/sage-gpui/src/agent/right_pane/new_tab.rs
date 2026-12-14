@@ -1,24 +1,52 @@
-//! New tab launcher (`R07`): live URL bar, Tools grid, real Pinned Apps, and Active chats.
+//! New tab launcher (`F2`, `F5`): "Search files or enter a URL" box, "Open" equal-size tiles
+//! with small top-left glyph and label below, Pinned Apps, and Active chats.
 
 use std::time::Duration;
 
 use gpui::{
     AnyElement, Context, Div, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 use gpui_component::input::Input;
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 
 use crate::browser::BrowserPane;
-use crate::state::{ActiveOverlay, EditorTabKind, RightPaneLens, WorkbenchState};
+use crate::file_icons::render_file_icon;
+use crate::state::{RightPaneLens, WorkbenchState};
 use crate::theme::SagePalette;
 
-use super::AgentRightPane;
-use super::changes::{collect_changes, total_stats};
 use super::new_tab_lists::{render_active_chats, render_pinned_apps};
+use super::{AgentRightPane, split_path};
 
 const BROWSER_IDLE_SLEEP_SECS: u64 = 60;
+
+fn looks_like_url(raw: &str) -> bool {
+    let s = raw.trim();
+    if s.is_empty() || s.contains(' ') {
+        return false;
+    }
+    let lower = s.to_ascii_lowercase();
+    if lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("localhost:")
+        || lower == "localhost"
+        || lower.starts_with("127.0.0.1")
+    {
+        return true;
+    }
+    if s.contains('/') || s.contains('\\') {
+        return false;
+    }
+    if let Some((_, tld)) = s.rsplit_once('.') {
+        matches!(
+            tld.to_ascii_lowercase().as_str(),
+            "com" | "org" | "net" | "io" | "dev" | "app" | "ai" | "co" | "edu" | "gov" | "local"
+        )
+    } else {
+        false
+    }
+}
 
 impl AgentRightPane {
     pub(super) fn cancel_browser_idle_sleep(&mut self) {
@@ -64,13 +92,29 @@ impl AgentRightPane {
     }
 
     pub(super) fn submit_new_tab_url(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let url = self.new_tab_url_input.read(cx).value().trim().to_owned();
-        if url.is_empty() {
+        let query = self.new_tab_url_input.read(cx).value().trim().to_owned();
+        if query.is_empty() {
             return;
+        }
+        if !looks_like_url(&query) {
+            let lower = query.to_lowercase();
+            if let Some(entry) = self
+                .file_tree
+                .flat_index
+                .iter()
+                .find(|e| e.resource.relative_path.to_lowercase().contains(&lower))
+            {
+                let res = entry.resource.clone();
+                self.new_tab_url_input
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                self.state
+                    .update(cx, |s, cx| s.peek_file_in_right_pane(res, cx));
+                return;
+            }
         }
         self.new_tab_url_input
             .update(cx, |input, cx| input.set_value("", window, cx));
-        self.open_preview_url(url, window, cx);
+        self.open_preview_url(query, window, cx);
     }
 
     pub(super) fn open_preview_url(
@@ -94,99 +138,76 @@ pub(super) fn render_new_tab(
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
-    let changes = collect_changes(s, pane.scope);
-    let (adds, dels) = total_stats(&changes);
-    let art_count = pane.resolved_artifacts_count(s);
-    let first_res = changes.first().map(|c| c.resource.clone());
+    let query = pane
+        .new_tab_url_input
+        .read(cx)
+        .value()
+        .trim()
+        .to_lowercase();
     let pinned_apps = &pane.pinned_apps_cache;
 
-    let browser_sub = if pinned_apps.is_empty() {
-        "Open preview".to_owned()
-    } else {
-        format!("{} pinned", pinned_apps.len())
-    };
-    let art_sub = match art_count {
-        0 => "No artifacts yet".to_owned(),
-        1 => "1 item".to_owned(),
-        n => format!("{n} items"),
-    };
-
     let st_files = pane.state.clone();
+    let ent_files = cx.entity();
     let st_term = pane.state.clone();
     let term_dock = pane.terminal_dock.clone();
-    let open_files_count = s
-        .editor_tabs
-        .iter()
-        .filter(|t| matches!(t.kind, EditorTabKind::File { .. }))
-        .count();
+
     let row1 = h_flex()
-        .gap(px(8.0))
-        .child(lens_tile(
-            "rp-nt-changes",
-            IconName::Replace,
-            ("Changes", format!("+{adds} −{dels}")),
-            RightPaneLens::Changes,
-            &pane.state,
-            p,
-        ))
+        .gap(px(10.0))
         .child(
-            tool_tile(
-                "rp-nt-files",
-                IconName::File,
-                "Files",
-                format!("{open_files_count} open"),
-                p,
-            )
-            .on_click(move |_, _, cx| {
-                let fallback = first_res.clone();
+            open_tile("rp-nt-term", IconName::SquareTerminal, "Terminal", p).on_click(
+                move |_, _, cx| {
+                    term_dock.update(cx, |d, cx| d.open_or_spawn_tab(true, cx));
+                    st_term.update(cx, |s, cx| {
+                        s.open_right_pane_lens(RightPaneLens::Terminal, cx);
+                    });
+                },
+            ),
+        )
+        .child(
+            open_tile("rp-nt-files", IconName::FolderOpen, "Files", p).on_click(move |_, _, cx| {
+                ent_files.update(cx, |this, cx| {
+                    this.file_tree.open = true;
+                    let st = this.state.clone();
+                    this.file_tree.sync_for_active_project(&st, cx);
+                });
                 st_files.update(cx, |s, cx| {
-                    if s.right_pane_file.is_some() {
-                        s.open_right_pane_lens(RightPaneLens::File, cx);
-                    } else if let Some(r) = fallback {
-                        s.peek_file_in_right_pane(r, cx);
-                    } else {
-                        s.overlay = Some(ActiveOverlay::QuickOpen);
-                        cx.notify();
-                    }
+                    s.open_right_pane_lens(RightPaneLens::File, cx);
                 });
             }),
         )
-        .child(
-            tool_tile(
-                "rp-nt-term",
-                IconName::SquareTerminal,
-                "Terminal",
-                "Ctrl+J".to_owned(),
-                p,
-            )
-            .on_click(move |_, _, cx| {
-                term_dock.update(cx, |d, cx| d.open_or_spawn_tab(true, cx));
-                st_term.update(cx, |s, cx| {
-                    s.open_right_pane_lens(RightPaneLens::Terminal, cx);
-                });
-            }),
-        );
-
-    let row2 = h_flex()
-        .gap(px(8.0))
         .child(lens_tile(
-            "rp-nt-art",
-            IconName::LayoutDashboard,
-            ("Artifacts", art_sub),
-            RightPaneLens::Artifacts,
+            "rp-nt-changes",
+            IconName::Replace,
+            "Changes",
+            RightPaneLens::Changes,
             &pane.state,
             p,
         ))
         .child(lens_tile(
             "rp-nt-browser",
             IconName::Globe,
-            ("Browser tab", browser_sub),
+            "Browser",
             RightPaneLens::Preview,
             &pane.state,
             p,
+        ));
+
+    let row2 = h_flex()
+        .gap(px(10.0))
+        .child(lens_tile(
+            "rp-nt-art",
+            IconName::LayoutDashboard,
+            "Artifacts",
+            RightPaneLens::Artifacts,
+            &pane.state,
+            p,
         ))
+        .child(div().flex_1().min_w_0())
+        .child(div().flex_1().min_w_0())
         .child(div().flex_1().min_w_0());
 
+    let search_hits = (!query.is_empty() && !looks_like_url(&query))
+        .then(|| render_new_tab_file_matches(pane, &query, p));
     let pinned_section = render_pinned_apps(pinned_apps, p, cx);
     let chats = render_active_chats(pane, s, p);
 
@@ -194,52 +215,72 @@ pub(super) fn render_new_tab(
         .id("rp-newtab-scroll")
         .flex_1()
         .min_h_0()
-        .p(px(22.0))
-        .gap(px(20.0))
+        .px(px(24.0))
+        .py(px(28.0))
+        .gap(px(22.0))
         .overflow_y_scrollbar()
         .child(
-            h_flex()
-                .h(px(36.0))
-                .px(px(10.0))
+            v_flex()
+                .w_full()
+                .max_w(px(560.0))
+                .mx_auto()
                 .gap(px(8.0))
-                .rounded(px(8.0))
-                .bg(p.composer)
-                .border_1()
-                .border_color(p.hairline_strong)
-                .items_center()
                 .child(
-                    Icon::new(IconName::Globe)
-                        .size(px(14.0))
-                        .flex_shrink_0()
-                        .text_color(p.text_muted),
+                    h_flex()
+                        .h(px(40.0))
+                        .px(px(14.0))
+                        .gap(px(8.0))
+                        .rounded(px(999.0))
+                        .bg(p.composer)
+                        .border_1()
+                        .border_color(p.hairline_strong)
+                        .items_center()
+                        .child(
+                            Icon::new(IconName::Search)
+                                .size(px(14.0))
+                                .flex_shrink_0()
+                                .text_color(p.text_muted),
+                        )
+                        .child(
+                            div().flex_1().min_w_0().child(
+                                Input::new(&pane.new_tab_url_input)
+                                    .small()
+                                    .appearance(false)
+                                    .bordered(false)
+                                    .text_size(px(13.0))
+                                    .p_0(),
+                            ),
+                        ),
                 )
-                .child(
-                    div().flex_1().min_w_0().child(
-                        Input::new(&pane.new_tab_url_input)
-                            .small()
-                            .appearance(false)
-                            .bordered(false)
-                            .text_size(px(13.0))
-                            .p_0(),
-                    ),
-                ),
+                .when_some(search_hits, |d, hits| d.child(hits)),
         )
         .child(
             v_flex()
-                .gap(px(8.0))
-                .child(section_label("Tools", p))
+                .w_full()
+                .max_w(px(560.0))
+                .mx_auto()
+                .gap(px(10.0))
+                .child(section_label("Open", p))
                 .child(row1)
                 .child(row2),
         )
-        .child(
-            v_flex()
-                .gap(px(6.0))
-                .child(section_label("Pinned Apps", p))
-                .child(pinned_section),
-        )
+        .when(!pinned_apps.is_empty(), |d| {
+            d.child(
+                v_flex()
+                    .w_full()
+                    .max_w(px(560.0))
+                    .mx_auto()
+                    .gap(px(6.0))
+                    .child(section_label("Pinned Apps", p))
+                    .child(pinned_section),
+            )
+        })
         .when_some(chats, |d, list| {
             d.child(
                 v_flex()
+                    .w_full()
+                    .max_w(px(560.0))
+                    .mx_auto()
                     .gap(px(6.0))
                     .child(section_label("Active chats", p))
                     .child(list),
@@ -248,64 +289,117 @@ pub(super) fn render_new_tab(
         .into_any_element()
 }
 
+fn render_new_tab_file_matches(pane: &AgentRightPane, query: &str, p: &SagePalette) -> AnyElement {
+    let matches: Vec<_> = pane
+        .file_tree
+        .flat_index
+        .iter()
+        .filter(|e| e.resource.relative_path.to_lowercase().contains(query))
+        .take(8)
+        .collect();
+    if matches.is_empty() {
+        return div().into_any_element();
+    }
+    let hover = p.row_hover;
+    let mut box_el = v_flex()
+        .p(px(6.0))
+        .gap(px(2.0))
+        .rounded(px(10.0))
+        .bg(p.popover)
+        .border_1()
+        .border_color(p.hairline);
+    for (idx, entry) in matches.into_iter().enumerate() {
+        let res = entry.resource.clone();
+        let st = pane.state.clone();
+        let (name, dir) = split_path(&entry.resource.relative_path);
+        box_el = box_el.child(
+            h_flex()
+                .id(SharedString::from(format!("rp-nt-hit-{idx}")))
+                .h(px(30.0))
+                .px(px(8.0))
+                .gap(px(8.0))
+                .rounded(px(6.0))
+                .items_center()
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .on_click(move |_, _, cx| {
+                    let r = res.clone();
+                    st.update(cx, |s, cx| s.peek_file_in_right_pane(r, cx));
+                })
+                .child(render_file_icon(&entry.resource.relative_path, 13.0, p))
+                .child(
+                    div()
+                        .text_size(px(12.5))
+                        .text_color(p.text_primary)
+                        .truncate()
+                        .child(name.to_owned()),
+                )
+                .when(!dir.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(11.0))
+                            .text_color(p.text_muted)
+                            .child(dir.to_owned()),
+                    )
+                }),
+        );
+    }
+    box_el.into_any_element()
+}
+
 fn lens_tile(
     id: &'static str,
     icon: IconName,
-    (label, sub): (&'static str, String),
+    label: &'static str,
     lens: RightPaneLens,
     state: &Entity<WorkbenchState>,
     p: &SagePalette,
 ) -> Stateful<Div> {
     let st = state.clone();
-    tool_tile(id, icon, label, sub, p).on_click(move |_, _, cx| {
+    open_tile(id, icon, label, p).on_click(move |_, _, cx| {
         st.update(cx, |s, cx| {
             s.open_right_pane_lens(lens, cx);
         });
     })
 }
 
-fn tool_tile(
+fn open_tile(
     id: &'static str,
     icon: IconName,
     label: &'static str,
-    sub: String,
     p: &SagePalette,
 ) -> Stateful<Div> {
     v_flex()
         .id(id)
         .flex_1()
         .min_w_0()
-        .h(px(84.0))
-        .px(px(12.0))
-        .gap(px(4.0))
-        .justify_center()
-        .rounded(px(10.0))
+        .h(px(82.0))
+        .p(px(14.0))
+        .justify_between()
+        .rounded(px(12.0))
         .bg(p.subcard)
         .border_1()
         .border_color(p.hairline)
         .cursor_pointer()
         .hover(|h| h.bg(p.row_hover))
-        .child(Icon::new(icon).size(px(18.0)).text_color(p.text_body))
+        .child(Icon::new(icon).size(px(16.0)).text_color(p.text_secondary))
         .child(
             div()
                 .text_size(px(12.5))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(p.text_body)
-                .child(label),
-        )
-        .child(
-            div()
-                .text_size(px(11.0))
-                .text_color(p.text_muted)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(p.text_primary)
                 .truncate()
-                .child(sub),
+                .child(label),
         )
 }
 
 fn section_label(label: &'static str, p: &SagePalette) -> impl IntoElement {
     div()
-        .text_size(px(11.5))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(p.text_muted)
+        .text_size(px(12.5))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(p.text_secondary)
         .child(label)
 }

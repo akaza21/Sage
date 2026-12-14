@@ -11,6 +11,7 @@ use gpui::{
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Icon, IconName, Sizable as _, h_flex};
 
+use crate::file_icons::render_file_icon;
 use crate::state::{RightPaneLens, WorkbenchState};
 use crate::theme::SagePalette;
 
@@ -103,7 +104,10 @@ pub(super) fn render_tab_strip(
                 ));
             }
         } else {
-            tabs = tabs.child(render_tab_pill(pane, spec, p, cx));
+            let file_path = (spec.lens == RightPaneLens::File)
+                .then(|| s.right_pane_file.as_ref().map(|r| r.relative_path.as_str()))
+                .flatten();
+            tabs = tabs.child(render_tab_pill(pane, spec, file_path, p, cx));
         }
     }
     tabs = tabs.child(new_btn);
@@ -175,6 +179,7 @@ pub(super) fn render_tab_strip(
 fn render_tab_pill(
     pane: &AgentRightPane,
     spec: RightPaneTabSpec,
+    file_path: Option<&str>,
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
 ) -> impl IntoElement {
@@ -186,6 +191,17 @@ fn render_tab_pill(
     let fg = if on { p.text_primary } else { p.text_muted };
     let tag = format!("rp-tab-{lens:?}");
     let group_name = SharedString::from(format!("grp-{tag}"));
+    let leading_icon = match (lens, file_path) {
+        (RightPaneLens::File, Some(path)) => render_file_icon(path, 13.0, p),
+        (RightPaneLens::File, None) => Icon::new(IconName::FolderOpen)
+            .size(px(13.0))
+            .text_color(fg)
+            .into_any_element(),
+        _ => Icon::new(icon_for_lens(lens))
+            .size(px(13.0))
+            .text_color(fg)
+            .into_any_element(),
+    };
 
     h_flex()
         .id(SharedString::from(tag.clone()))
@@ -211,7 +227,7 @@ fn render_tab_pill(
                 cx.notify();
             });
         })
-        .child(Icon::new(icon_for_lens(lens)).size(px(13.0)).text_color(fg))
+        .child(leading_icon)
         .child(
             div()
                 .max_w(px(108.0))

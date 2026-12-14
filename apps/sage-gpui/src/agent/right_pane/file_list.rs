@@ -8,6 +8,7 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{h_flex, v_flex};
 use sage_domain::repository::FileChange;
 
+use crate::file_icons::render_file_icon;
 use crate::theme::SagePalette;
 
 use super::{AgentRightPane, split_path};
@@ -53,6 +54,7 @@ pub(super) fn render_file_list(
                         cx.notify();
                     });
                 })
+                .child(render_file_icon(&ch.resource.relative_path, 13.0, p))
                 .child(
                     div()
                         .size(px(16.0))

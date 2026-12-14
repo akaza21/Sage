@@ -181,3 +181,70 @@ fn t3_t5_mouse_wheel_forwarding_and_multiline_paste_guard() {
     assert!(!needs_multiline_paste_guard("echo a\necho b", true));
     assert!(!needs_multiline_paste_guard("echo single", false));
 }
+
+#[test]
+fn f2_f4_file_type_icons_and_open_file_tab_contract() {
+    use sage_gpui::agent::artifact_surface::build_right_pane_tabs;
+    use sage_gpui::file_icons::{FileIconGlyph, file_icon_spec};
+    use sage_gpui::state::RightPaneLens;
+    use sage_gpui::theme::SagePalette;
+
+    let dark = SagePalette::dark();
+    assert_eq!(
+        file_icon_spec("docs/README.md", &dark).glyph,
+        FileIconGlyph::MarkdownBadge
+    );
+    assert_eq!(
+        file_icon_spec("scripts/build.sh", &dark).glyph,
+        FileIconGlyph::ShellBadge
+    );
+    assert_eq!(
+        file_icon_spec("scripts/run.ps1", &dark).glyph,
+        FileIconGlyph::ShellBadge
+    );
+    for (path, expected_label) in [
+        ("src/main.rs", "rust"),
+        ("web/app.tsx", "typescript"),
+        ("web/index.js", "javascript"),
+        ("package.json", "json"),
+        ("Cargo.toml", "config"),
+        ("ci.yaml", "config"),
+        ("tool.py", "python"),
+        ("main.go", "go"),
+        ("index.html", "html"),
+        ("styles.css", "css"),
+        ("logo.svg", "image"),
+        ("shot.png", "image"),
+        ("Cargo.lock", "lock"),
+        ("notes.txt", "text"),
+        ("README", "file"),
+    ] {
+        assert_eq!(
+            file_icon_spec(path, &dark).label,
+            expected_label,
+            "path {path}"
+        );
+    }
+
+    // F2: Opening Files tab before picking a file renders "Open file" tab pill.
+    let empty_file_tabs = build_right_pane_tabs(
+        &[RightPaneLens::File],
+        RightPaneLens::File,
+        None,
+        None,
+        false,
+    );
+    assert_eq!(empty_file_tabs.len(), 1);
+    assert_eq!(empty_file_tabs[0].label, "Open file");
+    assert!(empty_file_tabs[0].active);
+
+    // Selecting a file updates the tab pill label to the file name.
+    let named_file_tabs = build_right_pane_tabs(
+        &[RightPaneLens::File],
+        RightPaneLens::File,
+        Some("README.md"),
+        None,
+        false,
+    );
+    assert_eq!(named_file_tabs[0].label, "README.md");
+}

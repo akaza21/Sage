@@ -1,19 +1,36 @@
-//! Virtualized read-only file peek (`R06`) for Agent Mode right pane.
+//! File preview tab chrome bar and body dispatch (`F2`, `F3`).
 
 use gpui::{
-    AnyElement, ClipboardItem, Context, ImageSource, InteractiveElement, IntoElement, ObjectFit,
-    ParentElement, StatefulInteractiveElement, Styled, div, img, prelude::*, px, uniform_list,
+    AnyElement, ClipboardItem, Context, IntoElement, ParentElement, Styled, div, prelude::*, px,
 };
-use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{ActiveTheme as _, Icon, IconName, h_flex, v_flex};
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 use sage_domain::resource::ResourceRef;
 
-use crate::editor::image_tab::{
-    format_byte_size, image_format_for_path, image_format_label, render_checkerboard_backdrop,
-};
+use crate::editor::image_tab::image_format_for_path;
+use crate::file_icons::render_file_icon;
 use crate::theme::SagePalette;
 
-use super::{AgentRightPane, FilePeekContent, LoadedImagePeek, empty_state, icon_btn, notice_row};
+use super::file_peek_body::{
+    render_highlighted_source, render_image_peek, render_markdown_preview,
+    render_unpreviewable_card,
+};
+use super::file_peek_menus::{render_open_file_empty, render_open_menu};
+use super::{AgentRightPane, FilePeekContent, notice_row};
+
+pub(super) fn is_markdown_path(path: &str) -> bool {
+    matches!(
+        path.rsplit_once('.')
+            .map(|(_, ext)| ext.to_ascii_lowercase())
+            .as_deref(),
+        Some("md" | "markdown" | "mdx")
+    )
+}
+
+pub(super) fn is_svg_path(path: &str) -> bool {
+    path.rsplit_once('.')
+        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("svg"))
+}
 
 pub(super) fn render_file_peek(
     pane: &AgentRightPane,
@@ -21,158 +38,248 @@ pub(super) fn render_file_peek(
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
-    let Some(res) = resource else {
-        return empty_state(IconName::File, "Select a file to preview read-only.", p)
-            .into_any_element();
+    let tree_el = pane
+        .file_tree
+        .open
+        .then(|| pane.file_tree.render(pane, resource, p, cx));
+    let main_area = match resource {
+        Some(res) => render_selected_file(pane, res, p, cx),
+        None => render_open_file_empty(pane, p, cx),
     };
-    let mono = cx.theme().mono_font_family.clone();
-    let path_copy = res.relative_path.clone();
-    let open_res = res.clone();
-    let copy_st = pane.state.clone();
-    let open_st = pane.state.clone();
-    let refreshing = pane.is_file_loading() && pane.file_cache.is_some();
+    h_flex()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .overflow_hidden()
+        .child(main_area)
+        .when_some(tree_el, |row, tree| row.child(tree))
+        .into_any_element()
+}
+
+fn render_selected_file(
+    pane: &AgentRightPane,
+    res: &ResourceRef,
+    p: &SagePalette,
+    cx: &Context<AgentRightPane>,
+) -> AnyElement {
+    let project_name = pane
+        .state
+        .read(cx)
+        .active_project
+        .as_ref()
+        .map(|pr| pr.name.clone())
+        .unwrap_or_default();
+    let breadcrumb = if project_name.is_empty() {
+        res.relative_path.replace('/', " / ")
+    } else {
+        format!("{project_name} / {}", res.relative_path.replace('/', " / "))
+    };
+    let is_md = is_markdown_path(&res.relative_path);
+    let is_svg = is_svg_path(&res.relative_path);
+    let renderable = is_md || is_svg;
     let is_image = image_format_for_path(&res.relative_path).is_some();
+    let viewing_source = pane.file_view_source;
+    let wrapped = pane.file_word_wrap;
+    let tree_open = pane.file_tree.open;
+    let open_menu_visible = pane.file_open_menu;
+
+    let diff_res = res.clone();
+    let diff_st = pane.state.clone();
+    let path_copy = res.relative_path.clone();
+    let copy_st = pane.state.clone();
+    let ent_toggle_src = cx.entity();
+    let ent_toggle_wrap = cx.entity();
+    let ent_open_menu = cx.entity();
+    let ent_tree = cx.entity();
+    let copy_md_text = match pane.file_cache.as_ref().map(|(_, r)| r) {
+        Some(Ok(FilePeekContent::Text { raw, .. })) if is_md && !viewing_source => {
+            Some(raw.clone())
+        }
+        _ => None,
+    };
+    let copy_md_st = pane.state.clone();
+    let show_wrap = (!is_image && (!is_md || viewing_source)) || (is_svg && viewing_source);
 
     let header = h_flex()
         .h(px(40.0))
         .flex_shrink_0()
         .items_center()
+        .justify_between()
         .gap(px(6.0))
-        .pl(px(12.0))
-        .pr(px(8.0))
+        .px(px(10.0))
         .border_b_1()
         .border_color(p.hairline)
         .child(
-            Icon::new(if is_image {
-                IconName::File
-            } else {
-                IconName::FileText
-            })
-            .size(px(13.0))
-            .text_color(p.accent_hover),
+            h_flex().min_w_0().flex_1().items_center().child(
+                h_flex()
+                    .max_w_full()
+                    .h(px(26.0))
+                    .px(px(10.0))
+                    .gap(px(6.0))
+                    .rounded(px(999.0))
+                    .bg(p.subcard)
+                    .border_1()
+                    .border_color(p.hairline)
+                    .items_center()
+                    .child(render_file_icon(&res.relative_path, 13.0, p))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(12.0))
+                            .text_color(p.text_primary)
+                            .child(breadcrumb),
+                    ),
+            ),
         )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .font_family(mono.clone())
-                .text_size(px(11.5))
-                .text_color(p.text_secondary)
-                .child(res.relative_path.clone()),
-        )
-        .when(refreshing, |d| {
-            d.child(
-                div()
-                    .text_size(px(11.0))
-                    .text_color(p.text_muted)
-                    .child("Refreshing…"),
-            )
-        })
         .child(
             h_flex()
-                .h(px(22.0))
-                .px(px(7.0))
-                .gap(px(4.0))
-                .rounded(px(6.0))
-                .bg(p.fill_soft)
                 .items_center()
+                .gap(px(4.0))
+                .flex_shrink_0()
                 .child(
-                    Icon::new(IconName::Info)
-                        .size(px(11.0))
-                        .text_color(p.text_muted),
+                    Button::new("rp-file-show-changes")
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::Replace)
+                        .label("Show changes")
+                        .tooltip("Open per-file Diff tab")
+                        .on_click(move |_, _, cx| {
+                            let r = diff_res.clone();
+                            diff_st.update(cx, |s, cx| s.open_diff_tab(r, cx));
+                        }),
+                )
+                .when(renderable, |bar| {
+                    bar.child(
+                        Button::new("rp-file-toggle-source")
+                            .ghost()
+                            .xsmall()
+                            .label(if viewing_source {
+                                "Preview"
+                            } else {
+                                "View source"
+                            })
+                            .on_click(move |_, _, cx| {
+                                ent_toggle_src.update(cx, |this, cx| {
+                                    this.file_view_source = !this.file_view_source;
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                })
+                .when_some(copy_md_text, |bar, raw| {
+                    bar.child(
+                        Button::new("rp-file-copy-md")
+                            .ghost()
+                            .xsmall()
+                            .compact()
+                            .icon(IconName::Copy)
+                            .tooltip("Copy markdown")
+                            .on_click(move |_, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string((*raw).clone()));
+                                copy_md_st.update(cx, |s, cx| {
+                                    s.push_toast("Copied Markdown.", false);
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                })
+                .when(show_wrap, |bar| {
+                    bar.child(
+                        Button::new("rp-file-wrap-toggle")
+                            .ghost()
+                            .xsmall()
+                            .compact()
+                            .label(if wrapped { "No wrap" } else { "Wrap" })
+                            .tooltip("Toggle line wrapping")
+                            .when(wrapped, |b| b.text_color(p.accent))
+                            .on_click(move |_, _, cx| {
+                                ent_toggle_wrap.update(cx, |this, cx| {
+                                    this.file_word_wrap = !this.file_word_wrap;
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                })
+                .child(
+                    Button::new("rp-file-copy-path")
+                        .ghost()
+                        .xsmall()
+                        .compact()
+                        .icon(IconName::FileText)
+                        .tooltip("Copy relative path")
+                        .on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(path_copy.clone()));
+                            copy_st.update(cx, |s, cx| {
+                                s.push_toast("Copied relative file path.", false);
+                                cx.notify();
+                            });
+                        }),
                 )
                 .child(
-                    div()
-                        .text_size(px(11.0))
-                        .text_color(p.text_muted)
-                        .child("Read-only"),
+                    Button::new("rp-file-open-menu-btn")
+                        .ghost()
+                        .xsmall()
+                        .label("Open ▾")
+                        .tooltip("Open in Editor or externally")
+                        .when(open_menu_visible, |b| b.bg(p.row_selected))
+                        .on_click(move |_, _, cx| {
+                            ent_open_menu.update(cx, |this, cx| {
+                                this.file_open_menu = !this.file_open_menu;
+                                cx.notify();
+                            });
+                        }),
+                )
+                .child(
+                    Button::new("rp-file-tree-toggle")
+                        .ghost()
+                        .xsmall()
+                        .compact()
+                        .icon(IconName::FolderOpen)
+                        .tooltip(if tree_open {
+                            "Hide workspace tree"
+                        } else {
+                            "Show workspace tree"
+                        })
+                        .when(tree_open, |b| b.text_color(p.accent))
+                        .on_click(move |_, _, cx| {
+                            ent_tree.update(cx, |this, cx| {
+                                this.file_tree.open = !this.file_tree.open;
+                                cx.notify();
+                            });
+                        }),
                 ),
-        )
-        .child(
-            icon_btn(
-                "rp-file-copy",
-                IconName::Copy,
-                13.0,
-                p.text_secondary,
-                p.row_hover,
-            )
-            .on_click(move |_, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(path_copy.clone()));
-                copy_st.update(cx, |s, cx| {
-                    s.push_toast("Copied relative file path.", false);
-                    cx.notify();
-                });
-            }),
-        )
-        .child(
-            div()
-                .id("rp-file-open-editor")
-                .h(px(26.0))
-                .px(px(10.0))
-                .rounded(px(7.0))
-                .bg(p.fill_soft)
-                .flex()
-                .items_center()
-                .cursor_pointer()
-                .text_size(px(12.0))
-                .text_color(p.text_primary)
-                .hover(|h| h.bg(p.row_selected))
-                .on_click(move |_, _, cx| {
-                    open_st.update(cx, |s, cx| s.open_file_tab(open_res.clone(), cx));
-                })
-                .child("Open in Editor"),
         );
 
     let body: AnyElement = match pane.file_cache.as_ref().map(|(_, r)| r) {
-        Some(Ok(FilePeekContent::Image(peek))) => render_image_peek(peek, p),
-        Some(Ok(FilePeekContent::Text { lines, max_chars })) => {
-            let line_count = lines.len();
-            let lines_arc = lines.clone();
-            let palette = *p;
-            let mono_row = mono.clone();
-            let min_w = (*max_chars as f32 * 7.2 + 80.0).max(400.0);
-            let list_el = uniform_list("rp-file-peek-list", line_count, move |range, _, _| {
-                range
-                    .map(|idx| {
-                        let line = lines_arc.get(idx).cloned().unwrap_or_default();
-                        h_flex()
-                            .w_full()
-                            .h(px(20.0))
-                            .pr(px(12.0))
-                            .font_family(mono_row.clone())
-                            .text_size(px(11.5))
-                            .line_height(px(20.0))
-                            .child(
-                                div()
-                                    .w(px(42.0))
-                                    .pr(px(12.0))
-                                    .flex_shrink_0()
-                                    .text_right()
-                                    .text_color(palette.text_dim)
-                                    .child((idx + 1).to_string()),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .whitespace_nowrap()
-                                    .text_color(palette.text_body)
-                                    .child(line),
-                            )
-                            .into_any_element()
-                    })
-                    .collect()
-            })
-            .size_full();
-            div()
-                .id("rp-file-peek-hscroll")
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .py(px(6.0))
-                .overflow_x_scrollbar()
-                .child(div().min_w(px(min_w)).w_full().h_full().child(list_el))
-                .into_any_element()
+        Some(Ok(FilePeekContent::Image {
+            peek,
+            svg_lines,
+            svg_max_chars,
+        })) => {
+            if is_svg && viewing_source {
+                if let Some(lines) = svg_lines {
+                    render_highlighted_source(lines.clone(), *svg_max_chars, wrapped, p)
+                } else {
+                    render_image_peek(peek, p)
+                }
+            } else {
+                render_image_peek(peek, p)
+            }
+        }
+        Some(Ok(FilePeekContent::Text {
+            raw,
+            lines,
+            max_chars,
+        })) => {
+            if is_md && !viewing_source {
+                render_markdown_preview(res, raw, pane, p)
+            } else {
+                render_highlighted_source(lines.clone(), *max_chars, wrapped, p)
+            }
+        }
+        Some(Ok(FilePeekContent::Unpreviewable { reason, byte_len })) => {
+            render_unpreviewable_card(res, reason, *byte_len, pane, p)
         }
         Some(Err(err)) => notice_row(&format!("Unable to read file: {err}"), p),
         None => notice_row(
@@ -185,73 +292,16 @@ pub(super) fn render_file_peek(
         ),
     };
 
+    let open_menu = open_menu_visible.then(|| render_open_menu(pane, res, p, cx));
+
     v_flex()
+        .relative()
         .flex_1()
-        .min_h_0()
+        .min_w_0()
+        .h_full()
         .overflow_hidden()
         .child(header)
         .child(body)
-        .into_any_element()
-}
-
-fn render_image_peek(peek: &LoadedImagePeek, p: &SagePalette) -> AnyElement {
-    let palette = *p;
-    let dims = peek.dimensions.map(|(w, h)| format!("{w} × {h}"));
-    let size_txt = format_byte_size(peek.byte_len);
-
-    let viewport = div()
-        .flex_1()
-        .min_h_0()
-        .w_full()
-        .relative()
-        .overflow_hidden()
-        .bg(p.window)
-        .child(render_checkerboard_backdrop(palette))
-        .child(
-            h_flex()
-                .relative()
-                .size_full()
-                .p(px(16.0))
-                .justify_center()
-                .child(
-                    img(ImageSource::Render(peek.image.clone()))
-                        .id("rp-file-peek-img")
-                        .size_full()
-                        .object_fit(ObjectFit::Contain)
-                        .with_fallback(move || {
-                            notice_row("Unable to decode image preview.", &palette)
-                        }),
-                ),
-        );
-
-    let footer = h_flex()
-        .h(px(30.0))
-        .flex_shrink_0()
-        .px(px(12.0))
-        .gap(px(8.0))
-        .bg(p.subcard)
-        .border_t_1()
-        .border_color(p.hairline)
-        .child(
-            div()
-                .px(px(6.0))
-                .py(px(1.0))
-                .rounded(px(4.0))
-                .bg(p.row_selected)
-                .text_size(px(10.5))
-                .text_color(p.text_secondary)
-                .child(image_format_label(peek.format)),
-        )
-        .when_some(dims, |d, txt| {
-            d.child(div().text_xs().text_color(p.text_muted).child(txt))
-        })
-        .child(div().text_xs().text_color(p.text_muted).child(size_txt));
-
-    v_flex()
-        .flex_1()
-        .min_h_0()
-        .overflow_hidden()
-        .child(viewport)
-        .child(footer)
+        .when_some(open_menu, |d, menu| d.child(menu))
         .into_any_element()
 }

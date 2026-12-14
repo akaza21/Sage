@@ -328,22 +328,6 @@ impl AgentRightPane {
             .unwrap_or_default()
     }
 
-    pub(super) fn resolved_artifacts_count(&self, s: &WorkbenchState) -> usize {
-        let (pid, cid) = (
-            s.active_project.as_ref().map(|p| p.id.as_str()),
-            s.active_chat_id.as_deref(),
-        );
-        if let (Some(pid), Some(cid)) = (pid, cid)
-            && self.db_artifacts.matches_chat(pid, cid)
-            && !self.db_artifacts.db_artifacts.is_empty()
-        {
-            return self.db_artifacts.db_artifacts.len();
-        }
-        cid.and_then(|id| s.chat_pages.get(id))
-            .map(collect_artifacts)
-            .map_or(0, |a| a.len())
-    }
-
     /// Applies any queued `PendingArtifactFocus` (from `DiagramCanvas` `Open in Artifacts`).
     pub(super) fn consume_pending_artifact_focus(
         &mut self,

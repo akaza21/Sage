@@ -12,6 +12,7 @@ use sage_domain::resource::ResourceRef;
 
 use super::ChatPane;
 use super::items::subcard_box;
+use crate::file_icons::render_file_icon;
 use crate::state::{RightPaneLens, WorkbenchState};
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 
@@ -192,9 +193,10 @@ fn render_file_edit_row(
         })
         .on_click(move |_, _, cx| {
             if let Some(res) = review_res.clone() {
-                review_st.update(cx, |s, cx| s.enter_editor_review_for_file(res, cx));
+                review_st.update(cx, |s, cx| s.peek_file_in_right_pane(res, cx));
             }
         })
+        .child(render_file_icon(&path_text, 13.0, palette))
         .child(
             div()
                 .text_size(px(11.0))

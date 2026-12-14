@@ -10,6 +10,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_domain::project::WorkspaceEntry;
 use sage_domain::resource::ResourceRef;
 
+use crate::file_icons::render_file_icon;
 use crate::state::{WorkbenchState, prompt_open_project_folder};
 use crate::theme::SagePalette;
 
@@ -132,10 +133,10 @@ pub(super) fn render_tree_row(
     let is_dir = row.entry.kind == "directory";
     let is_active = !is_dir && active_res == Some(&row.entry.resource);
     let is_selected = selected_res == Some(&row.entry.resource);
-    let icon = match (is_dir, row.expanded) {
-        (true, true) => IconName::FolderOpen,
-        (true, false) => IconName::Folder,
-        (false, _) => IconName::FileText,
+    let dir_icon = if row.expanded {
+        IconName::FolderOpen
+    } else {
+        IconName::Folder
     };
     let resource = row.entry.resource.clone();
     let res_ren = row.entry.resource.clone();
@@ -153,10 +154,13 @@ pub(super) fn render_tree_row(
     } else {
         IconName::ChevronRight
     };
-    let icon_color = if is_dir {
-        palette.accent_text
+    let leading_icon: AnyElement = if is_dir {
+        Icon::new(dir_icon)
+            .xsmall()
+            .text_color(palette.accent_text)
+            .into_any_element()
     } else {
-        palette.text_muted
+        render_file_icon(&row.entry.resource.relative_path, 13.0, &palette)
     };
     h_flex()
         .id(("explorer-row", idx))
@@ -188,7 +192,7 @@ pub(super) fn render_tree_row(
         .when(is_dir, |this| {
             this.child(Icon::new(chevron).xsmall().text_color(palette.text_muted))
         })
-        .child(Icon::new(icon).xsmall().text_color(icon_color))
+        .child(leading_icon)
         .child(
             div()
                 .flex_1()
