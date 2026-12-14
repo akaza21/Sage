@@ -262,16 +262,16 @@ pub(super) fn render_done_footer(
                                                 .text_color(palette.text_secondary)
                                                 .child(row.title.clone()),
                                         )
-                                        .when(!row.age.is_empty(), |r| {
-                                            r.child(
-                                                div()
-                                                    .flex_shrink_0()
-                                                    .text_size(px(10.5))
-                                                    .text_color(palette.text_dim)
-                                                    .when(is_hovered, |a| a.opacity(0.0))
-                                                    .child(row.age.clone()),
-                                            )
-                                        }),
+                                        .child(
+                                            h_flex()
+                                                .flex_shrink_0()
+                                                .min_w(px(22.0))
+                                                .justify_end()
+                                                .text_size(px(10.5))
+                                                .text_color(palette.text_dim)
+                                                .when(is_hovered, |a| a.opacity(0.0))
+                                                .child(row.age.clone()),
+                                        ),
                                 )
                                 .when(
                                     !meta_line.is_empty()
@@ -340,11 +340,14 @@ pub(super) fn render_done_footer(
                         )
                         .when(is_hovered, |r| {
                             r.child(
-                                div()
+                                h_flex()
                                     .absolute()
                                     .top(px(3.0))
-                                    .right(px(4.0))
-                                    .rounded(px(6.0))
+                                    .right(px(6.0))
+                                    .size(px(20.0))
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(px(5.0))
                                     .bg(if is_active {
                                         palette.row_selected
                                     } else {
@@ -358,7 +361,8 @@ pub(super) fn render_done_footer(
                                         .ghost()
                                         .xsmall()
                                         .compact()
-                                        .label("Reopen")
+                                        .icon(IconName::Undo2)
+                                        .tooltip("Reopen chat")
                                         .on_click(
                                             move |_, _, cx| {
                                                 cx.stop_propagation();

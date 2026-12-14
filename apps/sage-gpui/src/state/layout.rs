@@ -8,7 +8,7 @@ use sage_domain::chat::{
 
 use super::WorkbenchState;
 
-const AGENT_RIGHT_PANE_MIN_PX: f32 = 280.0;
+pub const AGENT_RIGHT_PANE_MIN_PX: f32 = 280.0;
 const AGENT_RIGHT_PANE_MAX_PX: f32 = 1200.0;
 const AGENT_RIGHT_PANE_DEFAULT_CAP_PX: f32 = 1046.0;
 const ICON_RAIL_PX: f32 = 48.0;
@@ -18,6 +18,9 @@ pub const AGENT_SPLIT_CENTER_MIN_PX: f32 = AGENT_SPLIT_CHAT_MIN_PX * 2.0;
 const RIGHT_INLINE_MIN_PX: f32 = 360.0;
 const RIGHT_DRAWER_MIN_PX: f32 = 420.0;
 const RIGHT_DRAWER_MAX_PX: f32 = 560.0;
+/// Bottom clearance reserved when the Agent right pane opens as a `FloatingDrawer` over split
+/// chats so the right chat's composer input and controls remain uncovered and usable (`S-90`).
+pub const FLOATING_DRAWER_COMPOSER_CLEARANCE_PX: f32 = 152.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum AgentRightPaneMode {
@@ -54,9 +57,14 @@ pub fn resolve_agent_right_pane_mode(
     };
     let splitters = if has_split { 3.0 } else { 2.0 };
     let available_for_right = viewport_w - sidebar_w - 8.0 - splitter_w * splitters - center_min;
-    if viewport_w >= 1080.0 && available_for_right >= RIGHT_INLINE_MIN_PX {
+    let inline_min = if has_split {
+        AGENT_RIGHT_PANE_MIN_PX
+    } else {
+        RIGHT_INLINE_MIN_PX
+    };
+    if viewport_w >= 1080.0 && available_for_right >= inline_min {
         return AgentRightPaneMode::Inline {
-            width: preferred_right_w.clamp(RIGHT_INLINE_MIN_PX, available_for_right),
+            width: preferred_right_w.clamp(inline_min, available_for_right),
         };
     }
     let max_sheet = (viewport_w - ICON_RAIL_PX - 20.0).max(280.0);

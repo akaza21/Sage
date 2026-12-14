@@ -19,17 +19,15 @@ use sage_db::chat_search_index::IndexedChatItem;
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_domain::harness::{HarnessBrand, HarnessDefinition, HarnessTransport, ModelOption};
 use sage_domain::project::{AgentRailChat, ProjectListItem};
-use sage_gpui::agent::{
-    AgentRightPaneMode, InboxStatusBucket, classify_chat_bucket, is_empty_unsent_draft,
-    resolve_agent_right_pane_mode,
-};
+use sage_gpui::agent::{InboxStatusBucket, classify_chat_bucket, is_empty_unsent_draft};
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::shell::{
     CommandId, chat_search_empty_label, clean_search_snippet_markdown, display_chat_title,
     filter_commands, find_case_insensitive_match_ranges, search_chats_full_text,
 };
 use sage_gpui::state::{
-    ActiveOverlay, SidebarRailTab, WorkbenchState, resolve_default_agent_harness,
+    ActiveOverlay, AgentRightPaneMode, SidebarRailTab, WorkbenchState,
+    resolve_agent_right_pane_mode, resolve_default_agent_harness,
     resolve_default_model_for_harness,
 };
 use sage_ui_model::{ChatRailStatusViewModel, RailAttention, RailSessionStatus};
@@ -154,7 +152,12 @@ fn display_title_inbox_buckets_layout_and_palette_contracts() {
     ));
     assert!(matches!(
         resolve_agent_right_pane_mode(1920.0, 290.0, 6.0, true, false, true, 900.0),
-        AgentRightPaneMode::Inline { width } if width >= 360.0 && (1920.0 - 290.0 - 8.0 - 18.0 - width) >= 840.0
+        AgentRightPaneMode::Inline { width } if width >= 280.0 && (1920.0 - 290.0 - 8.0 - 18.0 - width) >= 840.0
+    ));
+    // S-90: At ~1450px with split chats, shrink right pane inline down to 280px before overlaying.
+    assert!(matches!(
+        resolve_agent_right_pane_mode(1450.0, 248.0, 6.0, true, false, true, 440.0),
+        AgentRightPaneMode::Inline { width } if (280.0..=360.0).contains(&width)
     ));
     assert!(matches!(
         resolve_agent_right_pane_mode(1280.0, 290.0, 6.0, true, false, true, 400.0),

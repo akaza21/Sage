@@ -24,15 +24,14 @@ use sage_acp_protocol::lifecycle::TurnState;
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_store::{AcpChatPage, TurnProjection};
 use sage_domain::harness::{HarnessBrand, HarnessDefinition, HarnessTransport};
-use sage_gpui::agent::{EarlierTurnsState, MAX_EARLIER_WINDOW_PAGES};
+use sage_gpui::agent::chat_pane::earlier_turns::{EarlierTurnsState, MAX_EARLIER_WINDOW_PAGES};
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::shell::window_placement::{
     DisplayRect, placement_from_window_bounds, resolve_startup_window_placement,
 };
 use sage_gpui::state::WorkbenchState;
 use sage_gpui::terminal::{
-    CAPACITY_IDLE_EVICT_MS, IDLE_BACKGROUND_REAP_MS, MAX_TERMINAL_TABS, TerminalProjectAuthority,
-    TerminalTabRegistry,
+    MAX_TERMINAL_TABS, TerminalCapacityError, TerminalProjectAuthority, TerminalTabRegistry,
 };
 use sage_ui_model::project_chat_page;
 use sage_workbench_store::{NewChatDefaults, WindowPlacement};
@@ -266,50 +265,44 @@ fn s61_sliding_window_loads_past_ten_pages_while_staying_bounded() {
     let reload_cur = window.unloaded_newer_cursors.pop().unwrap();
     let reloaded = make_page(8, Some("cur-9"));
     let reloaded_vm = project_chat_page(&reloaded);
-    window.push_reloaded_newer_page(reload_cur, reloaded, reloaded_vm);
+    window.push_reloaded_newer_page(reload_cur, reloaded, reloaded_vm, true);
     assert_eq!(window.pages.len(), MAX_EARLIER_WINDOW_PAGES);
     let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn s72_terminal_registry_reaps_idle_background_and_evicts_at_global_cap() {
+fn s83_live_quiet_background_terminals_survive_switch_and_cap_only_exited_reaped() {
     let auth = TerminalProjectAuthority::new(Some("proj-a"));
     let mut reg = TerminalTabRegistry::new();
     let scope_a = auth.current_scope().unwrap();
     for _ in 0..4 {
         let p = reg.begin_spawn(&scope_a, None).unwrap();
         reg.complete_spawn(p.tab_id, &scope_a, &auth);
-        reg.record_activity(p.tab_id, 1_000);
     }
     auth.sync_project(Some("proj-b"));
     let scope_b = auth.current_scope().unwrap();
     for _ in 0..4 {
         let p = reg.begin_spawn(&scope_b, None).unwrap();
         reg.complete_spawn(p.tab_id, &scope_b, &auth);
-        reg.record_activity(p.tab_id, 2_000);
     }
     assert_eq!(reg.total_count(), MAX_TERMINAL_TABS);
 
-    // Switch to proj-c: other_project_tabs lists all 8 hidden background tabs.
+    // Switch to proj-c: all 8 live background terminals survive (even when completely quiet)
+    // and are exposed in other_project_tabs so the user chooses what to close at the cap.
     auth.sync_project(Some("proj-c"));
+    assert!(reg.reap_exited_background("proj-c").is_empty());
+    assert_eq!(reg.total_count(), MAX_TERMINAL_TABS);
     assert_eq!(reg.other_project_tabs("proj-c").len(), 8);
-
-    // At t = 2_000 + CAPACITY_IDLE_EVICT_MS, proj-c can automatically evict oldest idle bg tab.
-    let now = 2_000 + CAPACITY_IDLE_EVICT_MS;
-    let evicted = reg.evict_background_for_capacity("proj-c", now);
     assert_eq!(
-        evicted,
-        Some(1),
-        "oldest idle background tab should be evicted"
+        reg.can_spawn_for("proj-c"),
+        Err(TerminalCapacityError::GlobalLimit)
     );
-    assert!(reg.can_spawn_for("proj-c").is_ok());
 
-    // After IDLE_BACKGROUND_REAP_MS, remaining idle background tabs are reaped automatically.
-    let reaped = reg.reap_idle_background(
-        "proj-c",
-        2_000 + IDLE_BACKGROUND_REAP_MS,
-        IDLE_BACKGROUND_REAP_MS,
-    );
-    assert_eq!(reaped.len(), 7);
-    assert_eq!(reg.total_count(), 0);
+    // Only explicitly exited background tabs are reaped; live background tabs remain intact.
+    reg.mark_ended(1);
+    reg.mark_ended(5);
+    let reaped = reg.reap_exited_background("proj-c");
+    assert_eq!(reaped, vec![1, 5]);
+    assert_eq!(reg.total_count(), 6);
+    assert!(reg.can_spawn_for("proj-c").is_ok());
 }

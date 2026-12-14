@@ -13,8 +13,10 @@ use super::ChatPane;
 use super::approval::latest_pending_permission_item;
 use super::approval_card::render_docked_approval_card;
 use super::approval_ui::pending_permission_count;
+use super::earlier_turns::should_reattach_live_for_activity;
 use super::earlier_turns_ui::{
-    render_jump_to_latest_row, render_load_earlier_turns_row, resolve_chronological_turn_media,
+    LoadEarlierRowProps, render_jump_to_latest_row, render_load_earlier_turns_row,
+    resolve_chronological_turn_media,
 };
 use super::header::FindMatch;
 use super::pending_turn::{render_pending_send_turn, render_session_notices_strip};
@@ -50,6 +52,29 @@ pub(super) fn render_loaded_chat_body(
     );
     let slot_tag = pane_ref.slot.tag();
     let chat_key = chat_id.unwrap_or(DRAFT_CHAT_KEY);
+    {
+        let state_snap = pane_ref.state.read(cx);
+        let chat = chat_id.and_then(|id| state_snap.chat_pages.get(id));
+        let has_pending = state_snap.pending_send_turns.contains_key(chat_key);
+        let cur_has_live = chat.is_some_and(chat_has_live_work);
+        let cur_live_id = chat
+            .and_then(|c| c.page.turns.as_slice().first())
+            .map(|t| t.id.as_str().to_owned());
+        if should_reattach_live_for_activity(
+            pane_ref.earlier_turns.has_newer_unloaded(),
+            pane_ref.had_pending_send,
+            has_pending,
+            pane_ref.last_live_turn_id.as_deref(),
+            cur_live_id.as_deref(),
+            cur_has_live,
+        ) {
+            pane_ref.earlier_turns.clear();
+            pane_ref.follow_bottom.reset();
+            pane_ref.scroll_handle.scroll_to_bottom();
+        }
+        pane_ref.had_pending_send = has_pending;
+        pane_ref.last_live_turn_id = cur_live_id;
+    }
     let media = resolve_chronological_turn_media(pane_ref, chat_id, active_pid, cx);
     let state_snap = pane_ref.state.read(cx);
     let chat = chat_id.and_then(|id| state_snap.chat_pages.get(id));
@@ -90,11 +115,14 @@ pub(super) fn render_loaded_chat_body(
             pane_ref.scroll_turn_offset = 1;
             let next_cur = pane_ref.earlier_turns.effective_next_cursor(&chat.page);
             scroll = scroll.child(render_load_earlier_turns_row(
-                slot_tag,
-                pane_ref.earlier_turns.loading,
-                chat.page.project_id.as_str().to_owned(),
-                chat.page.chat_id.as_str().to_owned(),
-                next_cur,
+                LoadEarlierRowProps {
+                    slot_tag,
+                    loading: pane_ref.earlier_turns.loading,
+                    load_error: pane_ref.earlier_turns.load_error.as_deref(),
+                    project_id: chat.page.project_id.as_str().to_owned(),
+                    chat_id: chat.page.chat_id.as_str().to_owned(),
+                    cursor: next_cur,
+                },
                 pane,
                 palette,
             ));

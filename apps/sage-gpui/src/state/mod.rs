@@ -55,8 +55,8 @@ pub use draft_ops::{
     resolve_default_agent_harness, resolve_default_model_for_harness,
 };
 pub use layout::{
-    AGENT_SPLIT_CENTER_MIN_PX, AGENT_SPLIT_CHAT_MIN_PX, AgentRightPaneMode,
-    resolve_agent_right_pane_mode,
+    AGENT_RIGHT_PANE_MIN_PX, AGENT_SPLIT_CENTER_MIN_PX, AGENT_SPLIT_CHAT_MIN_PX,
+    AgentRightPaneMode, FLOATING_DRAWER_COMPOSER_CLEARANCE_PX, resolve_agent_right_pane_mode,
 };
 pub use navigation::prompt_open_project_folder;
 pub use overview_ops::extract_pending_github_pr_urls;

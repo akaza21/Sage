@@ -22,7 +22,7 @@ use super::display_prefs::resolve_disclosure;
 use super::error_format::format_turn_error;
 use super::format::format_work_duration;
 use super::header::FindMatch;
-use super::images_strip::CollectedImage;
+use super::image_cache::CollectedImage;
 use super::items::{
     AssistantMdProps, FindHighlight, match_pill, render_assistant_footer,
     render_assistant_markdown, render_info_pill, render_working_markdown,

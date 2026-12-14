@@ -1,6 +1,6 @@
 //! Agent Mode GPUI seam: sidebar, bounded 1-2 split chat panes, composer, and right pane.
 
-pub(crate) mod chat_pane;
+pub mod chat_pane;
 mod composer;
 mod drag;
 mod error_banner;
@@ -20,19 +20,17 @@ use crate::shell::splitter::{
     SPLITTER_WIDTH_PX, SplitterDrag, SplitterKind, render_vertical_splitter,
     render_vertical_splitter_with_click,
 };
-use crate::state::WorkbenchState;
-pub use crate::state::{AgentRightPaneMode, resolve_agent_right_pane_mode};
+use crate::state::{
+    AgentRightPaneMode, FLOATING_DRAWER_COMPOSER_CLEARANCE_PX, WorkbenchState,
+    resolve_agent_right_pane_mode,
+};
 use crate::theme::SagePalette;
 
 use self::chat_pane::ChatPane;
 pub use self::chat_pane::{
-    ApprovalOptionSpec, CODE_BLOCK_RIGHT_CLEARANCE_PX, CODE_BLOCK_VERTICAL_PADDING_PX,
-    CodeBlockCornerColors, EarlierPageEntry, EarlierTurnsState, FollowBottomState,
-    MAX_EARLIER_WINDOW_PAGES, MAX_UNLOADED_NEWER_CURSORS, UserBubbleSegment, annotations,
-    build_approval_options, build_user_input_answers, chat_text_view_style,
-    code_block_corner_colors, count_user_bubble_find_matches,
-    display_prefs as transcript_display_prefs, error_format, format as transcript_format,
-    parse_user_bubble_segments, selectable_md,
+    ApprovalOptionSpec, FollowBottomState, annotations, build_approval_options,
+    build_user_input_answers, display_prefs as transcript_display_prefs, error_format,
+    format as transcript_format, selectable_md,
 };
 pub use self::composer::dispatch::resolve_composer_slash_commands;
 pub use self::composer::{
@@ -357,12 +355,12 @@ impl Render for AgentView {
             root = root.child(right_card);
         }
 
-        let drawer_card = |width: f32| {
+        let drawer_card = |width: f32, bottom_px: f32| {
             div()
                 .id("agent-right-drawer")
                 .absolute()
                 .top_0()
-                .bottom(px(8.0))
+                .bottom(px(bottom_px))
                 .right(px(8.0))
                 .w(px(width))
                 .rounded(px(10.0))
@@ -377,7 +375,7 @@ impl Render for AgentView {
         };
 
         if let AgentRightPaneMode::FloatingDrawer { width } = right_mode {
-            root = root.child(drawer_card(width));
+            root = root.child(drawer_card(width, FLOATING_DRAWER_COMPOSER_CLEARANCE_PX));
         }
 
         if let AgentRightPaneMode::OverlaySheet { width } = right_mode {
@@ -393,7 +391,7 @@ impl Render for AgentView {
                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                         dismiss_st.update(cx, |s, cx| s.set_right_pane(false, false, cx));
                     })
-                    .child(drawer_card(width)),
+                    .child(drawer_card(width, 8.0)),
             );
         }
 

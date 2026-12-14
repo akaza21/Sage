@@ -1,8 +1,8 @@
 //! Chat pane header (New chat, split controls, chat-scoped Overview badge) and Find bar (`C12`).
 
 use gpui::{
-    App, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    SharedString, Styled, div, prelude::*, px,
+    Entity, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString,
+    Styled, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputState};
@@ -10,9 +10,6 @@ use gpui_component::{Icon, IconName, Sizable as _, h_flex};
 
 use super::super::ChatSlot;
 use super::ChatPane;
-use super::find_registry::{RenderedFindRegistry, count_text_view_find_matches};
-use super::selectable_md::SelectionScope;
-use super::user_bubble_body::count_user_bubble_find_matches;
 use crate::state::{LoadedChat, WorkbenchState};
 use crate::theme::SagePalette;
 
@@ -151,16 +148,22 @@ pub(super) fn render_find_bar(
     find_input: &Entity<InputState>,
     match_idx: usize,
     total: usize,
+    has_unloaded_history: bool,
     palette: &SagePalette,
     pane: &Entity<ChatPane>,
 ) -> impl IntoElement {
     let prev_p = pane.clone();
     let next_p = pane.clone();
     let close_st = state.clone();
-    let label = if total == 0 {
-        "0".to_owned()
+    let suffix = if has_unloaded_history {
+        " (loaded)"
     } else {
-        format!("{} of {total}", (match_idx % total) + 1)
+        ""
+    };
+    let label = if total == 0 {
+        format!("0{suffix}")
+    } else {
+        format!("{} of {total}{suffix}", (match_idx % total) + 1)
     };
 
     h_flex()
@@ -245,54 +248,6 @@ pub(super) struct FindMatch {
     pub item_idx: usize,
     pub seg_idx: usize,
     pub occurrence_in_item: usize,
-}
-
-pub(super) fn collect_find_matches_across_turns<'a>(
-    turns: impl Iterator<Item = &'a sage_acp_store::TurnProjection>,
-    needle: &str,
-    scope: SelectionScope,
-    cx: &App,
-) -> Vec<FindMatch> {
-    if needle.is_empty() {
-        return Vec::new();
-    }
-    let mut matches = Vec::new();
-    let mut item_idx = 0usize;
-    for (turn_idx, turn) in turns.enumerate() {
-        for item in turn.items.as_slice() {
-            match &item.content {
-                sage_acp_store::ItemContent::UserPrompt { text } if !text.as_str().is_empty() => {
-                    let count = count_user_bubble_find_matches(text.as_str(), needle);
-                    for occurrence_in_item in 0..count {
-                        matches.push(FindMatch {
-                            turn_idx,
-                            item_idx,
-                            seg_idx: 0,
-                            occurrence_in_item,
-                        });
-                    }
-                }
-                sage_acp_store::ItemContent::Text { text, .. } if !text.as_str().is_empty() => {
-                    for (seg_idx, tv_state) in
-                        RenderedFindRegistry::views_for_item(scope, item.id.as_str(), cx)
-                    {
-                        let count = count_text_view_find_matches(&tv_state, needle, cx);
-                        for occurrence_in_item in 0..count {
-                            matches.push(FindMatch {
-                                turn_idx,
-                                item_idx,
-                                seg_idx,
-                                occurrence_in_item,
-                            });
-                        }
-                    }
-                }
-                _ => {}
-            }
-            item_idx += 1;
-        }
-    }
-    matches
 }
 
 fn resolve_chat_title(

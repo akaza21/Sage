@@ -20,13 +20,12 @@ pub(super) const CODE_BLOCK_MONO_FONT: &str = "Cascadia Mono";
 #[cfg(not(windows))]
 pub(super) const CODE_BLOCK_MONO_FONT: &str = "JetBrains Mono";
 
-/// Compact vertical padding inside fenced code blocks (`S-79`): keeps 1-line snippets sleek
-/// while aligning the top-right Copy pill (`top: 8px`, height `24px`) cleanly beside line 1.
-pub const CODE_BLOCK_VERTICAL_PADDING_PX: f32 = 10.0;
-
-/// Horizontal right padding reserved inside fenced code blocks so line 1 and the right end of
-/// horizontally scrolled code never sit behind the top-right language/Copy pill (`S-66`, `S-79`).
-pub const CODE_BLOCK_RIGHT_CLEARANCE_PX: f32 = 96.0;
+/// Slim top header clearance inside fenced code blocks (`S-91`): reserves a compact `28px` strip
+/// for the language badge + Copy button (`y = 4..24px`) above line 1 without adding dead right
+/// padding (`pr = 12px`) or doubling 1-line snippet height.
+pub const CODE_BLOCK_HEADER_CLEARANCE_PX: f32 = 28.0;
+pub const CODE_BLOCK_BOTTOM_PADDING_PX: f32 = 10.0;
+pub const CODE_BLOCK_HORIZONTAL_PADDING_PX: f32 = 12.0;
 
 pub(super) fn code_block_font_fallbacks() -> FontFallbacks {
     #[cfg(windows)]
@@ -67,17 +66,17 @@ pub fn code_block_corner_colors(theme: &Theme) -> CodeBlockCornerColors {
 }
 
 /// Builds the shared `TextViewStyle` for chat transcripts and Markdown artifacts:
-/// - Fenced code blocks never wrap (`whitespace_nowrap` + `overflow_x: scroll`), stay compact
-///   vertically (`CODE_BLOCK_VERTICAL_PADDING_PX`), reserve horizontal right clearance for the
-///   opaque top-right Copy pill (`CODE_BLOCK_RIGHT_CLEARANCE_PX`), and use a consistent
-///   non-ligature monospace stack covering box-drawing and math glyphs (`≤`, `─`, `│`).
+/// - Fenced code blocks never wrap (`whitespace_nowrap` + `overflow_x: scroll`), use a slim top
+///   header clearance (`CODE_BLOCK_HEADER_CLEARANCE_PX`) with normal symmetric horizontal padding
+///   (`CODE_BLOCK_HORIZONTAL_PADDING_PX`) so narrow panes never waste 96 px on the right (`S-91`),
+///   and use a consistent non-ligature monospace stack covering box-drawing and math glyphs.
 /// - Tables scroll horizontally (`overflow_x: scroll`) with a cell floor so inline code tokens
 ///   like `--permission-prompt-tool stdio` never crush mid-token.
 pub fn chat_text_view_style() -> TextViewStyle {
     let mut code_block = StyleRefinement::default()
-        .pt(px(CODE_BLOCK_VERTICAL_PADDING_PX))
-        .pb(px(CODE_BLOCK_VERTICAL_PADDING_PX))
-        .pr(px(CODE_BLOCK_RIGHT_CLEARANCE_PX))
+        .pt(px(CODE_BLOCK_HEADER_CLEARANCE_PX))
+        .pb(px(CODE_BLOCK_BOTTOM_PADDING_PX))
+        .px(px(CODE_BLOCK_HORIZONTAL_PADDING_PX))
         .font_family(CODE_BLOCK_MONO_FONT)
         .whitespace_nowrap();
     code_block.text.font_fallbacks = Some(code_block_font_fallbacks());
@@ -94,8 +93,8 @@ pub fn chat_text_view_style() -> TextViewStyle {
         .table_cell(table_cell)
 }
 
-/// Renders the compact top-right language label + Copy button on fenced code blocks inside an
-/// opaque surface pill so scrolled code lines never bleed behind the controls.
+/// Renders the slim top-right language label + Copy button strip inside fenced code blocks (`S-91`),
+/// tucked cleanly into the `y = 4..24px` header clearance above line 1.
 pub(super) fn render_code_block_corner(
     lang: Option<SharedString>,
     code: SharedString,
@@ -105,12 +104,13 @@ pub(super) fn render_code_block_corner(
     let lang = lang.filter(|l| !l.trim().is_empty());
     let has_lang = lang.is_some();
     h_flex()
+        .mt(px(-4.0))
+        .h(px(20.0))
         .items_center()
         .gap(px(4.0))
-        .pl(if has_lang { px(7.0) } else { px(1.5) })
-        .pr(px(1.5))
-        .py(px(1.5))
-        .rounded(px(6.0))
+        .pl(if has_lang { px(6.0) } else { px(2.0) })
+        .pr(px(2.0))
+        .rounded(px(5.0))
         .bg(colors.bg)
         .border_1()
         .border_color(colors.border)
@@ -119,7 +119,7 @@ pub(super) fn render_code_block_corner(
                 div()
                     .max_w(px(64.0))
                     .truncate()
-                    .text_size(px(10.5))
+                    .text_size(px(10.0))
                     .text_color(colors.fg)
                     .child(label),
             )
@@ -127,8 +127,8 @@ pub(super) fn render_code_block_corner(
         .child(
             h_flex()
                 .id("copy-code-block")
-                .size(px(20.0))
-                .rounded(px(4.5))
+                .size(px(16.0))
+                .rounded(px(4.0))
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
@@ -137,7 +137,7 @@ pub(super) fn render_code_block_corner(
                 .on_click(move |_, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(code.to_string()));
                 })
-                .child(Icon::new(IconName::Copy).size(px(11.0))),
+                .child(Icon::new(IconName::Copy).size(px(10.5))),
         )
         .into_any_element()
 }

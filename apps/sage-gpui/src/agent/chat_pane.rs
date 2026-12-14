@@ -7,17 +7,18 @@ mod approval_ui;
 mod cards;
 pub mod display_prefs;
 mod draft;
-mod earlier_turns;
+pub mod earlier_turns;
 mod earlier_turns_ui;
 pub mod error_format;
 mod file_edits;
-mod find_registry;
+pub mod find_registry;
 pub mod format;
 mod header;
+mod image_cache;
 mod images_strip;
 mod items;
 mod md_preprocess;
-mod md_style;
+pub mod md_style;
 mod pane_ops;
 mod pending_turn;
 mod question_card;
@@ -35,7 +36,7 @@ mod tool_rows;
 mod turn;
 mod turn_items;
 mod user_bubble;
-mod user_bubble_body;
+pub mod user_bubble_body;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -52,16 +53,10 @@ use sage_domain::chat::WorkbenchWindowMode;
 
 pub use self::approval::{ApprovalOptionSpec, build_approval_options};
 use self::draft::{DraftViewProps, render_draft_view};
-pub use self::earlier_turns::{
-    EarlierPageEntry, EarlierTurnsState, MAX_EARLIER_WINDOW_PAGES, MAX_UNLOADED_NEWER_CURSORS,
-};
+use self::find_registry::UnmountedFindParseCache;
 pub use self::header::FollowBottomState;
 use self::header::{FindMatch, render_find_bar, render_header};
-pub(crate) use self::images_strip::{decode_data_url_image, decode_workspace_image};
-pub use self::md_style::{
-    CODE_BLOCK_RIGHT_CLEARANCE_PX, CODE_BLOCK_VERTICAL_PADDING_PX, CodeBlockCornerColors,
-    chat_text_view_style, code_block_corner_colors,
-};
+pub(crate) use self::image_cache::{decode_data_url_image, decode_workspace_image};
 use self::pane_ops::register_chat_find_invalidator;
 pub use self::question_card::build_user_input_answers;
 use self::return_banner::{
@@ -71,9 +66,6 @@ use self::return_banner::{
 use self::shimmer::shimmer_phase_now;
 use self::subagent_view::render_subagent_transcript_view;
 pub(crate) use self::tool_extra::resolve_subagent_child_binding;
-pub use self::user_bubble_body::{
-    UserBubbleSegment, count_user_bubble_find_matches, parse_user_bubble_segments,
-};
 use super::composer::ComposerView;
 use super::composer::attachment_names::AttachmentNameCache;
 use super::{ChatSlot, resolve_slot_chat_id};
@@ -90,6 +82,7 @@ pub(super) struct ChatPane {
     find_match_idx: usize,
     find_cache_key: Option<FindCacheKey>,
     find_matches: Vec<FindMatch>,
+    find_parse_cache: UnmountedFindParseCache,
     rendered_find_rev: u64,
     was_find_open: bool,
     pub(super) approval_focus: FocusHandle,
@@ -111,7 +104,9 @@ pub(super) struct ChatPane {
     pub(super) image_cache: HashMap<String, Option<Arc<Image>>>,
     pub(super) image_cache_order: VecDeque<String>,
     attachment_name_cache: AttachmentNameCache,
-    earlier_turns: EarlierTurnsState,
+    earlier_turns: earlier_turns::EarlierTurnsState,
+    last_live_turn_id: Option<String>,
+    had_pending_send: bool,
     scroll_turn_offset: usize,
     pub(super) shimmer_task: Option<Task<()>>,
     pub(super) pending_shimmer_task: Option<Task<()>>,
@@ -186,6 +181,7 @@ impl ChatPane {
             find_match_idx: 0,
             find_cache_key: None,
             find_matches: Vec::new(),
+            find_parse_cache: UnmountedFindParseCache::default(),
             rendered_find_rev: 0,
             was_find_open: false,
             approval_focus,
@@ -207,7 +203,9 @@ impl ChatPane {
             image_cache: HashMap::new(),
             image_cache_order: VecDeque::new(),
             attachment_name_cache: AttachmentNameCache::default(),
-            earlier_turns: EarlierTurnsState::default(),
+            earlier_turns: earlier_turns::EarlierTurnsState::default(),
+            last_live_turn_id: None,
+            had_pending_send: false,
             scroll_turn_offset: 0,
             shimmer_task: None,
             pending_shimmer_task: None,
@@ -250,13 +248,11 @@ impl Render for ChatPane {
             .flush_scroll_restore(&self.scroll_handle, &pane, window);
         self.sync_pending_approval_state(chat_id.as_deref(), window, cx);
         if show_find {
-            let state_handle = self.state.clone();
-            let s = state_handle.read(cx);
-            let loaded = chat_id.as_deref().and_then(|id| s.chat_pages.get(id));
-            self.sync_find_cache(chat_id.as_deref(), revision, loaded, &find_query, cx);
+            self.sync_find_cache(chat_id.as_deref(), revision, &find_query, cx);
         } else {
             self.find_matches.clear();
             self.find_cache_key = None;
+            self.find_parse_cache.clear();
         }
         let active_find = self.find_matches.get(self.find_match_idx).copied();
         let active_find_query =
@@ -309,16 +305,7 @@ impl Render for ChatPane {
                 .filter(|t| !t.trim().is_empty())
                 .unwrap_or_else(|| "Parent chat".to_owned());
             let chat_key = chat_id.as_deref().unwrap_or(crate::state::DRAFT_CHAT_KEY);
-            let harness_brand = loaded
-                .and_then(|l| l.page.sessions.as_slice().last())
-                .and_then(|sess| {
-                    let bid = sess.binding_id.as_str();
-                    s.harnesses
-                        .iter()
-                        .find(|h| h.binding_id.as_deref() == Some(bid) || h.id == bid)
-                        .and_then(|h| h.brand)
-                })
-                .or_else(|| s.harness_for_chat(chat_key).and_then(|h| h.brand));
+            let harness_brand = pane_ops::resolve_pane_harness_brand(s, loaded, chat_key);
             let active_pid = s.active_project.as_ref().map(|p| p.id.clone());
             let mut hdr_palette = palette;
             hdr_palette.card = gpui::transparent_black();
@@ -395,6 +382,7 @@ impl Render for ChatPane {
                     &self.find_input,
                     self.find_match_idx,
                     self.find_matches.len(),
+                    self.has_unloaded_history(cx),
                     &palette,
                     &pane,
                 ))

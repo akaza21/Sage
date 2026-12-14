@@ -36,9 +36,17 @@ use sage_acp_store::{
     ItemContent, ItemOrigin, ItemProjection, PlanEntry, PlanEntryState, TextRole, TurnProjection,
     TurnTerminalReasonProjection,
 };
+use sage_gpui::agent::chat_pane::md_style::{
+    CODE_BLOCK_BOTTOM_PADDING_PX, CODE_BLOCK_HEADER_CLEARANCE_PX, CODE_BLOCK_HORIZONTAL_PADDING_PX,
+    chat_text_view_style, code_block_corner_colors,
+};
+use sage_gpui::agent::chat_pane::user_bubble_body::{
+    UserBubbleSegment, count_user_bubble_find_matches, parse_user_bubble_segments,
+};
 use sage_gpui::agent::error_format::{
     TurnErrorSeverity, format_turn_error, should_render_turn_terminal_banner,
 };
+use sage_gpui::agent::resolve_footer_layout;
 use sage_gpui::agent::selectable_md::{
     PlanStepKind, count_text_view_find_matches, escape_markdown_inline,
     find_case_insensitive_ranges, parse_plan_checklist_markdown, preprocess_chat_markdown,
@@ -47,11 +55,6 @@ use sage_gpui::agent::transcript_format::{
     AttachmentNameCache, AttachmentNameStore, MAX_REMEMBERED_IMAGE_NAMES, PlanProceedGate,
     build_plan_proceed_prompt, clamp_prompt_preview, resolve_harness_switch_access_mode,
     should_show_plan_proceed,
-};
-use sage_gpui::agent::{
-    CODE_BLOCK_RIGHT_CLEARANCE_PX, CODE_BLOCK_VERTICAL_PADDING_PX, UserBubbleSegment,
-    chat_text_view_style, code_block_corner_colors, count_user_bubble_find_matches,
-    parse_user_bubble_segments, resolve_footer_layout,
 };
 use sage_gpui::editor::collect_chat_artifact_summaries;
 use sage_gpui::runtime::BackendRuntime;
@@ -384,7 +387,7 @@ fn harness_switch_preserves_supported_access_mode_and_notifies_on_fallback() {
 }
 
 #[gpui::test]
-fn code_block_copy_pill_reserves_compact_vertical_and_right_clearance(cx: &mut TestAppContext) {
+fn code_block_copy_pill_reserves_slim_header_without_excess_right_padding(cx: &mut TestAppContext) {
     cx.update(gpui_component::init);
 
     let style = chat_text_view_style();
@@ -394,18 +397,27 @@ fn code_block_copy_pill_reserves_compact_vertical_and_right_clearance(cx: &mut T
     else {
         panic!("expected explicit pixel top padding on code_block");
     };
+    let Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(bottom_pad))) =
+        style.code_block.padding.bottom
+    else {
+        panic!("expected explicit pixel bottom padding on code_block");
+    };
     let Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(right_pad))) =
         style.code_block.padding.right
     else {
-        panic!("expected explicit pixel right clearance on code_block");
+        panic!("expected explicit pixel right padding on code_block");
     };
-    assert_eq!(top_pad, px(CODE_BLOCK_VERTICAL_PADDING_PX));
+    assert_eq!(top_pad, px(CODE_BLOCK_HEADER_CLEARANCE_PX));
+    assert_eq!(bottom_pad, px(CODE_BLOCK_BOTTOM_PADDING_PX));
     assert!(
-        f32::from(top_pad) <= 14.0,
-        "one-line blocks must stay compact"
+        (24.0..=30.0).contains(&f32::from(top_pad)),
+        "slim header strip must clear the 20px top bar without doubling 1-line blocks"
     );
-    assert_eq!(right_pad, px(CODE_BLOCK_RIGHT_CLEARANCE_PX));
-    assert!(f32::from(right_pad) >= 80.0);
+    assert_eq!(right_pad, px(CODE_BLOCK_HORIZONTAL_PADDING_PX));
+    assert!(
+        f32::from(right_pad) <= 16.0,
+        "code blocks must not waste 96px of dead right padding (S-91)"
+    );
 
     for ui_theme in [UiTheme::Dark, UiTheme::Light] {
         cx.update(|cx| {
