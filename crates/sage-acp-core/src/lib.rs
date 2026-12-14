@@ -157,8 +157,9 @@ pub use harness_discovery::{
     authentic_npm_global_descendant, authentic_regular_file, cached_sha256_file,
     claude_sdk_executable, clean_display_path, discover_installed_harness_presence_with_overrides,
     discover_pi_launch_near, discover_windows_claude_desktop_bundle,
-    enrich_installed_harness_versions_each_with_sources, is_local_probe_root, known_harness_spec,
-    path_candidates_for_basename, revalidate_harness_version, validate_override_file,
+    enrich_installed_harness_versions_each_with_sources, is_local_probe_root,
+    known_harness_id_for_binding, known_harness_spec, path_candidates_for_basename,
+    revalidate_harness_version, validate_override_file,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use harness_discovery::{discover_pi_launch, enrich_installed_harness_versions, sha256_file};

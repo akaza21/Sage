@@ -1297,6 +1297,7 @@ fn fresh_schema_equals_a_v6_schema_upgraded_in_place() {
     delegation_and_limits::apply(&mut upgraded).unwrap();
     item_updated_index::apply(&mut upgraded).unwrap();
     turn_app_closed_reason::apply(&mut upgraded).unwrap();
+    chat_project_move_guard::apply(&mut upgraded).unwrap();
     let upgraded_fingerprint = database_fingerprint(&upgraded).unwrap();
 
     assert_eq!(

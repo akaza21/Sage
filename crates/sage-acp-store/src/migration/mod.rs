@@ -2,6 +2,7 @@ pub(crate) mod agent_file_writes;
 pub(crate) mod backup;
 pub(crate) mod build_intent;
 pub(crate) mod catalog_capabilities;
+pub(crate) mod chat_project_move_guard;
 pub(crate) mod child_thread_states;
 pub(crate) mod config_choices;
 pub(crate) mod delegation_and_limits;

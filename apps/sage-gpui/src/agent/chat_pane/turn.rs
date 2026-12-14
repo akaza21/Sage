@@ -16,7 +16,7 @@ use super::display_prefs::{
     collapsed_turn_summary_label, is_working_item_visible, render_collapsed_turn_header,
     should_collapse_completed_turn,
 };
-use super::error_format::{format_turn_error, should_render_turn_terminal_banner};
+use super::error_format::{format_turn_error_for_harness, should_render_turn_terminal_banner};
 use super::file_edits::{FileEditsProps, render_file_edits_card};
 use super::format::{
     PlanProceedGate, build_plan_proceed_prompt, collect_turn_file_changes, format_work_duration,
@@ -356,11 +356,12 @@ pub(super) fn render_turn(
                 ItemContent::Error { message, .. } => Some(message.as_str()),
                 _ => None,
             });
-        let formatted = format_turn_error(
+        let formatted = format_turn_error_for_harness(
             turn.terminal_reason.as_ref(),
             item_error,
             vm.stopped || turn.state == TurnState::Cancelled,
             sage_core::time::now_millis(),
+            ctx.harness_display_name,
         );
         let err_key = format!("{slot_tag}-err-{}", turn.id.as_str());
         let details_expanded = pane_ref.expanded_turns.contains(&err_key);

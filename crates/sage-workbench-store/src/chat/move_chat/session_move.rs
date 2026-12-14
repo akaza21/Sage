@@ -5,52 +5,95 @@ use sage_core::time::now_millis;
 use sage_db::error::SqliteResultExt;
 use sage_domain::chat::MoveChatRequest;
 
-const SESSION_SCOPED_TABLES: &[&str] = &[
-    "agent_sessions",
-    "session_runtime_epochs",
-    "turns",
-    "session_activities",
-    "items",
-    "server_requests",
-    "session_facts",
-    "acp_session_usage",
-    "acp_file_change_snapshots",
-    "acp_turn_usage_snapshots",
-    "acp_turn_terminal_reasons",
-    "chat_queued_prompts",
-    "chat_image_artifacts",
-    "acp_child_thread_owners",
-    "acp_child_thread_bindings",
-    "acp_child_thread_transcripts",
-    "acp_turn_workspace_changes",
-    "acp_session_surfaces",
-    "acp_child_thread_states",
-    "delegated_subthreads",
-];
-
-const GUARDED_TRIGGER_TABLES: &[&str] = &[
-    "agent_sessions",
-    "session_runtime_epochs",
-    "turns",
-    "session_activities",
-    "items",
-    "server_requests",
-    "session_facts",
-    "acp_file_change_snapshots",
+/// Non-session shell/global tables managed explicitly outside the derived session retarget pass.
+const NON_SESSION_TABLES: &[&str] = &[
+    "acp_chat_project_moves",
+    "acp_project_usage",
+    "acp_store_usage",
+    "app_state",
+    "chat_lineage",
     "chat_session_heads",
+    "chat_tabs",
+    "chats",
+    "editor_buffers",
+    "project_layouts",
+    "project_roots",
+    "projects",
+    "resource_trash_intents",
+    "schema_migrations",
+    "workbench_tabs",
 ];
 
-/// Moves an idle private chat's durable session history into `request.target_project_id`.
+#[derive(Clone, Copy)]
+enum OwnershipColumn {
+    ChatId,
+    SessionId,
+    TurnId,
+}
+
+/// Discovers every schema table holding `project_id` together with a chat/session/turn key
+/// so future durable tables are retargeted automatically without maintaining a hard-coded list.
+fn discover_retarget_tables(
+    transaction: &Transaction<'_>,
+) -> AppResult<Vec<(String, OwnershipColumn)>> {
+    let mut stmt = transaction
+        .prepare(
+            "SELECT name FROM sqlite_schema
+             WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+             ORDER BY name",
+        )
+        .db()?;
+    let names: Vec<String> = stmt
+        .query_map([], |row| row.get(0))
+        .db()?
+        .collect::<Result<Vec<_>, _>>()
+        .db()?;
+
+    let mut targets = Vec::new();
+    for table in names {
+        if NON_SESSION_TABLES.contains(&table.as_str()) {
+            continue;
+        }
+        let mut col_stmt = transaction
+            .prepare(&format!("SELECT name FROM pragma_table_info(\"{table}\")"))
+            .db()?;
+        let cols: Vec<String> = col_stmt
+            .query_map([], |row| row.get(0))
+            .db()?
+            .collect::<Result<Vec<_>, _>>()
+            .db()?;
+        let has = |name: &str| cols.iter().any(|c| c == name);
+        if !has("project_id") {
+            continue;
+        }
+        let key = if has("chat_id") {
+            Some(OwnershipColumn::ChatId)
+        } else if has("session_id") {
+            Some(OwnershipColumn::SessionId)
+        } else if has("turn_id") {
+            Some(OwnershipColumn::TurnId)
+        } else {
+            None
+        };
+        if let Some(ownership) = key {
+            targets.push((table, ownership));
+        }
+    }
+    Ok(targets)
+}
+
+/// Moves an idle private chat's durable session history into `request.target_project_id`
+/// inside the caller's transaction while keeping all SQLite immutability triggers intact.
 ///
-/// Any live session head is cleared and non-terminal sessions are closed so the next turn
-/// launches cleanly inside the target project's working directory.
+/// Any live session head is cleared and non-terminal sessions/epochs transition cleanly to
+/// closed/exited so the next turn launches inside the target project's working directory.
 pub(super) fn move_in(transaction: &Transaction<'_>, request: &MoveChatRequest) -> AppResult<()> {
     let active_turn: bool = transaction
         .query_row(
             "SELECT EXISTS(
                 SELECT 1 FROM turns
                 WHERE project_id=?1 AND chat_id=?2
-                  AND (terminal_at IS NULL OR state NOT IN ('completed','failed','cancelled'))
+                  AND (terminal_at IS NULL OR state NOT IN ('completed','failed','cancelled','interrupted','deliveryUnknown'))
             )",
             params![request.project_id, request.chat_id],
             |row| row.get(0),
@@ -136,30 +179,6 @@ pub(super) fn move_in(transaction: &Transaction<'_>, request: &MoveChatRequest) 
         )
         .db()?;
 
-    let mut guards: Vec<(String, String)> = Vec::new();
-    for tbl in GUARDED_TRIGGER_TABLES {
-        let mut stmt = transaction
-            .prepare(
-                "SELECT name, sql FROM sqlite_schema
-                 WHERE type='trigger' AND tbl_name=?1 AND sql IS NOT NULL
-                   AND sql LIKE '%BEFORE UPDATE%'",
-            )
-            .db()?;
-        let rows = stmt
-            .query_map([tbl], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })
-            .db()?;
-        for row in rows {
-            guards.push(row.db()?);
-        }
-    }
-    for (name, _) in &guards {
-        transaction
-            .execute_batch(&format!("DROP TRIGGER {name}"))
-            .db()?;
-    }
-
     let now = now_millis();
     transaction
         .execute(
@@ -167,78 +186,79 @@ pub(super) fn move_in(transaction: &Transaction<'_>, request: &MoveChatRequest) 
             params![request.project_id, request.chat_id],
         )
         .db()?;
+    // Step through valid state-machine transitions so immutability/transition triggers stay intact.
+    transaction
+        .execute(
+            "UPDATE session_runtime_epochs
+             SET state='terminating'
+             WHERE project_id=?1 AND chat_id=?2 AND state IN ('starting','running')",
+            params![request.project_id, request.chat_id],
+        )
+        .db()?;
+    transaction
+        .execute(
+            "UPDATE session_runtime_epochs
+             SET state='exited', terminal_at=COALESCE(terminal_at, ?3)
+             WHERE project_id=?1 AND chat_id=?2 AND state='terminating'",
+            params![request.project_id, request.chat_id, now],
+        )
+        .db()?;
+    transaction
+        .execute(
+            "UPDATE agent_sessions
+             SET state='closing', residency='cold', updated_at=?3
+             WHERE project_id=?1 AND chat_id=?2
+               AND state IN ('created','starting','ready','active','recovering')",
+            params![request.project_id, request.chat_id, now],
+        )
+        .db()?;
     transaction
         .execute(
             "UPDATE agent_sessions
              SET state='closed', residency='cold',
                  terminal_at=COALESCE(terminal_at, ?3), updated_at=?3
-             WHERE project_id=?1 AND chat_id=?2
-               AND state NOT IN ('closed','failed','incompatible')",
+             WHERE project_id=?1 AND chat_id=?2 AND state='closing'",
             params![request.project_id, request.chat_id, now],
         )
         .db()?;
 
-    for table in SESSION_SCOPED_TABLES {
-        let has_col = |col: &str| -> AppResult<bool> {
-            transaction
-                .query_row(
-                    &format!(
-                        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('{table}') WHERE name=?1)"
-                    ),
-                    [col],
-                    |row| row.get(0),
-                )
-                .db()
+    let tables = discover_retarget_tables(transaction)?;
+    transaction
+        .execute(
+            "INSERT INTO acp_chat_project_moves(singleton, source_project_id, target_project_id, chat_id)
+             VALUES(1, ?1, ?2, ?3)",
+            params![request.project_id, request.target_project_id, request.chat_id],
+        )
+        .db()?;
+    for (table, ownership) in tables {
+        let sql = match ownership {
+            OwnershipColumn::ChatId => {
+                format!("UPDATE \"{table}\" SET project_id=?2 WHERE project_id=?1 AND chat_id=?3")
+            }
+            OwnershipColumn::SessionId => format!(
+                "UPDATE \"{table}\" SET project_id=?2
+                 WHERE project_id=?1
+                   AND session_id IN (SELECT id FROM agent_sessions WHERE chat_id=?3)"
+            ),
+            OwnershipColumn::TurnId => format!(
+                "UPDATE \"{table}\" SET project_id=?2
+                 WHERE project_id=?1
+                   AND turn_id IN (SELECT id FROM turns WHERE chat_id=?3)"
+            ),
         };
-        if !has_col("project_id")? {
-            continue;
-        }
-        if has_col("chat_id")? {
-            transaction
-                .execute(
-                    &format!("UPDATE {table} SET project_id=?2 WHERE project_id=?1 AND chat_id=?3"),
-                    params![
-                        request.project_id,
-                        request.target_project_id,
-                        request.chat_id
-                    ],
-                )
-                .db()?;
-        } else if has_col("session_id")? {
-            transaction
-                .execute(
-                    &format!(
-                        "UPDATE {table} SET project_id=?2
-                         WHERE project_id=?1
-                           AND session_id IN (SELECT id FROM agent_sessions WHERE project_id=?2 AND chat_id=?3)"
-                    ),
-                    params![
-                        request.project_id,
-                        request.target_project_id,
-                        request.chat_id
-                    ],
-                )
-                .db()?;
-        } else if has_col("turn_id")? {
-            transaction
-                .execute(
-                    &format!(
-                        "UPDATE {table} SET project_id=?2
-                         WHERE project_id=?1
-                           AND turn_id IN (SELECT id FROM turns WHERE project_id=?2 AND chat_id=?3)"
-                    ),
-                    params![
-                        request.project_id,
-                        request.target_project_id,
-                        request.chat_id
-                    ],
-                )
-                .db()?;
-        }
+        transaction
+            .execute(
+                &sql,
+                params![
+                    request.project_id,
+                    request.target_project_id,
+                    request.chat_id
+                ],
+            )
+            .db()?;
     }
-
-    for (_, sql) in guards {
-        transaction.execute_batch(&sql).db()?;
-    }
+    transaction
+        .execute("DELETE FROM acp_chat_project_moves WHERE singleton = 1", [])
+        .db()?;
     Ok(())
 }

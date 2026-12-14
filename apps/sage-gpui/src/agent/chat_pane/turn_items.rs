@@ -19,7 +19,7 @@ use super::ChatPane;
 use super::approval_ui::render_resolved_permission_pill;
 use super::cards::{ToolItemProps, render_tool_item};
 use super::display_prefs::resolve_disclosure;
-use super::error_format::format_turn_error;
+use super::error_format::format_turn_error_for_harness;
 use super::format::format_work_duration;
 use super::header::FindMatch;
 use super::image_cache::CollectedImage;
@@ -42,6 +42,7 @@ use crate::theme::SagePalette;
 pub(super) struct TurnRenderCtx<'a> {
     pub chat_id: Option<&'a str>,
     pub harness_brand: Option<HarnessBrand>,
+    pub harness_display_name: Option<&'a str>,
     pub chat_running: bool,
     pub is_latest_turn: bool,
     pub base_item_idx: usize,
@@ -252,11 +253,12 @@ pub(super) fn render_working_item(
             render_working_md(pane_ref, item.id.as_str(), text.as_str(), hl, palette)
         }
         ItemContent::Error { message, .. } => {
-            let formatted = format_turn_error(
+            let formatted = format_turn_error_for_harness(
                 None,
                 Some(message.as_str()),
                 false,
                 sage_core::time::now_millis(),
+                ctx.harness_display_name,
             );
             let err_key = format!("{slot_tag}-err-{}", item.id.as_str());
             let details_expanded = pane_ref.expanded_turns.contains(&err_key);

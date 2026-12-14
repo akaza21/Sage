@@ -214,143 +214,30 @@ fn expected_schema_connection(version: u32) -> AppResult<Connection> {
             .db()?;
         expected.pragma_update(None, "user_version", 18).db()?;
     }
-    if version >= 19 {
-        expected
-            .execute_batch(super::super::workspace_changes::V19)
-            .db()?;
-        expected
-            .execute(
-                "INSERT INTO schema_migrations(version, applied_at) VALUES (19, 0)",
-                [],
-            )
-            .db()?;
-        expected.pragma_update(None, "user_version", 19).db()?;
-    }
-    if version >= 20 {
-        expected
-            .execute_batch(super::super::title_provenance::V20)
-            .db()?;
-        expected
-            .execute(
-                "INSERT INTO schema_migrations(version, applied_at) VALUES (20, 0)",
-                [],
-            )
-            .db()?;
-        expected.pragma_update(None, "user_version", 20).db()?;
-    }
-    if version >= 21 {
-        expected
-            .execute_batch(super::super::session_scope::V21)
-            .db()?;
-        expected
-            .execute(
-                "INSERT INTO schema_migrations(version, applied_at) VALUES (21, 0)",
-                [],
-            )
-            .db()?;
-        expected.pragma_update(None, "user_version", 21).db()?;
-    }
-    if version >= 22 {
-        expected
-            .execute_batch(super::super::notifications::V22)
-            .db()?;
-        expected
-            .execute(
-                "INSERT INTO schema_migrations(version, applied_at) VALUES (22, 0)",
-                [],
-            )
-            .db()?;
-        expected.pragma_update(None, "user_version", 22).db()?;
-    }
-    if version >= 23 {
-        expected
-            .execute_batch(super::super::config_choices::V23)
-            .db()?;
-        expected
-            .execute(
-                "INSERT INTO schema_migrations(version, applied_at) VALUES (23, 0)",
-                [],
-            )
-            .db()?;
-        expected.pragma_update(None, "user_version", 23).db()?;
-    }
-    let resume_link = super::super::session_resume_link::VERSION;
-    if version >= resume_link {
-        expected
-            .execute_batch(super::super::session_resume_link::SQL)
-            .db()?;
-        expected
-            .execute(
-                "INSERT INTO schema_migrations(version, applied_at) VALUES (?1, 0)",
-                [resume_link],
-            )
-            .db()?;
-        expected
-            .pragma_update(None, "user_version", resume_link)
-            .db()?;
-    }
-    let title_source = super::super::title_source::VERSION;
-    if version >= title_source {
-        expected
-            .execute_batch(super::super::title_source::SQL)
-            .db()?;
-        expected
-            .execute(
-                "INSERT INTO schema_migrations(version, applied_at) VALUES (?1, 0)",
-                [title_source],
-            )
-            .db()?;
-        expected
-            .pragma_update(None, "user_version", title_source)
-            .db()?;
-    }
-    let turn_index = super::super::session_facts_turn_index::VERSION;
-    if version >= turn_index {
-        expected
-            .execute_batch(super::super::session_facts_turn_index::SQL)
-            .db()?;
-        expected
-            .execute(
-                "INSERT INTO schema_migrations(version, applied_at) VALUES (?1, 0)",
-                [turn_index],
-            )
-            .db()?;
-        expected
-            .pragma_update(None, "user_version", turn_index)
-            .db()?;
-    }
-    let terminal_index = super::super::operation_terminal_index::VERSION;
-    if version >= terminal_index {
-        expected
-            .execute_batch(super::super::operation_terminal_index::SQL)
-            .db()?;
-        expected
-            .execute(
-                "INSERT INTO schema_migrations(version, applied_at) VALUES (?1, 0)",
-                [terminal_index],
-            )
-            .db()?;
-        expected
-            .pragma_update(None, "user_version", terminal_index)
-            .db()?;
-    }
-    let undo_indexes = super::super::turn_undo_intent_indexes::VERSION;
-    if version >= undo_indexes {
-        expected
-            .execute_batch(super::super::turn_undo_intent_indexes::SQL)
-            .db()?;
-        expected
-            .execute(
-                "INSERT INTO schema_migrations(version, applied_at) VALUES (?1, 0)",
-                [undo_indexes],
-            )
-            .db()?;
-        expected
-            .pragma_update(None, "user_version", undo_indexes)
-            .db()?;
-    }
     use super::super as mig;
     for (migration_version, sql) in [
+        (19, mig::workspace_changes::V19),
+        (20, mig::title_provenance::V20),
+        (21, mig::session_scope::V21),
+        (22, mig::notifications::V22),
+        (23, mig::config_choices::V23),
+        (
+            mig::session_resume_link::VERSION,
+            mig::session_resume_link::SQL,
+        ),
+        (mig::title_source::VERSION, mig::title_source::SQL),
+        (
+            mig::session_facts_turn_index::VERSION,
+            mig::session_facts_turn_index::SQL,
+        ),
+        (
+            mig::operation_terminal_index::VERSION,
+            mig::operation_terminal_index::SQL,
+        ),
+        (
+            mig::turn_undo_intent_indexes::VERSION,
+            mig::turn_undo_intent_indexes::SQL,
+        ),
         (mig::imported_history::VERSION, mig::imported_history::SQL),
         (
             mig::session_capabilities::VERSION,
@@ -385,6 +272,10 @@ fn expected_schema_connection(version: u32) -> AppResult<Connection> {
         (
             mig::turn_app_closed_reason::VERSION,
             mig::turn_app_closed_reason::SQL,
+        ),
+        (
+            mig::chat_project_move_guard::VERSION,
+            mig::chat_project_move_guard::SQL,
         ),
     ] {
         if version >= migration_version {

@@ -68,6 +68,7 @@ pub enum InstallLayout {
 #[derive(Debug, Clone, Copy)]
 pub struct KnownHarnessSpec {
     pub id: &'static str,
+    pub binding_id: Option<&'static str>,
     pub executable: HarnessExecutable,
     pub install_layout: InstallLayout,
     pub sign_in: Option<KnownHarnessSignIn>,
@@ -103,6 +104,7 @@ pub struct KnownHarnessSignIn {
 pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
     KnownHarnessSpec {
         id: "codex",
+        binding_id: Some("codex-app-server"),
         executable: HarnessExecutable::Codex,
         install_layout: InstallLayout::NpmGlobal,
         sign_in: Some(KnownHarnessSignIn {
@@ -116,6 +118,7 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
     },
     KnownHarnessSpec {
         id: "claude-code",
+        binding_id: Some("claude-code-sdk"),
         executable: HarnessExecutable::Claude,
         install_layout: InstallLayout::NpmGlobal,
         sign_in: Some(KnownHarnessSignIn {
@@ -129,6 +132,7 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
     },
     KnownHarnessSpec {
         id: "pi",
+        binding_id: Some("pi-rpc"),
         executable: HarnessExecutable::Pi,
         install_layout: InstallLayout::NpmGlobal,
         sign_in: Some(KnownHarnessSignIn {
@@ -142,6 +146,7 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
     },
     KnownHarnessSpec {
         id: "gemini-cli",
+        binding_id: None,
         executable: HarnessExecutable::Gemini,
         install_layout: InstallLayout::NpmGlobal,
         sign_in: Some(KnownHarnessSignIn {
@@ -155,6 +160,7 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
     },
     KnownHarnessSpec {
         id: "opencode",
+        binding_id: Some("opencode-acp"),
         executable: HarnessExecutable::OpenCode,
         install_layout: InstallLayout::NpmGlobal,
         sign_in: Some(KnownHarnessSignIn {
@@ -168,6 +174,7 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
     },
     KnownHarnessSpec {
         id: "cursor-agent",
+        binding_id: None,
         executable: HarnessExecutable::CursorAgent,
         install_layout: InstallLayout::CursorAgent,
         sign_in: Some(KnownHarnessSignIn {
@@ -181,6 +188,7 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
     },
     KnownHarnessSpec {
         id: "antigravity",
+        binding_id: Some("antigravity-acp"),
         executable: HarnessExecutable::Antigravity,
         install_layout: InstallLayout::Antigravity,
         sign_in: Some(KnownHarnessSignIn {
@@ -194,6 +202,7 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
     },
     KnownHarnessSpec {
         id: "oh-my-pi",
+        binding_id: None,
         executable: HarnessExecutable::OhMyPi,
         install_layout: InstallLayout::NpmGlobal,
         sign_in: None,
@@ -205,6 +214,13 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
 
 pub fn known_harness_spec(id: &str) -> Option<&'static KnownHarnessSpec> {
     KNOWN_HARNESS_SPECS.iter().find(|spec| spec.id == id)
+}
+
+pub fn known_harness_id_for_binding(binding_id: &str) -> Option<&'static str> {
+    KNOWN_HARNESS_SPECS
+        .iter()
+        .find(|spec| spec.binding_id == Some(binding_id))
+        .map(|spec| spec.id)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

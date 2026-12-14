@@ -155,17 +155,11 @@ pub fn resolve_harness_id_for_binding(
     }) {
         return Some(h.id.clone());
     }
-    let fallback_id = match sage_acp_service::canonical_access_binding_key(bid) {
-        "claude-code-sdk" | "claude-acp" => Some("claude-code"),
-        "codex-app-server" => Some("codex"),
-        "antigravity-acp" => Some("antigravity"),
-        "pi-rpc" => Some("pi"),
-        "opencode-acp" => Some("opencode"),
-        _ => None,
-    }?;
+    let canonical = sage_acp_service::canonical_access_binding_key(bid);
+    let curated_id = sage_acp_core::known_harness_id_for_binding(canonical)?;
     harnesses
         .iter()
-        .find(|h| h.id == fallback_id)
+        .find(|h| h.id == curated_id)
         .map(|h| h.id.clone())
 }
 

@@ -135,6 +135,21 @@ pub(super) fn render_loaded_chat_body(
             let resolved_images = &media.resolved_images[display_idx];
             let resolved_attachments = &media.attachments[display_idx];
             let resolved_attachment_names = &media.attachment_names[display_idx];
+            let turn_harness_name = chat
+                .page
+                .sessions
+                .as_slice()
+                .iter()
+                .find(|s| s.id == proj.session_id)
+                .and_then(|s| {
+                    crate::state::resolve_harness_id_for_binding(
+                        &state_snap.harnesses,
+                        s.binding_id.as_str(),
+                    )
+                })
+                .and_then(|hid| state_snap.harnesses.iter().find(|h| h.id == hid))
+                .or_else(|| state_snap.harness_for_chat(chat_key))
+                .map(|h| h.name.as_str());
             scroll = scroll.child(
                 div()
                     .flex_shrink_0()
@@ -149,6 +164,7 @@ pub(super) fn render_loaded_chat_body(
                         &TurnRenderCtx {
                             chat_id,
                             harness_brand,
+                            harness_display_name: turn_harness_name,
                             chat_running,
                             is_latest_turn: from_newest_page
                                 && display_idx + 1 == total_turns

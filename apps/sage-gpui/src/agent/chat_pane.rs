@@ -10,6 +10,7 @@ mod draft;
 mod earlier_turns;
 mod earlier_turns_ui;
 pub mod error_format;
+mod error_match;
 mod file_edits;
 mod find_cache;
 mod find_registry;

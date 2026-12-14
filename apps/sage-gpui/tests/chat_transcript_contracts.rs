@@ -37,7 +37,8 @@ use sage_acp_store::{
     TurnTerminalReasonProjection,
 };
 use sage_gpui::agent::error_format::{
-    TurnErrorSeverity, format_turn_error, should_render_turn_terminal_banner,
+    AuthExpired, TurnErrorSeverity, format_turn_error, format_turn_error_for_harness,
+    should_render_turn_terminal_banner,
 };
 use sage_gpui::agent::resolve_footer_layout;
 use sage_gpui::agent::selectable_md::{
@@ -70,9 +71,18 @@ fn pi_oauth_node_stack_trace_formats_calmly_as_auth_required() {
         at async refreshAnthropicToken ([path])\n\
         at async FileAuthStorageBackend.withLockAsync ([path])";
 
-    let out = format_turn_error(None, Some(raw), false, 1_700_000_000_000);
+    let out = format_turn_error_for_harness(None, Some(raw), false, 1_700_000_000_000, Some("Pi"));
     assert_eq!(out.severity, TurnErrorSeverity::AuthRequired);
     assert_eq!(out.title, "Pi's Anthropic login expired");
+    assert_eq!(
+        out.auth_expired,
+        Some(AuthExpired {
+            harness_display_name: Some("Pi".into()),
+            provider: Some("Anthropic".into()),
+        })
+    );
+    let generic = format_turn_error(None, Some(raw), false, 1_700_000_000_000);
+    assert_eq!(generic.title, "Anthropic login expired");
     let body = out.body.as_deref().unwrap_or("");
     assert!(body.contains("Sign in again"), "unexpected body: {body:?}");
     assert!(!body.contains("processTicksAndRejections"));

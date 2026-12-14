@@ -285,17 +285,19 @@ pub(super) fn resolve_chat_brand(
         return Some(brand);
     }
     let bid = chat.last_binding_id.as_deref()?;
+    let canonical = sage_acp_service::canonical_access_binding_key(bid);
     harnesses
         .iter()
-        .find(|h| h.binding_id.as_deref() == Some(bid) || h.id == bid)
+        .find(|h| {
+            h.binding_id
+                .as_deref()
+                .is_some_and(|hb| crate::runtime::same_binding(hb, bid))
+                || h.id == bid
+        })
         .and_then(|h| h.brand)
-        .or(match bid {
-            "claude-code-sdk" | "claude-code" | "claude-acp" => Some(HarnessBrand::Claude),
-            "codex-app-server" | "codex" => Some(HarnessBrand::Codex),
-            "antigravity-acp" | "antigravity" => Some(HarnessBrand::Antigravity),
-            "pi-rpc" | "pi" => Some(HarnessBrand::Pi),
-            "opencode-acp" | "opencode" => Some(HarnessBrand::OpenCode),
-            _ => None,
+        .or_else(|| {
+            let curated_id = sage_acp_core::known_harness_id_for_binding(canonical).unwrap_or(bid);
+            sage_acp_core::known_harness_spec(curated_id).and_then(|spec| spec.brand)
         })
 }
 

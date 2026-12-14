@@ -45,26 +45,13 @@ pub(super) fn move_in(
             params![request.project_id, bytes],
         )
         .db()?;
-    let mut guards = Vec::new();
-    for name in [
-        "deny_agent_session_identity_mutation",
-        "deny_runtime_epoch_identity_mutation",
-        "deny_turn_identity_mutation",
-        "deny_terminal_item_mutation",
-        "deny_fact_update",
-    ] {
-        let sql: String = transaction
-            .query_row(
-                "SELECT sql FROM sqlite_schema WHERE type='trigger' AND name=?1",
-                [name],
-                |row| row.get(0),
-            )
-            .db()?;
-        guards.push(sql);
-        transaction
-            .execute_batch(&format!("DROP TRIGGER {name}"))
-            .db()?;
-    }
+    transaction
+        .execute(
+            "INSERT INTO acp_chat_project_moves(singleton, source_project_id, target_project_id, chat_id)
+             VALUES(1, ?1, ?2, ?3)",
+            params![request.project_id, request.target_project_id, request.chat_id],
+        )
+        .db()?;
     transaction
         .execute(
             "UPDATE agent_sessions SET project_id=?2 WHERE project_id=?1 AND chat_id=?3 AND id=?4",
@@ -83,18 +70,27 @@ pub(super) fn move_in(
         "session_facts",
         "acp_session_usage",
     ] {
-        let changed = transaction.execute(
-            &format!("UPDATE {table} SET project_id=?2 WHERE project_id=?1 AND chat_id=?3 AND session_id=?4"),
-            params![request.project_id, request.target_project_id, request.chat_id, session],
-        ).db()?;
+        let changed = transaction
+            .execute(
+                &format!(
+                    "UPDATE {table} SET project_id=?2 WHERE project_id=?1 AND chat_id=?3 AND session_id=?4"
+                ),
+                params![
+                    request.project_id,
+                    request.target_project_id,
+                    request.chat_id,
+                    session
+                ],
+            )
+            .db()?;
         if changed != 1 {
             return Err(AppError::InvalidRequest(
                 "Legacy welcome ownership is inconsistent".into(),
             ));
         }
     }
-    for sql in guards {
-        transaction.execute_batch(&sql).db()?;
-    }
+    transaction
+        .execute("DELETE FROM acp_chat_project_moves WHERE singleton = 1", [])
+        .db()?;
     Ok(())
 }
