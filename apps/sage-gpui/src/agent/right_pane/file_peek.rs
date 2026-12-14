@@ -114,8 +114,17 @@ fn render_selected_file(
     let tree_open = pane.file_tree.open;
     let open_menu_visible = pane.file_open_menu;
 
+    let has_diff = {
+        let s = pane.state.read(cx);
+        s.repositories
+            .roots
+            .iter()
+            .flat_map(|r| r.changes.iter())
+            .any(|ch| ch.resource.relative_path == res.relative_path)
+    };
     let diff_res = res.clone();
     let diff_st = pane.state.clone();
+    let ent_diff = cx.entity();
     let path_copy = res.relative_path.clone();
     let copy_st = pane.state.clone();
     let ent_toggle_src = cx.entity();
@@ -178,18 +187,21 @@ fn render_selected_file(
                 .items_center()
                 .gap(px(4.0))
                 .flex_shrink_0()
-                .child(
-                    Button::new("rp-file-show-changes")
-                        .ghost()
-                        .xsmall()
-                        .icon(IconName::Replace)
-                        .label("Show changes")
-                        .tooltip("Open per-file Diff tab")
-                        .on_click(move |_, _, cx| {
-                            let r = diff_res.clone();
-                            diff_st.update(cx, |s, cx| s.open_diff_tab(r, cx));
-                        }),
-                )
+                .when(has_diff, |bar| {
+                    bar.child(
+                        Button::new("rp-file-show-changes")
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::Replace)
+                            .label("Show changes")
+                            .tooltip("Open per-file Diff tab")
+                            .on_click(move |_, _, cx| {
+                                ent_diff.update(cx, |this, _| this.file_open_menu = false);
+                                let r = diff_res.clone();
+                                diff_st.update(cx, |s, cx| s.open_diff_tab(r, cx));
+                            }),
+                    )
+                })
                 .when(renderable, |bar| {
                     bar.child(
                         Button::new("rp-file-toggle-source")
@@ -202,7 +214,9 @@ fn render_selected_file(
                             })
                             .on_click(move |_, _, cx| {
                                 ent_toggle_src.update(cx, |this, cx| {
+                                    this.file_open_menu = false;
                                     this.file_view_source = !this.file_view_source;
+                                    this.state.update(cx, |s, _| s.right_pane_file_line = None);
                                     cx.notify();
                                 });
                             }),
@@ -285,6 +299,7 @@ fn render_selected_file(
                         .when(tree_open, |b| b.text_color(p.accent))
                         .on_click(move |_, _, cx| {
                             ent_tree.update(cx, |this, cx| {
+                                this.file_open_menu = false;
                                 this.file_tree.open = !this.file_tree.open;
                                 cx.notify();
                             });

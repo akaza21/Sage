@@ -37,6 +37,7 @@ pub(super) struct RightPaneFileTree {
     flat_index_project: Option<String>,
     pub(super) loading: bool,
     pub(super) index_loading: bool,
+    pub(super) index_error: Option<String>,
     pub(super) error: Option<String>,
     load_task: Option<Task<()>>,
     expand_tasks: HashMap<(String, String), Task<()>>,
@@ -57,6 +58,7 @@ impl RightPaneFileTree {
             flat_index_project: None,
             loading: false,
             index_loading: false,
+            index_error: None,
             error: None,
             load_task: None,
             expand_tasks: HashMap::new(),
@@ -121,6 +123,7 @@ impl RightPaneFileTree {
         cx: &mut Context<AgentRightPane>,
     ) {
         self.error = None;
+        self.index_error = None;
         self.flat_index.clear();
         self.flat_index_project = None;
         self.load_roots(state, cx);
@@ -176,6 +179,7 @@ impl RightPaneFileTree {
             return;
         }
         self.index_loading = true;
+        self.index_error = None;
         let expected_pid = pid.clone();
         self.index_task = Some(cx.spawn(async move |this, cx| {
             let result = cx
@@ -188,13 +192,31 @@ impl RightPaneFileTree {
                 }
                 pane.file_tree.index_loading = false;
                 pane.file_tree.index_task = None;
-                pane.file_tree.flat_index_project = Some(expected_pid);
-                if let Ok((entries, _)) = result {
-                    pane.file_tree.flat_index = entries;
+                match result {
+                    Ok((entries, _)) => {
+                        pane.file_tree.flat_index_project = Some(expected_pid);
+                        pane.file_tree.flat_index = entries;
+                        pane.file_tree.index_error = None;
+                    }
+                    Err(err) => {
+                        pane.file_tree.flat_index_project = None;
+                        pane.file_tree.index_error = Some(err.to_string());
+                    }
                 }
                 cx.notify();
             });
         }));
+    }
+
+    pub(super) fn retry_flat_index(
+        &mut self,
+        state: &Entity<WorkbenchState>,
+        cx: &mut Context<AgentRightPane>,
+    ) {
+        self.index_error = None;
+        self.flat_index_project = None;
+        self.ensure_flat_index(state, cx);
+        cx.notify();
     }
 
     fn spawn_dir_refresh(

@@ -389,5 +389,18 @@ pub fn validate_safe_svg_bytes(bytes: &[u8]) -> AppResult<()> {
         }
         pos = start.min(bytes_l.len());
     }
+    let mut u = 0usize;
+    while let Some(idx) = lower[u..].find("url(") {
+        u += idx + 4;
+        let rest = lower[u..]
+            .trim_start()
+            .trim_start_matches(['"', '\''])
+            .trim_start();
+        if !rest.starts_with('#') {
+            return Err(AppError::InvalidRequest(
+                "SVG blocked external url().".into(),
+            ));
+        }
+    }
     Ok(())
 }

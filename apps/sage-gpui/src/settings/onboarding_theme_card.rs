@@ -167,7 +167,7 @@ pub(crate) fn render_harnesses_step_header(
                 .gap(px(6.0))
                 .child(onboarding_pill_btn(
                     "onboard-custom-acp",
-                    "Custom ACP…",
+                    "Custom agents…",
                     Some(IconName::Plus),
                     false,
                     palette,

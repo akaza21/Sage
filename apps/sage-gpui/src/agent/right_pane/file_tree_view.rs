@@ -96,7 +96,7 @@ impl RightPaneFileTree {
         } else if let Some(err) = &self.error {
             tree_notice(err, p)
         } else if !query.is_empty() {
-            self.render_filtered_results(pane, &query, active_file, p)
+            self.render_filtered_results(pane, &query, active_file, p, cx)
         } else if self.loading && self.dir_cache.is_empty() {
             tree_notice("Loading workspace files…", p)
         } else {
@@ -148,7 +148,34 @@ impl RightPaneFileTree {
         query: &str,
         active_file: Option<&ResourceRef>,
         p: &SagePalette,
+        cx: &Context<AgentRightPane>,
     ) -> AnyElement {
+        if let Some(err) = &self.index_error {
+            let ent = cx.entity();
+            return v_flex()
+                .p(px(12.0))
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .text_size(px(11.5))
+                        .text_color(p.text_muted)
+                        .child(format!("Could not index files: {err}")),
+                )
+                .child(
+                    Button::new("rp-tree-index-retry")
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::RefreshCw)
+                        .label("Retry")
+                        .on_click(move |_, _, cx| {
+                            ent.update(cx, |this, cx| {
+                                let st = this.state.clone();
+                                this.file_tree.retry_flat_index(&st, cx);
+                            });
+                        }),
+                )
+                .into_any_element();
+        }
         if self.index_loading && self.flat_index.is_empty() {
             return tree_notice("Filtering files…", p);
         }

@@ -5,19 +5,18 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, Context, Div, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
+    Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 use gpui_component::input::Input;
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 
 use crate::browser::BrowserPane;
-use crate::file_icons::render_file_icon;
 use crate::state::{RightPaneLens, WorkbenchState};
 use crate::theme::SagePalette;
 
-use super::new_tab_lists::{render_active_chats, render_pinned_apps};
-use super::{AgentRightPane, split_path};
+use super::AgentRightPane;
+use super::new_tab_lists::{render_new_tab_file_matches, render_pinned_apps};
 
 const BROWSER_IDLE_SLEEP_SECS: u64 = 60;
 
@@ -91,6 +90,15 @@ impl AgentRightPane {
         browser
     }
 
+    pub(super) fn on_new_tab_query_changed(&mut self, cx: &mut Context<Self>) {
+        self.new_tab_search_idx = 0;
+        if !self.new_tab_url_input.read(cx).value().trim().is_empty() {
+            self.file_tree.sync_for_active_project(&self.state, cx);
+            self.file_tree.ensure_flat_index(&self.state, cx);
+        }
+        cx.notify();
+    }
+
     pub(super) fn submit_new_tab_url(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let query = self.new_tab_url_input.read(cx).value().trim().to_owned();
         if query.is_empty() {
@@ -98,23 +106,55 @@ impl AgentRightPane {
         }
         if !looks_like_url(&query) {
             let lower = query.to_lowercase();
-            if let Some(entry) = self
+            let matches: Vec<_> = self
                 .file_tree
                 .flat_index
                 .iter()
-                .find(|e| e.resource.relative_path.to_lowercase().contains(&lower))
-            {
+                .filter(|e| e.resource.relative_path.to_lowercase().contains(&lower))
+                .take(8)
+                .collect();
+            let idx = self.new_tab_search_idx.min(matches.len().saturating_sub(1));
+            if let Some(entry) = matches.get(idx) {
                 let res = entry.resource.clone();
+                self.new_tab_search_idx = 0;
                 self.new_tab_url_input
                     .update(cx, |input, cx| input.set_value("", window, cx));
                 self.state
                     .update(cx, |s, cx| s.peek_file_in_right_pane(res, cx));
                 return;
             }
+            return;
         }
+        self.new_tab_search_idx = 0;
         self.new_tab_url_input
             .update(cx, |input, cx| input.set_value("", window, cx));
         self.open_preview_url(query, window, cx);
+    }
+
+    pub(super) fn step_new_tab_search(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let query = self
+            .new_tab_url_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_lowercase();
+        if query.is_empty() || looks_like_url(&query) {
+            return;
+        }
+        let count = self
+            .file_tree
+            .flat_index
+            .iter()
+            .filter(|e| e.resource.relative_path.to_lowercase().contains(&query))
+            .take(8)
+            .count();
+        if count == 0 {
+            self.new_tab_search_idx = 0;
+            return;
+        }
+        self.new_tab_search_idx =
+            (self.new_tab_search_idx as isize + delta).rem_euclid(count as isize) as usize;
+        cx.notify();
     }
 
     pub(super) fn open_preview_url(
@@ -134,7 +174,7 @@ impl AgentRightPane {
 
 pub(super) fn render_new_tab(
     pane: &AgentRightPane,
-    s: &WorkbenchState,
+    _s: &WorkbenchState,
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
@@ -151,7 +191,9 @@ pub(super) fn render_new_tab(
     let st_term = pane.state.clone();
     let term_dock = pane.terminal_dock.clone();
 
-    let row1 = h_flex()
+    // Evenly laid out 5-tile flex-wrap grid (A16): 5 across when wide, 3+2 balanced when narrow.
+    let tiles_grid = h_flex()
+        .flex_wrap()
         .gap(px(10.0))
         .child(
             open_tile("rp-nt-term", IconName::SquareTerminal, "Terminal", p).on_click(
@@ -190,10 +232,7 @@ pub(super) fn render_new_tab(
             RightPaneLens::Preview,
             &pane.state,
             p,
-        ));
-
-    let row2 = h_flex()
-        .gap(px(10.0))
+        ))
         .child(lens_tile(
             "rp-nt-art",
             IconName::LayoutDashboard,
@@ -201,15 +240,12 @@ pub(super) fn render_new_tab(
             RightPaneLens::Artifacts,
             &pane.state,
             p,
-        ))
-        .child(div().flex_1().min_w_0())
-        .child(div().flex_1().min_w_0())
-        .child(div().flex_1().min_w_0());
+        ));
 
     let search_hits = (!query.is_empty() && !looks_like_url(&query))
-        .then(|| render_new_tab_file_matches(pane, &query, p));
+        .then(|| render_new_tab_file_matches(pane, &query, p, cx));
     let pinned_section = render_pinned_apps(pinned_apps, p, cx);
-    let chats = render_active_chats(pane, s, p);
+    let ent_keys = cx.entity();
 
     v_flex()
         .id("rp-newtab-scroll")
@@ -222,9 +258,18 @@ pub(super) fn render_new_tab(
         .child(
             v_flex()
                 .w_full()
-                .max_w(px(560.0))
+                .max_w(px(580.0))
                 .mx_auto()
                 .gap(px(8.0))
+                .on_key_down(move |ev: &gpui::KeyDownEvent, _, cx| {
+                    if ev.keystroke.key.eq_ignore_ascii_case("down") {
+                        ent_keys.update(cx, |this, cx| this.step_new_tab_search(1, cx));
+                        cx.stop_propagation();
+                    } else if ev.keystroke.key.eq_ignore_ascii_case("up") {
+                        ent_keys.update(cx, |this, cx| this.step_new_tab_search(-1, cx));
+                        cx.stop_propagation();
+                    }
+                })
                 .child(
                     h_flex()
                         .h(px(40.0))
@@ -257,97 +302,24 @@ pub(super) fn render_new_tab(
         .child(
             v_flex()
                 .w_full()
-                .max_w(px(560.0))
+                .max_w(px(580.0))
                 .mx_auto()
                 .gap(px(10.0))
                 .child(section_label("Open", p))
-                .child(row1)
-                .child(row2),
+                .child(tiles_grid),
         )
         .when(!pinned_apps.is_empty(), |d| {
             d.child(
                 v_flex()
                     .w_full()
-                    .max_w(px(560.0))
+                    .max_w(px(580.0))
                     .mx_auto()
                     .gap(px(6.0))
                     .child(section_label("Pinned Apps", p))
                     .child(pinned_section),
             )
         })
-        .when_some(chats, |d, list| {
-            d.child(
-                v_flex()
-                    .w_full()
-                    .max_w(px(560.0))
-                    .mx_auto()
-                    .gap(px(6.0))
-                    .child(section_label("Active chats", p))
-                    .child(list),
-            )
-        })
         .into_any_element()
-}
-
-fn render_new_tab_file_matches(pane: &AgentRightPane, query: &str, p: &SagePalette) -> AnyElement {
-    let matches: Vec<_> = pane
-        .file_tree
-        .flat_index
-        .iter()
-        .filter(|e| e.resource.relative_path.to_lowercase().contains(query))
-        .take(8)
-        .collect();
-    if matches.is_empty() {
-        return div().into_any_element();
-    }
-    let hover = p.row_hover;
-    let mut box_el = v_flex()
-        .p(px(6.0))
-        .gap(px(2.0))
-        .rounded(px(10.0))
-        .bg(p.popover)
-        .border_1()
-        .border_color(p.hairline);
-    for (idx, entry) in matches.into_iter().enumerate() {
-        let res = entry.resource.clone();
-        let st = pane.state.clone();
-        let (name, dir) = split_path(&entry.resource.relative_path);
-        box_el = box_el.child(
-            h_flex()
-                .id(SharedString::from(format!("rp-nt-hit-{idx}")))
-                .h(px(30.0))
-                .px(px(8.0))
-                .gap(px(8.0))
-                .rounded(px(6.0))
-                .items_center()
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .on_click(move |_, _, cx| {
-                    let r = res.clone();
-                    st.update(cx, |s, cx| s.peek_file_in_right_pane(r, cx));
-                })
-                .child(render_file_icon(&entry.resource.relative_path, 13.0, p))
-                .child(
-                    div()
-                        .text_size(px(12.5))
-                        .text_color(p.text_primary)
-                        .truncate()
-                        .child(name.to_owned()),
-                )
-                .when(!dir.is_empty(), |d| {
-                    d.child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(11.0))
-                            .text_color(p.text_muted)
-                            .child(dir.to_owned()),
-                    )
-                }),
-        );
-    }
-    box_el.into_any_element()
 }
 
 fn lens_tile(
@@ -375,7 +347,7 @@ fn open_tile(
     v_flex()
         .id(id)
         .flex_1()
-        .min_w_0()
+        .min_w(px(104.0))
         .h(px(82.0))
         .p(px(14.0))
         .justify_between()

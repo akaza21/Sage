@@ -59,7 +59,7 @@ pub(super) fn render_data(
         .gap(px(24.0))
         .child(section_header(
             "Data",
-            "Local SQLite storage, stale chat cleanup, archived chats, and workbench layout.",
+            "Local storage, stale chat cleanup, archived chats, and workbench layout.",
             palette,
         ))
         .child(
@@ -69,7 +69,7 @@ pub(super) fn render_data(
                 .gap(px(10.0))
                 .child(subsection_header_with_right(
                     "Profile Storage",
-                    Some("Durable local SQLite databases owned by this Sage profile.".into()),
+                    Some("Local data files owned by this Sage profile.".into()),
                     action_button(
                         "data-copy-profile",
                         "Copy path",

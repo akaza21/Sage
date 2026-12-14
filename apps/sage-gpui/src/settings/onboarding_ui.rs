@@ -22,23 +22,23 @@ pub(crate) struct OnboardingVoiceProbe {
 
 const CAPABILITIES: &[(&str, &str, IconName)] = &[
     (
-        "Multi-Harness Orchestration",
-        "Run Claude Code, Codex, Antigravity, Pi, OpenCode, or custom ACP CLIs side by side.",
+        "Multiple Coding Agents",
+        "Run Claude Code, Codex, Antigravity, Pi, OpenCode, or custom agents side by side.",
         IconName::Bot,
     ),
     (
-        "Local-First Rust & SQLite",
-        "GPU-native GPUI speed with durable local SQLite history and zero cloud lock-in.",
+        "Fast Local Storage",
+        "Native desktop speed with local chat history stored on your device.",
         IconName::Cpu,
     ),
     (
-        "Pure Editor & Source Control",
-        "Switch cleanly to Editor mode for Explorer, Search, Git diffs, and integrated terminal.",
+        "Editor & Source Control",
+        "Switch to Editor mode for Explorer, Search, Git diffs, and the integrated terminal.",
         IconName::File,
     ),
     (
         "Offline Voice & Live Preview",
-        "On-device Parakeet dictation and lazy Chromium Preview with zero idle RAM.",
+        "On-device voice dictation and on-demand Browser Preview.",
         IconName::Mic,
     ),
 ];
@@ -77,7 +77,7 @@ pub(crate) fn render_welcome_hero(palette: SagePalette) -> AnyElement {
                         .text_size(px(12.5))
                         .line_height(px(18.0))
                         .text_color(palette.text_muted)
-                        .child("Orchestrate coding CLIs side by side, inspect diffs, edit code, and keep every session local in SQLite."),
+                        .child("Run coding agents side by side, inspect diffs, edit code, and keep every session stored locally."),
                 ),
         )
         .into_any_element()

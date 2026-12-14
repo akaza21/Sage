@@ -29,18 +29,37 @@ pub(super) fn count_pill(text: impl Into<SharedString>, palette: SagePalette) ->
 }
 
 /// Renders the Claude-Desktop-style agent-owned vertical `Tasks` timeline stepper.
-pub(super) fn render_tasks_stepper(steps: &[PlanEntry], palette: SagePalette) -> impl IntoElement {
+/// When `turn_ended` is true, any unfinished `InProgress` step is shown as stopped (`S-125`).
+pub(super) fn render_tasks_stepper(
+    steps: &[PlanEntry],
+    turn_ended: bool,
+    palette: SagePalette,
+) -> impl IntoElement {
     let total = steps.len();
-    let active_step = steps
+    let completed = steps
         .iter()
-        .position(|s| s.state == PlanEntryState::InProgress)
-        .map(|i| i + 1)
-        .unwrap_or_else(|| {
-            steps
-                .iter()
-                .filter(|s| s.state == PlanEntryState::Completed)
-                .count()
+        .filter(|s| s.state == PlanEntryState::Completed)
+        .count();
+    let pill_text = if turn_ended {
+        let had_unfinished = steps.iter().any(|s| {
+            matches!(
+                s.state,
+                PlanEntryState::InProgress | PlanEntryState::Pending
+            )
         });
+        if had_unfinished {
+            format!("{completed} of {total} · Stopped")
+        } else {
+            format!("{completed} of {total}")
+        }
+    } else {
+        let active_step = steps
+            .iter()
+            .position(|s| s.state == PlanEntryState::InProgress)
+            .map(|i| i + 1)
+            .unwrap_or(completed);
+        format!("{active_step} of {total}")
+    };
 
     let mut block = v_flex()
         .px(px(10.0))
@@ -64,18 +83,30 @@ pub(super) fn render_tasks_stepper(steps: &[PlanEntry], palette: SagePalette) ->
                         .text_color(palette.text_muted)
                         .child("Tasks"),
                 )
-                .child(count_pill(format!("{active_step} of {total}"), palette)),
+                .child(count_pill(pill_text, palette)),
         );
 
     for (idx, step) in steps.iter().enumerate() {
         let is_first = idx == 0;
         let is_last = idx + 1 == total;
-        let top_col = match step.state {
+        let effective_state = if turn_ended && step.state == PlanEntryState::InProgress {
+            PlanEntryState::Skipped
+        } else {
+            step.state
+        };
+        let top_col = match effective_state {
             PlanEntryState::Completed | PlanEntryState::InProgress => palette.success,
             PlanEntryState::Failed => palette.danger,
             PlanEntryState::Pending | PlanEntryState::Skipped => palette.text_dim,
         };
-        let bot_col = match (step.state, steps.get(idx + 1).map(|n| n.state)) {
+        let next_state = steps.get(idx + 1).map(|n| {
+            if turn_ended && n.state == PlanEntryState::InProgress {
+                PlanEntryState::Skipped
+            } else {
+                n.state
+            }
+        });
+        let bot_col = match (effective_state, next_state) {
             (
                 PlanEntryState::Completed,
                 Some(PlanEntryState::Completed | PlanEntryState::InProgress),
@@ -85,7 +116,7 @@ pub(super) fn render_tasks_stepper(steps: &[PlanEntry], palette: SagePalette) ->
             _ => palette.text_dim,
         };
 
-        let node: AnyElement = match step.state {
+        let node: AnyElement = match effective_state {
             PlanEntryState::Completed => div()
                 .size(px(13.0))
                 .rounded_full()
@@ -155,8 +186,9 @@ pub(super) fn render_tasks_stepper(steps: &[PlanEntry], palette: SagePalette) ->
                     .when(!is_last, |d| d.bg(bot_col.opacity(0.55))),
             );
 
-        let is_active = step.state == PlanEntryState::InProgress;
-        let text_col = match step.state {
+        let is_active = effective_state == PlanEntryState::InProgress;
+        let is_stopped = turn_ended && step.state == PlanEntryState::InProgress;
+        let text_col = match effective_state {
             PlanEntryState::Completed => palette.text_muted,
             PlanEntryState::InProgress => palette.text_primary,
             PlanEntryState::Failed => palette.danger,
@@ -187,6 +219,15 @@ pub(super) fn render_tasks_stepper(steps: &[PlanEntry], palette: SagePalette) ->
                             .text_color(palette.accent_text)
                             .child(format!("Step {}", idx + 1)),
                     )
+                })
+                .when(is_stopped, |r| {
+                    r.child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(10.5))
+                            .text_color(palette.text_dim)
+                            .child("Stopped"),
+                    )
                 }),
         );
     }
@@ -194,13 +235,12 @@ pub(super) fn render_tasks_stepper(steps: &[PlanEntry], palette: SagePalette) ->
     block
 }
 
-pub(super) fn render_surfaces_and_host(
+pub(super) fn render_surfaces(
     state: &Entity<WorkbenchState>,
     changed_count: usize,
     total_add: u64,
     total_del: u64,
     touched_files: usize,
-    device_name: &str,
     palette: SagePalette,
 ) -> impl IntoElement {
     let hover = palette.row_hover;
@@ -284,7 +324,12 @@ pub(super) fn render_surfaces_and_host(
                 .on_click(move |_, _, cx| {
                     files_st.update(cx, |s, cx| {
                         s.dismiss_overview_for_active_turn(cx);
-                        s.open_right_pane_lens(RightPaneLens::NewTab, cx);
+                        let target = if touched_files > 0 {
+                            RightPaneLens::Changes
+                        } else {
+                            RightPaneLens::File
+                        };
+                        s.open_right_pane_lens(target, cx);
                     });
                 })
                 .child(
@@ -304,9 +349,9 @@ pub(super) fn render_surfaces_and_host(
                         .text_size(px(11.0))
                         .text_color(palette.text_dim)
                         .child(if touched_files > 0 {
-                            format!("{touched_files} touched")
+                            format!("{touched_files} changed")
                         } else {
-                            "Open".to_owned()
+                            "Browse".to_owned()
                         }),
                 ),
         )
@@ -343,33 +388,6 @@ pub(super) fn render_surfaces_and_host(
                         .text_size(px(11.0))
                         .text_color(palette.text_dim)
                         .child("Ctrl+J"),
-                ),
-        )
-        .child(
-            h_flex()
-                .h(px(26.0))
-                .px(px(8.0))
-                .gap(px(8.0))
-                .items_center()
-                .child(
-                    Icon::new(AssetIcon::Laptop)
-                        .size(px(14.0))
-                        .text_color(palette.text_muted),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.5))
-                        .text_color(palette.text_body)
-                        .child("Host"),
-                )
-                .child(div().flex_1())
-                .child(
-                    div()
-                        .max_w(px(180.0))
-                        .truncate()
-                        .text_size(px(11.0))
-                        .text_color(palette.text_dim)
-                        .child(format!("Local · {device_name}")),
                 ),
         )
 }

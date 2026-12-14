@@ -114,6 +114,7 @@ pub(super) struct AgentRightPane {
     pub(super) comment_input: Entity<InputState>,
     pub(super) ask_input: Entity<InputState>,
     pub(super) new_tab_url_input: Entity<InputState>,
+    pub(super) new_tab_search_idx: usize,
     pub(super) selected_artifact_id: Option<String>,
     focus_tracker: header_model::RightPaneFocusTracker,
     db_artifacts: artifact_store::DbArtifactsCache,
@@ -165,14 +166,7 @@ impl AgentRightPane {
                 &new_tab_url_input,
                 window,
                 |this, _, event: &InputEvent, window, cx| match event {
-                    InputEvent::Change => {
-                        let q = this.new_tab_url_input.read(cx).value().trim().to_owned();
-                        if !q.is_empty() {
-                            this.file_tree.sync_for_active_project(&this.state, cx);
-                            this.file_tree.ensure_flat_index(&this.state, cx);
-                        }
-                        cx.notify();
-                    }
+                    InputEvent::Change => this.on_new_tab_query_changed(cx),
                     InputEvent::PressEnter { .. } => this.submit_new_tab_url(window, cx),
                     _ => {}
                 },
@@ -266,6 +260,7 @@ impl AgentRightPane {
             comment_input,
             ask_input,
             new_tab_url_input,
+            new_tab_search_idx: 0,
             selected_artifact_id: None,
             focus_tracker,
             db_artifacts: artifact_store::DbArtifactsCache::default(),

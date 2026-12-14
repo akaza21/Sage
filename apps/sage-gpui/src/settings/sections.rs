@@ -295,12 +295,12 @@ pub(super) fn render_appearance(
         .gap(px(24.0))
         .child(section_header(
             "Appearance",
-            "Curated themes, interface scale, reading width, device identity, and sidebar enrichment.",
+            "Theme, text size, reading width, device name, and sidebar details.",
             palette,
         ))
         .child(card_section(
             "Theme",
-            Some("Harmonious surface and accent presets designed to look crisp out of the box."),
+            Some("Choose a color theme for light, dark, or system mode."),
             theme_card,
             palette,
         ))
@@ -317,8 +317,8 @@ pub(super) fn render_appearance(
             palette,
         ))
         .child(card_section(
-            "Sidebar Enrichment",
-            Some("Choose which metadata pills appear on Inbox and Done rows."),
+            "Sidebar Details",
+            Some("Choose which badges appear on Inbox and Done rows."),
             enrich_card,
             palette,
         ))

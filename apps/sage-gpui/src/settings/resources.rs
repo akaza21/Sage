@@ -114,7 +114,7 @@ pub(super) fn render_resources(
         .child(metric_tile(
             "Active Terminals",
             view.active_terminals.to_string(),
-            "live PTY sessions".to_owned(),
+            "active terminals".to_owned(),
             palette,
             &mono,
         ));
@@ -253,7 +253,7 @@ fn render_categories(
 
     card_section(
         "Category Breakdown",
-        Some("Memory share across the main GPUI shell, child harnesses, and lazy Preview."),
+        Some("Memory share across the Sage app, child agents, and Browser Preview."),
         card,
         palette,
     )
@@ -366,7 +366,7 @@ fn category_label(cat: ProcessCategory) -> &'static str {
         ProcessCategory::Harness => "harness",
         ProcessCategory::Terminal => "terminal",
         ProcessCategory::AppChild => "child",
-        ProcessCategory::WebviewMain => "webview",
+        ProcessCategory::WebviewMain => "browser",
         ProcessCategory::WebviewRenderer => "renderer",
         ProcessCategory::WebviewGpu => "gpu",
         ProcessCategory::WebviewUtility => "utility",

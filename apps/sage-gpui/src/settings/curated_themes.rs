@@ -266,7 +266,7 @@ fn render_theme_tile(
     v_flex()
         .id(SharedString::from(format!("{id_prefix}-{}", theme.id)))
         .flex_1()
-        .min_w(px(114.0))
+        .min_w(px(148.0))
         .p(px(8.0))
         .gap(px(7.0))
         .rounded(px(9.0))

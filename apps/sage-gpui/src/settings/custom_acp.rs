@@ -131,7 +131,7 @@ pub(super) fn render_custom_acp_section(
     let add_btn = div().when(can_add && !view.custom_acp_form_open, |el| {
         el.child(action_button(
             "custom-acp-open-form",
-            "Add ACP agent",
+            "Add custom agent",
             IconName::Plus,
             busy,
             palette,
@@ -146,11 +146,8 @@ pub(super) fn render_custom_acp_section(
         .min_w_0()
         .gap(px(10.0))
         .child(subsection_header_with_right(
-            format!(
-                "Custom ACP Agents ({}/{MAX_CUSTOM_ACP_AGENTS})",
-                agents.len()
-            ),
-            Some("Register custom local stdio ACP-compatible CLI executables.".into()),
+            format!("Custom agents ({}/{MAX_CUSTOM_ACP_AGENTS})", agents.len()),
+            Some("Register custom local coding agents (ACP stdio executables).".into()),
             add_btn,
             palette,
         ))

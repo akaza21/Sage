@@ -24,7 +24,9 @@ use crate::mermaid::{
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 
 use super::artifact_model::hash_artifact_text;
-use super::file_peek_menus::trigger_external_open;
+use super::file_peek_menus::{
+    is_executable_or_script_path, trigger_external_open, trigger_reveal_in_folder,
+};
 use super::{AgentRightPane, LoadedImagePeek, notice_row, split_path};
 
 pub(super) fn render_markdown_preview(
@@ -261,16 +263,29 @@ pub(super) fn render_unpreviewable_card(
                         .text_color(p.text_muted)
                         .child(reason.to_owned()),
                 )
-                .child(
+                .child({
+                    let dangerous = is_executable_or_script_path(&res.relative_path);
                     Button::new("rp-file-unpreviewable-ext")
                         .primary()
                         .small()
-                        .icon(IconName::ExternalLink)
-                        .label("Open externally")
+                        .icon(if dangerous {
+                            IconName::FolderOpen
+                        } else {
+                            IconName::ExternalLink
+                        })
+                        .label(if dangerous {
+                            "Reveal in folder"
+                        } else {
+                            "Open externally"
+                        })
                         .on_click(move |_, _, cx| {
-                            trigger_external_open(&st, &res_ext, cx);
-                        }),
-                ),
+                            if dangerous {
+                                trigger_reveal_in_folder(&st, &res_ext, cx);
+                            } else {
+                                trigger_external_open(&st, &res_ext, cx);
+                            }
+                        })
+                }),
         )
         .into_any_element()
 }

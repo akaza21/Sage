@@ -37,7 +37,7 @@ use super::overview_goal::{extract_overview_goal, render_goal_section};
 use super::overview_sections::{
     OverviewSubagent, collect_bg_tasks, render_bg_tasks_section, render_subagents_section,
 };
-use super::overview_tasks::{render_surfaces_and_host, render_tasks_stepper};
+use super::overview_tasks::{render_surfaces, render_tasks_stepper};
 
 pub(super) fn render_overview_scrim(
     state: &Entity<WorkbenchState>,
@@ -93,6 +93,7 @@ pub(crate) fn render_overview_popover(
         .or_else(|| snap.harness_for_chat(chat_key).and_then(|h| h.brand));
 
     let mut plan_steps = Vec::new();
+    let mut plan_turn_ended = false;
     let mut subagents: Vec<OverviewSubagent> = Vec::new();
     let mut seen_subagent_keys: HashSet<String> = HashSet::new();
     let mut touched_set: HashSet<(String, String)> = HashSet::new();
@@ -107,6 +108,7 @@ pub(crate) fn render_overview_popover(
                         && !entries.as_slice().is_empty()
                     {
                         plan_steps = entries.as_slice().to_vec();
+                        plan_turn_ended = turn.terminal_at.is_some() || turn.state.is_terminal();
                     }
                 }
             }
@@ -199,8 +201,7 @@ pub(crate) fn render_overview_popover(
                                 running,
                             });
                         }
-                        ToolPresentation::Read { resources, .. }
-                        | ToolPresentation::Edit { resources, .. }
+                        ToolPresentation::Edit { resources, .. }
                         | ToolPresentation::Delete { resources, .. }
                         | ToolPresentation::Move { resources, .. } => {
                             for loc in resources.as_slice() {
@@ -357,15 +358,14 @@ pub(crate) fn render_overview_popover(
                     el.child(render_goal_section(state, g, palette))
                 })
                 .when(!plan_steps.is_empty(), |el| {
-                    el.child(render_tasks_stepper(&plan_steps, palette))
+                    el.child(render_tasks_stepper(&plan_steps, plan_turn_ended, palette))
                 })
-                .child(render_surfaces_and_host(
+                .child(render_surfaces(
                     state,
                     changed_count,
                     total_add,
                     total_del,
                     touched_files,
-                    &device_name,
                     palette,
                 ))
                 .when(!subagents.is_empty(), |el| {

@@ -106,3 +106,27 @@ fn a1_a2_a6_a13_terminal_osc52_mouse_encoding_cwd_links_and_titles() {
         Some("cargo test -p sage-gpui")
     );
 }
+
+#[test]
+fn a4_svg_external_references_and_executable_reveal_safety() {
+    use sage_gpui::runtime::validate_safe_svg_bytes;
+
+    // Safe local SVG with internal fragment href and url(#grad) succeeds alongside xmlns.
+    assert!(validate_safe_svg_bytes(
+        br##"<svg xmlns="http://www.w3.org/2000/svg"><defs><g id="a"/></defs><rect fill="url(#a)"/><use href="#a"/></svg>"##
+    ).is_ok());
+
+    // External file:, http:, https:, UNC, and CSS url(...) references are blocked fail-closed.
+    for bad in [
+        r##"<svg><use href="file:///C:/Windows/win.ini"/></svg>"##,
+        r##"<svg><use xlink:href="https://evil.example/x.svg#a"/></svg>"##,
+        r##"<svg><image href="\\server\share\x.png"/></svg>"##,
+        r##"<svg style="background:url(http://evil.example/p.png)"/>"##,
+        r##"<svg style="background:url(file:///etc/passwd)"/>"##,
+    ] {
+        assert!(
+            validate_safe_svg_bytes(bad.as_bytes()).is_err(),
+            "unsafe SVG must be rejected: {bad}"
+        );
+    }
+}

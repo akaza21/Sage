@@ -54,7 +54,7 @@ pub(super) fn render_harnesses(
         .gap(px(24.0))
         .child(section_header(
             "Harnesses",
-            "Auto-discovered out-of-process coding CLIs, default agent selection, and custom ACP executables.",
+            "Detected coding agents, default agent selection, and custom agents.",
             palette,
         ))
         .child(render_local_agents_summary_card(

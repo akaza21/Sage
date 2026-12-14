@@ -52,7 +52,9 @@ pub(super) fn render_fallback(
                         div()
                             .text_size(px(11.5))
                             .text_color(p.text_secondary)
-                            .child(format!("Fallback HTTP preview ({note})")),
+                            .child(format!(
+                                "Basic preview (browser engine unavailable: {note})"
+                            )),
                     ),
             )
         })

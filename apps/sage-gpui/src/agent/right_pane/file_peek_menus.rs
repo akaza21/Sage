@@ -12,6 +12,94 @@ use crate::theme::SagePalette;
 
 use super::AgentRightPane;
 
+/// Returns `true` for executable or script extensions that must NOT be launched directly by a
+/// one-click "Open externally" action (`A4` / S1).
+pub(super) fn is_executable_or_script_path(path: &str) -> bool {
+    let Some(ext) = path.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()) else {
+        return false;
+    };
+    matches!(
+        ext.as_str(),
+        "exe"
+            | "bat"
+            | "cmd"
+            | "ps1"
+            | "psm1"
+            | "psd1"
+            | "msi"
+            | "msp"
+            | "lnk"
+            | "vbs"
+            | "vbe"
+            | "js"
+            | "jse"
+            | "mjs"
+            | "cjs"
+            | "wsf"
+            | "wsh"
+            | "sh"
+            | "bash"
+            | "zsh"
+            | "com"
+            | "scr"
+            | "pif"
+            | "hta"
+            | "jar"
+            | "reg"
+            | "msc"
+            | "app"
+            | "command"
+            | "dll"
+            | "cpl"
+            | "dmg"
+            | "pkg"
+            | "appimage"
+            | "run"
+            | "py"
+            | "rb"
+            | "pl"
+    )
+}
+
+pub(super) fn trigger_reveal_in_folder(
+    state: &gpui::Entity<crate::state::WorkbenchState>,
+    res: &ResourceRef,
+    cx: &mut gpui::App,
+) {
+    let resolved = {
+        let s = state.read(cx);
+        s.active_project
+            .as_ref()
+            .map(|pr| s.runtime.resolve_resource_path(&pr.id, res))
+    };
+    let err_msg = match resolved {
+        Some(Ok((path, _))) => {
+            let raw = path.to_string_lossy();
+            if raw.starts_with(r"\\") && !raw.starts_with(r"\\?\") {
+                Some("Refusing to reveal UNC network path.".to_owned())
+            } else {
+                let clean = std::path::Path::new(raw.strip_prefix(r"\\?\").unwrap_or(&raw));
+                let target = clean.parent().unwrap_or(clean);
+                match url::Url::from_file_path(target) {
+                    Ok(folder_url) => {
+                        cx.open_url(folder_url.as_str());
+                        None
+                    }
+                    Err(()) => Some("Unable to resolve local folder URL.".to_owned()),
+                }
+            }
+        }
+        Some(Err(err)) => Some(err.to_string()),
+        None => Some("No active project.".into()),
+    };
+    if let Some(msg) = err_msg {
+        state.update(cx, |s, cx| {
+            s.push_toast(msg, true);
+            cx.notify();
+        });
+    }
+}
+
 pub(super) fn trigger_external_open(
     state: &gpui::Entity<crate::state::WorkbenchState>,
     res: &ResourceRef,
@@ -179,7 +267,8 @@ pub(super) fn render_open_menu(
                         .child("Open in Editor"),
                 ),
         )
-        .child(
+        .child({
+            let dangerous = is_executable_or_script_path(&res.relative_path);
             h_flex()
                 .id("rp-file-open-external")
                 .h(px(28.0))
@@ -194,19 +283,31 @@ pub(super) fn render_open_menu(
                         this.file_open_menu = false;
                         cx.notify();
                     });
-                    trigger_external_open(&st_ext, &res_ext, cx);
+                    if dangerous {
+                        trigger_reveal_in_folder(&st_ext, &res_ext, cx);
+                    } else {
+                        trigger_external_open(&st_ext, &res_ext, cx);
+                    }
                 })
                 .child(
-                    Icon::new(IconName::ExternalLink)
-                        .size(px(13.0))
-                        .text_color(p.text_muted),
+                    Icon::new(if dangerous {
+                        IconName::FolderOpen
+                    } else {
+                        IconName::ExternalLink
+                    })
+                    .size(px(13.0))
+                    .text_color(p.text_muted),
                 )
                 .child(
                     div()
                         .text_size(px(12.0))
                         .text_color(p.text_primary)
-                        .child("Open externally"),
-                ),
-        )
+                        .child(if dangerous {
+                            "Reveal in folder"
+                        } else {
+                            "Open externally"
+                        }),
+                )
+        })
         .into_any_element()
 }
