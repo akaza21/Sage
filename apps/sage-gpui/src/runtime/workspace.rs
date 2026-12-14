@@ -218,6 +218,15 @@ impl BackendRuntime {
         workspace.read_text_file(resource)
     }
 
+    /// Returns the filesystem path of a verified project root.
+    pub fn project_root_path(&self, project_id: &str, root_id: &str) -> Option<std::path::PathBuf> {
+        let roots = self.inner.database.root_records(project_id).ok()?;
+        roots
+            .into_iter()
+            .find(|r| r.id == root_id)
+            .map(|r| r.absolute_path)
+    }
+
     /// Resolves a verified local file path and its byte size within the project's workspace root.
     pub fn resolve_resource_path(
         &self,

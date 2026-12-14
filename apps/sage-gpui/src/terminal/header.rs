@@ -5,15 +5,13 @@
 //! icon button. Copy/Paste/Select all/Clear live in the right-click context menu (`menu.rs`).
 
 use gpui::{
-    AnyElement, AppContext as _, Context, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
-use gpui_component::{
-    Disableable as _, Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex,
-};
+use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, StyledExt as _, h_flex};
 
 #[derive(Clone, Copy)]
 struct TerminalTabDrag(usize);
@@ -53,31 +51,53 @@ impl TerminalDock {
             .unwrap_or_default();
         self.renaming_tab = Some(tab_id);
         self.pending_rename_focus = true;
+        self.pending_focus = false;
         self.rename_input
             .update(cx, |input, cx| input.set_value(current, window, cx));
         cx.notify();
     }
 
-    pub(crate) fn commit_rename_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn commit_rename_tab(
+        &mut self,
+        refocus_terminal: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(tab_id) = self.renaming_tab.take() else {
             return;
         };
-        let next = self.rename_input.read(cx).value().trim().to_owned();
+        let next: String = self
+            .rename_input
+            .read(cx)
+            .value()
+            .trim()
+            .chars()
+            .take(120)
+            .collect();
         if let Some(tab) = self.sessions.get_mut(&tab_id) {
             tab.custom_title = (!next.is_empty()).then_some(next);
         }
-        window.focus(&self.focus_handle, cx);
+        if refocus_terminal {
+            window.focus(&self.focus_handle, cx);
+        }
         cx.notify();
+    }
+
+    pub(crate) fn cancel_rename_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.renaming_tab.take().is_some() {
+            self.pending_rename_focus = false;
+            window.focus(&self.focus_handle, cx);
+            cx.notify();
+        }
     }
 }
 
 use crate::theme::SagePalette;
 
 use super::TerminalDock;
-use super::authority::HOME_TERMINAL_PROJECT_ID;
 use super::registry::TerminalCapacityError;
 
-const HEADER_HEIGHT: f32 = 36.0;
+pub(super) const HEADER_HEIGHT: f32 = 36.0;
 
 pub(super) fn render_header(
     dock: &TerminalDock,
@@ -206,6 +226,12 @@ fn render_tab_strip(
                 .child(if is_renaming {
                     div()
                         .w(px(110.0))
+                        .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
+                            if ev.keystroke.key.eq_ignore_ascii_case("escape") {
+                                this.cancel_rename_tab(window, cx);
+                                cx.stop_propagation();
+                            }
+                        }))
                         .child(
                             Input::new(&rename_input)
                                 .xsmall()
@@ -255,7 +281,7 @@ fn render_tab_strip(
                 .disabled(!can_click_add)
                 .tooltip(add_tooltip)
                 .on_click(cx.listener(|this, _, window, cx| {
-                    this.spawn_session(None, cx);
+                    this.spawn_session(None, true, cx);
                     window.focus(&this.focus_handle, cx);
                 })),
         )
@@ -286,125 +312,4 @@ fn render_tab_strip(
                     .child(label),
             )
         })
-}
-
-pub(super) fn render_other_projects_popover(
-    dock: &TerminalDock,
-    palette: SagePalette,
-    cx: &mut Context<TerminalDock>,
-) -> Option<AnyElement> {
-    if !dock.other_projects_menu_open {
-        return None;
-    }
-    let active_project = dock.active_project_key();
-    let others = dock.registry.other_project_tabs(&active_project);
-    if others.is_empty() {
-        return None;
-    }
-    let project_names: std::collections::HashMap<String, String> = {
-        let snap = dock.state.read(cx);
-        snap.projects
-            .iter()
-            .map(|p| (p.id.clone(), p.name.clone()))
-            .collect()
-    };
-
-    let mut list = v_flex()
-        .id("term-other-projects-list")
-        .gap(px(2.0))
-        .max_h(px(154.0))
-        .overflow_y_scroll();
-    for (tab_id, pid, is_pending, ended) in others {
-        let proj_name = if pid == HOME_TERMINAL_PROJECT_ID {
-            "Home".to_owned()
-        } else {
-            project_names
-                .get(&pid)
-                .cloned()
-                .unwrap_or_else(|| pid.clone())
-        };
-        let shell_label = if is_pending {
-            "Starting...".to_owned()
-        } else {
-            dock.sessions
-                .get(&tab_id)
-                .map(|t| t.display_label().to_owned())
-                .unwrap_or_else(|| "Terminal".to_owned())
-        };
-        let status = if ended { " · exited" } else { "" };
-        list = list.child(
-            h_flex()
-                .id(("term-other-row", tab_id))
-                .h(px(26.0))
-                .px(px(6.0))
-                .gap(px(6.0))
-                .rounded(px(6.0))
-                .items_center()
-                .hover(|s| s.bg(palette.row_hover))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(11.5))
-                        .text_color(palette.text_primary)
-                        .child(format!("{proj_name} · {shell_label}{status}")),
-                )
-                .child(
-                    Button::new(("term-other-close", tab_id))
-                        .ghost()
-                        .xsmall()
-                        .compact()
-                        .icon(IconName::Close)
-                        .tooltip("Close background terminal")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.close_tab(tab_id, cx);
-                        })),
-                ),
-        );
-    }
-
-    Some(
-        v_flex()
-            .id("term-other-projects-popover")
-            .absolute()
-            .top(px(HEADER_HEIGHT + 2.0))
-            .left(px(8.0))
-            .w(px(280.0))
-            .max_h(px(190.0))
-            .p(px(6.0))
-            .gap(px(4.0))
-            .rounded(px(10.0))
-            .bg(palette.popover)
-            .border_1()
-            .border_color(palette.hairline_strong)
-            .shadow_lg()
-            .occlude()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(
-                h_flex()
-                    .px(px(6.0))
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(palette.text_muted)
-                            .child("Terminals in other projects"),
-                    )
-                    .child(
-                        Button::new("term-other-close-all")
-                            .ghost()
-                            .xsmall()
-                            .compact()
-                            .label("Close all")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.close_all_other_project_tabs(cx);
-                            })),
-                    ),
-            )
-            .child(list)
-            .into_any_element(),
-    )
 }

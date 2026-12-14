@@ -32,6 +32,36 @@ pub(super) fn is_svg_path(path: &str) -> bool {
         .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("svg"))
 }
 
+pub(super) fn sync_target_line_scroll(pane: &mut AgentRightPane, cx: &Context<AgentRightPane>) {
+    let target = {
+        let s = pane.state.read(cx);
+        s.right_pane_file
+            .as_ref()
+            .zip(s.right_pane_file_line)
+            .map(|(res, line)| (res.relative_path.clone(), line))
+    };
+    let Some((path, line)) = target else {
+        pane.file_scrolled_line = None;
+        return;
+    };
+    if pane.file_scrolled_line.as_ref() == Some(&(path.clone(), line)) {
+        return;
+    }
+    let has_lines = matches!(
+        pane.file_cache.as_ref().map(|(_, r)| r),
+        Some(Ok(FilePeekContent::Text { .. }))
+            | Some(Ok(FilePeekContent::Image {
+                svg_lines: Some(_),
+                ..
+            }))
+    );
+    if has_lines {
+        pane.file_peek_scroll
+            .scroll_to_item(line.saturating_sub(1), gpui::ScrollStrategy::Center);
+        pane.file_scrolled_line = Some((path, line));
+    }
+}
+
 pub(super) fn render_file_peek(
     pane: &AgentRightPane,
     resource: Option<&ResourceRef>,
@@ -78,7 +108,8 @@ fn render_selected_file(
     let is_svg = is_svg_path(&res.relative_path);
     let renderable = is_md || is_svg;
     let is_image = image_format_for_path(&res.relative_path).is_some();
-    let viewing_source = pane.file_view_source;
+    let target_line = pane.state.read(cx).right_pane_file_line;
+    let viewing_source = pane.file_view_source || target_line.is_some();
     let wrapped = pane.file_word_wrap;
     let tree_open = pane.file_tree.open;
     let open_menu_visible = pane.file_open_menu;
@@ -269,7 +300,14 @@ fn render_selected_file(
         })) => {
             if is_svg && viewing_source {
                 if let Some(lines) = svg_lines {
-                    render_highlighted_source(lines.clone(), *svg_max_chars, wrapped, p)
+                    render_highlighted_source(
+                        lines.clone(),
+                        *svg_max_chars,
+                        wrapped,
+                        target_line,
+                        &pane.file_peek_scroll,
+                        p,
+                    )
                 } else {
                     render_image_peek(peek, p)
                 }
@@ -285,7 +323,14 @@ fn render_selected_file(
             if is_md && !viewing_source {
                 render_markdown_preview(res, raw, pane, p)
             } else {
-                render_highlighted_source(lines.clone(), *max_chars, wrapped, p)
+                render_highlighted_source(
+                    lines.clone(),
+                    *max_chars,
+                    wrapped,
+                    target_line,
+                    &pane.file_peek_scroll,
+                    p,
+                )
             }
         }
         Some(Ok(FilePeekContent::Unpreviewable { reason, byte_len })) => {

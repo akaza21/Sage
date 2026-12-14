@@ -43,7 +43,9 @@ impl TerminalFactory for UnixPtyFactory {
         columns: u16,
         rows: u16,
         output: TerminalOutputBuffer,
+        shell_override: Option<&str>,
     ) -> Result<Box<dyn TerminalProcess>, TerminalSpawnFailure> {
+        let _ = shell_override;
         root.revalidate().map_err(|_| TerminalError::InvalidScope)?;
         let process = launch(root.directory(), &login_shell()?, columns, rows, output)?;
         Ok(Box::new(process))

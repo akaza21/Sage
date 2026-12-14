@@ -1,0 +1,197 @@
+//! Terminal tab operations: selection, close, reaping, clear, scroll, and command dispatch.
+
+use alacritty_terminal::grid::Scroll;
+use gpui::{Context, Window};
+use sage_acp_protocol::contract::SageProjectId;
+use sage_domain::chat::WorkbenchWindowMode;
+
+use crate::runtime::BackendRuntime;
+use crate::state::RightPaneLens;
+
+use super::TerminalDock;
+use super::registry::TerminalCapacityError;
+
+impl TerminalDock {
+    pub(crate) fn ensure_session_for_active_project(
+        &mut self,
+        focus_after: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let active_key = self.active_project_key();
+        if self.registry.project_count(&active_key) == 0 {
+            if self.registry.can_spawn_for(&active_key) == Err(TerminalCapacityError::GlobalLimit) {
+                self.reap_oldest_exited_background_session(&active_key);
+            }
+            match self.registry.can_spawn_for(&active_key) {
+                Ok(()) => self.spawn_session(None, focus_after, cx),
+                Err(cap) => {
+                    if cap == TerminalCapacityError::GlobalLimit
+                        && !self.registry.other_project_tabs(&active_key).is_empty()
+                    {
+                        self.other_projects_menu_open = true;
+                    }
+                    self.status_note = Some(cap.message().to_owned());
+                }
+            }
+        }
+    }
+
+    pub(crate) fn open_or_spawn_tab(&mut self, spawn_new: bool, cx: &mut Context<Self>) {
+        let active_key = self.active_project_key();
+        if self.registry.project_count(&active_key) == 0 || spawn_new {
+            if self.registry.can_spawn_for(&active_key).is_ok()
+                || self.reap_oldest_exited_background_session(&active_key)
+            {
+                self.spawn_session(None, true, cx);
+                return;
+            }
+            if self.registry.project_count(&active_key) == 0 {
+                self.ensure_session_for_active_project(true, cx);
+                return;
+            }
+        }
+        self.pending_focus = true;
+        cx.notify();
+    }
+
+    pub(crate) fn select_tab_by_id(
+        &mut self,
+        tab_id: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select_tab(tab_id, window, cx);
+    }
+
+    pub(crate) fn close_tab_by_id(&mut self, tab_id: usize, cx: &mut Context<Self>) {
+        self.close_tab(tab_id, cx);
+    }
+
+    pub(super) fn select_tab(
+        &mut self,
+        tab_id: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let project_key = self.active_project_key();
+        if self.registry.select_tab(&project_key, tab_id) {
+            self.other_projects_menu_open = false;
+            self.context_menu_pos = None;
+            self.pending_paste = None;
+            window.focus(&self.focus_handle, cx);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn close_tab(&mut self, tab_id: usize, cx: &mut Context<Self>) {
+        if self.registry.close_tab(tab_id).is_none() {
+            return;
+        }
+        if let Some(tab) = self.sessions.remove(&tab_id) {
+            tab.pty.close();
+        }
+        let active_key = self.active_project_key();
+        if self.registry.other_project_tabs(&active_key).is_empty() {
+            self.other_projects_menu_open = false;
+        }
+        self.context_menu_pos = None;
+        self.pending_paste = None;
+        self.status_note = None;
+        if self.registry.project_count(&active_key) == 0 {
+            self.state.update(cx, |s, cx| {
+                if s.window_mode == WorkbenchWindowMode::Agent {
+                    if s.right_pane_tabs.contains(&RightPaneLens::Terminal)
+                        || s.right_pane_lens == RightPaneLens::Terminal
+                    {
+                        s.close_right_pane_tab(RightPaneLens::Terminal, cx);
+                    }
+                } else if s.terminal_open {
+                    s.terminal_open = false;
+                    cx.notify();
+                }
+            });
+        }
+        cx.notify();
+    }
+
+    pub(super) fn close_all_other_project_tabs(&mut self, cx: &mut Context<Self>) {
+        let active_key = self.active_project_key();
+        let others = self.registry.other_project_tabs(&active_key);
+        for (tab_id, _, _, _) in others {
+            if self.registry.close_tab(tab_id).is_some()
+                && let Some(tab) = self.sessions.remove(&tab_id)
+            {
+                tab.pty.close();
+            }
+        }
+        self.other_projects_menu_open = false;
+        self.status_note = None;
+        cx.notify();
+    }
+
+    pub(super) fn reap_oldest_exited_background_session(&mut self, active_key: &str) -> bool {
+        let Some(tab_id) = self.registry.reap_oldest_exited_background(active_key) else {
+            return false;
+        };
+        if let Some(tab) = self.sessions.remove(&tab_id) {
+            tab.pty.close();
+        }
+        true
+    }
+
+    pub(super) fn reap_project_sessions(&mut self, project_id: &str, runtime: &BackendRuntime) {
+        for tab_id in self.registry.reap_project(project_id) {
+            if let Some(tab) = self.sessions.remove(&tab_id) {
+                tab.pty.close();
+            }
+        }
+        self.known_project_roots.remove(project_id);
+        if let Ok(pid) = SageProjectId::parse(project_id.to_owned()) {
+            let _ = runtime.terminals().close_project(&pid);
+        }
+    }
+
+    pub(super) fn clear_active(&mut self, cx: &mut Context<Self>) {
+        if let Some(tab) = self.active_tab_mut() {
+            tab.term.selection = None;
+            tab.parser.advance(&mut tab.term, b"\x1b[2J\x1b[3J\x1b[H");
+            tab.term.scroll_display(Scroll::Bottom);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn notify_input_buffer_full(&self, cx: &mut Context<Self>) {
+        self.state.update(cx, |state, cx| {
+            state.push_toast("Terminal input buffer full", true);
+            cx.notify();
+        });
+    }
+
+    pub(super) fn scroll_to_bottom(&mut self, cx: &mut Context<Self>) {
+        if let Some(tab) = self.active_tab_mut() {
+            tab.term.scroll_display(Scroll::Bottom);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn run_command(&mut self, command: String, cx: &mut Context<Self>) {
+        let trimmed = command.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        self.pending_focus = true;
+        if let Some(tab) = self.active_tab_mut().filter(|t| !t.ended) {
+            let mut payload = trimmed.as_bytes().to_vec();
+            payload.push(b'\r');
+            if tab.term.grid().display_offset() > 0 {
+                tab.term.scroll_display(Scroll::Bottom);
+            }
+            if !tab.pty.write_bytes(payload) {
+                self.notify_input_buffer_full(cx);
+            }
+            cx.notify();
+            return;
+        }
+        self.spawn_session(Some(trimmed.to_owned()), true, cx);
+    }
+}

@@ -41,12 +41,13 @@ pub fn find_in_terminal(term: &Term<TerminalEventListener>, query: &str) -> Vec<
     let bottommost = grid.bottommost_line().0;
 
     let mut matches = Vec::new();
+    let mut chars: Vec<(usize, char)> = Vec::with_capacity(cols);
     for line_num in topmost..=bottommost {
         if matches.len() >= MAX_FIND_MATCHES {
             break;
         }
         let row = &grid[Line(line_num)];
-        let mut chars: Vec<(usize, char)> = Vec::with_capacity(cols);
+        chars.clear();
         for col in 0..cols {
             let cell = &row[Column(col)];
             if cell.flags.contains(CellFlags::WIDE_CHAR_SPACER) {
@@ -100,7 +101,8 @@ impl TerminalDock {
     pub(super) fn open_find(&mut self, cx: &mut Context<Self>) {
         self.find_open = true;
         self.pending_find_focus = true;
-        self.refresh_find_matches(cx);
+        self.pending_focus = false;
+        self.refresh_find_matches(true, cx);
         cx.notify();
     }
 
@@ -112,19 +114,44 @@ impl TerminalDock {
         cx.notify();
     }
 
-    pub(super) fn refresh_find_matches(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn refresh_find_matches(&mut self, scroll_to_first: bool, cx: &mut Context<Self>) {
         let query = self.find_input.read(cx).value().to_string();
         self.find_matches = self
             .active_tab()
             .map(|tab| find_in_terminal(&tab.term, &query))
             .unwrap_or_default();
-        self.find_active_idx = 0;
-        if let Some(first) = self.find_matches.first().copied()
+        if self.find_matches.is_empty()
+            || scroll_to_first
+            || self.find_active_idx >= self.find_matches.len()
+        {
+            self.find_active_idx = 0;
+        }
+        if scroll_to_first
+            && let Some(first) = self.find_matches.first().copied()
             && let Some(tab) = self.active_tab_mut()
         {
             scroll_to_find_line(&mut tab.term, first.line);
         }
         cx.notify();
+    }
+
+    pub(super) fn schedule_find_refresh(&mut self, cx: &mut Context<Self>) {
+        if !self.find_open {
+            return;
+        }
+        self.find_refresh_gen = self.find_refresh_gen.wrapping_add(1);
+        let epoch = self.find_refresh_gen;
+        cx.spawn(async move |weak, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(120))
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                if this.find_open && this.find_refresh_gen == epoch {
+                    this.refresh_find_matches(false, cx);
+                }
+            });
+        })
+        .detach();
     }
 
     pub(super) fn step_find_match(&mut self, delta: isize, cx: &mut Context<Self>) {

@@ -3,8 +3,10 @@
 //! clipboard writes without exposing clipboard reads to untrusted terminal output.
 
 use std::collections::VecDeque;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use alacritty_terminal::event::{Event, EventListener, WindowSize};
 use alacritty_terminal::vte::ansi::Rgb;
@@ -12,6 +14,119 @@ use alacritty_terminal::vte::ansi::Rgb;
 const MAX_PENDING_TERMINAL_EVENTS: usize = 64;
 const MAX_TITLE_CHARS: usize = 120;
 const MAX_OSC52_CLIPBOARD_BYTES: usize = 64 * 1024;
+pub const OSC52_COOLDOWN: Duration = Duration::from_secs(3);
+
+/// Returns `true` only when an OSC 52 clipboard write comes from the currently visible, focused,
+/// active terminal tab and respects the 3-second rate limit (`A1` / N2).
+pub fn admit_osc52_clipboard_write(
+    is_visible: bool,
+    is_focused: bool,
+    is_active_tab: bool,
+    last_write: Option<Instant>,
+    now: Instant,
+) -> bool {
+    if !is_visible || !is_focused || !is_active_tab {
+        return false;
+    }
+    last_write.is_none_or(|prev| now.saturating_duration_since(prev) >= OSC52_COOLDOWN)
+}
+
+/// Maps a raw shell path or executable stem to a clean user-facing tab title (`A13`).
+pub fn friendly_shell_name(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let stem = trimmed
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(trimmed)
+        .strip_suffix(".exe")
+        .or_else(|| {
+            trimmed
+                .rsplit(['/', '\\'])
+                .next()
+                .unwrap_or(trimmed)
+                .strip_suffix(".EXE")
+        })
+        .unwrap_or_else(|| trimmed.rsplit(['/', '\\']).next().unwrap_or(trimmed));
+    match stem.to_ascii_lowercase().as_str() {
+        "powershell" => "PowerShell".to_owned(),
+        "pwsh" => "PowerShell 7".to_owned(),
+        "cmd" => "Command Prompt".to_owned(),
+        "" => "Terminal".to_owned(),
+        other => other.to_owned(),
+    }
+}
+
+/// Normalizes an OSC 0/2 title, dropping Windows/Unix executable paths like
+/// `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe` so tabs show the friendly shell
+/// name or cwd folder unless the running program sets a meaningful title (`A13`).
+pub fn normalize_shell_title(raw: &str) -> Option<String> {
+    let cleaned = sanitize_terminal_title(raw);
+    if cleaned.is_empty() {
+        return None;
+    }
+    let lower = cleaned.to_ascii_lowercase();
+    let stripped_admin = lower
+        .strip_prefix("administrator:")
+        .map(str::trim)
+        .unwrap_or(lower.as_str());
+    let looks_like_exe_path = (stripped_admin.contains('\\') || stripped_admin.contains('/'))
+        && (stripped_admin.ends_with(".exe")
+            || stripped_admin.contains("\\system32\\")
+            || stripped_admin.contains("\\windowspowershell\\"));
+    if looks_like_exe_path
+        || matches!(
+            stripped_admin,
+            "windows powershell"
+                | "powershell"
+                | "powershell.exe"
+                | "cmd"
+                | "cmd.exe"
+                | "command prompt"
+        )
+    {
+        return None;
+    }
+    Some(cleaned)
+}
+
+/// Extracts the most recent OSC 7 working directory (`ESC ] 7 ; file://host/path BEL|ST`) from a
+/// PTY byte stream, rejecting UNC paths (`A6`).
+pub fn scan_osc7_cwd(bytes: &[u8]) -> Option<PathBuf> {
+    let prefix = b"\x1b]7;";
+    let mut latest: Option<PathBuf> = None;
+    let mut i = 0;
+    while i + prefix.len() < bytes.len() {
+        if &bytes[i..i + prefix.len()] != prefix {
+            i += 1;
+            continue;
+        }
+        let start = i + prefix.len();
+        let mut end = start;
+        while end < bytes.len() {
+            if bytes[end] == 0x07 {
+                break;
+            }
+            if bytes[end] == 0x1b && end + 1 < bytes.len() && bytes[end + 1] == b'\\' {
+                break;
+            }
+            end += 1;
+        }
+        if end < bytes.len()
+            && end > start
+            && let Ok(raw_uri) = std::str::from_utf8(&bytes[start..end])
+            && let Ok(parsed) = url::Url::parse(raw_uri.trim())
+            && parsed.scheme() == "file"
+            && let Ok(path) = parsed.to_file_path()
+        {
+            let text = path.to_string_lossy();
+            if !text.starts_with(r"\\") {
+                latest = Some(path);
+            }
+        }
+        i = end + 1;
+    }
+    latest
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TerminalUiEvent {
@@ -93,12 +208,10 @@ impl EventListener for TerminalEventListener {
             Event::PtyWrite(text) if !text.is_empty() => {
                 self.push_event(TerminalUiEvent::PtyWrite(text));
             }
-            Event::Title(raw) => {
-                let sanitized = sanitize_terminal_title(&raw);
-                if !sanitized.is_empty() {
-                    self.push_event(TerminalUiEvent::Title(sanitized));
-                }
-            }
+            Event::Title(raw) => match normalize_shell_title(&raw) {
+                Some(sanitized) => self.push_event(TerminalUiEvent::Title(sanitized)),
+                None => self.push_event(TerminalUiEvent::ResetTitle),
+            },
             Event::ResetTitle => {
                 self.push_event(TerminalUiEvent::ResetTitle);
             }

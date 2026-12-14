@@ -6,7 +6,8 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, canvas, div, font,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::v_flex;
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::{IconName, Sizable as _, v_flex};
 use sage_domain::chat::WorkbenchWindowMode;
 use sage_terminal::{MAX_COLUMNS, MAX_ROWS};
 use sage_workbench_store::EditorValue;
@@ -16,12 +17,11 @@ use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 use super::ansi::extract_grid_snapshot;
 use super::find::render_find_bar;
 use super::grid_paint::render_cell_grid_canvas;
-use super::header::{render_header, render_other_projects_popover};
-use super::menu::{render_context_menu, render_paste_guard_bar};
+use super::header::render_header;
+use super::menu::{render_context_menu, render_other_projects_popover, render_paste_guard_bar};
 use super::session::TerminalTab;
 use super::{TerminalDock, ViewportGeometry};
 
-pub(super) const TERMINAL_LINE_HEIGHT: f32 = 18.0;
 pub(super) const VIEWPORT_PAD_X: f32 = 12.0;
 pub(super) const VIEWPORT_PAD_Y: f32 = 10.0;
 
@@ -55,7 +55,7 @@ pub(super) fn render_dock(
     let focused = dock.focus_handle.is_focused(window);
     let (font_size, line_height) = resolved_font_metrics(dock, cx);
     let cell_width = measure_cell_width(window, font_size);
-    dock.sync_listener_metrics(palette.is_dark, cell_width);
+    dock.sync_listener_metrics(palette.is_dark, cell_width, line_height);
 
     let other_popover = render_other_projects_popover(dock, palette, cx);
     let paste_bar = dock
@@ -129,6 +129,31 @@ fn render_viewport(
             cx,
         )
         .into_any_element()
+    } else if dock.registry.project_count(&dock.active_project_key()) == 0
+        && dock.status_note.is_none()
+    {
+        v_flex()
+            .size_full()
+            .items_center()
+            .justify_center()
+            .gap(px(10.0))
+            .child(
+                div()
+                    .text_size(px(13.0))
+                    .text_color(palette.text_muted)
+                    .child("No terminal running for this project"),
+            )
+            .child(
+                Button::new("term-start-for-project")
+                    .primary()
+                    .small()
+                    .icon(IconName::SquareTerminal)
+                    .label("Start terminal")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.open_or_spawn_tab(true, cx);
+                    })),
+            )
+            .into_any_element()
     } else {
         let note = dock
             .status_note
@@ -170,6 +195,18 @@ fn render_viewport(
         .on_mouse_up(MouseButton::Left, cx.listener(TerminalDock::on_mouse_up))
         .on_mouse_up(MouseButton::Right, cx.listener(TerminalDock::on_mouse_up))
         .on_mouse_up(MouseButton::Middle, cx.listener(TerminalDock::on_mouse_up))
+        .on_mouse_up_out(
+            MouseButton::Left,
+            cx.listener(TerminalDock::on_mouse_up_out),
+        )
+        .on_mouse_up_out(
+            MouseButton::Right,
+            cx.listener(TerminalDock::on_mouse_up_out),
+        )
+        .on_mouse_up_out(
+            MouseButton::Middle,
+            cx.listener(TerminalDock::on_mouse_up_out),
+        )
         .on_key_down(cx.listener(TerminalDock::on_key_down))
         .on_scroll(cx.listener(TerminalDock::on_scroll))
         .child(render_resize_observer(dock, cell_width, line_height, cx))
@@ -186,7 +223,10 @@ fn render_resize_observer(
 ) -> impl IntoElement {
     let weak = cx.weak_entity();
     let geom = dock.viewport_geom.clone();
-    let (current_cols, current_rows) = (dock.viewport_cols, dock.viewport_rows);
+    let (current_cols, current_rows) = dock
+        .active_tab()
+        .map(|tab| (tab.cols, tab.rows))
+        .unwrap_or((dock.viewport_cols, dock.viewport_rows));
 
     canvas(
         move |bounds, _window, cx| {

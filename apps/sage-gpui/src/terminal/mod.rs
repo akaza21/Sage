@@ -8,6 +8,7 @@ pub mod find;
 mod grid_paint;
 mod header;
 mod input;
+mod keys_input;
 pub mod links;
 mod menu;
 mod pty;
@@ -15,13 +16,14 @@ pub mod registry;
 mod render;
 pub mod selection;
 mod session;
+mod tab_ops;
 pub mod vt_keys;
 
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::Instant;
 
-use alacritty_terminal::grid::Scroll;
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, IntoElement, Pixels, Point, Render, Size,
     Subscription, Window, px,
@@ -90,11 +92,15 @@ pub struct TerminalDock {
     pub(super) find_input: Entity<InputState>,
     pub(super) find_matches: Vec<TerminalFindMatch>,
     pub(super) find_active_idx: usize,
+    pub(super) find_refresh_gen: u64,
     pub(super) pending_find_focus: bool,
     pub(super) renaming_tab: Option<usize>,
     pub(super) rename_input: Entity<InputState>,
     pub(super) pending_rename_focus: bool,
     pub(super) pending_focus: bool,
+    pub(super) focus_epoch: u64,
+    pub(super) terminal_focused: bool,
+    pub(super) last_osc52_write: Option<Instant>,
     pub(super) other_projects_menu_open: bool,
     was_visible: bool,
     _subscriptions: Vec<Subscription>,
@@ -111,7 +117,7 @@ impl TerminalDock {
                 &find_input,
                 window,
                 |this, _, ev: &InputEvent, _, cx| match ev {
-                    InputEvent::Change => this.refresh_find_matches(cx),
+                    InputEvent::Change => this.refresh_find_matches(true, cx),
                     InputEvent::PressEnter { .. } => this.step_find_match(1, cx),
                     _ => {}
                 },
@@ -120,9 +126,8 @@ impl TerminalDock {
             &rename_input,
             window,
             |this, _, ev: &InputEvent, window, cx| match ev {
-                InputEvent::PressEnter { .. } | InputEvent::Blur => {
-                    this.commit_rename_tab(window, cx);
-                }
+                InputEvent::PressEnter { .. } => this.commit_rename_tab(true, window, cx),
+                InputEvent::Blur => this.commit_rename_tab(false, window, cx),
                 _ => {}
             },
         );
@@ -142,12 +147,14 @@ impl TerminalDock {
             }
         });
         let focus_sub = cx.on_focus(&focus_handle, window, |this, _, cx| {
+            this.terminal_focused = true;
             if let Some(tab) = this.active_tab_mut() {
                 tab.bell_active = false;
             }
             cx.notify();
         });
         let blur_sub = cx.on_blur(&focus_handle, window, |this, _, cx| {
+            this.terminal_focused = false;
             this.selecting = false;
             cx.notify();
         });
@@ -171,11 +178,12 @@ impl TerminalDock {
                     snap.runtime.clone(),
                 )
             };
-            if this
+            let project_switched = this
                 .project_authority
                 .sync_project(active_pid.as_deref())
-                .is_some()
-            {
+                .is_some();
+            if project_switched {
+                this.focus_epoch = this.focus_epoch.wrapping_add(1);
                 this.status_note = None;
                 this.other_projects_menu_open = false;
                 this.context_menu_pos = None;
@@ -203,16 +211,15 @@ impl TerminalDock {
             }
             if visible && !this.was_visible {
                 this.pending_focus = true;
+                this.ensure_session_for_active_project(true, cx);
             }
             if !visible && this.was_visible {
+                this.focus_epoch = this.focus_epoch.wrapping_add(1);
                 this.context_menu_pos = None;
                 this.pending_paste = None;
                 this.find_matches.clear();
             }
             this.was_visible = visible;
-            if visible {
-                this.ensure_session_for_active_project(cx);
-            }
             cx.notify();
         });
 
@@ -250,11 +257,15 @@ impl TerminalDock {
             find_input,
             find_matches: Vec::new(),
             find_active_idx: 0,
+            find_refresh_gen: 0,
             pending_find_focus: false,
             renaming_tab: None,
             rename_input,
             pending_rename_focus: false,
             pending_focus: was_visible,
+            focus_epoch: 0,
+            terminal_focused: false,
+            last_osc52_write: None,
             other_projects_menu_open: false,
             was_visible,
             _subscriptions: vec![
@@ -275,58 +286,7 @@ impl TerminalDock {
         self.focus_handle == *handle
     }
 
-    pub(crate) fn ensure_session_for_active_project(&mut self, cx: &mut Context<Self>) {
-        let active_key = self.active_project_key();
-        if self.registry.project_count(&active_key) == 0 {
-            if self.registry.can_spawn_for(&active_key) == Err(TerminalCapacityError::GlobalLimit) {
-                self.reap_oldest_exited_background_session(&active_key);
-            }
-            match self.registry.can_spawn_for(&active_key) {
-                Ok(()) => self.spawn_session(None, cx),
-                Err(cap) => {
-                    if cap == TerminalCapacityError::GlobalLimit
-                        && !self.registry.other_project_tabs(&active_key).is_empty()
-                    {
-                        self.other_projects_menu_open = true;
-                    }
-                    self.status_note = Some(cap.message().to_owned());
-                }
-            }
-        }
-    }
-
-    pub(crate) fn open_or_spawn_tab(&mut self, spawn_new: bool, cx: &mut Context<Self>) {
-        let active_key = self.active_project_key();
-        if self.registry.project_count(&active_key) == 0 || spawn_new {
-            if self.registry.can_spawn_for(&active_key).is_ok()
-                || self.reap_oldest_exited_background_session(&active_key)
-            {
-                self.spawn_session(None, cx);
-                return;
-            }
-            if self.registry.project_count(&active_key) == 0 {
-                self.ensure_session_for_active_project(cx);
-                return;
-            }
-        }
-        self.pending_focus = true;
-        cx.notify();
-    }
-
-    pub(crate) fn select_tab_by_id(
-        &mut self,
-        tab_id: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.select_tab(tab_id, window, cx);
-    }
-
-    pub(crate) fn close_tab_by_id(&mut self, tab_id: usize, cx: &mut Context<Self>) {
-        self.close_tab(tab_id, cx);
-    }
-
-    pub(super) fn active_project_key(&self) -> String {
+    fn active_project_key(&self) -> String {
         self.project_authority.active_project_key()
     }
 
@@ -341,85 +301,30 @@ impl TerminalDock {
         let id = self.registry.active_tab_id(&project_key)?;
         self.sessions.get_mut(&id)
     }
-
-    pub(super) fn select_tab(
-        &mut self,
-        tab_id: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let project_key = self.active_project_key();
-        if self.registry.select_tab(&project_key, tab_id) {
-            self.other_projects_menu_open = false;
-            self.context_menu_pos = None;
-            self.pending_paste = None;
-            window.focus(&self.focus_handle, cx);
-            cx.notify();
-        }
-    }
-
-    pub(super) fn clear_active(&mut self, cx: &mut Context<Self>) {
-        if let Some(tab) = self.active_tab_mut() {
-            tab.term.selection = None;
-            tab.parser.advance(&mut tab.term, b"\x1b[2J\x1b[3J\x1b[H");
-            tab.term.scroll_display(Scroll::Bottom);
-            cx.notify();
-        }
-    }
-
-    pub(super) fn notify_input_buffer_full(&self, cx: &mut Context<Self>) {
-        self.state.update(cx, |state, cx| {
-            state.push_toast("Terminal input buffer full", true);
-            cx.notify();
-        });
-    }
-
-    pub(super) fn scroll_to_bottom(&mut self, cx: &mut Context<Self>) {
-        if let Some(tab) = self.active_tab_mut() {
-            tab.term.scroll_display(Scroll::Bottom);
-            cx.notify();
-        }
-    }
-
-    pub(super) fn run_command(&mut self, command: String, cx: &mut Context<Self>) {
-        let trimmed = command.trim();
-        if trimmed.is_empty() {
-            return;
-        }
-        self.pending_focus = true;
-        if let Some(tab) = self.active_tab_mut().filter(|t| !t.ended) {
-            let mut payload = trimmed.as_bytes().to_vec();
-            payload.push(b'\r');
-            if tab.term.grid().display_offset() > 0 {
-                tab.term.scroll_display(Scroll::Bottom);
-            }
-            if !tab.pty.write_bytes(payload) {
-                self.notify_input_buffer_full(cx);
-            }
-            cx.notify();
-            return;
-        }
-        self.spawn_session(Some(trimmed.to_owned()), cx);
-    }
 }
 
 impl Render for TerminalDock {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.pending_find_focus {
             self.pending_find_focus = false;
+            self.pending_focus = false;
             let input = self.find_input.clone();
             window.defer(cx, move |window, cx| {
                 input.update(cx, |s, cx| s.focus(window, cx));
             });
         } else if self.pending_rename_focus {
             self.pending_rename_focus = false;
+            self.pending_focus = false;
             let input = self.rename_input.clone();
             window.defer(cx, move |window, cx| {
                 input.update(cx, |s, cx| s.focus(window, cx));
             });
         } else if self.pending_focus {
             self.pending_focus = false;
-            if self.state.read(cx).overlay.is_none() {
+            if self.state.read(cx).overlay.is_none()
+                && !self.find_open
+                && self.renaming_tab.is_none()
+            {
                 let handle = self.focus_handle.clone();
                 window.defer(cx, move |window, cx| window.focus(&handle, cx));
             }

@@ -94,6 +94,8 @@ pub(super) fn render_highlighted_source(
     lines: Arc<Vec<HighlightedLine>>,
     max_chars: usize,
     wrapped: bool,
+    target_line: Option<usize>,
+    scroll_handle: &gpui::UniformListScrollHandle,
     p: &SagePalette,
 ) -> AnyElement {
     let line_count = lines.len().max(1);
@@ -110,11 +112,13 @@ pub(super) fn render_highlighted_source(
             .overflow_y_scrollbar();
         for (idx, entry) in lines.iter().take(4_000).enumerate() {
             let styled = styled_code_line(entry);
+            let highlighted_row = target_line == Some(idx + 1);
             rows = rows.child(
                 h_flex()
                     .w_full()
                     .items_start()
                     .pr(px(12.0))
+                    .when(highlighted_row, |r| r.bg(palette.row_selected))
                     .font_family(MONO_FONT_FAMILY)
                     .text_size(px(12.0))
                     .line_height(px(20.0))
@@ -124,7 +128,11 @@ pub(super) fn render_highlighted_source(
                             .pr(px(12.0))
                             .flex_shrink_0()
                             .text_right()
-                            .text_color(palette.text_dim)
+                            .text_color(if highlighted_row {
+                                palette.accent_text
+                            } else {
+                                palette.text_dim
+                            })
                             .child((idx + 1).to_string()),
                     )
                     .child(
@@ -147,10 +155,12 @@ pub(super) fn render_highlighted_source(
                     .get(idx)
                     .map(styled_code_line)
                     .unwrap_or_else(|| div().into_any_element());
+                let highlighted_row = target_line == Some(idx + 1);
                 h_flex()
                     .w_full()
                     .h(px(20.0))
                     .pr(px(12.0))
+                    .when(highlighted_row, |r| r.bg(palette.row_selected))
                     .font_family(MONO_FONT_FAMILY)
                     .text_size(px(12.0))
                     .line_height(px(20.0))
@@ -160,7 +170,11 @@ pub(super) fn render_highlighted_source(
                             .pr(px(12.0))
                             .flex_shrink_0()
                             .text_right()
-                            .text_color(palette.text_dim)
+                            .text_color(if highlighted_row {
+                                palette.accent_text
+                            } else {
+                                palette.text_dim
+                            })
                             .child((idx + 1).to_string()),
                     )
                     .child(
@@ -174,6 +188,7 @@ pub(super) fn render_highlighted_source(
             })
             .collect()
     })
+    .track_scroll(scroll_handle)
     .size_full();
 
     div()

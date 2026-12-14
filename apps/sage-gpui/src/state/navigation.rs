@@ -236,18 +236,39 @@ impl WorkbenchState {
     }
 
     pub fn peek_file_in_right_pane(&mut self, resource: ResourceRef, cx: &mut Context<Self>) {
+        self.peek_file_in_right_pane_at_line(resource, None, cx);
+    }
+
+    pub fn peek_file_in_right_pane_at_line(
+        &mut self,
+        resource: ResourceRef,
+        line: Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
         self.right_pane_file = Some(resource);
+        self.right_pane_file_line = line.filter(|&l| l > 0);
         self.open_right_pane_lens(RightPaneLens::File, cx);
     }
 
     /// Opens a file according to the current window mode (`F1`): in Agent mode opens as a right-pane
     /// tab next to the chat; in Editor mode opens as an Editor tab.
     pub fn open_file_for_current_mode(&mut self, resource: ResourceRef, cx: &mut Context<Self>) {
+        self.open_file_for_current_mode_at_line(resource, None, cx);
+    }
+
+    /// Opens a file at an optional 1-based line number (`A6` / T7).
+    pub fn open_file_for_current_mode_at_line(
+        &mut self,
+        resource: ResourceRef,
+        line: Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
         match self.window_mode {
             sage_domain::chat::WorkbenchWindowMode::Agent => {
-                self.peek_file_in_right_pane(resource, cx);
+                self.peek_file_in_right_pane_at_line(resource, line, cx);
             }
             sage_domain::chat::WorkbenchWindowMode::Editor => {
+                self.editor_pending_line = line.filter(|&l| l > 0).map(|l| (resource.clone(), l));
                 self.open_file_tab(resource, cx);
             }
         }

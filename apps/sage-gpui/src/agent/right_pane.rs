@@ -103,6 +103,8 @@ pub(super) struct AgentRightPane {
     pub(super) file_view_source: bool,
     pub(super) file_word_wrap: bool,
     pub(super) file_open_menu: bool,
+    pub(super) file_peek_scroll: gpui::UniformListScrollHandle,
+    pub(super) file_scrolled_line: Option<(String, usize)>,
     file_tree: file_tree::RightPaneFileTree,
     pub(super) git_task: Option<Task<()>>,
     pub(super) pinned_apps_cache: Vec<PinnedAppRecord>,
@@ -253,6 +255,8 @@ impl AgentRightPane {
             file_view_source: false,
             file_word_wrap: false,
             file_open_menu: false,
+            file_peek_scroll: gpui::UniformListScrollHandle::new(),
+            file_scrolled_line: None,
             file_tree,
             git_task: None,
             pinned_apps_cache: Vec::new(),
@@ -322,6 +326,7 @@ impl Render for AgentRightPane {
             let st = self.state.clone();
             self.file_tree.sync_for_active_project(&st, cx);
             self.sync_active_file(cx);
+            file_peek::sync_target_line_scroll(self, cx);
         }
         if lens == RightPaneLens::NewTab {
             self.sync_pinned_apps_async(cx);

@@ -47,16 +47,6 @@ impl TerminalFactory for ConPtyFactory {
         columns: u16,
         rows: u16,
         output: TerminalOutputBuffer,
-    ) -> Result<Box<dyn TerminalProcess>, TerminalSpawnFailure> {
-        self.spawn_with_shell(root, columns, rows, output, None)
-    }
-
-    fn spawn_with_shell(
-        &self,
-        root: &ProjectRootAuthority,
-        columns: u16,
-        rows: u16,
-        output: TerminalOutputBuffer,
         shell_override: Option<&str>,
     ) -> Result<Box<dyn TerminalProcess>, TerminalSpawnFailure> {
         root.revalidate().map_err(|_| TerminalError::InvalidScope)?;

@@ -344,8 +344,15 @@ fn render_terminal_tab_pill(
                 .text_color(fg),
         )
         .child(if is_renaming {
+            let dock_esc = pane.terminal_dock.clone();
             div()
                 .w(px(110.0))
+                .on_key_down(move |ev: &gpui::KeyDownEvent, window, cx| {
+                    if ev.keystroke.key.eq_ignore_ascii_case("escape") {
+                        dock_esc.update(cx, |d, cx| d.cancel_rename_tab(window, cx));
+                        cx.stop_propagation();
+                    }
+                })
                 .child(
                     Input::new(&rename_input)
                         .xsmall()

@@ -35,18 +35,8 @@ pub trait TerminalFactory: Send + Sync {
         columns: u16,
         rows: u16,
         output: TerminalOutputBuffer,
+        shell_override: Option<&str>,
     ) -> Result<Box<dyn TerminalProcess>, TerminalSpawnFailure>;
-
-    fn spawn_with_shell(
-        &self,
-        root: &ProjectRootAuthority,
-        columns: u16,
-        rows: u16,
-        output: TerminalOutputBuffer,
-        _shell_override: Option<&str>,
-    ) -> Result<Box<dyn TerminalProcess>, TerminalSpawnFailure> {
-        self.spawn(root, columns, rows, output)
-    }
 }
 
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
@@ -60,6 +50,7 @@ impl TerminalFactory for UnsupportedFactory {
         _columns: u16,
         _rows: u16,
         _output: TerminalOutputBuffer,
+        _shell_override: Option<&str>,
     ) -> Result<Box<dyn TerminalProcess>, TerminalSpawnFailure> {
         Err(TerminalError::Backend.into())
     }

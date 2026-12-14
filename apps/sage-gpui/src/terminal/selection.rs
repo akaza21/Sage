@@ -81,6 +81,43 @@ pub fn should_forward_mouse(mode: TermMode, shift_held: bool) -> bool {
     !shift_held && mode.intersects(TermMode::MOUSE_MODE)
 }
 
+/// Encodes a mouse event according to the active `TermMode` (`A2` / N1):
+/// uses SGR (`1006`) only when `TermMode::SGR_MOUSE` is set; otherwise uses legacy X10 (`CSI M`)
+/// when coordinates fit `1..=223` (returning `None` for out-of-range coords or when mouse mode is off).
+pub fn encode_mouse_for_mode(
+    mode: TermMode,
+    button: u8,
+    col_zero: usize,
+    row_zero: usize,
+    pressed: bool,
+    mods: Modifiers,
+) -> Option<Vec<u8>> {
+    if !mode.intersects(TermMode::MOUSE_MODE) {
+        return None;
+    }
+    if mode.contains(TermMode::SGR_MOUSE) {
+        return Some(encode_sgr_mouse(button, col_zero, row_zero, pressed, mods));
+    }
+    if col_zero >= 223 || row_zero >= 223 {
+        return None;
+    }
+    let mod_bits =
+        (u8::from(mods.shift) << 2) | (u8::from(mods.alt) << 3) | (u8::from(mods.control) << 4);
+    let cb = if pressed {
+        button | mod_bits
+    } else {
+        3 | mod_bits
+    };
+    Some(vec![
+        0x1b,
+        b'[',
+        b'M',
+        cb.saturating_add(32),
+        (col_zero as u8).saturating_add(33),
+        (row_zero as u8).saturating_add(33),
+    ])
+}
+
 /// Encodes a mouse button press/release or motion into SGR (`1006`) escape bytes (`T3`).
 pub fn encode_sgr_mouse(
     button: u8,
@@ -108,7 +145,7 @@ pub fn mouse_button_code(button: MouseButton) -> Option<u8> {
 }
 
 /// Encodes a wheel scroll event for apps requesting mouse mode or alternate-screen scroll (`T3`).
-/// Returns `None` when the scroll should scroll the local terminal scrollback viewport instead.
+/// Honors the Shift bypass (`A2`): when Shift is held, returns `None` to scroll locally.
 pub fn encode_wheel_for_mode(
     mode: TermMode,
     scroll_up: bool,
@@ -116,9 +153,12 @@ pub fn encode_wheel_for_mode(
     row_zero: usize,
     mods: Modifiers,
 ) -> Option<Vec<u8>> {
+    if mods.shift {
+        return None;
+    }
     if mode.intersects(TermMode::MOUSE_MODE) {
         let code = if scroll_up { 64 } else { 65 };
-        return Some(encode_sgr_mouse(code, col_zero, row_zero, true, mods));
+        return encode_mouse_for_mode(mode, code, col_zero, row_zero, true, mods);
     }
     if mode.contains(TermMode::ALT_SCREEN) && mode.contains(TermMode::ALTERNATE_SCROLL) {
         let app_cursor = mode.contains(TermMode::APP_CURSOR);

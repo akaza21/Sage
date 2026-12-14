@@ -62,12 +62,14 @@ fn t1_terminal_event_listener_answers_csi_6n_title_color_size_and_guards_clipboa
     // OSC 0 title update, OSC 10 foreground color query, CSI 18t text-area size query, Bell.
     parser.advance(
         &mut term,
-        b"\x1b]0;C:\\WINDOWS\\System32\\powershell.exe\x07\x1b]10;?\x07\x1b[18t\x07",
+        b"\x1b]0;cargo test -p sage-gpui\x07\x1b]10;?\x07\x1b[18t\x07",
     );
     let events = listener.drain_events();
-    assert!(events.iter().any(
-        |e| matches!(e, TerminalUiEvent::Title(t) if t == "C:\\WINDOWS\\System32\\powershell.exe")
-    ));
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, TerminalUiEvent::Title(t) if t == "cargo test -p sage-gpui"))
+    );
     assert!(
         events
             .iter()
@@ -144,11 +146,23 @@ fn t3_t5_mouse_wheel_forwarding_and_multiline_paste_guard() {
     assert_eq!(encode_sgr_mouse(0, 4, 2, false, ctrl), b"\x1b[<16;5;3m");
 
     assert_eq!(
-        encode_wheel_for_mode(TermMode::MOUSE_REPORT_CLICK, true, 1, 2, plain),
+        encode_wheel_for_mode(
+            TermMode::MOUSE_REPORT_CLICK | TermMode::SGR_MOUSE,
+            true,
+            1,
+            2,
+            plain
+        ),
         Some(b"\x1b[<64;2;3M".to_vec())
     );
     assert_eq!(
-        encode_wheel_for_mode(TermMode::MOUSE_REPORT_CLICK, false, 1, 2, plain),
+        encode_wheel_for_mode(
+            TermMode::MOUSE_REPORT_CLICK | TermMode::SGR_MOUSE,
+            false,
+            1,
+            2,
+            plain
+        ),
         Some(b"\x1b[<65;2;3M".to_vec())
     );
     assert_eq!(

@@ -323,37 +323,6 @@ fn resolve_cell_colors(
     (fg, bg)
 }
 
-pub(super) fn extract_visible_text(term: &Term<TerminalEventListener>) -> String {
-    let grid = term.grid();
-    let cols = grid.columns();
-    let screen_lines = grid.screen_lines();
-    let display_offset = grid.display_offset();
-    let topmost = grid.topmost_line().0;
-
-    let mut lines = Vec::with_capacity(screen_lines);
-    for row_idx in 0..screen_lines {
-        let line_num = row_idx as i32 - display_offset as i32;
-        if line_num < topmost {
-            continue;
-        }
-        let row = &grid[Line(line_num)];
-        let mut line = String::with_capacity(cols);
-        for col in 0..cols {
-            let cell = &row[Column(col)];
-            if cell.flags.contains(CellFlags::WIDE_CHAR_SPACER) {
-                continue;
-            }
-            line.push(if cell.c == '\0' { ' ' } else { cell.c });
-        }
-        lines.push(line.trim_end().to_owned());
-    }
-
-    while lines.last().is_some_and(String::is_empty) {
-        lines.pop();
-    }
-    lines.join("\n")
-}
-
 fn resolve_ansi_color(color: AnsiColor, palette: SagePalette, is_bg: bool) -> Option<Hsla> {
     let table = if palette.is_dark {
         &DARK_ANSI

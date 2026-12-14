@@ -1,6 +1,8 @@
 //! Terminal hyperlink detection (`T7`): OSC 8 hyperlinks, inline `http(s)://` URLs,
 //! and workspace `path:line:col` file targets on `Ctrl+Click` / `Cmd+Click`.
 
+use std::path::Path;
+
 use alacritty_terminal::Term;
 use alacritty_terminal::grid::Dimensions as _;
 use alacritty_terminal::index::{Column, Point as GridPoint};
@@ -166,34 +168,70 @@ fn looks_like_source_file(name: &str) -> bool {
     )
 }
 
+/// Resolves a relative link path against `shell_cwd` first (when inside `root_path`), falling
+/// back to `root_path` directly (`A6`). Rejects any escape outside `root_path`.
+pub fn resolve_relative_path_with_cwd(
+    root_path: &Path,
+    shell_cwd: Option<&Path>,
+    relative: &str,
+) -> Vec<String> {
+    let mut candidates = Vec::new();
+    if let Some(cwd) = shell_cwd
+        && let Ok(rel_cwd) = cwd.strip_prefix(root_path)
+    {
+        let joined = rel_cwd.join(relative);
+        let norm = joined.to_string_lossy().replace('\\', "/");
+        let clean = norm.trim_start_matches("./");
+        if !clean.is_empty() && !clean.contains("..") {
+            candidates.push(clean.to_owned());
+        }
+    }
+    if !candidates.iter().any(|c| c == relative) {
+        candidates.push(relative.to_owned());
+    }
+    candidates
+}
+
 /// Opens a detected terminal link: URLs open in the in-app browser Preview tab, and verified
-/// workspace file paths open in the right-pane File preview (or Editor tab in Editor mode).
+/// workspace file paths open at `line` in the right-pane File preview (or Editor tab in Editor mode).
 pub(super) fn activate_terminal_link(
     state: &gpui::Entity<crate::state::WorkbenchState>,
     target: TerminalLinkTarget,
+    shell_cwd: Option<&Path>,
     cx: &mut gpui::App,
 ) {
     match target {
         TerminalLinkTarget::Url(url) => {
             state.update(cx, |s, cx| s.open_preview_url(url, cx));
         }
-        TerminalLinkTarget::FilePath { path, .. } => {
+        TerminalLinkTarget::FilePath { path, line, .. } => {
             let resolved = {
                 let s = state.read(cx);
                 s.active_project.as_ref().and_then(|proj| {
-                    let root_id = proj.roots.first()?.id.clone();
-                    let res = sage_domain::resource::ResourceRef {
-                        root_id,
-                        relative_path: path.clone(),
-                    };
-                    s.runtime
-                        .resolve_resource_path(&proj.id, &res)
-                        .ok()
-                        .map(|_| res)
+                    for root in &proj.roots {
+                        let root_path = s
+                            .runtime
+                            .project_root_path(&proj.id, &root.id)
+                            .unwrap_or_default();
+                        for candidate in
+                            resolve_relative_path_with_cwd(&root_path, shell_cwd, &path)
+                        {
+                            let res = sage_domain::resource::ResourceRef {
+                                root_id: root.id.clone(),
+                                relative_path: candidate,
+                            };
+                            if s.runtime.resolve_resource_path(&proj.id, &res).is_ok() {
+                                return Some(res);
+                            }
+                        }
+                    }
+                    None
                 })
             };
             if let Some(res) = resolved {
-                state.update(cx, |s, cx| s.open_file_for_current_mode(res, cx));
+                state.update(cx, |s, cx| {
+                    s.open_file_for_current_mode_at_line(res, line, cx);
+                });
             }
         }
     }

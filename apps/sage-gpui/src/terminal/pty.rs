@@ -237,7 +237,7 @@ pub(super) fn spawn_pty(
         };
         let created = match runtime
             .terminals()
-            .create_with_shell(&auth, &scope, cols, rows, None, shell_override.as_deref())
+            .create(&auth, &scope, cols, rows, None, shell_override.as_deref())
             .await
         {
             Ok(created) => created,

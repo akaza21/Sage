@@ -54,6 +54,7 @@ impl TerminalFactory for FakeFactory {
         _: u16,
         _: u16,
         _: TerminalOutputBuffer,
+        _: Option<&str>,
     ) -> Result<Box<dyn TerminalProcess>, TerminalSpawnFailure> {
         if let Some((entered, release)) = self.0.spawn_gate.lock().unwrap().take() {
             entered.wait();
@@ -79,7 +80,7 @@ async fn failed_termination_retains_capacity_and_shutdown_during_spawn_kills_she
     ))));
 
     for _ in 0..MAX_PER_CHAT {
-        port.create(auth.as_ref(), &scope, 80, 24, None)
+        port.create(auth.as_ref(), &scope, 80, 24, None, None)
             .await
             .unwrap();
     }
@@ -90,7 +91,7 @@ async fn failed_termination_retains_capacity_and_shutdown_during_spawn_kills_she
     );
     assert_eq!(port.active_session_count().unwrap(), MAX_PER_CHAT);
     assert_eq!(
-        port.create(auth.as_ref(), &scope, 80, 24, None).await,
+        port.create(auth.as_ref(), &scope, 80, 24, None, None).await,
         Err(TerminalError::Capacity)
     );
     state.fail_terminate.store(false, Ordering::SeqCst);
@@ -101,7 +102,7 @@ async fn failed_termination_retains_capacity_and_shutdown_during_spawn_kills_she
     let (entered, release) = (Arc::new(Barrier::new(2)), Arc::new(Barrier::new(2)));
     *state.spawn_gate.lock().unwrap() = Some((Arc::clone(&entered), Arc::clone(&release)));
     let (p2, a2, s2) = (Arc::clone(&port), Arc::clone(&auth), scope.clone());
-    let task = tokio::spawn(async move { p2.create(a2.as_ref(), &s2, 80, 24, None).await });
+    let task = tokio::spawn(async move { p2.create(a2.as_ref(), &s2, 80, 24, None, None).await });
     tokio::task::spawn_blocking(move || entered.wait())
         .await
         .unwrap();
@@ -131,8 +132,14 @@ async fn close_project_isolates_projects_and_terminate_session_reaps_orphan_spaw
     });
     let port = TerminalSessionPort::with_factory(Box::new(FakeFactory(Arc::clone(&state))));
 
-    let created_a = port.create(&auth_a, &scope_a, 80, 24, None).await.unwrap();
-    let created_b = port.create(&auth_b, &scope_b, 80, 24, None).await.unwrap();
+    let created_a = port
+        .create(&auth_a, &scope_a, 80, 24, None, None)
+        .await
+        .unwrap();
+    let created_b = port
+        .create(&auth_b, &scope_b, 80, 24, None, None)
+        .await
+        .unwrap();
     assert_eq!(port.active_session_count().unwrap(), 2);
 
     // Closing Project A leaves Project B running and writable.

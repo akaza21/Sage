@@ -69,7 +69,7 @@ async fn real_pty_lifecycle_env_allowlist_and_descendant_containment() {
     let sink = Arc::new(RecordingSink::default());
 
     let c = port
-        .create(&auth, &scope, 80, 24, Some(Arc::clone(&sink) as _))
+        .create(&auth, &scope, 80, 24, Some(Arc::clone(&sink) as _), None)
         .await
         .unwrap();
     assert!(!c.shell_path.is_empty() && port.active_session_count().unwrap() == 1);
@@ -161,7 +161,7 @@ async fn real_pty_lifecycle_env_allowlist_and_descendant_containment() {
 
     // Clean exit path reports Ended on subsequent input, and shell override is honored.
     let c2 = port
-        .create_with_shell(&auth, &scope, 80, 24, None, Some("cmd"))
+        .create(&auth, &scope, 80, 24, None, Some("cmd"))
         .await
         .unwrap();
     #[cfg(windows)]
@@ -221,18 +221,32 @@ async fn bounds_isolation_reader_exclusivity_capacity_and_shutdown() {
 
     for (cols, rows) in [(0, 24), (80, 0), (MAX_COLUMNS + 1, 24), (80, MAX_ROWS + 1)] {
         assert_eq!(
-            port.create(&auth, &chat_scope, cols, rows, None).await,
+            port.create(&auth, &chat_scope, cols, rows, None, None)
+                .await,
             Err(TerminalError::InvalidDimensions)
         );
     }
     assert_eq!(
-        port.create(&auth, &auth.scope(Some(SageChatId::new())), 80, 24, None)
-            .await,
+        port.create(
+            &auth,
+            &auth.scope(Some(SageChatId::new())),
+            80,
+            24,
+            None,
+            None
+        )
+        .await,
         Err(TerminalError::InvalidScope)
     );
 
-    let chat_t = port.create(&auth, &chat_scope, 80, 24, None).await.unwrap();
-    let ws_t = port.create(&auth, &ws_scope, 80, 24, None).await.unwrap();
+    let chat_t = port
+        .create(&auth, &chat_scope, 80, 24, None, None)
+        .await
+        .unwrap();
+    let ws_t = port
+        .create(&auth, &ws_scope, 80, 24, None, None)
+        .await
+        .unwrap();
     assert_eq!(
         port.write_input(&auth, &chat_scope, chat_t.handle, "")
             .await,
@@ -287,21 +301,23 @@ async fn bounds_isolation_reader_exclusivity_capacity_and_shutdown() {
     port.close(&auth, &ws_scope, ws_t.handle).await.unwrap();
 
     for _ in 0..MAX_PER_CHAT {
-        port.create(&auth, &chat_scope, 80, 24, None).await.unwrap();
+        port.create(&auth, &chat_scope, 80, 24, None, None)
+            .await
+            .unwrap();
     }
     assert_eq!(
-        port.create(&auth, &chat_scope, 80, 24, None).await,
+        port.create(&auth, &chat_scope, 80, 24, None, None).await,
         Err(TerminalError::Capacity)
     );
     auth.generation.store(1, Ordering::SeqCst);
     assert_eq!(
-        port.create(&auth, &chat_scope, 80, 24, None).await,
+        port.create(&auth, &chat_scope, 80, 24, None, None).await,
         Err(TerminalError::InvalidScope)
     );
     port.project_changed(&auth.project, ProjectGeneration::new(1).unwrap())
         .unwrap();
     assert_eq!(port.active_session_count().unwrap(), 0);
-    port.create(&auth, &auth.scope(None), 80, 24, None)
+    port.create(&auth, &auth.scope(None), 80, 24, None, None)
         .await
         .unwrap();
     port.shutdown().unwrap();

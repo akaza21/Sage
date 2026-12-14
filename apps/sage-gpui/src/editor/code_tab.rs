@@ -341,6 +341,20 @@ impl CodeTabView {
 
 impl Render for CodeTabView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.loading
+            && let Some(line) = self.state.update(cx, |s, _| {
+                if s.editor_pending_line
+                    .as_ref()
+                    .is_some_and(|(r, _)| r == &self.resource)
+                {
+                    s.editor_pending_line.take().map(|(_, l)| l)
+                } else {
+                    None
+                }
+            })
+        {
+            self.go_to_line(line, window, cx);
+        }
         let settings_rev = self.state.read(cx).editor_settings_revision;
         if self.applied_settings_rev != settings_rev {
             let prefs = self.state.read(cx).editor_settings.clone();

@@ -5,23 +5,17 @@ use alacritty_terminal::grid::{Dimensions as _, Scroll};
 use alacritty_terminal::index::{Point as GridPoint, Side};
 use alacritty_terminal::term::TermMode;
 use gpui::{
-    ClipboardItem, Context, Focusable as _, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, Window, px,
+    ClipboardItem, Context, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    Point, ScrollDelta, ScrollEvent, Window, px,
 };
 
 use super::TerminalDock;
-use super::ansi::extract_visible_text;
-use super::is_terminal_visible_in_ui;
 use super::links::{activate_terminal_link, detect_link_at_cell};
 use super::render::{VIEWPORT_PAD_X, VIEWPORT_PAD_Y};
 use super::selection::{
-    encode_sgr_mouse, encode_wheel_for_mode, is_selection_empty, mouse_button_code,
-    needs_multiline_paste_guard, pixel_to_grid_point, select_all, selected_text,
-    should_forward_mouse, start_selection, update_selection,
-};
-use super::vt_keys::{
-    encode_keystroke_with_mode, is_copy_shortcut, is_find_shortcut, is_paste_shortcut,
-    is_toggle_dock_shortcut, wrap_bracketed_paste,
+    encode_mouse_for_mode, encode_wheel_for_mode, is_selection_empty, mouse_button_code,
+    pixel_to_grid_point, select_all, selected_text, should_forward_mouse, start_selection,
+    update_selection,
 };
 
 impl TerminalDock {
@@ -111,19 +105,22 @@ impl TerminalDock {
         let link_mod = event.modifiers.control || event.modifiers.platform;
         if link_mod
             && !forward
-            && let Some(target) = self
+            && let Some((target, cwd)) = self
                 .active_tab()
-                .and_then(|tab| detect_link_at_cell(&tab.term, pt))
+                .and_then(|tab| detect_link_at_cell(&tab.term, pt).map(|t| (t, tab.cwd.clone())))
         {
-            activate_terminal_link(&self.state, target, cx);
+            activate_terminal_link(&self.state, target, cwd.as_deref(), cx);
             cx.stop_propagation();
             cx.notify();
             return;
         }
         if forward {
             self.selecting = false;
-            if let Some(code) = mouse_button_code(MouseButton::Left) {
-                let bytes = encode_sgr_mouse(code, col, row, true, event.modifiers);
+            let mode = self.active_tab().map(|t| *t.term.mode());
+            if let (Some(mode), Some(code)) = (mode, mouse_button_code(MouseButton::Left))
+                && let Some(bytes) =
+                    encode_mouse_for_mode(mode, code, col, row, true, event.modifiers)
+            {
                 self.write_active_bytes(bytes, cx);
             }
         } else if let Some(tab) = self.active_tab_mut() {
@@ -144,6 +141,20 @@ impl TerminalDock {
                 self.selecting = false;
                 return;
             }
+            let (_, raw_y) = self.viewport_local_point(event.position);
+            let vp_h = f32::from(self.viewport_geom.get().size.height);
+            let auto_scroll = if raw_y < VIEWPORT_PAD_Y {
+                1
+            } else if vp_h > VIEWPORT_PAD_Y * 2.0 && raw_y > vp_h - VIEWPORT_PAD_Y {
+                -1
+            } else {
+                0
+            };
+            if auto_scroll != 0
+                && let Some(tab) = self.active_tab_mut()
+            {
+                tab.term.scroll_display(Scroll::Delta(auto_scroll));
+            }
             if let Some((pt, side, _, _)) = self.grid_coords_for_position(event.position)
                 && let Some(tab) = self.active_tab_mut()
             {
@@ -156,16 +167,11 @@ impl TerminalDock {
         if event.modifiers.shift {
             return;
         }
-        let Some(mode) = self.active_tab().map(|tab| tab.term.mode()) else {
+        let Some(mode) = self.active_tab().map(|tab| *tab.term.mode()) else {
             return;
         };
-        let report = if mode.contains(TermMode::MOUSE_MOTION) {
-            true
-        } else if mode.contains(TermMode::MOUSE_DRAG) {
-            event.pressed_button.is_some()
-        } else {
-            false
-        };
+        let report = mode.contains(TermMode::MOUSE_MOTION)
+            || (mode.contains(TermMode::MOUSE_DRAG) && event.pressed_button.is_some());
         if !report {
             return;
         }
@@ -174,8 +180,11 @@ impl TerminalDock {
                 .pressed_button
                 .and_then(mouse_button_code)
                 .unwrap_or(3);
-            let bytes = encode_sgr_mouse(btn | 32, col, row, true, event.modifiers);
-            self.write_active_bytes(bytes, cx);
+            if let Some(bytes) =
+                encode_mouse_for_mode(mode, btn | 32, col, row, true, event.modifiers)
+            {
+                self.write_active_bytes(bytes, cx);
+            }
         }
     }
 
@@ -185,7 +194,26 @@ impl TerminalDock {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if event.button == MouseButton::Left && self.selecting {
+        self.finish_mouse_release(event.button, event.position, event.modifiers, cx);
+    }
+
+    pub(super) fn on_mouse_up_out(
+        &mut self,
+        event: &MouseUpEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.finish_mouse_release(event.button, event.position, event.modifiers, cx);
+    }
+
+    fn finish_mouse_release(
+        &mut self,
+        button: MouseButton,
+        pos: Point<Pixels>,
+        mods: gpui::Modifiers,
+        cx: &mut Context<Self>,
+    ) {
+        if button == MouseButton::Left && self.selecting {
             self.selecting = false;
             if let Some(tab) = self.active_tab_mut()
                 && is_selection_empty(&tab.term)
@@ -195,12 +223,11 @@ impl TerminalDock {
             cx.notify();
             return;
         }
-
         let forward = self
             .active_tab()
-            .is_some_and(|tab| should_forward_mouse(*tab.term.mode(), event.modifiers.shift));
+            .is_some_and(|tab| should_forward_mouse(*tab.term.mode(), mods.shift));
         if forward {
-            self.forward_mouse_button(event.button, event.position, false, event.modifiers, cx);
+            self.forward_mouse_button(button, pos, false, mods, cx);
         }
     }
 
@@ -215,8 +242,12 @@ impl TerminalDock {
         let Some(code) = mouse_button_code(button) else {
             return;
         };
-        if let Some((_, _, col, row)) = self.grid_coords_for_position(pos) {
-            let bytes = encode_sgr_mouse(code, col, row, pressed, mods);
+        let Some(mode) = self.active_tab().map(|tab| *tab.term.mode()) else {
+            return;
+        };
+        if let Some((_, _, col, row)) = self.grid_coords_for_position(pos)
+            && let Some(bytes) = encode_mouse_for_mode(mode, code, col, row, pressed, mods)
+        {
             self.write_active_bytes(bytes, cx);
         }
     }
@@ -258,12 +289,9 @@ impl TerminalDock {
         }
     }
 
-    pub(super) fn copy_selection_or_visible(&self, cx: &mut Context<Self>) {
-        let Some(tab) = self.active_tab() else {
-            return;
-        };
-        let text = selected_text(&tab.term).unwrap_or_else(|| extract_visible_text(&tab.term));
-        if !text.is_empty() {
+    /// Copies only the active terminal selection; does nothing when nothing is selected (`A8` / N8).
+    pub(super) fn copy_selection(&self, cx: &mut Context<Self>) {
+        if let Some(text) = self.active_tab().and_then(|tab| selected_text(&tab.term)) {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
     }
@@ -273,155 +301,5 @@ impl TerminalDock {
             select_all(&mut tab.term);
             cx.notify();
         }
-    }
-
-    pub(super) fn paste_clipboard(&mut self, cx: &mut Context<Self>) {
-        let Some(text) = cx
-            .read_from_clipboard()
-            .and_then(|item| item.text())
-            .filter(|t| !t.is_empty())
-        else {
-            return;
-        };
-        let Some(tab) = self.active_tab() else {
-            return;
-        };
-        let bracketed = tab.term.mode().contains(TermMode::BRACKETED_PASTE);
-        if needs_multiline_paste_guard(&text, bracketed) {
-            self.pending_paste = Some(text);
-            cx.notify();
-            return;
-        }
-        self.write_paste_text(&text, cx);
-    }
-
-    pub(super) fn confirm_pending_paste(&mut self, cx: &mut Context<Self>) {
-        if let Some(text) = self.pending_paste.take() {
-            self.write_paste_text(&text, cx);
-            cx.notify();
-        }
-    }
-
-    fn write_paste_text(&mut self, text: &str, cx: &mut Context<Self>) {
-        let wrote = {
-            let Some(tab) = self.active_tab_mut() else {
-                return;
-            };
-            let bracketed = tab.term.mode().contains(TermMode::BRACKETED_PASTE);
-            let payload = wrap_bracketed_paste(text, bracketed);
-            if tab.term.grid().display_offset() > 0 {
-                tab.term.scroll_display(Scroll::Bottom);
-                cx.notify();
-            }
-            tab.pty.write_bytes(payload)
-        };
-        if !wrote {
-            self.notify_input_buffer_full(cx);
-        }
-    }
-
-    pub(super) fn write_active_bytes(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
-        let wrote = match self.active_tab_mut() {
-            Some(tab) => tab.pty.write_bytes(bytes),
-            None => return,
-        };
-        if !wrote {
-            self.notify_input_buffer_full(cx);
-        }
-    }
-
-    pub(super) fn on_key_down(
-        &mut self,
-        event: &gpui::KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let find_focused =
-            self.find_open && self.find_input.read(cx).focus_handle(cx).is_focused(window);
-        let rename_focused = self.renaming_tab.is_some()
-            && self
-                .rename_input
-                .read(cx)
-                .focus_handle(cx)
-                .is_focused(window);
-        if find_focused || rename_focused {
-            if find_focused && event.keystroke.key.eq_ignore_ascii_case("escape") {
-                self.close_find(window, cx);
-                cx.stop_propagation();
-            }
-            return;
-        }
-        if self.handle_keystroke(&event.keystroke, cx) {
-            cx.stop_propagation();
-        }
-    }
-
-    pub(super) fn handle_keystroke(
-        &mut self,
-        keystroke: &gpui::Keystroke,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if !is_terminal_visible_in_ui(self.state.read(cx)) || is_toggle_dock_shortcut(keystroke) {
-            return false;
-        }
-        if keystroke.key.eq_ignore_ascii_case("escape")
-            && (self.context_menu_pos.take().is_some()
-                || self.pending_paste.take().is_some()
-                || std::mem::take(&mut self.find_open))
-        {
-            self.find_matches.clear();
-            self.find_active_idx = 0;
-            cx.notify();
-            return true;
-        }
-        if is_find_shortcut(keystroke) {
-            self.open_find(cx);
-            return true;
-        }
-        if is_copy_shortcut(keystroke) {
-            self.copy_selection_or_visible(cx);
-            return true;
-        }
-        if is_paste_shortcut(keystroke) {
-            self.paste_clipboard(cx);
-            return true;
-        }
-
-        let wrote = {
-            let Some(tab) = self.active_tab_mut() else {
-                return false;
-            };
-            let mods = keystroke.modifiers;
-            if mods.shift
-                && !mods.control
-                && !mods.alt
-                && !mods.platform
-                && !tab.term.mode().contains(TermMode::ALT_SCREEN)
-                && let Some(scroll) = match keystroke.key.as_str() {
-                    "pageup" => Some(Scroll::PageUp),
-                    "pagedown" => Some(Scroll::PageDown),
-                    _ => None,
-                }
-            {
-                tab.term.scroll_display(scroll);
-                cx.notify();
-                return true;
-            }
-
-            let app_cursor = tab.term.mode().contains(TermMode::APP_CURSOR);
-            let Some(bytes) = encode_keystroke_with_mode(keystroke, app_cursor) else {
-                return false;
-            };
-            tab.term.selection = None;
-            if tab.term.grid().display_offset() > 0 {
-                tab.term.scroll_display(Scroll::Bottom);
-                cx.notify();
-            }
-            tab.pty.write_bytes(bytes)
-        };
-        if !wrote {
-            self.notify_input_buffer_full(cx);
-        }
-        true
     }
 }
