@@ -147,19 +147,19 @@ impl WorkbenchState {
         &self,
         index: usize,
         source: String,
+        is_raw_svg: bool,
         dark: bool,
         scale_factor: f32,
         cx: &mut Context<Self>,
     ) {
         let svg = cx.svg_renderer();
-        let is_svg = source.trim_start().to_ascii_lowercase().starts_with("<svg");
         cx.spawn(async move |this, cx| {
             let rendered = cx
                 .background_executor()
                 .spawn(async move {
                     crate::mermaid::rasterize_diagram_for_lightbox(
                         &source,
-                        is_svg,
+                        is_raw_svg,
                         dark,
                         scale_factor,
                         &svg,
@@ -199,7 +199,7 @@ impl WorkbenchState {
             && lb
                 .images
                 .get(cur)
-                .and_then(|item| item.diagram_source.as_deref())
+                .and_then(|item| item.diagram_source.as_ref().map(|(s, _)| s.as_str()))
                 == Some(source.as_str());
         if !matches_active {
             crate::editor::image_tab::drop_render_image(image, cx);

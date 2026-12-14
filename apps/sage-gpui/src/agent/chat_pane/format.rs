@@ -19,13 +19,21 @@ const MAX_PROCEED_PROMPT_BYTES: usize = 2048;
 pub const fn turn_work_bounds(
     created_at: i64,
     terminal_at: Option<i64>,
-    updated_at: i64,
+    fallback_end_ms: i64,
 ) -> (i64, i64) {
     let ended_at = match terminal_at {
         Some(t) => t,
-        None => updated_at,
+        None => fallback_end_ms,
     };
     (created_at, ended_at)
+}
+
+/// Formats the live `"Working for Xs"` label using the shared `turn_work_bounds` end timestamp
+/// so settling/live and collapsed/expanded headers never disagree once `terminal_at` is recorded.
+pub fn working_turn_label(created_at: i64, terminal_at: Option<i64>, now_ms: i64) -> String {
+    let (start, end) = turn_work_bounds(created_at, terminal_at, now_ms);
+    format_work_duration(start, end)
+        .map_or_else(|| "Working…".to_owned(), |dur| format!("Working for {dur}"))
 }
 
 /// Formats elapsed milliseconds as `"Xs"` or `"Xm Ys"`; returns `None` when `< 1s` or invalid.

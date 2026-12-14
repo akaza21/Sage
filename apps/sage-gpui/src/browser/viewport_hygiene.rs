@@ -225,6 +225,8 @@ pub const ARTIFACT_SANDBOX_GUARD_JS: &str = r#"(() => {
   freeze(window, 'fetch', blocked('fetch'));
   freeze(window, 'WebSocket', blocked('WebSocket'));
   freeze(window, 'EventSource', blocked('EventSource'));
+  freeze(window, 'RTCPeerConnection', blocked('RTCPeerConnection'));
+  freeze(window, 'webkitRTCPeerConnection', blocked('webkitRTCPeerConnection'));
   if (typeof XMLHttpRequest !== 'undefined' && XMLHttpRequest.prototype) {
     freeze(XMLHttpRequest.prototype, 'open', blocked('XMLHttpRequest'));
   }

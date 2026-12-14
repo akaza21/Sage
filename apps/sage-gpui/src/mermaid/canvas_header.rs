@@ -177,7 +177,7 @@ pub(super) fn render_hover_controls(ctx: HoverControlsCtx<'_>, cx: &App) -> AnyE
             resource: None,
             decoded: None,
             render_image: preview,
-            diagram_source: Some(opts.source.clone()),
+            diagram_source: Some((opts.source.clone(), opts.is_raw_svg)),
         };
         let wb_e = ctx.wb.clone();
         let cs_e = ctx.cs.clone();

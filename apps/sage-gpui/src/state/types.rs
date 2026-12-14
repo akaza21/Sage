@@ -275,7 +275,8 @@ pub struct LightboxImageItem {
     pub resource: Option<sage_domain::resource::ResourceRef>,
     pub decoded: Option<std::sync::Arc<gpui::Image>>,
     pub render_image: Option<std::sync::Arc<gpui::RenderImage>>,
-    pub diagram_source: Option<String>,
+    /// `(source, is_raw_svg)` when the lightbox item represents a Mermaid or raw SVG diagram.
+    pub diagram_source: Option<(String, bool)>,
 }
 
 /// Active Image Lightbox overlay state (supports Prev/Next, arrow keys, `Esc`, mini-thumb strip).

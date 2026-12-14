@@ -2,7 +2,6 @@
 //! Zoom (`-` / `100%` / `+` / `Fit` + `Ctrl+Wheel`), Drag-to-pan, double-click Fit,
 //! Copy, Export SVG/PNG, Prev/Next, `Esc` / scrim close, and 720p-safe responsive height.
 
-use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
@@ -80,16 +79,9 @@ impl RenderOnce for LightboxView {
             st_vp.update(cx, |s, _| s.viewport.reset_fit());
         }
 
-        let reg_st = self.state.clone();
-        crate::popover::PopoverDismissRegistry::register(
-            "image-lightbox",
-            Rc::new(move |cx| reg_st.update(cx, |s, cx| s.close_lightbox(cx))),
-            cx,
-        );
-
         let mut effective = current.clone();
-        if let Some(src) = current.diagram_source.as_deref() {
-            let want = (cur, src.to_owned(), p.is_dark);
+        if let Some((src, is_raw_svg)) = current.diagram_source.as_ref() {
+            let want = (cur, src.clone(), p.is_dark);
             let cached = self
                 .lb
                 .hi_res_diagram
@@ -104,7 +96,8 @@ impl RenderOnce for LightboxView {
                 self.state.update(cx, |s, cx| {
                     s.request_lightbox_hi_res(
                         cur,
-                        src.to_owned(),
+                        src.clone(),
+                        *is_raw_svg,
                         p.is_dark,
                         window.scale_factor(),
                         cx,
@@ -166,7 +159,8 @@ fn render_header(
     let zoom_bar = render_stage_zoom_controls("lb", stage_state, p, cx);
     let copy_payload = current
         .diagram_source
-        .clone()
+        .as_ref()
+        .map(|(s, _)| s.clone())
         .or_else(|| current.data_url.clone())
         .unwrap_or_else(|| current.label.clone());
     let copy_msg = if current.diagram_source.is_some() {
@@ -180,11 +174,7 @@ fn render_header(
     });
 
     let stem = sanitize_filename_stem(&current.label);
-    let is_svg = current
-        .diagram_source
-        .as_deref()
-        .is_some_and(|s| s.trim_start().to_ascii_lowercase().starts_with("<svg"));
-    let svg_btn = current.diagram_source.clone().map(|src| {
+    let svg_btn = current.diagram_source.clone().map(|(src, is_svg)| {
         let (st, s_name, dark) = (state.clone(), stem.clone(), p.is_dark);
         chip("lb-export-svg", None, "SVG", move |cx| {
             export_diagram_svg(src.clone(), is_svg, dark, &s_name, st.clone(), cx);

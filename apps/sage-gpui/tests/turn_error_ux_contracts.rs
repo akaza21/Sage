@@ -170,7 +170,11 @@ fn auth_rate_limit_and_runtime_failures_classify_accurately() {
 #[test]
 fn rate_limit_classifier_shell_header_and_approval_copy_contracts() {
     use sage_acp_protocol::lifecycle::ServerRequestState;
-    use sage_gpui::agent::{effective_shell_label, format_resolved_approval_summary};
+    use sage_gpui::agent::{
+        effective_shell_command_and_input, effective_shell_label, format_resolved_approval_summary,
+        transcript_display_prefs::collapsed_turn_summary_label,
+        transcript_format::{turn_work_bounds, working_turn_label},
+    };
 
     let now_ms = 1_750_000_000_000_i64;
     // 1. Whole-token HTTP 429 matching: "4290 tokens" / "1429" must NOT trigger rate limit.
@@ -192,7 +196,7 @@ fn rate_limit_classifier_shell_header_and_approval_copy_contracts() {
         );
     }
 
-    // 2. Shell row header prefers unescaped command matching Input, never leaking doubled `\\`.
+    // 2. Shell row header and Input always show the same unescaped command (even with display_command).
     assert_eq!(
         effective_shell_label(
             None,
@@ -205,6 +209,13 @@ fn rate_limit_classifier_shell_header_and_approval_copy_contracts() {
         effective_shell_label(None, r"git -C D:\\Sage log --oneline -3", None),
         r"git -C D:\Sage log --oneline -3"
     );
+    let (hdr, inp) = effective_shell_command_and_input(
+        Some(r"git -C D:\\Sage log --oneline -3"),
+        r"git -C D:\\Sage log --oneline -3",
+        Some("git -C . log --oneline -3"),
+    );
+    assert_eq!(hdr, r"git -C D:\Sage log --oneline -3");
+    assert_eq!(inp.as_deref(), Some(hdr.as_ref()));
 
     // 3. Approval history line uses plain words without protocol boilerplate.
     assert_eq!(
@@ -215,5 +226,19 @@ fn rate_limit_classifier_shell_header_and_approval_copy_contracts() {
             None,
         ),
         "Allowed · Show last 3 commits"
+    );
+
+    // 4. S3: live/settling and collapsed/expanded turn headers use one shared terminal_at end bound.
+    let created = 1_000_i64;
+    let terminal = Some(43_200_i64); // 42.2s -> 42s
+    let later_tick = 44_500_i64; // 43.5s -> would be 43s if ignoring terminal_at
+    let (start, end) = turn_work_bounds(created, terminal, later_tick);
+    assert_eq!(
+        collapsed_turn_summary_label(start, end, 2),
+        "Worked for 42s · 2 actions"
+    );
+    assert_eq!(
+        working_turn_label(created, terminal, later_tick),
+        "Working for 42s"
     );
 }

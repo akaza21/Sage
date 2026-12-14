@@ -303,10 +303,6 @@ impl BrowserPane {
         self.mode.is_artifact_sandbox()
     }
 
-    pub fn is_agent_drivable(&self) -> bool {
-        !self.mode.is_artifact_sandbox()
-    }
-
     pub(crate) fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         if self.visible == visible {
             return;

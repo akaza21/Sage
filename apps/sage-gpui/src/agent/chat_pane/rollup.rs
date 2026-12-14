@@ -17,7 +17,7 @@ use sage_workbench_store::TranscriptDisplayPrefs;
 use super::ChatPane;
 use super::cards::{ToolGroupRenderCtx, render_tool_group};
 use super::display_prefs::{default_thought_expanded, resolve_disclosure, toggle_disclosure};
-use super::format::{format_work_duration, group_tool_runs};
+use super::format::{format_work_duration, group_tool_runs, turn_work_bounds};
 use super::shimmer::render_shimmer_text;
 use crate::theme::SagePalette;
 
@@ -45,12 +45,13 @@ pub(super) fn render_thought(
     let key = format!("{}-t-{}", pane_ref.slot.tag(), item.id.as_str());
     let default_open = default_thought_expanded(prefs);
     let open = resolve_disclosure(&pane_ref.thought_overrides, &key, default_open);
-    let end = if live {
+    let fallback_end = if live {
         sage_core::time::now_millis()
     } else {
-        item.terminal_at.unwrap_or(item.updated_at)
+        item.updated_at
     };
-    let label = match (live, format_work_duration(item.created_at, end)) {
+    let (start, end) = turn_work_bounds(item.created_at, item.terminal_at, fallback_end);
+    let label = match (live, format_work_duration(start, end)) {
         (true, Some(d)) => format!("Thinking for {d}"),
         (true, None) => "Thinking…".to_owned(),
         (false, Some(d)) => format!("Thought for {d}"),

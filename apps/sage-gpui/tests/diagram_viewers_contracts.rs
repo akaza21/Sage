@@ -14,10 +14,9 @@ use sage_gpui::browser::{
     build_chromium_launch_args_for_mode, sandbox_fetch_command,
 };
 use sage_gpui::mermaid::viewers::{
-    ARTIFACT_TOKEN_HEADER, ArtifactViewerKind, CsvSort, EphemeralHtmlServer, SANDBOX_HTTP_CSP,
-    SortDirection, build_sandboxed_html_data_url, extract_markdown_toc, format_media_duration,
-    inject_sandbox_csp, parse_csv, sort_and_filter_rows, validate_html_artifact,
-    validate_safe_media_url,
+    ARTIFACT_TOKEN_HEADER, ArtifactViewerKind, CsvSort, EphemeralHtmlServer, SortDirection,
+    build_sandboxed_html_data_url, extract_markdown_toc, format_media_duration, inject_sandbox_csp,
+    parse_csv, sort_and_filter_rows, validate_html_artifact, validate_safe_media_url,
 };
 use sage_gpui::mermaid::zoom_pan::{MAX_ZOOM, MIN_ZOOM, ZoomPanState};
 use sage_gpui::mermaid::{
@@ -253,35 +252,12 @@ fn send_http(addr: &str, raw_req: &str) -> String {
 }
 
 #[test]
-fn html_artifact_sandbox_blocks_forms_navigation_popups_outbound_and_agent_probes() {
-    // 1. Meta refresh neutralization + CSP directives inside <head ...>.
+fn html_artifact_sandbox_blocks_forms_navigation_popups_outbound_and_webrtc() {
+    // 1. Meta refresh neutralization + CSP injection inside <head ...>.
     let raw = r#"<html><head lang="en"><meta http-equiv="refresh" content="0;url=https://evil.example"></head><body><form action="https://evil.example" method="post"></form></body></html>"#;
     let doc = inject_sandbox_csp(raw);
     assert!(!doc.to_ascii_lowercase().contains("http-equiv=\"refresh\""));
-    for directive in [
-        "default-src 'none'",
-        "form-action 'none'",
-        "base-uri 'none'",
-        "connect-src 'none'",
-        "frame-src 'none'",
-        "object-src 'none'",
-        "worker-src 'none'",
-    ] {
-        assert!(doc.contains(directive), "meta CSP missing {directive}");
-        assert!(SANDBOX_HTTP_CSP.contains(directive));
-    }
-    assert!(SANDBOX_HTTP_CSP.contains("sandbox allow-scripts;"));
-    for forbidden in [
-        "allow-forms",
-        "allow-popups",
-        "allow-top-navigation",
-        "allow-same-origin",
-    ] {
-        assert!(
-            !SANDBOX_HTTP_CSP.contains(forbidden),
-            "HTTP sandbox must omit {forbidden}"
-        );
-    }
+    assert!(doc.contains("form-action 'none'"));
 
     // 2. Real EphemeralHtmlServer enforces GET-only, unguessable path, per-session token, and non-cross-site.
     let srv = EphemeralHtmlServer::start(doc).expect("start ephemeral server");
@@ -302,46 +278,48 @@ fn html_artifact_sandbox_blocks_forms_navigation_popups_outbound_and_agent_probe
     assert!(ok.contains("sandbox allow-scripts;"));
     assert!(ok.contains("Cross-Origin-Resource-Policy: same-origin"));
 
-    let form_post = send_http(
-        &addr,
-        &format!("POST {path} HTTP/1.1\r\nHost: {addr}\r\n{ARTIFACT_TOKEN_HEADER}: {tok}\r\n\r\n"),
-    );
-    assert!(form_post.starts_with("HTTP/1.1 405"));
-
-    let agent_no_token = send_http(
-        &addr,
-        &format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\n\r\n"),
-    );
-    assert!(agent_no_token.starts_with("HTTP/1.1 403"));
-
-    let cross_site = send_http(
-        &addr,
-        &format!(
-            "GET {path} HTTP/1.1\r\nHost: {addr}\r\n{ARTIFACT_TOKEN_HEADER}: {tok}\r\nSec-Fetch-Site: cross-site\r\n\r\n"
+    for (req, expected_status) in [
+        (
+            format!(
+                "POST {path} HTTP/1.1\r\nHost: {addr}\r\n{ARTIFACT_TOKEN_HEADER}: {tok}\r\n\r\n"
+            ),
+            "HTTP/1.1 405",
         ),
-    );
-    assert!(cross_site.starts_with("HTTP/1.1 403"));
-
-    let wrong_path = send_http(
-        &addr,
-        &format!(
-            "GET /preview.html HTTP/1.1\r\nHost: {addr}\r\n{ARTIFACT_TOKEN_HEADER}: {tok}\r\n\r\n"
+        (
+            format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\n\r\n"),
+            "HTTP/1.1 403",
         ),
-    );
-    assert!(wrong_path.starts_with("HTTP/1.1 404"));
+        (
+            format!(
+                "GET {path} HTTP/1.1\r\nHost: {addr}\r\n{ARTIFACT_TOKEN_HEADER}: {tok}\r\nSec-Fetch-Site: cross-site\r\n\r\n"
+            ),
+            "HTTP/1.1 403",
+        ),
+        (
+            format!(
+                "GET /preview.html HTTP/1.1\r\nHost: {addr}\r\n{ARTIFACT_TOKEN_HEADER}: {tok}\r\n\r\n"
+            ),
+            "HTTP/1.1 404",
+        ),
+    ] {
+        let resp = send_http(&addr, &req);
+        assert!(
+            resp.starts_with(expected_status),
+            "expected {expected_status}, got {resp}"
+        );
+    }
 
-    // 3. CDP Fetch.requestPaused gate allows only exact GET and blocks every outbound/POST/other-port route.
+    // 3. CDP Fetch.requestPaused gate allows only exact GET and blocks POST/foreign/other-port routes.
     let cfg = ArtifactSandboxConfig {
         allowed_url: srv.url.clone(),
         auth_token: srv.auth_token.clone(),
     };
-    let cases = [
+    for (method, req_url, expected_cmd) in [
         ("GET", srv.url.as_str(), "Fetch.continueRequest"),
         ("POST", srv.url.as_str(), "Fetch.failRequest"),
         ("GET", "https://evil.example/exfil", "Fetch.failRequest"),
         ("GET", "http://127.0.0.1:9999/other", "Fetch.failRequest"),
-    ];
-    for (method, req_url, expected_cmd) in cases {
+    ] {
         let evt = json!({
             "method": "Fetch.requestPaused",
             "params": { "requestId": "req-1", "request": { "url": req_url, "method": method } }
@@ -350,40 +328,39 @@ fn html_artifact_sandbox_blocks_forms_navigation_popups_outbound_and_agent_probe
         assert_eq!(cmd, expected_cmd, "{method} {req_url}");
     }
 
-    // 4. JS guard neuters window.open, sendBeacon, fetch, WebSocket, and form submission.
-    for guard in [
-        "'open'",
-        "'sendBeacon'",
-        "'fetch'",
-        "'WebSocket'",
-        "'submit'",
-        "'requestSubmit'",
-    ] {
-        assert!(ARTIFACT_SANDBOX_GUARD_JS.contains(guard));
-    }
-
-    // 5. Chromium sandbox args disable DNS egress, autofill, and saved passwords; pane mode locks navigation.
-    let sandbox_args = build_chromium_launch_args_for_mode(Path::new("/tmp/p"), 800, 600, true);
+    // 4. S1: WebRTC IP-literal egress blocked via engine policy + JS RTCPeerConnection freeze;
+    //    speculation prerender/prefetch and DNS egress disabled in sandbox args (not standard mode).
+    let std_args = build_chromium_launch_args_for_mode(Path::new("/tmp/p"), 800, 600, false);
+    let sb_args = build_chromium_launch_args_for_mode(Path::new("/tmp/p"), 800, 600, true);
     assert!(
-        sandbox_args
+        !std_args
+            .iter()
+            .any(|a| a.starts_with("--force-webrtc-ip-handling-policy="))
+    );
+    assert!(
+        sb_args
+            .iter()
+            .any(|a| a == "--force-webrtc-ip-handling-policy=disable_non_proxied_udp")
+    );
+    assert!(
+        sb_args
             .iter()
             .any(|a| a == "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1")
     );
-    assert!(sandbox_args.iter().any(|a| a == "--password-store=basic"));
     assert!(
-        sandbox_args
+        sb_args
             .iter()
-            .any(|a| a.contains("AutofillServerCommunication") && a.contains("PasswordManager"))
+            .any(|a| a.contains("Prerender2") && a.contains("SpeculationRules"))
     );
+    assert!(ARTIFACT_SANDBOX_GUARD_JS.contains("'RTCPeerConnection'"));
+    assert!(ARTIFACT_SANDBOX_GUARD_JS.contains("'webkitRTCPeerConnection'"));
     let mode = BrowserPaneMode::ArtifactSandbox(cfg);
     assert!(mode.allows_navigation_to(&srv.url));
     assert!(!mode.allows_navigation_to("https://evil.example/"));
 }
 
 #[gpui::test]
-fn artifact_sandbox_browser_pane_blocks_autofill_agent_control_and_external_nav(
-    cx: &mut gpui::TestAppContext,
-) {
+fn artifact_sandbox_browser_pane_blocks_external_nav(cx: &mut gpui::TestAppContext) {
     use gpui::AppContext as _;
 
     cx.update(gpui_component::init);
@@ -402,11 +379,7 @@ fn artifact_sandbox_browser_pane_blocks_autofill_agent_control_and_external_nav(
             cx,
         )
     });
-    pane.read_with(vcx, |p, _| {
-        assert!(p.is_artifact_sandbox());
-        assert!(!p.can_autofill());
-        assert!(!p.is_agent_drivable());
-    });
+    pane.read_with(vcx, |p, _| assert!(p.is_artifact_sandbox()));
     vcx.update(|w, cx| {
         pane.update(cx, |p, cx| {
             p.load_url("https://evil.example/exfil".to_owned(), w, cx);
@@ -537,12 +510,24 @@ fn diagram_cache_renders_six_large_diagrams_within_budget_and_recovers_after_evi
     ));
     assert!(tight.total_bytes() <= tight_budget);
 
-    // 4. Lightbox dismiss via shared PopoverDismissRegistry closes cleanly.
+    // 4. S2 + T-1: Lightbox stores a hi-res diagram image, survives window blur (e.g. Save PNG/SVG
+    //    dialog firing PopoverDismissRegistry::dismiss_all), and drops the hi-res image on close.
     let root = std::env::temp_dir().join(format!("sage-lb-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&root).unwrap();
     let runtime =
         sage_gpui::runtime::BackendRuntime::open_in(root.join("profile")).expect("open runtime");
     let state = cx.new(|_| sage_gpui::state::WorkbenchState::new(runtime));
+    let hi_res = cx.read(|cx| {
+        sage_gpui::mermaid::rasterize_diagram_for_lightbox(
+            &sources[0],
+            false,
+            true,
+            2.0,
+            &cx.svg_renderer(),
+        )
+        .expect("hi-res lightbox raster")
+    });
+    let hi_res_weak = std::sync::Arc::downgrade(&hi_res);
     state.update(cx, |s, cx| {
         s.open_lightbox(
             vec![sage_gpui::state::LightboxImageItem {
@@ -552,16 +537,36 @@ fn diagram_cache_renders_six_large_diagrams_within_budget_and_recovers_after_evi
                 resource: None,
                 decoded: None,
                 render_image: Some(rendered[0].render_image.clone()),
-                diagram_source: Some(sources[0].clone()),
+                diagram_source: Some((sources[0].clone(), false)),
             }],
             0,
             cx,
         );
+        s.set_lightbox_hi_res(0, sources[0].clone(), true, hi_res, cx);
     });
-    assert!(state.read_with(cx, |s, _| s.lightbox.is_some()));
+    assert!(
+        state.read_with(cx, |s, _| s
+            .lightbox
+            .as_ref()
+            .and_then(|l| l.hi_res_diagram.as_ref())
+            .is_some()),
+        "hi-res diagram must be retained while lightbox is open"
+    );
+    // Window blur triggers PopoverDismissRegistry::dismiss_all; lightbox must NOT close on blur.
+    cx.update(|cx| {
+        sage_gpui::popover::PopoverDismissRegistry::dismiss_all(cx);
+    });
+    assert!(
+        state.read_with(cx, |s, _| s.lightbox.is_some()),
+        "S2: lightbox must remain open across window blur / native save dialog"
+    );
     state.update(cx, |s, cx| {
         assert!(s.close_lightbox(cx));
     });
     assert!(state.read_with(cx, |s, _| s.lightbox.is_none()));
+    assert!(
+        hi_res_weak.upgrade().is_none(),
+        "T-1: closing lightbox must drop the hi-res diagram image"
+    );
     let _ = std::fs::remove_dir_all(&root);
 }

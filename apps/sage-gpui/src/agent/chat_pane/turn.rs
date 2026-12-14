@@ -19,8 +19,8 @@ use super::display_prefs::{
 use super::error_format::{format_turn_error_for_harness, should_render_turn_terminal_banner};
 use super::file_edits::{FileEditsProps, render_file_edits_card};
 use super::format::{
-    PlanProceedGate, build_plan_proceed_prompt, collect_turn_file_changes, format_work_duration,
-    should_show_plan_proceed, turn_work_bounds,
+    PlanProceedGate, build_plan_proceed_prompt, collect_turn_file_changes,
+    should_show_plan_proceed, turn_work_bounds, working_turn_label,
 };
 use super::images_strip::{ViewedImagesProps, render_viewed_images_section};
 use super::items::AssistantMdProps;
@@ -382,8 +382,11 @@ pub(super) fn render_turn(
             palette,
         ));
     } else if vm.running && vm.final_answer_id.is_none() {
-        let working_text = format_work_duration(turn.created_at, sage_core::time::now_millis())
-            .map_or_else(|| "Working…".to_owned(), |dur| format!("Working for {dur}"));
+        let working_text = working_turn_label(
+            turn.created_at,
+            turn.terminal_at,
+            sage_core::time::now_millis(),
+        );
         let glow = if palette.is_dark {
             hsla(0.0, 0.0, 0.98, 1.0)
         } else {

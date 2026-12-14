@@ -22,8 +22,8 @@ use super::subagent_view::{SubagentRowProps, render_subagent_row};
 use super::tool_extra::{render_switch_mode_row, render_think_row, resolve_subagent_child_binding};
 use super::tool_net_rows::{render_mcp_row, render_other_row, render_web_row};
 use super::tool_rows::{
-    effective_search_query, effective_shell_label, render_edit_row, render_image_view_row,
-    render_read_row, render_search_row,
+    effective_search_query, effective_shell_command_and_input, render_edit_row,
+    render_image_view_row, render_read_row, render_search_row,
 };
 use crate::agent::render_tool_row;
 use crate::state::WorkbenchState;
@@ -113,14 +113,17 @@ pub(super) fn render_tool_item(
             output_omitted_lines,
             ..
         } => {
-            let resolved_label =
-                effective_shell_label(opt_str(display_command), label.as_str(), input_summary);
+            let (resolved_label, resolved_input) = effective_shell_command_and_input(
+                opt_str(display_command),
+                label.as_str(),
+                input_summary,
+            );
             render_shell_row(
                 &ShellRowProps {
                     slot_tag,
                     item_id,
                     label: resolved_label.as_ref(),
-                    input_summary,
+                    input_summary: resolved_input.as_deref(),
                     output_summary,
                     exit_code: *exit_code,
                     output_head: opt_str(output_head),

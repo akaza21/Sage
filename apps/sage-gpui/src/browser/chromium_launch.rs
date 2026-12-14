@@ -213,8 +213,13 @@ pub fn build_chromium_launch_args(profile_dir: &Path, width: u32, height: u32) -
     build_chromium_launch_args_for_mode(profile_dir, width, height, false)
 }
 
+const BASE_DISABLED_FEATURES: &str = "msEdgeSidebarV2,msUndersideButton,msHubApps,msEdgeShoppingAssist,msEdgeCollections,Translate,OptimizationHints,MediaRouter,SpareRendererForSitePerProcess,BackForwardCache";
+const SANDBOX_EXTRA_DISABLED_FEATURES: &str =
+    "AutofillServerCommunication,AutofillEnableAccountWalletStorage,Prerender2,SpeculationRules";
+
 /// Builds headless Chromium/Edge argv for either standard preview or locked-down HTML artifact
-/// sandbox mode (DNS blackholed outside `127.0.0.1`, password manager & autofill disabled).
+/// sandbox mode (DNS blackholed outside `127.0.0.1`, non-proxied WebRTC UDP disabled, and
+/// autofill/speculation features disabled; isolated temp profile holds no saved passwords).
 pub fn build_chromium_launch_args_for_mode(
     profile_dir: &Path,
     width: u32,
@@ -222,9 +227,9 @@ pub fn build_chromium_launch_args_for_mode(
     artifact_sandbox: bool,
 ) -> Vec<String> {
     let disabled_features = if artifact_sandbox {
-        "--disable-features=msEdgeSidebarV2,msUndersideButton,msHubApps,msEdgeShoppingAssist,msEdgeCollections,Translate,OptimizationHints,MediaRouter,SpareRendererForSitePerProcess,BackForwardCache,AutofillServerCommunication,PasswordManager,AutofillEnableAccountWalletStorage"
+        format!("--disable-features={BASE_DISABLED_FEATURES},{SANDBOX_EXTRA_DISABLED_FEATURES}")
     } else {
-        "--disable-features=msEdgeSidebarV2,msUndersideButton,msHubApps,msEdgeShoppingAssist,msEdgeCollections,Translate,OptimizationHints,MediaRouter,SpareRendererForSitePerProcess,BackForwardCache"
+        format!("--disable-features={BASE_DISABLED_FEATURES}")
     };
     let mut args: Vec<String> = [
         "--headless=new",
@@ -242,7 +247,7 @@ pub fn build_chromium_launch_args_for_mode(
         "--no-pings",
         "--mute-audio",
         "--renderer-process-limit=2",
-        disabled_features,
+        disabled_features.as_str(),
         "--remote-debugging-address=127.0.0.1",
         "--remote-debugging-port=0",
     ]
@@ -251,7 +256,7 @@ pub fn build_chromium_launch_args_for_mode(
     .collect();
     if artifact_sandbox {
         args.push("--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1".to_owned());
-        args.push("--password-store=basic".to_owned());
+        args.push("--force-webrtc-ip-handling-policy=disable_non_proxied_udp".to_owned());
     }
     args.push(format!("--user-data-dir={}", profile_dir.display()));
     args.push(format!("--window-size={width},{height}"));

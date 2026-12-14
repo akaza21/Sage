@@ -16,6 +16,22 @@ use super::tool_detail::{format_file_tool_display, render_io_chevron, render_too
 use super::tool_extra::{extract_resources, render_extra_resources};
 use crate::theme::SagePalette;
 
+/// Resolves the canonical `(header_label, drawer_input)` pair for an Execute row so non-MCP
+/// shell headers and expanded Input always show the same unescaped command.
+pub fn effective_shell_command_and_input<'a>(
+    display_command: Option<&'a str>,
+    label: &'a str,
+    input: Option<&'a str>,
+) -> (std::borrow::Cow<'a, str>, Option<std::borrow::Cow<'a, str>>) {
+    let header = effective_shell_label(display_command, label, input);
+    let drawer_input = if super::format::is_mcp_tool_label(label) {
+        input.map(sage_acp_core::collapse_windows_path_backslashes)
+    } else {
+        Some(header.clone())
+    };
+    (header, drawer_input)
+}
+
 /// Resolves the single canonical unescaped shell command shown in both the header and drawer.
 ///
 /// Prefers `display_command` (typed Execute detail), then the sanitized `input_summary`
