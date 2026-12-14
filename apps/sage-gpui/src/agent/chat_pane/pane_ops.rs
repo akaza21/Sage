@@ -6,14 +6,43 @@ use gpui::{Context, Window};
 use sage_domain::chat::WorkbenchWindowMode;
 
 use super::ChatPane;
-use super::approval::{deny_and_send_alternative, latest_pending_permission};
-use super::header::{FindMatch, collect_find_matches};
+use super::approval::{
+    deny_and_send_alternative, latest_pending_permission, latest_pending_permission_item,
+};
+use super::header::{FindMatch, collect_find_matches_across_turns};
 use super::items::FindHighlight;
 use super::return_banner::chat_has_live_work;
 use crate::agent::resolve_slot_chat_id;
 use crate::state::LoadedChat;
 
 impl ChatPane {
+    pub(super) fn sync_pending_approval_state(
+        &mut self,
+        chat_id: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let pending_approval_id = {
+            let s = self.state.read(cx);
+            chat_id
+                .and_then(|id| s.chat_pages.get(id))
+                .and_then(latest_pending_permission_item)
+                .map(|item| item.id.as_str().to_owned())
+        };
+        if self.last_approval_request_id != pending_approval_id {
+            let has_new = pending_approval_id.is_some();
+            self.last_approval_request_id = pending_approval_id;
+            self.selected_approval_idx = 0;
+            self.question_choices.clear();
+            self.approval_input
+                .update(cx, |inp, cx| inp.set_value("", window, cx));
+            self.sync_question_inputs(chat_id, window, cx);
+            if has_new && self.state.read(cx).overlay.is_none() && self.question_inputs.is_empty() {
+                window.focus(&self.approval_focus, cx);
+            }
+        }
+    }
+
     pub(super) fn submit_pending_approval_alternative(
         &mut self,
         win: &mut Window,
@@ -82,6 +111,9 @@ impl ChatPane {
         self.collapsed_image_strips.clear();
         self.image_cache.clear();
         self.image_cache_order.clear();
+        self.attachment_name_cache.clear();
+        self.earlier_turns.clear();
+        self.scroll_turn_offset = 0;
         self.question_choices.clear();
         self.question_inputs.clear();
         self.question_input_subs.clear();
@@ -104,7 +136,8 @@ impl ChatPane {
         self.find_match_idx = next;
         if let Some(found) = self.find_matches.get(next) {
             self.follow_bottom.pause();
-            self.scroll_handle.scroll_to_item(found.turn_idx);
+            self.scroll_handle
+                .scroll_to_item(found.turn_idx + self.scroll_turn_offset);
         }
         cx.notify();
     }
@@ -143,23 +176,36 @@ impl ChatPane {
             return;
         }
         let should_scroll = match &self.find_cache_key {
-            Some((prev_chat, _, prev_query)) => {
+            Some((prev_chat, _, _, prev_query)) => {
                 prev_chat.as_deref() != chat_id || prev_query != query
             }
             None => true,
         };
-        let key = (chat_id.map(str::to_owned), revision, query.to_owned());
+        let earlier_rev = self.earlier_turns.revision;
+        let key = (
+            chat_id.map(str::to_owned),
+            revision,
+            earlier_rev,
+            query.to_owned(),
+        );
         if self.find_cache_key.as_ref() == Some(&key) {
             return;
         }
-        self.find_matches = collect_find_matches(loaded, query);
+        self.find_matches = match loaded {
+            Some(chat) => {
+                let turns = self.earlier_turns.chronological_turns(chat);
+                collect_find_matches_across_turns(turns.iter().map(|&(_, p, _)| p), query)
+            }
+            None => Vec::new(),
+        };
         self.find_cache_key = Some(key);
         if self.find_match_idx >= self.find_matches.len() {
             self.find_match_idx = 0;
         }
         if should_scroll && let Some(found) = self.find_matches.get(self.find_match_idx) {
             self.follow_bottom.pause();
-            self.scroll_handle.scroll_to_item(found.turn_idx);
+            self.scroll_handle
+                .scroll_to_item(found.turn_idx + self.scroll_turn_offset);
         }
     }
 }

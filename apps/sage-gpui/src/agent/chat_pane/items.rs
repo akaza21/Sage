@@ -3,8 +3,8 @@
 //! working Markdown blocks, Find match badges, and info pills.
 
 use gpui::{
-    AnyElement, ClipboardItem, Div, Entity, FontWeight, IntoElement, ParentElement, SharedString,
-    Styled, div, prelude::*, px,
+    AnyElement, ClipboardItem, Div, Entity, FontWeight, IntoElement, ParentElement, ScrollHandle,
+    SharedString, Styled, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
@@ -148,6 +148,7 @@ pub(super) fn render_assistant_footer(
 /// Renders unboxed `14px` (`lh 22.75px`) assistant prose with Copy / Retry / timestamp.
 pub(super) fn render_assistant_markdown(
     props: &AssistantMdProps<'_>,
+    scroll_handle: ScrollHandle,
     st: Entity<WorkbenchState>,
     palette: &SagePalette,
 ) -> AnyElement {
@@ -173,7 +174,8 @@ pub(super) fn render_assistant_markdown(
             .find_highlight(
                 props.hl.query.map(|q| SharedString::from(q.to_owned())),
                 props.hl.active_occurrence,
-            ),
+            )
+            .reveal_in(scroll_handle),
         );
 
     v_flex()
@@ -190,6 +192,7 @@ pub(super) fn render_working_markdown(
     item_id: &str,
     text: String,
     hl: FindHighlight<'_>,
+    scroll_handle: ScrollHandle,
     palette: &SagePalette,
 ) -> AnyElement {
     v_flex()
@@ -218,7 +221,8 @@ pub(super) fn render_working_markdown(
             .find_highlight(
                 hl.query.map(|q| SharedString::from(q.to_owned())),
                 hl.active_occurrence,
-            ),
+            )
+            .reveal_in(scroll_handle),
         )
         .into_any_element()
 }

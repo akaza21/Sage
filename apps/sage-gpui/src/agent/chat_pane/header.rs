@@ -10,7 +10,7 @@ use gpui_component::{Icon, IconName, Sizable as _, h_flex};
 
 use super::super::ChatSlot;
 use super::ChatPane;
-use super::md_style::find_case_insensitive_ranges;
+use super::md_plain::{count_rendered_markdown_find_matches, find_case_insensitive_ranges};
 use crate::state::{LoadedChat, WorkbenchState};
 use crate::theme::SagePalette;
 
@@ -244,30 +244,32 @@ pub(super) struct FindMatch {
     pub occurrence_in_item: usize,
 }
 
-pub(super) fn collect_find_matches(loaded: Option<&LoadedChat>, needle: &str) -> Vec<FindMatch> {
-    let Some(chat) = loaded else {
-        return Vec::new();
-    };
+pub(super) fn collect_find_matches_across_turns<'a>(
+    turns: impl Iterator<Item = &'a sage_acp_store::TurnProjection>,
+    needle: &str,
+) -> Vec<FindMatch> {
     if needle.is_empty() {
         return Vec::new();
     }
     let mut matches = Vec::new();
     let mut item_idx = 0usize;
-    // `page.turns` is stored newest-first; iterate chronologically (`.rev()`) to match rendered turn indices.
-    for (turn_idx, turn) in chat.page.turns.as_slice().iter().rev().enumerate() {
+    for (turn_idx, turn) in turns.enumerate() {
         for item in turn.items.as_slice() {
-            if let sage_acp_store::ItemContent::UserPrompt { text }
-            | sage_acp_store::ItemContent::Text { text, .. } = &item.content
-                && !text.as_str().is_empty()
-            {
-                let count = find_case_insensitive_ranges(text.as_str(), needle).len();
-                for occurrence_in_item in 0..count {
-                    matches.push(FindMatch {
-                        turn_idx,
-                        item_idx,
-                        occurrence_in_item,
-                    });
+            let count = match &item.content {
+                sage_acp_store::ItemContent::UserPrompt { text } if !text.as_str().is_empty() => {
+                    find_case_insensitive_ranges(text.as_str(), needle).len()
                 }
+                sage_acp_store::ItemContent::Text { text, .. } if !text.as_str().is_empty() => {
+                    count_rendered_markdown_find_matches(text.as_str(), needle)
+                }
+                _ => 0,
+            };
+            for occurrence_in_item in 0..count {
+                matches.push(FindMatch {
+                    turn_idx,
+                    item_idx,
+                    occurrence_in_item,
+                });
             }
             item_idx += 1;
         }

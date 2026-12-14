@@ -1,23 +1,20 @@
 //! Return-to-origin-thread pill banner and turn-scroll helper for `ChatPane`.
 
-use std::sync::Arc;
-
 use gpui::{
-    AnyElement, App, Context, Entity, Image, InteractiveElement as _, IntoElement, MouseButton,
+    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div,
-    prelude::FluentBuilder as _, px,
+    prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, h_flex, v_flex};
-use sage_acp_store::ItemContent;
 use sage_domain::harness::HarnessBrand;
 
 use super::ChatPane;
 use super::approval::latest_pending_permission_item;
 use super::approval_card::render_docked_approval_card;
 use super::approval_ui::pending_permission_count;
+use super::earlier_turns::{render_load_earlier_turns_row, resolve_chronological_turn_media};
 use super::header::FindMatch;
-use super::images_strip::{collect_turn_images, resolve_cached_data_url, resolve_cached_image};
 use super::pending_turn::{render_pending_send_turn, render_session_notices_strip};
 use super::selection_overlay::wrap_chat_scroll_with_selection_scope;
 use super::turn::render_turn;
@@ -51,57 +48,7 @@ pub(super) fn render_loaded_chat_body(
     );
     let slot_tag = pane_ref.slot.tag();
     let chat_key = chat_id.unwrap_or(DRAFT_CHAT_KEY);
-    type TurnAttachmentSources = Vec<Vec<(String, String)>>;
-    let (per_turn_images, per_turn_att_sources): (Vec<Vec<_>>, TurnAttachmentSources) = {
-        let s = pane_ref.state.read(cx);
-        match chat_id.and_then(|id| s.chat_pages.get(id)) {
-            Some(chat) => chat
-                .view
-                .turns
-                .iter()
-                .zip(chat.page.turns.as_slice().iter())
-                .rev()
-                .map(|(vm, proj)| {
-                    let imgs = collect_turn_images(
-                        proj.items.as_slice(),
-                        vm.attachment_item_ids.as_slice(),
-                    );
-                    let atts = vm
-                        .attachment_item_ids
-                        .iter()
-                        .filter_map(|aid| {
-                            let item = proj.items.as_slice().iter().find(|it| &it.id == aid)?;
-                            let ItemContent::Image { data_url, .. } = &item.content else {
-                                return None;
-                            };
-                            Some((
-                                format!("att-img-{}", aid.as_str()),
-                                data_url.as_str().to_owned(),
-                            ))
-                        })
-                        .collect();
-                    (imgs, atts)
-                })
-                .unzip(),
-            None => (Vec::new(), Vec::new()),
-        }
-    };
-    let per_turn_resolved: Vec<Vec<Option<Arc<Image>>>> = per_turn_images
-        .iter()
-        .map(|imgs| {
-            imgs.iter()
-                .map(|img_item| resolve_cached_image(pane_ref, img_item, active_pid, cx))
-                .collect()
-        })
-        .collect();
-    let per_turn_attachments: Vec<Vec<Option<Arc<Image>>>> = per_turn_att_sources
-        .iter()
-        .map(|atts| {
-            atts.iter()
-                .map(|(key, url)| resolve_cached_data_url(pane_ref, key, url))
-                .collect()
-        })
-        .collect();
+    let media = resolve_chronological_turn_media(pane_ref, chat_id, active_pid, cx);
     let state_snap = pane_ref.state.read(cx);
     let chat = chat_id.and_then(|id| state_snap.chat_pages.get(id));
     let pending_send = state_snap.pending_send_turns.get(chat_key);
@@ -129,20 +76,30 @@ pub(super) fn render_loaded_chat_body(
     pane_ref
         .follow_bottom
         .sync(&pane_ref.scroll_handle, newest_turn_id);
+    pane_ref.scroll_turn_offset = 0;
     if let Some(chat) = chat {
-        let total_turns = chat.view.turns.len();
+        let show_load_more = pane_ref.earlier_turns.has_load_button(&chat.page);
+        if show_load_more {
+            pane_ref.scroll_turn_offset = 1;
+            let next_cur = pane_ref.earlier_turns.effective_next_cursor(&chat.page);
+            scroll = scroll.child(render_load_earlier_turns_row(
+                slot_tag,
+                pane_ref.earlier_turns.loading,
+                chat.page.project_id.as_str().to_owned(),
+                chat.page.chat_id.as_str().to_owned(),
+                next_cur,
+                pane,
+                palette,
+            ));
+        }
+        let chrono_turns = pane_ref.earlier_turns.chronological_turns(chat);
+        let total_turns = chrono_turns.len();
         let mut base_item_idx = 0usize;
-        for (display_idx, (vm, proj)) in chat
-            .view
-            .turns
-            .iter()
-            .zip(chat.page.turns.as_slice().iter())
-            .rev()
-            .enumerate()
-        {
-            let viewed_images = &per_turn_images[display_idx];
-            let resolved_images = &per_turn_resolved[display_idx];
-            let resolved_attachments = &per_turn_attachments[display_idx];
+        for (display_idx, (vm, proj, from_newest_page)) in chrono_turns.into_iter().enumerate() {
+            let viewed_images = &media.viewed_images[display_idx];
+            let resolved_images = &media.resolved_images[display_idx];
+            let resolved_attachments = &media.attachments[display_idx];
+            let resolved_attachment_names = &media.attachment_names[display_idx];
             scroll = scroll.child(
                 div()
                     .flex_shrink_0()
@@ -158,7 +115,8 @@ pub(super) fn render_loaded_chat_body(
                             chat_id,
                             harness_brand,
                             chat_running,
-                            is_latest_turn: display_idx + 1 == total_turns
+                            is_latest_turn: from_newest_page
+                                && display_idx + 1 == total_turns
                                 && pending_send.is_none(),
                             base_item_idx,
                             active_find,
@@ -168,6 +126,7 @@ pub(super) fn render_loaded_chat_body(
                             viewed_images,
                             resolved_images,
                             resolved_attachments,
+                            resolved_attachment_names,
                             turn_items: proj.items.as_slice(),
                         },
                         palette,
@@ -367,11 +326,6 @@ pub(super) fn render_chat_overview_overlay(
         .inset_0()
         .overflow_hidden()
         .bg(scrim_bg)
-        .pt(px(8.0))
-        .px(px(12.0))
-        .flex()
-        .justify_end()
-        .items_start()
         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
             cx.stop_propagation();
             scrim_st.update(cx, |st, cx| st.dismiss_overview_for_active_turn(cx));
@@ -379,7 +333,10 @@ pub(super) fn render_chat_overview_overlay(
         .child(
             div()
                 .id(SharedString::from(format!("overview-host-{slot_tag}")))
-                .max_w_full()
+                .absolute()
+                .top(px(8.0))
+                .right(px(12.0))
+                .max_w(relative(0.94))
                 .occlude()
                 .child(pop),
         )

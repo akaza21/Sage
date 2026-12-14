@@ -18,7 +18,10 @@ use super::display_prefs::{
 };
 use super::error_format::{format_turn_error, should_render_turn_terminal_banner};
 use super::file_edits::{FileEditsProps, render_file_edits_card};
-use super::format::{collect_turn_file_changes, format_work_duration};
+use super::format::{
+    PlanProceedGate, build_plan_proceed_prompt, collect_turn_file_changes, format_work_duration,
+    should_show_plan_proceed,
+};
 use super::images_strip::{ViewedImagesProps, render_viewed_images_section};
 use super::items::AssistantMdProps;
 use super::rollup::{RollupRenderCtx, render_rollup};
@@ -73,10 +76,11 @@ pub(super) fn render_turn(
                 return None;
             };
             let ext = media_type.as_str().rsplit('/').next().unwrap_or("png");
-            let label =
-                super::super::composer::native_picker::lookup_attached_image_name_for_data_url(
-                    data_url.as_str(),
-                )
+            let label = ctx
+                .resolved_attachment_names
+                .get(idx)
+                .cloned()
+                .flatten()
                 .unwrap_or_else(|| format!("image-{}.{ext}", idx + 1));
             let decoded = ctx.resolved_attachments.get(idx).cloned().flatten();
             let lightbox = LightboxImageItem {
@@ -302,7 +306,22 @@ pub(super) fn render_turn(
         if total > 0
             && let Some(cid) = ctx.chat_id
         {
-            let show_proceed = ctx.is_latest_turn && !ctx.chat_running && done < total;
+            let show_proceed = should_show_plan_proceed(PlanProceedGate {
+                is_latest_turn: ctx.is_latest_turn,
+                chat_running: ctx.chat_running,
+                vm_failed: vm.failed,
+                vm_stopped: vm.stopped,
+                has_failure_item: vm.failure_item_id.is_some(),
+                turn_state: turn.state,
+                has_terminal_reason: turn.terminal_reason.is_some(),
+                done,
+                total,
+            });
+            let proceed_prompt = if show_proceed {
+                build_plan_proceed_prompt(entries.as_slice())
+            } else {
+                String::new()
+            };
             col = col.child(render_compact_plan_proceed(
                 &CompactPlanProceedProps {
                     slot_tag,
@@ -311,6 +330,7 @@ pub(super) fn render_turn(
                     done,
                     total,
                     show_proceed,
+                    proceed_prompt,
                 },
                 &pane_ref.state,
                 palette,

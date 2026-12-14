@@ -2,13 +2,18 @@
 //! relative timestamps, and adjacent tool-call family grouping.
 
 use sage_acp_protocol::intent::SafeResourceLocation;
+use sage_acp_protocol::lifecycle::TurnState;
 use sage_acp_store::{
-    FileChangeProjection, FileOperation, ItemContent, ItemProjection, ToolPresentation,
+    FileChangeProjection, FileOperation, ItemContent, ItemProjection, PlanEntry, PlanEntryState,
+    ToolPresentation,
 };
 
 const MAX_COLLAPSED_PROMPT_LINES: usize = 6;
 const MAX_COLLAPSED_PROMPT_CHARS: usize = 420;
 const MAX_TURN_FILE_CHANGES: usize = 32;
+const MAX_PROCEED_STEPS: usize = 16;
+const MAX_PROCEED_STEP_CHARS: usize = 180;
+const MAX_PROCEED_PROMPT_BYTES: usize = 2048;
 
 /// Formats elapsed milliseconds as `"Xs"` or `"Xm Ys"`; returns `None` when `< 1s` or invalid.
 pub fn format_work_duration(started_ms: i64, ended_ms: i64) -> Option<String> {
@@ -138,6 +143,12 @@ impl ToolFamily {
     }
 }
 
+pub use super::super::composer::attachment_names::{
+    AttachmentNameCache, AttachmentNameStore, MAX_REMEMBERED_IMAGE_NAMES,
+};
+pub use super::super::composer::dispatch::{
+    HarnessAccessSwitchOutcome, resolve_harness_switch_access_mode,
+};
 pub use super::tool_detail::{extract_file_target_hint, format_file_tool_display};
 
 /// Returns `true` when a tool label denotes an MCP tool call (including legacy `Execute`
@@ -287,4 +298,82 @@ pub fn collect_turn_file_changes(items: &[ItemProjection]) -> (Vec<FileChangePro
         }
     }
     (merged, any_truncated)
+}
+
+/// Turn/plan state inputs controlling whether the compact plan bar renders a `Proceed` button.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlanProceedGate {
+    pub is_latest_turn: bool,
+    pub chat_running: bool,
+    pub vm_failed: bool,
+    pub vm_stopped: bool,
+    pub has_failure_item: bool,
+    pub turn_state: TurnState,
+    pub has_terminal_reason: bool,
+    pub done: usize,
+    pub total: usize,
+}
+
+/// Returns `true` only when the latest turn completed cleanly with remaining plan steps.
+pub fn should_show_plan_proceed(gate: PlanProceedGate) -> bool {
+    gate.is_latest_turn
+        && !gate.chat_running
+        && !gate.vm_failed
+        && !gate.vm_stopped
+        && !gate.has_failure_item
+        && gate.turn_state == TurnState::Completed
+        && !gate.has_terminal_reason
+        && gate.total > 0
+        && gate.done < gate.total
+}
+
+/// Builds a concise, bounded prompt carrying the plan's remaining step titles when clicking `Proceed`.
+pub fn build_plan_proceed_prompt(entries: &[PlanEntry]) -> String {
+    let mut labels: Vec<String> = entries
+        .iter()
+        .filter(|e| !matches!(e.state, PlanEntryState::Completed | PlanEntryState::Skipped))
+        .map(|e| normalize_plan_step_label(e.label.as_str()))
+        .filter(|s| !s.is_empty())
+        .collect();
+    if labels.is_empty() {
+        labels = entries
+            .iter()
+            .map(|e| normalize_plan_step_label(e.label.as_str()))
+            .filter(|s| !s.is_empty())
+            .collect();
+    }
+    if labels.is_empty() {
+        return "Proceed with this plan.".to_owned();
+    }
+    let mut out = String::from("Proceed with this plan:");
+    let mut included = 0usize;
+    for label in &labels {
+        if included >= MAX_PROCEED_STEPS {
+            break;
+        }
+        let line = format!("\n- {label}");
+        if out.len() + line.len() > MAX_PROCEED_PROMPT_BYTES.saturating_sub(32) {
+            break;
+        }
+        out.push_str(&line);
+        included += 1;
+    }
+    let omitted = labels.len().saturating_sub(included);
+    if omitted > 0 {
+        out.push_str(&format!(
+            "\n- … (+{omitted} more {})",
+            if omitted == 1 { "step" } else { "steps" }
+        ));
+    }
+    out
+}
+
+fn normalize_plan_step_label(raw: &str) -> String {
+    let compact: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if compact.chars().count() <= MAX_PROCEED_STEP_CHARS {
+        compact
+    } else {
+        let cut: String = compact.chars().take(MAX_PROCEED_STEP_CHARS).collect();
+        format!("{}…", cut.trim_end())
+    }
 }

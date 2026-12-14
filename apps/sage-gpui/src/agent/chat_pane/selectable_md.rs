@@ -21,17 +21,21 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
-    App, Div, ElementId, Entity, Global, InteractiveElement as _, IntoElement, MouseButton, Pixels,
-    Point, RenderOnce, SharedString, Stateful, StatefulInteractiveElement as _, WeakEntity, Window,
-    div,
+    App, Div, ElementId, Entity, Global, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, Pixels, Point, RenderOnce, ScrollHandle, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div,
 };
 use gpui_component::text::TextViewState;
 
-pub use super::md_preprocess::{
-    ParsedPlanChecklist, PlanStepKind, parse_plan_checklist_markdown, preprocess_chat_markdown,
+pub use super::md_plain::{
+    count_rendered_markdown_find_matches, find_case_insensitive_ranges,
+    markdown_to_rendered_plain_text,
 };
-pub use super::md_style::find_case_insensitive_ranges;
-use super::md_style::{SelectableMarkdownRenderInput, render_selectable_markdown};
+pub use super::md_preprocess::{
+    ParsedPlanChecklist, PlanStepKind, format_plan_checklist_markdown,
+    parse_plan_checklist_markdown, preprocess_chat_markdown,
+};
+use super::md_style::{build_markdown_text_view, sync_retained_markdown};
 
 /// Identifies which split pane owns text selection in the Agent workspace.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -397,6 +401,7 @@ pub struct SelectableMarkdown {
     scope: SelectionScope,
     find_query: Option<SharedString>,
     active_find_occurrence: Option<usize>,
+    reveal_scroll: Option<ScrollHandle>,
     on_selection_change: Option<SelectionCaptureCallback>,
 }
 
@@ -412,6 +417,7 @@ impl SelectableMarkdown {
             scope,
             find_query: None,
             active_find_occurrence: None,
+            reveal_scroll: None,
             on_selection_change: None,
         }
     }
@@ -426,6 +432,11 @@ impl SelectableMarkdown {
         self
     }
 
+    pub fn reveal_in(mut self, scroll_handle: ScrollHandle) -> Self {
+        self.reveal_scroll = Some(scroll_handle);
+        self
+    }
+
     pub fn on_selection_change(mut self, callback: SelectionCaptureCallback) -> Self {
         self.on_selection_change = Some(callback);
         self
@@ -434,17 +445,23 @@ impl SelectableMarkdown {
 
 impl RenderOnce for SelectableMarkdown {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        render_selectable_markdown(
-            SelectableMarkdownRenderInput {
-                id: self.id,
-                text: self.text,
-                scope: self.scope,
-                find_query: self.find_query,
-                active_find_occurrence: self.active_find_occurrence,
-                on_selection_change: self.on_selection_change,
-            },
+        let _ = ActiveSelectionScope::ensure(cx);
+        let tv_state = sync_retained_markdown(
+            &self.id,
+            self.text,
+            self.find_query,
+            self.active_find_occurrence,
             window,
             cx,
-        )
+        );
+        ActiveSelectionScope::register_view(self.scope, tv_state.downgrade(), cx);
+        let selectable = ActiveSelectionScope::is_scope_selectable(self.scope, cx);
+        scope_container(self.id, self.scope, self.on_selection_change)
+            .w_full()
+            .child(build_markdown_text_view(
+                &tv_state,
+                selectable,
+                self.reveal_scroll,
+            ))
     }
 }

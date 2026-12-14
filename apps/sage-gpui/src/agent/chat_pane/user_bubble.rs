@@ -14,7 +14,7 @@ use gpui_kit_assets::IconName as AssetIcon;
 use super::ChatPane;
 use super::format::{clamp_prompt_preview, format_relative_clock};
 use super::items::{FindHighlight, copy_button, match_pill, retry_button};
-use super::md_style::find_case_insensitive_ranges;
+use super::md_plain::find_case_insensitive_ranges;
 use crate::state::{LightboxImageItem, QueuedPrompt, WorkbenchState};
 use crate::theme::SagePalette;
 
@@ -90,7 +90,8 @@ pub(super) fn render_user_bubble(
     st: Entity<WorkbenchState>,
     palette: &SagePalette,
 ) -> AnyElement {
-    let (preview, is_clamped) = if props.expanded {
+    let effective_expanded = props.expanded || props.hl.is_active;
+    let (preview, is_clamped) = if effective_expanded {
         (props.text.to_owned(), clamp_prompt_preview(props.text).1)
     } else {
         clamp_prompt_preview(props.text)
@@ -117,7 +118,7 @@ pub(super) fn render_user_bubble(
         });
     let exp_pane = pane.clone();
     let exp_key = format!("{}-p-{}", props.slot_tag, props.item_id);
-    let expanded = props.expanded;
+    let expanded = effective_expanded;
     let hover_bg = palette.row_hover;
 
     let body_el: AnyElement = if is_clamped && !expanded {

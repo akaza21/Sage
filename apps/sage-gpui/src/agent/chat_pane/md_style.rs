@@ -1,23 +1,18 @@
 //! Shared Markdown `TextViewStyle` (horizontal-scroll code blocks & tables, box-drawing monospace
-//! fallbacks), semantic Plan checklist rendering, and UTF-8 safe inline Find highlighting.
-
-use std::ops::Range;
+//! fallbacks), retained `TextViewState` lifecycle with async >4 KiB Find highlight refresh,
+//! and line-accurate `ScrollHandle` reveal for `SelectableMarkdown`.
 
 use gpui::{
-    AnyElement, App, AppContext as _, ClipboardItem, ElementId, Entity, FontFallbacks, FontWeight,
-    InteractiveElement as _, IntoElement as _, Overflow, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, StyleRefinement, Styled as _, Window, div, hsla,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, Bounds, ClipboardItem, ElementId, Entity, FontFallbacks,
+    InteractiveElement as _, IntoElement as _, Overflow, ParentElement as _, Pixels, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled as _, Subscription,
+    Window, div, hsla, point, prelude::FluentBuilder as _, px,
 };
-use gpui_component::text::{RangeHighlight, TextView, TextViewState, TextViewStyle};
-use gpui_component::{ActiveTheme as _, Icon, IconName, h_flex, v_flex};
+use gpui_component::text::{RangeHighlight, RenderedText, TextView, TextViewState, TextViewStyle};
+use gpui_component::{ActiveTheme as _, Icon, IconName, h_flex};
 
-use super::md_preprocess::{
-    ParsedPlanChecklist, PlanStepKind, parse_plan_checklist_markdown, preprocess_chat_markdown,
-};
-use super::selectable_md::{
-    ActiveSelectionScope, SelectionCaptureCallback, SelectionScope, scope_container,
-};
+use super::md_plain::find_case_insensitive_ranges;
+use super::md_preprocess::preprocess_chat_markdown;
 
 #[cfg(windows)]
 const CODE_BLOCK_MONO_FONT: &str = "Cascadia Mono";
@@ -99,138 +94,14 @@ pub(super) fn render_code_block_corner(
         .into_any_element()
 }
 
-/// Renders a structured Plan checklist artifact with semantic icons (in-progress dot/ring instead
-/// of literal `"[-]"`).
-pub(super) fn render_plan_checklist(plan: &ParsedPlanChecklist, cx: &App) -> AnyElement {
-    let theme = cx.theme();
-    let is_dark = theme.is_dark();
-    let accent = theme.primary;
-    let success = if is_dark {
-        hsla(133.0 / 360.0, 0.36, 0.57, 1.0)
-    } else {
-        hsla(134.0 / 360.0, 0.49, 0.28, 1.0)
-    };
-    let danger = hsla(0.0, 0.68, 0.62, 0.80);
-    let fg = theme.foreground;
-    let muted = theme.muted_foreground;
-    let border = theme.border;
-
-    let mut list = v_flex().w_full().gap(px(8.0)).child(
-        div()
-            .text_size(px(15.0))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(fg)
-            .child(plan.heading.clone()),
-    );
-    for (kind, label) in &plan.steps {
-        let icon: AnyElement = match kind {
-            PlanStepKind::Completed => div()
-                .size(px(14.0))
-                .rounded(px(4.0))
-                .bg(success.opacity(0.18))
-                .border_1()
-                .border_color(success.opacity(0.65))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    Icon::new(IconName::Check)
-                        .size(px(10.0))
-                        .text_color(success),
-                )
-                .into_any_element(),
-            PlanStepKind::InProgress => div()
-                .size(px(14.0))
-                .rounded_full()
-                .bg(accent.opacity(0.16))
-                .border_1()
-                .border_color(accent)
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(div().size(px(5.5)).rounded_full().bg(accent))
-                .into_any_element(),
-            PlanStepKind::Failed => div()
-                .size(px(14.0))
-                .rounded_full()
-                .border_1()
-                .border_color(danger)
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(Icon::new(IconName::Close).size(px(9.0)).text_color(danger))
-                .into_any_element(),
-            PlanStepKind::Pending => div()
-                .size(px(14.0))
-                .rounded(px(4.0))
-                .border_1()
-                .border_color(border)
-                .into_any_element(),
-        };
-        let text_color = match kind {
-            PlanStepKind::Completed => muted,
-            PlanStepKind::InProgress => fg,
-            PlanStepKind::Failed => danger,
-            PlanStepKind::Pending => fg.opacity(0.88),
-        };
-        list = list.child(
-            h_flex()
-                .w_full()
-                .items_start()
-                .gap(px(9.0))
-                .child(div().pt(px(3.5)).flex_shrink_0().child(icon))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .whitespace_normal()
-                        .text_size(px(13.5))
-                        .line_height(px(20.0))
-                        .when(*kind == PlanStepKind::InProgress, |d| {
-                            d.font_weight(FontWeight::MEDIUM)
-                        })
-                        .text_color(text_color)
-                        .child(label.clone()),
-                ),
-        );
+fn rendered_text_signature(rendered: &RenderedText) -> (usize, u64) {
+    let s = rendered.as_str();
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in s.as_bytes() {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
     }
-    list.into_any_element()
-}
-
-/// Finds all non-overlapping case-insensitive occurrences of `needle_lower` inside `haystack`,
-/// returning valid UTF-8 byte ranges in `haystack`.
-pub fn find_case_insensitive_ranges(haystack: &str, needle_lower: &str) -> Vec<Range<usize>> {
-    if haystack.is_empty() || needle_lower.is_empty() {
-        return Vec::new();
-    }
-    let needle_chars: Vec<char> = needle_lower.chars().collect();
-    if needle_chars.is_empty() {
-        return Vec::new();
-    }
-    let mut folded: Vec<(char, usize, usize)> = Vec::with_capacity(haystack.len());
-    for (byte_idx, ch) in haystack.char_indices() {
-        let end_byte = byte_idx + ch.len_utf8();
-        for lc in ch.to_lowercase() {
-            folded.push((lc, byte_idx, end_byte));
-        }
-    }
-    let n = needle_chars.len();
-    if folded.len() < n {
-        return Vec::new();
-    }
-    let mut out = Vec::new();
-    let mut i = 0usize;
-    while i + n <= folded.len() {
-        if (0..n).all(|k| folded[i + k].0 == needle_chars[k]) {
-            let start = folded[i].1;
-            let end = folded[i + n - 1].2;
-            out.push(start..end);
-            i += n;
-        } else {
-            i += 1;
-        }
-    }
-    out
+    (s.len(), hash)
 }
 
 /// Applies inline Find-in-chat `RangeHighlight` spans to `tv_state` and reveals the active match.
@@ -282,63 +153,95 @@ pub(super) fn sync_markdown_find_highlights(
     });
 }
 
+/// Scrolls an enclosing `overflow_y_scroll` container so `line_bounds` (in window coordinates)
+/// lands comfortably in the upper third of the viewport.
+pub(super) fn scroll_handle_reveal_bounds(handle: &ScrollHandle, line_bounds: Bounds<Pixels>) {
+    let viewport = handle.bounds();
+    let vh = f32::from(viewport.size.height);
+    if vh <= 1.0 {
+        return;
+    }
+    let margin = 16.0_f32.min(vh * 0.2);
+    let line_top = f32::from(line_bounds.top());
+    let line_bottom = f32::from(line_bounds.bottom());
+    let vp_top = f32::from(viewport.top());
+    let vp_bottom = f32::from(viewport.bottom());
+    if line_top >= vp_top + margin && line_bottom <= vp_bottom - margin {
+        return;
+    }
+    let target_top = vp_top + vh * 0.30;
+    let delta_y = line_top - target_top;
+    let cur = handle.offset();
+    let max_y = f32::from(handle.max_offset().y).abs();
+    let next_y = (f32::from(cur.y) - delta_y).clamp(-max_y, 0.0);
+    handle.set_offset(point(cur.x, px(next_y)));
+}
+
 struct RetainedMarkdown {
     raw_text: SharedString,
     last_find_query: Option<SharedString>,
     last_find_occurrence: Option<usize>,
+    last_rendered_len: usize,
+    last_rendered_hash: u64,
     state: Entity<TextViewState>,
+    _parse_sub: Subscription,
 }
 
-pub(super) struct SelectableMarkdownRenderInput {
-    pub id: ElementId,
-    pub text: SharedString,
-    pub scope: SelectionScope,
-    pub find_query: Option<SharedString>,
-    pub active_find_occurrence: Option<usize>,
-    pub on_selection_change: Option<SelectionCaptureCallback>,
-}
-
-pub(super) fn render_selectable_markdown(
-    input: SelectableMarkdownRenderInput,
+/// Synchronizes a keyed retained `TextViewState`, automatically re-applying Find highlights
+/// whenever an async >4 KiB Markdown parse finishes.
+pub(super) fn sync_retained_markdown(
+    id: &ElementId,
+    text: SharedString,
+    find_query: Option<SharedString>,
+    active_find_occurrence: Option<usize>,
     window: &mut Window,
     cx: &mut App,
-) -> AnyElement {
-    let SelectableMarkdownRenderInput {
-        id,
-        text,
-        scope,
-        find_query,
-        active_find_occurrence,
-        on_selection_change,
-    } = input;
-    let _ = ActiveSelectionScope::ensure(cx);
-    if find_query.is_none()
-        && let Some(plan) = parse_plan_checklist_markdown(text.as_str())
-    {
-        return scope_container(id, scope, on_selection_change)
-            .w_full()
-            .child(render_plan_checklist(&plan, cx))
-            .into_any_element();
-    }
-
+) -> Entity<TextViewState> {
     let state_key = SharedString::from(format!("smd-state/{id}"));
     let initial_raw = text.clone();
     let retained = window.use_keyed_state(state_key, cx, move |_, cx| {
         let processed = preprocess_chat_markdown(initial_raw.as_str());
         let state = cx.new(|cx| TextViewState::markdown(processed.as_str(), cx));
+        let (init_len, init_hash) = rendered_text_signature(&state.read(cx).rendered_text());
+        let parse_sub = cx.observe(&state, |retained: &mut RetainedMarkdown, tv_state, cx| {
+            let Some(query) = retained.last_find_query.clone().filter(|q| !q.is_empty()) else {
+                return;
+            };
+            let sig = rendered_text_signature(&tv_state.read(cx).rendered_text());
+            if sig == (retained.last_rendered_len, retained.last_rendered_hash) {
+                return;
+            }
+            retained.last_rendered_len = sig.0;
+            retained.last_rendered_hash = sig.1;
+            sync_markdown_find_highlights(
+                &tv_state,
+                Some(query.as_str()),
+                retained.last_find_occurrence,
+                cx,
+            );
+        });
         RetainedMarkdown {
             raw_text: initial_raw,
             last_find_query: None,
             last_find_occurrence: None,
+            last_rendered_len: init_len,
+            last_rendered_hash: init_hash,
             state,
+            _parse_sub: parse_sub,
         }
     });
-    let (tv_state, text_changed, find_changed) = {
+
+    let (tv_state, text_changed, find_changed, prev_sig) = {
         let cur = retained.read(cx);
         let text_changed = cur.raw_text != text;
         let find_changed =
             cur.last_find_query != find_query || cur.last_find_occurrence != active_find_occurrence;
-        (cur.state.clone(), text_changed, find_changed)
+        (
+            cur.state.clone(),
+            text_changed,
+            find_changed,
+            (cur.last_rendered_len, cur.last_rendered_hash),
+        )
     };
     if text_changed {
         let next_raw = text.clone();
@@ -346,27 +249,37 @@ pub(super) fn render_selectable_markdown(
         retained.update(cx, |r, _| r.raw_text = next_raw);
         tv_state.update(cx, |state, cx| state.set_text(processed.as_str(), cx));
     }
-    if text_changed || find_changed {
+    let cur_sig = rendered_text_signature(&tv_state.read(cx).rendered_text());
+    let parsed_changed = cur_sig != prev_sig;
+    if text_changed || find_changed || (find_query.is_some() && parsed_changed) {
         let q = find_query.clone();
         let occ = active_find_occurrence;
         retained.update(cx, |r, _| {
             r.last_find_query = q.clone();
             r.last_find_occurrence = occ;
+            r.last_rendered_len = cur_sig.0;
+            r.last_rendered_hash = cur_sig.1;
         });
         sync_markdown_find_highlights(&tv_state, q.as_deref(), occ, cx);
     }
+    tv_state
+}
 
-    ActiveSelectionScope::register_view(scope, tv_state.downgrade(), cx);
-    let selectable = ActiveSelectionScope::is_scope_selectable(scope, cx);
-    scope_container(id, scope, on_selection_change)
-        .w_full()
-        .child(
-            TextView::new(&tv_state)
-                .selectable(selectable)
-                .style(chat_text_view_style())
-                .code_block_actions(|block, _, cx| {
-                    render_code_block_corner(block.lang(), block.code(), cx)
-                }),
-        )
+/// Builds a configured `TextView` element with Sage's shared code-block/table styling and
+/// optional line-accurate reveal scrolling into an enclosing `ScrollHandle`.
+pub(super) fn build_markdown_text_view(
+    tv_state: &Entity<TextViewState>,
+    selectable: bool,
+    reveal_scroll: Option<ScrollHandle>,
+) -> AnyElement {
+    TextView::new(tv_state)
+        .selectable(selectable)
+        .style(chat_text_view_style())
+        .code_block_actions(|block, _, cx| render_code_block_corner(block.lang(), block.code(), cx))
+        .when_some(reveal_scroll, |tv, handle| {
+            tv.on_reveal(move |line_bounds, _, _| {
+                scroll_handle_reveal_bounds(&handle, line_bounds);
+            })
+        })
         .into_any_element()
 }

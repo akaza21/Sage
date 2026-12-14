@@ -50,6 +50,7 @@ pub(super) struct TurnRenderCtx<'a> {
     pub viewed_images: &'a [CollectedImage],
     pub resolved_images: &'a [Option<Arc<Image>>],
     pub resolved_attachments: &'a [Option<Arc<Image>>],
+    pub resolved_attachment_names: &'a [Option<String>],
     pub turn_items: &'a [ItemProjection],
 }
 
@@ -60,6 +61,7 @@ pub(super) struct CompactPlanProceedProps<'a> {
     pub done: usize,
     pub total: usize,
     pub show_proceed: bool,
+    pub proceed_prompt: String,
 }
 
 pub(super) fn render_compact_plan_proceed(
@@ -74,10 +76,12 @@ pub(super) fn render_compact_plan_proceed(
         done,
         total,
         show_proceed,
+        ref proceed_prompt,
     } = *props;
     let ov_st = state.clone();
     let go_st = state.clone();
     let cid = chat_id.to_owned();
+    let prompt_to_send = proceed_prompt.clone();
     let hover = palette.row_hover;
     h_flex()
         .h(px(34.0))
@@ -138,13 +142,9 @@ pub(super) fn render_compact_plan_proceed(
                     .text_color(palette.text_inverse)
                     .on_click(move |_, _, cx| {
                         let target = cid.clone();
+                        let prompt = prompt_to_send.clone();
                         go_st.update(cx, |s, cx| {
-                            let _ = s.dispatch_prompt_to_chat(
-                                Some(target),
-                                "Proceed with this plan.".to_owned(),
-                                false,
-                                cx,
-                            );
+                            let _ = s.dispatch_prompt_to_chat(Some(target), prompt, false, cx);
                         });
                     })
                     .child("Proceed"),
@@ -347,7 +347,7 @@ pub(super) fn render_final_md(
                 .into_any_element();
         }
     }
-    render_assistant_markdown(props, pane.state.clone(), p)
+    render_assistant_markdown(props, pane.scroll_handle.clone(), pane.state.clone(), p)
 }
 
 pub(super) fn render_working_md(
@@ -377,5 +377,5 @@ pub(super) fn render_working_md(
             return md;
         }
     }
-    render_working_markdown(tag, id, text.to_owned(), hl, p)
+    render_working_markdown(tag, id, text.to_owned(), hl, pane.scroll_handle.clone(), p)
 }

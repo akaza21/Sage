@@ -10,7 +10,8 @@ use sage_ui_model::{
 
 #[path = "dispatch_model.rs"]
 mod dispatch_model;
-pub(super) use dispatch_model::{format_model_parts, resolve_harness_switch_access_mode};
+pub(super) use dispatch_model::format_model_parts;
+pub use dispatch_model::{HarnessAccessSwitchOutcome, resolve_harness_switch_access_mode};
 
 use super::inline_popovers::{SlashAction, parse_sage_builtin_slash};
 use crate::agent::{ChatSlot, resolve_slot_chat_id};
