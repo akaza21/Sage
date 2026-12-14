@@ -72,7 +72,7 @@ pub fn format_turn_error(
     let details = raw_message.map(str::to_owned);
     let lower = raw_message.unwrap_or("").to_ascii_lowercase();
 
-    if is_sage_closed_interruption(&lower) {
+    if kind == Some(TurnTerminalReason::AppClosed) || is_sage_closed_interruption(&lower) {
         return FormattedTurnError {
             severity: TurnErrorSeverity::Interrupted,
             title: "Interrupted when Sage closed".to_owned(),

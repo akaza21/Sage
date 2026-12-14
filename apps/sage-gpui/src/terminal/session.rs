@@ -35,7 +35,9 @@ impl TerminalDock {
             return;
         };
         let active_key = scope.project.as_str().to_owned();
-        self.reap_exited_background_sessions(&active_key);
+        if self.registry.can_spawn_for(&active_key) == Err(TerminalCapacityError::GlobalLimit) {
+            self.reap_oldest_exited_background_session(&active_key);
+        }
         let pending = match self.registry.begin_spawn(&scope, queued_command) {
             Ok(pending) => pending,
             Err(cap) => {
@@ -245,12 +247,14 @@ impl TerminalDock {
         cx.notify();
     }
 
-    pub(super) fn reap_exited_background_sessions(&mut self, active_key: &str) {
-        for tab_id in self.registry.reap_exited_background(active_key) {
-            if let Some(tab) = self.sessions.remove(&tab_id) {
-                tab.pty.close();
-            }
+    pub(super) fn reap_oldest_exited_background_session(&mut self, active_key: &str) -> bool {
+        let Some(tab_id) = self.registry.reap_oldest_exited_background(active_key) else {
+            return false;
+        };
+        if let Some(tab) = self.sessions.remove(&tab_id) {
+            tab.pty.close();
         }
+        true
     }
 
     pub(super) fn reap_project_sessions(&mut self, project_id: &str, runtime: &BackendRuntime) {

@@ -36,13 +36,6 @@ use sage_acp_store::{
     ItemContent, ItemOrigin, ItemProjection, PlanEntry, PlanEntryState, TextRole, TurnProjection,
     TurnTerminalReasonProjection,
 };
-use sage_gpui::agent::chat_pane::md_style::{
-    CODE_BLOCK_BOTTOM_PADDING_PX, CODE_BLOCK_HEADER_CLEARANCE_PX, CODE_BLOCK_HORIZONTAL_PADDING_PX,
-    chat_text_view_style, code_block_corner_colors,
-};
-use sage_gpui::agent::chat_pane::user_bubble_body::{
-    UserBubbleSegment, count_user_bubble_find_matches, parse_user_bubble_segments,
-};
 use sage_gpui::agent::error_format::{
     TurnErrorSeverity, format_turn_error, should_render_turn_terminal_banner,
 };
@@ -55,6 +48,11 @@ use sage_gpui::agent::transcript_format::{
     AttachmentNameCache, AttachmentNameStore, MAX_REMEMBERED_IMAGE_NAMES, PlanProceedGate,
     build_plan_proceed_prompt, clamp_prompt_preview, resolve_harness_switch_access_mode,
     should_show_plan_proceed,
+};
+use sage_gpui::agent::{
+    CODE_BLOCK_BOTTOM_PADDING_PX, CODE_BLOCK_HEADER_CLEARANCE_PX, CODE_BLOCK_HORIZONTAL_PADDING_PX,
+    UserBubbleSegment, chat_text_view_style, code_block_corner_colors,
+    count_user_bubble_find_matches, parse_user_bubble_segments,
 };
 use sage_gpui::editor::collect_chat_artifact_summaries;
 use sage_gpui::runtime::BackendRuntime;

@@ -1,29 +1,21 @@
-//! Scroll pagination controls and zero-clone attachment media resolution (`S-61`, `S-73`).
+//! Scroll pagination controls and async page loading for `ChatPane` (`S-61`, `S-104`).
 
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gpui::{
-    AnyElement, Context, Entity, Image, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, Context, Entity, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
+    px,
 };
 use gpui_component::{Icon, IconName, h_flex};
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 use sage_acp_protocol::intent::PageCursor;
-use sage_acp_store::ItemContent;
 use sage_ui_model::project_chat_page;
 
-use super::super::composer::native_picker::{
-    lookup_attached_image_name, lookup_attached_image_name_for_data_url,
-};
 use super::ChatPane;
 use super::earlier_turns::{
-    LOAD_ERROR_BACKOFF_SECS, MAX_EARLIER_WINDOW_PAGES, PendingScrollRestore,
-    SCROLL_BOTTOM_RELOAD_THRESHOLD_PX, SCROLL_TOP_LOAD_THRESHOLD_PX,
-};
-use super::image_cache::{
-    CollectedImage, collect_turn_images_cached, resolve_cached_data_url_in, resolve_cached_image,
+    MAX_EARLIER_WINDOW_PAGES, PendingScrollRestore, SCROLL_BOTTOM_RELOAD_THRESHOLD_PX,
+    SCROLL_TOP_LOAD_THRESHOLD_PX,
 };
 use crate::theme::SagePalette;
 
@@ -113,27 +105,33 @@ pub(super) fn render_load_earlier_turns_row(
 pub(super) fn render_jump_to_latest_row(
     slot_tag: &str,
     loading_newer: bool,
+    load_newer_error: Option<&str>,
     pane: &Entity<ChatPane>,
     palette: &SagePalette,
 ) -> AnyElement {
     let click_pane = pane.clone();
+    let retry_pane = pane.clone();
     let hover = palette.row_hover;
     let label = if loading_newer {
         "Loading newer turns…"
     } else {
         "Jump to latest messages"
     };
-    div()
+    let mut row = h_flex()
         .flex_shrink_0()
         .w_full()
         .max_w(px(744.0))
         .mx_auto()
         .px(px(16.0))
-        .flex()
+        .gap(px(8.0))
         .justify_center()
-        .child(
+        .items_center();
+    if let Some(err) = load_newer_error
+        && !loading_newer
+    {
+        row = row.child(
             h_flex()
-                .id(SharedString::from(format!("jump-latest-{slot_tag}")))
+                .id(SharedString::from(format!("retry-newer-{slot_tag}")))
                 .h(px(28.0))
                 .px(px(12.0))
                 .gap(px(6.0))
@@ -147,101 +145,45 @@ pub(super) fn render_jump_to_latest_row(
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
                 .on_click(move |_, _, cx| {
-                    click_pane.update(cx, |this, cx| this.jump_to_latest_turns(cx));
+                    retry_pane.update(cx, |this, cx| {
+                        this.earlier_turns.clear_load_newer_error();
+                        this.load_newer_turns(cx);
+                    });
                 })
                 .child(
-                    Icon::new(IconName::ChevronDown)
+                    Icon::new(IconName::CircleAlert)
                         .size(px(12.5))
-                        .text_color(palette.text_muted),
+                        .text_color(palette.warning),
                 )
-                .child(label),
-        )
-        .into_any_element()
-}
-
-pub(super) struct ResolvedTurnMedia {
-    pub viewed_images: Vec<Vec<CollectedImage>>,
-    pub resolved_images: Vec<Vec<Option<Arc<Image>>>>,
-    pub attachments: Vec<Vec<Option<Arc<Image>>>>,
-    pub attachment_names: Vec<Vec<Option<String>>>,
-}
-
-/// Pre-resolves viewed images, decoded attachment thumbnails, and cached attachment filenames
-/// across all loaded chronological turns with zero per-frame data URL cloning (`S-73`).
-pub(super) fn resolve_chronological_turn_media(
-    pane_ref: &mut ChatPane,
-    chat_id: Option<&str>,
-    active_pid: Option<&str>,
-    cx: &mut Context<ChatPane>,
-) -> ResolvedTurnMedia {
-    let state_handle = pane_ref.state.clone();
-    let mut viewed_images: Vec<Vec<CollectedImage>> = Vec::new();
-    let mut attachments: Vec<Vec<Option<Arc<Image>>>> = Vec::new();
-    let mut attachment_names: Vec<Vec<Option<String>>> = Vec::new();
-
-    {
-        let s = state_handle.read(cx);
-        if let Some(chat) = chat_id.and_then(|id| s.chat_pages.get(id)) {
-            let earlier = &pane_ref.earlier_turns;
-            let image_cache = &mut pane_ref.image_cache;
-            let image_cache_order = &mut pane_ref.image_cache_order;
-            let name_cache = &mut pane_ref.attachment_name_cache;
-
-            for (vm, proj, _) in earlier.chronological_turns(chat) {
-                let imgs = collect_turn_images_cached(
-                    proj.items.as_slice(),
-                    vm.attachment_item_ids.as_slice(),
-                    image_cache,
-                    image_cache_order,
-                );
-                let mut turn_atts = Vec::with_capacity(vm.attachment_item_ids.len());
-                let mut turn_names = Vec::with_capacity(vm.attachment_item_ids.len());
-                for (idx, aid) in vm.attachment_item_ids.iter().enumerate() {
-                    let Some(item) = proj.items.as_slice().iter().find(|it| &it.id == aid) else {
-                        continue;
-                    };
-                    let ItemContent::Image { data_url, .. } = &item.content else {
-                        continue;
-                    };
-                    let url_str = data_url.as_str();
-                    let cache_key = format!("att-img-{}", aid.as_str());
-                    let decoded = resolve_cached_data_url_in(
-                        image_cache,
-                        image_cache_order,
-                        &cache_key,
-                        url_str,
-                    );
-                    let name =
-                        name_cache.resolve_or_insert(aid.as_str(), idx, url_str.len(), || {
-                            match decoded.as_ref() {
-                                Some(img) => lookup_attached_image_name(img.bytes()),
-                                None => lookup_attached_image_name_for_data_url(url_str),
-                            }
-                        });
-                    turn_atts.push(decoded);
-                    turn_names.push(name);
-                }
-                viewed_images.push(imgs);
-                attachments.push(turn_atts);
-                attachment_names.push(turn_names);
-            }
-        }
+                .child(format!("{err} · Retry")),
+        );
     }
-
-    let resolved_images: Vec<Vec<Option<Arc<Image>>>> = viewed_images
-        .iter()
-        .map(|imgs| {
-            imgs.iter()
-                .map(|img_item| resolve_cached_image(pane_ref, img_item, active_pid, cx))
-                .collect()
-        })
-        .collect();
-    ResolvedTurnMedia {
-        viewed_images,
-        resolved_images,
-        attachments,
-        attachment_names,
-    }
+    row.child(
+        h_flex()
+            .id(SharedString::from(format!("jump-latest-{slot_tag}")))
+            .h(px(28.0))
+            .px(px(12.0))
+            .gap(px(6.0))
+            .items_center()
+            .rounded_full()
+            .bg(palette.subcard)
+            .border_1()
+            .border_color(palette.hairline_strong)
+            .text_size(px(12.0))
+            .text_color(palette.text_secondary)
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .on_click(move |_, _, cx| {
+                click_pane.update(cx, |this, cx| this.jump_to_latest_turns(cx));
+            })
+            .child(
+                Icon::new(IconName::ChevronDown)
+                    .size(px(12.5))
+                    .text_color(palette.text_muted),
+            )
+            .child(label),
+    )
+    .into_any_element()
 }
 
 impl ChatPane {
@@ -379,6 +321,7 @@ impl ChatPane {
             return;
         };
         self.earlier_turns.loading_newer = true;
+        self.earlier_turns.clear_load_newer_error();
         let expected_chat_id = chat_id.clone();
         let req_cursor = cursor.clone();
         cx.notify();
@@ -411,8 +354,10 @@ impl ChatPane {
                     }
                 } else {
                     pane.earlier_turns.unloaded_newer_cursors.push(req_cursor);
-                    pane.earlier_turns.load_newer_retry_at =
-                        Some(Instant::now() + Duration::from_secs(LOAD_ERROR_BACKOFF_SECS));
+                    pane.earlier_turns.record_load_newer_error(
+                        "Couldn't load newer turns".to_owned(),
+                        Instant::now(),
+                    );
                 }
                 cx.notify();
             });

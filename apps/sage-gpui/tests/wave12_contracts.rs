@@ -31,19 +31,16 @@ use sage_acp_protocol::lifecycle::TurnState;
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_store::{AcpChatPage, TurnProjection, load_chat_status};
 use sage_domain::harness::{HarnessBrand, HarnessDefinition, HarnessTransport};
-use sage_gpui::agent::chat_pane::earlier_turns::{
-    EarlierTurnsState, LOAD_ERROR_BACKOFF_SECS, MAX_EARLIER_WINDOW_PAGES,
-    MAX_UNLOADED_NEWER_CURSORS, compute_scroll_offset_after_top_change,
-    should_reattach_live_for_activity,
-};
-use sage_gpui::agent::chat_pane::find_registry::{
-    MAX_FIND_PARSE_CACHE, RenderedFindRegistry, UnmountedFindParseCache,
-};
 use sage_gpui::agent::selectable_md::{ChatScopeSlot, SelectionScope};
+use sage_gpui::agent::{
+    EarlierTurnsState, LOAD_ERROR_BACKOFF_SECS, MAX_EARLIER_WINDOW_PAGES, MAX_FIND_PARSE_CACHE,
+    MAX_UNLOADED_NEWER_CURSORS, RenderedFindRegistry, UnmountedFindParseCache,
+    compute_scroll_offset_after_top_change, should_reattach_live_for_activity,
+};
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::state::{
-    AGENT_RIGHT_PANE_MIN_PX, AgentRightPaneMode, FLOATING_DRAWER_COMPOSER_CLEARANCE_PX,
-    WorkbenchState, resolve_agent_right_pane_mode,
+    AGENT_RIGHT_PANE_MIN_PX, AgentRightPaneMode, WorkbenchState, resolve_agent_layout,
+    resolve_agent_right_pane_mode,
 };
 use sage_ui_model::{RailSessionStatus, project_chat_page, project_chat_rail_status};
 use uuid::Uuid;
@@ -215,8 +212,10 @@ fn s86_find_counts_unmounted_markdown_via_text_view_state_and_prunes_dead_keys(
     // parser (so syntax markers like `**` are stripped and match rendered text).
     let mut cache = UnmountedFindParseCache::default();
     let counts = cx.update(|cx| {
+        cache.begin_pass();
         cache.count_unmounted_markdown_matches(
             "collapsed-item-1",
+            1,
             "Check **needle** and `needle` in collapsed turn.",
             "needle",
             scope,
@@ -225,8 +224,10 @@ fn s86_find_counts_unmounted_markdown_via_text_view_state_and_prunes_dead_keys(
     });
     assert_eq!(counts, vec![(0, 2)]);
     let syntax_counts = cx.update(|cx| {
+        cache.begin_pass();
         cache.count_unmounted_markdown_matches(
             "collapsed-item-1",
+            1,
             "Check **needle** and `needle` in collapsed turn.",
             "**needle**",
             scope,
@@ -238,11 +239,13 @@ fn s86_find_counts_unmounted_markdown_via_text_view_state_and_prunes_dead_keys(
         "raw markdown syntax must not match rendered text"
     );
 
-    // Bounded cache never exceeds MAX_FIND_PARSE_CACHE.
+    // Bounded cache never exceeds MAX_FIND_PARSE_CACHE across passes.
     cx.update(|cx| {
         for idx in 0..(MAX_FIND_PARSE_CACHE + 10) {
+            cache.begin_pass();
             let _ = cache.count_unmounted_markdown_matches(
                 &format!("item-{idx}"),
+                1,
                 "hello world",
                 "hello",
                 scope,
@@ -252,7 +255,7 @@ fn s86_find_counts_unmounted_markdown_via_text_view_state_and_prunes_dead_keys(
     });
     assert!(cache.len() <= MAX_FIND_PARSE_CACHE);
 
-    // Part B: register_view prunes dead item keys from RenderedFindRegistry.
+    // Part B: prune_dead_scope prunes dead item keys from RenderedFindRegistry in O(n).
     cx.update(|cx| {
         RenderedFindRegistry::clear_scope(scope, cx);
         let dropped = cx.new(|cx| TextViewState::markdown("ephemeral", cx));
@@ -265,10 +268,11 @@ fn s86_find_counts_unmounted_markdown_via_text_view_state_and_prunes_dead_keys(
     cx.update(|cx| {
         let alive = cx.new(|cx| TextViewState::markdown("live", cx));
         RenderedFindRegistry::register_view(scope, "live-item", 0, alive.downgrade(), false, cx);
+        RenderedFindRegistry::prune_dead_scope(scope, cx);
         assert_eq!(
             RenderedFindRegistry::scope_entry_count(scope, cx),
             1,
-            "dead item key must be pruned when registering a new view"
+            "dead item key must be pruned from the scope"
         );
         assert!(RenderedFindRegistry::views_for_item(scope, "dead-item", cx).is_empty());
         assert_eq!(
@@ -296,7 +300,7 @@ fn s87_sage_close_recovery_projects_neutral_interrupted_while_crash_stays_failed
                 &cid_quit,
                 "sess-quit",
                 "turn-quit",
-                "other",
+                "appClosed",
                 "Sage closed before this turn finished",
             ),
             (
@@ -415,14 +419,18 @@ fn s88_split_chat_from_other_project_stores_access_grant_under_its_own_project(
     assert_eq!(rt.resolve_harness_turn_access(&owner_wrong_a), None);
     cx.run_until_parked();
 
-    // S-90: Split-pane layout shrinks right pane inline down to AGENT_RIGHT_PANE_MIN_PX (280px)
-    // before overlaying, and floating drawer preserves composer clearance.
+    // S-90/S-99: Split-pane layout shrinks right pane inline down to AGENT_RIGHT_PANE_MIN_PX
+    // (280px) while two 420px chats fit, and temporarily collapses split to 1 chat + Inline
+    // right pane below that width instead of overlaying either chat transcript.
     assert!(matches!(
         resolve_agent_right_pane_mode(1420.0, 248.0, 6.0, true, false, true, 420.0),
         AgentRightPaneMode::Inline { width } if (AGENT_RIGHT_PANE_MIN_PX..360.0).contains(&width)
     ));
-    const {
-        assert!(FLOATING_DRAWER_COMPOSER_CLEARANCE_PX >= 140.0);
-    }
+    let collapsed = resolve_agent_layout(1360.0, 248.0, 6.0, true, false, true, 420.0);
+    assert!(!collapsed.show_split);
+    assert!(matches!(
+        collapsed.right_mode,
+        AgentRightPaneMode::Inline { .. }
+    ));
     let _ = fs::remove_dir_all(&dir);
 }

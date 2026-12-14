@@ -16,9 +16,9 @@ use super::approval_ui::pending_permission_count;
 use super::earlier_turns::should_reattach_live_for_activity;
 use super::earlier_turns_ui::{
     LoadEarlierRowProps, render_jump_to_latest_row, render_load_earlier_turns_row,
-    resolve_chronological_turn_media,
 };
 use super::header::FindMatch;
+use super::image_cache::resolve_chronological_turn_media;
 use super::pending_turn::{render_pending_send_turn, render_session_notices_strip};
 use super::selection_overlay::wrap_chat_scroll_with_selection_scope;
 use super::turn::render_turn;
@@ -174,6 +174,7 @@ pub(super) fn render_loaded_chat_body(
             scroll = scroll.child(render_jump_to_latest_row(
                 slot_tag,
                 pane_ref.earlier_turns.loading_newer,
+                pane_ref.earlier_turns.load_newer_error.as_deref(),
                 pane,
                 palette,
             ));

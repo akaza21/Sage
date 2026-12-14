@@ -353,7 +353,7 @@ impl WorkbenchState {
                 self.harness_for_chat(chat_key)
                     .and_then(|h| h.binding_id.clone())
             });
-        self.runtime.update_live_chat_access_mode(
+        let seq = self.runtime.begin_access_mode_update(
             &project_id,
             chat_key,
             binding_id.as_deref(),
@@ -365,7 +365,13 @@ impl WorkbenchState {
             let res = cx
                 .background_executor()
                 .spawn(async move {
-                    rt.set_chat_access_mode(&project_id, &chat_id, binding_id.as_deref(), mode)
+                    rt.persist_chat_access_mode_if_current(
+                        &project_id,
+                        &chat_id,
+                        binding_id.as_deref(),
+                        mode,
+                        seq,
+                    )
                 })
                 .await;
             if let Err(err) = res {

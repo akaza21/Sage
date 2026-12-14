@@ -270,24 +270,20 @@ impl TerminalTabRegistry {
         items
     }
 
-    /// Reaps only background-project tabs whose child process has already exited.
-    /// Live background terminals are never auto-killed regardless of quiet duration.
-    pub fn reap_exited_background(&mut self, active_project_id: &str) -> Vec<usize> {
-        let mut removed = Vec::new();
-        let mut affected_projects = Vec::new();
-        self.live_tabs.retain(|t| {
-            if t.project_id != active_project_id && t.ended {
-                removed.push(t.tab_id);
-                affected_projects.push((t.project_id.clone(), t.tab_id));
-                false
-            } else {
-                true
-            }
-        });
-        for (pid, tid) in affected_projects {
-            self.repair_active_tab(&pid, tid);
-        }
-        removed
+    /// Reaps only the oldest background-project tab whose child process has already exited (`S-105`).
+    /// Exited background tabs are otherwise kept so finished build/test output stays readable until
+    /// closed; live background terminals are never auto-killed.
+    pub fn reap_oldest_exited_background(&mut self, active_project_id: &str) -> Option<usize> {
+        let pos = self
+            .live_tabs
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.project_id != active_project_id && t.ended)
+            .min_by_key(|(_, t)| t.tab_id)
+            .map(|(idx, _)| idx)?;
+        let evicted = self.live_tabs.remove(pos);
+        self.repair_active_tab(&evicted.project_id, evicted.tab_id);
+        Some(evicted.tab_id)
     }
 
     /// Reaps all live and pending tabs belonging to `project_id`, returning

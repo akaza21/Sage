@@ -1,6 +1,7 @@
 //! Live access-mode resolution and synchronization for harness-started follow-up turns.
 
-use std::sync::{Arc, OnceLock};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use sage_acp_core::{HarnessTurnAccessRegistry, session_mode};
 use sage_acp_protocol::access_mode::SessionAccessMode;
@@ -10,9 +11,38 @@ use sage_core::error::AppResult;
 use super::model_discovery::SendPromptRequest;
 use super::{BackendRuntime, RuntimeInner};
 
+const MAX_TRACKED_ACCESS_ORDERS: usize = 256;
+
+#[derive(Default)]
+struct AccessOrderEntry {
+    latest_seq: u64,
+    persisted_seq: u64,
+}
+
+type AccessOrderKey = (usize, String, String);
+
 fn grants() -> &'static HarnessTurnAccessRegistry {
     static GRANTS: OnceLock<HarnessTurnAccessRegistry> = OnceLock::new();
     GRANTS.get_or_init(HarnessTurnAccessRegistry::new)
+}
+
+fn access_orders() -> &'static Mutex<HashMap<AccessOrderKey, AccessOrderEntry>> {
+    static ORDERS: OnceLock<Mutex<HashMap<AccessOrderKey, AccessOrderEntry>>> = OnceLock::new();
+    ORDERS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn access_persist_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
+fn has_pending_access_write(key: usize, project_id: &str, chat_id: &str) -> bool {
+    let guard = access_orders()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard
+        .get(&(key, project_id.to_owned(), chat_id.to_owned()))
+        .is_some_and(|entry| entry.latest_seq > entry.persisted_seq)
 }
 
 pub(super) fn install_harness_turn_access(inner: &Arc<RuntimeInner>) {
@@ -60,10 +90,13 @@ pub(super) fn resolve_live_harness_turn_access(
     };
     let persisted_mode = session_override.or_else(|| draft_override.as_ref().map(|d| d.mode));
     let reg = grants();
-    let effective_mode = reg
-        .lookup(key, project_id, chat_id)
-        .map(|(mode, _)| mode)
-        .or(persisted_mode)?;
+    let effective_mode = if has_pending_access_write(key, project_id, chat_id) {
+        reg.lookup(key, project_id, chat_id)
+            .map(|(mode, _)| mode)
+            .or(persisted_mode)?
+    } else {
+        persisted_mode.or_else(|| reg.lookup(key, project_id, chat_id).map(|(mode, _)| mode))?
+    };
 
     let binding_id = reg
         .lookup_binding(key, project_id, chat_id)
@@ -81,30 +114,58 @@ pub(super) fn resolve_live_harness_turn_access(
 }
 
 impl BackendRuntime {
-    /// Updates the in-memory live harness-turn access grant immediately on the caller thread
-    /// (zero I/O) so follow-up harness turns observe a lowered mode before async persistence completes.
-    pub fn update_live_chat_access_mode(
+    /// Atomically assigns the next click-order sequence number and updates the in-memory live
+    /// harness-turn access grant immediately on the caller thread (zero I/O).
+    pub fn begin_access_mode_update(
         &self,
         project_id: &str,
         chat_id: &str,
         binding_id: Option<&str>,
         mode: SessionAccessMode,
-    ) {
+    ) -> u64 {
         let key = Arc::as_ptr(&self.inner) as usize;
         let binding = binding_id.filter(|b| !b.trim().is_empty());
+        let mut orders = access_orders()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if orders.len() >= MAX_TRACKED_ACCESS_ORDERS {
+            orders.retain(|_, entry| entry.latest_seq > entry.persisted_seq);
+        }
+        let entry = orders
+            .entry((key, project_id.to_owned(), chat_id.to_owned()))
+            .or_default();
+        entry.latest_seq = entry.latest_seq.saturating_add(1);
+        let seq = entry.latest_seq;
         grants().update_mode(key, project_id, chat_id, binding, mode);
+        seq
     }
 
-    /// Persists the chat's live access mode and updates the in-memory harness-turn grant
-    /// immediately so any harness-started follow-up turn observes the new (lowered) mode.
-    pub fn set_chat_access_mode(
+    /// Serializes SQLite persistence for a prior `begin_access_mode_update` call and drops stale
+    /// out-of-order writes so an earlier click can never overwrite a newer grant in SQLite or memory.
+    pub fn persist_chat_access_mode_if_current(
         &self,
         project_id: &str,
         chat_id: &str,
         binding_id: Option<&str>,
         mode: SessionAccessMode,
-    ) -> AppResult<()> {
+        seq: u64,
+    ) -> AppResult<bool> {
+        let _persist_guard = access_persist_lock()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let key = Arc::as_ptr(&self.inner) as usize;
+        let order_key = (key, project_id.to_owned(), chat_id.to_owned());
+        {
+            let orders = access_orders()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if orders
+                .get(&order_key)
+                .is_none_or(|entry| entry.latest_seq != seq)
+            {
+                return Ok(false);
+            }
+        }
         let head =
             sage_acp_store::chat_head_session_binding(&self.inner.database, project_id, chat_id)
                 .ok()
@@ -113,7 +174,6 @@ impl BackendRuntime {
             .filter(|b| !b.trim().is_empty())
             .map(str::to_owned)
             .or_else(|| head.as_ref().map(|(_, b)| b.clone()));
-        grants().update_mode(key, project_id, chat_id, resolved_binding.as_deref(), mode);
         if let Some((session_id, _)) = head {
             persist_session_access(&self.inner.settings, &session_id, mode)?;
             if self
@@ -134,6 +194,28 @@ impl BackendRuntime {
                 sage_core::time::now_millis(),
             )?;
         }
+        let mut orders = access_orders()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(entry) = orders.get_mut(&order_key)
+            && entry.latest_seq == seq
+        {
+            entry.persisted_seq = entry.persisted_seq.max(seq);
+        }
+        Ok(true)
+    }
+
+    /// Synchronously updates the in-memory harness-turn grant and persists it to SQLite.
+    pub fn set_chat_access_mode(
+        &self,
+        project_id: &str,
+        chat_id: &str,
+        binding_id: Option<&str>,
+        mode: SessionAccessMode,
+    ) -> AppResult<()> {
+        let seq = self.begin_access_mode_update(project_id, chat_id, binding_id, mode);
+        let _ =
+            self.persist_chat_access_mode_if_current(project_id, chat_id, binding_id, mode, seq)?;
         Ok(())
     }
 

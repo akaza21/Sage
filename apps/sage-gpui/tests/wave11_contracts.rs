@@ -24,7 +24,7 @@ use sage_acp_protocol::lifecycle::TurnState;
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_acp_store::{AcpChatPage, TurnProjection};
 use sage_domain::harness::{HarnessBrand, HarnessDefinition, HarnessTransport};
-use sage_gpui::agent::chat_pane::earlier_turns::{EarlierTurnsState, MAX_EARLIER_WINDOW_PAGES};
+use sage_gpui::agent::{EarlierTurnsState, MAX_EARLIER_WINDOW_PAGES};
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::shell::window_placement::{
     DisplayRect, placement_from_window_bounds, resolve_startup_window_placement,
@@ -290,7 +290,7 @@ fn s83_live_quiet_background_terminals_survive_switch_and_cap_only_exited_reaped
     // Switch to proj-c: all 8 live background terminals survive (even when completely quiet)
     // and are exposed in other_project_tabs so the user chooses what to close at the cap.
     auth.sync_project(Some("proj-c"));
-    assert!(reg.reap_exited_background("proj-c").is_empty());
+    assert_eq!(reg.reap_oldest_exited_background("proj-c"), None);
     assert_eq!(reg.total_count(), MAX_TERMINAL_TABS);
     assert_eq!(reg.other_project_tabs("proj-c").len(), 8);
     assert_eq!(
@@ -298,11 +298,16 @@ fn s83_live_quiet_background_terminals_survive_switch_and_cap_only_exited_reaped
         Err(TerminalCapacityError::GlobalLimit)
     );
 
-    // Only explicitly exited background tabs are reaped; live background tabs remain intact.
+    // At the global cap, only the oldest exited background tab is reaped; the newer exited tab
+    // and all live background tabs remain open until closed (`S-105`).
     reg.mark_ended(1);
     reg.mark_ended(5);
-    let reaped = reg.reap_exited_background("proj-c");
-    assert_eq!(reaped, vec![1, 5]);
-    assert_eq!(reg.total_count(), 6);
+    assert_eq!(reg.reap_oldest_exited_background("proj-c"), Some(1));
+    assert_eq!(reg.total_count(), 7);
     assert!(reg.can_spawn_for("proj-c").is_ok());
+    assert!(
+        reg.other_project_tabs("proj-c")
+            .iter()
+            .any(|(id, _, _, ended)| *id == 5 && *ended)
+    );
 }

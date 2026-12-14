@@ -10,6 +10,9 @@ use sage_acp_protocol::intent::SafeResourceLocation;
 use sage_acp_store::{ItemContent, ItemProjection, ToolPresentation};
 use sage_domain::resource::ResourceRef;
 
+use super::super::composer::native_picker::{
+    lookup_attached_image_name, lookup_attached_image_name_for_data_url,
+};
 use super::ChatPane;
 use crate::state::WorkbenchState;
 
@@ -241,4 +244,89 @@ pub(super) fn resolve_cached_image(
         None,
     );
     None
+}
+
+pub(super) struct ResolvedTurnMedia {
+    pub viewed_images: Vec<Vec<CollectedImage>>,
+    pub resolved_images: Vec<Vec<Option<Arc<Image>>>>,
+    pub attachments: Vec<Vec<Option<Arc<Image>>>>,
+    pub attachment_names: Vec<Vec<Option<String>>>,
+}
+
+/// Pre-resolves viewed images, decoded attachment thumbnails, and cached attachment filenames
+/// across all loaded chronological turns with zero per-frame data URL cloning (`S-73`).
+pub(super) fn resolve_chronological_turn_media(
+    pane_ref: &mut ChatPane,
+    chat_id: Option<&str>,
+    active_pid: Option<&str>,
+    cx: &mut Context<ChatPane>,
+) -> ResolvedTurnMedia {
+    let state_handle = pane_ref.state.clone();
+    let mut viewed_images: Vec<Vec<CollectedImage>> = Vec::new();
+    let mut attachments: Vec<Vec<Option<Arc<Image>>>> = Vec::new();
+    let mut attachment_names: Vec<Vec<Option<String>>> = Vec::new();
+
+    {
+        let s = state_handle.read(cx);
+        if let Some(chat) = chat_id.and_then(|id| s.chat_pages.get(id)) {
+            let earlier = &pane_ref.earlier_turns;
+            let image_cache = &mut pane_ref.image_cache;
+            let image_cache_order = &mut pane_ref.image_cache_order;
+            let name_cache = &mut pane_ref.attachment_name_cache;
+
+            for (vm, proj, _) in earlier.chronological_turns(chat) {
+                let imgs = collect_turn_images_cached(
+                    proj.items.as_slice(),
+                    vm.attachment_item_ids.as_slice(),
+                    image_cache,
+                    image_cache_order,
+                );
+                let mut turn_atts = Vec::with_capacity(vm.attachment_item_ids.len());
+                let mut turn_names = Vec::with_capacity(vm.attachment_item_ids.len());
+                for (idx, aid) in vm.attachment_item_ids.iter().enumerate() {
+                    let Some(item) = proj.items.as_slice().iter().find(|it| &it.id == aid) else {
+                        continue;
+                    };
+                    let ItemContent::Image { data_url, .. } = &item.content else {
+                        continue;
+                    };
+                    let url_str = data_url.as_str();
+                    let cache_key = format!("att-img-{}", aid.as_str());
+                    let decoded = resolve_cached_data_url_in(
+                        image_cache,
+                        image_cache_order,
+                        &cache_key,
+                        url_str,
+                    );
+                    let name =
+                        name_cache.resolve_or_insert(aid.as_str(), idx, url_str.len(), || {
+                            match decoded.as_ref() {
+                                Some(img) => lookup_attached_image_name(img.bytes()),
+                                None => lookup_attached_image_name_for_data_url(url_str),
+                            }
+                        });
+                    turn_atts.push(decoded);
+                    turn_names.push(name);
+                }
+                viewed_images.push(imgs);
+                attachments.push(turn_atts);
+                attachment_names.push(turn_names);
+            }
+        }
+    }
+
+    let resolved_images: Vec<Vec<Option<Arc<Image>>>> = viewed_images
+        .iter()
+        .map(|imgs| {
+            imgs.iter()
+                .map(|img_item| resolve_cached_image(pane_ref, img_item, active_pid, cx))
+                .collect()
+        })
+        .collect();
+    ResolvedTurnMedia {
+        viewed_images,
+        resolved_images,
+        attachments,
+        attachment_names,
+    }
 }

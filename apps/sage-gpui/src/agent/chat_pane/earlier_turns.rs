@@ -93,6 +93,7 @@ pub struct EarlierTurnsState {
     pub loading_newer: bool,
     pub load_error: Option<String>,
     pub load_error_retry_at: Option<Instant>,
+    pub load_newer_error: Option<String>,
     pub load_newer_retry_at: Option<Instant>,
     pub revision: u64,
     pub pending_scroll_restore: Option<PendingScrollRestore>,
@@ -110,6 +111,7 @@ impl EarlierTurnsState {
         self.loading_newer = false;
         self.load_error = None;
         self.load_error_retry_at = None;
+        self.load_newer_error = None;
         self.load_newer_retry_at = None;
         self.revision = self.revision.wrapping_add(1);
         self.pending_scroll_restore = None;
@@ -158,6 +160,16 @@ impl EarlierTurnsState {
     pub fn clear_load_older_error(&mut self) {
         self.load_error = None;
         self.load_error_retry_at = None;
+    }
+
+    pub fn record_load_newer_error(&mut self, msg: String, now: Instant) {
+        self.load_newer_error = Some(msg);
+        self.load_newer_retry_at = Some(now + Duration::from_secs(LOAD_ERROR_BACKOFF_SECS));
+    }
+
+    pub fn clear_load_newer_error(&mut self) {
+        self.load_newer_error = None;
+        self.load_newer_retry_at = None;
     }
 
     /// Appends a newly fetched older page (moving upward into history) and trims the newer end
@@ -245,7 +257,7 @@ impl EarlierTurnsState {
         view: ChatViewModel,
         trim_immediately: bool,
     ) {
-        self.load_newer_retry_at = None;
+        self.clear_load_newer_error();
         if !page.turns.as_slice().is_empty() {
             self.pages.push_front(EarlierPageEntry {
                 request_cursor,
@@ -268,6 +280,7 @@ impl EarlierTurnsState {
             return;
         }
         if self.newest_unloaded {
+            self.clear_load_newer_error();
             self.newest_unloaded = false;
             if trim_immediately {
                 self.trim_older_to_window_cap(true);

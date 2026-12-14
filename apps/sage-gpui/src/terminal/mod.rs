@@ -100,11 +100,10 @@ impl TerminalDock {
                 .is_some()
             {
                 // Switching projects changes only the visible tab filter; other
-                // projects' running terminals stay alive in the background.
+                // projects' live and exited terminals stay open until closed or
+                // displaced at the global cap (`S-105`).
                 this.status_note = None;
                 this.other_projects_menu_open = false;
-                let active_key = this.active_project_key();
-                this.reap_exited_background_sessions(&active_key);
             }
             if let (Some(pid), Some(roots)) = (active_pid.as_deref(), active_roots) {
                 let roots_changed = this
@@ -132,8 +131,12 @@ impl TerminalDock {
             this.was_open = terminal_open;
             if terminal_open {
                 let active_key = this.active_project_key();
-                this.reap_exited_background_sessions(&active_key);
                 if this.registry.project_count(&active_key) == 0 {
+                    if this.registry.can_spawn_for(&active_key)
+                        == Err(TerminalCapacityError::GlobalLimit)
+                    {
+                        this.reap_oldest_exited_background_session(&active_key);
+                    }
                     match this.registry.can_spawn_for(&active_key) {
                         Ok(()) => this.spawn_session(None, cx),
                         Err(cap) => {
