@@ -289,13 +289,13 @@ fn schedule_anchor_restore(
                 handle.set_offset(point(cur.x, px(next_y)));
                 window.refresh();
             }
-            let _ = pane.update(cx, |this, _: &mut Context<ChatPane>| {
+            pane.update(cx, |this, _: &mut Context<ChatPane>| {
                 this.follow_bottom.sync_offset((-next_y).max(0.0));
                 this.resize_anchor
                     .finish_restore(f32::from(handle.bounds().size.width));
             });
         } else {
-            let _ = pane.update(cx, |this, _| {
+            pane.update(cx, |this, _| {
                 this.resize_anchor
                     .finish_restore(f32::from(handle.bounds().size.width));
             });
