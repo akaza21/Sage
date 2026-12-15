@@ -894,7 +894,7 @@ fn find_jump_reveals_deep_markdown_match_on_repeated_enter_and_resize_anchor_hol
         if s == 5 {
             long_sections.push_str("## 5. Workspace, editor\n\n");
             long_sections.push_str(
-                "Unique deep needle xylophone inside section five with detailed explanation that wraps across many lines when narrow.\n\n",
+                "1. Unique deep needle xylophone inside section five with detailed explanation that wraps across many lines when narrow.\n\n   Continuation paragraph indented inside list item one.\n\n2. Second numbered item proving lists stay unbroken.\n\n",
             );
         } else {
             long_sections.push_str(&format!("## {s}. Architecture section {s}\n\n"));
@@ -1020,9 +1020,66 @@ fn find_jump_reveals_deep_markdown_match_on_repeated_enter_and_resize_anchor_hol
     };
     draw_settle(wb_vcx);
 
-    // U6-L6: Open Find -> type "section" -> close -> reopen -> type "xylophone" + Enter.
-    // Because reopen selects 0..len, "xylophone" replaces "section" (instead of "sectionxylophone")
-    // and Enter reveals section 5 ("## 5. Workspace, editor") into the viewport!
+    let scope = SelectionScope::ChatPane(ChatScopeSlot::Primary);
+    // V4: Scroll up WITHOUT Find (pure mouse wheel from bottom) so section 5 sits near viewport
+    // top, settle the line-level anchor, resize 1200px -> 520px, and verify:
+    // (a) unsplit TextView height is pixel-identical, (b) section 5 stays within <= 24px (1 line),
+    // and (c) follow_bottom never re-engages after a subsequent projection notify.
+    let initial_tv_bounds = wb_vcx.read(|cx| {
+        let views =
+            sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx);
+        assert_eq!(
+            views.len(),
+            1,
+            "V4: ordinary long Markdown must render as one unsplit TextView (no re-chunking)"
+        );
+        views[0].1.read(cx).bounds()
+    });
+    // Wheel up from bottom to land section 5 right at viewport top (36px titlebar + 44px header = 80px).
+    let cur_scroll_y = (80.0 - f32::from(initial_tv_bounds.top())).max(0.0);
+    let scroll_up_px =
+        (cur_scroll_y - f32::from(initial_tv_bounds.size.height) * 0.50 + 42.0).max(120.0);
+    wb_vcx.simulate_event(gpui::ScrollEvent {
+        position: gpui::point(px(600.0), px(320.0)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(scroll_up_px))),
+        modifiers: gpui::Modifiers::none(),
+        touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
+    });
+    draw_settle(wb_vcx);
+    let real_wide_bounds = wb_vcx.read(|cx| {
+        let views =
+            sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx);
+        views[0].1.read(cx).bounds()
+    });
+    wb_host.update(wb_vcx, |h, cx| {
+        h.width = 520.0;
+        cx.notify();
+    });
+    draw_settle(wb_vcx);
+    let real_narrow_bounds = wb_vcx.read(|cx| {
+        let views =
+            sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx);
+        assert_eq!(views.len(), 1);
+        views[0].1.read(cx).bounds()
+    });
+    state.update(wb_vcx, |s, cx| {
+        s.projection_revision = s.projection_revision.wrapping_add(1);
+        cx.notify();
+    });
+    draw_settle(wb_vcx);
+    let narrow_top_after_notify = wb_vcx.read(|cx| {
+        let views =
+            sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx);
+        f32::from(views[0].1.read(cx).bounds().top())
+    });
+
+    // U6-L6: Restore wide width, open Find -> type "section" -> close -> reopen -> type "xylophone" + Enter.
+    wb_host.update(wb_vcx, |h, cx| {
+        h.width = 1200.0;
+        cx.notify();
+    });
+    draw_settle(wb_vcx);
     state.update(wb_vcx, |s, cx| {
         s.chat_find_open = true;
         cx.notify();
@@ -1047,57 +1104,11 @@ fn find_jump_reveals_deep_markdown_match_on_repeated_enter_and_resize_anchor_hol
     draw_settle(wb_vcx);
     wb_vcx.simulate_keystrokes("enter");
     draw_settle(wb_vcx);
-
-    let scope = SelectionScope::ChatPane(ChatScopeSlot::Primary);
-    let sec5_top_wide = wb_vcx.read(|cx| {
-        sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx)
-            .into_iter()
-            .find(|(_, tv)| {
-                tv.read(cx)
-                    .rendered_text()
-                    .as_str()
-                    .contains("Workspace, editor")
-            })
-            .map(|(_, tv)| f32::from(tv.read(cx).bounds().top()))
+    let find_wide_bounds = wb_vcx.read(|cx| {
+        let views =
+            sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx);
+        views[0].1.read(cx).bounds()
     });
-    let top_wide = sec5_top_wide.expect("section 5 segment registered");
-    assert!(
-        top_wide > 0.0 && top_wide < 600.0,
-        "L6: reopening Find must select old query so 'xylophone' replaces it and Enter reveals section 5, got top={top_wide}"
-    );
-
-    // U2: Resize the workbench from 1200 px -> 520 px while reading section 5 (Find still open so
-    // scroll stays paused at section 5); section 5 must stay anchored near the same viewport band!
-    wb_host.update(wb_vcx, |h, cx| {
-        h.width = 520.0;
-        cx.notify();
-    });
-    draw_settle(wb_vcx);
-    let sec5_top_narrow = wb_vcx.read(|cx| {
-        sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx)
-            .into_iter()
-            .find(|(_, tv)| {
-                tv.read(cx)
-                    .rendered_text()
-                    .as_str()
-                    .contains("Workspace, editor")
-            })
-            .map(|(_, tv)| f32::from(tv.read(cx).bounds().top()))
-            .expect("section 5 segment after resize")
-    });
-    let all_tops_narrow: Vec<(usize, f32, f32)> = wb_vcx.read(|cx| {
-        sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx)
-            .into_iter()
-            .map(|(idx, tv)| {
-                let b = tv.read(cx).bounds();
-                (idx, f32::from(b.top()), f32::from(b.size.height))
-            })
-            .collect()
-    });
-    assert!(
-        (sec5_top_narrow - top_wide).abs() < 160.0,
-        "U2: resizing wide (1200px) -> narrow (520px) must keep section 5 anchored near viewport (before={top_wide}, after={sec5_top_narrow}, segs={all_tops_narrow:?})"
-    );
 
     // U6-S111: Split chats with Find open -> temporarily collapse split by opening right pane ->
     // close right pane -> verify split restored and Find state still intact.
@@ -1136,18 +1147,110 @@ fn find_jump_reveals_deep_markdown_match_on_repeated_enter_and_resize_anchor_hol
     draw_settle(wb_vcx);
     wb_vcx.simulate_keystrokes("enter");
     draw_settle(wb_vcx);
-    let sec5_after_restore = wb_vcx.read(|cx| {
-        sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx)
-            .into_iter()
-            .find(|(_, tv)| {
-                tv.read(cx)
-                    .rendered_text()
-                    .as_str()
-                    .contains("Workspace, editor")
-            })
-            .map(|(_, tv)| f32::from(tv.read(cx).bounds().top()))
-            .expect("section 5 after split restore")
+    let restore_bounds = wb_vcx.read(|cx| {
+        let views =
+            sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx);
+        views[0].1.read(cx).bounds()
     });
+
+    // Measure standalone unsplit TextViews at the exact observed widths for pixel-identical
+    // height parity and exact intra-view Y offsets of `"Workspace, editor"`.
+    let measure_ref = |cx: &mut TestAppContext, width_px: f32, src: &str| -> (f32, f32) {
+        use std::cell::Cell;
+        use std::rc::Rc;
+        struct RefMdView {
+            width: f32,
+            tv: gpui::Entity<gpui_component::text::TextViewState>,
+            line_top: Rc<Cell<Option<f32>>>,
+        }
+        impl gpui::Render for RefMdView {
+            fn render(
+                &mut self,
+                _: &mut gpui::Window,
+                _: &mut gpui::Context<Self>,
+            ) -> impl IntoElement {
+                let slot = self.line_top.clone();
+                div()
+                    .w(px(self.width))
+                    .text_size(px(14.0))
+                    .line_height(px(22.75))
+                    .child(
+                        gpui_component::text::TextView::new(&self.tv)
+                            .style(chat_text_view_style())
+                            .on_reveal(move |b, _, _| slot.set(Some(f32::from(b.top())))),
+                    )
+            }
+        }
+        let processed = sage_gpui::agent::selectable_md::preprocess_chat_markdown(src);
+        let line_top = Rc::new(Cell::new(None));
+        let lt_clone = line_top.clone();
+        let (view, rvcx) = cx.add_window_view(move |_, cx| {
+            let tv = cx.new(|cx| gpui_component::text::TextViewState::markdown(&processed, cx));
+            RefMdView {
+                width: width_px,
+                tv,
+                line_top: lt_clone,
+            }
+        });
+        for _ in 0..4 {
+            rvcx.update(|w, cx| {
+                w.simulate_next_frame(cx);
+                w.draw(cx).clear(cx);
+            });
+            rvcx.run_until_parked();
+        }
+        let tv = view.read_with(rvcx, |v, _| v.tv.clone());
+        let range = tv.read_with(rvcx, |s, _| {
+            let txt = s.rendered_text();
+            let pos = txt
+                .as_str()
+                .find("Workspace, editor")
+                .expect("heading in ref");
+            pos..pos + "Workspace, editor".len()
+        });
+        tv.update(rvcx, |s, cx| {
+            let _ = s.reveal_range(range, cx);
+        });
+        for _ in 0..3 {
+            rvcx.update(|w, cx| {
+                w.simulate_next_frame(cx);
+                w.draw(cx).clear(cx);
+            });
+            rvcx.run_until_parked();
+        }
+        let b = tv.read_with(rvcx, |s, _| s.bounds());
+        let rel_y = line_top.get().expect("measured heading Y") - f32::from(b.top());
+        (f32::from(b.size.height), rel_y)
+    };
+
+    let (ref_wide_h, sec5_rel_wide) =
+        measure_ref(cx, f32::from(real_wide_bounds.size.width), &long_sections);
+    assert!(
+        (f32::from(real_wide_bounds.size.height) - ref_wide_h).abs() < 0.5,
+        "V4: transcript layout height ({}) must be pixel-identical to unsplit TextView ({ref_wide_h})",
+        f32::from(real_wide_bounds.size.height)
+    );
+    let top_wide = f32::from(real_wide_bounds.top()) + sec5_rel_wide;
+    let find_top = f32::from(find_wide_bounds.top()) + sec5_rel_wide;
+    assert!(
+        find_top > 0.0 && find_top < 600.0,
+        "L6: reopening Find must select old query so 'xylophone' replaces it and Enter reveals section 5, got top={find_top}"
+    );
+    let (_, sec5_rel_narrow) =
+        measure_ref(cx, f32::from(real_narrow_bounds.size.width), &long_sections);
+    let sec5_top_narrow = f32::from(real_narrow_bounds.top()) + sec5_rel_narrow;
+    assert!(
+        (sec5_top_narrow - top_wide).abs() <= 24.0,
+        "V4: resizing 1200px -> 520px must keep section 5 anchored within 1 line (<=24px): before={top_wide}, after={sec5_top_narrow}"
+    );
+    let sec5_after_notify = narrow_top_after_notify + sec5_rel_narrow;
+    assert!(
+        (sec5_after_notify - sec5_top_narrow).abs() <= 2.0,
+        "V4: width change while scrolled up must never re-engage follow-bottom (before={sec5_top_narrow}, after={sec5_after_notify})"
+    );
+    let (_, sec5_rel_restore) =
+        measure_ref(cx, f32::from(restore_bounds.size.width), &long_sections);
+    let sec5_after_restore = f32::from(restore_bounds.top()) + sec5_rel_restore;
     assert!(
         sec5_after_restore > 0.0 && sec5_after_restore < 640.0,
         "S-111: Find query must survive split collapse/restore and still jump to section 5, got top={sec5_after_restore}"

@@ -33,8 +33,7 @@ use super::subagent_view::{SubagentRowProps, render_subagent_row};
 use super::tool_extra::{render_compaction_notice, render_unsupported_pill};
 use super::user_bubble::{UserBubbleProps, render_user_bubble};
 use crate::mermaid::{
-    SegmentedFindCtx, has_mermaid_blocks, render_markdown_with_mermaid,
-    split_transcript_markdown_segments,
+    SegmentedFindCtx, has_mermaid_blocks, render_markdown_with_mermaid, split_mermaid_blocks,
 };
 use crate::state::{ActiveOverlay, WorkbenchState};
 use crate::theme::SagePalette;
@@ -329,8 +328,8 @@ pub(super) fn render_final_md(
     props: &AssistantMdProps<'_>,
     p: &SagePalette,
 ) -> AnyElement {
-    let segs = split_transcript_markdown_segments(props.text);
-    if segs.len() > 1 || has_mermaid_blocks(&segs) {
+    let segs = split_mermaid_blocks(props.text);
+    if has_mermaid_blocks(&segs) {
         let id_pre = format!("md-{}-{}", props.slot_tag, props.item_id);
         let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(props.slot_tag));
         return v_flex()
@@ -368,8 +367,8 @@ pub(super) fn render_working_md(
     p: &SagePalette,
 ) -> AnyElement {
     let tag = pane.slot.tag();
-    let segs = split_transcript_markdown_segments(text);
-    if segs.len() > 1 || has_mermaid_blocks(&segs) {
+    let segs = split_mermaid_blocks(text);
+    if has_mermaid_blocks(&segs) {
         let id_pre = format!("wmd-{tag}-{id}");
         let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(tag));
         return render_markdown_with_mermaid(

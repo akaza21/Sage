@@ -118,9 +118,11 @@ pub(super) fn render_loaded_chat_body(
         .map(|p| p.client_intent_id.as_str())
         .or_else(|| chat.and_then(|c| c.page.turns.as_slice().first().map(|t| t.id.as_str())));
     if !pane_ref.earlier_turns.has_newer_unloaded() {
-        pane_ref
-            .follow_bottom
-            .sync(&pane_ref.scroll_handle, newest_turn_id);
+        pane_ref.follow_bottom.sync_with_auto_follow(
+            &pane_ref.scroll_handle,
+            newest_turn_id,
+            !pane_ref.resize_anchor.is_restore_pending(),
+        );
     }
     pane_ref.scroll_turn_offset = 0;
     if let Some(chat) = chat {

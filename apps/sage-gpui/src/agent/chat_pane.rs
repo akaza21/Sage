@@ -27,6 +27,7 @@ mod pane_ops;
 mod pending_turn;
 mod question_card;
 mod resize_anchor;
+mod resize_reveal;
 mod return_banner;
 mod rollup;
 pub mod selectable_md;

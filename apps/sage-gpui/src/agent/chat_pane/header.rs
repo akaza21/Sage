@@ -324,6 +324,16 @@ impl FollowBottomState {
     /// Evaluates one frame given the current scroll position (`cur_y >= 0`, `max_y >= 0`)
     /// and newest turn id; returns `true` when the caller should invoke `scroll_to_bottom()`.
     pub fn step(&mut self, cur_y: f32, max_y: f32, newest_turn_id: Option<&str>) -> bool {
+        self.step_with_auto_follow(cur_y, max_y, newest_turn_id, true)
+    }
+
+    pub fn step_with_auto_follow(
+        &mut self,
+        cur_y: f32,
+        max_y: f32,
+        newest_turn_id: Option<&str>,
+        allow_auto_follow: bool,
+    ) -> bool {
         let cur_y = cur_y.max(0.0);
         let max_y = max_y.max(0.0);
         let new_turn =
@@ -340,21 +350,26 @@ impl FollowBottomState {
             if max_y > 1.0 && cur_y + 0.5 < self.last_scroll_y && (max_y - cur_y) > 0.5 {
                 self.following = false;
             }
-        } else if max_y > 1.0 && cur_y > self.last_scroll_y + 0.5 && (max_y - cur_y) <= 8.0 {
+        } else if allow_auto_follow
+            && max_y > 1.0
+            && cur_y > self.last_scroll_y + 0.5
+            && (max_y - cur_y) <= 8.0
+        {
             self.following = true;
         }
         self.last_scroll_y = cur_y;
         self.following
     }
 
-    pub(super) fn sync(
+    pub(super) fn sync_with_auto_follow(
         &mut self,
         scroll_handle: &gpui::ScrollHandle,
         newest_turn_id: Option<&str>,
+        allow_auto_follow: bool,
     ) {
         let max_y = f32::from(scroll_handle.max_offset().y).abs();
         let cur_y = (-f32::from(scroll_handle.offset().y)).max(0.0);
-        if self.step(cur_y, max_y, newest_turn_id) {
+        if self.step_with_auto_follow(cur_y, max_y, newest_turn_id, allow_auto_follow) {
             scroll_handle.scroll_to_bottom();
         }
     }

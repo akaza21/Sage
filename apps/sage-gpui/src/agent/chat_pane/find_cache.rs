@@ -12,7 +12,7 @@ use super::header::FindMatch;
 use super::md_preprocess::preprocess_chat_markdown;
 use super::selectable_md::SelectionScope;
 use super::user_bubble_body::count_user_bubble_find_matches;
-use crate::mermaid::{MarkdownSegment, has_mermaid_blocks, split_transcript_markdown_segments};
+use crate::mermaid::{MarkdownSegment, has_mermaid_blocks, split_mermaid_blocks};
 
 /// Bounded per-pane cache cap for unmounted Markdown items during Find (`S-101`).
 /// Covers all items across the 7-page loaded sliding window without FIFO thrash.
@@ -95,8 +95,8 @@ impl UnmountedFindParseCache {
                 .collect();
         }
 
-        let segs = split_transcript_markdown_segments(raw_text);
-        let prose_segs: Vec<(usize, String)> = if segs.len() > 1 || has_mermaid_blocks(&segs) {
+        let segs = split_mermaid_blocks(raw_text);
+        let prose_segs: Vec<(usize, String)> = if has_mermaid_blocks(&segs) {
             segs.into_iter()
                 .enumerate()
                 .filter_map(|(idx, seg)| match seg {

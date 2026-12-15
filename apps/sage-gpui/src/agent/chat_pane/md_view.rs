@@ -124,6 +124,7 @@ impl RenderOnce for SelectableMarkdown {
             .w_full()
             .child(build_markdown_text_view(
                 &tv_state,
+                self.scope,
                 selectable,
                 self.reveal_scroll,
                 self.state,

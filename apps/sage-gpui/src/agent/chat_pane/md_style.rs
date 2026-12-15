@@ -288,6 +288,7 @@ pub(super) fn sync_retained_markdown(
                         && retained.last_find_occurrence.is_some();
                     if reveal && !tv_state.read(cx).rendered_text().is_empty() {
                         retained.last_revealed_nonce = retained.last_find_jump_nonce;
+                        super::resize_anchor::clear_reveal_intercept(scope, cx);
                     }
                     sync_markdown_find_highlights(
                         &tv_state,
@@ -362,6 +363,9 @@ pub(super) fn sync_retained_markdown(
             && occ.is_some()
             && (jump_changed || (parsed_changed && nonce != retained.read(cx).last_revealed_nonce));
         let revealed_now = should_reveal && !cur_rendered.is_empty();
+        if revealed_now {
+            super::resize_anchor::clear_reveal_intercept(scope, cx);
+        }
         retained.update(cx, |r, _| {
             r.last_find_query = q.clone();
             r.last_find_occurrence = occ;
@@ -381,6 +385,7 @@ pub(super) fn sync_retained_markdown(
 /// optional line-accurate reveal scrolling into an enclosing `ScrollHandle`.
 pub(super) fn build_markdown_text_view(
     tv_state: &Entity<TextViewState>,
+    scope: SelectionScope,
     selectable: bool,
     reveal_scroll: Option<ScrollHandle>,
     state: Option<Entity<WorkbenchState>>,
@@ -407,8 +412,16 @@ pub(super) fn build_markdown_text_view(
             })
         })
         .when_some(reveal_scroll, |tv, handle| {
-            tv.on_reveal(move |line_bounds, window, _| {
-                scroll_handle_reveal_bounds(&handle, line_bounds, window);
+            tv.on_reveal(move |line_bounds, window, cx| {
+                if !super::resize_anchor::handle_markdown_reveal(
+                    scope,
+                    &handle,
+                    line_bounds,
+                    window,
+                    cx,
+                ) {
+                    scroll_handle_reveal_bounds(&handle, line_bounds, window);
+                }
             })
         })
         .into_any_element()
