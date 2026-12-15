@@ -11,9 +11,10 @@ use std::path::Path;
 use sage_acp_core::{
     AccessDowngradeReason, CommandSummaryError, HarnessTurnAccessRegistry, Mode, Unavailable,
     admitted_modes, collapse_windows_path_backslashes, discover_windows_claude_desktop_bundle,
-    redact_token, reply_text, resolve_turn_among, sanitize_command_summary_with_roots,
-    sanitize_diagnostic_text, sanitize_permission_command_with_cwd,
-    sanitize_permission_command_with_roots,
+    redact_token, reply_text, resolve_turn_among, rewrite_workspace_command_paths,
+    sanitize_command_summary_with_roots, sanitize_diagnostic_text,
+    sanitize_permission_command_with_cwd, sanitize_permission_command_with_roots,
+    sanitized_content_output,
 };
 use sage_acp_protocol::access_mode::SessionAccessMode::{
     AcceptEdits, Ask, Auto, FullAccess, ReadOnly, WorkspaceWrite,
@@ -314,6 +315,67 @@ fn wave8_claude_desktop_bundle_and_harness_turn_access_contracts() {
             sanitize_permission_command_with_cwd(blocked, None, &[root]),
             Err(CommandSummaryError::Hidden),
             "{blocked}"
+        );
+    }
+    // L-S1 & L-S3: benign Antigravity/Windows commands stay visible (masking only secrets),
+    // `-p <crate>`, workspace paths, and `.claude/plans/` are NOT over-redacted, while real
+    // secrets remain redacted.
+    for (cmd, expected_fragment) in [
+        (r"cargo test -p sage-gpui", "cargo test -p sage-gpui"),
+        (r"cmd /c dir /b crates", "cmd /c dir /b crates"),
+        (
+            r"findstr /s /n render_turn apps\sage-gpui\src\*.rs",
+            "findstr /s /n render_turn",
+        ),
+        (
+            r#"powershell -NoProfile -Command "Get-ChildItem 'D:\Sage\crates'; Select-String 'render_turn'""#,
+            "Select-String 'render_turn'",
+        ),
+    ] {
+        let shown = sanitize_permission_command_with_cwd(cmd, Some(r"D:\Sage"), &[root])
+            .unwrap_or_else(|e| panic!("L-S1: benign command hidden ({cmd}): {e:?}"));
+        assert!(
+            shown.as_str().contains(expected_fragment),
+            "L-S1: expected {expected_fragment:?} in {:?}",
+            shown.as_str()
+        );
+    }
+    for (raw, expected) in [
+        (
+            "Run cargo test -p sage-gpui now",
+            "Run cargo test -p sage-gpui now",
+        ),
+        ("mkdir -p foo/bar", "mkdir -p foo/bar"),
+    ] {
+        assert_eq!(reply_text(raw), expected, "L-S3 must-not-redact prose");
+    }
+    assert_eq!(
+        rewrite_workspace_command_paths(r"Get-Content -LiteralPath D:\Sage\crates\a.rs", &[root])
+            .as_ref(),
+        "Get-Content -LiteralPath crates/a.rs"
+    );
+    let plan_out = sanitized_content_output(
+        r"File created successfully at: C:\Users\user\.claude\plans\kind-rolling-sutton.md",
+    )
+    .unwrap();
+    assert!(
+        plan_out.contains("~/.claude/plans/kind-rolling-sutton.md")
+            && !plan_out.contains("[redacted]")
+            && !plan_out.contains("Users"),
+        "L-S3: harness plan path must shorten cleanly without redacting: {plan_out}"
+    );
+    for (secret_in, leaked) in [
+        (
+            "Authorization: Bearer sk-live-secret999",
+            "sk-live-secret999",
+        ),
+        ("mysql -pMySecret123", "MySecret123"),
+        ("cli --password topsecretvalue", "topsecretvalue"),
+        ("API_KEY=tok_abcdef123456", "tok_abcdef123456"),
+    ] {
+        assert!(
+            !reply_text(secret_in).contains(leaked),
+            "L-S3 must-redact leaked {leaked} in {secret_in}"
         );
     }
 }

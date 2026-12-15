@@ -34,6 +34,7 @@ pub(crate) use protocol::{
 };
 pub(crate) use runtime::PiLaunch;
 pub use runtime::PiRuntime;
+pub use title_reply::read_title as parse_title_reply_stream;
 #[cfg(any(test, feature = "test-support"))]
 pub use title_request::TITLE_ARGS;
 pub(crate) use translator::PiTranslator;

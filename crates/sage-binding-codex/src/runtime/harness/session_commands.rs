@@ -38,15 +38,22 @@ impl CodexRuntime {
         )
             -> Result<crate::request::OutgoingRequest, crate::state::AdapterError>,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
-        let mut config = self
+        let config = self
             .mcp
             .codex_config()
             .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
-        if let Some(serde_json::Value::Object(map)) = config.as_mut()
-            && map
-                .get("mcp_servers")
-                .and_then(serde_json::Value::as_object)
-                .is_some_and(|servers| servers.contains_key("sage-browser"))
+        let mut map = match config {
+            Some(serde_json::Value::Object(map)) => map,
+            _ => serde_json::Map::new(),
+        };
+        // L-S4: explicitly enable Codex's `update_plan` tool in real chat sessions
+        // (isolated title requests disable it separately in `title_request/isolation.rs`).
+        map.entry("tools.update_plan.enabled".to_owned())
+            .or_insert_with(|| serde_json::json!(true));
+        if map
+            .get("mcp_servers")
+            .and_then(serde_json::Value::as_object)
+            .is_some_and(|servers| servers.contains_key("sage-browser"))
         {
             map.insert(
                 "features".into(),
@@ -60,6 +67,7 @@ impl CodexRuntime {
                 }),
             );
         }
+        let config = Some(serde_json::Value::Object(map));
         self.request(|adapter, id| {
             let root = adapter.project_root(native_root)?;
             let request = build(adapter, id, root)?;

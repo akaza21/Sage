@@ -36,6 +36,21 @@ pub fn sanitize_command_summary(
     sanitize_command_summary_with_roots(command, &[])
 }
 
+/// Rewrites admitted workspace paths (to `.` or workspace-relative) and home paths (to `~/...`)
+/// inside a command line while preserving quotes and leaving outside paths untouched for callers'
+/// command-line redaction.
+pub fn rewrite_workspace_command_paths<'a>(
+    command: &'a str,
+    workspace_roots: &[&Path],
+) -> Cow<'a, str> {
+    let unescaped = collapse_windows_path_backslashes(command);
+    match rewrite_admitted_command_paths(unescaped.as_ref(), workspace_roots, HomePrefix::current())
+    {
+        Cow::Owned(rewritten) => Cow::Owned(rewritten),
+        Cow::Borrowed(_) => unescaped,
+    }
+}
+
 /// Sanitizes a shell command for display in approval cards and tool rows.
 ///
 /// Workspace-rooted absolute paths are stripped lexically (zero disk I/O,

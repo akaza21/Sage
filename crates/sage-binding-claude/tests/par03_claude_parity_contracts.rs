@@ -270,4 +270,37 @@ fn par03_plan_exit_compaction_internal_plan_and_text_editor_contracts() {
         bg_exec.exit_code, None,
         "P3-3: background Bash must not get synthetic exit_code=Some(0)"
     );
+
+    // L-S5: ExitPlanMode arriving via can_use_tool persists ToolDetail::SwitchMode.plan_markdown
+    // and offers Claude-style plan approval scope labels.
+    let perm_events = replay_frames([
+        json!({
+            "type": "control_request",
+            "request_id": "req-plan-1",
+            "request": {
+                "subtype": "can_use_tool",
+                "tool_name": "ExitPlanMode",
+                "tool_use_id": "t-exit-perm",
+                "input": {"plan": "# Plan\n- Step 1\n- Step 2"}
+            }
+        }),
+        json!({"type":"result","subtype":"success","is_error":false,"stop_reason":"end_turn","usage":{}}),
+    ]);
+    let (_, perm_exec, _, _) =
+        tool_call(&perm_events, "t-exit-perm", false).expect("exit perm tool");
+    assert!(matches!(
+        perm_exec.detail.as_deref(),
+        Some(ToolDetail::SwitchMode { plan_markdown: Some(md), .. }) if md.as_str().contains("- Step 1")
+    ));
+    assert!(perm_events.iter().any(|ev| matches!(
+        ev,
+        AdapterEvent::PermissionRequest {
+            payload: NormalizedPayload::PermissionRequest {
+                category: ToolCategory::SwitchMode,
+                always_allow_scopes,
+                ..
+            },
+            ..
+        } if always_allow_scopes.as_slice().iter().any(|s| s.label.as_str() == "Start, auto-accept edits")
+    )));
 }

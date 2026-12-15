@@ -229,18 +229,7 @@ fn quoted_flag(input: &str, start: usize) -> Option<(usize, usize)> {
     if !attached_here && !is_sensitive_prose_flag(&input[start..end]) {
         return None;
     }
-    let (quote, _) = quote_at(bytes, value)?;
-    if !attached_here && &input[start..end] == "-p" {
-        let rest = &input[value + 1..];
-        let inner = rest.split_once(quote as char).map_or(rest, |(v, _)| v);
-        if inner.contains('/')
-            || inner.contains('\\')
-            || inner.starts_with('.')
-            || inner.starts_with('-')
-        {
-            return None;
-        }
-    }
+    let _ = quote_at(bytes, value)?;
     Some((if attached_here { start } else { value }, value))
 }
 

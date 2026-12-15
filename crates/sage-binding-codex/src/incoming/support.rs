@@ -13,7 +13,7 @@ use crate::state::{AdapterError, CodexAdapter};
 mod sanitize;
 pub(crate) use sanitize::{
     command_output_token, sanitize, sanitize_hiding_paths, sanitize_tool_text,
-    sanitized_command_line, sanitized_command_output,
+    sanitized_command_line, sanitized_command_line_with_roots, sanitized_command_output,
 };
 
 pub(crate) fn command_cwd<M: ResourceMapper + ?Sized>(

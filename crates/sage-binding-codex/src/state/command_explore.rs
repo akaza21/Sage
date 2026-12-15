@@ -37,8 +37,9 @@ pub(crate) fn unwrapped_command(actions: &Value) -> Option<&str> {
 }
 
 /// Display-only transcript grouping classifier for Codex `commandActions` (`V6`).
-/// Safety / untracked-edit detection NEVER reads this classification (`edit_scope` always
-/// evaluates shell executions via `shell_command_may_mutate` on the raw command).
+/// Safety / untracked-edit detection NEVER trusts this display category: `edit_scope`
+/// evaluates the stored tool command summary (falling back fail-closed to the tool label
+/// when a read-with-path row omits `inputSummary`) via `shell_command_may_mutate`.
 pub(crate) fn classify(actions: &Value) -> Option<CommandExplore> {
     let actions = actions.as_array()?;
     if actions.is_empty() || actions.len() > MAX_ACTIONS {

@@ -98,13 +98,16 @@ pub fn sanitize_permission_command_with_roots(
         })
         .collect();
     let unescaped = collapse_windows_path_backslashes(&neutral);
+    if has_forbidden_permission_path(unescaped.as_ref(), workspace_roots) {
+        return Err(CommandSummaryError::Hidden);
+    }
     let (staged, restored_paths) =
         stage_exact_workspace_paths(unescaped.as_ref(), workspace_roots, HomePrefix::current());
     let redacted = text::redact(
         "permissionCommand",
         staged.as_ref(),
         MAX_COMMAND_BYTES,
-        Mode::Permission,
+        Mode::Prose,
     )
     .map_err(|error| match error {
         sage_acp_protocol::contract::ContractError::InvalidLength { .. } => {
@@ -112,8 +115,8 @@ pub fn sanitize_permission_command_with_roots(
         }
         _ => CommandSummaryError::Hidden,
     })?;
-    let mut shown = redact_tokens(&redacted.replace(['\n', '\r'], " "))
-        .map_err(|_| CommandSummaryError::Hidden)?;
+    let single_line = redacted.replace(['\n', '\r'], " ");
+    let mut shown = redact_tokens(&single_line).unwrap_or(single_line);
     for (marker, exact_path) in restored_paths {
         shown = shown.replace(&marker, &exact_path);
     }
@@ -121,6 +124,76 @@ pub fn sanitize_permission_command_with_roots(
         return Err(CommandSummaryError::TooLong);
     }
     SafeText::new("permissionCommand", shown).map_err(|_| CommandSummaryError::TooLong)
+}
+
+/// Fails closed (`Hidden`) only when a command explicitly references a UNC path,
+/// an absolute path with `..` traversal, or an outside absolute path containing a
+/// sensitive segment (`.env`, `.ssh`, `secret`, etc.). Benign commands with Windows
+/// `/c` flags, `2>/dev/null`, or PowerShell quotes stay visible with only secret spans masked.
+fn has_forbidden_permission_path(input: &str, workspace_roots: &[&Path]) -> bool {
+    if input.contains("<<")
+        || input.contains("@'")
+        || input.contains("@\"")
+        || has_unbalanced_quotes(input)
+    {
+        return true;
+    }
+    for raw in input.split_whitespace() {
+        let candidate = raw
+            .split_once('=')
+            .map_or(raw, |(_, v)| v)
+            .trim_matches(['"', '\'', '`', '(', ')', ';', ',', '|', '&']);
+        if candidate.is_empty() {
+            continue;
+        }
+        if candidate.starts_with(r"\\") && !candidate.starts_with(r"\\?\") {
+            return true;
+        }
+        let lower = candidate.to_ascii_lowercase();
+        if lower.starts_with("file:") {
+            return true;
+        }
+        if let Some((prefix, rest)) = candidate.split_once(':')
+            && prefix.len() > 1
+            && rest.starts_with('/')
+            && !matches!(prefix.to_ascii_lowercase().as_str(), "http" | "https")
+        {
+            return true;
+        }
+        let is_drive_abs = candidate.len() >= 3
+            && candidate.as_bytes()[0].is_ascii_alphabetic()
+            && candidate.as_bytes()[1] == b':'
+            && matches!(candidate.as_bytes()[2], b'\\' | b'/');
+        let is_posix_abs = candidate.starts_with('/') && candidate[1..].contains('/');
+        if !is_drive_abs && !is_posix_abs {
+            continue;
+        }
+        if candidate.split(['\\', '/']).any(|seg| seg == "..") {
+            return true;
+        }
+        if !is_admitted_workspace_path(candidate, workspace_roots)
+            && !is_safe_explicit_path(candidate)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn has_unbalanced_quotes(input: &str) -> bool {
+    let mut active: Option<char> = None;
+    let mut prev_backslash = false;
+    for ch in input.chars() {
+        if let Some(q) = active {
+            if ch == q && !(q == '"' && prev_backslash) {
+                active = None;
+            }
+        } else if matches!(ch, '"' | '\'') && !prev_backslash {
+            active = Some(ch);
+        }
+        prev_backslash = ch == '\\' && !prev_backslash;
+    }
+    active.is_some()
 }
 
 /// Sanitizes a working directory for display in permission approval cards:

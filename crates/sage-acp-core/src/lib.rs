@@ -114,7 +114,7 @@ pub use command_list::{
 };
 pub use command_summary::{
     CommandSummaryError, collapse_windows_path_backslashes, escape_hidden_format, is_hidden_format,
-    sanitize_command_summary, sanitize_command_summary_with_roots,
+    rewrite_workspace_command_paths, sanitize_command_summary, sanitize_command_summary_with_roots,
     sanitize_permission_command_with_cwd, sanitize_permission_command_with_roots,
     sanitize_permission_cwd,
 };

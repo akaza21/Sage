@@ -43,6 +43,9 @@ impl ResourceMapper for RepoMapper {
         )
         .ok()
     }
+    fn lexical_roots(&self) -> Vec<&std::path::Path> {
+        vec![std::path::Path::new(r"D:\repo")]
+    }
 }
 
 fn live_adapter() -> CodexAdapter {
@@ -405,5 +408,29 @@ fn par04_captured_codex_turn_parity_contracts() {
         completed_tool(&batch, "mut_no_cmd").map(|t| t.0),
         Some(ToolCategory::Execute),
         "V2: missing raw command must fail closed to Execute"
+    );
+
+    // L-S3: Codex command lines relativize admitted workspace paths instead of masking to `[path]`.
+    let ws_read = json!({"method":"item/completed","params":{"threadId":"thread-par04","turnId":"turn-par04","item":{"type":"commandExecution","id":"ws_path_read","command":r"Get-Content -LiteralPath D:\repo\sample.py","cwd":r"D:\repo","status":"completed","commandActions":[{"type":"read","command":r"Get-Content -LiteralPath D:\repo\sample.py","path":r"D:\repo\sample.py"}],"aggregatedOutput":"","exitCode":0}}});
+    let IngressDisposition::Events(ws_batch) = neg
+        .ingest(&serde_json::to_vec(&ws_read).unwrap(), &RepoMapper)
+        .unwrap()
+    else {
+        panic!("events ws_path_read");
+    };
+    let (_, ws_exec, _) = completed_tool(&ws_batch, "ws_path_read").expect("ws_path_read");
+    assert!(
+        matches!(
+            ws_exec.detail.as_deref(),
+            Some(ToolDetail::Execute { display_command: Some(c) })
+                if c.as_str() == "Get-Content -LiteralPath sample.py"
+        ) || ws_batch.iter().any(|ev| matches!(
+            ev,
+            IncomingEvent::Item {
+                payload: NormalizedPayload::ToolCall { label, .. },
+                ..
+            } if label.as_str().contains("sample.py") && !label.as_str().contains("[path]")
+        )),
+        "L-S3: workspace file path in Codex Get-Content must stay readable, not [path]: {ws_batch:?}"
     );
 }

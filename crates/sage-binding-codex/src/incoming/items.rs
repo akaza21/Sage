@@ -14,8 +14,8 @@ use super::super::state::MaterializedCommandItem;
 use super::{
     IngressError, ResourceMapper,
     support::{
-        command_cwd, command_exit_code, content, safe_text, sanitize, sanitized_command_line,
-        sanitized_command_output, text, unsupported,
+        command_cwd, command_exit_code, content, safe_text, sanitize,
+        sanitized_command_line_with_roots, sanitized_command_output, text, unsupported,
     },
 };
 
@@ -221,11 +221,12 @@ fn command_execution<M: ResourceMapper + ?Sized>(
     lifecycle: ItemLifecycle,
     mapper: &M,
 ) -> Result<ItemNormalization, IngressError> {
+    let roots = mapper.lexical_roots();
     let command = item
         .get("command")
         .and_then(Value::as_str)
         .filter(|value| !value.is_empty() && !value.contains('\0'))
-        .map(sanitized_command_line)
+        .map(|value| sanitized_command_line_with_roots(value, &roots))
         .transpose()?
         .filter(|value| !value.is_empty());
     let output = item
@@ -258,7 +259,7 @@ fn command_execution<M: ResourceMapper + ?Sized>(
     let display_command = item
         .get("commandActions")
         .and_then(crate::state::command_explore::unwrapped_command)
-        .and_then(|cmd| sanitized_command_line(cmd).ok())
+        .and_then(|cmd| sanitized_command_line_with_roots(cmd, &roots).ok())
         .filter(|cmd| !cmd.is_empty());
     let (category, label) = explore_presentation(
         explore.as_ref(),

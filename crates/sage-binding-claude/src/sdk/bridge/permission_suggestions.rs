@@ -24,13 +24,13 @@ pub(super) const EXIT_PLAN: [(&str, PermissionOptionKind, &str, &str); 2] = [
     (
         "exit-plan-default",
         PermissionOptionKind::AllowOnce,
-        "Yes, and ask before edits",
+        "Start, ask before edits",
         "default",
     ),
     (
         "exit-plan-accept-edits",
         PermissionOptionKind::AllowAlways,
-        "Yes, and accept edits",
+        "Start, auto-accept edits",
         "acceptEdits",
     ),
 ];

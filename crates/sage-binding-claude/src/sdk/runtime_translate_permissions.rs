@@ -7,7 +7,7 @@ use sage_acp_protocol::{
     contract::{BoundedVec, SafeText},
     intent::{
         ALWAYS_ALLOW_SCOPES_MAX, AlwaysAllowScopes, ExternalId, NormalizedPayload,
-        PermissionOptionKind, ToolCategory, ToolExecution,
+        PermissionOptionKind, ToolCategory,
     },
     lifecycle::{ItemLifecycle, ServerRequestState, ToolState},
 };
@@ -141,7 +141,7 @@ impl SdkTranslator {
                 }),
                 output_summary: None,
                 locations,
-                execution: ToolExecution::default(),
+                execution: super::super::tools_result::spec_execution(&spec),
             };
             if matches!(
                 self.tools.insert(ask.tool_call_id.clone(), tracked),

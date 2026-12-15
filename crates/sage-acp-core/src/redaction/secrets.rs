@@ -10,11 +10,11 @@ pub(crate) const REDACTED: &str = "[redacted]";
 #[derive(Default)]
 pub(crate) struct SecretContext {
     next_value: bool,
-    short_p_flag: bool,
     bare_basic_prose: bool,
     authorization_line: bool,
     key_waiting: bool,
     colon_key_waiting: bool,
+    password_cli_context: bool,
 }
 
 impl SecretContext {
@@ -49,7 +49,9 @@ impl SecretContext {
     }
 
     pub(crate) fn finish_value(&mut self) {
+        let keep_cli = self.password_cli_context;
         *self = Self::default();
+        self.password_cli_context = keep_cli;
     }
 
     pub(crate) fn redact(
@@ -65,21 +67,12 @@ impl SecretContext {
         let separator = self.next_value && !continued && matches!(body, "<" | ":" | "=");
         let was_authorization_line = self.authorization_line;
         let literal_value = continued || self.next_value;
-        let non_secret_p_path = self.short_p_flag
-            && !self.authorization_line
-            && !continued
-            && mode != super::Mode::Permission
-            && (body.contains('/')
-                || body.contains('\\')
-                || body.starts_with('.')
-                || body.starts_with('-'));
         let non_secret_basic_word = self.bare_basic_prose
             && mode == super::Mode::Prose
             && !self.authorization_line
             && !continued
             && is_ordinary_prose_word(body);
-        let non_secret_prose_value = non_secret_p_path
-            || non_secret_basic_word
+        let non_secret_prose_value = non_secret_basic_word
             || (mode == super::Mode::Prose
                 && self.next_value
                 && !self.authorization_line
@@ -103,6 +96,12 @@ impl SecretContext {
             let token = body.trim_matches(|character: char| {
                 matches!(character, '\'' | '"' | '`' | '{' | '}' | ',' | ';')
             });
+            if matches!(body, ";" | "&&" | "||" | "|") {
+                self.password_cli_context = false;
+            } else if !literal_value && is_password_cli_or_user_flag(token) {
+                self.password_cli_context = true;
+            }
+            let short_p_password = self.password_cli_context && token == "-p";
             let separated_assignment = token
                 .split_once('=')
                 .or_else(|| token.split_once(':'))
@@ -110,10 +109,6 @@ impl SecretContext {
                     sensitive_assignment(key, if token.contains('=') { '=' } else { ':' }, value)
                         && value.trim_matches(['\'', '"', '`']).is_empty()
                 });
-            self.short_p_flag = !literal_value
-                && !structural_flag
-                && !separator
-                && body.trim_matches(['"', '\'', '\x60', ',', ';']) == "-p";
             self.bare_basic_prose = !literal_value
                 && !structural_flag
                 && !separator
@@ -127,6 +122,7 @@ impl SecretContext {
                 || (!literal_value
                     && (auth_marker(body, mode)
                         || is_sensitive_prose_flag(body)
+                        || short_p_password
                         || separated_assignment
                         || (self.key_waiting
                             && (token == "=" || (token == ":" && self.colon_key_waiting)))
@@ -140,9 +136,9 @@ impl SecretContext {
         }
         if whitespace.contains(['\n', '\r']) {
             self.authorization_line = false;
+            self.password_cli_context = false;
             if was_authorization_line || header {
                 self.next_value = false;
-                self.short_p_flag = false;
                 self.bare_basic_prose = false;
                 self.key_waiting = false;
             }
@@ -174,6 +170,39 @@ pub(crate) fn append(
         .map_err(|_| invalid_length())?;
     output.push_str(value);
     Ok(())
+}
+
+fn is_password_cli_or_user_flag(token: &str) -> bool {
+    let base = token
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(token)
+        .strip_suffix(".exe")
+        .unwrap_or(token);
+    matches!(
+        base.to_ascii_lowercase().as_str(),
+        "mysql"
+            | "mariadb"
+            | "mysqldump"
+            | "psql"
+            | "redis-cli"
+            | "sqlcmd"
+            | "mongo"
+            | "mongosh"
+            | "sshpass"
+            | "htpasswd"
+            | "openssl"
+            | "smbclient"
+            | "ftp"
+            | "lftp"
+            | "unzip"
+            | "7z"
+            | "rar"
+            | "kinit"
+            | "-u"
+            | "--user"
+            | "--username"
+    )
 }
 
 fn is_ordinary_prose_word(body: &str) -> bool {

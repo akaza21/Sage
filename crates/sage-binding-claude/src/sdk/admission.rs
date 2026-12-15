@@ -278,8 +278,9 @@ impl AdmittedClaudeSdkBinding {
     }
 }
 
-const SESSION_ENVIRONMENT: [(&str, &str); 3] = [
+const SESSION_ENVIRONMENT: [(&str, &str); 4] = [
     ("CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING", "true"),
+    ("CLAUDE_CODE_ENABLE_TASKS", "true"),
     ("CLAUDE_CODE_FORWARD_SUBAGENT_TEXT", "1"),
     ("ENABLE_TOOL_SEARCH", "false"),
 ];

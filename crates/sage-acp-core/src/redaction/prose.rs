@@ -38,7 +38,13 @@ pub(super) fn redact_prose_settling(
     maximum_output: usize,
     path_display: ProsePaths,
 ) -> Result<RedactedProse, ContractError> {
-    let (text, settled, truncated) = redact_secrets(field, input, maximum_output, path_display)?;
+    let input = if path_display == ProsePaths::Redacted {
+        shorten_harness_plan_paths(input)
+    } else {
+        Cow::Borrowed(input)
+    };
+    let (text, settled, truncated) =
+        redact_secrets(field, input.as_ref(), maximum_output, path_display)?;
     let shortened = super::home::HomePrefix::current()
         .filter(|_| path_display == ProsePaths::Shown)
         .and_then(|home| match home.shorten(&text) {
@@ -51,6 +57,54 @@ pub(super) fn redact_prose_settling(
         settled,
         truncated,
     })
+}
+
+/// Shortens non-traversal harness internal plan paths (e.g. `C:\Users\<me>\.claude\plans\a.md`
+/// or `/home/<me>/.claude/plans/a.md`) to `~/.claude/plans/a.md` so tool output never leaks the
+/// local user name and never mangles the harness's own plan path into `[redacted]`.
+fn shorten_harness_plan_paths(input: &str) -> Cow<'_, str> {
+    const MARKERS: [&str; 2] = [r"\.claude\plans\", "/.claude/plans/"];
+    let lower = input.to_ascii_lowercase();
+    if !MARKERS.iter().any(|m| lower.contains(m)) {
+        return Cow::Borrowed(input);
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut cursor = 0;
+    let mut changed = false;
+    while cursor < input.len() {
+        let rest = &input[cursor..];
+        let (body, ws) = super::next_token(rest, false);
+        let tok_end = cursor + body.len();
+        let trimmed = body.trim_matches(['"', '\'', '`', '(', ')', ',', ';']);
+        let lead = body.find(trimmed).unwrap_or(0);
+        let tail_start = lead + trimmed.len();
+        let norm = trimmed.replace('\\', "/");
+        let norm_lower = norm.to_ascii_lowercase();
+        if let Some(pos) = norm_lower.find("/.claude/plans/")
+            && !norm.contains("..")
+            && !norm[pos..].contains(['@', '?'])
+            && (norm.starts_with('/')
+                || (norm.len() >= 3
+                    && norm.as_bytes()[0].is_ascii_alphabetic()
+                    && norm.as_bytes()[1] == b':'
+                    && norm.as_bytes()[2] == b'/'))
+        {
+            changed = true;
+            out.push_str(&body[..lead]);
+            out.push('~');
+            out.push_str(&norm[pos..]);
+            out.push_str(&body[tail_start..]);
+        } else {
+            out.push_str(body);
+        }
+        out.push_str(ws);
+        cursor = tok_end + ws.len();
+    }
+    if changed {
+        Cow::Owned(out)
+    } else {
+        Cow::Borrowed(input)
+    }
 }
 
 fn redact_secrets(

@@ -29,7 +29,15 @@ pub(crate) fn sanitized_command_output(value: &str) -> Result<String, IngressErr
 }
 
 pub(crate) fn sanitized_command_line(value: &str) -> Result<String, IngressError> {
-    let flattened: String = value
+    sanitized_command_line_with_roots(value, &[])
+}
+
+pub(crate) fn sanitized_command_line_with_roots(
+    value: &str,
+    workspace_roots: &[&std::path::Path],
+) -> Result<String, IngressError> {
+    let rewritten = sage_acp_core::rewrite_workspace_command_paths(value, workspace_roots);
+    let flattened: String = rewritten
         .chars()
         .map(|character| {
             if character.is_control() {

@@ -5,7 +5,7 @@ use serde_json::{Map, Value};
 use crate::{
     incoming::{
         ResourceMapper,
-        support::{command_cwd, command_exit_code, sanitized_command_line},
+        support::{command_cwd, command_exit_code, sanitized_command_line_with_roots},
     },
     state::command_output_stream::CommandOutputStream,
 };
@@ -124,10 +124,12 @@ impl CommandItemSnapshots {
     ) -> Result<MaterializedCommandItem, IngressError> {
         let status = parse_status(item, terminal);
         let mut next = self.values.get(item_id).cloned().unwrap_or_default();
+        let roots = mapper.lexical_roots();
         let raw_cmd = raw_command(item);
         if let Some(command) = raw_cmd {
             next.activity = declarations.activity_for(command);
-            next.command = Some(sanitized_command_line(command)?).filter(|value| !value.is_empty());
+            next.command = Some(sanitized_command_line_with_roots(command, &roots)?)
+                .filter(|value| !value.is_empty());
         } else if matches!(item.get("command"), Some(Value::Null)) {
             next.command = None;
         }
@@ -156,8 +158,12 @@ impl CommandItemSnapshots {
             next.location = parse_location(actions, mapper);
             next.explore = classify(actions);
             next.display_command = unwrapped_command(actions)
-                .and_then(|cmd| sanitized_command_line(cmd).ok())
+                .and_then(|cmd| sanitized_command_line_with_roots(cmd, &roots).ok())
                 .filter(|cmd| !cmd.is_empty());
+        } else if item.contains_key("commandActions") {
+            next.location = None;
+            next.explore = None;
+            next.display_command = None;
         }
         if item.contains_key("cwd") {
             next.cwd = command_cwd(item, mapper);
