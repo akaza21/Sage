@@ -322,28 +322,38 @@ fn u1_every_supported_mermaid_type_rasterizes_and_exports_valid_svg(cx: &mut gpu
             assert!(raster.byte_size > 0, "{kind} (dark={dark}) empty raster");
             let exported = prepare_export_svg(src, false, dark)
                 .unwrap_or_else(|e| panic!("{kind} (dark={dark}) export failed: {e}"));
-            if kind == "sequence" {
-                let xml = std::str::from_utf8(&exported).expect("sequence utf-8");
+            if kind == "sequence" || kind == "flowchart" {
+                let xml = std::str::from_utf8(&exported).expect("diagram utf-8");
+                let theme_hex = diagram_theme_hex(dark);
                 assert!(
-                    xml.contains("sequenceLabelBg")
-                        && !xml.contains("edgeLabelBg sequenceEdgeLabel")
-                        && !xml.contains("edgeLabelBg sequenceEndpointLabel"),
-                    "X4: sequence message labels must use borderless sequenceLabelBg, not bordered edgeLabelBg"
+                    xml.contains(&format!(
+                        ".node text,.actor text,text.actor{{fill:{};font-weight:500;}}",
+                        theme_hex.text
+                    )),
+                    "D1(b): node/actor text must use foreground token {} in dark={dark}",
+                    theme_hex.text
+                );
+                assert!(
+                    xml.contains(&format!(
+                        ".edgeLabel text,.messageText{{fill:{};font-weight:500;}}",
+                        theme_hex.edge
+                    )),
+                    "D1(b): edge/message label text must use foreground-muted token {} in dark={dark}",
+                    theme_hex.edge
+                );
+                assert!(
+                    xml.contains("stroke:none;stroke-width:0;"),
+                    "D1(b): edge/message label backgrounds must have no box border"
                 );
                 for rect in xml.split("<rect ").skip(1) {
                     let tag = rect.split("/>").next().unwrap_or("");
-                    if tag.contains("sequenceEdgeLabel") || tag.contains("sequenceEndpointLabel") {
+                    if tag.contains("data-label-kind=") {
                         assert!(
                             tag.contains("stroke=\"none\"") && !tag.contains("stroke-width="),
-                            "X4: sequence message rect must have no visible stroke, got: {tag}"
+                            "D1(b): label background rect must have no visible stroke, got: {tag}"
                         );
                     }
                 }
-                let expected_fg = diagram_theme_hex(dark).text;
-                assert!(
-                    xml.contains(&format!(".edgeLabel text{{fill:{expected_fg};}}")),
-                    "X4: sequence/edge label text must use foreground token {expected_fg}"
-                );
             }
             if kind == "c4" {
                 let xml = std::str::from_utf8(&exported).expect("c4 utf-8");
@@ -360,23 +370,27 @@ fn u1_every_supported_mermaid_type_rasterizes_and_exports_valid_svg(cx: &mut gpu
         }
     }
 
-    // X4: transform-nested edge label pills must stay upgraded even when no root label is hoisted.
+    // D1(b): transform-nested edge label pills stay upgraded with unified borderless knock-out.
     let tf_svg = "<svg><g transform=\"translate(10,10)\"><rect data-label-kind=\"center\" fill-opacity=\"0.00\" stroke-opacity=\"0.00\" rx=\"2\" ry=\"2\"/></g></svg>";
     let tf_out = sage_gpui::mermaid::normalize::hoist_edge_labels_above_nodes(tf_svg);
     assert!(
-        tf_out.contains("edgeLabelBg") && tf_out.contains("fill-opacity=\"0.96\""),
-        "X4: transform-group pill upgrade must not be discarded when hoisted is empty: {tf_out}"
+        tf_out.contains("edgeLabelBg")
+            && tf_out.contains("fill-opacity=\"0.98\"")
+            && tf_out.contains("stroke=\"none\""),
+        "D1(b): transform-group label upgrade must stay borderless when hoisted is empty: {tf_out}"
     );
 
-    // L3: every fixture (flowchart, 8-participant sequence, wide, tall) auto-fits inside the
-    // column width with no horizontal overflow, exact displayed_w * scale raster width, and
-    // placeholder height == live height (disp_h + 26px hover gutter); lightbox fits crisply.
+    // D1(a)/(c)/(e): every fixture renders at natural 1.0 scale (font-size >= 13px), raster width
+    // == displayed width * scale, narrow diagrams center without hscroll, wide diagrams scroll
+    // horizontally via axis_locked_hscroll_box with NO hint element, and placeholder == live height.
     let wide_seq = "sequenceDiagram\n  participant A\n  participant B\n  participant C\n  participant D\n  participant E\n  participant F\n  participant G\n  participant H\n  A->>B: Submit prompt\n  B->>C: Route turn\n  C->>D: Spawn harness\n  D->>E: Stream delta\n  E->>F: Persist store\n  F->>G: Notify UI\n  G->>H: Render frame\n";
     let tall_flow = "flowchart TD\n  A-->B\n  B-->C\n  C-->D\n  D-->E\n  E-->F\n  F-->G\n  G-->H\n  H-->I\n  I-->J\n";
+    let short_lr = "flowchart LR\n  A[In] --> B[Out]\n";
     for (name, src) in [
         ("flowchart", samples[0].1),
         ("wide_seq", wide_seq),
         ("tall_flow", tall_flow),
+        ("short_lr", short_lr),
     ] {
         let inline_spec = DiagramRasterSpec {
             max_display_w: 680.0,
@@ -384,34 +398,49 @@ fn u1_every_supported_mermaid_type_rasterizes_and_exports_valid_svg(cx: &mut gpu
             scale_factor: 1.5,
         };
         let r = rasterize_diagram_for_inline(src, false, true, inline_spec, &renderer)
-            .unwrap_or_else(|e| panic!("L3 {name} inline raster: {e}"));
-        let (disp_w, disp_h) = sage_gpui::mermaid::compute_inline_display_size(
-            r.width,
-            r.height,
-            inline_spec.max_display_w,
-            inline_spec.max_display_h,
-        );
+            .unwrap_or_else(|e| panic!("D1 {name} inline raster: {e}"));
+        let (disp_w, disp_h) = sage_gpui::mermaid::compute_inline_display_size(r.width, r.height);
         assert!(
-            disp_w <= inline_spec.max_display_w + 0.5 && disp_h <= inline_spec.max_display_h + 0.5,
-            "L3 {name}: inline size ({disp_w}x{disp_h}) must fit within column/height cap"
+            (disp_w - r.width).abs() < 0.5 && (disp_h - r.height).abs() < 0.5,
+            "D1(a) {name}: must render at natural 1.0 scale ({}x{} vs {}x{})",
+            disp_w,
+            disp_h,
+            r.width,
+            r.height
+        );
+        let exported_svg = prepare_export_svg(src, false, true).expect("svg for font check");
+        let svg_txt = std::str::from_utf8(&exported_svg).expect("utf-8");
+        assert!(
+            svg_txt.contains("font-size:14") || svg_txt.contains("font-size=\"14"),
+            "D1(a) {name}: natural diagram font must be >= 13px (14px)"
         );
         let want_px_w = (disp_w * inline_spec.scale_factor).max(64.0).round() as i32;
         assert!(
             (r.render_image.size(0).width.0 - want_px_w).abs() <= 2,
-            "L3 {name}: inline raster width {} must equal displayed_w * scale ({want_px_w})",
+            "D1(c) {name}: inline raster width {} must equal displayed_w * scale ({want_px_w})",
             r.render_image.size(0).width.0
         );
         let ph_h = sage_gpui::mermaid::inline_placeholder_height(
-            r.width,
             r.height,
-            inline_spec.max_display_w,
             inline_spec.max_display_h,
             true,
         );
         assert!(
             (ph_h - (disp_h + 26.0)).abs() < 0.5,
-            "L3 {name}: placeholder height mismatch"
+            "D1 {name}: placeholder height mismatch"
         );
+        if name == "wide_seq" {
+            assert!(
+                disp_w > inline_spec.max_display_w,
+                "D1(a): 8-participant sequence ({disp_w}px) must stay wider than 680px column (no shrink)"
+            );
+        }
+        if name == "short_lr" {
+            assert!(
+                disp_w <= inline_spec.max_display_w && ph_h < 120.0,
+                "D1/W3: short LR diagram ({disp_w}x{ph_h}px) stays narrow/centered without 120px floor"
+            );
+        }
     }
     let lb_spec = sage_gpui::mermaid::LightboxRasterSpec {
         stage_w: 1056.0,

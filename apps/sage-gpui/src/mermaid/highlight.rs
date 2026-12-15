@@ -12,7 +12,7 @@ use gpui::{
     prelude::FluentBuilder as _, px, uniform_list,
 };
 use gpui_component::highlighter::{HighlightTheme, SyntaxHighlighter};
-use gpui_component::scroll::Scrollbar;
+use gpui_component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_component::{Rope, h_flex};
 
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
@@ -193,7 +193,7 @@ impl RenderOnce for AxisLockedHScroll {
                     })
                     .child(self.content),
             )
-            .child(Scrollbar::horizontal(&sh))
+            .child(Scrollbar::horizontal(&sh).mode(ScrollbarMode::Always))
     }
 }
 

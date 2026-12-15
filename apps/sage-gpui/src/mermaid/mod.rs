@@ -9,6 +9,7 @@ pub mod export;
 pub mod highlight;
 mod markdown;
 pub mod normalize;
+mod raster;
 mod sanitize;
 mod svg_safe;
 mod svg_theme;
@@ -31,12 +32,12 @@ pub(crate) use canvas_menu::{
     DiagramActionsMenuSpec, DiagramDownloadKind, render_diagram_actions_menu,
 };
 pub use card::{
-    CachedDiagram, DiagramCache, DiagramCacheKey, DiagramEntryState, DiagramRasterSpec,
-    MAX_CACHE_BYTES, diagram_cache_bytes, make_diagram_cache_key, rasterize_diagram_for_inline,
+    DiagramCache, DiagramCacheKey, DiagramEntryState, MAX_CACHE_BYTES, diagram_cache_bytes,
+    make_diagram_cache_key,
 };
 pub use export::{
     encode_bgra_png, export_diagram_png, export_diagram_png_from_source, export_diagram_svg,
-    prepare_export_svg, rasterize_diagram_for_lightbox, rasterize_diagram_for_lightbox_view,
+    prepare_export_svg,
 };
 pub use markdown::{
     SegmentedFindCtx, has_mermaid_blocks, may_contain_diagram, render_markdown_with_mermaid,
@@ -48,6 +49,10 @@ pub use normalize::{
     compute_inline_display_size, compute_inline_raster_size, compute_lightbox_raster_size,
     compute_lightbox_raster_size_for_view, diagram_theme_hex, inject_mermaid_theme_css,
     inline_placeholder_height, normalize_mermaid_source, strip_edge_label_quotes,
+};
+pub use raster::{
+    CachedDiagram, DiagramRasterSpec, rasterize_diagram_for_inline, rasterize_diagram_for_lightbox,
+    rasterize_diagram_for_lightbox_view,
 };
 pub use sanitize::{contains_local_or_unc_path, contains_unsafe_uri_or_path};
 #[cfg(test)]
@@ -118,7 +123,7 @@ fn sage_mermaid_theme(dark: bool) -> Theme {
     let hex = diagram_theme_hex(dark);
     let mut t = if dark { Theme::dark() } else { Theme::modern() };
     t.font_family = DIAGRAM_FONT.to_owned();
-    t.font_size = 13.5;
+    t.font_size = 14.0;
     t.background = normalize::DIAGRAM_CANVAS_BG.into();
     set_all(
         &mut [&mut t.edge_label_background, &mut t.pie_stroke_color],
@@ -186,7 +191,11 @@ fn sage_mermaid_theme(dark: bool) -> Theme {
 }
 
 fn sage_layout_config() -> LayoutConfig {
-    let mut cfg = LayoutConfig::default();
+    let mut cfg = LayoutConfig {
+        node_padding_x: 34.0,
+        node_padding_y: 18.0,
+        ..Default::default()
+    };
     cfg.pie.use_max_width = false;
     cfg.mindmap.use_max_width = false;
     cfg.gitgraph.use_max_width = false;

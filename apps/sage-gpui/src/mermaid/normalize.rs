@@ -3,17 +3,18 @@
 
 use mermaid_rs_renderer::Graph;
 
-use super::svg_safe::MAX_DISPLAY_H;
+use super::svg_safe::{MAX_DISPLAY_H, MAX_SVG_DIMENSION};
 pub use super::svg_theme::{
     DIAGRAM_CANVAS_BG, DiagramThemeHex, diagram_theme_hex, hoist_edge_labels_above_nodes,
     inject_mermaid_theme_css,
 };
 use super::zoom_pan::{MAX_ZOOM, MIN_ZOOM};
 
-pub const MAX_INLINE_RASTER_EDGE: f32 = 2400.0;
-pub const MAX_INLINE_RASTER_PIXELS: f32 = 1_600_000.0;
+pub const MAX_INLINE_RASTER_EDGE: f32 = 4096.0;
+pub const MAX_INLINE_RASTER_PIXELS: f32 = 4_000_000.0;
 pub const MAX_LIGHTBOX_RASTER_EDGE: f32 = 4096.0;
 pub const MAX_LIGHTBOX_RASTER_PIXELS: f32 = 8_000_000.0;
+pub const HOVER_GUTTER_H: f32 = 26.0;
 const LIGHTBOX_BASE_MAX_W: f32 = 1400.0;
 const LIGHTBOX_BASE_MAX_H: f32 = 900.0;
 
@@ -65,51 +66,33 @@ pub fn clamp_lightbox_base(intrinsic_w: f32, intrinsic_h: f32) -> (f32, f32) {
     ((w * scale).max(1.0), (h * scale).max(1.0))
 }
 
-/// Computes inline CSS display dimensions `(disp_w, disp_h)` that always auto-fit inside the chat
-/// column width and height cap without horizontal scrolling or upscaling (`L3`).
-pub fn compute_inline_display_size(
-    intrinsic_w: f32,
-    intrinsic_h: f32,
-    max_display_w: f32,
-    max_display_h: f32,
-) -> (f32, f32) {
-    let (w, h) = (intrinsic_w.max(1.0), intrinsic_h.max(1.0));
-    let cap_w = max_display_w.clamp(160.0, 960.0);
-    let cap_h = max_display_h.clamp(120.0, MAX_DISPLAY_H);
-    let fit = (cap_w / w).min(cap_h / h).min(1.0);
-    ((w * fit).max(1.0), (h * fit).max(1.0))
+/// Computes inline CSS display dimensions `(disp_w, disp_h)` at natural 1.0 scale (never
+/// shrinking below 1.0 and never upscaling, matching ChatGPT diagrams) (`D1`).
+pub fn compute_inline_display_size(intrinsic_w: f32, intrinsic_h: f32) -> (f32, f32) {
+    (
+        intrinsic_w.clamp(1.0, MAX_SVG_DIMENSION),
+        intrinsic_h.clamp(1.0, MAX_SVG_DIMENSION),
+    )
 }
 
 /// Returns the exact off-viewport placeholder height matching the live rendered body plus the
-/// in-flow hover gutter (`26px`) so scrolling across the prefetch edge never jumps (`L3`).
-pub fn inline_placeholder_height(
-    intrinsic_w: f32,
-    intrinsic_h: f32,
-    card_w: f32,
-    max_display_h: f32,
-    frameless: bool,
-) -> f32 {
-    const HOVER_GUTTER_H: f32 = 26.0;
+/// in-flow hover gutter (`26px`) so scrolling across the prefetch edge never jumps (`D1`).
+pub fn inline_placeholder_height(intrinsic_h: f32, max_display_h: f32, frameless: bool) -> f32 {
     if frameless {
-        let (_, disp_h) =
-            compute_inline_display_size(intrinsic_w, intrinsic_h, card_w, max_display_h);
-        disp_h + HOVER_GUTTER_H
+        intrinsic_h.clamp(1.0, MAX_SVG_DIMENSION) + HOVER_GUTTER_H
     } else {
         max_display_h.clamp(200.0, MAX_DISPLAY_H) + HOVER_GUTTER_H
     }
 }
 
-/// Computes inline raster pixel dimensions from the diagram's fitted displayed CSS size
-/// multiplied by the window scale factor (`L3`).
+/// Computes inline raster pixel dimensions from the diagram's natural displayed CSS size
+/// multiplied by the window scale factor (`D1`).
 pub fn compute_inline_raster_size(
     intrinsic_w: f32,
     intrinsic_h: f32,
-    max_display_w: f32,
-    max_display_h: f32,
     scale_factor: f32,
 ) -> (i32, i32) {
-    let (disp_w, disp_h) =
-        compute_inline_display_size(intrinsic_w, intrinsic_h, max_display_w, max_display_h);
+    let (disp_w, disp_h) = compute_inline_display_size(intrinsic_w, intrinsic_h);
     let scale = scale_factor.clamp(1.0, 2.5);
     clamp_raster_pixels(
         (disp_w * scale).max(64.0),

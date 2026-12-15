@@ -7,10 +7,9 @@ use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use gpui::{App, ClipboardItem, Entity, RenderImage, SvgRenderer};
+use gpui::{App, ClipboardItem, Entity, RenderImage};
 
-use super::svg_safe::rasterize_svg_for_display;
-use super::{render_mermaid_svg, render_svg_diagram};
+pub(super) use super::raster::{CachedDiagram, DiagramRasterSpec, rasterize_diagram_for_inline};
 use crate::state::WorkbenchState;
 
 const CACHE_CAP: usize = 24;
@@ -21,15 +20,6 @@ pub const MAX_CACHE_BYTES: usize = 32 * 1024 * 1024;
 /// quantized display width, and DPI scale (`V6`).
 pub type DiagramCacheKey = (u64, usize, bool, bool, u32, u16, u8);
 type Dropped = Vec<Arc<RenderImage>>;
-
-#[derive(Clone)]
-pub struct CachedDiagram {
-    pub render_image: Arc<RenderImage>,
-    pub width: f32,
-    pub height: f32,
-    pub byte_size: usize,
-    pub kind: &'static str,
-}
 
 #[derive(Clone)]
 pub enum DiagramEntryState {
@@ -228,6 +218,21 @@ impl DiagramCache {
         dropped
     }
 
+    fn fallback_same_content(&self, key: DiagramCacheKey) -> Option<DiagramEntryState> {
+        self.entries.iter().rev().find_map(|e| {
+            let same_content = e.0.0 == key.0
+                && e.0.1 == key.1
+                && e.0.2 == key.2
+                && e.0.3 == key.3
+                && e.0.4 == key.4;
+            if same_content && let DiagramEntryState::Ready(Ok(ref d)) = e.2 {
+                Some(DiagramEntryState::Ready(Ok(d.clone())))
+            } else {
+                None
+            }
+        })
+    }
+
     pub fn lookup_or_pend(
         &mut self,
         key: DiagramCacheKey,
@@ -240,7 +245,14 @@ impl DiagramCache {
             entry.1 = gen_id;
             let res = entry.2.clone();
             self.entries.push_back(entry);
-            return (sched, res, false, Vec::new());
+            // Keep showing the previous-width raster on every render while the resized key is
+            // still Pending so hover/streaming notifies never flash "Rendering diagram..." (`W3`).
+            let shown = if matches!(res, DiagramEntryState::Pending) {
+                self.fallback_same_content(key).unwrap_or(res)
+            } else {
+                res
+            };
+            return (sched, shown, false, Vec::new());
         }
         let dropped = self.evict_prior(gen_id, CACHE_CAP.saturating_sub(1), self.max_bytes);
         if let Some(&(deferred_gen, last_size)) = self.deferred.get(&key) {
@@ -260,20 +272,7 @@ impl DiagramCache {
             }
             self.deferred.remove(&key);
         }
-        // Keep the previous-width raster visible while a resized width bucket re-renders so
-        // resizing the window never flashes back to a loading placeholder (`L3`).
-        let fallback_same_diagram = self.entries.iter().rev().find_map(|e| {
-            let same_content = e.0.0 == key.0
-                && e.0.1 == key.1
-                && e.0.2 == key.2
-                && e.0.3 == key.3
-                && e.0.4 == key.4;
-            if same_content && let DiagramEntryState::Ready(Ok(ref d)) = e.2 {
-                Some(DiagramEntryState::Ready(Ok(d.clone())))
-            } else {
-                None
-            }
-        });
+        let fallback_same_diagram = self.fallback_same_content(key);
         if self.entries.len() < MAX_FRAME_CACHE_CAP {
             self.entries
                 .push_back(CachedEntry(key, gen_id, DiagramEntryState::Pending));
@@ -326,14 +325,6 @@ pub(super) fn retry_cached_diagram(
     drop_all(dropped, cx);
 }
 
-/// Display sizing parameters for inline diagram rasterization.
-#[derive(Debug, Clone, Copy)]
-pub struct DiagramRasterSpec {
-    pub max_display_w: f32,
-    pub max_display_h: f32,
-    pub scale_factor: f32,
-}
-
 pub(super) fn cached_diagram(
     src: &str,
     dark: bool,
@@ -374,37 +365,6 @@ pub(super) fn cached_diagram(
         .detach();
     }
     result
-}
-
-/// Renders and rasterizes a Mermaid or raw SVG diagram at inline display resolution.
-pub fn rasterize_diagram_for_inline(
-    src: &str,
-    raw: bool,
-    dark: bool,
-    spec: DiagramRasterSpec,
-    svg: &SvgRenderer,
-) -> Result<CachedDiagram, String> {
-    let d = if raw {
-        render_svg_diagram(src)?
-    } else {
-        render_mermaid_svg(src, dark)?
-    };
-    let (render_image, byte_size) = rasterize_svg_for_display(
-        &d.svg,
-        d.width,
-        d.height,
-        spec.max_display_w,
-        spec.max_display_h,
-        spec.scale_factor,
-        svg,
-    )?;
-    Ok(CachedDiagram {
-        render_image,
-        width: d.width,
-        height: d.height,
-        byte_size,
-        kind: d.kind,
-    })
 }
 
 pub(crate) fn copy_toast(

@@ -328,13 +328,10 @@ pub(super) fn rasterize_svg_for_display(
     svg: &[u8],
     width: f32,
     height: f32,
-    max_display_w: f32,
-    max_display_h: f32,
     scale_factor: f32,
     svg_renderer: &SvgRenderer,
 ) -> Result<(Arc<RenderImage>, usize), String> {
-    let (px_w, px_h) =
-        compute_inline_raster_size(width, height, max_display_w, max_display_h, scale_factor);
+    let (px_w, px_h) = compute_inline_raster_size(width, height, scale_factor);
     rasterize_svg_at_size(svg, px_w, px_h, svg_renderer)
 }
 

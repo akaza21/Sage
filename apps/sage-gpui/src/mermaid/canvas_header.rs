@@ -14,13 +14,13 @@ use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
 
 use super::card::{DiagramEntryState, DiagramRasterSpec, retry_cached_diagram};
 use super::highlight::{HighlightedLine, highlight_code_lines, render_highlighted_code_list};
+pub(super) use super::normalize::HOVER_GUTTER_H;
 use crate::popover::{BoundsCell, PopoverDismissRegistry, bounds_tracker};
 use crate::state::{LightboxImageItem, WorkbenchState};
 use crate::theme::SagePalette;
 
 const INLINE_CANVAS_H: f32 = 380.0;
 const ARTIFACT_CANVAS_H: f32 = 480.0;
-pub(super) const HOVER_GUTTER_H: f32 = 26.0;
 
 /// Active presentation mode for `DiagramCanvas`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -98,7 +98,9 @@ pub struct DiagramCanvasState {
     pub more_btn_bounds: BoundsCell,
     pub was_visible: Rc<Cell<bool>>,
     pub settled_width_px: Rc<Cell<Option<f32>>>,
+    pub pending_width_px: Rc<Cell<Option<f32>>>,
     pub width_debounce_gen: Rc<Cell<u64>>,
+    pub(super) width_debounce_task: Option<gpui::Task<()>>,
     pub last_height_px: f32,
     pub(super) cached_source: Option<(u64, bool, Arc<Vec<HighlightedLine>>, usize)>,
 }
@@ -112,10 +114,39 @@ impl Default for DiagramCanvasState {
             more_btn_bounds: Rc::new(Cell::new(None)),
             was_visible: Rc::new(Cell::new(false)),
             settled_width_px: Rc::new(Cell::new(None)),
+            pending_width_px: Rc::new(Cell::new(None)),
             width_debounce_gen: Rc::new(Cell::new(0)),
+            width_debounce_task: None,
             last_height_px: 220.0,
             cached_source: None,
         }
+    }
+}
+
+impl DiagramCanvasState {
+    pub(super) fn schedule_width_debounce(
+        &mut self,
+        target_w: f32,
+        next_gen: u64,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let gen_ref = self.width_debounce_gen.clone();
+        let sw_ref = self.settled_width_px.clone();
+        let pw_ref = self.pending_width_px.clone();
+        self.width_debounce_task = Some(cx.spawn(async move |weak, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(100))
+                .await;
+            if gen_ref.get() != next_gen {
+                return;
+            }
+            sw_ref.set(Some(target_w));
+            pw_ref.set(None);
+            let _ = weak.update(cx, |s, cx| {
+                s.width_debounce_task = None;
+                cx.notify();
+            });
+        }));
     }
 }
 

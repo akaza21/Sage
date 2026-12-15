@@ -5,13 +5,19 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, Entity, InteractiveElement as _, IntoElement, MouseButton,
-    MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels, ScrollEvent, SharedString,
-    Styled as _, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Bounds, Entity, ImageSource, InteractiveElement as _, IntoElement,
+    MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, ParentElement as _, Pixels,
+    ScrollEvent, SharedString, Styled as _, StyledImage as _, div, img,
+    prelude::FluentBuilder as _, px,
 };
 
+use super::normalize::compute_diagram_display_layout;
+use super::raster::CachedDiagram;
+use super::svg_safe::MAX_DISPLAY_H;
 use super::zoom_pan::{ZoomPanState, render_zoom_controls, scroll_event_zoom_lines};
 use crate::theme::SagePalette;
+
+const STAGE_FIT_PAD_PX: f32 = 12.0;
 
 /// Window-scoped zoom/pan state plus measured viewport bounds for one interactive stage.
 pub struct ZoomStageState {
@@ -278,4 +284,60 @@ pub fn render_zoom_stage(
         .when_some(overlay, |d, ov| d.child(ov));
 
     stage.into_any_element()
+}
+
+/// Renders a framed interactive zoom/pan stage for an Artifact-pane diagram entry.
+pub(super) fn render_diagram_zoom_stage(
+    id: &str,
+    canvas_h: f32,
+    entry: CachedDiagram,
+    stage_state: &Entity<ZoomStageState>,
+    p: SagePalette,
+    cx: &App,
+) -> AnyElement {
+    let (vp, measured) = {
+        let st = stage_state.read(cx);
+        (st.viewport, st.bounds.get())
+    };
+    let (w, h) = (entry.width.max(1.0), entry.height.max(1.0));
+    let stage_h = canvas_h.clamp(200.0, MAX_DISPLAY_H);
+    let (avail_w, avail_h) = measured
+        .map(|b| {
+            (
+                (f32::from(b.size.width) - STAGE_FIT_PAD_PX * 2.0).max(160.0),
+                (f32::from(b.size.height) - STAGE_FIT_PAD_PX * 2.0).max(96.0),
+            )
+        })
+        .unwrap_or((480.0, (stage_h - STAGE_FIT_PAD_PX * 2.0).max(96.0)));
+    let layout = compute_diagram_display_layout(w, h, avail_w, avail_h, vp.fit_mode, vp.zoom);
+    let pic = if vp.fit_mode && !layout.overflows_viewport {
+        img(ImageSource::Render(entry.render_image))
+            .size_full()
+            .max_w(px(layout.display_width))
+            .max_h(px(layout.display_height))
+            .object_fit(ObjectFit::Contain)
+            .into_any_element()
+    } else {
+        img(ImageSource::Render(entry.render_image))
+            .w(px(layout.display_width))
+            .h(px(layout.display_height))
+            .flex_shrink_0()
+            .object_fit(ObjectFit::Contain)
+            .into_any_element()
+    };
+    render_zoom_stage(
+        ZoomStageOptions {
+            id: id.to_owned(),
+            fixed_height_px: Some(stage_h),
+            base_size: (layout.base_width, layout.base_height),
+            default_viewport: (avail_w + STAGE_FIT_PAD_PX * 2.0, stage_h),
+            show_floating_controls: true,
+            fit_padding_px: STAGE_FIT_PAD_PX,
+        },
+        stage_state,
+        pic,
+        None,
+        p,
+        cx,
+    )
 }

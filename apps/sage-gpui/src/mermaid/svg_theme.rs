@@ -124,31 +124,32 @@ fn strip_svg_attr(tag: &str, attr: &str) -> String {
 }
 
 fn upgrade_label_rect(elem: &str) -> String {
-    let is_sequence = elem.contains("sequenceEdgeLabel") || elem.contains("sequenceEndpointLabel");
-    if is_sequence {
-        let no_stroke = strip_svg_attr(
-            &strip_svg_attr(&strip_svg_attr(elem, "stroke"), "stroke-opacity"),
-            "stroke-width",
-        );
-        let no_fill_op = strip_svg_attr(&no_stroke, "fill-opacity");
-        merge_svg_class(&no_fill_op, "sequenceLabelBg").replacen(
-            "/>",
-            " fill-opacity=\"0.96\" stroke=\"none\"/>",
-            1,
-        )
-    } else {
-        merge_svg_class(elem, "edgeLabelBg")
-            .replace("fill-opacity=\"0.00\"", "fill-opacity=\"0.96\"")
-            .replace("stroke-opacity=\"0.00\"", "stroke-opacity=\"0.45\"")
-            .replace("rx=\"2\" ry=\"2\"", "rx=\"4\" ry=\"4\"")
+    let no_stroke = strip_svg_attr(
+        &strip_svg_attr(&strip_svg_attr(elem, "stroke"), "stroke-opacity"),
+        "stroke-width",
+    );
+    let no_fill_op = strip_svg_attr(&no_stroke, "fill-opacity");
+    merge_svg_class(&no_fill_op, "edgeLabelBg").replacen(
+        "/>",
+        " fill-opacity=\"0.98\" stroke=\"none\"/>",
+        1,
+    )
+}
+
+fn round_box_rect(elem: &str) -> String {
+    let is_box = elem.contains("actor") || !elem.contains("data-label-kind=");
+    if !is_box {
+        return elem.to_owned();
     }
+    let cleaned = strip_svg_attr(&strip_svg_attr(elem, "rx"), "ry");
+    cleaned.replacen("/>", " rx=\"8\" ry=\"8\"/>", 1)
 }
 
 /// Moves root-level edge-label background pills (`<rect ... data-label-kind=...>`) and
 /// `<g class="edgeLabel">` groups to the end of the root `<svg>` so edge labels always paint on
-/// top of both edges and nodes. Sequence message labels get a borderless background knock-out
-/// (`sequenceLabelBg`, `stroke="none"`) instead of a flowchart pill border (`X4`). Labels inside
-/// a `<g transform=...>` are upgraded in place and preserved even when no root label is hoisted.
+/// top of both edges and nodes with a unified borderless page-background knock-out (`D1`).
+/// Labels inside a `<g transform=...>` are upgraded in place and preserved even when no root label
+/// is hoisted.
 pub fn hoist_edge_labels_above_nodes(svg: &str) -> String {
     let Some(close_svg) = svg.rfind("</svg>") else {
         return svg.to_owned();
@@ -210,6 +211,12 @@ pub fn hoist_edge_labels_above_nodes(svg: &str) -> String {
                 } else {
                     kept.push_str(&upgraded);
                 }
+                i += end_rel + 2;
+                continue;
+            }
+            if elem.contains("class=\"actor") || elem.contains("basic label-container") {
+                kept.push_str(&round_box_rect(elem));
+                modified = true;
                 i += end_rel + 2;
                 continue;
             }
@@ -313,16 +320,16 @@ fn replace_mermaid_image_tags(svg: &str, fg_hex: &str) -> String {
 pub fn inject_mermaid_theme_css(svg: &str, dark: bool) -> String {
     let t = diagram_theme_hex(dark);
     let css = format!(
-        "<style>.node rect,.node polygon,.node circle,.node ellipse{{fill:{};stroke:{};stroke-width:1.1px;}}.node text{{fill:{};}}.cluster rect{{fill:{};stroke:{};stroke-width:1px;}}.edgePath,.flowchart-link{{stroke:{};stroke-width:1.1px;}}.edgeLabel text{{fill:{};}}.edgeLabel rect,.edgeLabelBg{{fill:{};stroke:{};stroke-width:1px;}}.sequenceLabelBg{{fill:{};stroke:none;stroke-width:0;}}</style>",
+        "<style>.node rect,.node polygon,.node circle,.node ellipse,rect.actor,.actor-box{{fill:{};stroke:{};stroke-width:1px;}}.node text,.actor text,text.actor{{fill:{};font-weight:500;}}.cluster rect{{fill:{};stroke:{};stroke-width:1px;}}.edgePath,.flowchart-link,.messageLine0,.messageLine1,.actor-line{{stroke:{};stroke-width:1px;}}marker path,marker polygon{{fill:{};stroke:{};}}.edgeLabel text,.messageText{{fill:{};font-weight:500;}}.edgeLabel rect,.edgeLabelBg{{fill:{};stroke:none;stroke-width:0;}}</style>",
         t.node_fill,
         t.node_border,
         t.text,
         t.cluster,
         t.node_border,
         t.edge,
-        t.text,
-        t.edge_label_bg,
-        t.node_border,
+        t.edge,
+        t.edge,
+        t.edge,
         t.edge_label_bg,
     );
     let Some(gt) = svg.find('>') else {

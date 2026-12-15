@@ -246,7 +246,7 @@ fn html_artifact_sandbox_blocks_forms_navigation_popups_outbound_and_webrtc(
     cx: &mut gpui::TestAppContext,
 ) {
     use gpui::AppContext as _;
-    use std::net::{SocketAddr, TcpListener};
+    use std::net::TcpListener;
     use std::time::Duration;
 
     // 1. Meta refresh neutralization + CSP injection + iframe/object stripping.
@@ -308,17 +308,38 @@ fn html_artifact_sandbox_blocks_forms_navigation_popups_outbound_and_webrtc(
         );
     }
 
-    // 3. Y1 network boundary + CDP Fetch.requestPaused gate: dead proxy (127.0.0.1:9) refuses TCP,
-    //    real local listener receives 0 accepts, and IP literal / loopback / ::1 / hostnames are blocked.
+    // 3. Y1 network boundary + CDP Fetch.requestPaused gate: verify a real local TCP listener
+    //    CAN be reached by a direct control connection (proving the counter is non-vacuous), then
+    //    assert the sandbox blocks IP literals / loopback / ::1 / hostnames and leaves accepts unchanged.
     let probe = TcpListener::bind("127.0.0.1:0").expect("bind loopback probe");
+    let probe_addr = probe.local_addr().unwrap();
+    let probe_port = probe_addr.port();
     probe.set_nonblocking(true).expect("nonblocking probe");
-    let probe_port = probe.local_addr().unwrap().port();
-    assert!(
-        TcpStream::connect_timeout(
-            &"127.0.0.1:9".parse::<SocketAddr>().unwrap(),
-            Duration::from_millis(150)
-        )
-        .is_err()
+    let accepts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let stop_probe = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (acc_bg, stop_bg) = (accepts.clone(), stop_probe.clone());
+    let probe_thread = std::thread::spawn(move || {
+        while !stop_bg.load(std::sync::atomic::Ordering::Relaxed) {
+            if let Ok((stream, _)) = probe.accept() {
+                acc_bg.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                drop(stream);
+            } else {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+    });
+    let _ctrl = TcpStream::connect_timeout(&probe_addr, Duration::from_millis(250))
+        .expect("Y1 control: direct TCP connect to local probe must succeed");
+    let deadline = std::time::Instant::now() + Duration::from_millis(500);
+    while accepts.load(std::sync::atomic::Ordering::SeqCst) == 0
+        && std::time::Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        accepts.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "Y1 control: probe listener must count the direct connection"
     );
 
     let cfg = ArtifactSandboxConfig {
@@ -413,7 +434,8 @@ fn html_artifact_sandbox_blocks_forms_navigation_popups_outbound_and_webrtc(
     pane.read_with(vcx, |p, _| assert!(p.is_artifact_sandbox()));
     vcx.update(|w, cx| {
         pane.update(cx, |p, cx| {
-            p.load_url("https://evil.example/exfil".into(), w, cx)
+            p.load_url(format!("http://127.0.0.1:{probe_port}/exfil"), w, cx);
+            p.load_url("https://evil.example/exfil".into(), w, cx);
         })
     });
     vcx.run_until_parked();
@@ -421,10 +443,13 @@ fn html_artifact_sandbox_blocks_forms_navigation_popups_outbound_and_webrtc(
         t.message
             .contains("Navigation blocked in sandboxed preview")
     })));
-    assert!(
-        probe.accept().is_err(),
-        "Y1: local listener must receive 0 connections"
+    assert_eq!(
+        accepts.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "Y1: sandboxed BrowserPane must add 0 connections beyond the direct control"
     );
+    stop_probe.store(true, std::sync::atomic::Ordering::Relaxed);
+    let _ = probe_thread.join();
     drop(srv);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -495,6 +520,20 @@ fn diagram_cache_renders_six_large_diagrams_within_budget_and_recovers_after_evi
         assert!(full_cache.total_bytes() <= MAX_CACHE_BYTES);
         let _ = full_cache.advance_frame();
     }
+    // W3: resizing to a new width bucket keeps serving the previous-width raster across
+    // repeated renders while Pending (never flashing "Rendering diagram...") and spawns once.
+    let resized_key = make_diagram_cache_key(&sources[0], true, false, 520.0, spec.scale_factor);
+    let (_, st_r1, spawn_r1, _) = full_cache.lookup_or_pend(resized_key);
+    let (_, st_r2, spawn_r2, _) = full_cache.lookup_or_pend(resized_key);
+    assert!(
+        spawn_r1 && !spawn_r2,
+        "W3: resized width must spawn once while Pending"
+    );
+    assert!(
+        matches!(st_r1, DiagramEntryState::Ready(Ok(_)))
+            && matches!(st_r2, DiagramEntryState::Ready(Ok(_))),
+        "W3: repeated renders while Pending must keep showing scaled previous raster, never Pending"
+    );
 
     // 3. Tight budget refusal is NEVER cached as Ready(Err); diagram renders once off-screen memory frees.
     let tight_budget = rendered[0].byte_size + rendered[1].byte_size + 64;
@@ -762,6 +801,165 @@ fn diagram_cache_renders_six_large_diagrams_within_budget_and_recovers_after_evi
     assert!(
         x_shift < x_horiz - 10.0 && v_h.offset().y == v_before_shift,
         "L2 Shift+wheel"
+    );
+    // W2: chat_text_view_style() locks assistant Markdown code blocks to horizontal axis so a
+    // vertical wheel over a wide fenced code block scrolls the transcript without sideways pan.
+    let style = sage_gpui::agent::chat_text_view_style();
+    assert_eq!(style.code_block.restrict_scroll_to_axis, Some(true));
+    struct MdCodeHost {
+        v: gpui::ScrollHandle,
+        tv: gpui::Entity<gpui_component::text::TextViewState>,
+    }
+    impl gpui::Render for MdCodeHost {
+        fn render(
+            &mut self,
+            _window: &mut gpui::Window,
+            _cx: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            use gpui::{
+                InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _,
+                Styled as _, div, px,
+            };
+            div()
+                .id("w2-md-outer")
+                .w(px(400.0))
+                .h(px(260.0))
+                .overflow_y_scroll()
+                .track_scroll(&self.v)
+                .child(
+                    div().w_full().h(px(900.0)).child(
+                        gpui_component::text::TextView::new(&self.tv)
+                            .style(sage_gpui::agent::chat_text_view_style()),
+                    ),
+                )
+        }
+    }
+    let md_v = gpui::ScrollHandle::new();
+    let md_v_clone = md_v.clone();
+    let long_code = format!("```rust\nlet x = \"{}\";\n```\n", "abcdefghij".repeat(20));
+    let (_md_host, mdcx) = cx.add_window_view(move |_, cx| MdCodeHost {
+        v: md_v_clone,
+        tv: cx.new(|cx| gpui_component::text::TextViewState::markdown(&long_code, cx)),
+    });
+    mdcx.update(|w, cx| w.draw(cx).clear(cx));
+    wheel(
+        mdcx,
+        gpui::point(gpui::px(120.0), gpui::px(40.0)),
+        0.0,
+        -48.0,
+        gpui::Modifiers::none(),
+    );
+    assert!(
+        f32::from(md_v.offset().y) < -10.0,
+        "W2: vertical wheel over assistant Markdown code block must scroll enclosing transcript"
+    );
+
+    // D1(e): narrow frameless DiagramCanvas renders centered without hscroll; wide 8-participant
+    // sequence diagram renders at natural width inside axis-locked hscroll with no hint text, and
+    // vertical wheel over the wide diagram scrolls the enclosing transcript rather than panning X.
+    struct DiagramLayoutHost {
+        v: gpui::ScrollHandle,
+        state: gpui::Entity<sage_gpui::state::WorkbenchState>,
+    }
+    impl gpui::Render for DiagramLayoutHost {
+        fn render(
+            &mut self,
+            _window: &mut gpui::Window,
+            _cx: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            use gpui::{
+                InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _,
+                Styled as _, div, px,
+            };
+            let palette = sage_gpui::theme::SagePalette::dark();
+            let narrow = "flowchart LR\n  A[Start] --> B[End]";
+            let wide = "sequenceDiagram\n  participant A\n  participant B\n  participant C\n  participant D\n  participant E\n  participant F\n  participant G\n  participant H\n  A->>B: alpha\n  B->>C: beta\n  C->>D: gamma\n  D->>E: delta\n  E->>F: epsilon\n  F->>G: zeta\n  G->>H: eta\n  H-->>A: done";
+            div()
+                .id("d1-outer")
+                .w(px(560.0))
+                .h(px(420.0))
+                .overflow_y_scroll()
+                .track_scroll(&self.v)
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(1400.0))
+                        .child(sage_gpui::mermaid::render_mermaid_card(
+                            "d1-narrow",
+                            narrow,
+                            self.state.clone(),
+                            &palette,
+                        ))
+                        .child(sage_gpui::mermaid::render_mermaid_card(
+                            "d1-wide",
+                            wide,
+                            self.state.clone(),
+                            &palette,
+                        )),
+                )
+        }
+    }
+    let d1_v = gpui::ScrollHandle::new();
+    let d1_v_clone = d1_v.clone();
+    let d1_state = state.clone();
+    let (_d1_host, d1cx) = cx.add_window_view(move |_, _| DiagramLayoutHost {
+        v: d1_v_clone,
+        state: d1_state,
+    });
+    for _ in 0..8 {
+        d1cx.update(|w, cx| {
+            w.simulate_next_frame(cx);
+            w.draw(cx).clear(cx);
+        });
+        d1cx.run_until_parked();
+        if d1cx.debug_bounds("d1-narrow-diag-img").is_some()
+            && d1cx.debug_bounds("d1-wide-diag-img").is_some()
+        {
+            break;
+        }
+    }
+    let narrow_wrap = d1cx
+        .debug_bounds("d1-narrow-diag-centered")
+        .expect("D1: narrow diagram must render centered");
+    let narrow_img = d1cx
+        .debug_bounds("d1-narrow-diag-img")
+        .expect("D1: narrow diagram image");
+    assert!(
+        d1cx.debug_bounds("d1-narrow-diag-wide-hscroll").is_none(),
+        "D1: narrow diagram must not wrap in horizontal scroll"
+    );
+    let left_pad = f32::from(narrow_img.origin.x) - f32::from(narrow_wrap.origin.x);
+    let right_pad = f32::from(narrow_wrap.right()) - f32::from(narrow_img.right());
+    assert!(
+        (left_pad - right_pad).abs() <= 2.0,
+        "D1: narrow diagram must be centered (left={left_pad}, right={right_pad})"
+    );
+    let wide_hscroll = d1cx
+        .debug_bounds("d1-wide-diag-wide-hscroll")
+        .expect("D1: wide 8-participant diagram must use axis-locked hscroll");
+    let wide_img = d1cx
+        .debug_bounds("d1-wide-diag-img")
+        .expect("D1: wide diagram image");
+    assert!(
+        f32::from(wide_img.size.width) > 560.0,
+        "D1: wide diagram must stay at natural width > column width, got {}",
+        f32::from(wide_img.size.width)
+    );
+    assert!(
+        d1cx.debug_bounds("d1-wide-scroll-hint").is_none(),
+        "D1: no scroll hint text element"
+    );
+    let wide_x0 = f32::from(wide_img.origin.x);
+    let wide_pt = gpui::point(
+        wide_hscroll.origin.x + gpui::px(80.0),
+        (wide_hscroll.origin.y + gpui::px(40.0)).min(gpui::px(400.0)),
+    );
+    wheel(d1cx, wide_pt, 0.0, -64.0, gpui::Modifiers::none());
+    let wide_x1 = f32::from(d1cx.debug_bounds("d1-wide-diag-img").unwrap().origin.x);
+    assert!(
+        (wide_x1 - wide_x0).abs() < 0.5 && f32::from(d1_v.offset().y) < -10.0,
+        "D1: vertical wheel over wide diagram must scroll transcript without horizontal pan (x0={wide_x0}, x1={wide_x1}, vy={:?})",
+        d1_v.offset().y
     );
     let _ = std::fs::remove_dir_all(&root);
 }

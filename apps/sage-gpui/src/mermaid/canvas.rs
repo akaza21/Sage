@@ -13,19 +13,16 @@ use super::canvas_header::{
     render_hover_controls,
 };
 use super::canvas_menu::{DiagramMenuCtx, render_diagram_more_popover};
-use super::card::{CachedDiagram, DiagramEntryState, DiagramRasterSpec, cached_diagram};
-use super::normalize::{
-    compute_diagram_display_layout, compute_inline_display_size, inline_placeholder_height,
-};
-use super::svg_safe::MAX_DISPLAY_H;
-use super::zoom_stage::{ZoomStageOptions, ZoomStageState, render_zoom_stage};
+use super::card::{DiagramEntryState, DiagramRasterSpec, cached_diagram};
+use super::normalize::{compute_inline_display_size, inline_placeholder_height};
+use super::svg_safe::{MAX_DISPLAY_H, MAX_SVG_DIMENSION};
+use super::zoom_stage::{ZoomStageState, render_diagram_zoom_stage};
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
 const VIEWPORT_PREFETCH_Y_PX: f32 = 240.0;
 const VIEWPORT_PREFETCH_X_PX: f32 = 120.0;
 const DEFAULT_CARD_WIDTH_PX: f32 = 680.0;
-const STAGE_FIT_PAD_PX: f32 = 12.0;
 
 /// Returns `true` when painted diagram bounds intersect the visible window viewport (with a
 /// small vertical prefetch margin so scrolling feels seamless without rasterizing off-screen turns).
@@ -86,9 +83,7 @@ impl RenderOnce for DiagramCanvasView {
             let res = cached_diagram(&self.opts.source, p.is_dark, raw, spec, &self.state, cx);
             if let DiagramEntryState::Ready(Ok(ref entry)) = res {
                 let target_h = inline_placeholder_height(
-                    entry.width,
                     entry.height,
-                    card_w,
                     spec.max_display_h,
                     self.opts.frameless,
                 );
@@ -114,7 +109,7 @@ impl RenderOnce for DiagramCanvasView {
             DiagramMode::Diagram if !in_viewport => div()
                 .w_full()
                 .h(px(
-                    last_height_px.clamp(120.0, MAX_DISPLAY_H + HOVER_GUTTER_H)
+                    last_height_px.clamp(HOVER_GUTTER_H, MAX_SVG_DIMENSION + HOVER_GUTTER_H)
                 ))
                 .into_any_element(),
             DiagramMode::Diagram => render_diagram_body(
@@ -192,6 +187,7 @@ fn visibility_bounds_tracker(
     let bounds_slot = st.bounds.clone();
     let was_visible = st.was_visible.clone();
     let settled_w = st.settled_width_px.clone();
+    let pending_w = st.pending_width_px.clone();
     let debounce_gen = st.width_debounce_gen.clone();
     let weak = canvas_state.downgrade();
     gpui::canvas(
@@ -210,31 +206,31 @@ fn visibility_bounds_tracker(
                         ent.update(cx, |_, cx| cx.notify());
                     }
                 });
-            } else if now_vis
-                && now_w.is_finite()
-                && now_w >= 160.0
-                && settled_w.get().is_some_and(|sw| (sw - now_w).abs() >= 16.0)
-            {
-                let next_gen = debounce_gen.get().wrapping_add(1);
-                debounce_gen.set(next_gen);
-                let gen_ref = debounce_gen.clone();
-                let sw_ref = settled_w.clone();
-                let notify_target = weak.clone();
-                cx.spawn(async move |cx| {
-                    cx.background_executor()
-                        .timer(std::time::Duration::from_millis(100))
-                        .await;
-                    if gen_ref.get() != next_gen {
-                        return;
+            } else if now_vis && now_w.is_finite() && now_w >= 160.0 {
+                let differs_settled = settled_w.get().is_some_and(|sw| (sw - now_w).abs() >= 16.0);
+                if !differs_settled {
+                    if pending_w.take().is_some() {
+                        debounce_gen.set(debounce_gen.get().wrapping_add(1));
+                        let cancel_target = weak.clone();
+                        window.defer(cx, move |_, cx| {
+                            if let Some(ent) = cancel_target.upgrade() {
+                                ent.update(cx, |s, _| s.width_debounce_task = None);
+                            }
+                        });
                     }
-                    sw_ref.set(Some(now_w));
-                    cx.update(|cx| {
+                } else if pending_w.get().is_none_or(|pw| (pw - now_w).abs() >= 16.0) {
+                    // Debounce on target-width changes only, storing one cancellable task per
+                    // diagram so streaming frames never starve or spawn per-frame tasks (`W3`).
+                    pending_w.set(Some(now_w));
+                    let next_gen = debounce_gen.get().wrapping_add(1);
+                    debounce_gen.set(next_gen);
+                    let notify_target = weak.clone();
+                    window.defer(cx, move |_, cx| {
                         if let Some(ent) = notify_target.upgrade() {
-                            ent.update(cx, |_, cx| cx.notify());
+                            ent.update(cx, |s, cx| s.schedule_width_debounce(now_w, next_gen, cx));
                         }
                     });
-                })
-                .detach();
+                }
             }
         },
         |_, _, _, _| {},
@@ -271,7 +267,7 @@ fn render_diagram_body(ctx: DiagramBodyCtx<'_>, cx: &App) -> AnyElement {
         DiagramEntryState::Pending => div()
             .w_full()
             .h(px(
-                (last_height_px - HOVER_GUTTER_H).clamp(120.0, MAX_DISPLAY_H)
+                (last_height_px - HOVER_GUTTER_H).clamp(1.0, MAX_DISPLAY_H)
             ))
             .flex()
             .justify_center()
@@ -281,89 +277,54 @@ fn render_diagram_body(ctx: DiagramBodyCtx<'_>, cx: &App) -> AnyElement {
             .child("Rendering diagram...")
             .into_any_element(),
         DiagramEntryState::Ready(Ok(entry)) if opts.frameless => {
-            let (disp_w, disp_h) = compute_inline_display_size(
-                entry.width,
-                entry.height,
-                spec.max_display_w,
-                spec.max_display_h,
-            );
-            div()
-                .w_full()
-                .flex()
-                .justify_center()
-                .items_center()
-                .child(
-                    img(ImageSource::Render(entry.render_image))
-                        .w(px(disp_w))
-                        .h(px(disp_h))
-                        .max_w_full()
-                        .object_fit(ObjectFit::Contain),
-                )
-                .into_any_element()
+            let (disp_w, disp_h) = compute_inline_display_size(entry.width, entry.height);
+            let pic = img(ImageSource::Render(entry.render_image))
+                .debug_selector({
+                    let s = format!("{id}-diag-img");
+                    move || s.clone()
+                })
+                .w(px(disp_w))
+                .h(px(disp_h))
+                .flex_shrink_0()
+                .object_fit(ObjectFit::Contain)
+                .into_any_element();
+            if disp_w > spec.max_display_w + 1.0 {
+                div()
+                    .debug_selector({
+                        let s = format!("{id}-diag-wide-hscroll");
+                        move || s.clone()
+                    })
+                    .w_full()
+                    .child(super::highlight::axis_locked_hscroll_box(
+                        format!("{id}-diag-hscroll"),
+                        super::highlight::HScrollHeight::Auto,
+                        None,
+                        0.0,
+                        pic,
+                    ))
+                    .into_any_element()
+            } else {
+                div()
+                    .debug_selector({
+                        let s = format!("{id}-diag-centered");
+                        move || s.clone()
+                    })
+                    .w_full()
+                    .flex()
+                    .justify_center()
+                    .items_center()
+                    .child(pic)
+                    .into_any_element()
+            }
         }
         DiagramEntryState::Ready(Ok(entry)) => {
-            render_stage(id, opts.canvas_height_px, entry, stage_state, p, cx)
+            render_diagram_zoom_stage(id, opts.canvas_height_px, entry, stage_state, p, cx)
         }
         DiagramEntryState::Deferred => render_diagram_fallback(opts, spec, None, cs, wb, p),
         DiagramEntryState::Ready(Err(reason)) => {
             render_diagram_fallback(opts, spec, Some(&reason), cs, wb, p)
         }
     }
-}
-
-fn render_stage(
-    id: &str,
-    canvas_h: f32,
-    entry: CachedDiagram,
-    stage_state: &Entity<ZoomStageState>,
-    p: SagePalette,
-    cx: &App,
-) -> AnyElement {
-    let (vp, measured) = {
-        let st = stage_state.read(cx);
-        (st.viewport, st.bounds.get())
-    };
-    let (w, h) = (entry.width.max(1.0), entry.height.max(1.0));
-    let stage_h = canvas_h.clamp(200.0, MAX_DISPLAY_H);
-    let (avail_w, avail_h) = measured
-        .map(|b| {
-            (
-                (f32::from(b.size.width) - STAGE_FIT_PAD_PX * 2.0).max(160.0),
-                (f32::from(b.size.height) - STAGE_FIT_PAD_PX * 2.0).max(96.0),
-            )
-        })
-        .unwrap_or((480.0, (stage_h - STAGE_FIT_PAD_PX * 2.0).max(96.0)));
-    let layout = compute_diagram_display_layout(w, h, avail_w, avail_h, vp.fit_mode, vp.zoom);
-    let pic = if vp.fit_mode && !layout.overflows_viewport {
-        img(ImageSource::Render(entry.render_image))
-            .size_full()
-            .max_w(px(layout.display_width))
-            .max_h(px(layout.display_height))
-            .object_fit(ObjectFit::Contain)
-            .into_any_element()
-    } else {
-        img(ImageSource::Render(entry.render_image))
-            .w(px(layout.display_width))
-            .h(px(layout.display_height))
-            .flex_shrink_0()
-            .object_fit(ObjectFit::Contain)
-            .into_any_element()
-    };
-    render_zoom_stage(
-        ZoomStageOptions {
-            id: id.to_owned(),
-            fixed_height_px: Some(stage_h),
-            base_size: (layout.base_width, layout.base_height),
-            default_viewport: (avail_w + STAGE_FIT_PAD_PX * 2.0, stage_h),
-            show_floating_controls: true,
-            fit_padding_px: STAGE_FIT_PAD_PX,
-        },
-        stage_state,
-        pic,
-        None,
-        p,
-        cx,
-    )
 }
 
 pub fn render_diagram_canvas_with_options(
