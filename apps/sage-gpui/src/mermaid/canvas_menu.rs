@@ -85,21 +85,26 @@ fn render_diagram_download_row(
     on_close: Rc<dyn Fn(&mut App)>,
 ) -> gpui::Stateful<gpui::Div> {
     let dark = p.is_dark;
-    let (dl_src, dl_stem, dl_wb, dl_close, dl_png) = (
-        source.clone(),
-        stem.clone(),
-        wb.clone(),
-        on_close.clone(),
-        cached_png.clone(),
-    );
-    let (png_src, png_stem, png_wb, png_close, png_img) = (
-        source.clone(),
-        stem.clone(),
-        wb.clone(),
-        on_close.clone(),
-        cached_png,
-    );
-    let (svg_src, svg_stem, svg_wb, svg_close) = (source, stem, wb, on_close);
+    let trigger_png: Rc<dyn Fn(&mut App)> = {
+        let (src, stem, wb, close) = (source.clone(), stem.clone(), wb.clone(), on_close.clone());
+        Rc::new(move |cx: &mut App| {
+            close(cx);
+            if let Some(ri) = cached_png.clone() {
+                export_diagram_png(ri, &stem, wb.clone(), cx);
+            } else {
+                export_diagram_png_from_source(
+                    src.clone(),
+                    raw,
+                    dark,
+                    scale,
+                    &stem,
+                    wb.clone(),
+                    cx,
+                );
+            }
+        })
+    };
+    let png_row = trigger_png.clone();
     popover_menu_row(
         SharedString::from(format!("{id_prefix}-download")),
         Some(IconName::ArrowDown),
@@ -107,46 +112,18 @@ fn render_diagram_download_row(
         false,
         &p,
     )
-    .on_click(move |_, _, cx| {
-        dl_close(cx);
-        if let Some(ri) = dl_png.clone() {
-            export_diagram_png(ri, &dl_stem, dl_wb.clone(), cx);
-        } else {
-            export_diagram_png_from_source(
-                dl_src.clone(),
-                raw,
-                dark,
-                scale,
-                &dl_stem,
-                dl_wb.clone(),
-                cx,
-            );
-        }
-    })
+    .on_click(move |_, _, cx| png_row(cx))
     .child(
         format_pill(format!("{id_prefix}-dl-png"), "PNG", p).on_click(move |_, _, cx| {
             cx.stop_propagation();
-            png_close(cx);
-            if let Some(ri) = png_img.clone() {
-                export_diagram_png(ri, &png_stem, png_wb.clone(), cx);
-            } else {
-                export_diagram_png_from_source(
-                    png_src.clone(),
-                    raw,
-                    dark,
-                    scale,
-                    &png_stem,
-                    png_wb.clone(),
-                    cx,
-                );
-            }
+            trigger_png(cx);
         }),
     )
     .child(
         format_pill(format!("{id_prefix}-dl-svg"), "SVG", p).on_click(move |_, _, cx| {
             cx.stop_propagation();
-            svg_close(cx);
-            export_diagram_svg(svg_src.clone(), raw, dark, &svg_stem, svg_wb.clone(), cx);
+            on_close(cx);
+            export_diagram_svg(source.clone(), raw, dark, &stem, wb.clone(), cx);
         }),
     )
 }
