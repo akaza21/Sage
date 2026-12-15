@@ -113,13 +113,13 @@ pub(super) fn render_toolbar(
                 .capture_any_mouse_down(cx.listener(
                     |this, ev: &gpui::MouseDownEvent, window, cx| {
                         if ev.button == MouseButton::Left {
-                            this.on_url_bar_mouse_down(window, cx);
+                            this.on_url_bar_mouse_down(ev.position, window, cx);
                         }
                     },
                 ))
                 .capture_any_mouse_up(cx.listener(|this, ev: &gpui::MouseUpEvent, window, cx| {
                     if ev.button == MouseButton::Left {
-                        this.on_url_bar_mouse_up(window, cx);
+                        this.on_url_bar_mouse_up(ev.position, window, cx);
                     }
                 }))
                 .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {

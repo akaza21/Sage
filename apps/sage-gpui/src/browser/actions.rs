@@ -30,22 +30,45 @@ impl BrowserPane {
         cx.notify();
     }
 
-    pub(super) fn on_url_bar_mouse_down(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn on_url_bar_mouse_down(
+        &mut self,
+        pos: gpui::Point<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let already_focused = self.url_input.read(cx).focus_handle(cx).is_focused(window);
         if !already_focused && self.url_input.read(cx).text().len() > 0 {
             self.pending_url_select_all = true;
+            self.url_mouse_down_pos = Some(pos);
+        } else {
+            self.pending_url_select_all = false;
+            self.url_mouse_down_pos = None;
         }
     }
 
-    pub(super) fn on_url_bar_mouse_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn on_url_bar_mouse_up(
+        &mut self,
+        pos: gpui::Point<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let down_pos = self.url_mouse_down_pos.take();
         if !std::mem::take(&mut self.pending_url_select_all) {
+            return;
+        }
+        let dragged = down_pos.is_some_and(|start| {
+            let dx = (f32::from(pos.x) - f32::from(start.x)).abs();
+            let dy = (f32::from(pos.y) - f32::from(start.y)).abs();
+            dx > 4.0 || dy > 4.0
+        });
+        if dragged {
             return;
         }
         let input = self.url_input.clone();
         window.defer(cx, move |_, cx| {
             input.update(cx, |inp, cx| {
                 let len = inp.text().len();
-                if len > 0 && inp.selected_range().is_empty() {
+                if len > 0 {
                     inp.set_selected_range(0..len, cx);
                 }
             });
@@ -82,8 +105,7 @@ impl BrowserPane {
         } else {
             format_display_url(&normalized, show_full)
         };
-        self.url_input
-            .update(cx, |input, cx| input.set_value(display, window, cx));
+        self.set_url_input_value(display, window, cx);
         self.current_url = Some(normalized.clone());
         if !self.mode.is_artifact_sandbox() {
             let tab_key = self
@@ -172,9 +194,7 @@ impl BrowserPane {
 
     pub(super) fn navigate_live_or_fallback(&mut self, url: String, cx: &mut Context<Self>) {
         let seq = self.bump_nav_seq();
-        let was_standby = self.warm_lifecycle.is_standby();
-        self.warm_idle_task = None;
-        self.warm_lifecycle.on_navigate();
+        let was_standby = std::mem::take(&mut self.standby);
         self.replace_surface(
             EngineSurface::Loading {
                 url: url.clone(),
@@ -205,37 +225,21 @@ impl BrowserPane {
     }
 
     pub(super) fn go_back(&mut self, cx: &mut Context<Self>) {
-        if self.mode.is_artifact_sandbox() {
+        if self.mode.is_artifact_sandbox() || !self.can_go_back || self.worker.is_none() {
             return;
         }
-        let native_back = matches!(&self.surface, EngineSurface::Live(f) if f.can_go_back);
-        if native_back && self.worker.is_some() {
-            let _ = self.history.step(-1);
-            self.submit_nav_cmd(WorkerCommand::GoBack, cx);
-        } else if let Some(target) = self.history.step(-1) {
-            self.current_url = Some(target.clone());
-            self.pending_url_sync = Some(target.clone());
-            self.navigate_live_or_fallback(target, cx);
-        }
+        self.submit_nav_cmd(WorkerCommand::GoBack, cx);
     }
 
     pub(super) fn go_forward(&mut self, cx: &mut Context<Self>) {
-        if self.mode.is_artifact_sandbox() {
+        if self.mode.is_artifact_sandbox() || !self.can_go_forward || self.worker.is_none() {
             return;
         }
-        let native_fwd = matches!(&self.surface, EngineSurface::Live(f) if f.can_go_forward);
-        if native_fwd && self.worker.is_some() {
-            let _ = self.history.step(1);
-            self.submit_nav_cmd(WorkerCommand::GoForward, cx);
-        } else if let Some(target) = self.history.step(1) {
-            self.current_url = Some(target.clone());
-            self.pending_url_sync = Some(target.clone());
-            self.navigate_live_or_fallback(target, cx);
-        }
+        self.submit_nav_cmd(WorkerCommand::GoForward, cx);
     }
 
     pub(super) fn reload_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.worker.is_some() && !self.warm_lifecycle.is_standby() {
+        if self.worker.is_some() && !self.standby {
             self.submit_nav_cmd(WorkerCommand::Reload, cx);
             return;
         }

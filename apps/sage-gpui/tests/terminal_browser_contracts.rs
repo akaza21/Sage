@@ -4,16 +4,13 @@
 //!    and enforces hard caps (4 per project, 8 global).
 //! 2. S-58 / N1 spawn race: closing a pending tab or removing/reloading its project before
 //!    an in-flight spawn completes returns `Terminate` (zero dead tab, zero orphan shell).
-//! 3. S-19: headless Chromium launch args bind strictly to loopback (`127.0.0.1` + ephemeral
-//!    port `0`) without wildcard `--remote-allow-origins`, and warm-start respects the 60 s
-//!    idle-sleep teardown so unused Preview holds 0 MB RAM.
+//! 3. W1/W7: headless Chromium launch args use anonymous pipe transport (`--remote-debugging-pipe`)
+//!    with zero TCP debug flags, password manager/autofill disabled, and single-owner lifecycle.
 
 use std::path::Path;
 use std::time::Duration;
 
-use sage_gpui::browser::{
-    BROWSER_WARM_IDLE_SLEEP, PreviewWarmLifecycle, PreviewWarmState, build_chromium_launch_args,
-};
+use sage_gpui::browser::build_chromium_launch_args;
 use sage_gpui::terminal::{
     CompleteSpawnOutcome, HOME_TERMINAL_PROJECT_ID, MAX_TERMINAL_TABS, MAX_TERMINALS_PER_PROJECT,
     TerminalCapacityError, TerminalProjectAuthority, TerminalTabRegistry,
@@ -152,20 +149,26 @@ fn terminal_inflight_spawn_cancelled_on_close_or_reload_without_dead_tab() {
 }
 
 #[test]
-fn browser_chromium_launch_args_loopback_hardening_and_warm_start_idle_sleep() {
+fn browser_chromium_launch_args_pipe_hardening() {
     let profile = Path::new("/tmp/sage-cdp-contract-test");
     let args = build_chromium_launch_args(profile, 1280, 800);
 
     assert!(
-        args.iter()
-            .any(|a| a == "--remote-debugging-address=127.0.0.1"),
-        "must bind DevTools strictly to 127.0.0.1: {args:?}"
+        args.iter().any(|a| a == "--remote-debugging-pipe"),
+        "W1: must use anonymous OS pipe transport: {args:?}"
     );
     assert!(
-        args.iter().any(|a| a == "--remote-debugging-port=0"),
-        "must request an ephemeral DevTools port: {args:?}"
+        args.iter().any(|a| a.starts_with("--disable-features=")
+            && a.contains("PasswordManager")
+            && a.contains("AutofillServerCommunication")),
+        "W1: must disable Chromium password manager and autofill: {args:?}"
     );
-    for forbidden in ["--remote-allow-origins", "0.0.0.0"] {
+    for forbidden in [
+        "--remote-debugging-port",
+        "--remote-debugging-address",
+        "--remote-allow-origins",
+        "0.0.0.0",
+    ] {
         assert!(
             !args.iter().any(|a| a.contains(forbidden)),
             "must never pass forbidden arg {forbidden:?}: {args:?}"
@@ -176,36 +179,6 @@ fn browser_chromium_launch_args_loopback_hardening_and_warm_start_idle_sleep() {
         args.iter()
             .any(|a| a == &format!("--user-data-dir={}", profile.display()))
     );
-
-    // Warm-start lifecycle: 0 MB when hidden/cold, warms on visible/focus, tears down at 60 s idle.
-    assert_eq!(BROWSER_WARM_IDLE_SLEEP, Duration::from_secs(60));
-    let mut warm = PreviewWarmLifecycle::new();
-    assert_eq!(warm.state(), PreviewWarmState::Cold);
-    assert!(!warm.request_warm_start(false, true));
-
-    assert!(warm.request_warm_start(true, false));
-    assert_eq!(warm.state(), PreviewWarmState::Warming);
-    assert!(!warm.request_warm_start(true, true));
-    warm.on_warm_ready();
-    assert_eq!(warm.state(), PreviewWarmState::WarmReady);
-
-    // 60 s standby idle timeout reclaims the warm engine back to Cold (0 MB RAM).
-    assert!(warm.on_warm_idle_timeout());
-    assert_eq!(warm.state(), PreviewWarmState::Cold);
-
-    // Active navigation is never torn down by the standby warm-idle timeout.
-    assert!(warm.request_warm_start(true, true));
-    warm.on_navigate();
-    assert_eq!(warm.state(), PreviewWarmState::Active);
-    assert!(!warm.on_warm_idle_timeout());
-    assert_eq!(warm.state(), PreviewWarmState::Active);
-
-    // Explicit user stop blocks passive auto-warm, but explicit URL focus re-enables warm-start.
-    warm.on_user_stop();
-    assert_eq!(warm.state(), PreviewWarmState::UserStopped);
-    assert!(!warm.request_warm_start(true, false));
-    assert!(warm.request_warm_start(true, true));
-    assert_eq!(warm.state(), PreviewWarmState::Warming);
 }
 
 #[gpui::test]
@@ -513,7 +486,7 @@ fn b1_b2_multi_tab_browser_cap_sleep_restore_and_placeholder_contracts(
     use sage_gpui::agent::AgentView;
     use sage_gpui::browser::{
         BROWSER_URL_PLACEHOLDER, BrowserTabState, MAX_BROWSER_TABS_PER_PROJECT,
-        detect_local_dev_servers, dev_server_probe_count, reset_dev_server_probe_cache,
+        detect_local_dev_servers,
     };
     use sage_gpui::runtime::BackendRuntime;
     use sage_gpui::state::{RightPaneLens, WorkbenchState};
@@ -521,7 +494,6 @@ fn b1_b2_multi_tab_browser_cap_sleep_restore_and_placeholder_contracts(
     use std::net::TcpListener;
 
     cx.update(gpui_component::init);
-    reset_dev_server_probe_cache();
     let profile = std::env::temp_dir().join(format!("sage-b1b2-prof-{}", uuid::Uuid::new_v4()));
     let repo = std::env::temp_dir().join(format!("sage-b1b2-repo-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&profile).unwrap();
@@ -551,16 +523,6 @@ fn b1_b2_multi_tab_browser_cap_sleep_restore_and_placeholder_contracts(
         vcx.update(|w, cx| w.draw(cx).clear(cx));
     };
     draw(&mut vcx);
-    // R4: multiple New Tab renders do NOT re-run the dev-server probe.
-    let probes_after_open = dev_server_probe_count();
-    for _ in 0..4 {
-        draw(&mut vcx);
-    }
-    assert_eq!(
-        dev_server_probe_count(),
-        probes_after_open,
-        "R4: New Tab re-renders must not re-run dev-server probe"
-    );
 
     // 1. Two clicks on "+" -> "Browser" create two distinct browser tabs with independent URLs.
     let tile_pos = vcx
@@ -640,8 +602,11 @@ fn b1_b2_multi_tab_browser_cap_sleep_restore_and_placeholder_contracts(
             "BP-0: visible tab2 must remain Awake"
         );
     });
-    let tab1_sel: &'static str = Box::leak(format!("rp-tab-browser-{tab1}").into_boxed_str());
-    let tab1_pos = vcx.debug_bounds(tab1_sel).expect("tab1 pill").center();
+    assert_eq!(tab1, 1);
+    let tab1_pos = vcx
+        .debug_bounds("rp-tab-browser-1")
+        .expect("tab1 pill")
+        .center();
     vcx.simulate_click(tab1_pos, gpui::Modifiers::none());
     draw(&mut vcx);
     state.read_with(&vcx, |s, _| {
@@ -651,10 +616,9 @@ fn b1_b2_multi_tab_browser_cap_sleep_restore_and_placeholder_contracts(
         assert_eq!(m1.url.as_deref(), Some("https://first.example/"));
     });
 
-    // 3. Closing tab 1 leaves tab 2 open and active with its URL intact.
-    let close1_sel: &'static str = Box::leak(format!("rp-tab-browser-{tab1}-x").into_boxed_str());
+    // 3. Closing tab 1 leaves tab 2 open and active with its URL intact (P2-8 restored assertion).
     let close1_pos = vcx
-        .debug_bounds(close1_sel)
+        .debug_bounds("rp-tab-browser-1-x")
         .expect("tab1 close btn")
         .center();
     vcx.simulate_click(close1_pos, gpui::Modifiers::none());
@@ -662,6 +626,11 @@ fn b1_b2_multi_tab_browser_cap_sleep_restore_and_placeholder_contracts(
     state.read_with(&vcx, |s, _| {
         assert_eq!(s.browser_tabs.len(), 1);
         assert_eq!(s.right_pane_lens, RightPaneLens::Browser(tab2));
+        assert_eq!(
+            s.browser_tab_meta(tab2).and_then(|m| m.url.as_deref()),
+            Some("https://second.example/"),
+            "P2-8: closing tab 1 must keep tab 2 URL intact"
+        );
     });
 
     // 4. BP-0 d1: NO 6-tab limit; 7th..100th tabs open cleanly, and 101st hits safety ceiling.

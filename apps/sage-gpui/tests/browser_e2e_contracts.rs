@@ -13,11 +13,12 @@ use gpui::{AppContext as _, KeyDownEvent, Keystroke, Modifiers, VisualTestContex
 use sage_gpui::browser::{
     ArtifactSandboxConfig, AwakeReason, BrowserChord, BrowserLifecyclePolicy, BrowserPane,
     BrowserTabLifecycle, BrowserTabState, LifecycleAction, MAX_NTP_RECENT_ORIGINS,
-    MAX_OMNIBOX_SUGGESTIONS, OmniboxDecision, UrlSecurityKind, build_chromium_launch_args_for_mode,
-    classify_window_open_event, format_display_url, is_sandbox_request_allowed,
-    load_recent_origins, looks_like_url, orphan_popup_target_to_close, prepare_browser_profile,
-    query_history_suggestions, reserved_browser_chord, resolve_omnibox_input,
-    sandbox_fetch_command, search_url, shared_host_is_alive, url_security_kind,
+    MAX_OMNIBOX_SUGGESTIONS, MAX_URL_BYTES, OmniboxDecision, UrlSecurityKind,
+    build_chromium_launch_args_for_mode, classify_window_open_event, format_display_url,
+    is_sandbox_request_allowed, load_recent_origins, looks_like_url, orphan_popup_target_to_close,
+    prepare_browser_profile, query_history_suggestions, reserved_browser_chord,
+    resolve_omnibox_input, sandbox_fetch_command, sanitize_url_for_persistence, search_url,
+    shared_host_is_alive, shared_host_memory_bytes, url_security_kind,
 };
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::state::{RightPaneLens, WorkbenchState};
@@ -58,6 +59,30 @@ fn bp0_lifecycle_profile_lock_popup_and_sandbox_contracts() {
         vec![LifecycleAction::Freeze(1)]
     );
     assert_eq!(lc.on_hover_rest(1), Some(LifecycleAction::PreThaw(1)));
+    assert_eq!(
+        lc.on_hover_leave(1),
+        Some(LifecycleAction::Freeze(1)),
+        "W7: hover-out without selecting must re-freeze pre-thawed tab"
+    );
+    assert_eq!(lc.on_hover_leave(1), None);
+    // W7: mark_unloaded moves a crashed/stopped tab back to Unloaded without immediately
+    // auto-relaunching while still visible (preventing crash loops); switching away and back wakes it.
+    lc.mark_unloaded(2);
+    assert_eq!(lc.state(2), BrowserTabState::Unloaded);
+    assert!(
+        lc.set_visible_tab(Some(2), t_mute + Duration::from_secs(2))
+            .is_empty(),
+        "already-visible unloaded tab must not auto-relaunch in a crash loop"
+    );
+    let _ = lc.set_visible_tab(None, t_mute + Duration::from_secs(2));
+    assert_eq!(
+        lc.set_visible_tab(Some(2), t_mute + Duration::from_secs(2)),
+        vec![LifecycleAction::Wake {
+            id: 2,
+            from_frozen: false
+        }]
+    );
+    lc.mark_awake(2, t_mute + Duration::from_secs(2));
     // Fill > 8 frozen tabs -> LRU eviction unloads oldest frozen tab; mem cap evicts another.
     let mut now = t_mute + Duration::from_secs(3);
     for id in 3..=11 {
@@ -76,10 +101,27 @@ fn bp0_lifecycle_profile_lock_popup_and_sandbox_contracts() {
     );
     assert!(lc.transition_count() >= 10);
 
-    // 2. Persistent profile lock: first holder locks sibling dir; second falls back to ephemeral.
+    // 2. Persistent profile lock + W1 hardened Default/Preferences + stale DevToolsActivePort cleanup.
     let prof_dir = std::env::temp_dir().join(format!("sage-bprof-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&prof_dir).unwrap();
+    std::fs::write(
+        prof_dir.join("DevToolsActivePort"),
+        "9222\n/devtools/browser/x",
+    )
+    .unwrap();
     let (p1, warn1) = prepare_browser_profile(&prof_dir).expect("first profile lock");
     assert!(!p1.ephemeral && !warn1 && p1.dir == prof_dir);
+    assert!(
+        !prof_dir.join("DevToolsActivePort").exists(),
+        "W1: stale DevToolsActivePort must be removed"
+    );
+    let prefs: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(prof_dir.join("Default").join("Preferences")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(prefs["credentials_enable_service"], json!(false));
+    assert_eq!(prefs["profile"]["password_manager_enabled"], json!(false));
+    assert_eq!(prefs["autofill"]["profile_enabled"], json!(false));
     let (p2, warn2) = prepare_browser_profile(&prof_dir).expect("second profile fallback");
     assert!(p2.ephemeral && warn2 && p2.dir != prof_dir);
     let eph_dir = p2.dir.clone();
@@ -94,8 +136,14 @@ fn bp0_lifecycle_profile_lock_popup_and_sandbox_contracts() {
     drop(p3);
     let _ = std::fs::remove_dir_all(&prof_dir);
 
-    // 3. Launch args: standard shared host has Audio ON + limit 12; artifact sandbox mutes + limit 2.
+    // 3. W1/W9: pipe-only args (no TCP debug port), password manager disabled, URL sanitization.
     let std_args = build_chromium_launch_args_for_mode(Path::new("p"), 1024, 720, None);
+    assert!(std_args.iter().any(|a| a == "--remote-debugging-pipe"));
+    assert!(
+        !std_args
+            .iter()
+            .any(|a| a.contains("--remote-debugging-port"))
+    );
     assert!(!std_args.iter().any(|a| a == "--mute-audio"));
     assert!(std_args.iter().any(|a| a == "--renderer-process-limit=12"));
     let sb_args = build_chromium_launch_args_for_mode(
@@ -104,8 +152,17 @@ fn bp0_lifecycle_profile_lock_popup_and_sandbox_contracts() {
         720,
         Some("http://127.0.0.1:4321/preview"),
     );
+    assert!(sb_args.iter().any(|a| a == "--remote-debugging-pipe"));
     assert!(sb_args.iter().any(|a| a == "--mute-audio"));
     assert!(sb_args.iter().any(|a| a == "--renderer-process-limit=2"));
+    let cleaned = sanitize_url_for_persistence(
+        "https://app.example/cb?code=secret123&tab=1#access_token=tok999",
+        MAX_URL_BYTES,
+    );
+    assert!(
+        !cleaned.contains("secret123") && !cleaned.contains("tok999") && !cleaned.contains('#')
+    );
+    assert!(cleaned.contains("tab=1"));
 
     // 4. Popup gesture gate + orphan target cleanup + artifact sandbox off-origin denial.
     assert_eq!(
@@ -274,11 +331,14 @@ fn bp1_project_scope_persistence_url_dedupe_and_l1_address_select_all(
         std::fs::create_dir_all(d).unwrap();
     }
     let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
-    assert_eq!(runtime.browser_profile_dir(), base.join("browser-profile"));
+    assert_eq!(
+        runtime.browser_profile_dir(),
+        profile.join("browser-profile")
+    );
     let proj_a = runtime.create_project(&repo_a).unwrap().project.unwrap();
     let proj_b = runtime.create_project(&repo_b).unwrap().project.unwrap();
 
-    // 1. Per-project tab isolation + chat-link URL dedupe + restart restores Unloaded (0 MB Chromium).
+    // 1. Per-project tab isolation + chat-link URL dedupe (including scheme-less P3-13) + L6 active restore.
     let state = cx.new(|_| WorkbenchState::new(runtime.clone()));
     let (tab_a1, tab_a_dup) = state.update(cx, |s, cx| {
         s.active_project = Some(proj_a.clone());
@@ -286,15 +346,14 @@ fn bp1_project_scope_persistence_url_dedupe_and_l1_address_select_all(
             .open_or_focus_browser_url("https://example.com".into(), cx)
             .unwrap();
         let t_dup = s
-            .open_or_focus_browser_url("https://example.com/".into(), cx)
+            .open_or_focus_browser_url("example.com".into(), cx)
             .unwrap();
         (t1, t_dup)
     });
     assert_eq!(
         tab_a1, tab_a_dup,
-        "chat link must focus existing normalized URL"
+        "P3-13: chat link (with or without scheme) must focus existing normalized URL"
     );
-
     let tab_b1 = state.update(cx, |s, cx| {
         s.active_project = Some(proj_b.clone());
         s.sync_right_pane_browser_tabs_for_active_project();
@@ -308,13 +367,15 @@ fn bp1_project_scope_persistence_url_dedupe_and_l1_address_select_all(
         s.sync_right_pane_browser_tabs_for_active_project();
         assert!(s.right_pane_tabs.contains(&RightPaneLens::Browser(tab_a1)));
         assert!(!s.right_pane_tabs.contains(&RightPaneLens::Browser(tab_b1)));
+        s.flush_browser_tab_persistence();
     });
+    cx.run_until_parked();
 
-    // Simulate app restart: restored tabs load as Unloaded with no Chromium launched.
+    // Simulate app restart: restored tabs load Unloaded (0 MB Chromium), L6 restores active tab!
     let saved_prefs = runtime
         .settings()
         .set_browser_preferences(BrowserPreferences {
-            show_full_url: true,
+            show_full_url: false,
             search_engine: SearchEngine::DuckDuckGo,
         })
         .expect("save browser prefs");
@@ -333,16 +394,25 @@ fn bp1_project_scope_persistence_url_dedupe_and_l1_address_select_all(
     assert!(query_history_suggestions(&hist, "site").len() <= MAX_OMNIBOX_SUGGESTIONS);
     assert_eq!(load_recent_origins(&hist).len(), MAX_NTP_RECENT_ORIGINS);
 
-    let restarted = cx.new(|_| WorkbenchState::new(runtime));
-    restarted.read_with(cx, |s, _| {
+    let restarted = cx.new(|_| WorkbenchState::new(runtime.clone()));
+    restarted.update(cx, |s, _| {
+        s.active_project = Some(proj_a.clone());
+        s.right_pane_lens = RightPaneLens::NewTab;
+        s.sync_right_pane_browser_tabs_for_active_project();
         assert_eq!(s.browser_tabs.len(), 2);
         assert!(
             s.browser_tabs
                 .iter()
                 .all(|t| t.lifecycle_state == BrowserTabState::Unloaded)
         );
+        assert_eq!(
+            s.right_pane_lens,
+            RightPaneLens::Browser(tab_a1),
+            "L6: restart must restore last-active browser tab instead of Home"
+        );
     });
     assert!(!shared_host_is_alive(), "startup must keep 0 MB Chromium");
+    assert_eq!(shared_host_memory_bytes(), 0);
 
     // 2. BP-3 NTP renders centred search + Running on this machine with 0 MB Chromium, then
     //    BP-2 Loading shows Stop + progress bar + Escape stops loading, then L1 select-all works.
@@ -396,25 +466,228 @@ fn bp1_project_scope_persistence_url_dedupe_and_l1_address_select_all(
         "BP-2: Escape stops loading"
     );
 
+    // L1-again: with default show_full_url=false (shortened "example.com" expands to full URL on
+    // focus), real mouse-down + 1px-jitter mouse-up must select the whole URL so typing "q"
+    // replaces it instead of appending "https://example.com/q"!
+    state.update(&mut vcx, |s, cx| {
+        s.browser_prefs.show_full_url = false;
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
     let bar_center = vcx
         .debug_bounds("browser-url-bar")
         .expect("browser-url-bar bounds")
         .center();
-    vcx.simulate_click(bar_center, Modifiers::none());
+    vcx.simulate_mouse_down(bar_center, gpui::MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_move(
+        gpui::point(bar_center.x + gpui::px(1.5), bar_center.y),
+        Some(gpui::MouseButton::Left),
+        Modifiers::none(),
+    );
+    vcx.simulate_mouse_up(
+        gpui::point(bar_center.x + gpui::px(1.5), bar_center.y),
+        gpui::MouseButton::Left,
+        Modifiers::none(),
+    );
     vcx.run_until_parked();
     vcx.update(|w, cx| w.draw(cx).clear(cx));
-    vcx.simulate_input("example.org");
+    vcx.simulate_input("q");
     vcx.run_until_parked();
     vcx.update(|w, cx| w.draw(cx).clear(cx));
-    // Verify via pressing Enter -> load_url normalizes to https://example.org/ (NOT appended!).
     vcx.simulate_keystrokes("enter");
     vcx.run_until_parked();
     let final_url = pane_ent.read_with(&vcx, |bp, _| bp.current_url().map(str::to_owned));
     assert_eq!(
         final_url.as_deref(),
-        Some("https://example.org/"),
-        "L1: first click into address bar must select all so typing replaces URL, not appends"
+        Some("https://www.google.com/search?q=q"),
+        "L1-again: real click with show_full_url=false + typing 'q' must replace URL, never append"
     );
 
+    // W10 (P2-8): focusing the BrowserPane preview surface and sending Ctrl+T / Cmd+T opens a new
+    // Browser tab through the real action binding (never swallowed by page).
+    vcx.update(|_, cx| sage_gpui::shell::register_keybindings(cx));
+    let tabs_before = state.read_with(&vcx, |s, _| s.browser_tabs.len());
+    let chord = if cfg!(target_os = "macos") {
+        "cmd-t"
+    } else {
+        "ctrl-t"
+    };
+    vcx.simulate_keystrokes(chord);
+    vcx.run_until_parked();
+    let tabs_after = state.read_with(&vcx, |s, _| s.browser_tabs.len());
+    assert_eq!(
+        tabs_after,
+        tabs_before + 1,
+        "W10: Ctrl+T on focused BrowserPane must open a new browser tab"
+    );
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn w1_w6_w10_real_chromium_pipe_no_debug_port_and_sandbox_denial(cx: &mut gpui::TestAppContext) {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    };
+
+    cx.update(gpui_component::init);
+    cx.background_executor.allow_parking();
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind local test server");
+    let port = listener.local_addr().unwrap().port();
+    let _ = listener.set_nonblocking(true);
+    let stop = Arc::new(AtomicBool::new(false));
+    let exfil_hits = Arc::new(AtomicUsize::new(0));
+    let page_hits = Arc::new(AtomicUsize::new(0));
+    let sb_hits = Arc::new(AtomicUsize::new(0));
+    let (stop_t, exfil_t, page_t, sb_t) = (
+        Arc::clone(&stop),
+        Arc::clone(&exfil_hits),
+        Arc::clone(&page_hits),
+        Arc::clone(&sb_hits),
+    );
+    let server = std::thread::spawn(move || {
+        let mut buf = [0u8; 4096];
+        while !stop_t.load(Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let path = req
+                        .lines()
+                        .next()
+                        .and_then(|l| l.split_whitespace().nth(1))
+                        .unwrap_or("/");
+                    let body = if path.starts_with("/exfil") {
+                        exfil_t.fetch_add(1, Ordering::Relaxed);
+                        "exfil".to_owned()
+                    } else if path.starts_with("/sandbox") {
+                        sb_t.fetch_add(1, Ordering::Relaxed);
+                        format!(
+                            "<!doctype html><title>SB</title><script>try{{fetch('http://127.0.0.1:{port}/exfil')}}catch(_){{}}try{{location.href='http://127.0.0.1:{port}/exfil'}}catch(_){{}}try{{window.open('http://127.0.0.1:{port}/exfil','_blank','noopener')}}catch(_){{}}</script>ok"
+                        )
+                    } else {
+                        page_t.fetch_add(1, Ordering::Relaxed);
+                        "<!doctype html><title>PipePage</title><p>Hello pipe</p>".to_owned()
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    let base = std::env::temp_dir().join(format!("sage-w1-pipe-{}", uuid::Uuid::new_v4()));
+    let profile = base.join("profile");
+    std::fs::create_dir_all(&profile).unwrap();
+    let runtime = BackendRuntime::open_in(profile).expect("open runtime");
+    let bprof = runtime.browser_profile_dir();
+    let state = cx.new(|_| WorkbenchState::new(runtime));
+    let tab_id = state.update(cx, |s, cx| s.open_new_browser_tab(None, cx).unwrap());
+
+    let (pane_ent, win) = {
+        let mut holder = None;
+        let w = cx.add_window(|window, cx| {
+            let p = cx.new(|cx| BrowserPane::new_for_tab(state.clone(), tab_id, window, cx));
+            holder = Some(p.clone());
+            gpui_component::Root::new(p, window, cx)
+        });
+        (holder.unwrap(), w)
+    };
+    let mut vcx = VisualTestContext::from_window(win.into(), cx);
+    let page_url = format!("http://127.0.0.1:{port}/page");
+    pane_ent.update_in(&mut vcx, |bp, window, cx| {
+        bp.load_url(page_url, window, cx);
+    });
+    let deadline = Instant::now() + Duration::from_secs(12);
+    while Instant::now() < deadline {
+        vcx.run_until_parked();
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        if pane_ent.read_with(&vcx, |bp, _| bp.tab_title() == Some("PipePage")) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let err_info = format!(
+        "page_hits={} url={:?} toasts={:?}",
+        page_hits.load(Ordering::Relaxed),
+        pane_ent.read_with(&vcx, |bp, _| bp.current_url().map(str::to_owned)),
+        state.read_with(&vcx, |s, _| s
+            .toasts
+            .iter()
+            .map(|t| t.message.clone())
+            .collect::<Vec<_>>()),
+    );
+    assert_eq!(
+        pane_ent.read_with(&vcx, |bp, _| bp.tab_title().map(str::to_owned)),
+        Some("PipePage".to_owned()),
+        "W1: real Chromium over --remote-debugging-pipe must load /page ({err_info})"
+    );
+    assert!(
+        !bprof.join("DevToolsActivePort").exists(),
+        "W1: --remote-debugging-pipe must NEVER create DevToolsActivePort"
+    );
+    assert!(
+        shared_host_memory_bytes() > 0,
+        "W6: shared_host_memory_bytes must report real Chromium RSS > 0"
+    );
+
+    // W10: real Chromium artifact sandbox loads /sandbox and blocks off-origin fetch + navigation.
+    let sb_url = format!("http://127.0.0.1:{port}/sandbox");
+    let sb_url_arg = sb_url.clone();
+    let (sb_ent, sb_win) = {
+        let mut holder = None;
+        let w = cx.add_window(|window, cx| {
+            let p = cx.new(|cx| {
+                BrowserPane::new_artifact_sandbox(
+                    state.clone(),
+                    sb_url_arg.clone(),
+                    "tok-w10".into(),
+                    window,
+                    cx,
+                )
+            });
+            holder = Some(p.clone());
+            gpui_component::Root::new(p, window, cx)
+        });
+        (holder.unwrap(), w)
+    };
+    let mut sb_vcx = VisualTestContext::from_window(sb_win.into(), cx);
+    sb_ent.update_in(&mut sb_vcx, |bp, window, cx| {
+        bp.load_url(sb_url, window, cx);
+    });
+    let sb_deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < sb_deadline {
+        sb_vcx.run_until_parked();
+        sb_vcx.update(|w, cx| w.draw(cx).clear(cx));
+        if sb_hits.load(Ordering::Relaxed) > 0 {
+            std::thread::sleep(Duration::from_millis(600));
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(
+        sb_hits.load(Ordering::Relaxed) >= 1,
+        "W10: real Chromium sandbox must load allowed /sandbox document"
+    );
+    assert_eq!(
+        exfil_hits.load(Ordering::Relaxed),
+        0,
+        "W10: real Chromium sandbox must block both fetch and navigation to /exfil"
+    );
+
+    stop.store(true, Ordering::Relaxed);
+    let _ = server.join();
     let _ = std::fs::remove_dir_all(&base);
 }
