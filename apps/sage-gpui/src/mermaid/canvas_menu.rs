@@ -53,6 +53,8 @@ pub(crate) enum DiagramDownloadKind {
     None,
 }
 
+type AppAction = Rc<dyn Fn(&mut App)>;
+
 /// Shared menu specification for both inline `DiagramCanvas` and fullscreen `Lightbox` `…` menus.
 pub(crate) struct DiagramActionsMenuSpec {
     pub menu_id: SharedString,
@@ -63,27 +65,40 @@ pub(crate) struct DiagramActionsMenuSpec {
     pub copy_payload: String,
     pub copy_toast_msg: &'static str,
     pub download: DiagramDownloadKind,
-    pub mode_toggle: Option<(&'static str, Rc<dyn Fn(&mut App)>)>,
+    pub mode_toggle: Option<(&'static str, AppAction)>,
     pub artifacts_source: Option<(String, bool)>,
     pub wb: Entity<WorkbenchState>,
     pub palette: SagePalette,
-    pub on_close: Rc<dyn Fn(&mut App)>,
+    pub on_close: AppAction,
     pub on_dismiss: Box<dyn Fn(&mut App) -> bool>,
 }
 
-/// Shared `"Download image"` menu row with both `PNG` and `SVG` pills (works identically in
-/// Diagram view, Code view, and Lightbox, rasterizing on demand when no cached image is present).
-fn render_diagram_download_row(
-    id_prefix: &str,
+struct DiagramDownloadRowArgs<'a> {
+    id_prefix: &'a str,
     source: String,
     raw: bool,
     stem: String,
     cached_png: Option<Arc<RenderImage>>,
     scale: f32,
     wb: Entity<WorkbenchState>,
-    p: SagePalette,
-    on_close: Rc<dyn Fn(&mut App)>,
-) -> gpui::Stateful<gpui::Div> {
+    palette: SagePalette,
+    on_close: AppAction,
+}
+
+/// Shared `"Download image"` menu row with both `PNG` and `SVG` pills (works identically in
+/// Diagram view, Code view, and Lightbox, rasterizing on demand when no cached image is present).
+fn render_diagram_download_row(args: DiagramDownloadRowArgs<'_>) -> gpui::Stateful<gpui::Div> {
+    let DiagramDownloadRowArgs {
+        id_prefix,
+        source,
+        raw,
+        stem,
+        cached_png,
+        scale,
+        wb,
+        palette: p,
+        on_close,
+    } = args;
     let dark = p.is_dark;
     let trigger_png: Rc<dyn Fn(&mut App)> = {
         let (src, stem, wb, close) = (source.clone(), stem.clone(), wb.clone(), on_close.clone());
@@ -192,17 +207,17 @@ pub(crate) fn render_diagram_actions_menu(
             is_raw_svg,
             stem,
             cached_png,
-        } => Some(render_diagram_download_row(
-            &spec.id_prefix,
+        } => Some(render_diagram_download_row(DiagramDownloadRowArgs {
+            id_prefix: &spec.id_prefix,
             source,
-            is_raw_svg,
+            raw: is_raw_svg,
             stem,
             cached_png,
-            window.scale_factor(),
-            spec.wb.clone(),
-            p,
-            spec.on_close.clone(),
-        )),
+            scale: window.scale_factor(),
+            wb: spec.wb.clone(),
+            palette: p,
+            on_close: spec.on_close.clone(),
+        })),
         DiagramDownloadKind::RenderImage { image, stem } => {
             let (wb, close) = (spec.wb.clone(), spec.on_close.clone());
             Some(

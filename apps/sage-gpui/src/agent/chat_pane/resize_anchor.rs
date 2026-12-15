@@ -325,7 +325,9 @@ fn capture_anchor_target(
         && top <= vp_top + 24.0
     {
         let dy = vp_top - top;
-        let pixel_offset = (dy >= -24.0 && dy <= TOP_EDGE_PIXEL_ANCHOR_MAX_PX).then_some(dy);
+        let pixel_offset = (-24.0..=TOP_EDGE_PIXEL_ANCHOR_MAX_PX)
+            .contains(&dy)
+            .then_some(dy);
         return Some(ScrollAnchorTarget::TextView {
             item_id: item_id.clone(),
             seg_idx,

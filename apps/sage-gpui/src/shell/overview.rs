@@ -155,55 +155,53 @@ pub(crate) fn render_overview_popover(
                             running,
                         });
                     }
-                    ItemContent::ToolCall { presentation, .. } => match presentation {
-                        ToolPresentation::Subagent {
-                            label, activity_id, ..
-                        } => {
-                            let resolved = resolve_subagent_child_binding(
-                                turn_items,
-                                item,
-                                activity_id.as_ref(),
-                                label.as_str(),
-                            );
-                            if let Some((col_id, child_id)) = resolved
-                                && (seen_subagent_keys.contains(child_id)
-                                    || seen_subagent_keys.contains(col_id))
-                            {
-                                continue;
-                            }
-                            let running = matches!(
-                                item.tool_state,
-                                Some(ToolState::InProgress | ToolState::Pending)
-                            );
-                            let (start, end) = turn_work_bounds(
-                                item.created_at,
-                                item.terminal_at,
-                                item.updated_at,
-                            );
-                            let dur = format_work_duration(start, end);
-                            let (item_id, child_thread_id) = match resolved {
-                                Some((col_id, child_id)) => {
-                                    seen_subagent_keys.insert(child_id.to_owned());
-                                    seen_subagent_keys.insert(col_id.to_owned());
-                                    (col_id.to_owned(), Some(child_id.to_owned()))
-                                }
-                                None => (item.id.as_str().to_owned(), None),
-                            };
-                            subagents.push(OverviewSubagent {
-                                item_id,
-                                child_thread_id,
-                                role_label: label.as_str().to_owned(),
-                                brand: harness_brand,
-                                status_tag: if running {
-                                    "running".to_owned()
-                                } else {
-                                    dur.unwrap_or_else(|| "done".to_owned())
-                                },
-                                running,
-                            });
+                    ItemContent::ToolCall {
+                        presentation:
+                            ToolPresentation::Subagent {
+                                label, activity_id, ..
+                            },
+                        ..
+                    } => {
+                        let resolved = resolve_subagent_child_binding(
+                            turn_items,
+                            item,
+                            activity_id.as_ref(),
+                            label.as_str(),
+                        );
+                        if let Some((col_id, child_id)) = resolved
+                            && (seen_subagent_keys.contains(child_id)
+                                || seen_subagent_keys.contains(col_id))
+                        {
+                            continue;
                         }
-                        _ => {}
-                    },
+                        let running = matches!(
+                            item.tool_state,
+                            Some(ToolState::InProgress | ToolState::Pending)
+                        );
+                        let (start, end) =
+                            turn_work_bounds(item.created_at, item.terminal_at, item.updated_at);
+                        let dur = format_work_duration(start, end);
+                        let (item_id, child_thread_id) = match resolved {
+                            Some((col_id, child_id)) => {
+                                seen_subagent_keys.insert(child_id.to_owned());
+                                seen_subagent_keys.insert(col_id.to_owned());
+                                (col_id.to_owned(), Some(child_id.to_owned()))
+                            }
+                            None => (item.id.as_str().to_owned(), None),
+                        };
+                        subagents.push(OverviewSubagent {
+                            item_id,
+                            child_thread_id,
+                            role_label: label.as_str().to_owned(),
+                            brand: harness_brand,
+                            status_tag: if running {
+                                "running".to_owned()
+                            } else {
+                                dur.unwrap_or_else(|| "done".to_owned())
+                            },
+                            running,
+                        });
+                    }
                     _ => {}
                 }
             }
