@@ -328,32 +328,33 @@ fn html_artifact_sandbox_blocks_forms_navigation_popups_outbound_and_webrtc() {
         assert_eq!(cmd, expected_cmd, "{method} {req_url}");
     }
 
-    // 4. S1: WebRTC IP-literal egress blocked via engine policy + JS RTCPeerConnection freeze;
-    //    speculation prerender/prefetch and DNS egress disabled in sandbox args (not standard mode).
+    // 4. T2: WebRTC UDP + external TCP TURN blocked via engine policy + dead proxy; child-frame
+    //    creation and RTCPeerConnection neutralized in JS guard; speculation prerender disabled.
     let std_args = build_chromium_launch_args_for_mode(Path::new("/tmp/p"), 800, 600, false);
     let sb_args = build_chromium_launch_args_for_mode(Path::new("/tmp/p"), 800, 600, true);
     assert!(
         !std_args
             .iter()
-            .any(|a| a.starts_with("--force-webrtc-ip-handling-policy="))
+            .any(|a| a.starts_with("--force-webrtc-ip-handling-policy=")
+                || a.starts_with("--proxy-server="))
     );
     assert!(
         sb_args
             .iter()
             .any(|a| a == "--force-webrtc-ip-handling-policy=disable_non_proxied_udp")
+            && sb_args
+                .iter()
+                .any(|a| a == "--proxy-server=http://127.0.0.1:9")
+            && sb_args
+                .iter()
+                .any(|a| a == "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1")
+            && sb_args.iter().any(|a| a.contains("Prerender2"))
     );
     assert!(
-        sb_args
-            .iter()
-            .any(|a| a == "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1")
+        ARTIFACT_SANDBOX_GUARD_JS.contains("'RTCPeerConnection'")
+            && ARTIFACT_SANDBOX_GUARD_JS.contains("HTMLIFrameElement")
+            && ARTIFACT_SANDBOX_GUARD_JS.contains("createElement")
     );
-    assert!(
-        sb_args
-            .iter()
-            .any(|a| a.contains("Prerender2") && a.contains("SpeculationRules"))
-    );
-    assert!(ARTIFACT_SANDBOX_GUARD_JS.contains("'RTCPeerConnection'"));
-    assert!(ARTIFACT_SANDBOX_GUARD_JS.contains("'webkitRTCPeerConnection'"));
     let mode = BrowserPaneMode::ArtifactSandbox(cfg);
     assert!(mode.allows_navigation_to(&srv.url));
     assert!(!mode.allows_navigation_to("https://evil.example/"));
@@ -362,6 +363,8 @@ fn html_artifact_sandbox_blocks_forms_navigation_popups_outbound_and_webrtc() {
 #[gpui::test]
 fn artifact_sandbox_browser_pane_blocks_external_nav(cx: &mut gpui::TestAppContext) {
     use gpui::AppContext as _;
+    use std::net::TcpListener;
+    use std::time::{Duration, Instant};
 
     cx.update(gpui_component::init);
     let root = std::env::temp_dir().join(format!("sage-html-sb-{}", uuid::Uuid::new_v4()));
@@ -369,12 +372,24 @@ fn artifact_sandbox_browser_pane_blocks_external_nav(cx: &mut gpui::TestAppConte
     let runtime =
         sage_gpui::runtime::BackendRuntime::open_in(root.join("profile")).expect("open runtime");
     let state = cx.new(|_| sage_gpui::state::WorkbenchState::new(runtime));
-    let allowed = "http://127.0.0.1:41234/artifact/test-id.html".to_owned();
+
+    // T2 live engine check: serve an HTML page that attempts both direct RTCPeerConnection TURN
+    // over TCP and an about:blank iframe bypass pointing at a real loopback TCP listener.
+    let probe = TcpListener::bind("127.0.0.1:0").expect("bind loopback probe");
+    probe.set_nonblocking(true).expect("nonblocking probe");
+    let probe_port = probe.local_addr().unwrap().port();
+    let probe_html = format!(
+        "<!doctype html><html><body><p>probe</p><script>\
+         try {{ const pc = new RTCPeerConnection({{iceServers:[{{urls:'turn:127.0.0.1:{probe_port}?transport=tcp',username:'u',credential:'p'}}]}}); pc.createDataChannel('x'); pc.createOffer().then(o=>pc.setLocalDescription(o)); }} catch(_){{}}\
+         try {{ const f = document.createElement('iframe'); document.body.appendChild(f); const PC = f.contentWindow.RTCPeerConnection; const p2 = new PC({{iceServers:[{{urls:'turn:127.0.0.1:{probe_port}?transport=tcp',username:'u',credential:'p'}}]}}); p2.createDataChannel('y'); p2.createOffer().then(o=>p2.setLocalDescription(o)); }} catch(_){{}}\
+         </script></body></html>"
+    );
+    let srv = EphemeralHtmlServer::start(probe_html).expect("start probe html server");
     let (pane, vcx) = cx.add_window_view(|window, cx| {
         sage_gpui::browser::BrowserPane::new_artifact_sandbox(
             state.clone(),
-            allowed.clone(),
-            "tok-123".to_owned(),
+            srv.url.clone(),
+            srv.auth_token.clone(),
             window,
             cx,
         )
@@ -395,6 +410,19 @@ fn artifact_sandbox_browser_pane_blocks_external_nav(cx: &mut gpui::TestAppConte
         }),
         "external navigation must be refused with a sandbox error toast"
     );
+    vcx.update(|w, cx| {
+        pane.update(cx, |p, cx| p.load_url(srv.url.clone(), w, cx));
+    });
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        vcx.run_until_parked();
+        assert!(
+            probe.accept().is_err(),
+            "T2: sandboxed HTML preview must never connect to a WebRTC TCP TURN listener"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    drop(srv);
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -510,8 +538,27 @@ fn diagram_cache_renders_six_large_diagrams_within_budget_and_recovers_after_evi
     ));
     assert!(tight.total_bytes() <= tight_budget);
 
-    // 4. S2 + T-1: Lightbox stores a hi-res diagram image, survives window blur (e.g. Save PNG/SVG
-    //    dialog firing PopoverDismissRegistry::dismiss_all), and drops the hi-res image on close.
+    // 4. T3 + U6-L3 + W23 Live P3: Render a real WorkbenchView with Lightbox open + hi-res image.
+    //    Verify: (a) blur while our save-dialog guard is active keeps Lightbox open,
+    //    (b) Lightbox "…" menu opens and Escape dismisses menu first then Lightbox (dropping hi-res),
+    //    (c) blur without a dialog guard (Alt-Tab) closes Lightbox,
+    //    (d) save-extension helper appends .png/.svg when missing.
+    use std::path::PathBuf;
+    assert_eq!(
+        sage_gpui::mermaid::export::ensure_save_extension(PathBuf::from("flowchart"), "png"),
+        PathBuf::from("flowchart.png")
+    );
+    assert_eq!(
+        sage_gpui::mermaid::export::ensure_save_extension(PathBuf::from("flowchart."), "svg"),
+        PathBuf::from("flowchart.svg")
+    );
+    assert_eq!(
+        sage_gpui::mermaid::export::ensure_save_extension(PathBuf::from("diagram.svg"), "svg"),
+        PathBuf::from("diagram.svg")
+    );
+
+    cx.update(gpui_component::init);
+    cx.update(sage_gpui::shell::register_keybindings);
     let root = std::env::temp_dir().join(format!("sage-lb-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&root).unwrap();
     let runtime =
@@ -528,45 +575,74 @@ fn diagram_cache_renders_six_large_diagrams_within_budget_and_recovers_after_evi
         .expect("hi-res lightbox raster")
     });
     let hi_res_weak = std::sync::Arc::downgrade(&hi_res);
+    let lb_item = sage_gpui::state::LightboxImageItem {
+        label: "Flowchart".into(),
+        caption: String::new(),
+        data_url: None,
+        resource: None,
+        decoded: None,
+        render_image: Some(rendered[0].render_image.clone()),
+        diagram_source: Some((sources[0].clone(), false)),
+    };
     state.update(cx, |s, cx| {
-        s.open_lightbox(
-            vec![sage_gpui::state::LightboxImageItem {
-                label: "Flowchart".into(),
-                caption: String::new(),
-                data_url: None,
-                resource: None,
-                decoded: None,
-                render_image: Some(rendered[0].render_image.clone()),
-                diagram_source: Some((sources[0].clone(), false)),
-            }],
-            0,
-            cx,
-        );
+        s.open_lightbox(vec![lb_item.clone()], 0, cx);
         s.set_lightbox_hi_res(0, sources[0].clone(), true, hi_res, cx);
     });
-    assert!(
-        state.read_with(cx, |s, _| s
-            .lightbox
-            .as_ref()
-            .and_then(|l| l.hi_res_diagram.as_ref())
-            .is_some()),
-        "hi-res diagram must be retained while lightbox is open"
-    );
-    // Window blur triggers PopoverDismissRegistry::dismiss_all; lightbox must NOT close on blur.
-    cx.update(|cx| {
-        sage_gpui::popover::PopoverDismissRegistry::dismiss_all(cx);
+    let state_for_win = state.clone();
+    let (_wb, vcx) = cx.add_window_view(move |window, cx| {
+        sage_gpui::shell::WorkbenchView::new(state_for_win, window, cx)
     });
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    vcx.run_until_parked();
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+
+    // (a) Native save-dialog blur guard keeps Lightbox open.
+    {
+        let _dialog = sage_gpui::popover::acquire_native_dialog_guard();
+        vcx.update(|_, cx| sage_gpui::shell::handle_window_blur(&state, cx));
+        assert!(
+            state.read_with(vcx, |s, _| s.lightbox.is_some()),
+            "T3: lightbox must stay open when blur comes from our own save dialog"
+        );
+    }
+
+    // (b) Open Lightbox "…" menu via real button click -> Escape closes menu first, 2nd closes lightbox.
+    let more_bounds = vcx
+        .debug_bounds("lb-more")
+        .expect("U6-L3: Lightbox '...' trigger must be rendered");
+    vcx.simulate_click(more_bounds.center(), gpui::Modifiers::none());
+    vcx.run_until_parked();
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
     assert!(
-        state.read_with(cx, |s, _| s.lightbox.is_some()),
-        "S2: lightbox must remain open across window blur / native save dialog"
+        vcx.debug_bounds("lb-more-menu").is_some(),
+        "U6-L3: clicking lb-more must render the shared diagram actions menu"
     );
-    state.update(cx, |s, cx| {
-        assert!(s.close_lightbox(cx));
-    });
-    assert!(state.read_with(cx, |s, _| s.lightbox.is_none()));
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(
+        vcx.debug_bounds("lb-more-menu").is_none()
+            && state.read_with(vcx, |s, _| s.lightbox.is_some()),
+        "U6-L3: first Escape must close lb-more-menu while keeping Lightbox open"
+    );
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert!(
+        state.read_with(vcx, |s, _| s.lightbox.is_none()),
+        "T3: second Escape must close Lightbox"
+    );
     assert!(
         hi_res_weak.upgrade().is_none(),
         "T-1: closing lightbox must drop the hi-res diagram image"
+    );
+
+    // (c) Alt-Tab blur with no native dialog guard closes Lightbox.
+    state.update(vcx, |s, cx| s.open_lightbox(vec![lb_item], 0, cx));
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    vcx.update(|_, cx| sage_gpui::shell::handle_window_blur(&state, cx));
+    assert!(
+        state.read_with(vcx, |s, _| s.lightbox.is_none()),
+        "T3: Alt-Tab window blur without an active Sage dialog must close Lightbox"
     );
     let _ = std::fs::remove_dir_all(&root);
 }

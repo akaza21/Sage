@@ -168,6 +168,7 @@ pub(super) fn render_composer_footer(
         .child(
             h_flex()
                 .id(SharedString::from(format!("comp-foot-proj-{slot_tag}")))
+                .debug_selector(move || format!("comp-foot-proj-{slot_tag}"))
                 .h(px(25.0))
                 .min_w_0()
                 .flex_shrink(1.0)

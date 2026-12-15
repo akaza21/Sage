@@ -124,7 +124,6 @@ impl WorkbenchState {
         if let Some(pid) = self.active_project.as_ref().map(|p| p.id.clone()) {
             self.mark_chat_read(&pid, &chat_id);
         }
-        self.request_composer_focus();
         cx.notify();
     }
 

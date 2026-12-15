@@ -228,17 +228,18 @@ fn rate_limit_classifier_shell_header_and_approval_copy_contracts() {
         "Allowed · Show last 3 commits"
     );
 
-    // 4. S3: live/settling and collapsed/expanded turn headers use one shared terminal_at end bound.
-    let created = 1_000_i64;
-    let terminal = Some(43_200_i64); // 42.2s -> 42s
-    let later_tick = 44_500_i64; // 43.5s -> would be 43s if ignoring terminal_at
-    let (start, end) = turn_work_bounds(created, terminal, later_tick);
+    // 4. T4: completed turn uses terminal_at (not later updated_at) for collapsed/expanded label.
+    let (created, terminal, updated_later) = (1_000_i64, Some(43_200_i64), 44_900_i64);
+    let (start, end) = turn_work_bounds(created, terminal, updated_later);
+    let collapsed = collapsed_turn_summary_label(start, end, 2);
+    assert_eq!(collapsed, "Worked for 42s · 2 actions");
     assert_eq!(
         collapsed_turn_summary_label(start, end, 2),
-        "Worked for 42s · 2 actions"
+        collapsed,
+        "collapsed and expanded turn disclosure headers must use the identical rounded duration"
     );
     assert_eq!(
-        working_turn_label(created, terminal, later_tick),
+        working_turn_label(created, terminal, updated_later),
         "Working for 42s"
     );
 }

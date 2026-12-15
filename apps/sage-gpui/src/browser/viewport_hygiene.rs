@@ -227,6 +227,34 @@ pub const ARTIFACT_SANDBOX_GUARD_JS: &str = r#"(() => {
   freeze(window, 'EventSource', blocked('EventSource'));
   freeze(window, 'RTCPeerConnection', blocked('RTCPeerConnection'));
   freeze(window, 'webkitRTCPeerConnection', blocked('webkitRTCPeerConnection'));
+  const blockFrameAccess = (proto) => {
+    if (!proto) return;
+    try { Object.defineProperty(proto, 'contentWindow', { get: () => null, configurable: false }); } catch (_) {}
+    try { Object.defineProperty(proto, 'contentDocument', { get: () => null, configurable: false }); } catch (_) {}
+  };
+  if (typeof HTMLIFrameElement !== 'undefined') blockFrameAccess(HTMLIFrameElement.prototype);
+  if (typeof HTMLObjectElement !== 'undefined') blockFrameAccess(HTMLObjectElement.prototype);
+  if (typeof Document !== 'undefined' && Document.prototype) {
+    const blockedTags = { iframe: 1, frame: 1, frameset: 1, object: 1, embed: 1 };
+    const origCreate = Document.prototype.createElement;
+    if (typeof origCreate === 'function') {
+      freeze(Document.prototype, 'createElement', function(tag, opts) {
+        if (typeof tag === 'string' && blockedTags[tag.toLowerCase()]) {
+          throw new TypeError('child frame elements are blocked in sandboxed preview');
+        }
+        return origCreate.call(this, tag, opts);
+      });
+    }
+    const origCreateNS = Document.prototype.createElementNS;
+    if (typeof origCreateNS === 'function') {
+      freeze(Document.prototype, 'createElementNS', function(ns, tag, opts) {
+        if (typeof tag === 'string' && blockedTags[tag.toLowerCase()]) {
+          throw new TypeError('child frame elements are blocked in sandboxed preview');
+        }
+        return origCreateNS.call(this, ns, tag, opts);
+      });
+    }
+  }
   if (typeof XMLHttpRequest !== 'undefined' && XMLHttpRequest.prototype) {
     freeze(XMLHttpRequest.prototype, 'open', blocked('XMLHttpRequest'));
   }
@@ -272,7 +300,7 @@ pub fn sandbox_init_commands(
     [
         (
             "Page.addScriptToEvaluateOnNewDocument",
-            json!({ "source": ARTIFACT_SANDBOX_GUARD_JS }),
+            json!({ "source": ARTIFACT_SANDBOX_GUARD_JS, "runImmediately": true }),
         ),
         ("Network.enable", json!({})),
         (

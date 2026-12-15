@@ -1057,6 +1057,80 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
         "Ctrl+J must still toggle when focus falls back to root"
     );
 
+    // 15. T1 (F-1 + F-2): Closing a composer search popover (hidden filter input) restores
+    //     typing + Ctrl+J to the composer, and clicking the inactive split pane's Project chip
+    //     must NOT steal focus from its search box into the composer.
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    vcx.run_until_parked();
+    if let Some(b) = vcx.debug_bounds("comp-foot-proj-primary") {
+        vcx.simulate_click(b.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        vcx.run_until_parked();
+        vcx.simulate_keystrokes("x");
+        vcx.run_until_parked();
+        vcx.simulate_keystrokes("escape");
+        vcx.run_until_parked();
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        vcx.run_until_parked();
+        vcx.simulate_keystrokes("o k");
+        vcx.run_until_parked();
+        let (_, typed_after_esc, _, _) = window
+            .update(&mut vcx, |v, _, cx| v.composer_snapshot(false, cx))
+            .unwrap();
+        assert_eq!(
+            typed_after_esc, "hiok",
+            "T1 F-1: Escape from Project filter popover must return typing to composer"
+        );
+        vcx.simulate_keystrokes(term_chord);
+        vcx.run_until_parked();
+        assert!(
+            state.read_with(&vcx, |s, _| s.right_pane_open),
+            "T1 F-1: Ctrl+J must still fire after dismissing a search popover"
+        );
+        state.update(&mut vcx, |s, cx| {
+            s.right_pane_open = false;
+            cx.notify();
+        });
+        vcx.run_until_parked();
+    } else {
+        panic!("T1 F-1: comp-foot-proj-primary bounds must exist");
+    }
+
+    state.update(&mut vcx, |s, cx| {
+        s.split_chats = Some(sage_domain::chat::AgentChatSplit {
+            project_id: split_pid.clone(),
+            primary_chat_id: s_a.clone(),
+            secondary_chat_id: s_b.clone(),
+            split_percent: 50,
+        });
+        s.active_chat_id = Some(s_a.clone());
+        s.sidebar_collapsed = true;
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    vcx.run_until_parked();
+    if let Some(b) = vcx.debug_bounds("comp-foot-proj-secondary") {
+        vcx.simulate_click(b.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        vcx.run_until_parked();
+        vcx.simulate_keystrokes("z z");
+        vcx.run_until_parked();
+        let (_, sec_draft, _, _) = window
+            .update(&mut vcx, |v, _, cx| v.composer_snapshot(true, cx))
+            .unwrap();
+        assert!(
+            sec_draft.is_empty(),
+            "T1 F-2: clicking inactive split pane's Project chip must keep focus in filter box, not composer (got {sec_draft:?})"
+        );
+        vcx.simulate_keystrokes("escape");
+        vcx.run_until_parked();
+    } else {
+        panic!("T1 F-2: comp-foot-proj-secondary bounds must exist");
+    }
+
     let _ = fs::remove_dir_all(&split_repo);
     let _ = fs::remove_dir_all(&profile);
 }

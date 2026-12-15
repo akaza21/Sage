@@ -20,7 +20,7 @@ use super::approval_ui::render_resolved_permission_pill;
 use super::cards::{ToolItemProps, render_tool_item};
 use super::display_prefs::{default_tool_expanded, resolve_disclosure};
 use super::error_format::format_turn_error_for_harness;
-use super::format::format_work_duration;
+use super::format::{format_work_duration, turn_work_bounds};
 use super::header::FindMatch;
 use super::image_cache::CollectedImage;
 use super::items::{
@@ -297,8 +297,8 @@ pub(super) fn render_working_item(
                 .as_ref()
                 .map(|k| k.as_str())
                 .or_else(|| agent_keys.as_slice().first().map(|k| k.as_str()));
-            let dur =
-                format_work_duration(item.created_at, item.terminal_at.unwrap_or(item.updated_at));
+            let (start, end) = turn_work_bounds(item.created_at, item.terminal_at, item.updated_at);
+            let dur = format_work_duration(start, end);
             let status_tag = if item.terminal_at.is_none() {
                 Some("running")
             } else {

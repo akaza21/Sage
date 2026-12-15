@@ -37,6 +37,7 @@ mod shimmer;
 mod subagent_view;
 mod tool_detail;
 mod tool_extra;
+mod tool_groups;
 mod tool_net_rows;
 mod tool_rows;
 mod turn;

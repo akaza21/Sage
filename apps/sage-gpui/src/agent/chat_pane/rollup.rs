@@ -15,10 +15,10 @@ use sage_ui_model::ToolRollupView;
 use sage_workbench_store::TranscriptDisplayPrefs;
 
 use super::ChatPane;
-use super::cards::{ToolGroupRenderCtx, render_tool_group};
 use super::display_prefs::{default_thought_expanded, resolve_disclosure, toggle_disclosure};
 use super::format::{format_work_duration, group_tool_runs, turn_work_bounds};
 use super::shimmer::render_shimmer_text;
+use super::tool_groups::{ToolGroupRenderCtx, render_tool_group};
 use crate::theme::SagePalette;
 
 pub(super) struct ThoughtRenderProps<'a> {

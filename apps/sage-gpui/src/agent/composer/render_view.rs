@@ -1,8 +1,9 @@
 //! Render implementation for `ComposerView` (kept separate from stateful handlers to stay <400 lines).
 
 use gpui::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    Context, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 
@@ -48,6 +49,29 @@ impl Render for ComposerView {
         self.sync_chat_draft_state(&chat_key_now, window, cx);
         self.refresh_slash_cache_if_needed(cx);
         sync_voice_meter_timer(self, dictating_now, cx);
+        let hidden_filter_focused = (self.active_popover != Some(ComposerPopover::Project)
+            && self
+                .project_filter_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window))
+            || (self.active_popover != Some(ComposerPopover::Branch)
+                && (self
+                    .branch_filter_input
+                    .read(cx)
+                    .focus_handle(cx)
+                    .is_focused(window)
+                    || self
+                        .new_branch_input
+                        .read(cx)
+                        .focus_handle(cx)
+                        .is_focused(window)));
+        if hidden_filter_focused {
+            let ta = self.textarea.clone();
+            window.defer(cx, move |window, cx| {
+                ta.update(cx, |inp, cx| inp.focus(window, cx));
+            });
+        }
 
         let draft = self.textarea.read(cx).value().to_string();
         let project_filter = self.project_filter_input.read(cx).value().to_string();

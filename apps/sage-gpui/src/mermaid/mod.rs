@@ -10,6 +10,7 @@ pub mod highlight;
 mod markdown;
 pub mod normalize;
 mod sanitize;
+mod save_dialog;
 mod svg_safe;
 mod svg_theme;
 pub mod viewers;

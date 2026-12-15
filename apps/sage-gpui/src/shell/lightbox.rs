@@ -180,6 +180,7 @@ fn render_header(
     let track_more = track.clone();
     let more_btn = div()
         .relative()
+        .debug_selector(|| "lb-more".to_owned())
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(bounds_tracker(btn_bounds))
         .child(

@@ -92,6 +92,17 @@ pub struct WorkbenchView {
     _subscriptions: Vec<Subscription>,
 }
 
+/// Dismisses floating popovers on window deactivation and closes the image/diagram lightbox
+/// unless a Sage-owned native dialog (such as a PNG/SVG save prompt) caused the blur (`T3`).
+pub fn handle_window_blur(state: &Entity<WorkbenchState>, cx: &mut gpui::App) {
+    crate::popover::PopoverDismissRegistry::dismiss_all(cx);
+    if crate::popover::active_native_dialog_count() == 0 {
+        state.update(cx, |s, cx| {
+            let _ = s.close_lightbox(cx);
+        });
+    }
+}
+
 impl WorkbenchView {
     pub fn new(state: Entity<WorkbenchState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let initial = state.read(cx);
@@ -111,11 +122,12 @@ impl WorkbenchView {
         );
         let last_tray_active_turns = initial.active_turn_count();
         crate::popover::PopoverDismissRegistry::sync_context(initial_popover_sig, cx);
-        let activation_sub = cx.observe_window_activation(window, |_, window, cx| {
+        let blur_state = state.clone();
+        let activation_sub = cx.observe_window_activation(window, move |_, window, cx| {
             let active = window.is_window_active();
             sage_acp_core::visibility::set_window_minimized(!active);
             if !active {
-                crate::popover::PopoverDismissRegistry::dismiss_all(cx);
+                handle_window_blur(&blur_state, cx);
             }
         });
         let bounds_sub = cx.observe_window_bounds(window, |this, window, cx| {

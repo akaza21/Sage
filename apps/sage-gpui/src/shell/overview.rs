@@ -24,7 +24,7 @@ use sage_acp_store::{ItemContent, ToolPresentation};
 use sage_domain::harness::HarnessBrand;
 
 use crate::agent::chat_pane::resolve_subagent_child_binding;
-use crate::agent::transcript_format::format_work_duration;
+use crate::agent::transcript_format::{format_work_duration, turn_work_bounds};
 use crate::state::{RightPaneLens, WorkbenchState};
 use crate::theme::SagePalette;
 
@@ -139,10 +139,9 @@ pub(crate) fn render_overview_popover(
                         }
                         seen_subagent_keys.insert(item.id.as_str().to_owned());
                         let running = item.terminal_at.is_none();
-                        let dur = format_work_duration(
-                            item.created_at,
-                            item.terminal_at.unwrap_or(item.updated_at),
-                        );
+                        let (start, end) =
+                            turn_work_bounds(item.created_at, item.terminal_at, item.updated_at);
+                        let dur = format_work_duration(start, end);
                         subagents.push(OverviewSubagent {
                             item_id: item.id.as_str().to_owned(),
                             child_thread_id: child_id,
@@ -176,10 +175,12 @@ pub(crate) fn render_overview_popover(
                                 item.tool_state,
                                 Some(ToolState::InProgress | ToolState::Pending)
                             );
-                            let dur = format_work_duration(
+                            let (start, end) = turn_work_bounds(
                                 item.created_at,
-                                item.terminal_at.unwrap_or(item.updated_at),
+                                item.terminal_at,
+                                item.updated_at,
                             );
+                            let dur = format_work_duration(start, end);
                             let (item_id, child_thread_id) = match resolved {
                                 Some((col_id, child_id)) => {
                                     seen_subagent_keys.insert(child_id.to_owned());

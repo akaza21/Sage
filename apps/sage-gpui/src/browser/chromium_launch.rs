@@ -215,11 +215,12 @@ pub fn build_chromium_launch_args(profile_dir: &Path, width: u32, height: u32) -
 
 const BASE_DISABLED_FEATURES: &str = "msEdgeSidebarV2,msUndersideButton,msHubApps,msEdgeShoppingAssist,msEdgeCollections,Translate,OptimizationHints,MediaRouter,SpareRendererForSitePerProcess,BackForwardCache";
 const SANDBOX_EXTRA_DISABLED_FEATURES: &str =
-    "AutofillServerCommunication,AutofillEnableAccountWalletStorage,Prerender2,SpeculationRules";
+    "AutofillServerCommunication,AutofillEnableAccountWalletStorage,Prerender2";
 
 /// Builds headless Chromium/Edge argv for either standard preview or locked-down HTML artifact
-/// sandbox mode (DNS blackholed outside `127.0.0.1`, non-proxied WebRTC UDP disabled, and
-/// autofill/speculation features disabled; isolated temp profile holds no saved passwords).
+/// sandbox mode (DNS blackholed outside `127.0.0.1`, non-proxied WebRTC UDP disabled, external
+/// TCP routed to dead discard proxy `127.0.0.1:9`, and autofill/prerender features disabled;
+/// isolated temp profile holds no saved passwords).
 pub fn build_chromium_launch_args_for_mode(
     profile_dir: &Path,
     width: u32,
@@ -257,6 +258,7 @@ pub fn build_chromium_launch_args_for_mode(
     if artifact_sandbox {
         args.push("--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1".to_owned());
         args.push("--force-webrtc-ip-handling-policy=disable_non_proxied_udp".to_owned());
+        args.push("--proxy-server=http://127.0.0.1:9".to_owned());
     }
     args.push(format!("--user-data-dir={}", profile_dir.display()));
     args.push(format!("--window-size={width},{height}"));

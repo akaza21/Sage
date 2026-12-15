@@ -5,6 +5,10 @@ use std::sync::Arc;
 
 use gpui::{App, Entity, RenderImage};
 
+pub use super::save_dialog::ensure_save_extension;
+use super::save_dialog::{
+    PNG_SAVE_FILTER, SVG_SAVE_FILTER, SaveFileFilter, prompt_save_path_with_filter,
+};
 use super::{render_mermaid_svg, render_svg_diagram, sanitize_svg};
 use crate::state::WorkbenchState;
 
@@ -111,9 +115,9 @@ pub fn export_diagram_png(
 ) {
     let suggested = format!("{}.png", sanitize_filename_stem(suggested_stem));
     let dir = default_export_dir(&state, cx);
-    let rx = cx.prompt_for_new_path(&dir, Some(&suggested));
     cx.spawn(async move |cx| {
-        let Ok(Ok(Some(dest))) = rx.await else {
+        let Some(dest) = prompt_save_path_with_filter(dir, suggested, PNG_SAVE_FILTER, cx).await
+        else {
             return;
         };
         let res = cx
@@ -151,9 +155,9 @@ pub fn export_diagram_png_from_source(
     let suggested = format!("{}.png", sanitize_filename_stem(suggested_stem));
     let dir = default_export_dir(&state, cx);
     let svg_renderer = cx.svg_renderer();
-    let rx = cx.prompt_for_new_path(&dir, Some(&suggested));
     cx.spawn(async move |cx| {
-        let Ok(Ok(Some(dest))) = rx.await else {
+        let Some(dest) = prompt_save_path_with_filter(dir, suggested, PNG_SAVE_FILTER, cx).await
+        else {
             return;
         };
         let res = cx
@@ -192,10 +196,11 @@ pub fn export_raw_bytes(
     state: Entity<WorkbenchState>,
     cx: &mut App,
 ) {
+    let filter = filter_for_suggested_name(suggested_name);
     let dir = default_export_dir(&state, cx);
-    let rx = cx.prompt_for_new_path(&dir, Some(suggested_name));
+    let suggested = suggested_name.to_owned();
     cx.spawn(async move |cx| {
-        let Ok(Ok(Some(dest))) = rx.await else {
+        let Some(dest) = prompt_save_path_with_filter(dir, suggested, filter, cx).await else {
             return;
         };
         let res = cx
@@ -216,6 +221,20 @@ pub fn export_raw_bytes(
         });
     })
     .detach();
+}
+
+fn filter_for_suggested_name(suggested_name: &str) -> SaveFileFilter {
+    if suggested_name.to_ascii_lowercase().ends_with(".svg") {
+        SVG_SAVE_FILTER
+    } else if suggested_name.to_ascii_lowercase().ends_with(".png") {
+        PNG_SAVE_FILTER
+    } else {
+        SaveFileFilter {
+            description: "All files (*.*)",
+            pattern: "*.*",
+            default_ext: "",
+        }
+    }
 }
 
 pub(crate) fn sanitize_filename_stem(raw: &str) -> String {
