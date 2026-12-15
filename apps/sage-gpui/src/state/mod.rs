@@ -47,8 +47,9 @@ use crate::theme::DarkThemePreset;
 
 pub use browser_tabs::BrowserTabMetaPatch;
 pub use changes::{
-    ChatEditedFile, GitStatusTone, chat_edited_files, chat_edited_files_with_turns,
-    git_status_badge, git_status_badge_for_field, git_status_is_staged, git_status_is_unstaged,
+    ChatEditedFile, GitStatusTone, chat_edited_files, chat_edited_files_in_turns,
+    chat_edited_files_with_turns, git_status_badge, git_status_badge_for_field,
+    git_status_is_staged, git_status_is_unstaged,
 };
 pub use clipboard::{ClipboardPastePayload, classify_clipboard_paste};
 pub use composer::{
@@ -150,7 +151,8 @@ pub struct WorkbenchState {
     pub next_browser_tab_id: u64,
     pub editor_pending_line: Option<(ResourceRef, usize)>,
     pub pending_focus_artifact: Option<PendingArtifactFocus>,
-    pub pending_scroll_to_turn: Option<(String, String)>,
+    pub pending_scroll_to_turn: Option<PendingChatJump>,
+    pub overview_artifacts_cache: Option<(String, Vec<(String, &'static str)>)>,
     pub pending_browser_navs: Vec<(u64, String)>,
     pub pending_right_pane_folder: Option<(String, String)>,
     pub pending_right_pane_diff: Option<ResourceRef>,
@@ -166,6 +168,7 @@ pub struct WorkbenchState {
     pub git_revision: u64,
     pub editor_save_revision: u64,
     pub editor_settings: EditorSettings,
+    pub browser_prefs: sage_workbench_store::BrowserPreferences,
     pub editor_settings_revision: u64,
     pub show_editor_status_bar: bool,
     pub active_file_line_col: (usize, usize),
@@ -240,6 +243,7 @@ impl WorkbenchState {
             }
         }
 
+        let browser_prefs = runtime.settings().browser_preferences().unwrap_or_default();
         let mut this = Self {
             runtime,
             window_mode: layout.window_mode,
@@ -320,6 +324,7 @@ impl WorkbenchState {
             editor_pending_line: None,
             pending_focus_artifact: None,
             pending_scroll_to_turn: None,
+            overview_artifacts_cache: None,
             pending_browser_navs: Vec::new(),
             pending_right_pane_folder: None,
             pending_right_pane_diff: None,
@@ -334,6 +339,7 @@ impl WorkbenchState {
             git_revision: 0,
             editor_save_revision: 0,
             editor_settings,
+            browser_prefs,
             editor_settings_revision: 0,
             show_editor_status_bar,
             active_file_line_col: (1, 1),

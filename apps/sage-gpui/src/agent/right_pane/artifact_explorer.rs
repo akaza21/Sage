@@ -4,7 +4,7 @@
 
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
+    ParentElement, SharedString, Styled, Window, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputState};
@@ -27,6 +27,7 @@ pub(super) struct ArtifactExplorerState {
     pub(super) search_input: Entity<InputState>,
     pub(super) group_filter: Option<ArtifactGroup>,
     pub(super) page_limit: usize,
+    pending_clear_search: bool,
 }
 
 impl ArtifactExplorerState {
@@ -38,6 +39,7 @@ impl ArtifactExplorerState {
             search_input,
             group_filter: None,
             page_limit: ARTIFACT_PAGE_SIZE,
+            pending_clear_search: false,
         }
     }
 
@@ -45,6 +47,19 @@ impl ArtifactExplorerState {
         self.open = false;
         self.group_filter = None;
         self.page_limit = ARTIFACT_PAGE_SIZE;
+        self.pending_clear_search = true;
+    }
+
+    pub(super) fn flush_pending_clear(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<AgentRightPane>,
+    ) {
+        if self.pending_clear_search {
+            self.pending_clear_search = false;
+            self.search_input
+                .update(cx, |i, cx| i.set_value("", window, cx));
+        }
     }
 }
 
@@ -194,10 +209,11 @@ fn render_filter_chips(
         .py(px(6.0))
         .border_b_1()
         .border_color(p.hairline)
-        .child(filter_chip(
+        .child(crate::popover::filter_chip(
             "rp-art-chip-all",
             format!("All ({total_hits})"),
             active.is_none(),
+            true,
             p,
             cx.listener(|t, _, _, cx| {
                 t.artifact_explorer.group_filter = None;
@@ -209,10 +225,11 @@ fn render_filter_chips(
         if count == 0 && active != Some(group) {
             continue;
         }
-        row = row.child(filter_chip(
+        row = row.child(crate::popover::filter_chip(
             SharedString::from(format!("rp-art-chip-{}", group.slug())),
             format!("{} ({count})", group.label()),
             active == Some(group),
+            true,
             p,
             cx.listener(move |t, _, _, cx| {
                 t.artifact_explorer.group_filter =
@@ -223,42 +240,6 @@ fn render_filter_chips(
         ));
     }
     row.into_any_element()
-}
-
-fn filter_chip(
-    id: impl Into<SharedString>,
-    label: String,
-    selected: bool,
-    p: &SagePalette,
-    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
-) -> AnyElement {
-    let id = id.into();
-    let dbg = id.to_string();
-    h_flex()
-        .id(id)
-        .debug_selector(move || dbg.clone())
-        .h(px(22.0))
-        .px(px(7.0))
-        .rounded(px(6.0))
-        .items_center()
-        .cursor_pointer()
-        .text_size(px(11.0))
-        .font_weight(FontWeight::MEDIUM)
-        .border_1()
-        .when(selected, |d| {
-            d.bg(p.accent_surface)
-                .border_color(p.accent)
-                .text_color(p.accent_text)
-        })
-        .when(!selected, |d| {
-            d.bg(p.card)
-                .border_color(p.hairline)
-                .text_color(p.text_secondary)
-                .hover(|h| h.bg(p.row_hover).text_color(p.text_primary))
-        })
-        .on_click(on_click)
-        .child(label)
-        .into_any_element()
 }
 
 fn render_grouped_list(
@@ -280,26 +261,15 @@ fn render_grouped_list(
     if page.sections.is_empty() {
         return body
             .child(
-                v_flex()
-                    .w_full()
-                    .items_center()
-                    .gap(px(6.0))
-                    .py(px(24.0))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(p.text_muted)
-                            .child("No artifacts match this filter."),
-                    )
-                    .child(
-                        Button::new("rp-art-clear-filters")
-                            .xsmall()
-                            .ghost()
-                            .label("Clear filters")
-                            .on_click(cx.listener(|t, _, win, cx| {
-                                t.reset_artifact_explorer_filters(win, cx)
-                            })),
-                    ),
+                super::empty_state(IconName::Search, "No artifacts match this filter.", p).child(
+                    Button::new("rp-art-clear-filters")
+                        .xsmall()
+                        .ghost()
+                        .label("Clear filters")
+                        .on_click(
+                            cx.listener(|t, _, win, cx| t.reset_artifact_explorer_filters(win, cx)),
+                        ),
+                ),
             )
             .into_any_element();
     }
@@ -366,6 +336,25 @@ fn render_grouped_list(
                             .page_limit
                             .saturating_add(ARTIFACT_PAGE_SIZE);
                         cx.notify();
+                    })),
+            ),
+        );
+    }
+    if pane.db_artifacts.next_older_cursor.is_some() {
+        let label = if pane.db_artifacts.loading_older {
+            "Loading older artifacts…"
+        } else {
+            "Load older artifacts"
+        };
+        body = body.child(
+            h_flex().w_full().justify_center().pt(px(4.0)).child(
+                Button::new("rp-art-load-older")
+                    .debug_selector(|| "rp-art-load-older".into())
+                    .xsmall()
+                    .ghost()
+                    .label(label)
+                    .on_click(cx.listener(|t, _, _, cx| {
+                        t.load_more_older_artifacts_async(cx);
                     })),
             ),
         );

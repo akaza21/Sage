@@ -85,7 +85,7 @@ pub fn diagram_theme_hex(dark: bool) -> DiagramThemeHex {
         node_fill: hsla_to_hex(p.subcard),
         node_border: hsla_to_hex(p.hairline_strong),
         text: hsla_to_hex(p.text_primary),
-        edge: hsla_to_hex(p.text_muted),
+        edge: hsla_to_hex(p.text_secondary),
         edge_label_bg: hsla_to_hex(p.card),
         secondary: hsla_to_hex(p.row_selected),
         cluster: hsla_to_hex(p.input_bg),
@@ -136,11 +136,15 @@ fn upgrade_label_rect(elem: &str) -> String {
     )
 }
 
-fn is_rounded_node_or_actor_rect(elem: &str) -> bool {
+fn is_rounded_node_or_actor_rect(elem: &str, node_theme: Option<(&str, &str)>) -> bool {
+    let Some((node_fill, node_border)) = node_theme else {
+        return false;
+    };
     elem.contains("rx=\"3\"")
         && elem.contains("ry=\"3\"")
-        && !elem.contains("class=\"task")
-        && !elem.contains("class=\"milestone")
+        && !elem.contains("class=")
+        && elem.contains(&format!("fill=\"{node_fill}\""))
+        && elem.contains(&format!("stroke=\"{node_border}\""))
 }
 
 fn style_node_rect_radius(elem: &str) -> String {
@@ -193,6 +197,10 @@ fn ensure_text_font_weight(slice: &str) -> (String, bool) {
 /// Labels inside a `<g transform=...>` are upgraded in place and preserved even when no root label
 /// is hoisted.
 pub fn hoist_edge_labels_above_nodes(svg: &str) -> String {
+    hoist_edge_labels_with_node_theme(svg, None)
+}
+
+fn hoist_edge_labels_with_node_theme(svg: &str, node_theme: Option<(&str, &str)>) -> String {
     let Some(close_svg) = svg.rfind("</svg>") else {
         return svg.to_owned();
     };
@@ -258,7 +266,7 @@ pub fn hoist_edge_labels_above_nodes(svg: &str) -> String {
                 i += end_rel + 2;
                 continue;
             }
-            if is_rounded_node_or_actor_rect(elem) {
+            if is_rounded_node_or_actor_rect(elem, node_theme) {
                 kept.push_str(&style_node_rect_radius(elem));
                 modified = true;
                 i += end_rel + 2;
@@ -372,7 +380,7 @@ pub fn inject_mermaid_theme_css(svg: &str, dark: bool) -> String {
     let t = diagram_theme_hex(dark);
     let css = format!(
         "<style>.node rect{{fill:{};stroke:{};}}marker path,marker polygon{{fill:{};stroke:{};}}.edgeLabel text{{fill:{};font-weight:500;}}.edgeLabel rect,.edgeLabelBg{{fill:{};stroke:none;stroke-width:0;}}</style>",
-        t.node_fill, t.node_border, t.edge, t.edge, t.edge, t.edge_label_bg,
+        t.node_fill, t.node_border, t.edge, t.edge, t.text, t.edge_label_bg,
     );
     let Some(gt) = svg.find('>') else {
         return svg.to_owned();
@@ -382,5 +390,5 @@ pub fn inject_mermaid_theme_css(svg: &str, dark: bool) -> String {
     out.push_str(&css);
     out.push_str(&svg[gt + 1..]);
     let cleaned = replace_mermaid_image_tags(&out, &t.text);
-    hoist_edge_labels_above_nodes(&cleaned)
+    hoist_edge_labels_with_node_theme(&cleaned, Some((&t.node_fill, &t.node_border)))
 }

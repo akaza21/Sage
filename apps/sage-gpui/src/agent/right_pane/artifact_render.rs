@@ -33,10 +33,12 @@ use super::artifacts::ChatArtifact;
 use super::{AgentRightPane, empty_state};
 
 pub(super) fn render_artifacts(
-    pane: &AgentRightPane,
+    pane: &mut AgentRightPane,
     p: &SagePalette,
+    window: &mut gpui::Window,
     cx: &mut Context<AgentRightPane>,
 ) -> AnyElement {
+    pane.artifact_explorer.flush_pending_clear(window, cx);
     let artifacts = pane.resolved_artifacts(pane.state.read(cx));
     if artifacts.is_empty() {
         return empty_state(
@@ -59,16 +61,8 @@ pub(super) fn render_artifacts(
                 .iter()
                 .find(|a| !matches!(a.origin, ArtifactOrigin::WorkspaceFile { .. }))
         });
-    if pane.artifact_explorer.open || previewable_sel.is_none() {
+    let (Some(sel), false) = (previewable_sel, pane.artifact_explorer.open) else {
         return render_artifact_explorer(pane, &artifacts, previewable_sel.is_some(), p, cx);
-    }
-    let Some(sel) = previewable_sel else {
-        return empty_state(
-            IconName::LayoutDashboard,
-            "Plans, diagrams, documents, and media artifacts will appear here.",
-            p,
-        )
-        .into_any_element();
     };
     let chat_id = pane
         .state

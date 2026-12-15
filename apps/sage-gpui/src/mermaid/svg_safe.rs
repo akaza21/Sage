@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use gpui::{DevicePixels, RenderImage, SvgRenderer, SvgSize, size};
 
 use super::normalize::{
-    LightboxRasterSpec, compute_inline_raster_size, compute_lightbox_raster_size_for_view,
+    LightboxRasterSpec, compute_inline_raster_size, compute_lightbox_raster_plan,
 };
 use super::sanitize::{contains_unsafe_uri_or_path, has_inline_event_handler};
 
@@ -335,15 +335,40 @@ pub(super) fn rasterize_svg_for_display(
     rasterize_svg_at_size(svg, px_w, px_h, svg_renderer)
 }
 
+pub(super) fn parse_viewbox_origin(tag: &str) -> (f32, f32) {
+    let Some(raw) = extract_attr(tag, "viewbox") else {
+        return (0.0, 0.0);
+    };
+    let mut nums = raw
+        .split(|c: char| c.is_ascii_whitespace() || c == ',')
+        .filter(|p| !p.is_empty());
+    match (
+        nums.next().and_then(|s| s.parse::<f32>().ok()),
+        nums.next().and_then(|s| s.parse::<f32>().ok()),
+    ) {
+        (Some(x), Some(y)) if x.is_finite() && y.is_finite() => (x, y),
+        _ => (0.0, 0.0),
+    }
+}
+
+pub(super) type LightboxRasterOutput = (Arc<RenderImage>, usize, Option<(f32, f32, f32, f32)>);
+
 pub(super) fn rasterize_svg_for_lightbox(
     svg: &[u8],
     width: f32,
     height: f32,
     spec: LightboxRasterSpec,
     svg_renderer: &SvgRenderer,
-) -> Result<(Arc<RenderImage>, usize), String> {
-    let (px_w, px_h) = compute_lightbox_raster_size_for_view(width, height, spec);
-    rasterize_svg_at_size(svg, px_w, px_h, svg_renderer)
+) -> Result<LightboxRasterOutput, String> {
+    let plan = compute_lightbox_raster_plan(width, height, spec);
+    if let Some(crop) = plan.crop
+        && let Some(cropped_svg) = super::raster::crop_svg_viewbox(svg, crop)
+    {
+        let (img, bytes) = rasterize_svg_at_size(&cropped_svg, plan.px_w, plan.px_h, svg_renderer)?;
+        return Ok((img, bytes, Some(crop)));
+    }
+    let (img, bytes) = rasterize_svg_at_size(svg, plan.px_w, plan.px_h, svg_renderer)?;
+    Ok((img, bytes, None))
 }
 
 fn rasterize_svg_at_size(

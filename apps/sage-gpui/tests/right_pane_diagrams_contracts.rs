@@ -533,11 +533,65 @@ fn u1_every_supported_mermaid_type_rasterizes_and_exports_valid_svg(cx: &mut gpu
             );
         }
     }
+    // O1: Lightbox opens wide sequence at readable >=12px text scale (100%, scrolled top-left),
+    // keeps small diagrams fitted <=100%, shows truthful Fit %, crops past caps, and renders
+    // sequence message/actor text at full theme foreground color in both Dark and Light.
+    let seq_natural = render_mermaid(wide_seq, true).expect("wide seq");
+    for (label, w, h, expect_fit, min_pct, max_pct) in [
+        (
+            "wide_seq",
+            seq_natural.width,
+            seq_natural.height,
+            false,
+            100u32,
+            100u32,
+        ),
+        ("small_flow", 480.0f32, 240.0f32, true, 100u32, 100u32),
+    ] {
+        let open = sage_gpui::mermaid::compute_lightbox_open_view(w, h, 1056.0, 680.0);
+        assert_eq!(open.fit_mode, expect_fit, "O1({label}) open fit_mode");
+        assert!(
+            open.effective_scale * sage_gpui::mermaid::DIAGRAM_NATURAL_FONT_PX >= 12.0,
+            "O1({label}) open scale must keep text >= 12px"
+        );
+        assert!(
+            open.effective_scale <= 1.0,
+            "O1({label}) never upscales past 100%"
+        );
+        let vp = sage_gpui::mermaid::ZoomPanState {
+            zoom: open.zoom,
+            fit_mode: open.fit_mode,
+            pan_x: open.pan_x,
+            pan_y: open.pan_y,
+            ..Default::default()
+        };
+        let pct = vp.display_zoom_percent(Some(open.effective_scale));
+        assert!((min_pct..=max_pct).contains(&pct), "O1({label}) pct={pct}");
+        if !expect_fit {
+            assert!(open.pan_x > 0.0, "O1({label}) must scroll to top-left");
+        }
+    }
+    let fit_layout = compute_diagram_display_layout(
+        seq_natural.width,
+        seq_natural.height,
+        1032.0,
+        656.0,
+        true,
+        1.0,
+    );
+    let fit_pct = sage_gpui::mermaid::ZoomPanState::fit()
+        .display_zoom_percent(Some(fit_layout.effective_scale));
+    assert!(
+        fit_pct < 85,
+        "O1(a): wide sequence Fit must show real scale %, got {fit_pct}%"
+    );
     let lb_spec = sage_gpui::mermaid::LightboxRasterSpec {
         stage_w: 1056.0,
         stage_h: 680.0,
         fit_mode: true,
         zoom: 1.0,
+        pan_x: 0.0,
+        pan_y: 0.0,
         scale_factor: 1.5,
     };
     let wide_lb = sage_gpui::mermaid::rasterize_diagram_for_lightbox_view(
@@ -546,10 +600,44 @@ fn u1_every_supported_mermaid_type_rasterizes_and_exports_valid_svg(cx: &mut gpu
     .expect("wide sequence lightbox raster");
     assert!(
         wide_lb.render_image.size(0).width.0
-            >= (lb_spec.stage_w * lb_spec.scale_factor).round() as i32 - 2,
-        "L1/L3: wide sequence lightbox raster width ({}) must match stage_w * scale",
+            >= ((1056.0 - 24.0) * lb_spec.scale_factor).round() as i32 - 4,
+        "O1(c): wide sequence lightbox raster width ({}) must match avail_w * scale",
         wide_lb.render_image.size(0).width.0
     );
+    let zoomed_spec = sage_gpui::mermaid::LightboxRasterSpec {
+        fit_mode: false,
+        zoom: 4.0,
+        pan_x: 400.0,
+        pan_y: 120.0,
+        ..lb_spec
+    };
+    let zoomed_lb = sage_gpui::mermaid::rasterize_diagram_for_lightbox_view(
+        wide_seq,
+        false,
+        true,
+        zoomed_spec,
+        &renderer,
+    )
+    .expect("O1(c): zoomed cropped raster");
+    assert!(
+        zoomed_lb.crop.is_some(),
+        "O1(c): past pixel cap must raster visible crop"
+    );
+    for dark in [true, false] {
+        let hex = diagram_theme_hex(dark);
+        let seq_svg = std::str::from_utf8(
+            &sage_gpui::mermaid::render_mermaid_svg(wide_seq, dark)
+                .expect("seq svg")
+                .svg,
+        )
+        .expect("utf-8")
+        .to_owned();
+        assert!(
+            seq_svg.contains(&format!(".edgeLabel text{{fill:{};", hex.text)),
+            "O1(d): sequence message labels must use theme text color {} (dark={dark})",
+            hex.text
+        );
+    }
     assert!(
         sage_gpui::mermaid::may_contain_diagram("<Svg width=\"10\" height=\"10\"></Svg>"),
         "P3-7: mixed-case <Svg must trigger diagram pre-check"

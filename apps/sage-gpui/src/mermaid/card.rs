@@ -14,7 +14,9 @@ use crate::state::WorkbenchState;
 
 const CACHE_CAP: usize = 24;
 const MAX_FRAME_CACHE_CAP: usize = 64;
+const MEASURED_SIZE_CACHE_CAP: usize = 64;
 pub const MAX_CACHE_BYTES: usize = 32 * 1024 * 1024;
+type MeasuredSizeKey = (u64, usize, bool);
 
 /// Cache key combining diagram content, theme, raw-SVG mode, active preset/accent fingerprint,
 /// and DPI scale (`V4`/`V6`: independent of column width so resizing never re-rasters).
@@ -53,6 +55,7 @@ struct CachedEntry(DiagramCacheKey, u64, DiagramEntryState);
 /// Byte- and frame-bounded LRU raster cache shared across inline diagram views.
 pub struct DiagramCache {
     entries: VecDeque<CachedEntry>,
+    measured_sizes: VecDeque<(MeasuredSizeKey, Option<(f32, f32)>)>,
     deferred: HashMap<DiagramCacheKey, (u64, usize)>,
     total_bytes: usize,
     max_bytes: usize,
@@ -100,12 +103,22 @@ impl DiagramCache {
     pub fn with_budget(max_bytes: usize) -> Self {
         Self {
             entries: VecDeque::with_capacity(CACHE_CAP),
+            measured_sizes: VecDeque::with_capacity(MEASURED_SIZE_CACHE_CAP),
             deferred: HashMap::new(),
             total_bytes: 0,
             max_bytes,
             frame_gen: 1,
             advance_scheduled: false,
         }
+    }
+
+    fn record_measured_size(&mut self, key: MeasuredSizeKey, dims: Option<(f32, f32)>) {
+        if let Some(pos) = self.measured_sizes.iter().position(|(k, _)| *k == key) {
+            self.measured_sizes.remove(pos);
+        } else if self.measured_sizes.len() >= MEASURED_SIZE_CACHE_CAP {
+            self.measured_sizes.pop_front();
+        }
+        self.measured_sizes.push_back((key, dims));
     }
 
     pub fn total_bytes(&self) -> usize {
@@ -160,6 +173,7 @@ impl DiagramCache {
         let eviction_cutoff = old.1;
         match out {
             Ok(d) => {
+                self.record_measured_size((key.0, key.1, key.3), Some((d.width, d.height)));
                 if d.byte_size <= self.max_bytes {
                     let cap = CACHE_CAP.saturating_sub(1);
                     dropped.extend(self.evict_prior(
@@ -305,6 +319,37 @@ pub fn diagram_cache_bytes() -> usize {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .total_bytes()
+}
+
+/// Computes and caches the intrinsic SVG `(width, height)` of a Mermaid or raw SVG diagram
+/// inside the shared `DiagramCache` (`T3`/`V7`), caching failures (`None`) too so invalid inputs
+/// are never re-parsed. Callers invoke this only during keyed-state init, off the per-render path.
+pub fn measure_diagram_natural_size(source: &str, raw: bool, dark: bool) -> Option<(f32, f32)> {
+    let mut hasher = DefaultHasher::new();
+    source.hash(&mut hasher);
+    let key = (hasher.finish(), source.len(), raw);
+    {
+        let guard = cache_lock().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(&(_, dims)) = guard.measured_sizes.iter().find(|(k, _)| *k == key) {
+            return dims;
+        }
+        if let Some(dims) = guard.entries.iter().rev().find_map(|e| {
+            (e.0.0 == key.0 && e.0.1 == key.1 && e.0.3 == key.2)
+                .then_some(&e.2)
+                .and_then(|st| match st {
+                    DiagramEntryState::Ready(Ok(d)) => Some((d.width, d.height)),
+                    _ => None,
+                })
+        }) {
+            return Some(dims);
+        }
+    }
+    let dims = super::raster::compute_diagram_natural_size(source, raw, dark);
+    cache_lock()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .record_measured_size(key, dims);
+    dims
 }
 
 pub(super) fn retry_cached_diagram(

@@ -17,6 +17,8 @@ use gpui::{
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use sage_domain::chat::WorkbenchWindowMode;
 
+pub use crate::chips::filter_chip;
+
 use crate::state::{ActiveOverlay, EditorRailTab, RightPaneLens, SidebarRailTab, WorkbenchState};
 use crate::theme::SagePalette;
 

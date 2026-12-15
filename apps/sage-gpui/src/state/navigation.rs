@@ -94,12 +94,22 @@ impl WorkbenchState {
         }
     }
 
-    pub fn jump_to_chat_turn(&mut self, chat_id: String, turn_id: String, cx: &mut Context<Self>) {
+    pub fn jump_to_chat_turn(
+        &mut self,
+        chat_id: String,
+        turn_id: String,
+        item_anchor_id: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         self.window_mode = sage_domain::chat::WorkbenchWindowMode::Agent;
         if self.active_chat_id.as_deref() != Some(chat_id.as_str()) {
             self.apply_chat_focus(chat_id.clone());
         }
-        self.pending_scroll_to_turn = Some((chat_id, turn_id));
+        self.pending_scroll_to_turn = Some(super::PendingChatJump {
+            chat_id,
+            turn_id,
+            item_anchor_id,
+        });
         cx.notify();
     }
 

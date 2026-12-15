@@ -73,16 +73,6 @@ use self::tab_strip::{render_close_confirm_banner, render_tab_context_menu, rend
 
 pub type EditorMode = EditorView;
 
-/// Pure contract wrapper exposing `collect_chat_artifacts` summary `(title, kind)` for tests.
-pub fn collect_chat_artifact_summaries(
-    loaded: &crate::state::LoadedChat,
-) -> Vec<(String, &'static str)> {
-    crate::agent::collect_chat_artifacts(loaded)
-        .into_iter()
-        .map(|a| (a.title, a.kind))
-        .collect()
-}
-
 const DEFAULT_EDITOR_TERMINAL_HEIGHT: f32 = 240.0;
 const MIN_EDITOR_TERMINAL_HEIGHT: f32 = 100.0;
 

@@ -51,7 +51,6 @@ pub mod artifact_surface {
     pub use super::right_pane::artifact_catalog::*;
     pub use super::right_pane::artifact_model::*;
 }
-pub(crate) use self::right_pane::collect_chat_artifacts;
 use self::sidebar::AgentSidebar;
 pub use self::sidebar::{
     InboxBucketStabilizer, InboxStatusBucket, classify_chat_bucket, equalizer_bar_frames,

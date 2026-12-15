@@ -7,7 +7,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{Icon, IconName, h_flex, v_flex};
+use gpui_component::{h_flex, v_flex};
 use sage_workbench_store::SidebarEnrichment;
 
 use crate::popover::popover_surface;
@@ -64,48 +64,6 @@ fn seg_btn(
         })
         .on_click(on_click)
         .child(div().truncate().child(label))
-}
-
-fn filter_chip(
-    id: &'static str,
-    label: &'static str,
-    active: bool,
-    palette: SagePalette,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    h_flex()
-        .id(id)
-        .flex_1()
-        .min_w_0()
-        .h(px(26.0))
-        .px(px(8.0))
-        .gap(px(5.0))
-        .rounded(px(7.0))
-        .border_1()
-        .items_center()
-        .cursor_pointer()
-        .text_size(px(11.5))
-        .when(active, |d| {
-            d.bg(palette.row_selected)
-                .border_color(palette.hairline_strong)
-                .text_color(palette.text_primary)
-                .font_weight(FontWeight::MEDIUM)
-        })
-        .when(!active, |d| {
-            d.bg(palette.composer)
-                .border_color(palette.hairline)
-                .text_color(palette.text_secondary)
-                .hover(move |s| s.bg(palette.row_hover).text_color(palette.text_primary))
-        })
-        .on_click(on_click)
-        .when(active, |d| {
-            d.child(
-                Icon::new(IconName::Check)
-                    .size(px(11.0))
-                    .text_color(palette.accent),
-            )
-        })
-        .child(div().flex_1().min_w_0().truncate().child(label))
 }
 
 pub(super) fn render_inbox_filter_popover(
@@ -219,11 +177,12 @@ pub(super) fn render_inbox_filter_popover(
         let mut row = h_flex().mx(px(4.0)).gap(px(4.0));
         for (id, label, key) in pairs {
             let st = state.clone();
-            row = row.child(filter_chip(
+            row = row.child(crate::popover::filter_chip(
                 id,
                 label,
                 filter_key == key,
-                palette,
+                false,
+                &palette,
                 move |_, _, cx| {
                     st.update(cx, |s, cx| {
                         s.set_inbox_display_option(None, None, Some(key), None, cx)

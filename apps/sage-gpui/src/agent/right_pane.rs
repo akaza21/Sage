@@ -44,7 +44,6 @@ use crate::editor::diff_model::PreparedDiff;
 use crate::state::{RightPaneLens, WorkbenchState};
 use crate::terminal::TerminalDock;
 
-pub(crate) use self::artifacts::collect_artifacts as collect_chat_artifacts;
 use self::header_model::ChangeScope;
 use self::loaders::{empty_state, icon_btn, notice_row, split_path};
 use self::popovers::RightPopover;
@@ -349,7 +348,9 @@ impl Render for AgentRightPane {
                         .into_any_element()
                 },
             ),
-            RightPaneLens::Artifacts => artifact_render::render_artifacts(self, &palette, cx),
+            RightPaneLens::Artifacts => {
+                artifact_render::render_artifacts(self, &palette, window, cx)
+            }
             RightPaneLens::Terminal => div()
                 .flex_1()
                 .min_h_0()

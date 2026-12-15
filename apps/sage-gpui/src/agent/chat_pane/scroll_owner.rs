@@ -247,4 +247,159 @@ impl TranscriptScrollOwner {
         }
         true
     }
+
+    /// Consumes any queued `"Jump to message"` request for `chat_id` (`AR1`/`L5`/`P3-10`):
+    /// - If the target turn lives on an unloaded earlier page, triggers `load_earlier_turns` and
+    ///   keeps the jump queued until that page lands.
+    /// - Scrolls the turn into view, then on the next layout frame aligns the exact target
+    ///   diagram/plan item bounds comfortably inside the viewport (`L5`).
+    pub(super) fn consume_pending_scroll_to_turn(
+        pane_ref: &mut super::ChatPane,
+        chat_id: Option<&str>,
+        scope: SelectionScope,
+        pane: &gpui::Entity<super::ChatPane>,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<super::ChatPane>,
+    ) -> bool {
+        let Some(cid) = chat_id else {
+            return false;
+        };
+        let (target_idx, item_anchor, load_more) = {
+            let s = pane_ref.state.read(cx);
+            let Some(jump) = s
+                .pending_scroll_to_turn
+                .as_ref()
+                .filter(|j| j.chat_id == cid)
+            else {
+                return false;
+            };
+            let idx = s.chat_pages.get(cid).and_then(|chat| {
+                let offset = usize::from(pane_ref.earlier_turns.has_load_button(&chat.page));
+                pane_ref
+                    .earlier_turns
+                    .chronological_turns(chat)
+                    .iter()
+                    .position(|(_, p, _)| p.id.as_str() == jump.turn_id)
+                    .map(|i| i + offset)
+            });
+            let more = if idx.is_none() {
+                s.chat_pages.get(cid).and_then(|chat| {
+                    let cursor = pane_ref.earlier_turns.effective_next_cursor(&chat.page)?;
+                    let pid = chat.page.project_id.as_str().to_owned();
+                    Some((pid, cursor))
+                })
+            } else {
+                None
+            };
+            (idx, jump.item_anchor_id.clone(), more)
+        };
+        if let Some((pid, cursor)) = load_more {
+            pane_ref.load_earlier_turns(pid, cid.to_owned(), cursor, cx);
+            return false;
+        }
+        pane_ref
+            .state
+            .update(cx, |s, _| s.pending_scroll_to_turn = None);
+        let Some(item_idx) = target_idx else {
+            return false;
+        };
+        pane_ref.follow_bottom.pause();
+        pane_ref.resize_anchor.clear_anchor();
+        Self::apply_scroll_to_item(scope, &pane_ref.scroll_handle, item_idx, cx);
+        if let Some(anchor_id) = item_anchor {
+            let cell = std::rc::Rc::new(std::cell::Cell::new(None));
+            pane_ref.pending_jump_anchor = Some((anchor_id, cell.clone()));
+            let handle = pane_ref.scroll_handle.clone();
+            let pane_ent = pane.clone();
+            window.on_next_frame(move |window, cx| {
+                let apply_align = move |cell: &std::cell::Cell<
+                    Option<gpui::Bounds<gpui::Pixels>>,
+                >,
+                                        handle: &ScrollHandle,
+                                        cx: &mut App|
+                      -> bool {
+                    let Some(item_b) = cell.get() else {
+                        return false;
+                    };
+                    let vp = handle.bounds();
+                    if f32::from(vp.size.height) <= 1.0 {
+                        return false;
+                    }
+                    let cur_y = f32::from(handle.offset().y);
+                    let max_y = f32::from(handle.max_offset().y).max(0.0);
+                    let desired_top = f32::from(vp.origin.y) + 32.0;
+                    let delta = f32::from(item_b.origin.y) - desired_top;
+                    let next_y = (cur_y - delta).clamp(-max_y, 0.0);
+                    Self::apply_offset(scope, handle, ScrollWriteKind::ExplicitJump, next_y, cx);
+                    true
+                };
+                if apply_align(&cell, &handle, cx) {
+                    pane_ent.update(cx, |this, cx| {
+                        this.pending_jump_anchor = None;
+                        cx.notify();
+                    });
+                } else {
+                    let cell2 = cell.clone();
+                    let handle2 = handle.clone();
+                    let pane2 = pane_ent.clone();
+                    window.on_next_frame(move |_, cx| {
+                        let _ = apply_align(&cell2, &handle2, cx);
+                        pane2.update(cx, |this, cx| {
+                            this.pending_jump_anchor = None;
+                            cx.notify();
+                        });
+                    });
+                }
+            });
+        }
+        true
+    }
+
+    /// Handles `PageUp` / `PageDown` / `Home` / `End` when the transcript is focused (`L4`).
+    pub(super) fn handle_transcript_scroll_key(
+        pane: &mut super::ChatPane,
+        ev: &gpui::KeyDownEvent,
+        scope: SelectionScope,
+        cx: &mut gpui::Context<super::ChatPane>,
+    ) -> bool {
+        if ev.keystroke.modifiers.control
+            || ev.keystroke.modifiers.alt
+            || ev.keystroke.modifiers.platform
+            || pane.selection.composer.is_some()
+            || pane.selection.editing_id.is_some()
+            || pane.state.read(cx).overlay.is_some()
+            || !matches!(
+                ev.keystroke.key.as_str(),
+                "pageup" | "pagedown" | "home" | "end"
+            )
+        {
+            return false;
+        }
+        let cur_y = f32::from(pane.scroll_handle.offset().y);
+        let max_y = f32::from(pane.scroll_handle.max_offset().y).max(0.0);
+        let step =
+            (f32::from(pane.scroll_handle.bounds().size.height).max(240.0) * 0.85).max(160.0);
+        let next_y = match ev.keystroke.key.as_str() {
+            "pageup" => (cur_y + step).min(0.0),
+            "pagedown" => (cur_y - step).max(-max_y),
+            "home" => 0.0,
+            _ => -max_y,
+        };
+        if ev.keystroke.key == "end" {
+            pane.follow_bottom.reset();
+        } else {
+            pane.follow_bottom.pause();
+        }
+        pane.resize_anchor.clear_anchor();
+        Self::apply_offset(
+            scope,
+            &pane.scroll_handle,
+            ScrollWriteKind::ExplicitJump,
+            next_y,
+            cx,
+        );
+        cx.stop_propagation();
+        cx.notify();
+        true
+    }
 }

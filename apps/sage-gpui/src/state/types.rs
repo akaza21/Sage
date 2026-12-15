@@ -138,6 +138,7 @@ pub struct BrowserTabMeta {
     pub lifecycle_state: crate::browser::lifecycle::BrowserTabState,
     pub audible: bool,
     pub muted: bool,
+    pub loading: bool,
 }
 
 /// Right-pane disposable lens in Agent mode (`R01–R12`, never a workbench tab kind).
@@ -269,6 +270,14 @@ pub struct LoadedChat {
     pub view: ChatViewModel,
 }
 
+/// Queued transcript jump from Artifacts `"Jump to message"` (`AR1`/`L5`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingChatJump {
+    pub chat_id: String,
+    pub turn_id: String,
+    pub item_anchor_id: Option<String>,
+}
+
 /// Active read-only subagent child transcript frame in `WorkbenchState::subagent_stack` (`F2`).
 #[derive(Debug, Clone)]
 pub struct SubagentTranscriptView {
@@ -308,20 +317,25 @@ pub struct LightboxImageItem {
     pub diagram_source: Option<(String, bool)>,
 }
 
-/// Key identifying a lightbox hi-res raster `(index, source, dark, theme_fp, stage_w_bucket, stage_h_bucket, fit, zoom_q)`.
-pub type LightboxHiResKey = (usize, String, bool, u32, u16, u16, bool, u16);
+/// Key identifying a lightbox hi-res raster `(index, source, dark, theme_fp, stage_w_bucket, stage_h_bucket, fit, zoom_q, crop_bucket_x, crop_bucket_y)`.
+pub type LightboxHiResKey = (usize, String, bool, u32, u16, u16, bool, u16, i16, i16);
+
+/// Cached hi-res raster for the currently displayed Lightbox diagram (`O1`).
+#[derive(Debug, Clone)]
+pub struct LightboxHiResDiagram {
+    pub key: LightboxHiResKey,
+    pub image: std::sync::Arc<gpui::RenderImage>,
+    pub width: f32,
+    pub height: f32,
+    pub crop: Option<(f32, f32, f32, f32)>,
+}
 
 /// Active Image Lightbox overlay state (supports Prev/Next, arrow keys, `Esc`, mini-thumb strip).
 #[derive(Debug, Clone)]
 pub struct ImageLightboxState {
     pub images: Vec<LightboxImageItem>,
     pub active_index: usize,
-    pub hi_res_diagram: Option<(
-        LightboxHiResKey,
-        std::sync::Arc<gpui::RenderImage>,
-        f32,
-        f32,
-    )>,
+    pub hi_res_diagram: Option<LightboxHiResDiagram>,
     pub hi_res_gen: u64,
     /// Shared atomic mirror of `hi_res_gen` checked on the background thread before rasterizing
     /// so superseded zoom steps skip unnecessary 32 MB SVG renders (`P3-4`).

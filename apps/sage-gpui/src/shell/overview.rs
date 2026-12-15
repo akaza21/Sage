@@ -222,16 +222,34 @@ pub(crate) fn render_overview_popover(
     let changed_count = chat_files.len();
 
     let max_real_artifacts = if changed_count > 0 { 4 } else { 5 };
-    let mut artifact_rows: Vec<OverviewArtifactRow> = active_chat
-        .map(crate::agent::collect_chat_artifacts)
-        .unwrap_or_default()
+    let cached_artifacts = snap
+        .overview_artifacts_cache
+        .as_ref()
+        .filter(|(cid, _)| snap.active_chat_id.as_deref() == Some(cid.as_str()))
+        .map(|(_, rows)| rows.as_slice());
+    let mut artifact_rows: Vec<OverviewArtifactRow> = if let Some(rows) = cached_artifacts {
+        rows.iter()
+            .take(max_real_artifacts)
+            .map(|(title, kind)| OverviewArtifactRow {
+                label: format!("{kind} · {title}"),
+                lens: RightPaneLens::Artifacts,
+            })
+            .collect()
+    } else {
+        crate::agent::artifact_surface::merge_chat_artifacts(
+            &[],
+            active_chat,
+            &snap.flattened_repo_changes(),
+            &[],
+        )
         .into_iter()
         .take(max_real_artifacts)
         .map(|a| OverviewArtifactRow {
             label: format!("{} · {}", a.kind, a.title),
             lens: RightPaneLens::Artifacts,
         })
-        .collect();
+        .collect()
+    };
     if changed_count > 0 {
         artifact_rows.push(OverviewArtifactRow {
             label: format!(

@@ -76,7 +76,7 @@ pub fn render_stage_zoom_controls(
         p,
         move |cx| {
             v1.update(cx, |s, cx| {
-                s.viewport.zoom_out();
+                s.viewport.zoom_out_from(effective_scale);
                 cx.notify();
             });
         },
@@ -88,7 +88,7 @@ pub fn render_stage_zoom_controls(
         },
         move |cx| {
             v3.update(cx, |s, cx| {
-                s.viewport.zoom_in();
+                s.viewport.zoom_in_from(effective_scale);
                 cx.notify();
             });
         },
@@ -145,7 +145,7 @@ pub fn render_zoom_stage(
                 p,
                 move |cx| {
                     v_out.update(cx, |s, cx| {
-                        s.viewport.zoom_out();
+                        s.viewport.zoom_out_from(opts.effective_scale);
                         cx.notify();
                     })
                 },
@@ -157,7 +157,7 @@ pub fn render_zoom_stage(
                 },
                 move |cx| {
                     v_in.update(cx, |s, cx| {
-                        s.viewport.zoom_in();
+                        s.viewport.zoom_in_from(opts.effective_scale);
                         cx.notify();
                     })
                 },
@@ -191,7 +191,7 @@ pub fn render_zoom_stage(
             if ev.modifiers.control || ev.modifiers.platform {
                 let d = scroll_event_zoom_lines(ev);
                 s_scroll.update(cx, |s, cx| {
-                    s.viewport.apply_wheel_zoom(d);
+                    s.viewport.apply_wheel_zoom_from(d, opts.effective_scale);
                     cx.notify();
                 });
                 cx.stop_propagation();

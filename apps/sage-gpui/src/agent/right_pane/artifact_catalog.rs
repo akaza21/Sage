@@ -8,10 +8,11 @@ use gpui_kit_assets::IconName as AssetIcon;
 use sage_core::artifacts::{ArtifactKind, ArtifactRecord};
 use sage_domain::repository::FileChange;
 
-use crate::state::{LoadedChat, chat_edited_files_with_turns};
+use crate::state::{LoadedChat, chat_edited_files_in_turns};
 
 use super::artifact_model::ArtifactOrigin;
-use super::artifacts::{ChatArtifact, collect_artifacts};
+pub use super::artifacts::ChatArtifact;
+use super::artifacts::collect_artifacts_from_turns;
 
 /// Explicit per-page item limit in the Artifacts explorer (`AR1`, replaces silent 40-item cap).
 pub const ARTIFACT_PAGE_SIZE: usize = 25;
@@ -123,6 +124,7 @@ pub(super) fn record_to_chat_artifact(record: &ArtifactRecord) -> ChatArtifact {
         from_db: true,
         origin: ArtifactOrigin::Db,
         origin_turn: None,
+        origin_anchor: None,
     }
 }
 
@@ -215,24 +217,32 @@ fn kind_and_lang_for_file(path: &str, group: ArtifactGroup) -> (&'static str, St
     (kind, lang.to_owned())
 }
 
-/// Merges ALL chat artifact sources into ONE ordered list with zero silent 40-item truncation:
+/// Merges ALL chat artifact sources across newest + loaded older pages into ONE ordered list
+/// (shared by both the Artifacts right-pane view and the Overview drawer, `AR1`/`V2`/`V3`):
 /// 1. Persisted `artifacts.db` records (`db`)
-/// 2. Transcript-extracted diagrams, plans, and extension notes (`collect_artifacts`)
-/// 3. Completed, written, non-deleted workspace document/media files (`chat_edited_files_with_turns`)
+/// 2. Transcript-extracted diagrams, plans, and extension notes across newest + older pages
+/// 3. Completed, written, non-deleted workspace document/media files across newest + older pages
 ///
 /// Promoted transcript diagrams (`"Open in Artifacts"`) are deduped against DB records by trimmed
-/// source content while transferring the transcript `(turn_id, turn_num)` onto the DB record so
-/// `"Jump to message"` stays available on promoted diagrams too.
-pub(crate) fn merge_chat_artifacts(
+/// source content while transferring `(turn_id, turn_num, origin_anchor)` onto the DB record so
+/// `"Jump to message"` lands directly on that diagram (`L5`).
+pub fn merge_chat_artifacts(
     db: &[ChatArtifact],
     loaded: Option<&LoadedChat>,
     repo_changes: &[FileChange],
+    older_turns: &[sage_acp_store::TurnProjection],
 ) -> Vec<ChatArtifact> {
-    let transcript = loaded.map(collect_artifacts).unwrap_or_default();
+    let older_count = older_turns.len();
+    let mut transcript = loaded
+        .map(|l| collect_artifacts_from_turns(l.page.turns.as_slice(), older_count))
+        .unwrap_or_default();
+    if !older_turns.is_empty() {
+        transcript.extend(collect_artifacts_from_turns(older_turns, 0));
+    }
     let mut out: Vec<ChatArtifact> = db.to_vec();
     let mut seen_ids: HashSet<String> = out.iter().map(|a| a.id.clone()).collect();
 
-    // Link promoted DB diagrams back to their originating transcript turn and skip duplicates.
+    // Link promoted DB diagrams back to their originating transcript turn + item anchor and dedupe.
     let mut db_diagram_bodies: Vec<(usize, String)> = out
         .iter()
         .enumerate()
@@ -250,6 +260,9 @@ pub(crate) fn merge_chat_artifacts(
                 if out[*db_idx].origin_turn.is_none() {
                     out[*db_idx].origin_turn = art.origin_turn.clone();
                 }
+                if out[*db_idx].origin_anchor.is_none() {
+                    out[*db_idx].origin_anchor = art.origin_anchor.clone();
+                }
                 continue;
             }
             if !trimmed.is_empty() {
@@ -261,9 +274,8 @@ pub(crate) fn merge_chat_artifacts(
         }
     }
 
-    if let Some(loaded) = loaded {
-        let pid = loaded.page.project_id.as_str();
-        for edited in chat_edited_files_with_turns(pid, loaded, false, repo_changes) {
+    let mut append_edited_files = |turns: &[sage_acp_store::TurnProjection], offset: usize| {
+        for edited in chat_edited_files_in_turns(turns, false, repo_changes, offset) {
             if edited
                 .change
                 .worktree_status
@@ -297,8 +309,15 @@ pub(crate) fn merge_chat_artifacts(
                     turn_num: edited.turn_num,
                 },
                 origin_turn: Some((edited.turn_id, edited.turn_num)),
+                origin_anchor: None,
             });
         }
+    };
+    if let Some(loaded) = loaded {
+        append_edited_files(loaded.page.turns.as_slice(), older_count);
+    }
+    if !older_turns.is_empty() {
+        append_edited_files(older_turns, 0);
     }
     out
 }
@@ -315,7 +334,6 @@ pub(super) struct CatalogGroupSlice {
 #[derive(Debug, Clone)]
 pub(super) struct ArtifactCatalogPage {
     pub(super) total_unfiltered: usize,
-    pub(super) total_matched: usize,
     pub(super) group_counts: [(ArtifactGroup, usize); 6],
     pub(super) sections: Vec<CatalogGroupSlice>,
     pub(super) remaining_count: usize,
@@ -398,52 +416,41 @@ pub(super) fn build_artifact_catalog_page(
     }
     ArtifactCatalogPage {
         total_unfiltered: items.len(),
-        total_matched,
         group_counts,
         sections,
         remaining_count: total_matched.saturating_sub(shown_count),
     }
 }
 
-/// Public summary projection for black-box contract tests (locks grouping, dedupe, search, paging).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CatalogEntrySummary {
-    pub id: String,
-    pub title: String,
-    pub group: ArtifactGroup,
-    pub from_db: bool,
-    pub is_workspace_file: bool,
-    pub turn_num: Option<usize>,
-    pub turn_id: Option<String>,
-}
-
-/// Public black-box contract entry point exercising `merge_chat_artifacts` + `build_artifact_catalog_page`.
-pub fn summarize_merged_artifact_catalog(
-    db_records: &[sage_core::artifacts::ArtifactRecord],
-    loaded: Option<&LoadedChat>,
-    repo_changes: &[FileChange],
-    group_filter: Option<ArtifactGroup>,
-    query: &str,
-    page_limit: usize,
-) -> (Vec<CatalogEntrySummary>, usize, usize) {
-    let db_items: Vec<ChatArtifact> = db_records.iter().map(record_to_chat_artifact).collect();
-    let merged = merge_chat_artifacts(&db_items, loaded, repo_changes);
-    let page = build_artifact_catalog_page(&merged, group_filter, query, page_limit);
-    let entries = page
-        .sections
-        .into_iter()
-        .flat_map(|sec| {
-            let group = sec.group;
-            sec.items.into_iter().map(move |art| CatalogEntrySummary {
-                id: art.id,
-                title: art.title,
-                group,
-                from_db: art.from_db,
-                is_workspace_file: matches!(art.origin, ArtifactOrigin::WorkspaceFile { .. }),
-                turn_num: art.origin_turn.as_ref().map(|(_, n)| *n),
-                turn_id: art.origin_turn.map(|(tid, _)| tid),
-            })
-        })
-        .collect();
-    (entries, page.total_matched, page.remaining_count)
+/// Walks up to `max_pages` older transcript pages off-thread so the Artifacts catalog covers
+/// turns beyond page 1 with true chronological turn ordinals (`V2`).
+pub(super) fn scan_older_turn_pages(
+    runtime: &crate::runtime::BackendRuntime,
+    pid: &str,
+    cid: &str,
+    mut cursor: Option<sage_acp_protocol::intent::PageCursor>,
+    max_pages: usize,
+) -> (
+    Vec<sage_acp_store::TurnProjection>,
+    Option<sage_acp_protocol::intent::PageCursor>,
+) {
+    let mut turns = Vec::new();
+    let mut pages = 0usize;
+    while let Some(next) = cursor.take()
+        && pages < max_pages
+    {
+        let Ok(page_cursor) = sage_acp_store::TurnPageCursor::new("cursor", next.as_str()) else {
+            break;
+        };
+        let Ok(page) = runtime.load_chat_page_with_cursor(pid, cid, Some(page_cursor)) else {
+            break;
+        };
+        if page.turns.as_slice().is_empty() {
+            break;
+        }
+        turns.extend(page.turns.as_slice().iter().cloned());
+        cursor = page.next_cursor;
+        pages += 1;
+    }
+    (turns, cursor)
 }

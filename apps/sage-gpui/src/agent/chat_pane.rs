@@ -156,6 +156,7 @@ pub(super) struct ChatPane {
     pub(super) shimmer_task: Option<Task<()>>,
     pub(super) pending_shimmer_task: Option<Task<()>>,
     pub(super) crumb_overflow_open: bool,
+    pub(super) pending_jump_anchor: Option<(String, crate::mermaid::JumpAnchorSlot)>,
     selection: selection_overlay::ChatSelectionState,
     _subscriptions: Vec<Subscription>,
 }
@@ -252,6 +253,7 @@ impl ChatPane {
             shimmer_task: None,
             pending_shimmer_task: None,
             crumb_overflow_open: false,
+            pending_jump_anchor: None,
             selection,
             _subscriptions: vec![state_sub, find_sub, approval_sub, selection_edit_sub],
         }

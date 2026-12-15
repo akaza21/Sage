@@ -81,26 +81,53 @@ impl ZoomPanState {
         self.fit_mode = false;
     }
 
+    /// Increases zoom by `+25%` from `effective_scale` (when in Fit mode) or current zoom, clamped to `400%`.
+    pub fn zoom_in_from(&mut self, effective_scale: Option<f32>) {
+        let base = if self.fit_mode {
+            effective_scale.unwrap_or(1.0)
+        } else {
+            self.zoom
+        };
+        self.set_zoom(base + ZOOM_STEP);
+    }
+
+    /// Decreases zoom by `-25%` from `effective_scale` (when in Fit mode) or current zoom, clamped to `25%`.
+    pub fn zoom_out_from(&mut self, effective_scale: Option<f32>) {
+        let base = if self.fit_mode {
+            effective_scale.unwrap_or(1.0)
+        } else {
+            self.zoom
+        };
+        self.set_zoom(base - ZOOM_STEP);
+    }
+
     /// Increases zoom by `+25%`, clamped to `400%`.
     pub fn zoom_in(&mut self) {
-        let base = if self.fit_mode { 1.0 } else { self.zoom };
-        self.set_zoom(base + ZOOM_STEP);
+        self.zoom_in_from(None);
     }
 
     /// Decreases zoom by `-25%`, clamped to `25%`.
     pub fn zoom_out(&mut self) {
-        let base = if self.fit_mode { 1.0 } else { self.zoom };
-        self.set_zoom(base - ZOOM_STEP);
+        self.zoom_out_from(None);
+    }
+
+    /// Smooth multiplicative zoom for `Ctrl + Scroll Wheel` gestures (positive = zoom in).
+    pub fn apply_wheel_zoom_from(&mut self, delta_lines: f32, effective_scale: Option<f32>) {
+        if !delta_lines.is_finite() || delta_lines.abs() < 0.001 {
+            return;
+        }
+        let base = if self.fit_mode {
+            effective_scale.unwrap_or(1.0)
+        } else {
+            self.zoom
+        };
+        let factor = 1.0 + (delta_lines * 0.12).clamp(-0.35, 0.35);
+        self.set_zoom(base * factor);
     }
 
     /// Smooth multiplicative zoom for `Ctrl + Scroll Wheel` gestures (positive = zoom in).
     pub fn apply_wheel_zoom(&mut self, delta_lines: f32) {
-        if !delta_lines.is_finite() || delta_lines.abs() < 0.001 {
-            return;
-        }
-        let base = if self.fit_mode { 1.0 } else { self.zoom };
-        let factor = 1.0 + (delta_lines * 0.12).clamp(-0.35, 0.35);
-        self.set_zoom(base * factor);
+        self.apply_wheel_zoom_from(delta_lines, None);
     }
 
     /// Resets zoom to 100% actual scale with centered pan.

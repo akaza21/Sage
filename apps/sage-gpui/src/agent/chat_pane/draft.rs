@@ -226,10 +226,15 @@ impl ChatPane {
         window: &mut gpui::Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(self.slot.tag()));
+        if super::scroll_owner::TranscriptScrollOwner::handle_transcript_scroll_key(
+            self, ev, scope, cx,
+        ) {
+            return;
+        }
         let Some(text) = printable_type_to_focus_text(ev) else {
             return;
         };
-        let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(self.slot.tag()));
         if self.selection.active_selection.is_some()
             || self.selection.composer.is_some()
             || self.selection.editing_id.is_some()

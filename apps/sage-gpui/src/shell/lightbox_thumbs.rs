@@ -9,15 +9,18 @@ use gpui::{
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
     StyledImage as _, div, img, px,
 };
-use gpui_component::h_flex;
+use gpui_component::{Icon, h_flex, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::agent::chat_pane::{decode_data_url_image, decode_workspace_image};
+use crate::mermaid::zoom_stage::{ZoomStageOptions, ZoomStageState, render_zoom_stage};
 use crate::popover::BoundsCell;
 use crate::state::{LightboxImageItem, WorkbenchState};
 use crate::theme::SagePalette;
 
 pub(super) struct LightboxKeyTrack {
     pub active_key: (usize, String),
+    pub natural_size: Option<(f32, f32)>,
     pub hi_res_requested: Option<crate::state::LightboxHiResKey>,
     pub menu_open: bool,
     pub modal_bounds: BoundsCell,
@@ -28,12 +31,103 @@ impl Default for LightboxKeyTrack {
     fn default() -> Self {
         Self {
             active_key: (0, String::new()),
+            natural_size: None,
             hi_res_requested: None,
             menu_open: false,
             modal_bounds: Rc::new(Cell::new(None)),
             more_btn_bounds: Rc::new(Cell::new(None)),
         }
     }
+}
+
+pub(super) struct LightboxStageCtx<'a> {
+    pub current: &'a LightboxImageItem,
+    pub decoded: Option<&'a Arc<Image>>,
+    pub layout: crate::mermaid::DiagramDisplayLayout,
+    pub raster_crop: Option<(f32, f32, f32, f32)>,
+    pub stage_state: &'a Entity<ZoomStageState>,
+    pub default_viewport: (f32, f32),
+    pub palette: SagePalette,
+}
+
+pub(super) fn render_lightbox_stage(ctx: LightboxStageCtx<'_>, cx: &gpui::App) -> AnyElement {
+    let p = ctx.palette;
+    let img_src = ctx
+        .current
+        .render_image
+        .as_ref()
+        .map(|ri| ImageSource::Render(ri.clone()))
+        .or_else(|| ctx.decoded.map(|im| ImageSource::Image(im.clone())));
+    let content: AnyElement = if let Some(src) = img_src {
+        let scale = ctx.layout.effective_scale;
+        let pic = if let Some((cx0, cy0, cw, ch)) = ctx.raster_crop {
+            div()
+                .absolute()
+                .left(px(cx0 * scale))
+                .top(px(cy0 * scale))
+                .w(px((cw * scale).max(1.0)))
+                .h(px((ch * scale).max(1.0)))
+                .child(img(src).size_full().object_fit(ObjectFit::Contain))
+                .into_any_element()
+        } else {
+            img(src)
+                .size_full()
+                .object_fit(ObjectFit::Contain)
+                .into_any_element()
+        };
+        div()
+            .debug_selector(|| "lb-stage-img".to_owned())
+            .relative()
+            .w(px(ctx.layout.display_width))
+            .h(px(ctx.layout.display_height))
+            .flex_shrink_0()
+            .child(pic)
+            .into_any_element()
+    } else {
+        v_flex()
+            .size_full()
+            .items_center()
+            .justify_center()
+            .gap(px(8.0))
+            .child(
+                Icon::new(AssetIcon::Images)
+                    .size(px(28.0))
+                    .text_color(p.text_muted),
+            )
+            .child(
+                div()
+                    .text_size(px(13.0))
+                    .text_color(p.text_muted)
+                    .child(ctx.current.label.clone()),
+            )
+            .into_any_element()
+    };
+    let stage = render_zoom_stage(
+        ZoomStageOptions {
+            id: "lb".into(),
+            fixed_height_px: None,
+            base_size: (ctx.layout.base_width, ctx.layout.base_height),
+            default_viewport: ctx.default_viewport,
+            show_floating_controls: false,
+            fit_padding_px: 12.0,
+            effective_scale: Some(ctx.layout.effective_scale),
+        },
+        ctx.stage_state,
+        content,
+        None,
+        p,
+        cx,
+    );
+    v_flex()
+        .w_full()
+        .flex_1()
+        .min_h_0()
+        .rounded(px(9.0))
+        .overflow_hidden()
+        .border_1()
+        .border_color(p.hairline)
+        .child(stage)
+        .into_any_element()
 }
 
 pub(super) fn decode_lightbox_item(

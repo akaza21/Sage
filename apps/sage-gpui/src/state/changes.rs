@@ -124,8 +124,23 @@ pub fn chat_edited_files_with_turns(
     last_turn_only: bool,
     repo_changes: &[FileChange],
 ) -> Vec<ChatEditedFile> {
-    let turns = loaded.page.turns.as_slice();
-    let total_turns = turns.len();
+    chat_edited_files_in_turns(
+        loaded.page.turns.as_slice(),
+        last_turn_only,
+        repo_changes,
+        0,
+    )
+}
+
+/// Extracts completed edited files from `turns` (ordered newest-first) using true chronological
+/// turn ordinals offset by `older_turns_count` (`V2`).
+pub fn chat_edited_files_in_turns(
+    turns: &[sage_acp_store::TurnProjection],
+    last_turn_only: bool,
+    repo_changes: &[FileChange],
+    older_turns_count: usize,
+) -> Vec<ChatEditedFile> {
+    let total_turns = older_turns_count.saturating_add(turns.len());
     let slice = if last_turn_only {
         turns.first().map(std::slice::from_ref).unwrap_or(&[])
     } else {

@@ -15,16 +15,19 @@ pub const MAX_INLINE_RASTER_PIXELS: f32 = 4_000_000.0;
 pub const MAX_LIGHTBOX_RASTER_EDGE: f32 = 4096.0;
 pub const MAX_LIGHTBOX_RASTER_PIXELS: f32 = 8_000_000.0;
 pub const HOVER_GUTTER_H: f32 = 26.0;
-const LIGHTBOX_BASE_MAX_W: f32 = 1400.0;
-const LIGHTBOX_BASE_MAX_H: f32 = 900.0;
+pub const DIAGRAM_NATURAL_FONT_PX: f32 = 14.0;
+pub const MIN_READABLE_FONT_PX: f32 = 12.0;
+const LIGHTBOX_STAGE_PAD_PX: f32 = 12.0;
 
-/// Viewport and zoom parameters for high-resolution lightbox diagram rasterization.
+/// Viewport, zoom, and pan parameters for high-resolution lightbox diagram rasterization (`O1`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LightboxRasterSpec {
     pub stage_w: f32,
     pub stage_h: f32,
     pub fit_mode: bool,
     pub zoom: f32,
+    pub pan_x: f32,
+    pub pan_y: f32,
     pub scale_factor: f32,
 }
 
@@ -35,7 +38,71 @@ impl LightboxRasterSpec {
             stage_h: 680.0,
             fit_mode: true,
             zoom: 1.0,
+            pan_x: 0.0,
+            pan_y: 0.0,
             scale_factor,
+        }
+    }
+}
+
+/// Initial open viewport for a diagram in the Expand Lightbox (`O1`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LightboxOpenView {
+    pub fit_mode: bool,
+    pub zoom: f32,
+    pub effective_scale: f32,
+    pub pan_x: f32,
+    pub pan_y: f32,
+}
+
+/// Computed pixel target and optional SVG visible-region crop (`x, y, w, h`) when zoomed past
+/// the lightbox raster caps (`O1(c)`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LightboxRasterPlan {
+    pub px_w: i32,
+    pub px_h: i32,
+    pub crop: Option<(f32, f32, f32, f32)>,
+}
+
+/// Computes the initial Lightbox open state (`O1(b)`):
+/// - Picks the larger of Fit (never upscaling past 100%) and the smallest readable scale keeping
+///   Mermaid's 14px text at least 12px on screen (100% natural size).
+/// - When readable scale exceeds Fit, opens at 100% scrolled to the top-left.
+pub fn compute_lightbox_open_view(
+    intrinsic_w: f32,
+    intrinsic_h: f32,
+    stage_w: f32,
+    stage_h: f32,
+) -> LightboxOpenView {
+    let (w, h) = (intrinsic_w.max(1.0), intrinsic_h.max(1.0));
+    let avail_w = (stage_w - LIGHTBOX_STAGE_PAD_PX * 2.0).max(160.0);
+    let avail_h = (stage_h - LIGHTBOX_STAGE_PAD_PX * 2.0).max(120.0);
+    let fit_scale = (avail_w / w).min(avail_h / h).min(1.0);
+    if fit_scale * DIAGRAM_NATURAL_FONT_PX >= MIN_READABLE_FONT_PX {
+        LightboxOpenView {
+            fit_mode: true,
+            zoom: 1.0,
+            effective_scale: fit_scale,
+            pan_x: 0.0,
+            pan_y: 0.0,
+        }
+    } else {
+        let pan_x = if w > avail_w {
+            (w - avail_w) * 0.5
+        } else {
+            0.0
+        };
+        let pan_y = if h > avail_h {
+            (h - avail_h) * 0.5
+        } else {
+            0.0
+        };
+        LightboxOpenView {
+            fit_mode: false,
+            zoom: 1.0,
+            effective_scale: 1.0,
+            pan_x,
+            pan_y,
         }
     }
 }
@@ -54,16 +121,6 @@ fn clamp_raster_pixels(mut px_w: f32, mut px_h: f32, max_edge: f32, max_pixels: 
         px_w.round().clamp(1.0, max_edge) as i32,
         px_h.round().clamp(1.0, max_edge) as i32,
     )
-}
-
-/// Clamps intrinsic diagram CSS dimensions to the Lightbox base envelope while strictly
-/// preserving aspect ratio (`L1`).
-pub fn clamp_lightbox_base(intrinsic_w: f32, intrinsic_h: f32) -> (f32, f32) {
-    let (w, h) = (intrinsic_w.max(1.0), intrinsic_h.max(1.0));
-    let scale = (LIGHTBOX_BASE_MAX_W / w)
-        .min(LIGHTBOX_BASE_MAX_H / h)
-        .min(1.0);
-    ((w * scale).max(1.0), (h * scale).max(1.0))
 }
 
 /// Computes inline CSS display dimensions `(disp_w, disp_h)` at natural 1.0 scale (never
@@ -103,31 +160,69 @@ pub fn compute_inline_raster_size(
     )
 }
 
+/// Computes the exact raster plan for the Expand Lightbox at its shown scale × window scale
+/// factor (`O1(c)`). Within pixel caps, rasters the whole diagram at native crispness; past
+/// `MAX_LIGHTBOX_RASTER_EDGE` or `MAX_LIGHTBOX_RASTER_PIXELS`, crops to the visible stage region
+/// plus a 25% margin so zoomed text never turns into a blurry upscale.
+pub fn compute_lightbox_raster_plan(
+    intrinsic_w: f32,
+    intrinsic_h: f32,
+    spec: LightboxRasterSpec,
+) -> LightboxRasterPlan {
+    let (w, h) = (intrinsic_w.max(1.0), intrinsic_h.max(1.0));
+    let (sw, sh) = (spec.stage_w.max(240.0), spec.stage_h.max(160.0));
+    let avail_w = (sw - LIGHTBOX_STAGE_PAD_PX * 2.0).max(160.0);
+    let avail_h = (sh - LIGHTBOX_STAGE_PAD_PX * 2.0).max(120.0);
+    let scale = spec.scale_factor.clamp(1.0, 3.0);
+    let shown_scale = if spec.fit_mode {
+        (avail_w / w).min(avail_h / h).min(1.0)
+    } else {
+        spec.zoom.clamp(MIN_ZOOM, MAX_ZOOM)
+    };
+    let full_w = (w * shown_scale * scale).max(64.0);
+    let full_h = (h * shown_scale * scale).max(48.0);
+    if full_w <= MAX_LIGHTBOX_RASTER_EDGE
+        && full_h <= MAX_LIGHTBOX_RASTER_EDGE
+        && full_w * full_h <= MAX_LIGHTBOX_RASTER_PIXELS
+    {
+        return LightboxRasterPlan {
+            px_w: full_w.round().clamp(1.0, MAX_LIGHTBOX_RASTER_EDGE) as i32,
+            px_h: full_h.round().clamp(1.0, MAX_LIGHTBOX_RASTER_EDGE) as i32,
+            crop: None,
+        };
+    }
+    let disp_w = w * shown_scale;
+    let disp_h = h * shown_scale;
+    let ox = (sw - disp_w) * 0.5 + if spec.fit_mode { 0.0 } else { spec.pan_x };
+    let oy = (sh - disp_h) * 0.5 + if spec.fit_mode { 0.0 } else { spec.pan_y };
+    let (mx, my) = (sw * 0.25, sh * 0.25);
+    let x0 = ((-mx - ox) / shown_scale).clamp(0.0, (w - 1.0).max(0.0));
+    let y0 = ((-my - oy) / shown_scale).clamp(0.0, (h - 1.0).max(0.0));
+    let x1 = ((sw + mx - ox) / shown_scale).clamp((x0 + 1.0).min(w), w);
+    let y1 = ((sh + my - oy) / shown_scale).clamp((y0 + 1.0).min(h), h);
+    let (cw, ch) = ((x1 - x0).max(1.0), (y1 - y0).max(1.0));
+    let (px_w, px_h) = clamp_raster_pixels(
+        (cw * shown_scale * scale).max(64.0),
+        (ch * shown_scale * scale).max(48.0),
+        MAX_LIGHTBOX_RASTER_EDGE,
+        MAX_LIGHTBOX_RASTER_PIXELS,
+    );
+    LightboxRasterPlan {
+        px_w,
+        px_h,
+        crop: Some((x0, y0, cw, ch)),
+    }
+}
+
 /// Computes high-resolution raster dimensions for the Expand Lightbox at its actual viewport
-/// size, zoom step, and device scale so Fit and zoomed diagrams stay crisp without wasting pixels
-/// on tall diagrams (`L1` / `L3`).
+/// size, zoom step, and device scale (`O1(c)`).
 pub fn compute_lightbox_raster_size_for_view(
     intrinsic_w: f32,
     intrinsic_h: f32,
     spec: LightboxRasterSpec,
 ) -> (i32, i32) {
-    let (w, h) = (intrinsic_w.max(1.0), intrinsic_h.max(1.0));
-    let (sw, sh) = (spec.stage_w.max(240.0), spec.stage_h.max(160.0));
-    let scale = spec.scale_factor.clamp(1.0, 3.0);
-    let (target_css_w, target_css_h) = if spec.fit_mode {
-        let fit_scale = (sw / w).min(sh / h).clamp(0.05, 2.5);
-        (w * fit_scale, h * fit_scale)
-    } else {
-        let (base_w, base_h) = clamp_lightbox_base(w, h);
-        let zoom = spec.zoom.clamp(MIN_ZOOM, MAX_ZOOM);
-        (base_w * zoom, base_h * zoom)
-    };
-    clamp_raster_pixels(
-        (target_css_w * scale).max(160.0),
-        (target_css_h * scale).max(96.0),
-        MAX_LIGHTBOX_RASTER_EDGE,
-        MAX_LIGHTBOX_RASTER_PIXELS,
-    )
+    let plan = compute_lightbox_raster_plan(intrinsic_w, intrinsic_h, spec);
+    (plan.px_w, plan.px_h)
 }
 
 /// Computes high-resolution raster dimensions for the Expand Lightbox zoom/pan view.
@@ -331,98 +426,6 @@ pub(super) fn normalize_parsed_graph(graph: &mut Graph) {
         clean_opt_label(&mut edge.start_label);
         clean_opt_label(&mut edge.end_label);
     }
-}
-
-/// Tightens `DiagramData::Graph` (flowchart/state/class/ER) canvas bounds around visible nodes,
-/// visible subgraphs, routed edges, edge labels, and state notes (`L3`), removing empty vertical
-/// and horizontal slack left by hidden anchor nodes or unshrunk layout bounds.
-pub fn tighten_graph_layout_bounds(layout: &mut mermaid_rs_renderer::Layout) {
-    let mermaid_rs_renderer::layout::DiagramData::Graph { state_notes } = &layout.diagram else {
-        return;
-    };
-    const PAD: f32 = 12.0;
-    const LABEL_PAD: f32 = 6.0;
-    let (mut min_x, mut min_y) = (f32::INFINITY, f32::INFINITY);
-    let (mut max_x, mut max_y) = (f32::NEG_INFINITY, f32::NEG_INFINITY);
-    let mut include = |x0: f32, y0: f32, x1: f32, y1: f32| {
-        if x0.is_finite() && y0.is_finite() && x1.is_finite() && y1.is_finite() {
-            min_x = min_x.min(x0);
-            min_y = min_y.min(y0);
-            max_x = max_x.max(x1);
-            max_y = max_y.max(y1);
-        }
-    };
-    for node in layout.nodes.values().filter(|n| !n.hidden) {
-        include(node.x, node.y, node.x + node.width, node.y + node.height);
-    }
-    for sub in &layout.subgraphs {
-        let invisible = sub.label.trim().is_empty()
-            && sub.style.stroke.as_deref() == Some("none")
-            && sub.style.fill.as_deref() == Some("none");
-        if !invisible {
-            include(sub.x, sub.y, sub.x + sub.width, sub.y + sub.height);
-        }
-    }
-    for edge in &layout.edges {
-        for &(px, py) in &edge.points {
-            include(px, py, px, py);
-        }
-        for (lbl, anchor) in [
-            (&edge.label, edge.label_anchor),
-            (&edge.start_label, edge.start_label_anchor),
-            (&edge.end_label, edge.end_label_anchor),
-        ] {
-            if let (Some(tb), Some((ax, ay))) = (lbl, anchor) {
-                let hw = tb.width * 0.5 + LABEL_PAD;
-                let hh = tb.height * 0.5 + LABEL_PAD;
-                include(ax - hw, ay - hh, ax + hw, ay + hh);
-            }
-        }
-    }
-    for note in state_notes {
-        include(note.x, note.y, note.x + note.width, note.y + note.height);
-    }
-    if !(min_x.is_finite() && min_y.is_finite() && max_x > min_x && max_y > min_y) {
-        return;
-    }
-    let dx = PAD - min_x;
-    let dy = PAD - min_y;
-    if dx.abs() > 0.25 || dy.abs() > 0.25 {
-        for node in layout.nodes.values_mut() {
-            node.x += dx;
-            node.y += dy;
-        }
-        for sub in &mut layout.subgraphs {
-            sub.x += dx;
-            sub.y += dy;
-        }
-        for edge in &mut layout.edges {
-            for pt in &mut edge.points {
-                pt.0 += dx;
-                pt.1 += dy;
-            }
-            for anchor in [
-                &mut edge.label_anchor,
-                &mut edge.start_label_anchor,
-                &mut edge.end_label_anchor,
-            ]
-            .into_iter()
-            .flatten()
-            {
-                anchor.0 += dx;
-                anchor.1 += dy;
-            }
-        }
-        if let mermaid_rs_renderer::layout::DiagramData::Graph { state_notes } = &mut layout.diagram
-        {
-            for note in state_notes {
-                note.x += dx;
-                note.y += dy;
-            }
-        }
-    }
-    layout.width = (max_x - min_x + PAD * 2.0).max(1.0);
-    layout.height = (max_y - min_y + PAD * 2.0).max(1.0);
 }
 
 fn clean_opt_label(slot: &mut Option<String>) {

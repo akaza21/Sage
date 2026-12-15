@@ -132,8 +132,8 @@ impl WorkbenchState {
         if let Some(prev) = self.lightbox.take() {
             prev.hi_res_gen_live
                 .store(u64::MAX, std::sync::atomic::Ordering::Release);
-            if let Some((_, img, _, _)) = prev.hi_res_diagram {
-                crate::editor::image_tab::drop_render_image(img, cx);
+            if let Some(old) = prev.hi_res_diagram {
+                crate::editor::image_tab::drop_render_image(old.image, cx);
             }
         }
         let idx = active_index.min(images.len() - 1);
@@ -197,6 +197,7 @@ impl WorkbenchState {
                                     my_gen,
                                     entry.render_image,
                                     (entry.width, entry.height),
+                                    entry.crop,
                                     cx,
                                 );
                             });
@@ -220,6 +221,7 @@ impl WorkbenchState {
         gen_id: u64,
         image: std::sync::Arc<gpui::RenderImage>,
         intrinsic: (f32, f32),
+        crop: Option<(f32, f32, f32, f32)>,
         cx: &mut Context<Self>,
     ) {
         let Some(lb) = &mut self.lightbox else {
@@ -238,11 +240,14 @@ impl WorkbenchState {
             crate::editor::image_tab::drop_render_image(image, cx);
             return;
         }
-        if let Some((_, old, _, _)) =
-            lb.hi_res_diagram
-                .replace((key, image, intrinsic.0, intrinsic.1))
-        {
-            crate::editor::image_tab::drop_render_image(old, cx);
+        if let Some(old) = lb.hi_res_diagram.replace(super::LightboxHiResDiagram {
+            key,
+            image,
+            width: intrinsic.0,
+            height: intrinsic.1,
+            crop,
+        }) {
+            crate::editor::image_tab::drop_render_image(old.image, cx);
         }
         cx.notify();
     }
@@ -260,8 +265,8 @@ impl WorkbenchState {
             lb.hi_res_gen = lb.hi_res_gen.wrapping_add(1);
             lb.hi_res_gen_live
                 .store(lb.hi_res_gen, std::sync::atomic::Ordering::Release);
-            if let Some((_, old, _, _)) = lb.hi_res_diagram.take() {
-                crate::editor::image_tab::drop_render_image(old, cx);
+            if let Some(old) = lb.hi_res_diagram.take() {
+                crate::editor::image_tab::drop_render_image(old.image, cx);
             }
             cx.notify();
         }
@@ -272,8 +277,8 @@ impl WorkbenchState {
         if let Some(prev) = self.lightbox.take() {
             prev.hi_res_gen_live
                 .store(u64::MAX, std::sync::atomic::Ordering::Release);
-            if let Some((_, img, _, _)) = prev.hi_res_diagram {
-                crate::editor::image_tab::drop_render_image(img, cx);
+            if let Some(old) = prev.hi_res_diagram {
+                crate::editor::image_tab::drop_render_image(old.image, cx);
             }
             cx.notify();
             true

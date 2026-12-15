@@ -13,7 +13,6 @@ use crate::agent::chat_pane::annotations::{
 use crate::mermaid::{
     MarkdownSegment, detect_mermaid_kind, is_supported_mermaid_header, split_mermaid_blocks,
 };
-use crate::state::LoadedChat;
 
 use super::AgentRightPane;
 use super::artifact_model::{
@@ -22,18 +21,19 @@ use super::artifact_model::{
 };
 
 #[derive(Debug, Clone)]
-pub(crate) struct ChatArtifact {
-    pub(crate) id: String,
-    pub(crate) title: String,
-    pub(crate) kind: &'static str,
-    pub(crate) lang: String,
-    pub(crate) markdown: String,
-    pub(crate) version: u32,
-    pub(crate) version_count: u32,
-    pub(crate) summary: Option<String>,
-    pub(crate) from_db: bool,
-    pub(crate) origin: ArtifactOrigin,
-    pub(crate) origin_turn: Option<(String, usize)>,
+pub struct ChatArtifact {
+    pub id: String,
+    pub title: String,
+    pub kind: &'static str,
+    pub lang: String,
+    pub markdown: String,
+    pub version: u32,
+    pub version_count: u32,
+    pub summary: Option<String>,
+    pub from_db: bool,
+    pub origin: ArtifactOrigin,
+    pub origin_turn: Option<(String, usize)>,
+    pub origin_anchor: Option<String>,
 }
 
 fn new_transcript_artifact(
@@ -46,6 +46,7 @@ fn new_transcript_artifact(
     turn_num: usize,
 ) -> ChatArtifact {
     let tid = turn_id.to_owned();
+    let anchor = id.clone();
     ChatArtifact {
         id,
         title,
@@ -61,6 +62,7 @@ fn new_transcript_artifact(
             turn_num,
         },
         origin_turn: Some((tid, turn_num)),
+        origin_anchor: Some(anchor),
     }
 }
 
@@ -71,20 +73,22 @@ fn is_aborted_turn_state(state: TurnState) -> bool {
     )
 }
 
-/// Collects ALL explicit transcript chat artifacts ordered newest-first (`page.turns` is
-/// newest-first; `turn_num` counts chronologically from 1 for the oldest turn).
+/// Collects explicit transcript artifacts from `turns` (ordered newest-first) using true
+/// chronological turn numbers (`older_turns_count + turns.len() - t_idx`) (`V2`).
 ///
 /// Only explicit structured artifacts (`ItemContent::Plan`, completed Mermaid/SVG diagrams, and
 /// `ItemContent::ExtensionMessage`) are extracted; ordinary assistant prose (including partial
 /// text from stopped/failed turns) is never scraped into synthetic `"Doc"` artifacts. Completed
 /// plans and closed diagrams from a turn that was later stopped or failed are preserved.
-pub(crate) fn collect_artifacts(loaded: &LoadedChat) -> Vec<ChatArtifact> {
+pub(super) fn collect_artifacts_from_turns(
+    turns: &[sage_acp_store::TurnProjection],
+    older_turns_count: usize,
+) -> Vec<ChatArtifact> {
     let mut out = Vec::new();
-    let turns = loaded.page.turns.as_slice();
-    let total_turns = turns.len();
+    let total_turns = older_turns_count.saturating_add(turns.len());
     for (t_idx, turn) in turns.iter().enumerate() {
         let aborted_turn = is_aborted_turn_state(turn.state) || turn.terminal_reason.is_some();
-        let turn_num = total_turns.saturating_sub(t_idx);
+        let turn_num = total_turns.saturating_sub(t_idx).max(1);
         let turn_id = turn.id.as_str();
         for item in turn.items.as_slice().iter().rev() {
             match &item.content {

@@ -252,6 +252,10 @@ pub(super) fn render_final_md(
                         active_occurrence: props.hl.active_occurrence,
                         jump_nonce: props.hl.jump_nonce,
                         scroll_handle: pane.scroll_handle.clone(),
+                        jump_anchor: pane
+                            .pending_jump_anchor
+                            .as_ref()
+                            .map(|(id, c)| (id.as_str(), c.clone())),
                     }),
                     scope,
                     pane.state.clone(),
@@ -290,6 +294,10 @@ pub(super) fn render_working_md(
                     active_occurrence: hl.active_occurrence,
                     jump_nonce: hl.jump_nonce,
                     scroll_handle: pane.scroll_handle.clone(),
+                    jump_anchor: pane
+                        .pending_jump_anchor
+                        .as_ref()
+                        .map(|(aid, c)| (aid.as_str(), c.clone())),
                 }),
                 scope,
                 pane.state.clone(),

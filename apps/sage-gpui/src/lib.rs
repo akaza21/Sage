@@ -14,6 +14,7 @@
 pub mod agent;
 pub mod back_button;
 pub mod browser;
+pub mod chips;
 pub mod editor;
 pub mod file_actions;
 pub mod file_icons;

@@ -1,8 +1,11 @@
 //! Segmented Markdown + inline Mermaid/SVG renderer and raw `<svg>` prose splitter.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui::{
-    AnyElement, Entity, IntoElement, ParentElement, ScrollHandle, SharedString, Styled, div,
-    prelude::*, px,
+    AnyElement, Bounds, Entity, IntoElement, ParentElement, Pixels, ScrollHandle, SharedString,
+    Styled, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{IconName, Sizable as _, h_flex, v_flex};
@@ -177,6 +180,8 @@ fn find_svg_tag_start(lower: &str) -> Option<usize> {
     None
 }
 
+pub type JumpAnchorSlot = Rc<Cell<Option<Bounds<Pixels>>>>;
+
 /// Optional Find-in-chat binding for Mermaid-segmented transcript messages (`S-62`).
 pub struct SegmentedFindCtx<'a> {
     pub item_id: &'a str,
@@ -187,6 +192,7 @@ pub struct SegmentedFindCtx<'a> {
     pub active_occurrence: Option<usize>,
     pub jump_nonce: u64,
     pub scroll_handle: ScrollHandle,
+    pub jump_anchor: Option<(&'a str, JumpAnchorSlot)>,
 }
 
 /// Renders segmented Markdown prose + inline interactive Mermaid/SVG `DiagramCanvas` cards.
@@ -208,6 +214,7 @@ pub fn render_markdown_with_mermaid(
     let body = body.when(is_active, |d| d.border_2());
     let mut body = body.when(is_match && !is_active, |d| d.border_1());
 
+    let mut diag_idx = 0usize;
     for (idx, seg) in segments.into_iter().enumerate() {
         let child = match seg {
             MarkdownSegment::Prose(md) => {
@@ -228,10 +235,41 @@ pub fn render_markdown_with_mermaid(
                 d.text_color(p.text_body).child(md_el).into_any_element()
             }
             MarkdownSegment::Mermaid(src) => {
-                render_mermaid_card(format!("{id_prefix}-m{idx}"), &src, state.clone(), p)
+                let this_idx = diag_idx;
+                diag_idx += 1;
+                let card =
+                    render_mermaid_card(format!("{id_prefix}-m{idx}"), &src, state.clone(), p);
+                if let Some(ref fctx) = find_ctx
+                    && let Some((want_id, ref cell)) = fctx.jump_anchor
+                    && want_id == format!("{}-mmd-{this_idx}", fctx.item_id)
+                {
+                    div()
+                        .relative()
+                        .w_full()
+                        .child(crate::popover::bounds_tracker(cell.clone()))
+                        .child(card)
+                        .into_any_element()
+                } else {
+                    card
+                }
             }
             MarkdownSegment::Svg(src) => {
-                render_svg_card(format!("{id_prefix}-s{idx}"), &src, state.clone(), p)
+                let this_idx = diag_idx;
+                diag_idx += 1;
+                let card = render_svg_card(format!("{id_prefix}-s{idx}"), &src, state.clone(), p);
+                if let Some(ref fctx) = find_ctx
+                    && let Some((want_id, ref cell)) = fctx.jump_anchor
+                    && want_id == format!("{}-svg-{this_idx}", fctx.item_id)
+                {
+                    div()
+                        .relative()
+                        .w_full()
+                        .child(crate::popover::bounds_tracker(cell.clone()))
+                        .child(card)
+                        .into_any_element()
+                } else {
+                    card
+                }
             }
         };
         body = body.child(child);

@@ -24,7 +24,8 @@ use sage_acp_store::{
 };
 use sage_domain::resource::ResourceRef;
 use sage_git::diff::GitDiffScope;
-use sage_gpui::editor::{collect_chat_artifact_summaries, resolve_post_save_dirty};
+use sage_gpui::agent::artifact_surface::merge_chat_artifacts;
+use sage_gpui::editor::resolve_post_save_dirty;
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::state::LoadedChat;
 use sage_ui_model::ChatViewModelCache;
@@ -372,7 +373,7 @@ fn collect_artifacts_ignores_plain_long_prose_but_keeps_real_artifacts() {
         view: view_plain,
     };
     assert!(
-        collect_chat_artifact_summaries(&loaded_plain).is_empty(),
+        merge_chat_artifacts(&[], Some(&loaded_plain), &[], &[]).is_empty(),
         "plain 200+ char prose must not become a synthetic Doc artifact"
     );
 
@@ -418,9 +419,9 @@ fn collect_artifacts_ignores_plain_long_prose_but_keeps_real_artifacts() {
         cache: cache_real,
         view: view_real,
     };
-    let kinds: Vec<&'static str> = collect_chat_artifact_summaries(&loaded_real)
+    let kinds: Vec<&'static str> = merge_chat_artifacts(&[], Some(&loaded_real), &[], &[])
         .into_iter()
-        .map(|(_, k)| k)
+        .map(|a| a.kind)
         .collect();
     assert!(kinds.contains(&"Plan"), "missing Plan artifact: {kinds:?}");
     assert!(

@@ -106,7 +106,17 @@ fn render_selector_menu(
                 .text_color(p.text_muted)
                 .child(header_text),
         );
-    for art in artifacts {
+    const MAX_SELECTOR_MENU_ITEMS: usize = 12;
+    let mut shown: Vec<&ChatArtifact> = artifacts.iter().take(MAX_SELECTOR_MENU_ITEMS).collect();
+    if !shown.iter().any(|a| a.id == selected_id)
+        && let Some(sel) = artifacts.iter().find(|a| a.id == selected_id)
+    {
+        if shown.len() == MAX_SELECTOR_MENU_ITEMS {
+            shown.pop();
+        }
+        shown.push(sel);
+    }
+    for art in shown {
         let (is_sel, aid) = (art.id == selected_id, art.id.clone());
         let draft = pane.artifact_editor.draft_for(chat_id, &art.id);
         let dirty = draft.is_some_and(|d| d.is_dirty());

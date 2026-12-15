@@ -25,7 +25,12 @@ pub(super) fn render_catalog_row(
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
     let row_id = format!("rp-art-row-{}", art.id);
-    let row_dbg = row_id.clone();
+    let row_dbg = match &art.origin {
+        ArtifactOrigin::WorkspaceFile { resource, .. } => {
+            format!("rp-art-row-file-{}", resource.relative_path)
+        }
+        _ => row_id.clone(),
+    };
     let st = pane.state.clone();
     let is_file = matches!(art.origin, ArtifactOrigin::WorkspaceFile { .. });
 
@@ -58,7 +63,12 @@ pub(super) fn render_catalog_row(
         .map(|(turn_id, _)| {
             let jump_id = format!("rp-art-jump-{}", art.id);
             let jump_dbg = jump_id.clone();
-            let (cid, tid, jump_st) = (chat_id.to_owned(), turn_id.clone(), st.clone());
+            let (cid, tid, anchor, jump_st) = (
+                chat_id.to_owned(),
+                turn_id.clone(),
+                art.origin_anchor.clone(),
+                st.clone(),
+            );
             Button::new(SharedString::from(jump_id))
                 .debug_selector(move || jump_dbg.clone())
                 .xsmall()
@@ -67,7 +77,7 @@ pub(super) fn render_catalog_row(
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     jump_st.update(cx, |s, cx| {
-                        s.jump_to_chat_turn(cid.clone(), tid.clone(), cx)
+                        s.jump_to_chat_turn(cid.clone(), tid.clone(), anchor.clone(), cx)
                     });
                 })
         });

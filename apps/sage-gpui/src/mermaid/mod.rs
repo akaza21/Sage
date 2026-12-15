@@ -33,26 +33,28 @@ pub(crate) use canvas_menu::{
 };
 pub use card::{
     DiagramCache, DiagramCacheKey, DiagramEntryState, MAX_CACHE_BYTES, diagram_cache_bytes,
-    make_diagram_cache_key,
+    make_diagram_cache_key, measure_diagram_natural_size,
 };
 pub use export::{
     encode_bgra_png, export_diagram_png, export_diagram_png_from_source, export_diagram_svg,
     prepare_export_svg,
 };
 pub use markdown::{
-    SegmentedFindCtx, has_mermaid_blocks, may_contain_diagram, render_markdown_with_mermaid,
-    split_mermaid_blocks,
+    JumpAnchorSlot, SegmentedFindCtx, has_mermaid_blocks, may_contain_diagram,
+    render_markdown_with_mermaid, split_mermaid_blocks,
 };
 pub use normalize::{
-    DiagramDisplayLayout, DiagramThemeHex, LightboxRasterSpec, MAX_INLINE_RASTER_PIXELS,
-    MAX_LIGHTBOX_RASTER_PIXELS, clamp_lightbox_base, compute_diagram_display_layout,
-    compute_inline_display_size, compute_inline_raster_size, compute_lightbox_raster_size,
-    compute_lightbox_raster_size_for_view, diagram_theme_hex, inject_mermaid_theme_css,
-    inline_placeholder_height, normalize_mermaid_source, strip_edge_label_quotes,
+    DIAGRAM_NATURAL_FONT_PX, DiagramDisplayLayout, DiagramThemeHex, LightboxOpenView,
+    LightboxRasterPlan, LightboxRasterSpec, MAX_INLINE_RASTER_PIXELS, MAX_LIGHTBOX_RASTER_PIXELS,
+    MIN_READABLE_FONT_PX, compute_diagram_display_layout, compute_inline_display_size,
+    compute_inline_raster_size, compute_lightbox_open_view, compute_lightbox_raster_plan,
+    compute_lightbox_raster_size, compute_lightbox_raster_size_for_view, diagram_theme_hex,
+    inject_mermaid_theme_css, inline_placeholder_height, normalize_mermaid_source,
+    strip_edge_label_quotes,
 };
 pub use raster::{
-    CachedDiagram, DiagramRasterSpec, measure_diagram_natural_size, rasterize_diagram_for_inline,
-    rasterize_diagram_for_lightbox, rasterize_diagram_for_lightbox_view,
+    CachedDiagram, DiagramRasterSpec, rasterize_diagram_for_inline, rasterize_diagram_for_lightbox,
+    rasterize_diagram_for_lightbox_view,
 };
 pub use sanitize::{contains_local_or_unc_path, contains_unsafe_uri_or_path};
 #[cfg(test)]
@@ -316,7 +318,7 @@ pub fn render_mermaid(source: &str, dark: bool) -> Result<RenderedDiagram, Merma
         }
         let (theme, cfg) = (sage_mermaid_theme(dark), sage_layout_config());
         let mut layout = compute_layout(&parsed.graph, &theme, &cfg);
-        normalize::tighten_graph_layout_bounds(&mut layout);
+        raster::tighten_graph_layout_bounds(&mut layout);
         let raw_svg = render_svg(&layout, &theme, &cfg);
         let svg = inject_mermaid_theme_css(&raw_svg, dark);
         let fallback_kind = match parsed.graph.kind {

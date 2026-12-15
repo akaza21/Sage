@@ -36,6 +36,7 @@ use sage_acp_store::{
     ItemContent, ItemOrigin, ItemProjection, PlanEntry, PlanEntryState, TextRole, TurnProjection,
     TurnTerminalReasonProjection,
 };
+use sage_gpui::agent::artifact_surface::merge_chat_artifacts;
 use sage_gpui::agent::error_format::{
     AuthExpired, TurnErrorSeverity, format_turn_error, format_turn_error_for_harness,
     should_render_turn_terminal_banner,
@@ -55,7 +56,6 @@ use sage_gpui::agent::{
     UserBubbleSegment, chat_text_view_style, code_block_corner_colors,
     count_user_bubble_find_matches, parse_user_bubble_segments,
 };
-use sage_gpui::editor::collect_chat_artifact_summaries;
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::state::LoadedChat;
 use sage_gpui::theme::apply_sage_theme;
@@ -520,7 +520,7 @@ fn artifacts_ignore_ordinary_replies_and_aborted_turns_while_keeping_explicit_ar
             },
         )],
     )]);
-    assert!(collect_chat_artifact_summaries(&ordinary).is_empty());
+    assert!(merge_chat_artifacts(&[], Some(&ordinary), &[], &[]).is_empty());
 
     // Stopped / cancelled / failed / interrupted turns drop partial prose & unclosed fences,
     // while preserving already-completed Plan and closed Mermaid diagrams (S-77).
@@ -561,7 +561,7 @@ fn artifacts_ignore_ordinary_replies_and_aborted_turns_while_keeping_explicit_ar
             vec![make_item(1, partial_aborted_text())],
         )]);
         assert!(
-            collect_chat_artifact_summaries(&partial_only).is_empty(),
+            merge_chat_artifacts(&[], Some(&partial_only), &[], &[]).is_empty(),
             "aborted turn partial prose/unclosed fence ({state:?}, {reason:?}) must produce no artifacts"
         );
         let with_completed_artifacts = loaded_from(vec![make_turn(
@@ -569,10 +569,11 @@ fn artifacts_ignore_ordinary_replies_and_aborted_turns_while_keeping_explicit_ar
             reason,
             vec![make_item(1, plan_item()), make_item(2, mermaid_text())],
         )]);
-        let kinds: Vec<&'static str> = collect_chat_artifact_summaries(&with_completed_artifacts)
-            .into_iter()
-            .map(|(_, k)| k)
-            .collect();
+        let kinds: Vec<&'static str> =
+            merge_chat_artifacts(&[], Some(&with_completed_artifacts), &[], &[])
+                .into_iter()
+                .map(|a| a.kind)
+                .collect();
         assert_eq!(
             kinds,
             vec!["Diagram", "Plan"],
@@ -606,9 +607,9 @@ fn artifacts_ignore_ordinary_replies_and_aborted_turns_while_keeping_explicit_ar
             make_item(4, ext),
         ],
     )]);
-    let kinds: Vec<&'static str> = collect_chat_artifact_summaries(&explicit)
+    let kinds: Vec<&'static str> = merge_chat_artifacts(&[], Some(&explicit), &[], &[])
         .into_iter()
-        .map(|(_, k)| k)
+        .map(|a| a.kind)
         .collect();
     assert_eq!(kinds, vec!["Note", "Diagram", "Diagram", "Plan"]);
 
@@ -1895,5 +1896,21 @@ fn v1_wheel_up_prepend_and_wheel_down_evict_preserve_visual_anchor(cx: &mut Test
         (before_evict_y - after_evict_y).abs() <= 220.0,
         "V1: top-evict during active wheel-down jumped content (before={before_evict_y}, after={after_evict_y})"
     );
+
+    // L4: clicking into the transcript focuses it; PageUp / PageDown / Home / End scroll it.
+    vcx.simulate_click(gpui::point(px(450.0), px(220.0)), gpui::Modifiers::none());
+    draw_settle(vcx);
+    let y_before_pgup = turn_y(vcx, &anchor_tid).expect("L4: anchor mounted before PageUp");
+    vcx.simulate_keystrokes("pageup");
+    draw_settle(vcx);
+    let y_after_pgup = turn_y(vcx, &anchor_tid);
+    assert!(
+        y_after_pgup.is_none_or(|y| y > y_before_pgup + 100.0),
+        "L4: PageUp must scroll transcript upward (before={y_before_pgup}, after={y_after_pgup:?})"
+    );
+    vcx.simulate_keystrokes("end");
+    draw_settle(vcx);
+    vcx.simulate_keystrokes("home");
+    draw_settle(vcx);
     let _ = std::fs::remove_dir_all(&base);
 }

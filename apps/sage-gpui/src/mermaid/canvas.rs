@@ -49,13 +49,13 @@ impl RenderOnce for DiagramCanvasView {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (p, raw, id) = (self.palette, self.opts.is_raw_svg, self.opts.id.clone());
         let max_h = self.opts.canvas_height_px.clamp(200.0, MAX_DISPLAY_H);
-        let initial_h = super::measure_diagram_natural_size(&self.opts.source, raw, p.is_dark)
-            .map(|(_, h)| inline_placeholder_height(h, max_h, self.opts.frameless));
         let canvas_state =
             window.use_keyed_state(SharedString::from(format!("dc-mode-{id}")), cx, |_, _| {
                 let mut st = DiagramCanvasState::default();
-                if let Some(h) = initial_h {
-                    st.last_height_px = h;
+                if let Some((_, h)) =
+                    super::measure_diagram_natural_size(&self.opts.source, raw, p.is_dark)
+                {
+                    st.last_height_px = inline_placeholder_height(h, max_h, self.opts.frameless);
                 }
                 st
             });

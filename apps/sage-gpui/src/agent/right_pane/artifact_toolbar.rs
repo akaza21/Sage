@@ -225,6 +225,7 @@ fn render_header_controls(
         }));
     let jump_btn = sel.origin_turn.as_ref().map(|(turn_id, _)| {
         let tid = turn_id.clone();
+        let anchor = sel.origin_anchor.clone();
         let st = pane.state.clone();
         Button::new("rp-art-detail-jump")
             .debug_selector(|| "rp-art-detail-jump".into())
@@ -236,7 +237,7 @@ fn render_header_controls(
             .on_click(move |_, _, cx| {
                 st.update(cx, |s, cx| {
                     if let Some(cid) = s.active_chat_id.clone() {
-                        s.jump_to_chat_turn(cid, tid.clone(), cx);
+                        s.jump_to_chat_turn(cid, tid.clone(), anchor.clone(), cx);
                     }
                 });
             })
