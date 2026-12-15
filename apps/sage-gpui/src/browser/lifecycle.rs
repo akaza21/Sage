@@ -63,6 +63,7 @@ struct TabSlot {
     muted: bool,
     hidden_since: Option<Instant>,
     frozen_since: Option<Instant>,
+    pre_thawed: bool,
     last_used_seq: u64,
 }
 
@@ -146,6 +147,7 @@ impl BrowserTabLifecycle {
                 muted: false,
                 hidden_since: None,
                 frozen_since: None,
+                pre_thawed: false,
                 last_used_seq: self.use_seq,
             }
         });
@@ -185,16 +187,15 @@ impl BrowserTabLifecycle {
                 let Some(slot) = self.tabs.get_mut(&id) else {
                     continue;
                 };
+                let was_vis = slot.visible;
                 slot.visible = is_vis;
                 if is_vis {
                     self.use_seq = self.use_seq.wrapping_add(1);
                     slot.last_used_seq = self.use_seq;
                     slot.hidden_since = None;
                     slot.frozen_since = None;
-                    let wake = matches!(
-                        slot.state,
-                        BrowserTabState::Unloaded | BrowserTabState::Frozen
-                    );
+                    let wake = slot.state == BrowserTabState::Frozen
+                        || (slot.state == BrowserTabState::Unloaded && !was_vis);
                     (slot.state, wake)
                 } else {
                     let should_arm = slot.state == BrowserTabState::Awake
@@ -221,6 +222,7 @@ impl BrowserTabLifecycle {
         self.set_state(id, BrowserTabState::Awake);
         if let Some(slot) = self.tabs.get_mut(&id) {
             slot.frozen_since = None;
+            slot.pre_thawed = false;
             if slot.has_awake_reason() {
                 slot.hidden_since = None;
             } else if slot.hidden_since.is_none() {
@@ -237,6 +239,7 @@ impl BrowserTabLifecycle {
                 slot.audible = false;
                 slot.hidden_since = None;
                 slot.frozen_since = None;
+                slot.pre_thawed = false;
             }
         }
     }
@@ -261,9 +264,22 @@ impl BrowserTabLifecycle {
     /// Pre-thaws ONLY a `Frozen` tab after the 500 ms hover rest delay.
     /// Never wakes an `Unloaded` tab on hover (`d2` invariant).
     pub fn on_hover_rest(&mut self, id: u64) -> Option<LifecycleAction> {
-        let slot = self.tabs.get(&id)?;
+        let slot = self.tabs.get_mut(&id)?;
         if slot.state == BrowserTabState::Frozen {
+            slot.pre_thawed = true;
             Some(LifecycleAction::PreThaw(id))
+        } else {
+            None
+        }
+    }
+
+    /// Re-freezes a tab that was pre-thawed on hover when the pointer leaves without selecting it
+    /// (`W7`/`P2-5`).
+    pub fn on_hover_leave(&mut self, id: u64) -> Option<LifecycleAction> {
+        let slot = self.tabs.get_mut(&id)?;
+        if slot.state == BrowserTabState::Frozen && slot.pre_thawed {
+            slot.pre_thawed = false;
+            Some(LifecycleAction::Freeze(id))
         } else {
             None
         }

@@ -3,13 +3,14 @@
 mod actions;
 mod autofill;
 mod cdp_input;
-mod cdp_ws;
+mod cdp_pipe;
 mod chromium;
 mod chromium_launch;
 mod dom_scripts;
 mod fetch;
 pub mod keys;
 pub mod lifecycle;
+mod media_guard;
 mod menu;
 mod ntp;
 mod omnibox;
@@ -28,8 +29,8 @@ mod worker;
 
 pub use chromium_launch::{build_chromium_launch_args, build_chromium_launch_args_for_mode};
 pub use fetch::{
-    COMMON_DEV_PORTS, DEV_PROBE_CACHE_TTL, cached_dev_servers_snapshot, cached_local_dev_servers,
-    detect_local_dev_servers, dev_server_probe_count, reset_dev_server_probe_cache,
+    COMMON_DEV_PORTS, DEV_PROBE_CACHE_TTL, MAX_URL_BYTES, cached_dev_servers_snapshot,
+    cached_local_dev_servers, detect_local_dev_servers, validate_and_normalize_url,
 };
 pub use keys::{
     BROWSER_TAB_KEY_CONTEXT, BrowserChord, BrowserCloseTab, BrowserFocusAddressBar, BrowserNewTab,
@@ -47,14 +48,13 @@ pub use omnibox::{
     search_url, url_security_kind,
 };
 pub use profile::{PROFILE_LOCK_FALLBACK_TOAST, PreparedProfile, prepare_browser_profile};
-pub use shared_host::{shared_host_is_alive, shared_host_live_target_count};
+pub use shared_host::{shared_host_is_alive, shared_host_memory_bytes};
 pub use viewport_hygiene::{
     ARTIFACT_SANDBOX_GUARD_JS, ArtifactSandboxConfig, BrowserPaneMode, classify_window_open_event,
     compute_browser_viewport, desktop_viewport_needs_sync, emulated_color_scheme_params,
     is_sandbox_request_allowed, orphan_popup_target_to_close, prefers_color_scheme_value,
-    sandbox_fetch_command, sanitize_url_for_prompt,
+    sandbox_fetch_command, sanitize_url_for_persistence, sanitize_url_for_prompt,
 };
-pub use warm_start::{BROWSER_WARM_IDLE_SLEEP, PreviewWarmLifecycle, PreviewWarmState};
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -136,8 +136,7 @@ pub struct BrowserPane {
     pub(super) resize_task: Option<Task<()>>,
     pub(super) find_task: Option<Task<()>>,
     pub(super) pin_task: Option<Task<()>>,
-    pub(super) warm_lifecycle: PreviewWarmLifecycle,
-    pub(super) warm_idle_task: Option<Task<()>>,
+    pub(super) standby: bool,
     pub(super) autofill_open: bool,
     pub(super) autofill_loading: bool,
     pub(super) autofill_items: Vec<OriginCredential>,
@@ -151,10 +150,11 @@ pub struct BrowserPane {
     pub(super) muted: bool,
     pub(super) url_focused: bool,
     pub(super) pending_url_select_all: bool,
+    pub(super) url_mouse_down_pos: Option<gpui::Point<Pixels>>,
+    pub(super) programmatic_url_value: Option<String>,
     omnibox: omnibox::OmniboxState,
     ntp: ntp::NtpState,
     pub(super) last_show_full_url: bool,
-    pub(super) history: sage_browser::BrowserHistory,
     pub(super) mode: BrowserPaneMode,
     pub(super) browser_tab_id: Option<u64>,
     _subscriptions: Vec<Subscription>,
@@ -249,6 +249,8 @@ impl BrowserPane {
         });
         let quit_sub = cx.on_app_quit(|this, cx| {
             this.state
+                .update(cx, |s, _| s.flush_browser_tab_persistence());
+            this.state
                 .read(cx)
                 .runtime
                 .passwords()
@@ -261,9 +263,7 @@ impl BrowserPane {
             async move {
                 if let Some(worker) = worker {
                     executor
-                        .spawn(async move {
-                            worker.shutdown_and_wait(Duration::from_millis(800));
-                        })
+                        .spawn(async move { worker.shutdown_and_wait(Duration::from_millis(800)) })
                         .await;
                 }
             }
@@ -315,8 +315,7 @@ impl BrowserPane {
             resize_task: None,
             find_task: None,
             pin_task: None,
-            warm_lifecycle: PreviewWarmLifecycle::new(),
-            warm_idle_task: None,
+            standby: false,
             autofill_open: false,
             autofill_loading: false,
             autofill_items: Vec::new(),
@@ -330,10 +329,11 @@ impl BrowserPane {
             muted: false,
             url_focused: false,
             pending_url_select_all: false,
+            url_mouse_down_pos: None,
+            programmatic_url_value: None,
             omnibox: omnibox::OmniboxState::default(),
             ntp: ntp::NtpState::new(mode.is_artifact_sandbox()),
             last_show_full_url,
-            history: sage_browser::BrowserHistory::default(),
             mode,
             browser_tab_id,
             _subscriptions: vec![

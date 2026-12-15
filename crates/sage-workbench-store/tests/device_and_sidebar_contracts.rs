@@ -186,6 +186,7 @@ fn device_name_sanitization_and_store_persistence_contract() {
             history: vec!["https://a.example/1".into(), "https://a.example/2".into()],
             history_cursor: Some(1),
             position: 0,
+            is_active: true,
         },
         PersistedBrowserTab {
             id: 2,
@@ -195,6 +196,7 @@ fn device_name_sanitization_and_store_persistence_contract() {
             history: vec!["https://b.example/".into()],
             history_cursor: Some(0),
             position: 0,
+            is_active: false,
         },
     ];
     reopened
@@ -205,6 +207,33 @@ fn device_name_sanitization_and_store_persistence_contract() {
         reopened2.load_browser_tabs().expect("reload browser tabs"),
         saved_tabs
     );
+    // W9/L6/P3-7: per-row upsert, active-tab marker, and pruning removed projects.
+    assert!(
+        reopened2
+            .upsert_browser_tab(&PersistedBrowserTab {
+                id: 3,
+                project_id: Some("proj-gone".into()),
+                url: Some("https://gone.example/".into()),
+                title: Some("Gone".into()),
+                history: Vec::new(),
+                history_cursor: None,
+                position: 0,
+                is_active: false,
+            })
+            .expect("upsert")
+    );
+    reopened2
+        .set_active_browser_tab(Some("proj-b"), Some(2))
+        .expect("set active");
+    assert_eq!(
+        reopened2
+            .prune_browser_tabs_for_missing_projects(&["proj-a".into(), "proj-b".into()])
+            .expect("prune"),
+        1
+    );
+    let after_prune = reopened2.load_browser_tabs().expect("reload after prune");
+    assert_eq!(after_prune.len(), 2);
+    assert!(after_prune.iter().any(|t| t.id == 2 && t.is_active));
 
     let _ = fs::remove_dir_all(dir);
 }

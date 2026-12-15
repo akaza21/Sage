@@ -59,6 +59,7 @@ pub(super) struct AgentRightPane {
     pub(super) browsers: HashMap<u64, Entity<BrowserPane>>,
     pub(super) browser_lifecycle: crate::browser::BrowserTabLifecycle,
     pub(super) browser_lifecycle_task: Option<(std::time::Instant, Task<()>)>,
+    pub(super) last_host_memory_bytes: u64,
     pub(super) browser_hover_task: Option<(u64, Task<()>)>,
     pub(super) last_probed_new_tab: bool,
     pub(super) detected_dev_ports: Vec<u16>,
@@ -215,6 +216,7 @@ impl AgentRightPane {
             browsers: HashMap::new(),
             browser_lifecycle: crate::browser::BrowserTabLifecycle::default(),
             browser_lifecycle_task: None,
+            last_host_memory_bytes: 0,
             browser_hover_task: None,
             last_probed_new_tab: start_on_new_tab,
             detected_dev_ports: Vec::new(),
@@ -298,7 +300,7 @@ impl Render for AgentRightPane {
             (s.right_pane_lens, s.right_pane_expanded, s.palette())
         };
         if let RightPaneLens::Browser(id) = lens {
-            let _ = self.ensure_browser_tab(id, window, cx);
+            let _ = self.ensure_browser_tab(id, true, window, cx);
         }
         let changes = if lens == RightPaneLens::Changes {
             changes::apply_pending_diff_focus(self, cx);

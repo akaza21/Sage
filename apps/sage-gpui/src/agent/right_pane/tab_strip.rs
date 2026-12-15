@@ -23,6 +23,16 @@ use super::header_model::{
     RightPaneTabSpec, build_right_pane_tabs, icon_for_lens, right_pane_toolbar_tooltips,
 };
 
+fn strip_icon_btn(id: &'static str, icon: IconName, tip: &'static str) -> Button {
+    Button::new(id)
+        .ghost()
+        .xsmall()
+        .compact()
+        .icon(icon)
+        .tooltip(tip)
+        .tooltip_show_delay(std::time::Duration::from_millis(180))
+}
+
 pub(super) fn render_tab_strip(
     pane: &AgentRightPane,
     s: &WorkbenchState,
@@ -55,14 +65,8 @@ pub(super) fn render_tab_strip(
     let exp_st = pane.state.clone();
     let close_st = pane.state.clone();
     let new_on = active == RightPaneLens::NewTab;
-    let new_btn = Button::new("rp-tab-new")
+    let new_btn = strip_icon_btn("rp-tab-new", IconName::Plus, tips.new_tab)
         .debug_selector(|| "rp-tab-new".into())
-        .ghost()
-        .xsmall()
-        .compact()
-        .icon(IconName::Plus)
-        .tooltip(tips.new_tab)
-        .tooltip_show_delay(std::time::Duration::from_millis(180))
         .when(new_on, |d| d.bg(p.row_selected))
         .on_click(move |_, _, cx| {
             new_st.update(cx, |st, cx| {
@@ -101,6 +105,15 @@ pub(super) fn render_tab_strip(
     }
     tabs = tabs.child(new_btn);
 
+    let active_pid = s.active_project.as_ref().map(|p| p.id.as_str());
+    let hidden_audible_ids: Vec<u64> = s
+        .browser_tabs
+        .iter()
+        .filter(|t| t.project_id.as_deref() != active_pid && t.audible && !t.muted)
+        .map(|t| t.id)
+        .collect();
+    let ent_mute_hidden = cx.entity();
+
     h_flex()
         .h(px(40.0))
         .flex_shrink_0()
@@ -111,15 +124,16 @@ pub(super) fn render_tab_strip(
         .border_b_1()
         .border_color(p.hairline)
         .child(tabs)
+        .when(!hidden_audible_ids.is_empty(), |bar| {
+            bar.child(super::browser_tabs::render_hidden_project_audio_btn(
+                hidden_audible_ids.clone(),
+                ent_mute_hidden.clone(),
+                p,
+            ))
+        })
         .when(show_follow, |bar| {
             bar.child(
-                Button::new("rp-follow-toggle")
-                    .ghost()
-                    .xsmall()
-                    .compact()
-                    .icon(IconName::Eye)
-                    .tooltip(tips.follow)
-                    .tooltip_show_delay(std::time::Duration::from_millis(180))
+                strip_icon_btn("rp-follow-toggle", IconName::Eye, tips.follow)
                     .when(follow, |b| b.text_color(p.accent))
                     .on_click(move |_, _, cx| {
                         follow_st.update(cx, |st, cx| {
@@ -130,37 +144,28 @@ pub(super) fn render_tab_strip(
             )
         })
         .child(
-            Button::new("rp-expand-toggle")
-                .ghost()
-                .xsmall()
-                .compact()
-                .icon(if expanded {
+            strip_icon_btn(
+                "rp-expand-toggle",
+                if expanded {
                     IconName::Minimize
                 } else {
                     IconName::Maximize
-                })
-                .tooltip(tips.expand)
-                .tooltip_show_delay(std::time::Duration::from_millis(180))
-                .on_click(move |_, _, cx| {
-                    exp_st.update(cx, |st, cx| {
-                        let next_expanded = !st.right_pane_expanded;
-                        st.set_right_pane(st.right_pane_open, next_expanded, cx);
-                    });
-                }),
+                },
+                tips.expand,
+            )
+            .on_click(move |_, _, cx| {
+                exp_st.update(cx, |st, cx| {
+                    let next_expanded = !st.right_pane_expanded;
+                    st.set_right_pane(st.right_pane_open, next_expanded, cx);
+                });
+            }),
         )
         .child(
-            Button::new("rp-drawer-close")
-                .ghost()
-                .xsmall()
-                .compact()
-                .icon(IconName::Close)
-                .tooltip(tips.close)
-                .tooltip_show_delay(std::time::Duration::from_millis(180))
-                .on_click(move |_, _, cx| {
-                    close_st.update(cx, |st, cx| {
-                        st.set_right_pane(false, false, cx);
-                    });
-                }),
+            strip_icon_btn("rp-drawer-close", IconName::Close, tips.close).on_click(
+                move |_, _, cx| {
+                    close_st.update(cx, |st, cx| st.set_right_pane(false, false, cx));
+                },
+            ),
         )
 }
 
@@ -263,40 +268,58 @@ fn render_tab_pill(
             )
         })
         .when(spec.closable, |d| {
-            d.child(
-                div()
-                    .id(SharedString::from(format!("{tag}-x")))
-                    .debug_selector(move || dbg_close.clone())
-                    .size(px(16.0))
-                    .rounded(px(4.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .when(!on, |d| {
-                        d.invisible().group_hover(group_name, |s| s.visible())
-                    })
-                    .hover(|h| h.bg(p.fill_soft))
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        st_cls.update(cx, |st, cx| {
-                            if lens == RightPaneLens::NewTab {
-                                if let Some(&last) = st.right_pane_tabs.last() {
-                                    st.right_pane_lens = last;
-                                    cx.notify();
-                                }
-                            } else {
-                                st.close_right_pane_tab(lens, cx);
+            d.child(tab_close_btn(
+                format!("{tag}-x"),
+                Some(dbg_close),
+                on,
+                group_name,
+                p,
+                move |cx| {
+                    st_cls.update(cx, |st, cx| {
+                        if lens == RightPaneLens::NewTab {
+                            if let Some(&last) = st.right_pane_tabs.last() {
+                                st.right_pane_lens = last;
+                                cx.notify();
                             }
-                        });
-                    })
-                    .child(
-                        Icon::new(IconName::Close)
-                            .size(px(10.0))
-                            .text_color(p.text_muted),
-                    ),
-            )
+                        } else {
+                            st.close_right_pane_tab(lens, cx);
+                        }
+                    });
+                },
+            ))
         })
+}
+
+fn tab_close_btn(
+    id: String,
+    dbg: Option<String>,
+    always_visible: bool,
+    group_name: SharedString,
+    p: &SagePalette,
+    on_click: impl Fn(&mut gpui::App) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(SharedString::from(id))
+        .when_some(dbg, |d, sel| d.debug_selector(move || sel.clone()))
+        .size(px(16.0))
+        .rounded(px(4.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .when(!always_visible, |d| {
+            d.invisible().group_hover(group_name, |s| s.visible())
+        })
+        .hover(|h| h.bg(p.fill_soft))
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            on_click(cx);
+        })
+        .child(
+            Icon::new(IconName::Close)
+                .size(px(10.0))
+                .text_color(p.text_muted),
+        )
 }
 
 fn render_terminal_tab_pill(
@@ -386,27 +409,12 @@ fn render_terminal_tab_pill(
                 .child(label)
                 .into_any_element()
         })
-        .child(
-            div()
-                .id(SharedString::from(format!("{tag}-x")))
-                .size(px(16.0))
-                .rounded(px(4.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .when(!active, |d| {
-                    d.invisible().group_hover(group_name, |s| s.visible())
-                })
-                .hover(|h| h.bg(p.fill_soft))
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    dock_cls.update(cx, |d, cx| d.close_tab_by_id(tab_id, cx));
-                })
-                .child(
-                    Icon::new(IconName::Close)
-                        .size(px(10.0))
-                        .text_color(p.text_muted),
-                ),
-        )
+        .child(tab_close_btn(
+            format!("{tag}-x"),
+            None,
+            active,
+            group_name,
+            p,
+            move |cx| dock_cls.update(cx, |d, cx| d.close_tab_by_id(tab_id, cx)),
+        ))
 }

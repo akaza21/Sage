@@ -15,11 +15,37 @@ use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::browser::{
     BrowserPane, BrowserTabState, COMMON_DEV_PORTS, LifecycleAction, cached_local_dev_servers,
+    shared_host_memory_bytes,
 };
 use crate::state::{BrowserTabMetaPatch, RightPaneLens};
 use crate::theme::SagePalette;
 
 use super::AgentRightPane;
+
+pub(super) fn render_hidden_project_audio_btn(
+    ids: Vec<u64>,
+    ent_mute: Entity<AgentRightPane>,
+    p: &SagePalette,
+) -> AnyElement {
+    use gpui_component::Sizable as _;
+    use gpui_component::button::{Button, ButtonVariants as _};
+    Button::new("rp-hidden-project-audio")
+        .debug_selector(|| "rp-hidden-project-audio".into())
+        .ghost()
+        .xsmall()
+        .compact()
+        .icon(AssetIcon::Volume2)
+        .tooltip("Audio playing in another project — click to mute")
+        .text_color(p.accent)
+        .on_click(move |_, _, cx| {
+            ent_mute.update(cx, |pane, cx| {
+                for tid in &ids {
+                    pane.toggle_browser_tab_mute(*tid, cx);
+                }
+            });
+        })
+        .into_any_element()
+}
 
 pub(super) fn render_browser_audio_btn(
     bid: u64,
@@ -58,6 +84,7 @@ impl AgentRightPane {
     pub(super) fn ensure_browser_tab(
         &mut self,
         id: u64,
+        autoload_saved_url: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<BrowserPane> {
@@ -75,13 +102,8 @@ impl AgentRightPane {
         self.browsers.insert(id, browser.clone());
         if let Some(meta) = saved {
             let muted = meta.muted;
-            let history = meta.history;
-            let cursor = meta.history_cursor;
-            let saved_url = meta.url;
+            let saved_url = autoload_saved_url.then_some(meta.url).flatten();
             browser.update(cx, |b, cx| {
-                if !history.is_empty() {
-                    b.restore_history(history, cursor);
-                }
                 if muted {
                     b.set_muted(true, cx);
                 }
@@ -91,9 +113,7 @@ impl AgentRightPane {
             });
         }
         self.browser_lifecycle.mark_awake(id, Instant::now());
-        self.state.update(cx, |s, cx| {
-            s.update_browser_tab_meta(id, None, None, Some(BrowserTabState::Awake), cx);
-        });
+        self.set_tab_state(id, BrowserTabState::Awake, cx);
         browser
     }
 
@@ -103,55 +123,78 @@ impl AgentRightPane {
         cx: &mut Context<Self>,
     ) {
         let now = Instant::now();
-        let (pending_navs, tabs_snapshot, active_visible_id) = self.state.update(cx, |s, _| {
-            let navs = std::mem::take(&mut s.pending_browser_navs);
-            let tabs: Vec<(u64, bool, bool)> = s
-                .browser_tabs
-                .iter()
-                .map(|t| (t.id, t.audible, t.muted))
-                .collect();
-            let active = (s.window_mode == sage_domain::chat::WorkbenchWindowMode::Agent
-                && s.right_pane_open)
-                .then_some(s.right_pane_lens)
-                .and_then(|l| match l {
-                    RightPaneLens::Browser(id) => Some(id),
-                    _ => None,
-                });
-            (navs, tabs, active)
-        });
+        let (pending_navs, pending_unloads, tabs_snapshot, active_visible_id) =
+            self.state.update(cx, |s, _| {
+                let navs = std::mem::take(&mut s.pending_browser_navs);
+                let unloads = s.take_pending_browser_unloads();
+                let tabs: Vec<(u64, bool, bool)> = s
+                    .browser_tabs
+                    .iter()
+                    .map(|t| (t.id, t.audible, t.muted))
+                    .collect();
+                let active = (s.window_mode == sage_domain::chat::WorkbenchWindowMode::Agent
+                    && s.right_pane_open)
+                    .then_some(s.right_pane_lens)
+                    .and_then(|l| match l {
+                        RightPaneLens::Browser(id) => Some(id),
+                        _ => None,
+                    });
+                (navs, unloads, tabs, active)
+            });
+        // W7 (P2-5): route crash/stop/teardown unloads through BrowserTabLifecycle::mark_unloaded.
+        // Keep the active visible pane mounted (e.g. Fallback or Stopped UI) so it never loops;
+        // drop hidden unloaded panes so re-selecting them wakes cleanly from meta.url.
+        for dead_id in pending_unloads {
+            self.browser_lifecycle.mark_unloaded(dead_id);
+            if Some(dead_id) != active_visible_id {
+                self.browsers.remove(&dead_id);
+            }
+        }
         let open_ids: HashSet<u64> = tabs_snapshot.iter().map(|(id, _, _)| *id).collect();
-        self.browsers.retain(|id, _| open_ids.contains(id));
+        self.browsers.retain(|id, _| {
+            open_ids.contains(id)
+                && (Some(*id) == active_visible_id
+                    || self.browser_lifecycle.state(*id) != BrowserTabState::Unloaded)
+        });
         self.browser_lifecycle.retain_ids(&open_ids);
         for &(id, audible, muted) in &tabs_snapshot {
-            let initial = if self.browsers.contains_key(&id) {
+            let init = if self.browsers.contains_key(&id) {
                 BrowserTabState::Awake
             } else {
                 BrowserTabState::Unloaded
             };
-            self.browser_lifecycle.register(id, initial);
+            self.browser_lifecycle.register(id, init);
             self.browser_lifecycle
                 .set_audio_state(id, audible, muted, now);
         }
         for (id, url) in pending_navs {
-            if !open_ids.contains(&id) {
-                continue;
+            if open_ids.contains(&id) {
+                let b = self.ensure_browser_tab(id, false, window, cx);
+                b.update(cx, |pane, cx| pane.load_url(url, window, cx));
             }
-            let browser = self.ensure_browser_tab(id, window, cx);
-            browser.update(cx, |pane, cx| pane.load_url(url, window, cx));
         }
         let mut actions = self
             .browser_lifecycle
             .set_visible_tab(active_visible_id, now);
-        let live_ids: Vec<u64> = self.browsers.keys().copied().collect();
-        for id in live_ids {
-            let vis = Some(id) == active_visible_id;
+        for id in self.browsers.keys().copied().collect::<Vec<_>>() {
             if let Some(b) = self.browsers.get(&id) {
-                b.update(cx, |pane, cx| pane.set_visible(vis, cx));
+                b.update(cx, |pane, cx| {
+                    pane.set_visible(Some(id) == active_visible_id, cx)
+                });
             }
         }
-        actions.extend(self.browser_lifecycle.tick(now, 0));
+        actions.extend(
+            self.browser_lifecycle
+                .tick(now, self.last_host_memory_bytes),
+        );
         self.apply_lifecycle_actions(actions, now, Some(window), cx);
         self.schedule_lifecycle_timer(cx);
+    }
+
+    fn set_tab_state(&self, id: u64, st: BrowserTabState, cx: &mut Context<Self>) {
+        self.state.update(cx, |s, cx| {
+            s.update_browser_tab_meta(id, None, None, Some(st), cx)
+        });
     }
 
     fn apply_lifecycle_actions(
@@ -171,18 +214,10 @@ impl AgentRightPane {
                             b.set_visible(true, cx);
                         });
                         self.browser_lifecycle.mark_awake(id, now);
-                        self.state.update(cx, |s, cx| {
-                            s.update_browser_tab_meta(
-                                id,
-                                None,
-                                None,
-                                Some(BrowserTabState::Awake),
-                                cx,
-                            );
-                        });
+                        self.set_tab_state(id, BrowserTabState::Awake, cx);
                         changed = true;
                     } else if let Some(win) = window.as_deref_mut() {
-                        let _ = self.ensure_browser_tab(id, win, cx);
+                        let _ = self.ensure_browser_tab(id, true, win, cx);
                         changed = true;
                     }
                 }
@@ -190,25 +225,16 @@ impl AgentRightPane {
                     if let Some(browser) = self.browsers.get(&id) {
                         browser.update(cx, |b, cx| b.set_frozen(true, cx));
                     }
-                    self.state.update(cx, |s, cx| {
-                        s.update_browser_tab_meta(
-                            id,
-                            None,
-                            None,
-                            Some(BrowserTabState::Frozen),
-                            cx,
-                        );
-                    });
+                    self.set_tab_state(id, BrowserTabState::Frozen, cx);
                     changed = true;
                 }
                 LifecycleAction::Unload(id) => {
                     if let Some(browser) = self.browsers.remove(&id) {
-                        let (url, title, history) = {
+                        let (url, title) = {
                             let b = browser.read(cx);
                             (
                                 b.current_url().map(str::to_owned),
                                 b.tab_title().map(str::to_owned),
-                                b.history_snapshot(),
                             )
                         };
                         self.state.update(cx, |s, cx| {
@@ -217,26 +243,17 @@ impl AgentRightPane {
                                 BrowserTabMetaPatch {
                                     url,
                                     title,
-                                    history: Some(history),
                                     audible: Some(false),
-                                    muted: None,
                                     loading: Some(false),
                                     lifecycle_state: Some(BrowserTabState::Unloaded),
+                                    ..Default::default()
                                 },
                                 cx,
                             );
                         });
                         changed = true;
                     } else {
-                        self.state.update(cx, |s, cx| {
-                            s.update_browser_tab_meta(
-                                id,
-                                None,
-                                None,
-                                Some(BrowserTabState::Unloaded),
-                                cx,
-                            );
-                        });
+                        self.set_tab_state(id, BrowserTabState::Unloaded, cx);
                     }
                 }
                 LifecycleAction::PreThaw(id) => {
@@ -266,10 +283,15 @@ impl AgentRightPane {
         let wait = deadline.saturating_duration_since(Instant::now());
         let task = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
+            let mem_bytes = cx
+                .background_executor()
+                .spawn(async move { shared_host_memory_bytes() })
+                .await;
             let _ = this.update(cx, |pane, cx| {
                 pane.browser_lifecycle_task = None;
+                pane.last_host_memory_bytes = mem_bytes;
                 let now = Instant::now().max(deadline);
-                let actions = pane.browser_lifecycle.tick(now, 0);
+                let actions = pane.browser_lifecycle.tick(now, mem_bytes);
                 pane.apply_lifecycle_actions(actions, now, None, cx);
                 pane.schedule_lifecycle_timer(cx);
             });
@@ -285,6 +307,9 @@ impl AgentRightPane {
                 .is_some_and(|(tid, _)| *tid == id)
             {
                 self.browser_hover_task = None;
+            }
+            if let Some(action) = self.browser_lifecycle.on_hover_leave(id) {
+                self.apply_lifecycle_actions(vec![action], Instant::now(), None, cx);
             }
             return;
         }
@@ -305,20 +330,16 @@ impl AgentRightPane {
     }
 
     pub(super) fn toggle_browser_tab_mute(&mut self, id: u64, cx: &mut Context<Self>) {
-        let next_muted = !self
+        let (was_muted, audible) = self
             .state
             .read(cx)
             .browser_tab_meta(id)
-            .is_some_and(|m| m.muted);
+            .map_or((false, false), |m| (m.muted, m.audible));
+        let next_muted = !was_muted;
         if let Some(browser) = self.browsers.get(&id) {
             browser.update(cx, |b, cx| b.set_muted(next_muted, cx));
         }
         let now = Instant::now();
-        let audible = self
-            .state
-            .read(cx)
-            .browser_tab_meta(id)
-            .is_some_and(|m| m.audible);
         self.state.update(cx, |s, cx| {
             s.apply_browser_tab_patch(
                 id,
@@ -342,10 +363,11 @@ impl AgentRightPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let tab_id = self
+        if self
             .state
-            .update(cx, |s, cx| s.open_or_focus_browser_url(url, cx));
-        if tab_id.is_some() {
+            .update(cx, |s, cx| s.open_or_focus_browser_url(url, cx))
+            .is_some()
+        {
             self.sync_browser_tabs_lifecycle(window, cx);
         }
         cx.notify();
@@ -375,28 +397,25 @@ impl AgentRightPane {
         meta: &crate::state::BrowserTabMeta,
         cx: &Context<Self>,
     ) -> String {
-        let live_title = self
-            .browsers
-            .get(&meta.id)
-            .and_then(|b| b.read(cx).tab_title().map(str::to_owned));
-        if let Some(t) = live_title.or_else(|| meta.title.clone())
+        let pane = self.browsers.get(&meta.id).map(|b| b.read(cx));
+        let title = pane
+            .and_then(|b| b.tab_title().map(str::to_owned))
+            .or_else(|| meta.title.clone());
+        if let Some(t) = title
             && !t.trim().is_empty()
         {
             return t;
         }
-        let live_url = self
-            .browsers
-            .get(&meta.id)
-            .and_then(|b| b.read(cx).current_url().map(str::to_owned))
+        let url = pane
+            .and_then(|b| b.current_url().map(str::to_owned))
             .or_else(|| meta.url.clone());
-        if let Some(u) = live_url
+        if let Some(u) = url
             && let Ok(parsed) = url::Url::parse(&u)
             && let Some(host) = parsed.host_str()
         {
-            return match parsed.port() {
-                Some(port) => format!("{host}:{port}"),
-                None => host.to_owned(),
-            };
+            return parsed
+                .port()
+                .map_or_else(|| host.to_owned(), |port| format!("{host}:{port}"));
         }
         "Browser".to_owned()
     }

@@ -1,7 +1,8 @@
-//! Pure warm-start lifecycle policy (with 60 s idle-sleep teardown) and device viewport presets.
+//! Worker command/batch types and device viewport presets for `BrowserPane` (`P3-8`).
+//! All tab lifecycle transitions (freeze, unload, wake, crash recovery) are owned solely by
+//! `BrowserTabLifecycle`.
 
 use std::path::PathBuf;
-use std::time::Duration;
 
 use gpui::SvgRenderer;
 
@@ -52,10 +53,6 @@ pub(super) enum WorkerCommand {
     },
 }
 
-/// Standby warm-started Chromium processes tear down after 60 s of inactivity so
-/// unused Preview holds 0 MB RAM both at startup and while idle.
-pub const BROWSER_WARM_IDLE_SLEEP: Duration = Duration::from_secs(60);
-
 pub(super) enum StartMode {
     Navigate(String),
     WarmStandby,
@@ -97,100 +94,6 @@ impl DeviceViewport {
         match self {
             Self::Desktop => None,
             Self::Tablet | Self::Mobile => Some(self.dimensions(rotated).0 as f32),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum PreviewWarmState {
-    /// No Chromium process is running (0 MB RAM).
-    #[default]
-    Cold,
-    /// Headless Chromium is launching lazily in background standby.
-    Warming,
-    /// Headless Chromium is connected and idle, ready for instant first navigation.
-    WarmReady,
-    /// An explicit page or live preview is active.
-    Active,
-    /// Teardown suppressed auto-warm until explicit user navigation intent.
-    UserStopped,
-}
-
-/// Deterministic state machine coordinating opt-in warm-start and 60 s idle-sleep teardown.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct PreviewWarmLifecycle {
-    state: PreviewWarmState,
-}
-
-impl PreviewWarmLifecycle {
-    pub const fn new() -> Self {
-        Self {
-            state: PreviewWarmState::Cold,
-        }
-    }
-
-    pub const fn state(&self) -> PreviewWarmState {
-        self.state
-    }
-
-    pub const fn is_standby(&self) -> bool {
-        matches!(
-            self.state,
-            PreviewWarmState::Warming | PreviewWarmState::WarmReady
-        )
-    }
-
-    /// Requests a background warm-start. Returns `true` when the caller should spawn
-    /// a `WarmStandby` worker.
-    ///
-    /// - Refuses when the preview is not visible (0 MB RAM when unused/hidden).
-    /// - Respects `UserStopped` for passive auto-warm, but admits explicit user intent
-    ///   (such as focusing the URL bar or calling `BrowserPane::warm_start`).
-    pub fn request_warm_start(&mut self, visible: bool, explicit_user_intent: bool) -> bool {
-        if !visible {
-            return false;
-        }
-        let allowed = match self.state {
-            PreviewWarmState::Cold => true,
-            PreviewWarmState::UserStopped => explicit_user_intent,
-            PreviewWarmState::Warming | PreviewWarmState::WarmReady | PreviewWarmState::Active => {
-                false
-            }
-        };
-        if allowed {
-            self.state = PreviewWarmState::Warming;
-        }
-        allowed
-    }
-
-    pub fn on_warm_ready(&mut self) {
-        if self.state == PreviewWarmState::Warming {
-            self.state = PreviewWarmState::WarmReady;
-        }
-    }
-
-    pub fn on_navigate(&mut self) {
-        self.state = PreviewWarmState::Active;
-    }
-
-    /// Called when the 60 s standby idle timer expires. Returns `true` iff a standby
-    /// engine should be torn down to reclaim RAM (never tears down an `Active` page).
-    pub fn on_warm_idle_timeout(&mut self) -> bool {
-        if self.is_standby() {
-            self.state = PreviewWarmState::Cold;
-            true
-        } else {
-            false
-        }
-    }
-
-    pub fn on_user_stop(&mut self) {
-        self.state = PreviewWarmState::UserStopped;
-    }
-
-    pub fn on_worker_closed(&mut self) {
-        if self.state != PreviewWarmState::UserStopped {
-            self.state = PreviewWarmState::Cold;
         }
     }
 }

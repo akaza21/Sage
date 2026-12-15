@@ -3,7 +3,6 @@
 use gpui::Context;
 
 use super::viewport_hygiene::compute_browser_viewport;
-use super::warm_start::BROWSER_WARM_IDLE_SLEEP;
 use super::worker::{
     SessionWorker, StartMode, ViewportSpec, WorkerBatch, WorkerCommand, WorkerLaunch,
 };
@@ -25,7 +24,7 @@ impl BrowserPane {
         }
         self.visible = visible;
         if let Some(worker) = &self.worker
-            && !self.warm_lifecycle.is_standby()
+            && !self.standby
         {
             worker.submit_command(self.nav_seq, WorkerCommand::SetScreencast(visible));
         }
@@ -51,7 +50,7 @@ impl BrowserPane {
         self.frozen = frozen;
         if let Some(worker) = &self.worker {
             worker.submit_command(self.nav_seq, WorkerCommand::SetFrozen(frozen));
-            if !frozen && self.visible && !self.warm_lifecycle.is_standby() {
+            if !frozen && self.visible && !self.standby {
                 worker.submit_command(self.nav_seq, WorkerCommand::SetScreencast(true));
                 worker.submit_command(self.nav_seq, WorkerCommand::CaptureFrame);
             }
@@ -72,17 +71,6 @@ impl BrowserPane {
         }
         self.sync_tab_meta(cx);
         cx.notify();
-    }
-
-    pub(crate) fn history_snapshot(&self) -> (Vec<String>, Option<usize>) {
-        self.history.snapshot()
-    }
-
-    pub(crate) fn restore_history(&mut self, entries: Vec<String>, cursor: Option<usize>) {
-        self.history.restore(entries, cursor);
-        let (back, fwd) = self.history.bounds();
-        self.can_go_back = back;
-        self.can_go_forward = fwd;
     }
 
     pub fn tab_title(&self) -> Option<&str> {
@@ -141,53 +129,20 @@ impl BrowserPane {
         self.nav_seq
     }
 
-    /// Opt-in warm-start hook: launches headless Chromium lazily in background
-    /// standby (keeping the idle UI intact and respecting the 60 s idle-sleep
-    /// teardown) so the first navigation starts immediately.
+    /// Opt-in warm-start hook: launches headless Chromium lazily on explicit user intent
+    /// (focusing the URL bar or typing on NTP). All subsequent sleep/unload transitions are
+    /// owned solely by `BrowserTabLifecycle` (`W7`/`P2-5`).
     pub fn warm_start(&mut self, cx: &mut Context<Self>) {
-        if self.mode.is_artifact_sandbox() {
-            return;
-        }
-        self.request_warm_start(true, cx);
-    }
-
-    fn request_warm_start(&mut self, explicit_user_intent: bool, cx: &mut Context<Self>) {
-        if self.worker.is_some() {
-            if self.warm_lifecycle.is_standby() && explicit_user_intent {
-                self.schedule_warm_idle_sleep(cx);
-            }
-            return;
-        }
-        if !matches!(self.surface, EngineSurface::Idle)
-            || !self
-                .warm_lifecycle
-                .request_warm_start(self.visible, explicit_user_intent)
+        if self.mode.is_artifact_sandbox()
+            || !self.visible
+            || self.worker.is_some()
+            || !matches!(self.surface, EngineSurface::Idle)
         {
             return;
         }
         let seq = self.nav_seq;
         let viewport = self.effective_viewport();
         self.start_worker(seq, StartMode::WarmStandby, viewport, cx);
-        if self.worker.is_some() {
-            self.schedule_warm_idle_sleep(cx);
-        }
-    }
-
-    fn schedule_warm_idle_sleep(&mut self, cx: &mut Context<Self>) {
-        self.warm_idle_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(BROWSER_WARM_IDLE_SLEEP)
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                this.warm_idle_task = None;
-                if matches!(this.surface, EngineSurface::Idle)
-                    && this.warm_lifecycle.on_warm_idle_timeout()
-                {
-                    let _ = this.teardown_session(cx);
-                    cx.notify();
-                }
-            });
-        }));
     }
 
     pub(super) fn start_worker(
@@ -198,6 +153,7 @@ impl BrowserPane {
         cx: &mut Context<Self>,
     ) {
         let is_standby = matches!(mode, StartMode::WarmStandby);
+        self.standby = is_standby;
         if let Some(old) = self.worker.take() {
             old.shutdown();
         }
@@ -224,7 +180,8 @@ impl BrowserPane {
         }) {
             Ok(pair) => pair,
             Err(err) => {
-                self.warm_lifecycle.on_worker_closed();
+                self.standby = false;
+                self.notify_tab_unloaded(cx);
                 if !is_standby {
                     self.replace_surface(EngineSurface::Idle, cx);
                     self.toast(err, true, cx);
@@ -249,9 +206,6 @@ impl BrowserPane {
     fn apply_worker_batch(&mut self, worker_id: u64, batch: WorkerBatch, cx: &mut Context<Self>) {
         if self.worker.as_ref().map(SessionWorker::id) != Some(worker_id) {
             return;
-        }
-        if batch.warm_ready {
-            self.warm_lifecycle.on_warm_ready();
         }
         if batch.ephemeral_profile_warning {
             self.toast(super::profile::PROFILE_LOCK_FALLBACK_TOAST, false, cx);
@@ -300,14 +254,30 @@ impl BrowserPane {
                 Err(err) => self.toast(err, true, cx),
             }
         }
-        for url in batch.new_tab_urls {
-            self.state
-                .update(cx, |s, cx| s.open_new_browser_tab(Some(url), cx));
+        if !batch.new_tab_urls.is_empty() {
+            let opener_pid = self.browser_tab_id.and_then(|tid| {
+                self.state
+                    .read(cx)
+                    .browser_tab_meta(tid)
+                    .and_then(|m| m.project_id.clone())
+            });
+            for url in batch.new_tab_urls {
+                self.state.update(cx, |s, cx| {
+                    s.open_new_browser_tab_in_project(opener_pid.clone(), Some(url), cx)
+                });
+            }
         }
         if batch.closed {
             self.handle_worker_closed(worker_id, cx);
         }
         cx.notify();
+    }
+
+    fn notify_tab_unloaded(&self, cx: &mut Context<Self>) {
+        if let Some(tab_id) = self.browser_tab_id {
+            self.state
+                .update(cx, |s, cx| s.mark_browser_tab_unloaded(tab_id, cx));
+        }
     }
 
     pub(super) fn teardown_session(&mut self, cx: &mut Context<Self>) -> bool {
@@ -316,21 +286,23 @@ impl BrowserPane {
         self.worker_task = None;
         self.resize_task = None;
         self.find_task = None;
-        self.warm_idle_task = None;
-        self.warm_lifecycle.on_worker_closed();
+        self.standby = false;
         self.last_synced_desktop_vp = None;
         self.can_go_back = false;
         self.can_go_forward = false;
         self.find_matches = None;
         self.last_inspected = None;
         self.annotate_active = false;
+        self.audible = false;
         self.replace_surface(EngineSurface::Idle, cx);
-        if let Some(worker) = self.worker.take() {
+        let had_worker = if let Some(worker) = self.worker.take() {
             worker.shutdown();
             true
         } else {
             false
-        }
+        };
+        self.notify_tab_unloaded(cx);
+        had_worker
     }
 
     fn handle_worker_closed(&mut self, worker_id: u64, cx: &mut Context<Self>) {
@@ -339,16 +311,17 @@ impl BrowserPane {
         }
         self.worker = None;
         self.worker_task = None;
-        self.warm_idle_task = None;
-        self.warm_lifecycle.on_worker_closed();
+        self.standby = false;
         self.can_go_back = false;
         self.can_go_forward = false;
+        self.audible = false;
         if matches!(
             self.surface,
             EngineSurface::Live(_) | EngineSurface::Loading { .. }
         ) {
             self.replace_surface(EngineSurface::Idle, cx);
         }
+        self.notify_tab_unloaded(cx);
         cx.notify();
     }
 
@@ -360,7 +333,6 @@ impl BrowserPane {
                 self.pending_url_sync =
                     Some(super::omnibox::format_display_url(&frame.url, show_full));
             }
-            self.history.append(&frame.url);
             if !self.mode.is_artifact_sandbox() {
                 let tab_key = self
                     .browser_tab_id
@@ -373,9 +345,9 @@ impl BrowserPane {
                     .record_visit(&tab_key, &frame.url, title);
             }
         }
-        let (hist_back, hist_fwd) = self.history.bounds();
-        self.can_go_back = frame.can_go_back || hist_back;
-        self.can_go_forward = frame.can_go_forward || hist_fwd;
+        // W8 (P2-6): Chromium's native navigation history is the sole live Back/Forward source.
+        self.can_go_back = frame.can_go_back;
+        self.can_go_forward = frame.can_go_forward;
         self.replace_surface(EngineSurface::Live(frame), cx);
         self.sync_tab_meta(cx);
         if self.find_open {
@@ -389,7 +361,6 @@ impl BrowserPane {
         };
         let url = self.current_url.clone();
         let title = self.tab_title().map(str::to_owned);
-        let (history, history_cursor) = self.history.snapshot();
         let audible = self.audible;
         let muted = self.muted;
         let loading = matches!(self.surface, EngineSurface::Loading { .. });
@@ -399,7 +370,7 @@ impl BrowserPane {
                 crate::state::BrowserTabMetaPatch {
                     url,
                     title,
-                    history: Some((history, history_cursor)),
+                    history: None,
                     audible: Some(audible),
                     muted: Some(muted),
                     loading: Some(loading),

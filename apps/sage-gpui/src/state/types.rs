@@ -139,6 +139,7 @@ pub struct BrowserTabMeta {
     pub audible: bool,
     pub muted: bool,
     pub loading: bool,
+    pub is_active: bool,
 }
 
 /// Right-pane disposable lens in Agent mode (`R01–R12`, never a workbench tab kind).
@@ -372,6 +373,10 @@ pub(super) struct AsyncRefreshState {
     pub last_chat_page_refresh: std::collections::HashMap<String, std::time::Instant>,
     pub pending_chat_page_reloads: std::collections::HashMap<String, String>,
     pub chat_page_reload_task: Option<gpui::Task<()>>,
+    pub dirty_browser_tab_ids: std::collections::HashSet<u64>,
+    pub browser_tab_persist_task: Option<gpui::Task<()>>,
+    pub pending_browser_unloads: Vec<u64>,
+    pub pruned_removed_project_tabs: bool,
 }
 
 /// Return pill target when jumping from Overview's `Referenced Threads` to another chat.

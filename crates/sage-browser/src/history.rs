@@ -187,13 +187,4 @@ impl BrowserHistory {
         self.native_diverged = false;
         self.failed = false;
     }
-
-    pub fn step(&mut self, direction: i8) -> Option<String> {
-        let cursor = self.cursor?;
-        let next = cursor
-            .checked_add_signed(isize::from(direction))
-            .filter(|n| *n < self.entries.len())?;
-        self.cursor = Some(next);
-        self.entries.get(next).cloned()
-    }
 }

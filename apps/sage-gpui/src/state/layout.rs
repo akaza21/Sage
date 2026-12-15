@@ -306,6 +306,11 @@ impl WorkbenchState {
             self.right_pane_tabs.push(lens);
         }
         self.right_pane_lens = lens;
+        let active_browser_id = match lens {
+            super::RightPaneLens::Browser(id) => Some(id),
+            _ => None,
+        };
+        self.update_active_browser_tab_marker(active_browser_id, cx);
         let expanded = self.right_pane_expanded;
         if !self.right_pane_open {
             self.set_right_pane(true, expanded, cx);
@@ -319,10 +324,11 @@ impl WorkbenchState {
         if let super::RightPaneLens::Browser(id) = lens {
             self.browser_tabs.retain(|t| t.id != id);
             self.pending_browser_navs.retain(|(tid, _)| *tid != id);
-            self.persist_browser_tabs();
+            self.spawn_delete_browser_tab(id, cx);
         }
         if self.right_pane_tabs.is_empty() {
             self.right_pane_lens = super::RightPaneLens::NewTab;
+            self.update_active_browser_tab_marker(None, cx);
             self.set_right_pane(false, false, cx);
         } else {
             if self.right_pane_lens == lens
@@ -330,6 +336,11 @@ impl WorkbenchState {
             {
                 self.right_pane_lens = fallback;
             }
+            let active_browser_id = match self.right_pane_lens {
+                super::RightPaneLens::Browser(id) => Some(id),
+                _ => None,
+            };
+            self.update_active_browser_tab_marker(active_browser_id, cx);
             cx.notify();
         }
     }
