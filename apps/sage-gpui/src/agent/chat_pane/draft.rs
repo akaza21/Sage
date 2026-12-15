@@ -6,10 +6,13 @@ use gpui::{
 };
 use gpui_component::{h_flex, v_flex};
 
-use super::super::ChatSlot;
 use super::super::composer::{ComposerView, render_hero_project_popover};
-use super::header::render_header;
+use super::super::{ChatSlot, resolve_slot_chat_id};
+use super::ChatPane;
+use super::header::{render_header, slot_owns_chat_controls};
 use super::pane_ops;
+use super::selectable_md::{ActiveSelectionScope, ChatScopeSlot, SelectionCapture, SelectionScope};
+use super::selection_scope::printable_type_to_focus_text;
 use crate::state::{ActiveOverlay, ReferencedThreadReturn, SubagentTranscriptView, WorkbenchState};
 use crate::theme::{SagePalette, sage_mark_icon};
 use sage_domain::harness::HarnessBrand;
@@ -118,6 +121,77 @@ impl<'a> ChatPaneRenderSnapshot<'a> {
             hdr,
             draft,
         }
+    }
+}
+
+pub(super) fn register_chat_selection_listener(slot_tag: &str, cx: &mut gpui::Context<ChatPane>) {
+    let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(slot_tag));
+    let weak = cx.entity().downgrade();
+    ActiveSelectionScope::set_listener(
+        scope,
+        std::rc::Rc::new(move |capture, _, cx| {
+            let _ = weak.update(cx, |pane, cx| {
+                pane.selection.active_selection = capture;
+                cx.notify();
+            });
+        }),
+        cx,
+    );
+    cx.on_release(move |_, cx| ActiveSelectionScope::clear_listener(scope, cx))
+        .detach();
+}
+
+pub(super) fn local_selection_anchor(
+    capture: &SelectionCapture,
+    bounds: gpui::Bounds<gpui::Pixels>,
+) -> (f32, f32, f32, f32) {
+    let (bw, bh) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+    if bw > 20.0 && bh > 20.0 {
+        (
+            f32::from(capture.anchor_position.x - bounds.origin.x),
+            f32::from(capture.anchor_position.y - bounds.origin.y),
+            bw,
+            bh,
+        )
+    } else {
+        (260.0, 80.0, 640.0, 480.0)
+    }
+}
+
+impl ChatPane {
+    pub(super) fn handle_transcript_key_down(
+        &mut self,
+        ev: &gpui::KeyDownEvent,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let Some(text) = printable_type_to_focus_text(ev) else {
+            return;
+        };
+        let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(self.slot.tag()));
+        if self.selection.active_selection.is_some()
+            || self.selection.composer.is_some()
+            || self.selection.editing_id.is_some()
+            || !ActiveSelectionScope::selected_text_in_scope(scope, cx)
+                .0
+                .is_empty()
+        {
+            return;
+        }
+        let blocked = {
+            let s = self.state.read(cx);
+            let cid = resolve_slot_chat_id(s, self.slot);
+            s.overlay.is_some()
+                || (s.chat_find_open && slot_owns_chat_controls(s, self.slot, cid.as_deref()))
+        };
+        if blocked {
+            return;
+        }
+        cx.stop_propagation();
+        let inserted = text.to_owned();
+        self.composer.update(cx, |comp, cx| {
+            comp.focus_and_insert_text(&inserted, window, cx)
+        });
     }
 }
 

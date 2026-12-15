@@ -361,3 +361,20 @@ pub fn scope_container(
             ActiveSelectionScope::finish_press(scope, ev.position, on_up_out.clone(), window, cx);
         })
 }
+
+/// Returns the printable text carried by a plain (unmodified or Shift-only) key press
+/// for transcript type-to-focus, ignoring shortcuts, control keys, and Space.
+pub(super) fn printable_type_to_focus_text(ev: &gpui::KeyDownEvent) -> Option<&str> {
+    let m = ev.keystroke.modifiers;
+    if m.control || m.alt || m.platform || m.function {
+        return None;
+    }
+    if ev.keystroke.key == "space" {
+        return None;
+    }
+    if let Some(ch) = ev.keystroke.key_char.as_deref() {
+        return (!ch.is_empty() && !ch.chars().any(char::is_control)).then_some(ch);
+    }
+    let key = ev.keystroke.key.as_str();
+    (key.chars().count() == 1 && !key.chars().any(char::is_control)).then_some(key)
+}

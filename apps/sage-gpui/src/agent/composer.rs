@@ -303,6 +303,21 @@ impl ComposerView {
         self.textarea.focus_handle(cx)
     }
 
+    pub(in crate::agent) fn focus_and_insert_text(
+        &mut self,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.focus_slot_chat(cx);
+        let cur = self.textarea.read(cx).value().to_string();
+        let next = format!("{cur}{text}");
+        set_textarea_value_at_end(&self.textarea, next, window, cx);
+        self.persist_current_draft(cx);
+        let fh = self.textarea.focus_handle(cx);
+        window.focus(&fh, cx);
+    }
+
     pub(super) fn focus_slot_chat(&self, cx: &mut Context<Self>) {
         if let Some(cid) = resolve_slot_chat_id(self.state.read(cx), self.slot) {
             self.state.update(cx, |s, cx| s.focus_visible_chat(cid, cx));

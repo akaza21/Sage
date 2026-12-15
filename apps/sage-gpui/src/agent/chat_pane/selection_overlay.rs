@@ -22,6 +22,7 @@ use super::annotations::{
     quote_selection_to_active_composer, render_annotation_panel, render_selection_popover,
     send_annotations_feedback_to_active_composer,
 };
+use super::draft::local_selection_anchor;
 use super::selectable_md::{
     ActiveSelectionScope, ChatScopeSlot, SelectionCapture, SelectionScope, scope_container,
 };
@@ -31,6 +32,7 @@ use crate::theme::SagePalette;
 pub(super) struct ChatSelectionState {
     pub(super) active_selection: Option<SelectionCapture>,
     pub(super) body_bounds: Rc<Cell<Bounds<Pixels>>>,
+    pub(super) transcript_focus: gpui::FocusHandle,
     pub(super) annotations: AnnotationStore,
     pub(super) composer: Option<Entity<AnnotationComposerView>>,
     pub(super) panel_collapsed: bool,
@@ -54,6 +56,7 @@ impl ChatSelectionState {
             Self {
                 active_selection: None,
                 body_bounds: Rc::new(Cell::new(Bounds::default())),
+                transcript_focus: cx.focus_handle(),
                 annotations: AnnotationStore::new(),
                 composer: None,
                 panel_collapsed: true,
@@ -69,37 +72,6 @@ impl ChatSelectionState {
         self.active_selection = None;
         self.composer = None;
         self.editing_id = None;
-    }
-}
-
-pub(super) fn register_chat_selection_listener(slot_tag: &str, cx: &mut Context<ChatPane>) {
-    let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(slot_tag));
-    let weak = cx.entity().downgrade();
-    ActiveSelectionScope::set_listener(
-        scope,
-        Rc::new(move |capture, _, cx| {
-            let _ = weak.update(cx, |pane, cx| {
-                pane.selection.active_selection = capture;
-                cx.notify();
-            });
-        }),
-        cx,
-    );
-    cx.on_release(move |_, cx| ActiveSelectionScope::clear_listener(scope, cx))
-        .detach();
-}
-
-fn local_anchor(capture: &SelectionCapture, bounds: Bounds<Pixels>) -> (f32, f32, f32, f32) {
-    let (bw, bh) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-    if bw > 20.0 && bh > 20.0 {
-        (
-            f32::from(capture.anchor_position.x - bounds.origin.x),
-            f32::from(capture.anchor_position.y - bounds.origin.y),
-            bw,
-            bh,
-        )
-    } else {
-        (260.0, 80.0, 640.0, 480.0)
     }
 }
 
@@ -145,7 +117,7 @@ impl ChatPane {
         self.selection.active_selection = None;
         ActiveSelectionScope::clear_scope(scope, cx);
 
-        let (ax, ay, _, _) = local_anchor(&capture, self.selection.body_bounds.get());
+        let (ax, ay, _, _) = local_selection_anchor(&capture, self.selection.body_bounds.get());
         let anchor = TextSelectionAnchor {
             source: SelectionSource::ChatTranscript,
             target_id: chat_key.clone(),
@@ -259,11 +231,23 @@ pub(super) fn wrap_chat_scroll_with_selection_scope(
             .child(comp)
     });
     let notes_panel = render_chat_notes_panel(pane_ref, &chat_key, slot_tag, p, cx);
+    let transcript_fh = pane_ref.selection.transcript_focus.clone();
+    let click_fh = transcript_fh.clone();
     let scoped = scope_container(
         SharedString::from(format!("chat-scope-{slot_tag}")),
         scope,
         None,
     )
+    .debug_selector(move || format!("chat-scope-{slot_tag}"))
+    .track_focus(&transcript_fh)
+    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+        if !click_fh.contains_focused(window, cx) {
+            window.focus(&click_fh, cx);
+        }
+    })
+    .on_key_down(cx.listener(|this, ev, window, cx| {
+        this.handle_transcript_key_down(ev, window, cx);
+    }))
     .size_full()
     .child(scroll_area);
     let body_box = div()
@@ -293,7 +277,7 @@ fn render_chat_selection_popover(
     p: &SagePalette,
     cx: &Context<ChatPane>,
 ) -> AnyElement {
-    let (ax, ay, vw, vh) = local_anchor(cap, pane_ref.selection.body_bounds.get());
+    let (ax, ay, vw, vh) = local_selection_anchor(cap, pane_ref.selection.body_bounds.get());
     let anchor = TextSelectionAnchor {
         source: SelectionSource::ChatTranscript,
         target_id: chat_key.to_owned(),

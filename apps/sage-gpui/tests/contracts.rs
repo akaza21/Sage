@@ -1208,6 +1208,113 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
         assert_eq!(s.queued_prompts[&s_b][0].text, "forb");
     });
 
+    // 17. Wave 28 live P3: clicking inside pane B's rendered transcript (not its composer)
+    //     in split view and typing "x" must type-to-focus pane B's composer and never pane A's.
+    state.update(&mut vcx, |s, cx| {
+        s.pending_sends.clear();
+        s.queued_prompts.clear();
+        for (cid, text) in [
+            (&s_a, "Primary transcript body."),
+            (&s_b, "Secondary transcript body."),
+        ] {
+            let mut page = s
+                .runtime
+                .load_chat_page(&split_pid, cid)
+                .expect("load split chat page");
+            let tid = sage_acp_protocol::contract::SageTurnId::parse("turn-t2f").expect("turn id");
+            let sid = sage_acp_protocol::contract::SageAgentSessionId::parse("sess-t2f")
+                .expect("session id");
+            let item = sage_acp_store::ItemProjection {
+                id: sage_acp_protocol::contract::SageItemId::parse("item-t2f").expect("item id"),
+                project_id: page.project_id.clone(),
+                chat_id: page.chat_id.clone(),
+                session_id: sid.clone(),
+                turn_id: tid.clone(),
+                runtime_epoch: sage_acp_protocol::contract::RuntimeEpoch::new(1).expect("epoch"),
+                ordinal: 1,
+                origin: sage_acp_store::ItemOrigin::Primary,
+                activity_id: None,
+                lifecycle: sage_acp_protocol::lifecycle::ItemLifecycle::Completed,
+                revision: sage_acp_protocol::contract::EntityRevision::new(1).expect("rev"),
+                created_at: 1_000,
+                updated_at: 2_000,
+                terminal_at: Some(2_000),
+                tool_state: None,
+                content: sage_acp_store::ItemContent::Text {
+                    text: sage_acp_protocol::contract::SafeText::new("text", text)
+                        .expect("reply text"),
+                    role: sage_acp_store::TextRole::Assistant,
+                    phase: None,
+                },
+            };
+            let turn = sage_acp_store::TurnProjection {
+                conversation_target: true,
+                attached_context: Vec::new(),
+                session_action: None,
+                command: None,
+                id: tid,
+                session_id: sid,
+                runtime_epoch: sage_acp_protocol::contract::RuntimeEpoch::new(1).expect("epoch"),
+                ordinal: 1,
+                state: sage_acp_protocol::lifecycle::TurnState::Completed,
+                revision: sage_acp_protocol::contract::EntityRevision::new(1).expect("rev"),
+                created_at: 1_000,
+                updated_at: 2_000,
+                terminal_at: Some(2_000),
+                usage: None,
+                terminal_reason: None,
+                items: sage_acp_protocol::contract::BoundedVec::new("items", vec![item])
+                    .expect("items"),
+                activities: sage_acp_protocol::contract::BoundedVec::default(),
+                browser_operations: sage_acp_protocol::contract::BoundedVec::default(),
+                browser_operations_collapsed: 0,
+                session_activities: Vec::new(),
+            };
+            page.turns =
+                sage_acp_protocol::contract::BoundedVec::new("turns", vec![turn]).expect("turns");
+            let mut cache = sage_ui_model::ChatViewModelCache::new();
+            let view = cache.apply_page(&page).clone();
+            s.chat_pages.insert(
+                cid.clone(),
+                sage_gpui::state::LoadedChat { page, cache, view },
+            );
+        }
+        s.composer_drafts.clear();
+        s.select_chat(s_a.clone(), cx);
+    });
+    vcx.run_until_parked();
+    vcx.update(|w, cx| {
+        w.simulate_next_frame(cx);
+        w.draw(cx).clear(cx);
+    });
+    vcx.run_until_parked();
+    let scope_b = vcx
+        .debug_bounds("chat-scope-secondary")
+        .expect("type-to-focus: secondary transcript bounds must exist");
+    vcx.simulate_click(scope_b.center(), gpui::Modifiers::none());
+    vcx.run_until_parked();
+    vcx.update(|w, cx| {
+        w.simulate_next_frame(cx);
+        w.draw(cx).clear(cx);
+    });
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("x");
+    vcx.run_until_parked();
+    let (_, pri_after_t2f, _, _) = window
+        .update(&mut vcx, |v, _, cx| v.composer_snapshot(false, cx))
+        .unwrap();
+    let (_, sec_after_t2f, _, _) = window
+        .update(&mut vcx, |v, _, cx| v.composer_snapshot(true, cx))
+        .unwrap();
+    assert_eq!(
+        sec_after_t2f, "x",
+        "Wave 28 P3: typing after clicking pane B's transcript must focus and insert into pane B's composer"
+    );
+    assert_eq!(
+        pri_after_t2f, "",
+        "Wave 28 P3: typing in pane B's transcript must never alter pane A's composer"
+    );
+
     let _ = fs::remove_dir_all(&split_repo);
     let _ = fs::remove_dir_all(&profile);
 }

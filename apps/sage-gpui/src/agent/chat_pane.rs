@@ -163,7 +163,7 @@ impl ChatPane {
         let approval_focus = cx.focus_handle();
         let (selection, selection_edit_sub) =
             selection_overlay::ChatSelectionState::new(window, cx);
-        selection_overlay::register_chat_selection_listener(slot.tag(), cx);
+        draft::register_chat_selection_listener(slot.tag(), cx);
         register_chat_find_invalidator(slot.tag(), cx);
 
         let state_sub = cx.observe_in(&state, window, |this, st, win, cx| {
