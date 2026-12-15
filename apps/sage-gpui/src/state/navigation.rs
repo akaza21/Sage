@@ -94,6 +94,15 @@ impl WorkbenchState {
         }
     }
 
+    pub fn jump_to_chat_turn(&mut self, chat_id: String, turn_id: String, cx: &mut Context<Self>) {
+        self.window_mode = sage_domain::chat::WorkbenchWindowMode::Agent;
+        if self.active_chat_id.as_deref() != Some(chat_id.as_str()) {
+            self.apply_chat_focus(chat_id.clone());
+        }
+        self.pending_scroll_to_turn = Some((chat_id, turn_id));
+        cx.notify();
+    }
+
     pub fn select_chat(&mut self, chat_id: String, cx: &mut Context<Self>) {
         self.ensure_nav_history_seeded();
         self.reset_per_chat_transients(&chat_id);

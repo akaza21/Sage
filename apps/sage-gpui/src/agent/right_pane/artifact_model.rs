@@ -6,12 +6,29 @@ use std::io::{ErrorKind, Write as _};
 use std::path::Path;
 
 use gpui_kit_assets::IconName as AssetIcon;
+use sage_domain::resource::ResourceRef;
 use similar::TextDiff;
 
 pub use super::header_model::{
     ArtifactFocusResolution, RightPaneTabSpec, RightPaneToolbarTooltips, build_right_pane_tabs,
     resolve_artifact_update_focus, right_pane_toolbar_tooltips,
 };
+
+/// Origin metadata linking each merged artifact back to `artifacts.db`, its transcript turn, or a
+/// workspace document/media file written by the chat (`AR1`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ArtifactOrigin {
+    Db,
+    Transcript {
+        turn_id: String,
+        turn_num: usize,
+    },
+    WorkspaceFile {
+        resource: ResourceRef,
+        turn_id: String,
+        turn_num: usize,
+    },
+}
 
 /// Exact single-row Claude Artifacts header height (zero empty vertical gap).
 pub const ARTIFACT_HEADER_HEIGHT_PX: f32 = 40.0;

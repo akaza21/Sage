@@ -17,11 +17,9 @@ use crate::state::LoadedChat;
 
 use super::AgentRightPane;
 use super::artifact_model::{
-    SaveOutcome, compose_revision_prompt, suggest_artifact_path_for,
+    ArtifactOrigin, SaveOutcome, compose_revision_prompt, suggest_artifact_path_for,
     validate_relative_artifact_path, write_artifact_file,
 };
-
-pub(super) const MAX_ARTIFACTS: usize = 40;
 
 #[derive(Debug, Clone)]
 pub(crate) struct ChatArtifact {
@@ -34,15 +32,20 @@ pub(crate) struct ChatArtifact {
     pub(crate) version_count: u32,
     pub(crate) summary: Option<String>,
     pub(crate) from_db: bool,
+    pub(crate) origin: ArtifactOrigin,
+    pub(crate) origin_turn: Option<(String, usize)>,
 }
 
-fn new_artifact(
+fn new_transcript_artifact(
     id: String,
     title: String,
     kind: &'static str,
     lang: &str,
     markdown: String,
+    turn_id: &str,
+    turn_num: usize,
 ) -> ChatArtifact {
+    let tid = turn_id.to_owned();
     ChatArtifact {
         id,
         title,
@@ -53,6 +56,11 @@ fn new_artifact(
         version_count: 1,
         summary: None,
         from_db: false,
+        origin: ArtifactOrigin::Transcript {
+            turn_id: tid.clone(),
+            turn_num,
+        },
+        origin_turn: Some((tid, turn_num)),
     }
 }
 
@@ -63,8 +71,8 @@ fn is_aborted_turn_state(state: TurnState) -> bool {
     )
 }
 
-/// Collects the newest `MAX_ARTIFACTS` explicit chat artifacts ordered newest-first
-/// (`page.turns` is newest-first; `turn_num` counts chronologically from 1 for the oldest turn).
+/// Collects ALL explicit transcript chat artifacts ordered newest-first (`page.turns` is
+/// newest-first; `turn_num` counts chronologically from 1 for the oldest turn).
 ///
 /// Only explicit structured artifacts (`ItemContent::Plan`, completed Mermaid/SVG diagrams, and
 /// `ItemContent::ExtensionMessage`) are extracted; ordinary assistant prose (including partial
@@ -74,13 +82,11 @@ pub(crate) fn collect_artifacts(loaded: &LoadedChat) -> Vec<ChatArtifact> {
     let mut out = Vec::new();
     let turns = loaded.page.turns.as_slice();
     let total_turns = turns.len();
-    'turns: for (t_idx, turn) in turns.iter().enumerate() {
+    for (t_idx, turn) in turns.iter().enumerate() {
         let aborted_turn = is_aborted_turn_state(turn.state) || turn.terminal_reason.is_some();
         let turn_num = total_turns.saturating_sub(t_idx);
+        let turn_id = turn.id.as_str();
         for item in turn.items.as_slice().iter().rev() {
-            if out.len() >= MAX_ARTIFACTS {
-                break 'turns;
-            }
             match &item.content {
                 ItemContent::Plan { entries, .. } if !entries.is_empty() => {
                     let mut md = String::from("### Plan\n\n");
@@ -93,12 +99,14 @@ pub(crate) fn collect_artifacts(loaded: &LoadedChat) -> Vec<ChatArtifact> {
                         };
                         md.push_str(&format!("- [{mark}] {}\n", entry.label.as_str()));
                     }
-                    out.push(new_artifact(
+                    out.push(new_transcript_artifact(
                         item.id.as_str().to_owned(),
                         format!("Turn {turn_num} Plan ({} steps)", entries.as_slice().len()),
                         "Plan",
                         "markdown",
                         md,
+                        turn_id,
+                        turn_num,
                     ));
                 }
                 ItemContent::Text {
@@ -123,9 +131,6 @@ pub(crate) fn collect_artifacts(loaded: &LoadedChat) -> Vec<ChatArtifact> {
                         }
                     }
                     for (idx, (lang, src)) in diagrams.iter().enumerate().rev() {
-                        if out.len() >= MAX_ARTIFACTS {
-                            break 'turns;
-                        }
                         let (id, title) = if *lang == "svg" {
                             (
                                 format!("{}-svg-{idx}", item.id.as_str()),
@@ -137,7 +142,15 @@ pub(crate) fn collect_artifacts(loaded: &LoadedChat) -> Vec<ChatArtifact> {
                                 mermaid_artifact_title(src, turn_num),
                             )
                         };
-                        out.push(new_artifact(id, title, "Diagram", lang, src.clone()));
+                        out.push(new_transcript_artifact(
+                            id,
+                            title,
+                            "Diagram",
+                            lang,
+                            src.clone(),
+                            turn_id,
+                            turn_num,
+                        ));
                     }
                 }
                 ItemContent::ExtensionMessage { label, text, .. } => {
@@ -151,12 +164,14 @@ pub(crate) fn collect_artifacts(loaded: &LoadedChat) -> Vec<ChatArtifact> {
                     } else {
                         ("Note", "markdown")
                     };
-                    out.push(new_artifact(
+                    out.push(new_transcript_artifact(
                         item.id.as_str().to_owned(),
                         label.as_str().to_owned(),
                         kind,
                         lang,
                         raw.to_owned(),
+                        turn_id,
+                        turn_num,
                     ));
                 }
                 _ => {}
@@ -196,11 +211,13 @@ impl AgentRightPane {
         let s = self.state.read(cx);
         let chat_id = s.active_chat_id.as_deref()?;
         let artifacts = self.resolved_artifacts(s);
+        let is_previewable =
+            |a: &&ChatArtifact| !matches!(a.origin, ArtifactOrigin::WorkspaceFile { .. });
         let art = self
             .selected_artifact_id
             .as_deref()
-            .and_then(|id| artifacts.iter().find(|a| a.id == id))
-            .or_else(|| artifacts.first())?
+            .and_then(|id| artifacts.iter().find(|a| a.id == id && is_previewable(a)))
+            .or_else(|| artifacts.iter().find(is_previewable))?
             .clone();
         Some((chat_id.to_owned(), art))
     }

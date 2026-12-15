@@ -42,7 +42,7 @@ pub(super) fn render_artifact_header(
         .border_color(p.hairline)
         .bg(p.subcard)
         .child(render_selector_pill(pane, sel, header, p, cx))
-        .child(render_header_controls(pane, header, is_dirty, p, cx))
+        .child(render_header_controls(pane, sel, header, is_dirty, p, cx))
         .into_any_element()
 }
 
@@ -205,11 +205,42 @@ fn render_mode_segment(
 
 fn render_header_controls(
     pane: &AgentRightPane,
+    sel: &ChatArtifact,
     header: &ArtifactHeaderModel,
     is_dirty: bool,
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
+    let browse_btn = Button::new("rp-art-explorer-toggle")
+        .debug_selector(|| "rp-art-explorer-toggle".into())
+        .xsmall()
+        .ghost()
+        .compact()
+        .icon(AssetIcon::LayoutGrid)
+        .tooltip("Browse all artifacts in this chat")
+        .on_click(cx.listener(|t, _, _, cx| {
+            t.artifact_editor.open_menu = None;
+            t.artifact_explorer.open = true;
+            cx.notify();
+        }));
+    let jump_btn = sel.origin_turn.as_ref().map(|(turn_id, _)| {
+        let tid = turn_id.clone();
+        let st = pane.state.clone();
+        Button::new("rp-art-detail-jump")
+            .debug_selector(|| "rp-art-detail-jump".into())
+            .xsmall()
+            .ghost()
+            .compact()
+            .icon(AssetIcon::MessageSquare)
+            .tooltip("Jump to message")
+            .on_click(move |_, _, cx| {
+                st.update(cx, |s, cx| {
+                    if let Some(cid) = s.active_chat_id.clone() {
+                        s.jump_to_chat_turn(cid, tid.clone(), cx);
+                    }
+                });
+            })
+    });
     let comments_active = pane.artifact_editor.comments_open;
     let comments_pill = h_flex()
         .id("rp-art-comments-toggle")
@@ -256,6 +287,8 @@ fn render_header_controls(
             p,
             cx,
         ))
+        .child(browse_btn)
+        .when_some(jump_btn, |d, btn| d.child(btn))
         .when(header.show_toc_toggle, |d| d.child(toc_btn))
         .child(
             ghost_icon_btn("rp-art-copy", IconName::Copy, "Copy artifact content")

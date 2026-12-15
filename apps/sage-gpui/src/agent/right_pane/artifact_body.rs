@@ -2,8 +2,13 @@
 //! `Code`, `Html`, `Image`, `Audio`, `Video`) to `mermaid::viewers::render_artifact_viewer`,
 //! keeping Markdown Preview on scope-isolated `SelectableMarkdown`.
 
-use gpui::{AnyElement, Entity, IntoElement, ParentElement, SharedString, Styled, div, px};
-use gpui_component::v_flex;
+use gpui::{
+    AnyElement, Context, Div, Entity, IntoElement, ParentElement, SharedString, Styled, div,
+    prelude::*, px,
+};
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::input::Input;
+use gpui_component::{Disableable as _, IconName, Sizable as _, h_flex, v_flex};
 
 use crate::agent::chat_pane::selectable_md::{
     SelectableMarkdown, SelectionCapture, SelectionCaptureCallback, SelectionScope,
@@ -17,6 +22,7 @@ use crate::mermaid::{
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
+use super::AgentRightPane;
 use super::artifact_model::{ArtifactComment, hash_artifact_text};
 use super::artifacts::ChatArtifact;
 
@@ -169,4 +175,119 @@ fn render_markdown_artifact_body(
         .on_selection_change(on_selection)
         .into_any_element()
     }
+}
+
+pub(super) fn render_save_bar(
+    pane: &AgentRightPane,
+    p: &SagePalette,
+    cx: &Context<AgentRightPane>,
+) -> AnyElement {
+    let saving = pane.artifact_editor.save_task.is_some();
+    let confirm = Button::new("rp-art-save-confirm")
+        .xsmall()
+        .primary()
+        .disabled(saving)
+        .icon(IconName::Check)
+        .label(if saving { "Saving…" } else { "Save file" })
+        .on_click(cx.listener(|t, _, _, cx| {
+            t.save_artifact_to_workspace_with_overwrite(false, cx);
+        }));
+    let close = Button::new("rp-art-save-close")
+        .xsmall()
+        .ghost()
+        .compact()
+        .icon(IconName::Close)
+        .tooltip("Close save bar")
+        .on_click(cx.listener(|t, _, _, cx| {
+            t.artifact_editor.save_form_open = false;
+            t.artifact_editor.pending_overwrite_path = None;
+            cx.notify();
+        }));
+    let path_row = h_flex()
+        .w_full()
+        .items_center()
+        .gap(px(6.0))
+        .child(
+            div()
+                .text_size(px(11.0))
+                .text_color(p.text_muted)
+                .flex_shrink_0()
+                .child("Workspace path"),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(Input::new(&pane.artifact_editor.save_path_input).xsmall()),
+        )
+        .child(confirm)
+        .child(close);
+    let banner = pane
+        .artifact_editor
+        .pending_overwrite_path
+        .as_ref()
+        .map(|path| render_overwrite_banner(path, saving, p, cx));
+    v_flex()
+        .w_full()
+        .flex_shrink_0()
+        .gap(px(6.0))
+        .px(px(10.0))
+        .py(px(6.0))
+        .bg(p.composer)
+        .border_b_1()
+        .border_color(p.hairline)
+        .child(path_row)
+        .when_some(banner, |d, b| d.child(b))
+        .into_any_element()
+}
+
+fn render_overwrite_banner(
+    path: &str,
+    saving: bool,
+    p: &SagePalette,
+    cx: &Context<AgentRightPane>,
+) -> Div {
+    let overwrite = Button::new("rp-art-overwrite-confirm")
+        .xsmall()
+        .danger()
+        .disabled(saving)
+        .label("Overwrite")
+        .on_click(cx.listener(|t, _, _, cx| {
+            t.save_artifact_to_workspace_with_overwrite(true, cx);
+        }));
+    let cancel = Button::new("rp-art-overwrite-cancel")
+        .xsmall()
+        .ghost()
+        .label("Cancel")
+        .on_click(cx.listener(|t, _, _, cx| {
+            t.artifact_editor.pending_overwrite_path = None;
+            cx.notify();
+        }));
+    h_flex()
+        .w_full()
+        .items_center()
+        .justify_between()
+        .gap(px(6.0))
+        .px(px(8.0))
+        .py(px(4.0))
+        .rounded(px(6.0))
+        .bg(p.subcard)
+        .border_1()
+        .border_color(p.danger)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(px(11.0))
+                .text_color(p.danger)
+                .child(format!("File already exists: {path}")),
+        )
+        .child(
+            h_flex()
+                .flex_shrink_0()
+                .gap(px(4.0))
+                .child(overwrite)
+                .child(cancel),
+        )
 }

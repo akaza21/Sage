@@ -373,3 +373,48 @@ pub(super) fn pane_activity_flags(s: &WorkbenchState, chat_id: Option<&str>) -> 
         loaded.is_some_and(|l| !l.view.turns.is_empty()),
     )
 }
+
+/// Consumes any queued `"Jump to message"` scroll request for `chat_id` (`AR1`), scrolling the
+/// transcript directly to that turn via `TranscriptScrollOwner::apply_scroll_to_item`.
+pub(super) fn consume_pending_scroll_to_turn(
+    pane_ref: &mut ChatPane,
+    chat_id: Option<&str>,
+    scope: super::selectable_md::SelectionScope,
+    cx: &mut Context<ChatPane>,
+) -> bool {
+    let cid = match chat_id {
+        Some(c) => c,
+        None => return false,
+    };
+    let target_idx = {
+        let s = pane_ref.state.read(cx);
+        let Some((_, target_tid)) = s.pending_scroll_to_turn.as_ref().filter(|(c, _)| c == cid)
+        else {
+            return false;
+        };
+        s.chat_pages.get(cid).and_then(|chat| {
+            let offset = usize::from(pane_ref.earlier_turns.has_load_button(&chat.page));
+            pane_ref
+                .earlier_turns
+                .chronological_turns(chat)
+                .iter()
+                .position(|(_, p, _)| p.id.as_str() == target_tid)
+                .map(|idx| idx + offset)
+        })
+    };
+    pane_ref
+        .state
+        .update(cx, |s, _| s.pending_scroll_to_turn = None);
+    let Some(item_idx) = target_idx else {
+        return false;
+    };
+    pane_ref.follow_bottom.pause();
+    pane_ref.resize_anchor.clear_anchor();
+    super::scroll_owner::TranscriptScrollOwner::apply_scroll_to_item(
+        scope,
+        &pane_ref.scroll_handle,
+        item_idx,
+        cx,
+    );
+    true
+}

@@ -113,7 +113,9 @@ pub(super) fn render_loaded_chat_body(
         window,
         cx,
     );
-    if !restored_scroll && !pane_ref.earlier_turns.has_newer_unloaded() {
+    let jumped_to_turn =
+        super::pending_turn::consume_pending_scroll_to_turn(pane_ref, chat_id, scope, cx);
+    if !restored_scroll && !jumped_to_turn && !pane_ref.earlier_turns.has_newer_unloaded() {
         pane_ref.follow_bottom.sync_with_auto_follow(
             scope,
             &pane_ref.scroll_handle,

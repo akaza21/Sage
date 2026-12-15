@@ -20,11 +20,12 @@ use crate::agent::chat_pane::selectable_md::{
 use crate::popover::bounds_tracker;
 use crate::theme::{MONO_FONT_FAMILY, SagePalette};
 
-use super::artifact_body::{ArtifactBodyHooks, render_artifact_body};
+use super::artifact_body::{ArtifactBodyHooks, render_artifact_body, render_save_bar};
 use super::artifact_diff::{render_code_comment_gutter, render_comments_drawer, render_diff_mode};
-use super::artifact_menus::{HeaderMenuCtx, render_header_menu_overlay, render_save_bar};
+use super::artifact_explorer::render_artifact_explorer;
+use super::artifact_menus::{HeaderMenuCtx, render_header_menu_overlay};
 use super::artifact_model::{
-    ArtifactComment, ArtifactHeaderInput, ArtifactViewMode, CommentSide,
+    ArtifactComment, ArtifactHeaderInput, ArtifactOrigin, ArtifactViewMode, CommentSide,
     build_artifact_header_model,
 };
 use super::artifact_toolbar::{render_artifact_header, render_comment_box};
@@ -37,15 +38,34 @@ pub(super) fn render_artifacts(
     cx: &mut Context<AgentRightPane>,
 ) -> AnyElement {
     let artifacts = pane.resolved_artifacts(pane.state.read(cx));
-    let Some(sel) = pane
-        .selected_artifact_id
-        .as_deref()
-        .and_then(|id| artifacts.iter().find(|a| a.id == id))
-        .or_else(|| artifacts.first())
-    else {
+    if artifacts.is_empty() {
         return empty_state(
             IconName::LayoutDashboard,
-            "Plans, diagrams, and markdown artifacts will appear here.",
+            "Plans, diagrams, documents, and media artifacts will appear here.",
+            p,
+        )
+        .into_any_element();
+    }
+    let previewable_sel = pane
+        .selected_artifact_id
+        .as_deref()
+        .and_then(|id| {
+            artifacts
+                .iter()
+                .find(|a| a.id == id && !matches!(a.origin, ArtifactOrigin::WorkspaceFile { .. }))
+        })
+        .or_else(|| {
+            artifacts
+                .iter()
+                .find(|a| !matches!(a.origin, ArtifactOrigin::WorkspaceFile { .. }))
+        });
+    if pane.artifact_explorer.open || previewable_sel.is_none() {
+        return render_artifact_explorer(pane, &artifacts, previewable_sel.is_some(), p, cx);
+    }
+    let Some(sel) = previewable_sel else {
+        return empty_state(
+            IconName::LayoutDashboard,
+            "Plans, diagrams, documents, and media artifacts will appear here.",
             p,
         )
         .into_any_element();

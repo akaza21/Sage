@@ -590,5 +590,497 @@ fn a1_artifact_header_rendered_version_chip_and_switcher_visibility(cx: &mut Tes
         vcx.debug_bounds("rp-art-selector-menu-header").is_some(),
         "A1: clicking switcher must show '<N> artifacts' header inside menu"
     );
+
+    fn mk_turn(
+        sid: &SageAgentSessionId,
+        tid: &SageTurnId,
+        ord: u64,
+        items: Vec<ItemProjection>,
+    ) -> TurnProjection {
+        TurnProjection {
+            conversation_target: true,
+            attached_context: Vec::new(),
+            session_action: None,
+            command: None,
+            id: tid.clone(),
+            session_id: sid.clone(),
+            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+            ordinal: ord,
+            state: TurnState::Completed,
+            revision: EntityRevision::new(1).unwrap(),
+            created_at: 1000 * ord as i64,
+            updated_at: 1000 * ord as i64 + 500,
+            terminal_at: Some(1000 * ord as i64 + 500),
+            usage: None,
+            terminal_reason: None,
+            items: BoundedVec::new("items", items).unwrap(),
+            activities: BoundedVec::default(),
+            browser_operations: BoundedVec::default(),
+            browser_operations_collapsed: 0,
+            session_activities: Vec::new(),
+        }
+    }
+    fn mk_item(
+        pid: &sage_acp_protocol::contract::SageProjectId,
+        cid: &sage_acp_protocol::contract::SageChatId,
+        sid: &SageAgentSessionId,
+        tid: &SageTurnId,
+        iid: SageItemId,
+        ord: u64,
+        content: ItemContent,
+    ) -> ItemProjection {
+        ItemProjection {
+            id: iid,
+            project_id: pid.clone(),
+            chat_id: cid.clone(),
+            session_id: sid.clone(),
+            turn_id: tid.clone(),
+            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+            ordinal: ord,
+            origin: ItemOrigin::Primary,
+            activity_id: None,
+            lifecycle: ItemLifecycle::Completed,
+            revision: EntityRevision::new(1).unwrap(),
+            created_at: 1000,
+            updated_at: 1500,
+            terminal_at: Some(1500),
+            tool_state: None,
+            content,
+        }
+    }
+    fn mk_diff(root: &SageRootId, rels: &[&str], op: FileOperation) -> ItemContent {
+        ItemContent::FileChangeDiff {
+            changes: BoundedVec::new(
+                "changes",
+                rels.iter()
+                    .map(|rel| FileChangeProjection {
+                        resource: SafeResourceLocation::Resource {
+                            resource: SafeResourceRef::new(root.clone(), *rel).unwrap(),
+                        },
+                        operation: op,
+                        original_resource: None,
+                        summary: SafeText::new("summary", "").unwrap(),
+                        additions: Some(1),
+                        deletions: Some(0),
+                        pair_state: FilePairState::Unavailable,
+                        snapshot_revision: 0,
+                        old_bytes: None,
+                        new_bytes: None,
+                        content_digest: None,
+                    })
+                    .collect(),
+            )
+            .unwrap(),
+            truncated: false,
+        }
+    }
+
+    // AR1 live GPUI: open Explorer, jump to older Turn 1 message, and open written .md in Editor.
+    use sage_acp_protocol::contract::SageRootId;
+    use sage_acp_protocol::intent::{SafeResourceLocation, SafeResourceRef};
+    use sage_acp_store::{FileChangeProjection, FileOperation, FilePairState};
+    use sage_gpui::state::EditorTabKind;
+    let doc_rel = "docs/arch.md";
+    fs::create_dir_all(repo.join("docs")).unwrap();
+    fs::write(repo.join(doc_rel), "# Architecture\n").unwrap();
+    let root_id = proj.roots[0].id.clone();
+    let safe_root = SageRootId::parse(root_id.clone()).unwrap();
+    let mut page = rt.load_chat_page(&proj.id, &chat_id).unwrap();
+    let sid = SageAgentSessionId::parse(Uuid::new_v4().to_string()).unwrap();
+    let (mut turns_newest_first, mut turn1_id, mut turn1_diag_id) =
+        (Vec::new(), String::new(), String::new());
+    for rev_i in (1usize..=8).rev() {
+        let tid = SageTurnId::parse(Uuid::new_v4().to_string()).unwrap();
+        let iid = SageItemId::parse(Uuid::new_v4().to_string()).unwrap();
+        if rev_i == 1 {
+            turn1_id = tid.as_str().to_owned();
+            turn1_diag_id = format!("{}-mmd-0", iid.as_str());
+        }
+        let body = if rev_i == 1 {
+            "```mermaid\nflowchart LR\nStart --> End\n```".to_owned()
+        } else {
+            format!(
+                "Turn {rev_i}\n\n{}",
+                "Spacer line for scrolling.\n\n".repeat(12)
+            )
+        };
+        let mut items = vec![mk_item(
+            &page.project_id,
+            &page.chat_id,
+            &sid,
+            &tid,
+            iid,
+            1,
+            ItemContent::Text {
+                role: TextRole::Assistant,
+                text: SafeText::new("text", body).unwrap(),
+                phase: None,
+            },
+        )];
+        if rev_i == 8 {
+            items.push(mk_item(
+                &page.project_id,
+                &page.chat_id,
+                &sid,
+                &tid,
+                SageItemId::parse(Uuid::new_v4().to_string()).unwrap(),
+                2,
+                mk_diff(&safe_root, &[doc_rel], FileOperation::Created),
+            ));
+        }
+        turns_newest_first.push(mk_turn(&sid, &tid, rev_i as u64, items));
+    }
+    page.turns = BoundedVec::new("turns", turns_newest_first).unwrap();
+    let mut cache = ChatViewModelCache::new();
+    let view = cache.apply_page(&page).clone();
+    state.update(vcx, |s, cx| {
+        s.chat_pages
+            .insert(chat_id.clone(), LoadedChat { page, cache, view });
+        s.projection_revision = s.projection_revision.wrapping_add(1);
+        cx.notify();
+    });
+    settle(vcx);
+
+    // Open Explorable Catalog via header toggle and verify both groups appear.
+    let browse_b = vcx
+        .debug_bounds("rp-art-explorer-toggle")
+        .expect("AR1: explorer toggle");
+    vcx.simulate_click(browse_b.center(), Modifiers::default());
+    settle(vcx);
+    assert!(vcx.debug_bounds("rp-art-explorer").is_some());
+    assert!(vcx.debug_bounds("rp-art-group-documents").is_some());
+    assert!(vcx.debug_bounds("rp-art-group-diagrams").is_some());
+
+    // Click "Jump to message" on Turn 1's diagram -> scrolls Turn 1 into viewport.
+    let jump_sel: &'static str = Box::leak(format!("rp-art-jump-{turn1_diag_id}").into_boxed_str());
+    let jump_b = vcx.debug_bounds(jump_sel).expect("AR1: jump button");
+    vcx.simulate_click(jump_b.center(), Modifiers::default());
+    settle(vcx);
+    let turn1_sel: &'static str = Box::leak(format!("turn-row-{turn1_id}").into_boxed_str());
+    let turn1_row = vcx
+        .debug_bounds(turn1_sel)
+        .expect("AR1: Turn 1 row must be scrolled into view");
+    assert!(
+        f32::from(turn1_row.origin.y) < 720.0 && f32::from(turn1_row.bottom()) > 0.0,
+        "AR1: Jump to message must bring Turn 1 into viewport, got bounds {turn1_row:?}"
+    );
+
+    // Click written docs/arch.md row -> switches to Editor mode and opens File tab.
+    let file_sel: &'static str =
+        Box::leak(format!("rp-art-row-ws-file-{root_id}:{doc_rel}").into_boxed_str());
+    let file_b = vcx.debug_bounds(file_sel).expect("AR1: file artifact row");
+    vcx.simulate_click(file_b.center(), Modifiers::default());
+    settle(vcx);
+    vcx.read(|cx| {
+        let s = state.read(cx);
+        assert_eq!(s.window_mode, WorkbenchWindowMode::Editor);
+        assert!(
+            s.editor_tabs.iter().any(|t| matches!(
+                &t.kind,
+                EditorTabKind::File { resource, .. } if resource.relative_path == doc_rel
+            )),
+            "AR1: clicking workspace file artifact must open an Editor File tab"
+        );
+    });
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn ar1_document_allowlist_merge_dedupe_search_and_paging_contracts() {
+    use sage_acp_protocol::contract::{
+        BoundedVec, EntityRevision, RuntimeEpoch, SafeText, SageAgentSessionId, SageItemId,
+        SageRootId, SageTurnId,
+    };
+    use sage_acp_protocol::intent::{SafeResourceLocation, SafeResourceRef};
+    use sage_acp_protocol::lifecycle::{ItemLifecycle, TurnState};
+    use sage_acp_store::{
+        FileChangeProjection, FileOperation, FilePairState, ItemContent, ItemOrigin,
+        ItemProjection, TextRole, TurnProjection,
+    };
+    use sage_core::artifacts::{ArtifactKind, ArtifactRecord, ArtifactSummary};
+    use sage_gpui::agent::artifact_surface::{
+        ARTIFACT_PAGE_SIZE, ArtifactGroup, artifact_group_for_path, is_artifact_document_path,
+        summarize_merged_artifact_catalog,
+    };
+    use sage_gpui::runtime::BackendRuntime;
+    use sage_gpui::state::LoadedChat;
+    use sage_ui_model::ChatViewModelCache;
+    use uuid::Uuid;
+
+    // 1. Shared document/media allowlist table test (includes README.md; excludes code/config).
+    for (path, want) in [
+        ("README.md", Some(ArtifactGroup::Documents)),
+        ("docs/guide.mdx", Some(ArtifactGroup::Documents)),
+        ("notes.markdown", Some(ArtifactGroup::Documents)),
+        ("spec.pdf", Some(ArtifactGroup::Documents)),
+        ("arch.mmd", Some(ArtifactGroup::Diagrams)),
+        ("flow.mermaid", Some(ArtifactGroup::Diagrams)),
+        ("chart.svg", Some(ArtifactGroup::Diagrams)),
+        ("index.html", Some(ArtifactGroup::PagesHtml)),
+        ("page.htm", Some(ArtifactGroup::PagesHtml)),
+        ("metrics.csv", Some(ArtifactGroup::Data)),
+        ("export.tsv", Some(ArtifactGroup::Data)),
+        ("shot.png", Some(ArtifactGroup::Images)),
+        ("photo.jpg", Some(ArtifactGroup::Images)),
+        ("pic.jpeg", Some(ArtifactGroup::Images)),
+        ("anim.gif", Some(ArtifactGroup::Images)),
+        ("hero.webp", Some(ArtifactGroup::Images)),
+        ("src/main.rs", None),
+        ("web/app.ts", None),
+        ("web/ui.tsx", None),
+        ("scripts/run.js", None),
+        ("ml/train.py", None),
+        ("package.json", None),
+        ("Cargo.toml", None),
+        ("ci.yaml", None),
+        ("Cargo.lock", None),
+        ("Dockerfile", None),
+    ] {
+        assert_eq!(artifact_group_for_path(path), want, "path={path}");
+        assert_eq!(
+            is_artifact_document_path(path),
+            want.is_some(),
+            "path={path}"
+        );
+    }
+
+    // 2. Merged source of truth: 1 DB artifact + 3 transcript diagrams + 2 written .md files
+    //    (plus 1 excluded .rs file) = 6 grouped items; promoted diagram deduped; search works;
+    //    60 items all reachable via paging with zero 40-item silent cap.
+    let base = std::env::temp_dir().join(format!("sage-ar1-cat-{}", Uuid::new_v4()));
+    let (profile, repo) = (base.join("profile"), base.join("repo"));
+    fs::create_dir_all(&profile).unwrap();
+    fs::create_dir_all(&repo).unwrap();
+    let rt = BackendRuntime::open_in(profile).unwrap();
+    let proj = rt.create_project(&repo).unwrap().project.unwrap();
+    let chat_id = rt.create_chat(&proj.id).unwrap();
+    let root_id = proj.roots[0].id.clone();
+    let safe_root = SageRootId::parse(root_id).unwrap();
+
+    let promoted_src = "flowchart TD\nA[Auth] --> B[Store]";
+    let make_db = |id: &str, title: &str, kind: ArtifactKind, content: &str| ArtifactRecord {
+        summary: ArtifactSummary {
+            id: id.into(),
+            project_id: proj.id.clone(),
+            chat_id: chat_id.clone(),
+            turn_id: None,
+            title: title.into(),
+            kind,
+            language: None,
+            summary: String::new(),
+            actionable: false,
+            version: 1,
+            unresolved_annotation_count: 0,
+            resolved_annotation_count: 0,
+            created_at: 1000,
+            updated_at: 1000,
+            file_path: None,
+        },
+        content: content.into(),
+        requested_version: 1,
+        versions: Vec::new(),
+        unresolved_annotations: Vec::new(),
+        annotations: Vec::new(),
+    };
+    let mut page = rt.load_chat_page(&proj.id, &chat_id).unwrap();
+    let sid = SageAgentSessionId::parse(Uuid::new_v4().to_string()).unwrap();
+    let tid = SageTurnId::parse(Uuid::new_v4().to_string()).unwrap();
+    let items = vec![
+        ItemProjection {
+            id: SageItemId::parse(Uuid::new_v4().to_string()).unwrap(),
+            project_id: page.project_id.clone(),
+            chat_id: page.chat_id.clone(),
+            session_id: sid.clone(),
+            turn_id: tid.clone(),
+            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+            ordinal: 1,
+            origin: ItemOrigin::Primary,
+            activity_id: None,
+            lifecycle: ItemLifecycle::Completed,
+            revision: EntityRevision::new(1).unwrap(),
+            created_at: 1000,
+            updated_at: 1500,
+            terminal_at: Some(1500),
+            tool_state: None,
+            content: ItemContent::Text {
+                role: TextRole::Assistant,
+                text: SafeText::new(
+                    "text",
+                    format!(
+                        "```mermaid\n{promoted_src}\n```\n\n```mermaid\nsequenceDiagram\nU->>S: Hi\n```\n\n```mermaid\nstateDiagram-v2\n[*] --> Ready\n```"
+                    ),
+                )
+                .unwrap(),
+                phase: None,
+            },
+        },
+        ItemProjection {
+            id: SageItemId::parse(Uuid::new_v4().to_string()).unwrap(),
+            project_id: page.project_id.clone(),
+            chat_id: page.chat_id.clone(),
+            session_id: sid.clone(),
+            turn_id: tid.clone(),
+            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+            ordinal: 2,
+            origin: ItemOrigin::Primary,
+            activity_id: None,
+            lifecycle: ItemLifecycle::Completed,
+            revision: EntityRevision::new(1).unwrap(),
+            created_at: 1500,
+            updated_at: 1600,
+            terminal_at: Some(1600),
+            tool_state: None,
+            content: ItemContent::FileChangeDiff {
+                changes: BoundedVec::new(
+                    "changes",
+                    ["README.md", "docs/design.md", "src/lib.rs"]
+                        .into_iter()
+                        .map(|rel| FileChangeProjection {
+                            resource: SafeResourceLocation::Resource {
+                                resource: SafeResourceRef::new(safe_root.clone(), rel).unwrap(),
+                            },
+                            operation: FileOperation::Updated,
+                            original_resource: None,
+                            summary: SafeText::new("summary", "").unwrap(),
+                            additions: Some(2),
+                            deletions: Some(0),
+                            pair_state: FilePairState::Unavailable,
+                            snapshot_revision: 0,
+                            old_bytes: None,
+                            new_bytes: None,
+                            content_digest: None,
+                        })
+                        .collect(),
+                )
+                .unwrap(),
+                truncated: false,
+            },
+        },
+    ];
+    page.turns = BoundedVec::new(
+        "turns",
+        vec![TurnProjection {
+            conversation_target: true,
+            attached_context: Vec::new(),
+            session_action: None,
+            command: None,
+            id: tid,
+            session_id: sid,
+            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+            ordinal: 1,
+            state: TurnState::Completed,
+            revision: EntityRevision::new(1).unwrap(),
+            created_at: 1000,
+            updated_at: 1600,
+            terminal_at: Some(1600),
+            usage: None,
+            terminal_reason: None,
+            items: BoundedVec::new("items", items).unwrap(),
+            activities: BoundedVec::default(),
+            browser_operations: BoundedVec::default(),
+            browser_operations_collapsed: 0,
+            session_activities: Vec::new(),
+        }],
+    )
+    .unwrap();
+    let mut cache = ChatViewModelCache::new();
+    let view = cache.apply_page(&page).clone();
+    let loaded = LoadedChat { page, cache, view };
+
+    // 1 DB doc + 3 transcript diagrams + 2 written .md files = 6 items (.rs excluded).
+    let db_doc = [make_db(
+        "db-doc-1",
+        "Release Checklist",
+        ArtifactKind::Markdown,
+        "# Ship\nNeedlePhrase",
+    )];
+    let (entries, total, rem) = summarize_merged_artifact_catalog(
+        &db_doc,
+        Some(&loaded),
+        &[],
+        None,
+        "",
+        ARTIFACT_PAGE_SIZE,
+    );
+    assert_eq!((entries.len(), total, rem), (6, 6, 0));
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|e| e.group == ArtifactGroup::Documents)
+            .count(),
+        3
+    );
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|e| e.group == ArtifactGroup::Diagrams)
+            .count(),
+        3
+    );
+
+    // Promoted transcript diagram saved in DB must be deduped (still 3 diagrams, not 4, with turn_num preserved).
+    let db_promoted = [
+        db_doc[0].clone(),
+        make_db(
+            "db-diag-1",
+            "Auth Flow",
+            ArtifactKind::Mermaid,
+            promoted_src,
+        ),
+    ];
+    let (deduped, total_d, _) = summarize_merged_artifact_catalog(
+        &db_promoted,
+        Some(&loaded),
+        &[],
+        None,
+        "",
+        ARTIFACT_PAGE_SIZE,
+    );
+    assert_eq!(
+        total_d, 6,
+        "AR1: promoted diagram must appear once, not duplicated"
+    );
+    assert_eq!(
+        deduped
+            .iter()
+            .filter(|e| e.group == ArtifactGroup::Diagrams)
+            .count(),
+        3
+    );
+    assert!(
+        deduped
+            .iter()
+            .any(|e| e.id == "db-diag-1" && e.from_db && e.turn_num == Some(1))
+    );
+
+    // Search filters by title and content prefix (case-insensitive).
+    let (by_content, _, _) = summarize_merged_artifact_catalog(
+        &db_promoted,
+        Some(&loaded),
+        &[],
+        None,
+        "needlephrase",
+        ARTIFACT_PAGE_SIZE,
+    );
+    assert_eq!(by_content.len(), 1);
+    assert_eq!(by_content[0].id, "db-doc-1");
+
+    // 60 items: no silent 40-item cap; explicit paging reaches all 60.
+    let sixty: Vec<ArtifactRecord> = (1..=60)
+        .map(|i| {
+            make_db(
+                &format!("db-{i}"),
+                &format!("Note {i}"),
+                ArtifactKind::Markdown,
+                &format!("Body {i}"),
+            )
+        })
+        .collect();
+    let (p1, t1, r1) = summarize_merged_artifact_catalog(&sixty, None, &[], None, "", 25);
+    assert_eq!((p1.len(), t1, r1), (25, 60, 35));
+    let (p2, t2, r2) = summarize_merged_artifact_catalog(&sixty, None, &[], None, "", 50);
+    assert_eq!((p2.len(), t2, r2), (50, 60, 10));
+    let (p3, t3, r3) = summarize_merged_artifact_catalog(&sixty, None, &[], None, "", 75);
+    assert_eq!((p3.len(), t3, r3), (60, 60, 0));
     let _ = fs::remove_dir_all(&base);
 }

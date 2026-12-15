@@ -2,11 +2,14 @@
 
 mod artifact_annotations;
 mod artifact_body;
+pub(super) mod artifact_catalog;
 mod artifact_db_ops;
 mod artifact_diff;
 mod artifact_editor;
+mod artifact_explorer;
+mod artifact_explorer_row;
 mod artifact_menus;
-pub mod artifact_model;
+pub(super) mod artifact_model;
 mod artifact_render;
 mod artifact_store;
 mod artifact_toolbar;
@@ -87,6 +90,7 @@ pub(super) struct AgentRightPane {
     db_artifacts: artifact_store::DbArtifactsCache,
     artifact_annotations: artifact_annotations::ArtifactAnnotationsState,
     artifact_editor: artifact_editor::ArtifactEditorState,
+    artifact_explorer: artifact_explorer::ArtifactExplorerState,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -105,6 +109,7 @@ impl AgentRightPane {
         let file_tree = file_tree::RightPaneFileTree::new(window, cx);
         let artifact_editor = artifact_diff::new_artifact_editor(window, cx);
         let artifact_annotations = artifact_annotations::ArtifactAnnotationsState::new(window, cx);
+        let artifact_explorer = artifact_explorer::ArtifactExplorerState::new(window, cx);
 
         let subscriptions = vec![
             cx.observe_in(&state, window, |this, state, window, cx| {
@@ -178,6 +183,16 @@ impl AgentRightPane {
                 },
             ),
             Self::subscribe_annotation_edit_input(&artifact_annotations.edit_input, window, cx),
+            cx.subscribe_in(
+                &artifact_explorer.search_input,
+                window,
+                |this, _, event: &InputEvent, _, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        this.artifact_explorer.page_limit = artifact_catalog::ARTIFACT_PAGE_SIZE;
+                        cx.notify();
+                    }
+                },
+            ),
         ];
 
         let focus_tracker = {
@@ -225,6 +240,7 @@ impl AgentRightPane {
             db_artifacts: artifact_store::DbArtifactsCache::default(),
             artifact_annotations,
             artifact_editor,
+            artifact_explorer,
             _subscriptions: subscriptions,
         }
     }

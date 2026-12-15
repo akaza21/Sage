@@ -4,17 +4,17 @@ use gpui::{
     AnyElement, Context, Div, ElementId, FontWeight, InteractiveElement, IntoElement,
     ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
-use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::input::Input;
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::{Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex};
+use gpui_component::{Icon, IconName};
 use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::popover::{popover_surface, render_anchored_popover};
 use crate::theme::SagePalette;
 
 use super::AgentRightPane;
-use super::artifact_model::{ArtifactMenuKind, artifact_kind_icon, extract_markdown_headings};
+use super::artifact_model::{
+    ArtifactMenuKind, ArtifactOrigin, artifact_kind_icon, extract_markdown_headings,
+};
 use super::artifacts::ChatArtifact;
 use super::popovers::pill_badge;
 
@@ -116,42 +116,77 @@ fn render_selector_menu(
         let dirty = draft.is_some_and(|d| d.is_dirty());
         let notes = draft.map_or(0, |d| d.comments.len())
             + pane.artifact_annotations.open_count_for(&art.id);
-        let icon = Icon::new(artifact_kind_icon(art.kind, art.lang.as_str()))
-            .size(px(13.0))
-            .text_color(p.accent_text)
-            .flex_shrink_0();
-        let title = div()
-            .flex_1()
-            .min_w_0()
-            .truncate()
-            .text_xs()
-            .text_color(p.text_primary)
-            .child(art.title.clone());
-        let ver = div()
-            .text_size(px(10.0))
-            .text_color(p.text_muted)
-            .flex_shrink_0()
-            .child(format!("v{}", art.version.max(1)));
-        let dot = div()
-            .size(px(6.0))
-            .rounded_full()
-            .bg(p.accent)
-            .flex_shrink_0();
+        let row = menu_row(
+            SharedString::from(format!("rp-art-pick-{}", art.id)),
+            is_sel,
+            p,
+        );
+        let row = match &art.origin {
+            ArtifactOrigin::WorkspaceFile { resource, .. } => {
+                let (res, st) = (resource.clone(), pane.state.clone());
+                row.on_click(cx.listener(move |t, _, _, cx| {
+                    t.artifact_editor.open_menu = None;
+                    st.update(cx, |s, cx| s.open_file_in_editor(res.clone(), cx));
+                }))
+            }
+            _ => row.on_click(cx.listener(move |t, _, _, cx| t.select_artifact(aid.clone(), cx))),
+        };
         list = list.child(
-            menu_row(
-                SharedString::from(format!("rp-art-pick-{}", art.id)),
-                is_sel,
-                p,
+            row.child(
+                Icon::new(artifact_kind_icon(art.kind, &art.lang))
+                    .size(px(13.0))
+                    .text_color(p.accent_text)
+                    .flex_shrink_0(),
             )
-            .on_click(cx.listener(move |t, _, _, cx| t.select_artifact(aid.clone(), cx)))
-            .child(icon)
-            .child(title)
-            .child(ver)
-            .when(dirty, |d| d.child(dot))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_xs()
+                    .text_color(p.text_primary)
+                    .child(art.title.clone()),
+            )
+            .child(
+                div()
+                    .text_size(px(10.0))
+                    .text_color(p.text_muted)
+                    .flex_shrink_0()
+                    .child(format!("v{}", art.version.max(1))),
+            )
+            .when(dirty, |d| {
+                d.child(
+                    div()
+                        .size(px(6.0))
+                        .rounded_full()
+                        .bg(p.accent)
+                        .flex_shrink_0(),
+                )
+            })
             .when(notes > 0, |d| d.child(pill_badge(format!("{notes}"), p))),
         );
     }
-    list.into_any_element()
+    list.child(
+        menu_row("rp-art-selector-browse", false, p)
+            .debug_selector(|| "rp-art-selector-browse".into())
+            .on_click(cx.listener(|t, _, _, cx| {
+                t.artifact_editor.open_menu = None;
+                t.artifact_explorer.open = true;
+                cx.notify();
+            }))
+            .child(
+                Icon::new(AssetIcon::LayoutGrid)
+                    .size(px(13.0))
+                    .text_color(p.text_muted),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(p.text_primary)
+                    .child("Browse & search all…"),
+            ),
+    )
+    .into_any_element()
 }
 
 fn render_versions_menu(
@@ -292,117 +327,4 @@ fn render_export_menu(p: &SagePalette, cx: &Context<AgentRightPane>) -> AnyEleme
         .child(save_row)
         .child(copy_row)
         .into_any_element()
-}
-
-pub(super) fn render_save_bar(
-    pane: &AgentRightPane,
-    p: &SagePalette,
-    cx: &Context<AgentRightPane>,
-) -> AnyElement {
-    let saving = pane.artifact_editor.save_task.is_some();
-    let confirm = Button::new("rp-art-save-confirm")
-        .xsmall()
-        .primary()
-        .disabled(saving)
-        .icon(IconName::Check)
-        .label(if saving { "Saving…" } else { "Save file" })
-        .on_click(cx.listener(|t, _, _, cx| {
-            t.save_artifact_to_workspace_with_overwrite(false, cx);
-        }));
-    let close = Button::new("rp-art-save-close")
-        .xsmall()
-        .ghost()
-        .compact()
-        .icon(IconName::Close)
-        .tooltip("Close save bar")
-        .on_click(cx.listener(|t, _, _, cx| {
-            t.artifact_editor.save_form_open = false;
-            t.artifact_editor.pending_overwrite_path = None;
-            cx.notify();
-        }));
-    let label = div()
-        .text_size(px(11.0))
-        .text_color(p.text_muted)
-        .flex_shrink_0()
-        .child("Workspace path");
-    let path_row = h_flex()
-        .w_full()
-        .items_center()
-        .gap(px(6.0))
-        .child(label)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(Input::new(&pane.artifact_editor.save_path_input).xsmall()),
-        )
-        .child(confirm)
-        .child(close);
-    let banner = pane
-        .artifact_editor
-        .pending_overwrite_path
-        .as_ref()
-        .map(|path| render_overwrite_banner(path, saving, p, cx));
-    v_flex()
-        .w_full()
-        .flex_shrink_0()
-        .gap(px(6.0))
-        .px(px(10.0))
-        .py(px(6.0))
-        .bg(p.composer)
-        .border_b_1()
-        .border_color(p.hairline)
-        .child(path_row)
-        .when_some(banner, |d, b| d.child(b))
-        .into_any_element()
-}
-
-fn render_overwrite_banner(
-    path: &str,
-    saving: bool,
-    p: &SagePalette,
-    cx: &Context<AgentRightPane>,
-) -> Div {
-    let overwrite = Button::new("rp-art-overwrite-confirm")
-        .xsmall()
-        .danger()
-        .disabled(saving)
-        .label("Overwrite")
-        .on_click(cx.listener(|t, _, _, cx| {
-            t.save_artifact_to_workspace_with_overwrite(true, cx);
-        }));
-    let cancel = Button::new("rp-art-overwrite-cancel")
-        .xsmall()
-        .ghost()
-        .label("Cancel")
-        .on_click(cx.listener(|t, _, _, cx| {
-            t.artifact_editor.pending_overwrite_path = None;
-            cx.notify();
-        }));
-    let msg = div()
-        .flex_1()
-        .min_w_0()
-        .truncate()
-        .text_size(px(11.0))
-        .text_color(p.danger)
-        .child(format!("File already exists: {path}"));
-    h_flex()
-        .w_full()
-        .items_center()
-        .justify_between()
-        .gap(px(6.0))
-        .px(px(8.0))
-        .py(px(4.0))
-        .rounded(px(6.0))
-        .bg(p.subcard)
-        .border_1()
-        .border_color(p.danger)
-        .child(msg)
-        .child(
-            h_flex()
-                .flex_shrink_0()
-                .gap(px(4.0))
-                .child(overwrite)
-                .child(cancel),
-        )
 }

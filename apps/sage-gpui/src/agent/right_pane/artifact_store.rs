@@ -4,12 +4,13 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui::{Context, Task};
-use sage_core::artifacts::{ArtifactAnnotation, ArtifactKind, ArtifactRecord};
+use sage_core::artifacts::ArtifactAnnotation;
 
 use crate::state::{PendingArtifactFocus, WorkbenchState};
 
 use super::AgentRightPane;
-use super::artifacts::{ChatArtifact, MAX_ARTIFACTS, collect_artifacts};
+use super::artifact_catalog::{merge_chat_artifacts, record_to_chat_artifact};
+use super::artifacts::ChatArtifact;
 
 type ChatCacheKey = (String, String, u64);
 
@@ -39,55 +40,6 @@ impl DbArtifactsCache {
         self.loaded_key
             .as_ref()
             .is_some_and(|(p, c, _)| p == project_id && c == chat_id)
-    }
-}
-
-pub(super) fn db_kind_label(kind: ArtifactKind) -> &'static str {
-    match kind {
-        ArtifactKind::Markdown => "Markdown",
-        ArtifactKind::Mermaid => "Mermaid",
-        ArtifactKind::Svg => "SVG",
-        ArtifactKind::Html => "HTML",
-        ArtifactKind::Csv => "CSV",
-        ArtifactKind::Code => "Code",
-        ArtifactKind::Image => "Image",
-        ArtifactKind::Audio => "Audio",
-        ArtifactKind::Video => "Video",
-    }
-}
-
-fn db_kind_lang(kind: ArtifactKind, language: Option<&str>) -> String {
-    if kind == ArtifactKind::Code {
-        language
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or("text")
-            .to_owned()
-    } else {
-        kind.as_str().to_owned()
-    }
-}
-
-fn record_to_chat_artifact(record: &ArtifactRecord) -> ChatArtifact {
-    let summary =
-        (!record.summary.summary.trim().is_empty()).then(|| record.summary.summary.clone());
-    let latest = u32::try_from(record.summary.version.max(1)).unwrap_or(1);
-    let version_count = u32::try_from(record.versions.len())
-        .unwrap_or(latest)
-        .max(latest);
-    let version = u32::try_from(record.requested_version.max(1))
-        .unwrap_or(latest)
-        .clamp(1, version_count);
-    ChatArtifact {
-        id: record.summary.id.clone(),
-        title: record.summary.title.clone(),
-        kind: db_kind_label(record.summary.kind),
-        lang: db_kind_lang(record.summary.kind, record.summary.language.as_deref()),
-        markdown: record.content.clone(),
-        version,
-        version_count,
-        summary,
-        from_db: true,
     }
 }
 
@@ -136,6 +88,7 @@ impl AgentRightPane {
             self.selected_artifact_id = None;
             self.artifact_editor.selected_version = None;
             self.artifact_annotations.reset_for_chat_switch();
+            self.artifact_explorer.reset_for_chat_switch();
         }
         self.db_artifacts.requested_key = Some(key.clone());
         let (pid_bg, cid_bg) = (project_id.clone(), chat_id.clone());
@@ -144,10 +97,10 @@ impl AgentRightPane {
                 .background_executor()
                 .spawn(async move {
                     let summaries = runtime.list_chat_artifacts(&pid_bg, &cid_bg).ok()?;
-                    let mut artifacts = Vec::with_capacity(summaries.len().min(MAX_ARTIFACTS));
-                    let mut seen_ids = HashSet::with_capacity(summaries.len().min(MAX_ARTIFACTS));
+                    let mut artifacts = Vec::with_capacity(summaries.len());
+                    let mut seen_ids = HashSet::with_capacity(summaries.len());
                     let mut annotations: Vec<ArtifactAnnotation> = Vec::new();
-                    for summary in summaries.into_iter().take(MAX_ARTIFACTS) {
+                    for summary in summaries {
                         if !seen_ids.insert(summary.id.clone()) {
                             continue;
                         }
@@ -280,14 +233,15 @@ impl AgentRightPane {
         }));
     }
 
-    /// Returns persisted `artifacts.db` records FIRST for the active chat (applying any selected
-    /// historical version override), falling back cleanly to transcript-extracted artifacts.
+    /// Returns the SINGLE merged per-chat artifact catalog (`AR1`): persisted `artifacts.db`
+    /// records (with any selected historical version applied), transcript diagrams/plans/notes
+    /// (deduping promoted diagrams), and completed written document/media files from chat edits.
     pub(super) fn resolved_artifacts(&self, s: &WorkbenchState) -> Vec<ChatArtifact> {
         let (pid, cid) = (
             s.active_project.as_ref().map(|p| p.id.as_str()),
             s.active_chat_id.as_deref(),
         );
-        if let (Some(pid), Some(cid)) = (pid, cid)
+        let db_items: Vec<ChatArtifact> = if let (Some(pid), Some(cid)) = (pid, cid)
             && self.db_artifacts.matches_chat(pid, cid)
             && !self.db_artifacts.db_artifacts.is_empty()
         {
@@ -298,8 +252,7 @@ impl AgentRightPane {
                     .map(|a| a.id.as_str())
             });
             let sel_ver = self.artifact_editor.selected_version;
-            return self
-                .db_artifacts
+            self.db_artifacts
                 .db_artifacts
                 .iter()
                 .map(|art| {
@@ -321,11 +274,13 @@ impl AgentRightPane {
                         art.clone()
                     }
                 })
-                .collect();
-        }
-        cid.and_then(|id| s.chat_pages.get(id))
-            .map(collect_artifacts)
-            .unwrap_or_default()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let loaded = cid.and_then(|id| s.chat_pages.get(id));
+        let repo_changes = s.flattened_repo_changes();
+        merge_chat_artifacts(&db_items, loaded, &repo_changes)
     }
 
     /// Applies any queued `PendingArtifactFocus` (from `DiagramCanvas` `Open in Artifacts`).
@@ -349,6 +304,7 @@ impl AgentRightPane {
         };
         if let Some(found) = artifacts.iter().find(|a| matches_focus(a, &focus)) {
             self.selected_artifact_id = Some(found.id.clone());
+            self.artifact_explorer.open = false;
             self.artifact_editor.selected_version = None;
             self.artifact_editor.open_menu = None;
             self.artifact_editor.active_selection = None;
