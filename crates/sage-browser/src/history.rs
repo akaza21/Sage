@@ -157,4 +157,43 @@ impl BrowserHistory {
         self.active = None;
         self.retry_available = false;
     }
+
+    pub fn current(&self) -> Option<&str> {
+        self.cursor
+            .and_then(|idx| self.entries.get(idx))
+            .map(String::as_str)
+    }
+
+    pub fn snapshot(&self) -> (Vec<String>, Option<usize>) {
+        (self.entries.clone(), self.cursor)
+    }
+
+    pub fn restore(&mut self, mut entries: Vec<String>, cursor: Option<usize>) {
+        if entries.len() > MAX_BROWSER_HISTORY {
+            let drop_n = entries.len() - MAX_BROWSER_HISTORY;
+            entries.drain(0..drop_n);
+            self.cursor = cursor.map(|c| c.saturating_sub(drop_n));
+        } else {
+            self.cursor = cursor;
+        }
+        self.entries = entries;
+        if self.entries.is_empty() {
+            self.cursor = None;
+        } else {
+            let last = self.entries.len() - 1;
+            self.cursor = Some(self.cursor.unwrap_or(last).min(last));
+        }
+        self.cancel_traversal();
+        self.native_diverged = false;
+        self.failed = false;
+    }
+
+    pub fn step(&mut self, direction: i8) -> Option<String> {
+        let cursor = self.cursor?;
+        let next = cursor
+            .checked_add_signed(isize::from(direction))
+            .filter(|n| *n < self.entries.len())?;
+        self.cursor = Some(next);
+        self.entries.get(next).cloned()
+    }
 }

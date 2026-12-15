@@ -14,7 +14,9 @@ use std::fs;
 use std::path::PathBuf;
 
 use sage_acp_core::sanitize_device_name;
-use sage_workbench_store::{DeviceEntry, DeviceKind, SettingsStore, SidebarEnrichment};
+use sage_workbench_store::{
+    DeviceEntry, DeviceKind, PersistedBrowserTab, SettingsStore, SidebarEnrichment,
+};
 use uuid::Uuid;
 
 fn temp_store_path(tag: &str) -> (PathBuf, PathBuf) {
@@ -171,6 +173,37 @@ fn device_name_sanitization_and_store_persistence_contract() {
             .done_chat_ids()
             .expect("reload after reopen")
             .contains("chat-done-1")
+    );
+
+    // BP-0: legacy settings.db without `browser_tabs` migrates cleanly and persists per-project
+    // browser tabs + bounded history across reopen.
+    let saved_tabs = vec![
+        PersistedBrowserTab {
+            id: 1,
+            project_id: Some("proj-a".into()),
+            url: Some("https://a.example/2".into()),
+            title: Some("Page A2".into()),
+            history: vec!["https://a.example/1".into(), "https://a.example/2".into()],
+            history_cursor: Some(1),
+            position: 0,
+        },
+        PersistedBrowserTab {
+            id: 2,
+            project_id: Some("proj-b".into()),
+            url: Some("https://b.example/".into()),
+            title: Some("Page B".into()),
+            history: vec!["https://b.example/".into()],
+            history_cursor: Some(0),
+            position: 0,
+        },
+    ];
+    reopened
+        .save_browser_tabs(&saved_tabs)
+        .expect("persist browser tabs");
+    let reopened2 = SettingsStore::open(&db_path).expect("idempotent reopen");
+    assert_eq!(
+        reopened2.load_browser_tabs().expect("reload browser tabs"),
+        saved_tabs
     );
 
     let _ = fs::remove_dir_all(dir);

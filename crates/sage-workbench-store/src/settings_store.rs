@@ -14,6 +14,7 @@ pub(crate) mod browser_developer;
 pub(crate) mod browser_download_folder;
 pub(crate) mod browser_preferences;
 pub(crate) mod browser_site_permissions;
+pub(crate) mod browser_tabs;
 pub(crate) mod chat_access;
 pub(crate) mod chat_access_draft;
 pub(crate) mod chat_goals;
@@ -108,6 +109,7 @@ impl SettingsStore {
             ui_appearance::migrate(&migration, table_has_column)?;
             editor_settings::migrate(&migration)?;
             browser_preferences::migrate(&migration)?;
+            browser_tabs::migrate(&migration)?;
             browser_developer::migrate(&migration)?;
             agent_chat_split::migrate(&migration)?;
             agent_rail_view::migrate(&migration)?;

@@ -113,6 +113,7 @@ pub use settings_store::browser_developer::{ALLOWED_CDP_METHODS, CdpAuditRecord}
 pub use settings_store::browser_download_folder::DownloadFolderRecord;
 pub use settings_store::browser_preferences::BrowserPreferences;
 pub use settings_store::browser_site_permissions::{MAX_SITE_ORIGIN_BYTES, MAX_SITE_PERMISSIONS};
+pub use settings_store::browser_tabs::PersistedBrowserTab;
 pub use settings_store::chat_access::{ACCESS_CONFIRMATION_MILLIS, forget_removed_chat_access};
 pub use settings_store::chat_access_draft::{ChatDraftAccessChoice, DraftSeedOutcome};
 pub use settings_store::chat_goals::ChatGoalRecord;
