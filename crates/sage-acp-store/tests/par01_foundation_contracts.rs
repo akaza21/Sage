@@ -9,14 +9,12 @@ use std::path::Path;
 use rusqlite::params;
 use sage_acp_protocol::{
     contract::{
-        BoundedVec, ClientIntentId, ProjectionRevision, RequiredText, RuntimeEpoch, SafeText,
-        SageChatId, SageProjectId, SageRootId, SageTurnId,
+        ClientIntentId, ProjectionRevision, RuntimeEpoch, SafeText, SageChatId, SageProjectId,
+        SageRootId, SageTurnId,
     },
-    declared_test::CommandActivity,
     intent::{
-        AuthExpired, BindingId, ErrorReason, ExternalId, FileChangeOperation, MAX_WEB_SOURCES,
-        NormalizedPayload, SafeResourceLocation, SafeResourceRef, TextPhase, ToolCategory,
-        ToolDetail, ToolExecution, WebSource,
+        AuthExpired, BindingId, ErrorReason, ExternalId, NormalizedPayload, SafeResourceLocation,
+        SafeResourceRef, TextPhase, ToolCategory, ToolDetail, ToolExecution,
     },
     lifecycle::{ItemLifecycle, ToolState},
 };
@@ -27,16 +25,13 @@ use sage_acp_store::{
     open_migrated_database, seed_empty_project, start_session,
 };
 
-fn capabilities_json() -> String {
-    let raw = r#"{"schemaVersion":1,"protocolVersion":"1","newSession":true,"resumeSession":true,"loadSession":false,"closeSession":false,"prompt":true,"cancel":true,"activeTurnSteer":false,"childConversationProjection":true,"childTranscriptRead":true,"collaborationEventProjection":true,"multiRootExtensionSchemaId":null,"modelCount":1,"configCount":0}"#;
-    let parsed: sage_acp_protocol::intent::CapabilitySnapshotV1 =
-        serde_json::from_str(raw).expect("valid CapabilitySnapshotV1");
-    serde_json::to_string(&parsed).unwrap()
-}
-
 fn sha256_hex(input: &str) -> String {
     use sha2::{Digest, Sha256};
     format!("{:x}", Sha256::digest(input.as_bytes()))
+}
+
+fn dec(json: &str) -> NormalizedPayload {
+    serde_json::from_str(json).unwrap_or_else(|e| panic!("invalid fixture payload {json}: {e}"))
 }
 
 #[test]
@@ -49,8 +44,6 @@ fn par01_protocol_round_trip_and_forward_compat_contract() {
     ] {
         assert_eq!(ToolCategory::from_wire(wire), expected);
     }
-
-    // Future ToolDetail variants decode leniently as Unknown instead of breaking older builds.
     let future_exec: ToolExecution = serde_json::from_str(
         r#"{"detail":{"detailKind":"futureToolKind","extra":42},"exitCode":0}"#,
     )
@@ -60,17 +53,17 @@ fn par01_protocol_round_trip_and_forward_compat_contract() {
 
     let auth_err = NormalizedPayload::Error {
         kind: None,
-        code: SafeText::new("code", "auth_expired").unwrap(),
-        message: SafeText::new("msg", "OAuth token expired").unwrap(),
+        code: SafeText::new("c", "auth_expired").unwrap(),
+        message: SafeText::new("m", "OAuth token expired").unwrap(),
         retryable: false,
         reason: Some(ErrorReason::AuthExpired(AuthExpired {
-            harness_display_name: Some(SafeText::new("harness", "Pi").unwrap()),
-            provider: Some(SafeText::new("provider", "Anthropic").unwrap()),
+            harness_display_name: Some(SafeText::new("h", "Pi").unwrap()),
+            provider: Some(SafeText::new("p", "Anthropic").unwrap()),
         })),
     };
-    let wire = serde_json::to_string(&auth_err).unwrap();
     assert_eq!(
-        serde_json::from_str::<NormalizedPayload>(&wire).unwrap(),
+        serde_json::from_str::<NormalizedPayload>(&serde_json::to_string(&auth_err).unwrap())
+            .unwrap(),
         auth_err
     );
 }
@@ -87,10 +80,12 @@ fn par01_store_v40_rows_and_lossless_tool_detail_contract() {
     .expect("open migrated db");
     let mut conn = db.write_connection().unwrap();
 
-    let project_id = SageProjectId::parse("proj-par01").unwrap();
-    let root_id = SageRootId::parse("root-par01").unwrap();
-    let chat_id = SageChatId::parse("chat-par01").unwrap();
-    let turn_id = SageTurnId::parse("turn-par01").unwrap();
+    let (project_id, root_id, chat_id, turn_id) = (
+        SageProjectId::parse("proj-par01").unwrap(),
+        SageRootId::parse("root-par01").unwrap(),
+        SageChatId::parse("chat-par01").unwrap(),
+        SageTurnId::parse("turn-par01").unwrap(),
+    );
     let runtime_epoch = RuntimeEpoch::new(1).unwrap();
     let hex64 = "a".repeat(64);
 
@@ -99,8 +94,7 @@ fn par01_store_v40_rows_and_lossless_tool_detail_contract() {
         insert_project_row(&tx, project_id.as_str(), "Demo", 1).unwrap();
         seed_empty_project(&tx, project_id.as_str(), None, 1).unwrap();
         tx.execute(
-            "INSERT INTO project_roots(id, project_id, absolute_path, canonical_key, ordinal)
-             VALUES(?1, ?2, 'D:\\repo', 'd:/repo', 0)",
+            "INSERT INTO project_roots(id, project_id, absolute_path, canonical_key, ordinal) VALUES(?1, ?2, 'D:\\repo', 'd:/repo', 0)",
             params![root_id.as_str(), project_id.as_str()],
         )
         .unwrap();
@@ -116,22 +110,26 @@ fn par01_store_v40_rows_and_lossless_tool_detail_contract() {
         tx.commit().unwrap();
     }
 
-    let started = start_session(
+    let caps: sage_acp_protocol::intent::CapabilitySnapshotV1 = serde_json::from_str(
+        r#"{"schemaVersion":1,"protocolVersion":"1","newSession":true,"resumeSession":true,"loadSession":false,"closeSession":false,"prompt":true,"cancel":true,"activeTurnSteer":false,"childConversationProjection":true,"childTranscriptRead":true,"collaborationEventProjection":true,"multiRootExtensionSchemaId":null,"modelCount":1,"configCount":0}"#,
+    )
+    .unwrap();
+    let session_id = start_session(
         &mut conn,
         StartSessionCommand {
             project_id: project_id.clone(),
             chat_id: chat_id.clone(),
             expected_projection_revision: ProjectionRevision::new(0).unwrap(),
             client_intent_id: ClientIntentId::new(),
-            binding_id: BindingId::new("binding", "codex-app-server").unwrap(),
+            binding_id: BindingId::new("b", "codex-app-server").unwrap(),
             binding_digest: hex64.clone(),
-            harness_version: Some(SafeText::new("ver", "1.0.0").unwrap()),
+            harness_version: Some(SafeText::new("v", "1.0.0").unwrap()),
             model_id: None,
             now_millis: 2,
         },
     )
-    .unwrap();
-    let session_id = started.session_id;
+    .unwrap()
+    .session_id;
     activate_session(
         &mut conn,
         ActivateSessionCommand {
@@ -155,15 +153,14 @@ fn par01_store_v40_rows_and_lossless_tool_detail_contract() {
             runtime_epoch,
             binding_digest: hex64.clone(),
             artifact_digest: hex64.clone(),
-            external_session_id: ExternalId::new("ext", "ext-sess-1").unwrap(),
-            capabilities_json: capabilities_json(),
+            external_session_id: ExternalId::new("e", "ext-sess-1").unwrap(),
+            capabilities_json: serde_json::to_string(&caps).unwrap(),
             now_millis: 4,
         },
     )
     .unwrap();
     conn.execute(
-        "INSERT INTO turns(id, project_id, chat_id, session_id, runtime_epoch, ordinal, client_intent_id, state, delivery_state, revision, created_at, updated_at, terminal_at)
-         VALUES(?1, ?2, ?3, ?4, 1, 0, ?5, 'running', 'correlated', 1, 5, 20, NULL)",
+        "INSERT INTO turns(id, project_id, chat_id, session_id, runtime_epoch, ordinal, client_intent_id, state, delivery_state, revision, created_at, updated_at, terminal_at) VALUES(?1, ?2, ?3, ?4, 1, 0, ?5, 'running', 'correlated', 1, 5, 20, NULL)",
         params![turn_id.as_str(), project_id.as_str(), chat_id.as_str(), session_id.as_str(), ClientIntentId::new().as_str()],
     )
     .unwrap();
@@ -172,7 +169,7 @@ fn par01_store_v40_rows_and_lossless_tool_detail_contract() {
     let long_plan_md = format!("# Full Plan\n\n{}", "Step detail line.\n".repeat(48));
     assert!(long_plan_md.len() > 512);
     let legacy_plan_json =
-        serde_json::json!({"kind": "plan", "payload": {"summary": long_plan_md}}).to_string();
+        serde_json::json!({"kind":"plan","payload":{"summary":long_plan_md}}).to_string();
     let legacy_rows: &[(&str, &str, Option<&str>, &str)] = &[
         (
             "v40-text",
@@ -207,135 +204,64 @@ fn par01_store_v40_rows_and_lossless_tool_detail_contract() {
         ),
     ];
     for (idx, (id, kind, ts, json)) in legacy_rows.iter().enumerate() {
-        let decoded: NormalizedPayload = serde_json::from_str(json).expect("v40 payload decodes");
-        let reencoded = serde_json::to_string(&decoded).unwrap();
-        assert_eq!(
-            serde_json::from_str::<NormalizedPayload>(&reencoded).unwrap(),
-            decoded,
-            "v40 row {id} must survive JSON round-trip"
-        );
+        let d = dec(json);
+        assert_eq!(dec(&serde_json::to_string(&d).unwrap()), d);
         conn.execute(
-            "INSERT INTO items(id, project_id, chat_id, session_id, turn_id, runtime_epoch, ordinal, origin, activity_id, kind, lifecycle, tool_state, external_item_id, payload_json, payload_bytes, payload_digest, revision, created_at, updated_at, terminal_at)
-             VALUES(?1, ?2, ?3, ?4, ?5, 1, ?6, 'primary', NULL, ?7, 'completed', ?8, ?1, ?9, ?10, ?11, 1, 5, 5, 5)",
-            params![
-                id, project_id.as_str(), chat_id.as_str(), session_id.as_str(), turn_id.as_str(),
-                idx as i64, kind, ts, json, json.len() as i64, sha256_hex(json),
-            ],
+            "INSERT INTO items(id, project_id, chat_id, session_id, turn_id, runtime_epoch, ordinal, origin, activity_id, kind, lifecycle, tool_state, external_item_id, payload_json, payload_bytes, payload_digest, revision, created_at, updated_at, terminal_at) VALUES(?1, ?2, ?3, ?4, ?5, 1, ?6, 'primary', NULL, ?7, 'completed', ?8, ?1, ?9, ?10, ?11, 1, 5, 5, 5)",
+            params![id, project_id.as_str(), chat_id.as_str(), session_id.as_str(), turn_id.as_str(), idx as i64, kind, ts, json, json.len() as i64, sha256_hex(json)],
         )
         .unwrap();
     }
 
     // 2. New PAR-01 payloads persisted via real item ingress.
-    let loc = SafeResourceLocation::Resource {
-        resource: SafeResourceRef::new(root_id.clone(), "src/main.rs").unwrap(),
-    };
+    let loc_j =
+        r#"{"kind":"resource","resource":{"rootId":"root-par01","relativePath":"src/main.rs"}}"#;
+    let old_j =
+        r#"{"kind":"resource","resource":{"rootId":"root-par01","relativePath":"src/old.rs"}}"#;
+    let lib_j =
+        r#"{"kind":"resource","resource":{"rootId":"root-par01","relativePath":"src/lib.rs"}}"#;
     let old_loc = SafeResourceLocation::Resource {
-        resource: SafeResourceRef::new(root_id.clone(), "src/old.rs").unwrap(),
+        resource: SafeResourceRef::new(root_id, "src/old.rs").unwrap(),
     };
-    let diff_loc = SafeResourceLocation::Resource {
-        resource: SafeResourceRef::new(root_id, "src/lib.rs").unwrap(),
-    };
-    let locs = |items: Vec<SafeResourceLocation>| BoundedVec::new("locations", items).unwrap();
-    let mk_edit = |label: &str, out: Option<&str>| NormalizedPayload::ToolCall {
-        category: ToolCategory::Edit,
-        label: SafeText::new("label", label).unwrap(),
-        input_summary: None,
-        output_summary: out.map(|s| SafeText::new("err", s).unwrap()),
-        locations: locs(vec![diff_loc.clone()]),
-        command_activity: CommandActivity::default(),
-        execution: ToolExecution::default(),
+    let mk_edit = |lbl: &str, out: Option<&str>| {
+        dec(&serde_json::json!({"kind":"toolCall","payload":{"category":"edit","label":lbl,"outputSummary":out,"locations":[serde_json::from_str::<serde_json::Value>(lib_j).unwrap()]}}).to_string())
     };
     let mk_diff = |sum: &str, add: u64, del: u64| {
-        NormalizedPayload::file_summary_only(
-            sage_acp_protocol::intent::FileChangeFacts {
-                resource: diff_loc.clone(),
-                summary: SafeText::new("sum", sum).unwrap(),
-                additions: Some(add),
-                deletions: Some(del),
-                operation: FileChangeOperation::Updated,
-            },
-            false,
-        )
+        dec(&serde_json::json!({"kind":"fileChangeDiff","payload":{"resource":serde_json::from_str::<serde_json::Value>(lib_j).unwrap(),"summary":sum,"additions":add,"deletions":del,"operation":"updated","truncated":false}}).to_string())
     };
+    let mode_j = serde_json::json!({"kind":"toolCall","payload":{"category":"switchMode","label":"Switch","locations":[],"execution":{"detail":{"detailKind":"switchMode","modeId":"plan","modeLabel":"Plan","planMarkdown":long_plan_md}}}}).to_string();
     let fixtures: Vec<(&str, NormalizedPayload, Option<ToolState>)> = vec![
         (
             "text-commentary",
-            NormalizedPayload::Text {
-                text: SafeText::new("text", "Checking repo").unwrap(),
-                phase: Some(TextPhase::Commentary),
-            },
+            dec(r#"{"kind":"text","payload":{"text":"Checking repo","phase":"commentary"}}"#),
             None,
         ),
         (
             "thought-encrypted",
-            NormalizedPayload::ThoughtSummary {
-                summary: SafeText::new("summary", "").unwrap(),
-                duration_ms: Some(4_200),
-                estimated_tokens: Some(380),
-            },
+            dec(
+                r#"{"kind":"thoughtSummary","payload":{"summary":"","durationMs":4200,"estimatedTokens":380}}"#,
+            ),
             None,
         ),
         (
             "tool-read",
-            NormalizedPayload::ToolCall {
-                category: ToolCategory::Read,
-                label: SafeText::new("label", "Read src/main.rs").unwrap(),
-                input_summary: None,
-                output_summary: None,
-                locations: locs(vec![loc.clone()]),
-                command_activity: CommandActivity::default(),
-                execution: ToolExecution {
-                    detail: Some(Box::new(ToolDetail::Read {
-                        line_start: Some(10),
-                        line_end: Some(42),
-                    })),
-                    ..Default::default()
-                },
-            },
+            dec(&format!(
+                r#"{{"kind":"toolCall","payload":{{"category":"read","label":"Read src/main.rs","locations":[{loc_j}],"execution":{{"detail":{{"detailKind":"read","lineStart":10,"lineEnd":42}}}}}}}}"#
+            )),
             Some(ToolState::Completed),
         ),
         (
             "tool-create",
-            NormalizedPayload::ToolCall {
-                category: ToolCategory::Create,
-                label: SafeText::new("label", "Created src/main.rs").unwrap(),
-                input_summary: None,
-                output_summary: None,
-                locations: locs(vec![loc.clone()]),
-                command_activity: CommandActivity::default(),
-                execution: ToolExecution {
-                    detail: Some(Box::new(ToolDetail::FileChange {
-                        operation: FileChangeOperation::Created,
-                        additions: Some(12),
-                        deletions: Some(0),
-                        preview_hunk: Some(SafeText::new("hunk", "+fn main() {}").unwrap()),
-                        original_resources: BoundedVec::default(),
-                    })),
-                    ..Default::default()
-                },
-            },
+            dec(&format!(
+                r#"{{"kind":"toolCall","payload":{{"category":"create","label":"Created src/main.rs","locations":[{loc_j}],"execution":{{"detail":{{"detailKind":"fileChange","operation":"created","additions":12,"deletions":0,"previewHunk":"+fn main() {{}}"}}}}}}}}"#
+            )),
             Some(ToolState::Completed),
         ),
         (
             "tool-move",
-            NormalizedPayload::ToolCall {
-                category: ToolCategory::Move,
-                label: SafeText::new("label", "Moved src/old.rs to src/main.rs").unwrap(),
-                input_summary: None,
-                output_summary: None,
-                locations: locs(vec![loc.clone()]),
-                command_activity: CommandActivity::default(),
-                execution: ToolExecution {
-                    detail: Some(Box::new(ToolDetail::FileChange {
-                        operation: FileChangeOperation::Updated,
-                        additions: None,
-                        deletions: None,
-                        preview_hunk: None,
-                        original_resources: locs(vec![old_loc.clone()]),
-                    })),
-                    ..Default::default()
-                },
-            },
+            dec(&format!(
+                r#"{{"kind":"toolCall","payload":{{"category":"move","label":"Moved src/old.rs to src/main.rs","locations":[{loc_j}],"execution":{{"detail":{{"detailKind":"fileChange","operation":"updated","originalResources":[{old_j}]}}}}}}}}"#
+            )),
             Some(ToolState::Completed),
         ),
         (
@@ -380,161 +306,52 @@ fn par01_store_v40_rows_and_lossless_tool_detail_contract() {
         ),
         (
             "tool-list",
-            NormalizedPayload::ToolCall {
-                category: ToolCategory::List,
-                label: SafeText::new("label", "Listed src").unwrap(),
-                input_summary: None,
-                output_summary: None,
-                locations: locs(vec![loc.clone()]),
-                command_activity: CommandActivity::default(),
-                execution: ToolExecution {
-                    detail: Some(Box::new(ToolDetail::List {
-                        entry_count: Some(7),
-                    })),
-                    ..Default::default()
-                },
-            },
+            dec(&format!(
+                r#"{{"kind":"toolCall","payload":{{"category":"list","label":"Listed src","locations":[{loc_j}],"execution":{{"detail":{{"detailKind":"list","entryCount":7}}}}}}}}"#
+            )),
             Some(ToolState::Completed),
         ),
         (
             "tool-search",
-            NormalizedPayload::ToolCall {
-                category: ToolCategory::Search,
-                label: SafeText::new("label", "Search fn main").unwrap(),
-                input_summary: None,
-                output_summary: None,
-                locations: locs(vec![loc]),
-                command_activity: CommandActivity::default(),
-                execution: ToolExecution {
-                    detail: Some(Box::new(ToolDetail::Search {
-                        query: SafeText::new("query", "fn main").unwrap(),
-                        match_count: Some(3),
-                        truncated: true,
-                    })),
-                    ..Default::default()
-                },
-            },
+            dec(&format!(
+                r#"{{"kind":"toolCall","payload":{{"category":"search","label":"Search fn main","locations":[{loc_j}],"execution":{{"detail":{{"detailKind":"search","query":"fn main","matchCount":3,"truncated":true}}}}}}}}"#
+            )),
             Some(ToolState::Completed),
         ),
         (
             "tool-exec",
-            NormalizedPayload::ToolCall {
-                category: ToolCategory::Execute,
-                label: SafeText::new("label", "powershell -Command git status").unwrap(),
-                input_summary: Some(SafeText::new("in", "git status").unwrap()),
-                output_summary: Some(SafeText::new("out", "On branch main").unwrap()),
-                locations: Default::default(),
-                command_activity: CommandActivity::default(),
-                execution: ToolExecution {
-                    exit_code: Some(0),
-                    detail: Some(Box::new(ToolDetail::Execute {
-                        display_command: Some(SafeText::new("cmd", "git status").unwrap()),
-                    })),
-                    ..Default::default()
-                },
-            },
+            dec(
+                r#"{"kind":"toolCall","payload":{"category":"execute","label":"powershell -Command git status","inputSummary":"git status","outputSummary":"On branch main","locations":[],"execution":{"exitCode":0,"detail":{"detailKind":"execute","displayCommand":"git status"}}}}"#,
+            ),
             Some(ToolState::Completed),
         ),
         (
             "tool-web-search",
-            NormalizedPayload::ToolCall {
-                category: ToolCategory::WebSearch,
-                label: SafeText::new("label", "Web search").unwrap(),
-                input_summary: Some(SafeText::new("in", "mermaid").unwrap()),
-                output_summary: None,
-                locations: Default::default(),
-                command_activity: CommandActivity::default(),
-                execution: ToolExecution {
-                    detail: Some(Box::new(ToolDetail::WebSearch {
-                        query: SafeText::new("q", "mermaid").unwrap(),
-                        sources: BoundedVec::<WebSource, MAX_WEB_SOURCES>::new(
-                            "sources",
-                            vec![WebSource {
-                                title: SafeText::new("t", "Mermaid").unwrap(),
-                                url: RequiredText::new("u", "https://mermaid.js.org").unwrap(),
-                                domain: SafeText::new("d", "mermaid.js.org").unwrap(),
-                            }],
-                        )
-                        .unwrap(),
-                    })),
-                    ..Default::default()
-                },
-            },
+            dec(
+                r#"{"kind":"toolCall","payload":{"category":"webSearch","label":"Web search","inputSummary":"mermaid","locations":[],"execution":{"detail":{"detailKind":"webSearch","query":"mermaid","sources":[{"title":"Mermaid","url":"https://mermaid.js.org","domain":"mermaid.js.org"}]}}}}"#,
+            ),
             Some(ToolState::Completed),
         ),
         (
             "tool-fetch-running",
-            NormalizedPayload::ToolCall {
-                category: ToolCategory::Fetch,
-                label: SafeText::new("label", "WebFetch").unwrap(),
-                input_summary: Some(SafeText::new("in", "https://example.com").unwrap()),
-                output_summary: None,
-                locations: Default::default(),
-                command_activity: CommandActivity::default(),
-                execution: ToolExecution {
-                    detail: Some(Box::new(ToolDetail::WebFetch {
-                        url: RequiredText::new("u", "https://example.com").unwrap(),
-                        title: Some(SafeText::new("t", "Example").unwrap()),
-                        content_type: Some(SafeText::new("ct", "text/html").unwrap()),
-                    })),
-                    ..Default::default()
-                },
-            },
+            dec(
+                r#"{"kind":"toolCall","payload":{"category":"fetch","label":"WebFetch","inputSummary":"https://example.com","locations":[],"execution":{"detail":{"detailKind":"webFetch","url":"https://example.com","title":"Example","contentType":"text/html"}}}}"#,
+            ),
             Some(ToolState::InProgress),
         ),
         (
             "tool-mcp",
-            NormalizedPayload::ToolCall {
-                category: ToolCategory::Mcp,
-                label: SafeText::new("label", "desktop_version").unwrap(),
-                input_summary: Some(SafeText::new("in", "{}").unwrap()),
-                output_summary: Some(SafeText::new("out", "1.3.1").unwrap()),
-                locations: Default::default(),
-                command_activity: CommandActivity::default(),
-                execution: ToolExecution {
-                    detail: Some(Box::new(ToolDetail::Mcp {
-                        server: SafeText::new("s", "agent-desktop").unwrap(),
-                        tool: SafeText::new("t", "desktop_version").unwrap(),
-                        display_title: Some(SafeText::new("dt", "Version").unwrap()),
-                        read_only: true,
-                    })),
-                    ..Default::default()
-                },
-            },
+            dec(
+                r#"{"kind":"toolCall","payload":{"category":"mcp","label":"desktop_version","inputSummary":"{}","outputSummary":"1.3.1","locations":[],"execution":{"detail":{"detailKind":"mcp","server":"agent-desktop","tool":"desktop_version","displayTitle":"Version","readOnly":true}}}}"#,
+            ),
             Some(ToolState::Completed),
         ),
-        (
-            "tool-mode",
-            NormalizedPayload::ToolCall {
-                category: ToolCategory::SwitchMode,
-                label: SafeText::new("label", "Switch").unwrap(),
-                input_summary: None,
-                output_summary: None,
-                locations: Default::default(),
-                command_activity: CommandActivity::default(),
-                execution: ToolExecution {
-                    detail: Some(Box::new(ToolDetail::SwitchMode {
-                        mode_id: Some(SafeText::new("m", "plan").unwrap()),
-                        mode_label: Some(SafeText::new("ml", "Plan").unwrap()),
-                        plan_markdown: Some(SafeText::new("pm", &long_plan_md).unwrap()),
-                    })),
-                    ..Default::default()
-                },
-            },
-            Some(ToolState::Completed),
-        ),
+        ("tool-mode", dec(&mode_j), Some(ToolState::Completed)),
         (
             "error-auth",
-            NormalizedPayload::Error {
-                kind: None,
-                code: SafeText::new("c", "auth_expired").unwrap(),
-                message: SafeText::new("m", "Expired").unwrap(),
-                retryable: false,
-                reason: Some(ErrorReason::AuthExpired(AuthExpired {
-                    harness_display_name: Some(SafeText::new("h", "Pi").unwrap()),
-                    provider: Some(SafeText::new("p", "Anthropic").unwrap()),
-                })),
-            },
+            dec(
+                r#"{"kind":"error","payload":{"code":"auth_expired","message":"Expired","retryable":false,"reason":{"reasonKind":"authExpired","harnessDisplayName":"Pi","provider":"Anthropic"}}}"#,
+            ),
             None,
         ),
     ];
@@ -545,7 +362,7 @@ fn par01_store_v40_rows_and_lossless_tool_detail_contract() {
                    tool_state: Option<ToolState>,
                    now_millis: i64| {
         let json = serde_json::to_string(&payload).unwrap();
-        let lifecycle = if tool_state.is_some_and(|state| !state.is_terminal()) {
+        let lifecycle = if tool_state.is_some_and(|s| !s.is_terminal()) {
             ItemLifecycle::Streaming
         } else {
             ItemLifecycle::Completed
@@ -558,7 +375,7 @@ fn par01_store_v40_rows_and_lossless_tool_detail_contract() {
                 session_id: session_id.clone(),
                 turn_id: turn_id.clone(),
                 runtime_epoch,
-                external_item_id: ExternalId::new("ext", key).unwrap(),
+                external_item_id: ExternalId::new("e", key).unwrap(),
                 activity_id: None,
                 lifecycle,
                 tool_state,
@@ -570,46 +387,56 @@ fn par01_store_v40_rows_and_lossless_tool_detail_contract() {
         )
         .unwrap();
     };
-    for (idx, (key, payload, tool_state)) in fixtures.into_iter().enumerate() {
-        ingress(&mut conn, key, payload, tool_state, 10 + idx as i64);
+    for (idx, (key, payload, ts)) in fixtures.into_iter().enumerate() {
+        ingress(&mut conn, key, payload, ts, 10 + idx as i64);
     }
 
     let page = load_chat_page(&conn, project_id.clone(), chat_id.clone(), None).unwrap();
     let items = page.turns.as_slice()[0].items.as_slice();
     assert_eq!(items.len(), 27);
+    let pres = |i: usize| -> (&ToolPresentation, Option<&str>, Option<&str>) {
+        match &items[i].content {
+            ItemContent::ToolCall {
+                presentation,
+                input_summary,
+                output_summary,
+            } => (
+                presentation,
+                input_summary.as_ref().map(SafeText::as_str),
+                output_summary.as_ref().map(SafeText::as_str),
+            ),
+            other => panic!("expected ToolCall at {i}, got {other:?}"),
+        }
+    };
 
     // Every inserted legacy v40 row decodes losslessly in order.
+    assert!(
+        matches!(&items[0].content, ItemContent::Text { text, phase: None, .. } if text.as_str() == "Legacy v40 text")
+    );
+    assert!(
+        matches!(&items[1].content, ItemContent::Plan { markdown: Some(md), .. } if md.as_str().len() > 512 && md.as_str() == long_plan_md)
+    );
+    assert!(
+        matches!(&items[2].content, ItemContent::Collaboration { model: Some(m), reasoning_effort: Some(r), .. } if m.as_str() == "gpt-6.3-astra" && r.as_str() == "high")
+    );
     assert!(matches!(
-        &items[0].content,
-        ItemContent::Text { text, phase: None, .. } if text.as_str() == "Legacy v40 text"
+        pres(3),
+        (
+            ToolPresentation::Execute {
+                display_command: None,
+                exit_code: Some(0),
+                ..
+            },
+            Some("git status"),
+            Some("M src/lib.rs")
+        )
     ));
-    assert!(matches!(
-        &items[1].content,
-        ItemContent::Plan { markdown: Some(md), .. } if md.as_str().len() > 512 && md.as_str() == long_plan_md
-    ));
-    assert!(matches!(
-        &items[2].content,
-        ItemContent::Collaboration { model: Some(m), reasoning_effort: Some(r), .. }
-            if m.as_str() == "gpt-6.3-astra" && r.as_str() == "high"
-    ));
-    assert!(matches!(
-        &items[3].content,
-        ItemContent::ToolCall {
-            presentation: ToolPresentation::Execute { display_command: None, exit_code: Some(0), .. },
-            input_summary: Some(inp),
-            output_summary: Some(out),
-        } if inp.as_str() == "git status" && out.as_str() == "M src/lib.rs"
-    ));
-    assert!(matches!(
-        &items[4].content,
-        ItemContent::ThoughtSummary { summary, duration_ms: None, estimated_tokens: None }
-            if summary.as_str() == "pondering"
-    ));
-    assert!(matches!(
-        &items[5].content,
-        ItemContent::Error { code, message, reason: None, .. }
-            if code.as_str() == "provider" && message.as_str() == "oops"
-    ));
+    assert!(
+        matches!(&items[4].content, ItemContent::ThoughtSummary { summary, duration_ms: None, estimated_tokens: None } if summary.as_str() == "pondering")
+    );
+    assert!(
+        matches!(&items[5].content, ItemContent::Error { code, message, reason: None, .. } if code.as_str() == "provider" && message.as_str() == "oops")
+    );
 
     // New PAR-01 rows project losslessly in exact order without copying input into output.
     assert!(matches!(
@@ -619,67 +446,36 @@ fn par01_store_v40_rows_and_lossless_tool_detail_contract() {
             ..
         }
     ));
+    assert!(
+        matches!(&items[7].content, ItemContent::ThoughtSummary { summary, duration_ms: Some(4_200), estimated_tokens: Some(380) } if summary.as_str().is_empty())
+    );
     assert!(matches!(
-        &items[7].content,
-        ItemContent::ThoughtSummary {
-            summary,
-            duration_ms: Some(4_200),
-            estimated_tokens: Some(380),
-        } if summary.as_str().is_empty()
-    ));
-    assert!(matches!(
-        &items[8].content,
-        ItemContent::ToolCall {
-            presentation: ToolPresentation::Read {
-                line_start: Some(10),
-                line_end: Some(42),
-                ..
-            },
+        pres(8).0,
+        ToolPresentation::Read {
+            line_start: Some(10),
+            line_end: Some(42),
             ..
         }
     ));
-    assert!(matches!(
-        &items[9].content,
-        ItemContent::ToolCall {
-            presentation: ToolPresentation::Create {
-                additions: Some(12),
-                deletions: Some(0),
-                preview_hunk: Some(hunk),
-                ..
-            },
-            ..
-        } if hunk.as_str() == "+fn main() {}"
-    ));
-    assert!(matches!(
-        &items[10].content,
-        ItemContent::ToolCall {
-            presentation: ToolPresentation::Move { original_resources, .. },
-            ..
-        } if original_resources.as_slice() == std::slice::from_ref(&old_loc)
-    ));
-    // Reproducer (W20-1 + W21-A2): failed edit steals nothing; retry sums BOTH diffs (+8/-3);
-    // WaitingForApproval (+4/-1) and Cancelled-after-write (+2/-0) edits also receive their counts.
+    assert!(
+        matches!(pres(9).0, ToolPresentation::Create { additions: Some(12), deletions: Some(0), preview_hunk: Some(h), .. } if h.as_str() == "+fn main() {}")
+    );
+    assert!(
+        matches!(pres(10).0, ToolPresentation::Move { original_resources, .. } if original_resources.as_slice() == std::slice::from_ref(&old_loc))
+    );
     assert_eq!(items[11].tool_state, Some(ToolState::Failed));
-    assert!(matches!(
-        &items[12].content,
-        ItemContent::ToolCall {
-            presentation: ToolPresentation::Edit { label, .. },
-            ..
-        } if label.as_str() == "Edited src/lib.rs"
-    ));
-    for (idx, want_add, want_del) in [
+    assert!(
+        matches!(pres(12).0, ToolPresentation::Edit { label, .. } if label.as_str() == "Edited src/lib.rs")
+    );
+    for (idx, a, d) in [
         (11, None, None),
         (12, Some(8), Some(3)),
         (15, Some(4), Some(1)),
         (17, Some(2), Some(0)),
     ] {
-        assert!(matches!(
-            &items[idx].content,
-            ItemContent::ToolCall {
-                presentation: ToolPresentation::Edit { additions, deletions, .. },
-                ..
-            } if *additions == want_add && *deletions == want_del
-        ));
+        assert!(
+            matches!(pres(idx).0, ToolPresentation::Edit { additions, deletions, .. } if (*additions, *deletions) == (a, d))
+        );
     }
     for idx in [13, 14, 16, 18] {
         assert!(matches!(
@@ -688,68 +484,33 @@ fn par01_store_v40_rows_and_lossless_tool_detail_contract() {
         ));
     }
     assert!(matches!(
-        &items[19].content,
-        ItemContent::ToolCall {
-            presentation: ToolPresentation::List {
-                entry_count: Some(7),
-                ..
-            },
+        pres(19).0,
+        ToolPresentation::List {
+            entry_count: Some(7),
             ..
         }
     ));
-    assert!(matches!(
-        &items[20].content,
-        ItemContent::ToolCall {
-            presentation: ToolPresentation::Search { query_summary, match_count: Some(3), truncated: true, .. },
-            ..
-        } if query_summary.as_str() == "fn main"
-    ));
-    assert!(matches!(
-        &items[21].content,
-        ItemContent::ToolCall {
-            presentation: ToolPresentation::Execute { display_command: Some(cmd), exit_code: Some(0), .. },
-            output_summary: Some(out),
-            ..
-        } if cmd.as_str() == "git status" && out.as_str() == "On branch main"
-    ));
-    assert!(matches!(
-        &items[22].content,
-        ItemContent::ToolCall {
-            presentation: ToolPresentation::WebSearch { query: Some(q), sources, .. },
-            ..
-        } if q.as_str() == "mermaid"
-            && sources.as_slice().len() == 1
-            && sources.as_slice()[0].domain.as_str() == "mermaid.js.org"
-    ));
-    assert!(matches!(
-        &items[23].content,
-        ItemContent::ToolCall {
-            presentation: ToolPresentation::Fetch { url: Some(u), title: Some(t), content_type: Some(ct), .. },
-            output_summary: None,
-            ..
-        } if u.as_str() == "https://example.com" && t.as_str() == "Example" && ct.as_str() == "text/html"
-    ));
-    assert!(matches!(
-        &items[24].content,
-        ItemContent::ToolCall {
-            presentation: ToolPresentation::Mcp { server_label, tool_label, display_title: Some(dt), read_only: true, .. },
-            input_summary: Some(inp),
-            output_summary: Some(out),
-        } if server_label.as_str() == "agent-desktop" && tool_label.as_str() == "desktop_version" && dt.as_str() == "Version" && inp.as_str() == "{}" && out.as_str() == "1.3.1"
-    ));
-    assert!(matches!(
-        &items[25].content,
-        ItemContent::ToolCall {
-            presentation: ToolPresentation::SwitchMode { mode_id: Some(mid), mode_label: Some(mlbl), plan_markdown: Some(pm), .. },
-            ..
-        } if mid.as_str() == "plan" && mlbl.as_str() == "Plan" && pm.as_str() == long_plan_md
-    ));
-    assert!(matches!(
-        &items[26].content,
-        ItemContent::Error { reason: Some(ErrorReason::AuthExpired(a)), .. }
-            if a.harness_display_name.as_ref().map(SafeText::as_str) == Some("Pi")
-                && a.provider.as_ref().map(SafeText::as_str) == Some("Anthropic")
-    ));
+    assert!(
+        matches!(pres(20).0, ToolPresentation::Search { query_summary, match_count: Some(3), truncated: true, .. } if query_summary.as_str() == "fn main")
+    );
+    assert!(
+        matches!(pres(21), (ToolPresentation::Execute { display_command: Some(c), exit_code: Some(0), .. }, _, Some("On branch main")) if c.as_str() == "git status")
+    );
+    assert!(
+        matches!(pres(22).0, ToolPresentation::WebSearch { query: Some(q), sources, .. } if q.as_str() == "mermaid" && sources.as_slice().len() == 1 && sources.as_slice()[0].domain.as_str() == "mermaid.js.org")
+    );
+    assert!(
+        matches!(pres(23), (ToolPresentation::Fetch { url: Some(u), title: Some(t), content_type: Some(ct), .. }, _, None) if u.as_str() == "https://example.com" && t.as_str() == "Example" && ct.as_str() == "text/html")
+    );
+    assert!(
+        matches!(pres(24), (ToolPresentation::Mcp { server_label, tool_label, display_title: Some(dt), read_only: true, .. }, Some("{}"), Some("1.3.1")) if server_label.as_str() == "agent-desktop" && tool_label.as_str() == "desktop_version" && dt.as_str() == "Version")
+    );
+    assert!(
+        matches!(pres(25).0, ToolPresentation::SwitchMode { mode_id: Some(m), mode_label: Some(ml), plan_markdown: Some(pm), .. } if m.as_str() == "plan" && ml.as_str() == "Plan" && pm.as_str() == long_plan_md)
+    );
+    assert!(
+        matches!(&items[26].content, ItemContent::Error { reason: Some(ErrorReason::AuthExpired(a)), .. } if a.harness_display_name.as_ref().map(SafeText::as_str) == Some("Pi") && a.provider.as_ref().map(SafeText::as_str) == Some("Anthropic"))
+    );
 
     // W21-A2 cross-page split (>256 items): Edit on older page still receives its FileChangeDiff on newer page.
     ingress(
@@ -767,20 +528,21 @@ fn par01_store_v40_rows_and_lossless_tool_detail_contract() {
         91,
     );
     for i in 0..255 {
-        let text = NormalizedPayload::Text {
-            text: SafeText::new("t", format!("pad {i}")).unwrap(),
-            phase: None,
-        };
-        ingress(&mut conn, &format!("pad-{i}"), text, None, 100 + i);
+        ingress(
+            &mut conn,
+            &format!("pad-{i}"),
+            dec(&format!(
+                r#"{{"kind":"text","payload":{{"text":"pad {i}"}}}}"#
+            )),
+            None,
+            100 + i,
+        );
     }
     let newer_page = load_chat_page(&conn, project_id.clone(), chat_id.clone(), None).unwrap();
     let older_page = load_chat_page(&conn, project_id, chat_id, newer_page.next_cursor).unwrap();
-    let older_items = older_page.turns.as_slice()[0].items.as_slice();
     assert!(matches!(
-        &older_items.last().unwrap().content,
-        ItemContent::ToolCall {
-            presentation: ToolPresentation::Edit { label, additions: Some(9), deletions: Some(4), .. },
-            ..
-        } if label.as_str() == "Boundary edit"
+        &older_page.turns.as_slice()[0].items.as_slice().last().unwrap().content,
+        ItemContent::ToolCall { presentation: ToolPresentation::Edit { label, additions: Some(9), deletions: Some(4), .. }, .. }
+            if label.as_str() == "Boundary edit"
     ));
 }

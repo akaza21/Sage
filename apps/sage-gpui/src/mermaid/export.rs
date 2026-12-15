@@ -3,8 +3,11 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gpui::{App, Entity, RenderImage, Window};
+use gpui::{App, Entity, RenderImage, SvgRenderer, Window};
 
+use super::card::CachedDiagram;
+use super::normalize::LightboxRasterSpec;
+use super::svg_safe::rasterize_svg_for_lightbox;
 use super::{render_mermaid_svg, render_svg_diagram, sanitize_svg};
 pub use crate::native_dialog::ensure_save_extension;
 use crate::native_dialog::{
@@ -344,4 +347,46 @@ fn crc32_png(chunk_type: &[u8; 4], data: &[u8]) -> u32 {
         }
     }
     !crc
+}
+
+/// Re-rasterizes a Mermaid or raw SVG diagram at high resolution for the Lightbox viewport & zoom.
+/// Callers must release the returned `RenderImage` via `drop_render_image` when the Lightbox closes.
+pub fn rasterize_diagram_for_lightbox_view(
+    src: &str,
+    raw: bool,
+    dark: bool,
+    spec: LightboxRasterSpec,
+    svg: &SvgRenderer,
+) -> Result<CachedDiagram, String> {
+    let d = if raw {
+        render_svg_diagram(src)?
+    } else {
+        render_mermaid_svg(src, dark)?
+    };
+    let (render_image, byte_size) =
+        rasterize_svg_for_lightbox(&d.svg, d.width, d.height, spec, svg)?;
+    Ok(CachedDiagram {
+        render_image,
+        width: d.width,
+        height: d.height,
+        byte_size,
+        kind: d.kind,
+    })
+}
+
+pub fn rasterize_diagram_for_lightbox(
+    src: &str,
+    raw: bool,
+    dark: bool,
+    scale_factor: f32,
+    svg: &SvgRenderer,
+) -> Result<Arc<RenderImage>, String> {
+    rasterize_diagram_for_lightbox_view(
+        src,
+        raw,
+        dark,
+        LightboxRasterSpec::default_fit(scale_factor),
+        svg,
+    )
+    .map(|d| d.render_image)
 }

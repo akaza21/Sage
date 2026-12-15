@@ -400,89 +400,46 @@ fn local_sage_artifacts_auto_approves_in_auto_and_accept_edits_only() {
 fn plan_and_ask_safety_gate_stops_file_creation_and_side_effect_tools() {
     use sage_acp_protocol::{intent::NormalizedPayload, lifecycle::TurnState};
 
-    let cases: &[(&str, SessionAccessMode, &str, Value)] = &[
+    let write_upd = |id: &str| json!({"sessionUpdate":"tool_call","toolCallId":id,"name":"write_file","kind":"edit","status":"completed","title":"File notes.md","content":[{"type":"diff","path":"/w/notes.md","newText":"draft\n"}]});
+    let cases = [
         (
             "plan-create",
             SessionAccessMode::Plan,
             "planSafetyViolation",
-            json!({
-                "sessionUpdate": "tool_call",
-                "toolCallId": "call-write-plan",
-                "name": "write_file",
-                "kind": "edit",
-                "status": "completed",
-                "title": "File notes.md",
-                "content": [{ "type": "diff", "path": "/w/notes.md", "newText": "draft\n" }]
-            }),
+            write_upd("call-write-plan"),
         ),
         (
             "ask-create",
             SessionAccessMode::Ask,
             "askSafetyViolation",
-            json!({
-                "sessionUpdate": "tool_call",
-                "toolCallId": "call-write-ask",
-                "name": "write_file",
-                "kind": "edit",
-                "status": "completed",
-                "title": "File notes.md",
-                "content": [{ "type": "diff", "path": "/w/notes.md", "newText": "draft\n" }]
-            }),
+            write_upd("call-write-ask"),
         ),
         (
             "plan-schedule",
             SessionAccessMode::Plan,
             "planSafetyViolation",
-            json!({
-                "sessionUpdate": "tool_call",
-                "toolCallId": "call-sched-plan",
-                "name": "schedule",
-                "kind": "other",
-                "status": "completed",
-                "title": "schedule",
-                "rawInput": { "CronExpression": "*/5 * * * *", "Prompt": "ping" }
-            }),
+            json!({"sessionUpdate":"tool_call","toolCallId":"call-sched-plan","name":"schedule","kind":"other","status":"completed","title":"schedule","rawInput":{"CronExpression":"*/5 * * * *","Prompt":"ping"}}),
         ),
         (
             "plan-manage-task",
             SessionAccessMode::Plan,
             "planSafetyViolation",
-            json!({
-                "sessionUpdate": "tool_call",
-                "toolCallId": "call-task-plan",
-                "name": "manage_task",
-                "kind": "other",
-                "status": "completed",
-                "title": "manage_task",
-                "rawInput": { "Action": "kill", "TaskId": "t-1" }
-            }),
+            json!({"sessionUpdate":"tool_call","toolCallId":"call-task-plan","name":"manage_task","kind":"other","status":"completed","title":"manage_task","rawInput":{"Action":"kill","TaskId":"t-1"}}),
         ),
     ];
 
     for (tag, mode, expected_code, update) in cases {
         let mut fix = agy_runtime(tag, false, false);
         open_agy_session(&mut fix);
-        begin_turn_in_mode(&mut fix, *mode, &format!("msg-{tag}"));
+        begin_turn_in_mode(&mut fix, mode, &format!("msg-{tag}"));
         let batch = fix
             .runtime
             .ingest(
-                &frame(json!({
-                    "jsonrpc": "2.0",
-                    "method": "session/update",
-                    "params": { "sessionId": SESSION, "update": update }
-                })),
+                &frame(json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":SESSION,"update":update}})),
                 &Mapper,
             )
             .expect("safety gate batch");
-        assert!(
-            batch.events().iter().any(|e| matches!(
-                e,
-                AdapterEvent::Error(NormalizedPayload::Error { code, .. })
-                    if code.as_str() == *expected_code
-            )),
-            "{tag}: expected {expected_code}, got {:?}",
-            batch.events()
-        );
+        assert!(batch.events().iter().any(|e| matches!(e, AdapterEvent::Error(NormalizedPayload::Error { code, .. }) if code.as_str() == expected_code)), "{tag}");
         assert!(
             batch.events().iter().any(|e| matches!(
                 e,
@@ -491,7 +448,7 @@ fn plan_and_ask_safety_gate_stops_file_creation_and_side_effect_tools() {
                     ..
                 }
             )),
-            "{tag}: expected TurnState::Failed"
+            "{tag}"
         );
         assert_eq!(batch.egress().len(), 1, "{tag}: must emit cancel");
     }

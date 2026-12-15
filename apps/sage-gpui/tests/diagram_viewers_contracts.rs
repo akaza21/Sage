@@ -100,40 +100,30 @@ fn svg_and_mermaid_sanitization_blocks_unsafe_payloads_and_ascii_diagrams() {
 #[test]
 fn zoom_pan_state_clamps_zoom_and_pan_and_resets_cleanly() {
     let mut vp = ZoomPanState::fit();
-    assert!(vp.fit_mode);
-    assert_eq!(vp.zoom_percent(), 100);
-
+    assert!(vp.fit_mode && vp.zoom_percent() == 100);
     for _ in 0..30 {
         vp.zoom_in();
     }
-    assert!(!vp.fit_mode);
-    assert_eq!(vp.zoom, MAX_ZOOM);
-    assert_eq!(vp.zoom_percent(), 400);
-
+    assert!(!vp.fit_mode && vp.zoom == MAX_ZOOM && vp.zoom_percent() == 400);
     for _ in 0..30 {
         vp.zoom_out();
     }
-    assert_eq!(vp.zoom, MIN_ZOOM);
-    assert_eq!(vp.zoom_percent(), 25);
-
+    assert!(vp.zoom == MIN_ZOOM && vp.zoom_percent() == 25);
     vp.reset_to_100();
-    assert!(!vp.fit_mode);
-    assert_eq!(vp.zoom_percent(), 100);
-
+    assert!(!vp.fit_mode && vp.zoom_percent() == 100);
     vp.apply_wheel_zoom(2.0);
     assert!(vp.zoom > 1.0 && vp.zoom <= MAX_ZOOM);
-
     vp.set_zoom(2.0);
     vp.begin_drag(100.0, 100.0);
     vp.update_drag(5000.0, -5000.0, 600.0, 400.0, 500.0, 300.0);
-    assert!(vp.pan_x.is_finite() && vp.pan_y.is_finite());
-    assert!(vp.pan_x <= 500.0 && vp.pan_y >= -400.0);
+    assert!(
+        vp.pan_x.is_finite() && vp.pan_y.is_finite() && vp.pan_x <= 500.0 && vp.pan_y >= -400.0
+    );
     vp.end_drag();
-    assert!(!vp.dragging);
-
     vp.reset_fit();
-    assert!(vp.fit_mode);
-    assert_eq!((vp.pan_x, vp.pan_y, vp.zoom_percent()), (0.0, 0.0, 100));
+    assert!(
+        !vp.dragging && vp.fit_mode && (vp.pan_x, vp.pan_y, vp.zoom_percent()) == (0.0, 0.0, 100)
+    );
 }
 
 #[test]
@@ -251,34 +241,44 @@ fn send_http(addr: &str, raw_req: &str) -> String {
     resp
 }
 
-#[test]
-fn html_artifact_sandbox_blocks_forms_navigation_popups_outbound_and_webrtc() {
-    // 1. Meta refresh neutralization + CSP injection inside <head ...>.
+#[gpui::test]
+fn html_artifact_sandbox_blocks_forms_navigation_popups_outbound_and_webrtc(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::AppContext as _;
+    use std::net::{SocketAddr, TcpListener};
+    use std::time::Duration;
+
+    // 1. Meta refresh neutralization + CSP injection + iframe/object stripping.
     let raw = r#"<html><head lang="en"><meta http-equiv="refresh" content="0;url=https://evil.example"></head><body><form action="https://evil.example" method="post"></form></body></html>"#;
     let doc = inject_sandbox_csp(raw);
-    assert!(!doc.to_ascii_lowercase().contains("http-equiv=\"refresh\""));
-    assert!(doc.contains("form-action 'none'"));
+    assert!(
+        !doc.to_ascii_lowercase().contains("http-equiv=\"refresh\"")
+            && doc.contains("form-action 'none'")
+    );
+    let stripped = inject_sandbox_csp(
+        "<html><body><iframe src='about:blank'></iframe><object data='x'></object><p>ok</p></body></html>",
+    );
+    assert!(
+        !stripped.to_ascii_lowercase().contains("<iframe")
+            && !stripped.to_ascii_lowercase().contains("<object")
+    );
 
     // 2. Real EphemeralHtmlServer enforces GET-only, unguessable path, per-session token, and non-cross-site.
     let srv = EphemeralHtmlServer::start(doc).expect("start ephemeral server");
     let parsed = url::Url::parse(&srv.url).expect("parse server url");
-    let addr = format!(
-        "{}:{}",
-        parsed.host_str().expect("host"),
-        parsed.port().expect("port")
-    );
-    let path = parsed.path();
-    let tok = &srv.auth_token;
-
+    let addr = format!("{}:{}", parsed.host_str().unwrap(), parsed.port().unwrap());
+    let (path, tok) = (parsed.path(), &srv.auth_token);
     let ok = send_http(
         &addr,
         &format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\n{ARTIFACT_TOKEN_HEADER}: {tok}\r\n\r\n"),
     );
-    assert!(ok.starts_with("HTTP/1.1 200 OK"), "got: {ok}");
-    assert!(ok.contains("sandbox allow-scripts;"));
-    assert!(ok.contains("Cross-Origin-Resource-Policy: same-origin"));
-
-    for (req, expected_status) in [
+    assert!(
+        ok.starts_with("HTTP/1.1 200 OK")
+            && ok.contains("sandbox allow-scripts;")
+            && ok.contains("Cross-Origin-Resource-Policy: same-origin")
+    );
+    for (req, status) in [
         (
             format!(
                 "POST {path} HTTP/1.1\r\nHost: {addr}\r\n{ARTIFACT_TOKEN_HEADER}: {tok}\r\n\r\n"
@@ -302,158 +302,128 @@ fn html_artifact_sandbox_blocks_forms_navigation_popups_outbound_and_webrtc() {
             "HTTP/1.1 404",
         ),
     ] {
-        let resp = send_http(&addr, &req);
         assert!(
-            resp.starts_with(expected_status),
-            "expected {expected_status}, got {resp}"
+            send_http(&addr, &req).starts_with(status),
+            "expected {status}"
         );
     }
 
-    // 3. CDP Fetch.requestPaused gate allows only exact GET and blocks POST/foreign/other-port routes.
+    // 3. Y1 network boundary + CDP Fetch.requestPaused gate: dead proxy (127.0.0.1:9) refuses TCP,
+    //    real local listener receives 0 accepts, and IP literal / loopback / ::1 / hostnames are blocked.
+    let probe = TcpListener::bind("127.0.0.1:0").expect("bind loopback probe");
+    probe.set_nonblocking(true).expect("nonblocking probe");
+    let probe_port = probe.local_addr().unwrap().port();
+    assert!(
+        TcpStream::connect_timeout(
+            &"127.0.0.1:9".parse::<SocketAddr>().unwrap(),
+            Duration::from_millis(150)
+        )
+        .is_err()
+    );
+
     let cfg = ArtifactSandboxConfig {
         allowed_url: srv.url.clone(),
         auth_token: srv.auth_token.clone(),
     };
+    let mode = BrowserPaneMode::ArtifactSandbox(cfg.clone());
+    assert!(mode.allows_navigation_to(&srv.url));
     for (method, req_url, expected_cmd) in [
-        ("GET", srv.url.as_str(), "Fetch.continueRequest"),
-        ("POST", srv.url.as_str(), "Fetch.failRequest"),
-        ("GET", "https://evil.example/exfil", "Fetch.failRequest"),
-        ("GET", "http://127.0.0.1:9999/other", "Fetch.failRequest"),
+        ("GET", srv.url.clone(), "Fetch.continueRequest"),
+        ("POST", srv.url.clone(), "Fetch.failRequest"),
+        (
+            "GET",
+            "http://192.0.2.1:3478/turn".to_owned(),
+            "Fetch.failRequest",
+        ),
+        (
+            "GET",
+            format!("http://127.0.0.1:{probe_port}/exfil"),
+            "Fetch.failRequest",
+        ),
+        (
+            "GET",
+            format!("http://[::1]:{probe_port}/exfil"),
+            "Fetch.failRequest",
+        ),
+        (
+            "GET",
+            "https://evil.example/exfil".to_owned(),
+            "Fetch.failRequest",
+        ),
     ] {
-        let evt = json!({
-            "method": "Fetch.requestPaused",
-            "params": { "requestId": "req-1", "request": { "url": req_url, "method": method } }
-        });
-        let (cmd, _) = sandbox_fetch_command(&cfg, &evt).expect("fetch decision");
-        assert_eq!(cmd, expected_cmd, "{method} {req_url}");
+        if expected_cmd == "Fetch.failRequest" && method == "GET" {
+            assert!(
+                !mode.allows_navigation_to(&req_url),
+                "nav must block {req_url}"
+            );
+        }
+        let evt = json!({"method":"Fetch.requestPaused","params":{"requestId":"r1","request":{"url":req_url,"method":method}}});
+        assert_eq!(
+            sandbox_fetch_command(&cfg, &evt).map(|(c, _)| c),
+            Some(expected_cmd),
+            "{method} {req_url}"
+        );
     }
 
-    // 4. X2: restore all engine-level containment launch-flag asserts (UDP off, dead proxy,
-    // loopback proxy bypass for preview port only, DNS blackhole, Prerender2 disabled).
+    // 4. X2 engine-level containment launch-flag asserts.
     let std_args = build_chromium_launch_args_for_mode(Path::new("/tmp/p"), 800, 600, None);
     let sb_args =
         build_chromium_launch_args_for_mode(Path::new("/tmp/p"), 800, 600, Some(&srv.url));
-    for forbidden_in_std in [
+    for pref in [
         "--force-webrtc-ip-handling-policy=",
         "--proxy-server=",
         "--proxy-bypass-list=",
         "--host-resolver-rules=",
     ] {
         assert!(
-            !std_args.iter().any(|a| a.starts_with(forbidden_in_std)),
-            "standard preview must not carry {forbidden_in_std}"
+            !std_args.iter().any(|a| a.starts_with(pref)),
+            "std must not carry {pref}"
         );
     }
-    for required_in_sb in [
+    for req in [
         "--force-webrtc-ip-handling-policy=disable_non_proxied_udp".to_owned(),
         "--proxy-server=http://127.0.0.1:9".to_owned(),
         format!("--proxy-bypass-list=<-loopback>;{addr}"),
         "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1".to_owned(),
     ] {
-        assert!(
-            sb_args.iter().any(|a| a == &required_in_sb),
-            "sandbox preview missing {required_in_sb}"
-        );
+        assert!(sb_args.iter().any(|a| a == &req), "sandbox missing {req}");
     }
     assert!(
         sb_args
             .iter()
-            .any(|a| a.starts_with("--disable-features=") && a.contains("Prerender2")),
-        "sandbox preview must disable Prerender2"
+            .any(|a| a.starts_with("--disable-features=") && a.contains("Prerender2"))
     );
-    let stripped = inject_sandbox_csp(
-        "<html><body><iframe src='about:blank'></iframe><object data='x'></object><p>ok</p></body></html>",
-    );
-    assert!(
-        !stripped.to_ascii_lowercase().contains("<iframe")
-            && !stripped.to_ascii_lowercase().contains("<object")
-    );
-    let mode = BrowserPaneMode::ArtifactSandbox(cfg);
-    assert!(
-        mode.allows_navigation_to(&srv.url) && !mode.allows_navigation_to("https://evil.example/")
-    );
-}
 
-#[gpui::test]
-fn artifact_sandbox_browser_pane_blocks_external_nav(cx: &mut gpui::TestAppContext) {
-    use gpui::AppContext as _;
-    use std::net::{SocketAddr, TcpListener, TcpStream};
-    use std::time::Duration;
-
+    // 5. Real BrowserPane sandbox rejects external navigation and leaves probe listener at 0 accepts.
     cx.background_executor.allow_parking();
     cx.update(gpui_component::init);
     let root = std::env::temp_dir().join(format!("sage-html-sb-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&root).unwrap();
-    let runtime =
-        sage_gpui::runtime::BackendRuntime::open_in(root.join("profile")).expect("open runtime");
+    let runtime = sage_gpui::runtime::BackendRuntime::open_in(root.join("profile")).unwrap();
     let state = cx.new(|_| sage_gpui::state::WorkbenchState::new(runtime));
-
-    // Y1 (final scope cut): direct contract tests of the network boundary — dead discard proxy
-    // (127.0.0.1:9) refuses connections, and the sandbox fetch/navigation gate blocks IP literal,
-    // IPv4 loopback on other ports, IPv6 loopback (::1), and external hostnames while keeping a
-    // real local TCP listener's accept count at 0.
-    let probe = TcpListener::bind("127.0.0.1:0").expect("bind loopback probe");
-    probe.set_nonblocking(true).expect("nonblocking probe");
-    let probe_port = probe.local_addr().unwrap().port();
-    let dead_proxy: SocketAddr = "127.0.0.1:9".parse().unwrap();
-    assert!(
-        TcpStream::connect_timeout(&dead_proxy, Duration::from_millis(150)).is_err(),
-        "Y1: dead discard proxy 127.0.0.1:9 must refuse TCP connections"
-    );
-
-    let srv =
-        EphemeralHtmlServer::start(inject_sandbox_csp("<p>ok</p>")).expect("start html server");
-    let cfg = ArtifactSandboxConfig {
-        allowed_url: srv.url.clone(),
-        auth_token: srv.auth_token.clone(),
-    };
-    let mode = BrowserPaneMode::ArtifactSandbox(cfg.clone());
-    for blocked in [
-        "http://192.0.2.1:3478/turn".to_owned(),
-        format!("http://127.0.0.1:{probe_port}/exfil"),
-        format!("http://[::1]:{probe_port}/exfil"),
-        "https://evil.example/exfil".to_owned(),
-    ] {
-        assert!(
-            !mode.allows_navigation_to(&blocked),
-            "Y1: sandbox navigation must block {blocked}"
-        );
-        let evt = serde_json::json!({
-            "method": "Fetch.requestPaused",
-            "params": { "requestId": "r1", "request": { "url": blocked, "method": "GET" } }
-        });
-        assert_eq!(
-            sandbox_fetch_command(&cfg, &evt).map(|(c, _)| c),
-            Some("Fetch.failRequest"),
-            "Y1: sandbox fetch gate must refuse {blocked}"
-        );
-    }
-
-    let (pane, vcx) = cx.add_window_view(|window, cx| {
+    let (pane, vcx) = cx.add_window_view(|w, cx| {
         sage_gpui::browser::BrowserPane::new_artifact_sandbox(
             state.clone(),
             srv.url.clone(),
             srv.auth_token.clone(),
-            window,
+            w,
             cx,
         )
     });
     pane.read_with(vcx, |p, _| assert!(p.is_artifact_sandbox()));
     vcx.update(|w, cx| {
         pane.update(cx, |p, cx| {
-            p.load_url("https://evil.example/exfil".to_owned(), w, cx);
-        });
+            p.load_url("https://evil.example/exfil".into(), w, cx)
+        })
     });
     vcx.run_until_parked();
-    assert!(state.read_with(vcx, |s, _| {
-        s.toasts.iter().any(|t| {
-            t.message
-                .contains("Navigation blocked in sandboxed preview")
-        })
-    }));
+    assert!(state.read_with(vcx, |s, _| s.toasts.iter().any(|t| {
+        t.message
+            .contains("Navigation blocked in sandboxed preview")
+    })));
     assert!(
         probe.accept().is_err(),
-        "Y1: local loopback listener must receive 0 connections"
+        "Y1: local listener must receive 0 connections"
     );
     drop(srv);
     let _ = std::fs::remove_dir_all(&root);
@@ -594,11 +564,7 @@ fn diagram_cache_renders_six_large_diagrams_within_budget_and_recovers_after_evi
         "T7: visible diagram 1 must stay Deferred while visible diagram 0 holds the frame budget"
     );
 
-    // 4. T3 + U6-L3 + W23 Live P3: Render a real WorkbenchView with Lightbox open + hi-res image.
-    //    Verify: (a) blur while our save-dialog guard is active keeps Lightbox open,
-    //    (b) Lightbox "…" menu opens and Escape dismisses menu first then Lightbox (dropping hi-res),
-    //    (c) blur without a dialog guard (Alt-Tab) closes Lightbox,
-    //    (d) save-extension helper appends .png/.svg when missing.
+    // 4. T3 + U6-L3 + W23 Live P3 + L1: Real WorkbenchView with Lightbox open + hi-res image.
     for (raw, ext, want) in [
         ("flowchart", "png", "flowchart.png"),
         ("flowchart.", "svg", "flowchart.svg"),
@@ -609,24 +575,15 @@ fn diagram_cache_renders_six_large_diagrams_within_budget_and_recovers_after_evi
             std::path::PathBuf::from(want)
         );
     }
-
     cx.background_executor.allow_parking();
     cx.update(gpui_component::init);
     cx.update(sage_gpui::shell::register_keybindings);
     let root = std::env::temp_dir().join(format!("sage-lb-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&root).unwrap();
-    let runtime =
-        sage_gpui::runtime::BackendRuntime::open_in(root.join("profile")).expect("open runtime");
+    let runtime = sage_gpui::runtime::BackendRuntime::open_in(root.join("profile")).unwrap();
     let state = cx.new(|_| sage_gpui::state::WorkbenchState::new(runtime));
     let hi_res = cx.read(|cx| {
-        sage_gpui::mermaid::rasterize_diagram_for_lightbox(
-            &sources[0],
-            false,
-            true,
-            2.0,
-            &cx.svg_renderer(),
-        )
-        .expect("hi-res lightbox raster")
+        rasterize_diagram_for_lightbox(&sources[0], false, true, 2.0, &cx.svg_renderer()).unwrap()
     });
     let hi_res_weak = std::sync::Arc::downgrade(&hi_res);
     let lb_item = sage_gpui::state::LightboxImageItem {
@@ -638,100 +595,68 @@ fn diagram_cache_renders_six_large_diagrams_within_budget_and_recovers_after_evi
         render_image: Some(rendered[0].render_image.clone()),
         diagram_source: Some((sources[0].clone(), false)),
     };
+    let lb_key = (0, sources[0].clone(), true, 0, 1088, 704, true, 0);
     state.update(cx, |s, cx| {
         s.open_lightbox(vec![lb_item.clone()], 0, cx);
-        let key = (0, sources[0].clone(), true, 0, 1088, 704, true, 0);
-        // L1: inject oversized wide (1600x700) intrinsic dimensions to lock Fit + zoom paint.
-        s.set_lightbox_hi_res(key, 0, hi_res, (1600.0, 700.0), cx);
+        s.set_lightbox_hi_res(lb_key.clone(), 0, hi_res, (1600.0, 700.0), cx);
     });
-    let state_for_win = state.clone();
-    let (_wb, vcx) = cx.add_window_view(move |window, cx| {
-        sage_gpui::shell::WorkbenchView::new(state_for_win, window, cx)
-    });
-    vcx.update(|w, cx| w.draw(cx).clear(cx));
-    vcx.run_until_parked();
-    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    let st_win = state.clone();
+    let (_wb, vcx) =
+        cx.add_window_view(move |w, cx| sage_gpui::shell::WorkbenchView::new(st_win, w, cx));
+    let step = |vcx: &mut gpui::VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+    };
+    step(vcx);
+    step(vcx);
 
-    // L1: Lightbox image must paint at non-zero bounds on first open (Fit) and after zoom-in,
-    // for both wide (1600x700) and tall (700x1400) oversized diagrams.
-    let fit_wide_bounds = vcx
-        .debug_bounds("lb-stage-img")
-        .expect("L1: lightbox Fit image must paint on first open for wide diagram");
-    assert!(
-        f32::from(fit_wide_bounds.size.width) >= 200.0
-            && f32::from(fit_wide_bounds.size.height) >= 80.0,
-        "L1: wide diagram in Fit collapsed to {:?}",
-        fit_wide_bounds.size
-    );
+    // L1: Wide (1600x700) Fit paints non-empty, zoom-in grows lb-stage-img.
+    let fit_wide = vcx.debug_bounds("lb-stage-img").expect("L1 wide Fit");
+    assert!(f32::from(fit_wide.size.width) >= 200.0 && f32::from(fit_wide.size.height) >= 80.0);
     vcx.simulate_event(gpui::ScrollEvent {
-        position: fit_wide_bounds.center(),
+        position: fit_wide.center(),
         delta: gpui::ScrollDelta::Lines(gpui::point(0.0, 2.0)),
         modifiers: gpui::Modifiers::control(),
         touch_phase: gpui::TouchPhase::Moved,
         ..Default::default()
     });
-    vcx.run_until_parked();
-    vcx.update(|w, cx| w.draw(cx).clear(cx));
-    let zoomed_bounds = vcx
-        .debug_bounds("lb-stage-img")
-        .expect("L1: lightbox image must still paint after zoom-in");
-    assert!(
-        f32::from(zoomed_bounds.size.width) > f32::from(fit_wide_bounds.size.width),
-        "L1: zoom-in must grow lb-stage-img ({:?} vs fit {:?})",
-        zoomed_bounds.size,
-        fit_wide_bounds.size
-    );
+    step(vcx);
+    let zoomed = vcx.debug_bounds("lb-stage-img").expect("L1 zoom-in");
+    assert!(f32::from(zoomed.size.width) > f32::from(fit_wide.size.width));
 
     // (a) Native save-dialog blur guard keeps Lightbox open.
     {
         let _dialog = sage_gpui::native_dialog::acquire_native_dialog_guard();
         vcx.update(|_, cx| sage_gpui::shell::handle_window_blur(&state, cx));
-        assert!(
-            state.read_with(vcx, |s, _| s.lightbox.is_some()),
-            "T3: lightbox must stay open when blur comes from our own save dialog"
-        );
+        assert!(state.read_with(vcx, |s, _| s.lightbox.is_some()));
     }
-
-    // (b) Open Lightbox "…" menu via real button click -> Escape closes menu first, 2nd closes lightbox.
-    let more_bounds = vcx
-        .debug_bounds("lb-more")
-        .expect("U6-L3: Lightbox '...' trigger must be rendered");
-    vcx.simulate_click(more_bounds.center(), gpui::Modifiers::none());
-    vcx.run_until_parked();
-    vcx.update(|w, cx| w.draw(cx).clear(cx));
-    assert!(
-        vcx.debug_bounds("lb-more-menu").is_some(),
-        "U6-L3: clicking lb-more must render the shared diagram actions menu"
-    );
+    // (b) Lightbox "…" menu -> 1st Escape closes menu, 2nd closes Lightbox + drops hi-res.
+    let more = vcx.debug_bounds("lb-more").expect("lb-more");
+    vcx.simulate_click(more.center(), gpui::Modifiers::none());
+    step(vcx);
+    assert!(vcx.debug_bounds("lb-more-menu").is_some());
     vcx.simulate_keystrokes("escape");
-    vcx.run_until_parked();
-    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    step(vcx);
     assert!(
         vcx.debug_bounds("lb-more-menu").is_none()
-            && state.read_with(vcx, |s, _| s.lightbox.is_some()),
-        "U6-L3: first Escape must close lb-more-menu while keeping Lightbox open"
+            && state.read_with(vcx, |s, _| s.lightbox.is_some())
     );
     vcx.simulate_keystrokes("escape");
     vcx.run_until_parked();
-    assert!(
-        state.read_with(vcx, |s, _| s.lightbox.is_none()),
-        "T3: second Escape must close Lightbox"
-    );
-    assert!(
-        hi_res_weak.upgrade().is_none(),
-        "T-1: closing lightbox must drop the hi-res diagram image"
-    );
+    assert!(state.read_with(vcx, |s, _| s.lightbox.is_none()) && hi_res_weak.upgrade().is_none());
 
-    // (c) Tall (700x1400) diagram also paints non-empty in Fit; Alt-Tab blur closes Lightbox.
-    let tall_item = sage_gpui::state::LightboxImageItem {
-        label: "TallFlow".into(),
-        ..lb_item
-    };
+    // (c) Tall (700x1400) paints in Fit; Alt-Tab blur without dialog guard closes Lightbox.
     state.update(vcx, |s, cx| {
-        s.open_lightbox(vec![tall_item], 0, cx);
-        let key = (0, sources[0].clone(), true, 0, 1088, 704, true, 0);
+        s.open_lightbox(
+            vec![sage_gpui::state::LightboxImageItem {
+                label: "TallFlow".into(),
+                ..lb_item
+            }],
+            0,
+            cx,
+        );
         s.set_lightbox_hi_res(
-            key,
+            lb_key,
             0,
             rendered[0].render_image.clone(),
             (700.0, 1400.0),
@@ -739,19 +664,10 @@ fn diagram_cache_renders_six_large_diagrams_within_budget_and_recovers_after_evi
         );
     });
     vcx.update(|w, cx| w.draw(cx).clear(cx));
-    let fit_tall = vcx
-        .debug_bounds("lb-stage-img")
-        .expect("L1: tall diagram must paint in Fit");
-    assert!(
-        f32::from(fit_tall.size.width) >= 100.0 && f32::from(fit_tall.size.height) >= 200.0,
-        "L1: tall diagram in Fit collapsed to {:?}",
-        fit_tall.size
-    );
+    let fit_tall = vcx.debug_bounds("lb-stage-img").expect("L1 tall Fit");
+    assert!(f32::from(fit_tall.size.width) >= 100.0 && f32::from(fit_tall.size.height) >= 200.0);
     vcx.update(|_, cx| sage_gpui::shell::handle_window_blur(&state, cx));
-    assert!(
-        state.read_with(vcx, |s, _| s.lightbox.is_none()),
-        "T3: Alt-Tab window blur without an active Sage dialog must close Lightbox"
-    );
+    assert!(state.read_with(vcx, |s, _| s.lightbox.is_none()));
 
     // L2: axis_locked_hscroll (used by code blocks, CSV, diffs) keeps vertical wheel on the
     // outer transcript and pans sideways only on Shift+Wheel or horizontal trackpad gestures.
@@ -791,61 +707,61 @@ fn diagram_cache_renders_six_large_diagrams_within_budget_and_recovers_after_evi
                 )
         }
     }
+    let wheel = |hcx: &mut gpui::VisualTestContext,
+                 pos: gpui::Point<gpui::Pixels>,
+                 dx: f32,
+                 dy: f32,
+                 modifiers: gpui::Modifiers| {
+        hcx.simulate_event(gpui::ScrollEvent {
+            position: pos,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(dx), gpui::px(dy))),
+            modifiers,
+            touch_phase: gpui::TouchPhase::Moved,
+            ..Default::default()
+        });
+        hcx.update(|w, cx| w.draw(cx).clear(cx));
+    };
     let v_h = gpui::ScrollHandle::new();
     let v_clone = v_h.clone();
     let (_host, hcx) = cx.add_window_view(move |_, _| HScrollHost { v: v_clone });
     hcx.update(|w, cx| w.draw(cx).clear(cx));
     let x0 = f32::from(hcx.debug_bounds("l2-wide").expect("l2-wide").origin.x);
-    let pt = gpui::point(gpui::px(120.0), gpui::px(60.0));
-    hcx.simulate_event(gpui::ScrollEvent {
-        position: pt,
-        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.0), gpui::px(-40.0))),
-        modifiers: gpui::Modifiers::none(),
-        touch_phase: gpui::TouchPhase::Moved,
-        ..Default::default()
-    });
-    hcx.update(|w, cx| w.draw(cx).clear(cx));
-    let after_vert_b = hcx.debug_bounds("l2-wide").expect("l2-wide");
-    let x_after_vert = f32::from(after_vert_b.origin.x);
+    wheel(
+        hcx,
+        gpui::point(gpui::px(120.0), gpui::px(60.0)),
+        0.0,
+        -40.0,
+        gpui::Modifiers::none(),
+    );
+    let after_vert = hcx.debug_bounds("l2-wide").expect("l2-wide");
+    let x_vert = f32::from(after_vert.origin.x);
     assert!(
-        (x_after_vert - x0).abs() < 0.5 && f32::from(v_h.offset().y) < -10.0,
-        "L2: vertical wheel must scroll parent vertically ({:?}) and NOT pan child sideways ({x_after_vert} vs {x0})",
-        v_h.offset()
+        (x_vert - x0).abs() < 0.5 && f32::from(v_h.offset().y) < -10.0,
+        "L2 vertical"
     );
-    let pt_horiz = gpui::point(gpui::px(120.0), after_vert_b.bottom() - gpui::px(20.0));
-    hcx.simulate_event(gpui::ScrollEvent {
-        position: pt_horiz,
-        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(-80.0), gpui::px(0.0))),
-        modifiers: gpui::Modifiers::none(),
-        touch_phase: gpui::TouchPhase::Moved,
-        ..Default::default()
-    });
-    hcx.update(|w, cx| w.draw(cx).clear(cx));
-    let after_horiz_b = hcx.debug_bounds("l2-wide").expect("l2-wide");
-    let x_after_horiz = f32::from(after_horiz_b.origin.x);
-    assert!(
-        x_after_horiz < x0 - 10.0,
-        "L2: horizontal gesture must scroll sideways ({x_after_horiz} vs {x0})"
+    wheel(
+        hcx,
+        gpui::point(gpui::px(120.0), after_vert.bottom() - gpui::px(20.0)),
+        -80.0,
+        0.0,
+        gpui::Modifiers::none(),
     );
-    let pt_shift = gpui::point(
-        gpui::px(120.0),
-        (after_horiz_b.bottom() - gpui::px(10.0)).max(gpui::px(4.0)),
-    );
+    let after_horiz = hcx.debug_bounds("l2-wide").expect("l2-wide");
+    let x_horiz = f32::from(after_horiz.origin.x);
+    assert!(x_horiz < x0 - 10.0, "L2 horizontal gesture");
     let v_before_shift = v_h.offset().y;
-    hcx.simulate_event(gpui::ScrollEvent {
-        position: pt_shift,
-        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.0), gpui::px(-80.0))),
-        modifiers: gpui::Modifiers::shift(),
-        touch_phase: gpui::TouchPhase::Moved,
-        ..Default::default()
-    });
-    hcx.update(|w, cx| w.draw(cx).clear(cx));
-    let x_after_shift = f32::from(hcx.debug_bounds("l2-wide").expect("l2-wide").origin.x);
+    let y_shift = (after_horiz.bottom() - gpui::px(10.0)).max(gpui::px(4.0));
+    wheel(
+        hcx,
+        gpui::point(gpui::px(120.0), y_shift),
+        0.0,
+        -80.0,
+        gpui::Modifiers::shift(),
+    );
+    let x_shift = f32::from(hcx.debug_bounds("l2-wide").expect("l2-wide").origin.x);
     assert!(
-        x_after_shift < x_after_horiz - 10.0 && v_h.offset().y == v_before_shift,
-        "L2: Shift+wheel must scroll sideways without scrolling parent ({x_after_shift} vs {x_after_horiz}; v_y {:?} -> {:?})",
-        v_before_shift,
-        v_h.offset().y
+        x_shift < x_horiz - 10.0 && v_h.offset().y == v_before_shift,
+        "L2 Shift+wheel"
     );
     let _ = std::fs::remove_dir_all(&root);
 }

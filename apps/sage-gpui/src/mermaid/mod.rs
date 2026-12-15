@@ -33,11 +33,10 @@ pub(crate) use canvas_menu::{
 pub use card::{
     CachedDiagram, DiagramCache, DiagramCacheKey, DiagramEntryState, DiagramRasterSpec,
     MAX_CACHE_BYTES, diagram_cache_bytes, make_diagram_cache_key, rasterize_diagram_for_inline,
-    rasterize_diagram_for_lightbox, rasterize_diagram_for_lightbox_view,
 };
 pub use export::{
     encode_bgra_png, export_diagram_png, export_diagram_png_from_source, export_diagram_svg,
-    prepare_export_svg,
+    prepare_export_svg, rasterize_diagram_for_lightbox, rasterize_diagram_for_lightbox_view,
 };
 pub use markdown::{
     SegmentedFindCtx, has_mermaid_blocks, may_contain_diagram, render_markdown_with_mermaid,

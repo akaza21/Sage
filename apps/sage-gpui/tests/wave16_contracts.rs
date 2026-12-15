@@ -328,26 +328,18 @@ fn w19_sidebar_more_actions_anchoring_and_race_contract(cx: &mut TestAppContext)
     std::fs::create_dir_all(&profile).expect("create temp profile");
     let runtime = BackendRuntime::open_in(profile.clone()).expect("open runtime");
     let state = cx.new(|_| WorkbenchState::new(runtime));
-    let chat_a = AgentRailChat {
-        id: "chat-a".into(),
-        title: "Run the shell command".into(),
+    let rail_chat = |id: &str, title: &str, position: i64, ts: i64| AgentRailChat {
+        id: id.into(),
+        title: title.into(),
         pinned: false,
-        position: 0,
+        position,
         status: None,
-        updated_at: Some(1_700_000_000_000),
+        updated_at: Some(ts),
         finished_at: None,
         last_binding_id: None,
     };
-    let chat_b = AgentRailChat {
-        id: "chat-b".into(),
-        title: "Active chat".into(),
-        pinned: false,
-        position: 1,
-        status: None,
-        updated_at: Some(1_700_000_000_100),
-        finished_at: None,
-        last_binding_id: None,
-    };
+    let chat_a = rail_chat("chat-a", "Run the shell command", 0, 1_700_000_000_000);
+    let chat_b = rail_chat("chat-b", "Active chat", 1, 1_700_000_000_100);
     state.update(cx, |s, cx| {
         s.window_mode = WorkbenchWindowMode::Agent;
         s.sidebar_rail_tab = SidebarRailTab::Home;
@@ -383,20 +375,18 @@ fn w19_sidebar_more_actions_anchoring_and_race_contract(cx: &mut TestAppContext)
         Root::new(view, window, cx)
     });
     let mut vcx = VisualTestContext::from_window(window.into(), cx);
-    let draw = |vcx: &mut VisualTestContext| {
-        vcx.update(|window, cx| window.draw(cx).clear(cx));
-    };
-    let move_to = |vcx: &mut VisualTestContext, pos: gpui::Point<gpui::Pixels>| {
+    let draw = |vcx: &mut VisualTestContext| vcx.update(|w, cx| w.draw(cx).clear(cx));
+    let move_to = |vcx: &mut VisualTestContext, position: gpui::Point<gpui::Pixels>| {
         vcx.simulate_event(gpui::MouseMoveEvent {
-            position: pos,
+            position,
             pressed_button: None,
             modifiers: Modifiers::none(),
         });
         draw(vcx);
     };
-    let press_at = |vcx: &mut VisualTestContext, pos: gpui::Point<gpui::Pixels>| {
+    let press_at = |vcx: &mut VisualTestContext, position: gpui::Point<gpui::Pixels>| {
         vcx.simulate_event(MouseDownEvent {
-            position: pos,
+            position,
             modifiers: Modifiers::none(),
             button: MouseButton::Left,
             click_count: 1,
@@ -404,9 +394,9 @@ fn w19_sidebar_more_actions_anchoring_and_race_contract(cx: &mut TestAppContext)
         });
         draw(vcx);
     };
-    let release_at = |vcx: &mut VisualTestContext, pos: gpui::Point<gpui::Pixels>| {
+    let release_at = |vcx: &mut VisualTestContext, position: gpui::Point<gpui::Pixels>| {
         vcx.simulate_event(MouseUpEvent {
-            position: pos,
+            position,
             modifiers: Modifiers::none(),
             button: MouseButton::Left,
             click_count: 1,

@@ -22,45 +22,47 @@ use serde_json::json;
 const CODEX_FIXTURE: &str = include_str!("fixtures/codex-app-server-turn.jsonl");
 
 struct RepoMapper;
-
 impl ResourceMapper for RepoMapper {
     fn map_existing(&self, abs: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
-        let norm = abs.replace('\\', "/");
-        let rel = norm
+        let rel = abs
+            .replace('\\', "/")
             .strip_prefix("D:/repo/")
+            .map(str::to_owned)
             .ok_or(UnavailableResourceReason::Foreign)?;
         if rel == "obsolete.txt" {
             return Err(UnavailableResourceReason::Missing);
         }
-        SafeResourceRef::new(SageRootId::parse("root-par04").expect("valid root"), rel)
+        SafeResourceRef::new(SageRootId::parse("root-par04").unwrap(), rel)
             .map_err(|_| UnavailableResourceReason::Unsupported)
     }
-
     fn map_missing_display(&self, abs: &str) -> Option<SafeResourceRef> {
         let norm = abs.replace('\\', "/");
-        let rel = norm.strip_prefix("D:/repo/")?;
-        SafeResourceRef::new(SageRootId::parse("root-par04").expect("valid root"), rel).ok()
+        SafeResourceRef::new(
+            SageRootId::parse("root-par04").unwrap(),
+            norm.strip_prefix("D:/repo/")?,
+        )
+        .ok()
     }
 }
 
 fn live_adapter() -> CodexAdapter {
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .expect("clock")
+        .unwrap()
         .as_nanos();
     let dir = std::env::temp_dir().join(format!("sage-par04-{}-{nonce}", std::process::id()));
-    fs::create_dir_all(&dir).expect("temp dir");
+    fs::create_dir_all(&dir).unwrap();
     #[cfg(windows)]
     let exe = {
         let pkg = dir.join("node_modules/@openai/codex");
-        fs::create_dir_all(&pkg).expect("pkg dir");
-        fs::write(pkg.join("package.json"), br#"{"name":"@openai/codex"}"#).expect("pkg json");
+        fs::create_dir_all(&pkg).unwrap();
+        fs::write(pkg.join("package.json"), br#"{"name":"@openai/codex"}"#).unwrap();
         let path = dir.join("codex.cmd");
         sage_test_support::test_executable::write(
             &path,
             format!("@echo off\r\necho codex-cli {PINNED_CODEX_VERSION}\r\n"),
         )
-        .expect("cmd fixture");
+        .unwrap();
         path
     };
     #[cfg(not(windows))]
@@ -71,10 +73,10 @@ fn live_adapter() -> CodexAdapter {
             &path,
             format!("#!/bin/sh\necho codex-cli {PINNED_CODEX_VERSION}\n"),
         )
-        .expect("sh fixture");
-        let mut perms = fs::metadata(&path).expect("meta").permissions();
+        .unwrap();
+        let mut perms = fs::metadata(&path).unwrap().permissions();
         perms.set_mode(0o700);
-        fs::set_permissions(&path, perms).expect("chmod");
+        fs::set_permissions(&path, perms).unwrap();
         path
     };
     let reg = startup_codex_binding_registration();
@@ -85,51 +87,45 @@ fn live_adapter() -> CodexAdapter {
             executable: exe,
             version: None
         }),
-        None,
+        dir.to_str()
     ));
-    let binding = reg.refresh().expect("admitted binding");
+    let binding = reg.refresh().unwrap();
     let _ = fs::remove_dir_all(&dir);
 
     let mut adapter = CodexAdapter::from_admitted_binding(
         &binding,
-        RuntimeEpoch::new(1).expect("epoch"),
-        SageAgentSessionId::parse("par04-session").expect("session"),
+        RuntimeEpoch::new(1).unwrap(),
+        SageAgentSessionId::parse("par04-session").unwrap(),
     );
-    adapter.initialize(1).expect("init req");
-    let init_resp = json!({
-        "id": 1,
-        "result": {
-            "userAgent": format!("sage/{PINNED_CODEX_VERSION} (Windows 10.0; x86_64) unknown"),
-            "codexHome": if cfg!(windows) { r"C:\Users\user\.codex" } else { "/tmp/codex-home" }
-        }
-    });
+    adapter.initialize(1).unwrap();
+    let home = if cfg!(windows) {
+        r"C:\Users\user\.codex"
+    } else {
+        "/tmp/codex-home"
+    };
+    let init = json!({"id":1,"result":{"userAgent":format!("sage/{PINNED_CODEX_VERSION} (Windows 10.0; x86_64) unknown"),"codexHome":home}});
     adapter
-        .ingest(&serde_json::to_vec(&init_resp).unwrap(), &NoResources)
-        .expect("init ok");
+        .ingest(&serde_json::to_vec(&init).unwrap(), &NoResources)
+        .unwrap();
     let root = adapter
-        .project_root(if cfg!(windows) {
-            r"D:\repo".into()
-        } else {
-            "/repo".into()
-        })
-        .expect("root");
-    adapter.start(2, &root, None).expect("start req");
+        .project_root(if cfg!(windows) { r"D:\repo" } else { "/repo" }.into())
+        .unwrap();
+    adapter.start(2, &root, None).unwrap();
     adapter
         .ingest(
             br#"{"id":2,"result":{"thread":{"id":"thread-par04"}}}"#,
             &NoResources,
         )
-        .expect("thread");
-    let prompt = Prompt::new("prompt", "run parity").expect("prompt");
-    let client = RequiredText::new("client", "client-par04").expect("client");
-    adapter.prompt(3, &prompt, &client).expect("prompt req");
-    let started = json!({
-        "method": "turn/started",
-        "params": { "threadId": "thread-par04", "turn": { "id": "turn-par04", "status": "inProgress" } }
-    });
+        .unwrap();
     adapter
-        .ingest(&serde_json::to_vec(&started).unwrap(), &NoResources)
-        .expect("turn started");
+        .prompt(
+            3,
+            &Prompt::new("p", "run parity").unwrap(),
+            &RequiredText::new("c", "client-par04").unwrap(),
+        )
+        .unwrap();
+    let started = br#"{"method":"turn/started","params":{"threadId":"thread-par04","turn":{"id":"turn-par04","status":"inProgress"}}}"#;
+    adapter.ingest(started, &NoResources).unwrap();
     adapter
 }
 
@@ -163,48 +159,29 @@ fn par04_captured_codex_turn_parity_contracts() {
     let mut adapter = live_adapter();
     let mut events = Vec::new();
     for line in CODEX_FIXTURE.lines().filter(|l| !l.trim().is_empty()) {
-        if let IngressDisposition::Events(batch) = adapter
-            .ingest(line.as_bytes(), &RepoMapper)
-            .unwrap_or_else(|err| panic!("ingest failed ({err:?}) on line: {line}"))
+        if let IngressDisposition::Events(batch) =
+            adapter.ingest(line.as_bytes(), &RepoMapper).unwrap()
         {
             events.extend(batch);
         }
     }
 
-    // 1. webSearch[search] has structured sources (>= 5) and no raw JSON in output_summary (Z5).
+    // 1. webSearch[search]: structured sources (>=5), no raw JSON in output_summary (Z5).
     let (ws_cat, ws_exec, ws_out) = completed_tool(&events, "ws_search").expect("ws_search");
-    assert_eq!(ws_cat, ToolCategory::WebSearch);
+    assert_eq!((ws_cat, ws_out), (ToolCategory::WebSearch, None));
     assert!(
-        ws_out.is_none(),
-        "Z5: webSearch with parsed sources must not dump raw JSON into output_summary"
+        matches!(ws_exec.detail.as_deref(), Some(ToolDetail::WebSearch { query, sources }) if query.as_str() == "mermaid flowchart syntax" && sources.as_slice().len() == 5)
     );
-    assert!(matches!(
-        ws_exec.detail.as_deref(),
-        Some(ToolDetail::WebSearch { query, sources })
-            if query.as_str() == "mermaid flowchart syntax" && sources.as_slice().len() == 5
-    ));
 
-    // 2. webSearch[openPage] -> Fetch + ToolDetail::WebFetch.
+    // 2. webSearch[openPage] -> Fetch + WebFetch.
     let (open_cat, open_exec, _) = completed_tool(&events, "ws_open").expect("ws_open");
     assert_eq!(open_cat, ToolCategory::Fetch);
-    assert!(matches!(
-        open_exec.detail.as_deref(),
-        Some(ToolDetail::WebFetch { url, title, .. })
-            if url.as_str() == "https://example.com"
-                && title.as_ref().map(|t| t.as_str()) == Some("Example Domain")
-    ));
+    assert!(
+        matches!(open_exec.detail.as_deref(), Some(ToolDetail::WebFetch { url, title, .. }) if url.as_str() == "https://example.com" && title.as_ref().map(|t| t.as_str()) == Some("Example Domain"))
+    );
 
-    // 3. fileChange(add) -> in-progress started + Create + FileChange detail + FileChangeDiff.
-    assert!(events.iter().any(|ev| matches!(
-        ev,
-        IncomingEvent::Item {
-            id,
-            lifecycle: ItemLifecycle::Started,
-            tool_state: Some(ToolState::InProgress),
-            payload: NormalizedPayload::ToolCall { category: ToolCategory::Create, .. },
-            ..
-        } if id.external_id.as_str().ends_with("fc_add:edit")
-    )));
+    // 3. fileChange(add) -> started InProgress + Create + FileChange detail + FileChangeDiff.
+    assert!(events.iter().any(|ev| matches!(ev, IncomingEvent::Item { id, lifecycle: ItemLifecycle::Started, tool_state: Some(ToolState::InProgress), payload: NormalizedPayload::ToolCall { category: ToolCategory::Create, .. }, .. } if id.external_id.as_str().ends_with("fc_add:edit"))));
     let (add_cat, add_exec, _) = completed_tool(&events, "fc_add:edit").expect("fc_add");
     assert_eq!(add_cat, ToolCategory::Create);
     assert!(matches!(
@@ -216,41 +193,22 @@ fn par04_captured_codex_turn_parity_contracts() {
             ..
         })
     ));
-    assert!(events.iter().any(|ev| matches!(
-        ev,
-        IncomingEvent::Item {
-            id,
-            lifecycle: ItemLifecycle::Completed,
-            payload: NormalizedPayload::FileChangeDiff { operation: FileChangeOperation::Created, .. },
-            ..
-        } if id.external_id.as_str().ends_with("fc_add")
-    )));
+    assert!(events.iter().any(|ev| matches!(ev, IncomingEvent::Item { id, lifecycle: ItemLifecycle::Completed, payload: NormalizedPayload::FileChangeDiff { operation: FileChangeOperation::Created, .. }, .. } if id.external_id.as_str().ends_with("fc_add"))));
 
-    // 4. fileChange(delete) -> Delete.
+    // 4-7. delete, mcpToolCall display_title/read_only, unwrapped PowerShell display_command, explore.
     assert_eq!(
         completed_tool(&events, "fc_del:edit").map(|t| t.0),
         Some(ToolCategory::Delete)
     );
-
-    // 5. mcpToolCall display_title and read_only.
     let (_, mcp_exec, _) = completed_tool(&events, "mcp_1").expect("mcp_1");
-    assert!(matches!(
-        mcp_exec.detail.as_deref(),
-        Some(ToolDetail::Mcp { server, tool, display_title: Some(t), read_only: true })
-            if server.as_str() == "node_repl"
-                && tool.as_str() == "js"
-                && t.as_str() == "Verifying the three sandbox changes without writing files"
-    ));
-
-    // 6. Unwrapped PowerShell display_command == Some("git status").
+    assert!(
+        matches!(mcp_exec.detail.as_deref(), Some(ToolDetail::Mcp { server, tool, display_title: Some(t), read_only: true }) if server.as_str() == "node_repl" && tool.as_str() == "js" && t.as_str() == "Verifying the three sandbox changes without writing files")
+    );
     let (git_cat, git_exec, _) = completed_tool(&events, "exec_git").expect("exec_git");
     assert_eq!(git_cat, ToolCategory::Execute);
-    assert!(matches!(
-        git_exec.detail.as_deref(),
-        Some(ToolDetail::Execute { display_command: Some(c) }) if c.as_str() == "git status"
-    ));
-
-    // 7. Read-only explore classification + child Get-Content.
+    assert!(
+        matches!(git_exec.detail.as_deref(), Some(ToolDetail::Execute { display_command: Some(c) }) if c.as_str() == "git status")
+    );
     for (suffix, want) in [
         ("exec_gci", ToolCategory::List),
         ("exec_search", ToolCategory::Search),
@@ -262,16 +220,9 @@ fn par04_captured_codex_turn_parity_contracts() {
             "{suffix}"
         );
     }
-    assert!(events.iter().any(|ev| matches!(
-        ev,
-        IncomingEvent::ChildLiveItem {
-            item_id,
-            payload: NormalizedPayload::ToolCall { category: ToolCategory::Read, .. },
-            ..
-        } if item_id.as_str() == "exec_child_gc"
-    )));
+    assert!(events.iter().any(|ev| matches!(ev, IncomingEvent::ChildLiveItem { item_id, payload: NormalizedPayload::ToolCall { category: ToolCategory::Read, .. }, .. } if item_id.as_str() == "exec_child_gc")));
 
-    // 8. turn/plan/updated preserves failed / skipped / cancelled states.
+    // 8-10. Plan states, empty-summary reasoning duration, agentMessage phase, subAgentActivity metadata.
     let plan_states: Vec<NormalizedPlanState> = events
         .iter()
         .find_map(|ev| match ev {
@@ -288,48 +239,17 @@ fn par04_captured_codex_turn_parity_contracts() {
             NormalizedPlanState::Completed,
             NormalizedPlanState::Failed,
             NormalizedPlanState::Skipped,
-            NormalizedPlanState::Skipped,
+            NormalizedPlanState::Skipped
         ]
     );
-
-    // 9. Empty-summary reasoning stub preserves duration_ms == 1080.
-    assert!(events.iter().any(|ev| matches!(
-        ev,
-        IncomingEvent::Item {
-            id,
-            lifecycle: ItemLifecycle::Completed,
-            payload: NormalizedPayload::ThoughtSummary { summary, duration_ms: Some(1080), .. },
-            ..
-        } if id.external_id.as_str().ends_with("rs_1") && summary.as_str().is_empty()
-    )));
-
-    // 10. agentMessage phase + subAgentActivity model/effort/operation.
+    assert!(events.iter().any(|ev| matches!(ev, IncomingEvent::Item { id, lifecycle: ItemLifecycle::Completed, payload: NormalizedPayload::ThoughtSummary { summary, duration_ms: Some(1080), .. }, .. } if id.external_id.as_str().ends_with("rs_1") && summary.as_str().is_empty())));
     for (suffix, want) in [
         ("msg_commentary", Some(TextPhase::Commentary)),
         ("msg_final", Some(TextPhase::FinalAnswer)),
     ] {
-        assert!(events.iter().any(|ev| matches!(
-            ev,
-            IncomingEvent::Item {
-                id,
-                lifecycle: ItemLifecycle::Completed,
-                payload: NormalizedPayload::Text { phase, .. },
-                ..
-            } if id.external_id.as_str().ends_with(suffix) && *phase == want
-        )));
+        assert!(events.iter().any(|ev| matches!(ev, IncomingEvent::Item { id, lifecycle: ItemLifecycle::Completed, payload: NormalizedPayload::Text { phase, .. }, .. } if id.external_id.as_str().ends_with(suffix) && *phase == want)));
     }
-    assert!(events.iter().any(|ev| matches!(
-        ev,
-        IncomingEvent::ChildThreadItem {
-            payload: NormalizedPayload::Collaboration {
-                operation: Some(op),
-                model: Some(model),
-                reasoning_effort: Some(effort),
-                ..
-            },
-            ..
-        } if op.as_str() == "started" && model.as_str() == "gpt-6.3-astra" && effort.as_str() == "xhigh"
-    )));
+    assert!(events.iter().any(|ev| matches!(ev, IncomingEvent::ChildThreadItem { payload: NormalizedPayload::Collaboration { operation: Some(op), model: Some(m), reasoning_effort: Some(ef), .. }, .. } if op.as_str() == "started" && m.as_str() == "gpt-6.3-astra" && ef.as_str() == "xhigh")));
 
     // 11. Z1: mutating commands inside unknown commandActions must stay ToolCategory::Execute.
     let mut neg = live_adapter();
@@ -352,28 +272,12 @@ fn par04_captured_codex_turn_parity_contracts() {
     .enumerate()
     {
         let id = format!("mut_{idx}");
-        let msg = json!({
-            "method": "item/completed",
-            "params": {
-                "threadId": "thread-par04",
-                "turnId": "turn-par04",
-                "item": {
-                    "type": "commandExecution",
-                    "id": id,
-                    "command": cmd,
-                    "cwd": "D:\\repo",
-                    "status": "completed",
-                    "commandActions": [{"type": "unknown", "command": cmd}],
-                    "aggregatedOutput": "",
-                    "exitCode": 0
-                }
-            }
-        });
+        let msg = json!({"method":"item/completed","params":{"threadId":"thread-par04","turnId":"turn-par04","item":{"type":"commandExecution","id":id,"command":cmd,"cwd":"D:\\repo","status":"completed","commandActions":[{"type":"unknown","command":cmd}],"aggregatedOutput":"","exitCode":0}}});
         let IngressDisposition::Events(batch) = neg
             .ingest(&serde_json::to_vec(&msg).unwrap(), &RepoMapper)
-            .expect("ingest")
+            .unwrap()
         else {
-            panic!("expected events for {cmd:?}");
+            panic!("events {cmd:?}");
         };
         assert_eq!(
             completed_tool(&batch, &id).map(|t| t.0),

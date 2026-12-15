@@ -183,48 +183,8 @@ fn s125_s126_s138_overview_tasks_files_and_file_preview_diff_gate_contracts() {
         let (pid, cid) = (page.project_id.clone(), page.chat_id.clone());
         let sid = SageAgentSessionId::parse(uuid::Uuid::new_v4().to_string()).unwrap();
         let tid = SageTurnId::parse(uuid::Uuid::new_v4().to_string()).unwrap();
-        let make_edit =
-            |ord: u64, state: ToolState, rel: &str, counts: (Option<u64>, Option<u64>)| {
-                ItemProjection {
-                    id: SageItemId::parse(uuid::Uuid::new_v4().to_string()).unwrap(),
-                    project_id: pid.clone(),
-                    chat_id: cid.clone(),
-                    session_id: sid.clone(),
-                    turn_id: tid.clone(),
-                    runtime_epoch: RuntimeEpoch::new(1).unwrap(),
-                    ordinal: ord,
-                    origin: ItemOrigin::Primary,
-                    activity_id: None,
-                    lifecycle: ItemLifecycle::Completed,
-                    tool_state: Some(state),
-                    revision: EntityRevision::new(1).unwrap(),
-                    created_at: 10,
-                    updated_at: 20,
-                    terminal_at: Some(20),
-                    content: ItemContent::ToolCall {
-                        presentation: ToolPresentation::Edit {
-                            label: SafeText::new("label", format!("Edited {rel}")).unwrap(),
-                            resources: BoundedVec::new(
-                                "res",
-                                vec![SafeResourceLocation::Resource {
-                                    resource: SafeResourceRef {
-                                        root_id: SageRootId::parse("root-a").unwrap(),
-                                        relative_path: SafeText::new("rel", rel).unwrap(),
-                                    },
-                                }],
-                            )
-                            .unwrap(),
-                            additions: counts.0,
-                            deletions: counts.1,
-                            preview_hunk: None,
-                        },
-                        input_summary: None,
-                        output_summary: None,
-                    },
-                }
-            };
-        let make_diff =
-            |ord: u64, lc: ItemLifecycle, state: Option<ToolState>, rel: &str, a: u32, d: u32| {
+        let mk_item =
+            |ord: u64, lc: ItemLifecycle, state: Option<ToolState>, content: ItemContent| {
                 ItemProjection {
                     id: SageItemId::parse(uuid::Uuid::new_v4().to_string()).unwrap(),
                     project_id: pid.clone(),
@@ -241,16 +201,45 @@ fn s125_s126_s138_overview_tasks_files_and_file_preview_diff_gate_contracts() {
                     created_at: 10,
                     updated_at: 20,
                     terminal_at: (lc == ItemLifecycle::Completed).then_some(20),
-                    content: ItemContent::FileChangeDiff {
+                    content,
+                }
+            };
+        let res_loc = |rel: &str| SafeResourceLocation::Resource {
+            resource: SafeResourceRef {
+                root_id: SageRootId::parse("root-a").unwrap(),
+                relative_path: SafeText::new("rel", rel).unwrap(),
+            },
+        };
+        let make_edit =
+            |ord: u64, state: ToolState, rel: &str, counts: (Option<u64>, Option<u64>)| {
+                mk_item(
+                    ord,
+                    ItemLifecycle::Completed,
+                    Some(state),
+                    ItemContent::ToolCall {
+                        presentation: ToolPresentation::Edit {
+                            label: SafeText::new("label", format!("Edited {rel}")).unwrap(),
+                            resources: BoundedVec::new("res", vec![res_loc(rel)]).unwrap(),
+                            additions: counts.0,
+                            deletions: counts.1,
+                            preview_hunk: None,
+                        },
+                        input_summary: None,
+                        output_summary: None,
+                    },
+                )
+            };
+        let make_diff =
+            |ord: u64, lc: ItemLifecycle, state: Option<ToolState>, rel: &str, a: u32, d: u32| {
+                mk_item(
+                    ord,
+                    lc,
+                    state,
+                    ItemContent::FileChangeDiff {
                         changes: BoundedVec::new(
                             "chs",
                             vec![FileChangeProjection {
-                                resource: SafeResourceLocation::Resource {
-                                    resource: SafeResourceRef {
-                                        root_id: SageRootId::parse("root-a").unwrap(),
-                                        relative_path: SafeText::new("rel", rel).unwrap(),
-                                    },
-                                },
+                                resource: res_loc(rel),
                                 operation: FileOperation::Updated,
                                 original_resource: None,
                                 summary: SafeText::new("sum", format!("+{a} -{d}")).unwrap(),
@@ -266,7 +255,7 @@ fn s125_s126_s138_overview_tasks_files_and_file_preview_diff_gate_contracts() {
                         .unwrap(),
                         truncated: false,
                     },
-                }
+                )
             };
         let turn = TurnProjection {
             conversation_target: true,

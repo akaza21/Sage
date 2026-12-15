@@ -343,6 +343,27 @@ fn v3_render_turn_keeps_consistent_duration_collapsed_expanded_and_on_updated_at
 
     let build_loaded = |updated_at: i64| {
         let mut page = base_page.clone();
+        let mk_item =
+            |ordinal: u64, created_at: i64, tool_state: Option<ToolState>, content: ItemContent| {
+                ItemProjection {
+                    id: SageItemId::parse(uuid::Uuid::new_v4().to_string()).unwrap(),
+                    project_id: pid.clone(),
+                    chat_id: cid.clone(),
+                    session_id: sid.clone(),
+                    turn_id: tid.clone(),
+                    runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+                    ordinal,
+                    origin: ItemOrigin::Primary,
+                    activity_id: None,
+                    lifecycle: ItemLifecycle::Completed,
+                    tool_state,
+                    revision: EntityRevision::new(1).unwrap(),
+                    created_at,
+                    updated_at: 43_200,
+                    terminal_at: Some(43_200),
+                    content,
+                }
+            };
         let turn = TurnProjection {
             conversation_target: true,
             attached_context: Vec::new(),
@@ -362,26 +383,14 @@ fn v3_render_turn_keeps_consistent_duration_collapsed_expanded_and_on_updated_at
             items: BoundedVec::new(
                 "items",
                 vec![
-                    ItemProjection {
-                        id: SageItemId::parse(uuid::Uuid::new_v4().to_string()).unwrap(),
-                        project_id: pid.clone(),
-                        chat_id: cid.clone(),
-                        session_id: sid.clone(),
-                        turn_id: tid.clone(),
-                        runtime_epoch: RuntimeEpoch::new(1).unwrap(),
-                        ordinal: 1,
-                        origin: ItemOrigin::Primary,
-                        activity_id: None,
-                        lifecycle: ItemLifecycle::Completed,
-                        tool_state: Some(ToolState::Completed),
-                        revision: EntityRevision::new(1).unwrap(),
-                        created_at: 1_000,
-                        updated_at: 43_200,
-                        terminal_at: Some(43_200),
-                        content: ItemContent::ToolCall {
+                    mk_item(
+                        1,
+                        1_000,
+                        Some(ToolState::Completed),
+                        ItemContent::ToolCall {
                             presentation: ToolPresentation::Edit {
                                 label: SafeText::new("l", "Edited src/lib.rs").unwrap(),
-                                resources: BoundedVec::new("res", Vec::new()).unwrap(),
+                                resources: BoundedVec::default(),
                                 additions: Some(1),
                                 deletions: Some(0),
                                 preview_hunk: None,
@@ -389,34 +398,22 @@ fn v3_render_turn_keeps_consistent_duration_collapsed_expanded_and_on_updated_at
                             input_summary: None,
                             output_summary: None,
                         },
-                    },
-                    ItemProjection {
-                        id: SageItemId::parse(uuid::Uuid::new_v4().to_string()).unwrap(),
-                        project_id: pid.clone(),
-                        chat_id: cid.clone(),
-                        session_id: sid.clone(),
-                        turn_id: tid.clone(),
-                        runtime_epoch: RuntimeEpoch::new(1).unwrap(),
-                        ordinal: 2,
-                        origin: ItemOrigin::Primary,
-                        activity_id: None,
-                        lifecycle: ItemLifecycle::Completed,
-                        tool_state: None,
-                        revision: EntityRevision::new(1).unwrap(),
-                        created_at: 43_000,
-                        updated_at: 43_200,
-                        terminal_at: Some(43_200),
-                        content: ItemContent::Text {
+                    ),
+                    mk_item(
+                        2,
+                        43_000,
+                        None,
+                        ItemContent::Text {
                             role: TextRole::Assistant,
                             text: SafeText::new("t", "Done.").unwrap(),
                             phase: None,
                         },
-                    },
+                    ),
                 ],
             )
             .unwrap(),
-            activities: BoundedVec::new("acts", Vec::new()).unwrap(),
-            browser_operations: BoundedVec::new("ops", Vec::new()).unwrap(),
+            activities: BoundedVec::default(),
+            browser_operations: BoundedVec::default(),
             browser_operations_collapsed: 0,
             session_activities: Vec::new(),
         };

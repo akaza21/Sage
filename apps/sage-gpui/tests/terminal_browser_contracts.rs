@@ -283,6 +283,14 @@ fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
     });
     let mut vcx = VisualTestContext::from_window(window.into(), cx);
 
+    let step = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+    };
+    let toggle_term = |vcx: &mut VisualTestContext| {
+        state.update(vcx, |s, cx| s.toggle_terminal(cx));
+        vcx.run_until_parked();
+    };
     // Dark + Light render pass in projectless Agent mode: 0 shells, no startup focus steal,
     // and reopening (A1) in a projectless chat never focuses an empty shell-less terminal.
     for theme in [UiTheme::Dark, UiTheme::Light] {
@@ -290,25 +298,20 @@ fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
             s.theme = theme;
             cx.notify();
         });
-        vcx.run_until_parked();
-        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        step(&mut vcx);
     }
     assert_eq!(runtime.terminals().active_session_count().unwrap(), 0);
     assert!(
         vcx.update(|w, cx| w.focused(cx).is_none()),
         "must not steal focus at startup"
     );
-    state.update(&mut vcx, |s, cx| {
-        s.right_pane_open = false;
-        cx.notify();
-    });
-    vcx.run_until_parked();
-    state.update(&mut vcx, |s, cx| {
-        s.right_pane_open = true;
-        cx.notify();
-    });
-    vcx.run_until_parked();
-    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    for open in [false, true] {
+        state.update(&mut vcx, |s, cx| {
+            s.right_pane_open = open;
+            cx.notify();
+        });
+        step(&mut vcx);
+    }
     assert!(
         vcx.update(|w, cx| w.focused(cx).is_none()),
         "A1: empty terminal must never take focus"
@@ -316,18 +319,17 @@ fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
     assert!(!vcx.update(|_, cx| PopoverDismissRegistry::dismiss_all(cx)));
 
     let wait_sessions =
-        |vcx: &mut VisualTestContext, rt: &BackendRuntime, expected: usize, step: &str| {
+        |vcx: &mut VisualTestContext, rt: &BackendRuntime, expected: usize, step_name: &str| {
             let deadline = std::time::Instant::now() + Duration::from_secs(10);
             loop {
-                vcx.run_until_parked();
-                vcx.update(|w, cx| w.draw(cx).clear(cx));
+                step(vcx);
                 let count = rt.terminals().active_session_count().unwrap();
                 if count == expected {
                     return;
                 }
                 assert!(
                     std::time::Instant::now() < deadline,
-                    "{step}: expected {expected} shells, saw {count}"
+                    "{step_name}: expected {expected} shells, saw {count}"
                 );
                 std::thread::sleep(Duration::from_millis(25));
             }
@@ -357,30 +359,28 @@ fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
         s.terminal_open = true;
         cx.notify();
     });
-    vcx.run_until_parked();
-    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    step(&mut vcx);
     vcx.run_until_parked();
     assert!(
         vcx.update(|w, cx| w.focused(cx).is_some()),
         "reopening with a live shell must focus it"
     );
 
-    // 3b. R3 (W21 P2/P3): key-less KeyDown propagates (fails on W20 which consumed it in
-    //     on_key_down), then char-only / VK_PACKET / IME text routes through the registered
-    //     EntityInputHandler to the real PTY as UTF-8 bytes.
+    // 3b. R3 (W21 P2/P3): key-less KeyDown propagates; char-only / VK_PACKET / IME text reaches PTY.
     vcx.update(|w, cx| w.draw(cx).clear(cx));
+    let char_ks = |s: String| gpui::Keystroke {
+        modifiers: gpui::Modifiers::none(),
+        key: String::new(),
+        key_char: Some(s),
+    };
     let propagate_probe = gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
-        keystroke: gpui::Keystroke {
-            modifiers: gpui::Modifiers::none(),
-            key: String::new(),
-            key_char: Some("x".to_owned()),
-        },
+        keystroke: char_ks("x".to_owned()),
         is_held: false,
         prefer_character_input: false,
     });
     assert!(
         vcx.update(|w, cx| w.dispatch_event(propagate_probe, cx).propagate),
-        "R3: key-less KeyDown must propagate to the platform input handler instead of being consumed"
+        "R3 propagate"
     );
     let ime_out = repo.join("ime.txt");
     let expected_utf8 = "ok नमस्ते 🚀";
@@ -388,79 +388,57 @@ fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
     let cmd = format!("[IO.File]::WriteAllText((Join-Path $PWD ime.txt),'{expected_utf8}')");
     #[cfg(not(windows))]
     let cmd = format!("printf '%s' '{expected_utf8}' > ime.txt");
-    let char_only = gpui::Keystroke {
-        modifiers: gpui::Modifiers::none(),
-        key: String::new(),
-        key_char: Some(cmd),
-    };
     assert!(
-        vcx.update(|w, cx| w.dispatch_keystroke(char_only, cx)),
-        "char-only input must be handled by the terminal's registered EntityInputHandler"
+        vcx.update(|w, cx| w.dispatch_keystroke(char_ks(cmd), cx)),
+        "char-only input handled"
     );
     vcx.update(|w, cx| w.dispatch_keystroke(gpui::Keystroke::parse("enter").unwrap(), cx));
     let ime_deadline = std::time::Instant::now() + Duration::from_secs(10);
     loop {
         vcx.run_until_parked();
-        if let Ok(contents) = std::fs::read_to_string(&ime_out)
-            && contents == expected_utf8
-        {
+        if std::fs::read_to_string(&ime_out).ok().as_deref() == Some(expected_utf8) {
             break;
         }
         assert!(
             std::time::Instant::now() < ime_deadline,
-            "char-only UTF-8 command was not executed by PTY (got {:?})",
-            std::fs::read_to_string(&ime_out)
+            "char-only UTF-8 command not executed"
         );
         std::thread::sleep(Duration::from_millis(50));
     }
 
-    // 4. R2 (T6): close the shell via its real close button (which hides the dock when the last
-    //    tab closes), ensure hidden, then reopen via the real `toggle_terminal` action, wait past
-    //    async PTY spawn window, and assert 0 shells & no focus.
+    // 4. R2 (T6): close shell via close button -> hide -> reopen via real toggle_terminal -> 0 shells & no focus.
     let close_pos = vcx
         .debug_bounds("term-tab-close-1")
-        .expect("tab close button")
+        .expect("tab close")
         .center();
     vcx.simulate_click(close_pos, gpui::Modifiers::none());
     wait_sessions(&mut vcx, &runtime, 0, "step4-close");
     if state.read_with(&vcx, |s, _| s.terminal_open) {
-        state.update(&mut vcx, |s, cx| s.toggle_terminal(cx));
-        vcx.run_until_parked();
+        toggle_term(&mut vcx);
     }
-    assert!(
-        state.read_with(&vcx, |s, _| !s.terminal_open),
-        "dock must be hidden before testing reopen"
-    );
+    assert!(state.read_with(&vcx, |s, _| !s.terminal_open));
     vcx.update(|w, cx| {
         w.blur(cx);
         w.draw(cx).clear(cx);
     });
-    state.update(&mut vcx, |s, cx| s.toggle_terminal(cx));
-    assert!(
-        state.read_with(&vcx, |s, _| s.terminal_open),
-        "toggle_terminal must reopen the dock"
-    );
-    vcx.run_until_parked();
-    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    toggle_term(&mut vcx);
+    assert!(state.read_with(&vcx, |s, _| s.terminal_open));
+    step(&mut vcx);
     assert!(
         vcx.debug_bounds("term-empty-state").is_some(),
-        "V7: reopened closed terminal must stay in empty state with zero pending spawns"
+        "V7: stays in empty state"
     );
     assert_eq!(
         runtime.terminals().active_session_count().unwrap(),
         0,
-        "must not respawn closed shell on real toggle_terminal hide->reopen"
+        "must not respawn closed shell"
     );
     assert!(
         vcx.update(|w, cx| w.focused(cx).is_none()),
         "empty reopened terminal must not steal focus"
     );
 
-    // 5. T6 (Scratch after chat switch + R6 ended-shell reopen):
-    //    Trigger a Scratch spawn and IMMEDIATELY switch away to `project` before the async PTY
-    //    spawn lands so the completion runs while `project` is active; then switch back to
-    //    `scratch_proj` and verify the tab is labelled "Scratch", exit that shell (`exit`), and
-    //    reopen via `toggle_terminal` to prove an ended shell does NOT steal focus (R6).
+    // 5. T6 (Scratch after chat switch + R6 ended-shell reopen).
     let scratch_dir = repo.parent().unwrap().join("scratch-ws");
     std::fs::create_dir_all(&scratch_dir).unwrap();
     let scratch_snap = runtime.create_project(&scratch_dir).unwrap();
@@ -475,13 +453,11 @@ fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
         s.active_project = Some(scratch_proj.clone());
         cx.notify();
     });
-    // Kick off the observer/spawn for `scratch_proj`, then switch away before the async PTY
-    // spawn lands so completion runs while `project` is active.
     vcx.update(|w, cx| w.draw(cx).clear(cx));
     assert_eq!(
         runtime.terminals().active_session_count().unwrap(),
         0,
-        "V7: switch away must occur before background Scratch PTY spawn completes"
+        "V7: switch before spawn lands"
     );
     state.update(&mut vcx, |s, cx| {
         s.active_project = Some(project.clone());
@@ -492,51 +468,38 @@ fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
         s.active_project = Some(scratch_proj);
         cx.notify();
     });
-    vcx.run_until_parked();
-    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    step(&mut vcx);
     assert!(
         vcx.debug_bounds("term-tab-scratch-2").is_some(),
-        "Scratch label must be derived from spawned tab's project_id even when spawn lands after switch"
+        "Scratch label derived from tab project_id"
     );
-    // R6: focus the live Scratch shell via hide->reopen, send `exit`, wait for `[process exited]`,
-    // then hide + reopen via `toggle_terminal` and prove an ended shell does NOT steal focus.
-    state.update(&mut vcx, |s, cx| s.toggle_terminal(cx));
+    toggle_term(&mut vcx);
+    toggle_term(&mut vcx);
+    step(&mut vcx);
     vcx.run_until_parked();
-    state.update(&mut vcx, |s, cx| s.toggle_terminal(cx));
-    vcx.run_until_parked();
-    vcx.update(|w, cx| w.draw(cx).clear(cx));
-    vcx.run_until_parked();
-    let exit_cmd = gpui::Keystroke {
-        modifiers: gpui::Modifiers::none(),
-        key: String::new(),
-        key_char: Some("exit".to_owned()),
-    };
-    assert!(vcx.update(|w, cx| w.dispatch_keystroke(exit_cmd, cx)));
+    assert!(vcx.update(|w, cx| w.dispatch_keystroke(char_ks("exit".to_owned()), cx)));
     vcx.update(|w, cx| w.dispatch_keystroke(gpui::Keystroke::parse("enter").unwrap(), cx));
     let exit_deadline = std::time::Instant::now() + Duration::from_secs(10);
     loop {
-        vcx.run_until_parked();
-        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        step(&mut vcx);
         if vcx.debug_bounds("term-process-exited").is_some() {
             break;
         }
         assert!(
             std::time::Instant::now() < exit_deadline,
-            "R6: expected Scratch shell to exit and display [process exited]"
+            "R6: expected Scratch shell to exit"
         );
         std::thread::sleep(Duration::from_millis(25));
     }
-    state.update(&mut vcx, |s, cx| s.toggle_terminal(cx));
-    vcx.run_until_parked();
+    toggle_term(&mut vcx);
     vcx.update(|w, cx| {
         w.blur(cx);
         w.draw(cx).clear(cx);
     });
-    state.update(&mut vcx, |s, cx| s.toggle_terminal(cx));
-    vcx.run_until_parked();
-    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    toggle_term(&mut vcx);
+    step(&mut vcx);
     assert!(
         vcx.update(|w, cx| w.focused(cx).is_none()),
-        "R6: reopening a terminal over an exited shell must not steal focus"
+        "R6: exited shell must not steal focus"
     );
 }

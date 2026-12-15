@@ -2,8 +2,8 @@
 //!
 //! Contracts locked in:
 //! 1. Scrubbed captured Claude turn normalizes PowerShell `exit_code == Some(0)`, `Write` -> `Create`
-//!    + `FileChangeDiff`, `WebSearch` `sources >= 5`, `WebFetch` `url`, `Agent` -> `Collaboration`
-//!    with child `Read`, non-dropped `ThoughtSummary` (`estimated_tokens` + `duration_ms`),
+//!    and `FileChangeDiff`, `WebSearch` `sources >= 5`, `WebFetch` `url`, `Agent` -> `Collaboration`
+//!    with child `Read`, non-dropped `ThoughtSummary` (`estimated_tokens` and `duration_ms`),
 //!    `ToolSearch` -> `Other`, and MCP `display_title`.
 //! 2. `ExitPlanMode` `plan_markdown`, `system:compact_boundary` -> `CompactionNotice`,
 //!    `text_editor_code_execution` `locations`, `.claude/plans/*` preserving `ToolCategory::Think`,

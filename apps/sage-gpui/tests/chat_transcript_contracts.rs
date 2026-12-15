@@ -1005,194 +1005,96 @@ fn find_jump_reveals_deep_markdown_match_on_repeated_enter_and_resize_anchor_hol
     draw_settle(wb_vcx);
 
     let scope = SelectionScope::ChatPane(ChatScopeSlot::Primary);
-    // V4: Scroll up WITHOUT Find (pure mouse wheel from bottom) so section 5 sits near viewport
-    // top, settle the line-level anchor, resize 1200px -> 520px, and verify:
-    // (a) unsplit TextView height is pixel-identical, (b) section 5 stays within <= 24px (1 line),
-    // and (c) follow_bottom never re-engages after a subsequent projection notify.
-    let initial_tv_bounds = wb_vcx.read(|cx| {
-        let views =
-            sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx);
-        assert_eq!(
-            views.len(),
-            1,
-            "V4: ordinary long Markdown must render as one unsplit TextView (no re-chunking)"
-        );
-        views[0].1.read(cx).bounds()
-    });
-    // Wheel up from bottom to land section 5 right at viewport top (36px titlebar + 44px header = 80px).
+    let tv_bounds = |vcx: &gpui::VisualTestContext| {
+        vcx.read(|cx| {
+            let views =
+                sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx);
+            assert_eq!(
+                views.len(),
+                1,
+                "V4: ordinary long Markdown must render as one unsplit TextView"
+            );
+            views[0].1.read(cx).bounds()
+        })
+    };
+    let set_width = |vcx: &mut gpui::VisualTestContext, w: f32| {
+        wb_host.update(vcx, |h, cx| {
+            h.width = w;
+            cx.notify();
+        });
+        draw_settle(vcx);
+    };
+    let wheel_y = |vcx: &mut gpui::VisualTestContext, x: f32, dy: f32| {
+        vcx.simulate_event(gpui::ScrollEvent {
+            position: gpui::point(px(x), px(320.0)),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(dy))),
+            modifiers: gpui::Modifiers::none(),
+            touch_phase: gpui::TouchPhase::Moved,
+            ..Default::default()
+        });
+        draw_settle(vcx);
+    };
+    let set_find = |vcx: &mut gpui::VisualTestContext, open: bool| {
+        state.update(vcx, |s, cx| {
+            s.chat_find_open = open;
+            cx.notify();
+        });
+        draw_settle(vcx);
+    };
+
+    // V4 + X1: Scroll up to section 5, test small resize (1200 -> 1100) + follow-bottom resume,
+    // then test large reflow (1200 -> 520) + follow-bottom stays off on notify.
+    let initial_tv_bounds = tv_bounds(wb_vcx);
     let cur_scroll_y = (80.0 - f32::from(initial_tv_bounds.top())).max(0.0);
     let scroll_up_px =
         (cur_scroll_y - f32::from(initial_tv_bounds.size.height) * 0.50 + 42.0).max(120.0);
-    wb_vcx.simulate_event(gpui::ScrollEvent {
-        position: gpui::point(px(600.0), px(320.0)),
-        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(scroll_up_px))),
-        modifiers: gpui::Modifiers::none(),
-        touch_phase: gpui::TouchPhase::Moved,
-        ..Default::default()
-    });
-    draw_settle(wb_vcx);
-    let real_wide_bounds = wb_vcx.read(|cx| {
-        let views =
-            sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx);
-        views[0].1.read(cx).bounds()
-    });
-    // X1: small width change (1200 -> 1100) keeps section 5 visible so `on_reveal` won't fire;
-    // the next-frame fallback must still hold the line within <= 24px AND clear `restore_pending`
-    // so scrolling back to the bottom resumes follow-bottom.
-    wb_host.update(wb_vcx, |h, cx| {
-        h.width = 1100.0;
-        cx.notify();
-    });
-    draw_settle(wb_vcx);
-    let real_small_bounds = wb_vcx.read(|cx| {
-        let views =
-            sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx);
-        views[0].1.read(cx).bounds()
-    });
-    wb_vcx.simulate_event(gpui::ScrollEvent {
-        position: gpui::point(px(550.0), px(320.0)),
-        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-25_000.0))),
-        modifiers: gpui::Modifiers::none(),
-        touch_phase: gpui::TouchPhase::Moved,
-        ..Default::default()
-    });
-    draw_settle(wb_vcx);
-    wb_host.update(wb_vcx, |h, cx| {
-        h.width = 520.0;
-        cx.notify();
-    });
-    draw_settle(wb_vcx);
-    let bottom_after_small_resume = wb_vcx.read(|cx| {
-        let views =
-            sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx);
-        f32::from(views[0].1.read(cx).bounds().bottom())
-    });
+    wheel_y(wb_vcx, 600.0, scroll_up_px);
+    let real_wide_bounds = tv_bounds(wb_vcx);
+    set_width(wb_vcx, 1100.0);
+    let real_small_bounds = tv_bounds(wb_vcx);
+    wheel_y(wb_vcx, 550.0, -25_000.0);
+    set_width(wb_vcx, 520.0);
+    let bottom_after_small_resume = f32::from(tv_bounds(wb_vcx).bottom());
     assert!(
         bottom_after_small_resume <= 760.0,
         "X1: scrolling to bottom after small resize must resume follow-bottom (tv bottom={bottom_after_small_resume})"
     );
-    // Restore 1200px and wheel back up to section 5 for the large-reflow (1200 -> 520) anchor check.
-    wb_host.update(wb_vcx, |h, cx| {
-        h.width = 1200.0;
-        cx.notify();
-    });
-    draw_settle(wb_vcx);
-    wb_vcx.simulate_event(gpui::ScrollEvent {
-        position: gpui::point(px(600.0), px(320.0)),
-        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(scroll_up_px))),
-        modifiers: gpui::Modifiers::none(),
-        touch_phase: gpui::TouchPhase::Moved,
-        ..Default::default()
-    });
-    draw_settle(wb_vcx);
-    let real_wide_bounds_2 = wb_vcx.read(|cx| {
-        let views =
-            sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx);
-        views[0].1.read(cx).bounds()
-    });
-    wb_host.update(wb_vcx, |h, cx| {
-        h.width = 520.0;
-        cx.notify();
-    });
-    draw_settle(wb_vcx);
-    let real_narrow_bounds = wb_vcx.read(|cx| {
-        let views =
-            sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx);
-        assert_eq!(views.len(), 1);
-        views[0].1.read(cx).bounds()
-    });
+    set_width(wb_vcx, 1200.0);
+    wheel_y(wb_vcx, 600.0, scroll_up_px);
+    let real_wide_bounds_2 = tv_bounds(wb_vcx);
+    set_width(wb_vcx, 520.0);
+    let real_narrow_bounds = tv_bounds(wb_vcx);
     state.update(wb_vcx, |s, cx| {
         s.projection_revision = s.projection_revision.wrapping_add(1);
         cx.notify();
     });
     draw_settle(wb_vcx);
-    let narrow_top_after_notify = wb_vcx.read(|cx| {
-        let views =
-            sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx);
-        f32::from(views[0].1.read(cx).bounds().top())
-    });
+    let narrow_top_after_notify = f32::from(tv_bounds(wb_vcx).top());
 
-    // U6-L6 + Live P3 + Live P2: Restore wide width at bottom, open Find -> type "section" ->
-    // close -> reopen -> type "xylophone" + IMMEDIATE first Enter (without waiting for debounce!)
-    // -> verify first Enter queues and reveals section 5, then resize 1200 -> 520 AND close Find
-    // -> verify anchor holds and never jumps back to the end of the chat.
-    wb_host.update(wb_vcx, |h, cx| {
-        h.width = 1200.0;
-        cx.notify();
-    });
-    draw_settle(wb_vcx);
-    wb_vcx.simulate_event(gpui::ScrollEvent {
-        position: gpui::point(px(600.0), px(320.0)),
-        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-25_000.0))),
-        modifiers: gpui::Modifiers::none(),
-        touch_phase: gpui::TouchPhase::Moved,
-        ..Default::default()
-    });
-    draw_settle(wb_vcx);
-    state.update(wb_vcx, |s, cx| {
-        s.chat_find_open = true;
-        cx.notify();
-    });
-    draw_settle(wb_vcx);
+    // U6-L6 + Live P3 + Live P2: reopen Find selects old query, immediate first Enter jumps,
+    // and resizing after Find jump (open and closed) holds section 5.
+    set_width(wb_vcx, 1200.0);
+    wheel_y(wb_vcx, 600.0, -25_000.0);
+    set_find(wb_vcx, true);
     wb_vcx.simulate_keystrokes("s e c t i o n");
     draw_settle(wb_vcx);
-    state.update(wb_vcx, |s, cx| {
-        s.chat_find_open = false;
-        cx.notify();
-    });
-    draw_settle(wb_vcx);
-    state.update(wb_vcx, |s, cx| {
-        s.chat_find_open = true;
-        cx.notify();
-    });
-    draw_settle(wb_vcx);
+    set_find(wb_vcx, false);
+    set_find(wb_vcx, true);
     wb_vcx.simulate_keystrokes("x y l o p h o n e");
-    // Live P3: press Enter immediately while debounce / async recount has not finished yet.
     wb_vcx.simulate_keystrokes("enter");
     wb_vcx
         .background_executor
         .advance_clock(std::time::Duration::from_millis(150));
     draw_settle(wb_vcx);
-    let find_wide_bounds = wb_vcx.read(|cx| {
-        let views =
-            sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx);
-        views[0].1.read(cx).bounds()
-    });
-    // Live P2: resize immediately after a Find jump (while Find is open, then after closing Find)
-    // must keep section 5 anchored and never jump to the end of the chat.
-    wb_host.update(wb_vcx, |h, cx| {
-        h.width = 520.0;
-        cx.notify();
-    });
-    draw_settle(wb_vcx);
-    let find_resized_bounds = wb_vcx.read(|cx| {
-        let views =
-            sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx);
-        views[0].1.read(cx).bounds()
-    });
-    state.update(wb_vcx, |s, cx| {
-        s.chat_find_open = false;
-        cx.notify();
-    });
-    draw_settle(wb_vcx);
-    let after_close_520_bounds = wb_vcx.read(|cx| {
-        let views =
-            sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx);
-        views[0].1.read(cx).bounds()
-    });
-    wb_host.update(wb_vcx, |h, cx| {
-        h.width = 1200.0;
-        cx.notify();
-    });
-    draw_settle(wb_vcx);
-    let post_close_find_bounds = wb_vcx.read(|cx| {
-        let views =
-            sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx);
-        views[0].1.read(cx).bounds()
-    });
+    let find_wide_bounds = tv_bounds(wb_vcx);
+    set_width(wb_vcx, 520.0);
+    let find_resized_bounds = tv_bounds(wb_vcx);
+    set_find(wb_vcx, false);
+    let after_close_520_bounds = tv_bounds(wb_vcx);
+    set_width(wb_vcx, 1200.0);
+    let post_close_find_bounds = tv_bounds(wb_vcx);
 
-    // U6-S111: Split chats with Find open -> temporarily collapse split by opening right pane ->
-    // close right pane -> verify split restored and Find state still intact.
+    // U6-S111: Split chats with Find open -> collapse split via right pane -> restore split.
     wb_host.update(wb_vcx, |h, cx| {
         h.width = 1150.0;
         cx.notify();
@@ -1210,7 +1112,6 @@ fn find_jump_reveals_deep_markdown_match_on_repeated_enter_and_resize_anchor_hol
         cx.notify();
     });
     draw_settle(wb_vcx);
-    // Open right pane (1150px cannot fit 2x420px + 280px -> split temporarily collapses).
     state.update(wb_vcx, |s, cx| {
         s.right_pane_open = true;
         cx.notify();
@@ -1220,7 +1121,6 @@ fn find_jump_reveals_deep_markdown_match_on_repeated_enter_and_resize_anchor_hol
         state.read_with(wb_vcx, |s, _| s.split_chats.is_some() && s.chat_find_open),
         "S-111: temporary collapse must keep split_chats and chat_find_open intact"
     );
-    // Close right pane -> split restores with Find still open and matching "xylophone".
     state.update(wb_vcx, |s, cx| {
         s.right_pane_open = false;
         cx.notify();
@@ -1228,11 +1128,7 @@ fn find_jump_reveals_deep_markdown_match_on_repeated_enter_and_resize_anchor_hol
     draw_settle(wb_vcx);
     wb_vcx.simulate_keystrokes("enter");
     draw_settle(wb_vcx);
-    let restore_bounds = wb_vcx.read(|cx| {
-        let views =
-            sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx);
-        views[0].1.read(cx).bounds()
-    });
+    let restore_bounds = tv_bounds(wb_vcx);
 
     // Y3: clearing Find query leaves scroll in place (same as closing Find), and Enter on a
     // zero-match query cancels the queued jump so a later matching query never fires a stale jump.
@@ -1242,23 +1138,11 @@ fn find_jump_reveals_deep_markdown_match_on_repeated_enter_and_resize_anchor_hol
         cx.notify();
     });
     draw_settle(wb_vcx);
-    state.update(wb_vcx, |s, cx| {
-        s.chat_find_open = true;
-        cx.notify();
-    });
-    draw_settle(wb_vcx);
-    let before_clear_bounds = wb_vcx.read(|cx| {
-        let views =
-            sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx);
-        views[0].1.read(cx).bounds()
-    });
+    set_find(wb_vcx, true);
+    let before_clear_bounds = tv_bounds(wb_vcx);
     wb_vcx.simulate_keystrokes("backspace");
     draw_settle(wb_vcx);
-    let after_clear_bounds = wb_vcx.read(|cx| {
-        let views =
-            sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx);
-        views[0].1.read(cx).bounds()
-    });
+    let after_clear_bounds = tv_bounds(wb_vcx);
     assert!(
         (f32::from(after_clear_bounds.top()) - f32::from(before_clear_bounds.top())).abs() <= 24.0,
         "Y3: clearing Find query must not jump back ({:?} vs {:?})",
@@ -1267,50 +1151,23 @@ fn find_jump_reveals_deep_markdown_match_on_repeated_enter_and_resize_anchor_hol
     );
     wb_vcx.simulate_keystrokes("z z z n o m a t c h enter");
     draw_settle(wb_vcx);
-    wb_vcx.simulate_event(gpui::ScrollEvent {
-        position: gpui::point(px(600.0), px(320.0)),
-        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-25_000.0))),
-        modifiers: gpui::Modifiers::none(),
-        touch_phase: gpui::TouchPhase::Moved,
-        ..Default::default()
-    });
-    draw_settle(wb_vcx);
-    let before_stale_check = wb_vcx.read(|cx| {
-        let views =
-            sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx);
-        views[0].1.read(cx).bounds()
-    });
-    state.update(wb_vcx, |s, cx| {
-        s.chat_find_open = false;
-        cx.notify();
-    });
-    draw_settle(wb_vcx);
-    state.update(wb_vcx, |s, cx| {
-        s.chat_find_open = true;
-        cx.notify();
-    });
-    draw_settle(wb_vcx);
+    wheel_y(wb_vcx, 600.0, -25_000.0);
+    let before_stale_check = tv_bounds(wb_vcx);
+    set_find(wb_vcx, false);
+    set_find(wb_vcx, true);
     wb_vcx.simulate_keystrokes("x y l o p h o n e");
     wb_vcx
         .background_executor
         .advance_clock(std::time::Duration::from_millis(150));
     draw_settle(wb_vcx);
-    let after_stale_check = wb_vcx.read(|cx| {
-        let views =
-            sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx);
-        views[0].1.read(cx).bounds()
-    });
+    let after_stale_check = tv_bounds(wb_vcx);
     assert!(
         (f32::from(after_stale_check.top()) - f32::from(before_stale_check.top())).abs() <= 24.0,
         "Y3: zero-match Enter must not leave a stale jump armed ({:?} vs {:?})",
         after_stale_check.top(),
         before_stale_check.top()
     );
-    state.update(wb_vcx, |s, cx| {
-        s.chat_find_open = false;
-        cx.notify();
-    });
-    draw_settle(wb_vcx);
+    set_find(wb_vcx, false);
 
     // X6 / S-117: clicking a workspace folder link when the right pane is closed (empty dir_cache)
     // must open the Files tree, expand ancestors, and render the nested file entry.

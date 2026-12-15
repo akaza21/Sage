@@ -96,67 +96,52 @@ fn local_junctions_case_insensitive_bat_and_unc_rejection_contracts() {
 fn multiline_and_prerelease_version_parsing_contracts() {
     let root = temp_dir("version-parse");
 
-    #[cfg(windows)]
-    let cases: &[(&str, &str, &str, &str)] = &[
+    for (id, win_file, unix_file, l1, l2, expected) in [
         (
             "claude-code",
             "claude.cmd",
-            "@echo off\r\necho (node:1234) [DEP0040] DeprecationWarning: punycode\r\necho 2.1.320-beta.1 (Claude Code)\r\n",
+            "claude",
+            "(node:1234) [DEP0040] DeprecationWarning: punycode",
+            "2.1.320-beta.1 (Claude Code)",
             "2.1.320-beta.1",
         ),
         (
             "codex",
             "codex.bat",
-            "@echo off\r\necho Checking for updates...\r\necho codex-cli 0.177.3-rc.1\r\n",
+            "codex",
+            "Checking for updates...",
+            "codex-cli 0.177.3-rc.1",
             "0.177.3-rc.1",
         ),
         (
             "pi",
             "pi.cmd",
-            "@echo off\r\necho (node:99) ExperimentalWarning: foo\r\necho 1.5.2-rc.2\r\n",
+            "pi",
+            "(node:99) ExperimentalWarning: foo",
+            "1.5.2-rc.2",
             "1.5.2-rc.2",
         ),
         (
             "opencode",
             "opencode.cmd",
-            "@echo off\r\necho Notice: update available\r\necho 1.18.21-beta.4\r\n",
+            "opencode",
+            "Notice: update available",
+            "1.18.21-beta.4",
             "1.18.21-beta.4",
         ),
-    ];
-
-    #[cfg(not(windows))]
-    let cases: &[(&str, &str, &str, &str)] = &[
-        (
-            "claude-code",
-            "claude",
-            "#!/bin/sh\necho '(node:1234) [DEP0040] DeprecationWarning: punycode'\necho '2.1.320-beta.1 (Claude Code)'\n",
-            "2.1.320-beta.1",
-        ),
-        (
-            "codex",
-            "codex",
-            "#!/bin/sh\necho 'Checking for updates...'\necho 'codex-cli 0.177.3-rc.1'\n",
-            "0.177.3-rc.1",
-        ),
-        (
-            "pi",
-            "pi",
-            "#!/bin/sh\necho '(node:99) ExperimentalWarning: foo'\necho '1.5.2-rc.2'\n",
-            "1.5.2-rc.2",
-        ),
-        (
-            "opencode",
-            "opencode",
-            "#!/bin/sh\necho 'Notice: update available'\necho '1.18.21-beta.4'\n",
-            "1.18.21-beta.4",
-        ),
-    ];
-
-    for (id, file, body, expected) in cases {
+    ] {
+        let (file, body) = if cfg!(windows) {
+            (win_file, format!("@echo off\r\necho {l1}\r\necho {l2}\r\n"))
+        } else {
+            (unix_file, format!("#!/bin/sh\necho '{l1}'\necho '{l2}'\n"))
+        };
         let script = root.join(file);
-        write_script(&script, body);
-        let parsed = revalidate_harness_version(id, &script);
-        assert_eq!(parsed.as_deref(), Some(*expected), "harness={id}");
+        write_script(&script, &body);
+        assert_eq!(
+            revalidate_harness_version(id, &script).as_deref(),
+            Some(expected),
+            "harness={id}"
+        );
     }
 
     let _ = fs::remove_dir_all(&root);

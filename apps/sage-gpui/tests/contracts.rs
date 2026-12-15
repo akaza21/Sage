@@ -1011,8 +1011,26 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
         assert_eq!(split.secondary_chat_id, s_b);
     });
 
-    // 14. W21 Live P2: New chat focuses the composer immediately so typing lands in it and
-    //     Ctrl+J toggles the terminal; clearing focus restores fallback focus so Ctrl+J still fires.
+    // 14-17. W21 Live P2, T1 (F-1/F-2), V1, and W28 P3 type-to-focus in split view.
+    let step_draw = |vcx: &mut VisualTestContext| {
+        vcx.run_until_parked();
+        vcx.update(|w, cx| {
+            w.simulate_next_frame(cx);
+            w.draw(cx).clear(cx);
+        });
+        vcx.run_until_parked();
+    };
+    let comp_text = |vcx: &mut VisualTestContext, secondary: bool| -> String {
+        window
+            .update(vcx, |v, _, cx| v.composer_snapshot(secondary, cx).1)
+            .unwrap()
+    };
+    let term_chord = if cfg!(target_os = "macos") {
+        "cmd-j"
+    } else {
+        "ctrl-j"
+    };
+
     state.update(&mut vcx, |s, cx| {
         s.right_pane_open = false;
         s.split_chats = None;
@@ -1021,25 +1039,19 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
     vcx.run_until_parked();
     vcx.update(|w, cx| w.blur(cx));
     state.update(&mut vcx, |s, cx| s.create_projectless_new_chat(cx));
-    vcx.run_until_parked();
-    vcx.update(|w, cx| w.draw(cx).clear(cx));
-    vcx.run_until_parked();
+    step_draw(&mut vcx);
     vcx.simulate_keystrokes("h i");
     vcx.run_until_parked();
-    let (_, typed, _, _) = window
-        .update(&mut vcx, |v, _, cx| v.composer_snapshot(false, cx))
-        .unwrap();
-    assert_eq!(typed, "hi", "typing after New chat must reach the composer");
-    let term_chord = if cfg!(target_os = "macos") {
-        "cmd-j"
-    } else {
-        "ctrl-j"
-    };
+    assert_eq!(
+        comp_text(&mut vcx, false),
+        "hi",
+        "typing after New chat must reach composer"
+    );
     vcx.simulate_keystrokes(term_chord);
     vcx.run_until_parked();
     assert!(
         state.read_with(&vcx, |s, _| s.right_pane_open),
-        "Ctrl+J must open the terminal right pane from a new chat"
+        "Ctrl+J opens terminal"
     );
     vcx.update(|w, cx| {
         w.blur(cx);
@@ -1048,56 +1060,42 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
     vcx.run_until_parked();
     assert!(
         vcx.update(|w, cx| w.focused(cx).is_some()),
-        "root fallback focus must be restored when no child holds focus"
+        "root fallback focus restored"
     );
     vcx.simulate_keystrokes(term_chord);
     vcx.run_until_parked();
     assert!(
         state.read_with(&vcx, |s, _| !s.right_pane_open),
-        "Ctrl+J must still toggle when focus falls back to root"
+        "Ctrl+J toggles from root focus"
     );
 
-    // 15. T1 (F-1 + F-2): Closing a composer search popover (hidden filter input) restores
-    //     typing + Ctrl+J to the composer, and clicking the inactive split pane's Project chip
-    //     must NOT steal focus from its search box into the composer.
-    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    // 15. T1 (F-1 + F-2): Escape from search popover returns typing + Ctrl+J; clicking inactive
+    //     split pane's Project chip keeps focus in its filter box, not its composer.
+    step_draw(&mut vcx);
+    let b = vcx
+        .debug_bounds("comp-foot-proj-primary")
+        .expect("T1 F-1: primary project chip");
+    vcx.simulate_click(b.center(), gpui::Modifiers::none());
+    step_draw(&mut vcx);
+    vcx.simulate_keystrokes("x");
     vcx.run_until_parked();
-    if let Some(b) = vcx.debug_bounds("comp-foot-proj-primary") {
-        vcx.simulate_click(b.center(), gpui::Modifiers::none());
-        vcx.run_until_parked();
-        vcx.update(|w, cx| w.draw(cx).clear(cx));
-        vcx.run_until_parked();
-        vcx.simulate_keystrokes("x");
-        vcx.run_until_parked();
-        vcx.simulate_keystrokes("escape");
-        vcx.run_until_parked();
-        vcx.update(|w, cx| w.draw(cx).clear(cx));
-        vcx.run_until_parked();
-        vcx.simulate_keystrokes("o k");
-        vcx.run_until_parked();
-        let (_, typed_after_esc, _, _) = window
-            .update(&mut vcx, |v, _, cx| v.composer_snapshot(false, cx))
-            .unwrap();
-        assert_eq!(
-            typed_after_esc, "hiok",
-            "T1 F-1: Escape from Project filter popover must return typing to composer"
-        );
-        vcx.simulate_keystrokes(term_chord);
-        vcx.run_until_parked();
-        assert!(
-            state.read_with(&vcx, |s, _| s.right_pane_open),
-            "T1 F-1: Ctrl+J must still fire after dismissing a search popover"
-        );
-        state.update(&mut vcx, |s, cx| {
-            s.right_pane_open = false;
-            cx.notify();
-        });
-        vcx.run_until_parked();
-    } else {
-        panic!("T1 F-1: comp-foot-proj-primary bounds must exist");
-    }
-
+    vcx.simulate_keystrokes("escape");
+    step_draw(&mut vcx);
+    vcx.simulate_keystrokes("o k");
+    vcx.run_until_parked();
+    assert_eq!(
+        comp_text(&mut vcx, false),
+        "hiok",
+        "T1 F-1: Escape returns typing to composer"
+    );
+    vcx.simulate_keystrokes(term_chord);
+    vcx.run_until_parked();
+    assert!(
+        state.read_with(&vcx, |s, _| s.right_pane_open),
+        "T1 F-1: Ctrl+J fires after dismiss"
+    );
     state.update(&mut vcx, |s, cx| {
+        s.right_pane_open = false;
         s.split_chats = Some(sage_domain::chat::AgentChatSplit {
             project_id: split_pid.clone(),
             primary_chat_id: s_a.clone(),
@@ -1108,64 +1106,45 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
         s.sidebar_collapsed = true;
         cx.notify();
     });
+    step_draw(&mut vcx);
+    let b = vcx
+        .debug_bounds("comp-foot-proj-secondary")
+        .expect("T1 F-2: secondary project chip");
+    vcx.simulate_click(b.center(), gpui::Modifiers::none());
+    step_draw(&mut vcx);
+    vcx.simulate_keystrokes("z z");
     vcx.run_until_parked();
-    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(
+        comp_text(&mut vcx, true).is_empty(),
+        "T1 F-2: filter box keeps focus, not composer"
+    );
+    vcx.simulate_keystrokes("escape");
     vcx.run_until_parked();
-    if let Some(b) = vcx.debug_bounds("comp-foot-proj-secondary") {
-        vcx.simulate_click(b.center(), gpui::Modifiers::none());
-        vcx.run_until_parked();
-        vcx.update(|w, cx| w.draw(cx).clear(cx));
-        vcx.run_until_parked();
-        vcx.simulate_keystrokes("z z");
-        vcx.run_until_parked();
-        let (_, sec_draft, _, _) = window
-            .update(&mut vcx, |v, _, cx| v.composer_snapshot(true, cx))
-            .unwrap();
-        assert!(
-            sec_draft.is_empty(),
-            "T1 F-2: clicking inactive split pane's Project chip must keep focus in filter box, not composer (got {sec_draft:?})"
-        );
-        vcx.simulate_keystrokes("escape");
-        vcx.run_until_parked();
-    } else {
-        panic!("T1 F-2: comp-foot-proj-secondary bounds must exist");
-    }
 
-    // 16. V1: In split view, clicking pane B while pane A's composer holds focus must move
-    //     keyboard focus to pane B so typing + Enter routes strictly to chat B, never chat A.
+    // 16. V1: Clicking pane B in split view moves keyboard focus so typing + Enter routes to chat B.
     state.update(&mut vcx, |s, cx| {
         if let Some(h) = s.harnesses.first_mut() {
             h.install_state = "available".into();
             h.version_checking = false;
-            if h.binding_id.is_none() {
-                h.binding_id = Some("test-v1".into());
-            }
+            h.binding_id.get_or_insert_with(|| "test-v1".into());
             s.selected_harness_id = Some(h.id.clone());
         }
         s.chat_selections.clear();
-        let mk_pending = |raw: &str| sage_gpui::state::PendingSendSnapshot {
+        let pending = |raw: &str| sage_gpui::state::PendingSendSnapshot {
             raw_draft: raw.into(),
             attachments: Vec::new(),
             chips: Vec::new(),
         };
-        s.pending_sends.insert(s_a.clone(), mk_pending("busy-a"));
-        s.pending_sends.insert(s_b.clone(), mk_pending("busy-b"));
+        s.pending_sends.insert(s_a.clone(), pending("busy-a"));
+        s.pending_sends.insert(s_b.clone(), pending("busy-b"));
         s.select_chat(s_a.clone(), cx);
     });
-    vcx.run_until_parked();
-    vcx.update(|w, cx| {
-        w.simulate_next_frame(cx);
-        w.draw(cx).clear(cx);
-    });
-    vcx.run_until_parked();
+    step_draw(&mut vcx);
     vcx.simulate_keystrokes("a");
     vcx.run_until_parked();
-    let (_, primary_before, _, _) = window
-        .update(&mut vcx, |v, _, cx| v.composer_snapshot(false, cx))
-        .unwrap();
     assert!(
-        primary_before.ends_with('a'),
-        "V1 setup: pane A composer must hold focus before clicking pane B, got {primary_before:?}"
+        comp_text(&mut vcx, false).ends_with('a'),
+        "V1 setup: pane A composer focused"
     );
     let pane_b = vcx
         .debug_bounds("chat-pane-secondary")
@@ -1174,145 +1153,128 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
         gpui::point(pane_b.center().x, pane_b.top() + gpui::px(60.0)),
         gpui::Modifiers::none(),
     );
-    vcx.run_until_parked();
-    vcx.update(|w, cx| {
-        w.simulate_next_frame(cx);
-        w.draw(cx).clear(cx);
-    });
-    vcx.run_until_parked();
+    step_draw(&mut vcx);
     vcx.simulate_keystrokes("f o r b");
     vcx.run_until_parked();
-    let (_, sec_typed, _, _) = window
-        .update(&mut vcx, |v, _, cx| v.composer_snapshot(true, cx))
-        .unwrap();
     assert_eq!(
-        sec_typed, "forb",
-        "V1: clicking pane B must move typing into pane B's composer"
+        comp_text(&mut vcx, true),
+        "forb",
+        "V1: typing goes to pane B composer"
     );
     vcx.simulate_keystrokes("enter");
     vcx.run_until_parked();
     state.read_with(&vcx, |s, _| {
         assert_eq!(s.active_chat_id.as_deref(), Some(s_b.as_str()));
-        let qa = s.queued_prompts.get(&s_a).map_or(0, Vec::len);
-        let qb = s.queued_prompts.get(&s_b).map_or(0, Vec::len);
         assert_eq!(
-            qa, 0,
-            "V1: chat A must never receive a prompt typed after clicking pane B"
+            s.queued_prompts.get(&s_a).map_or(0, Vec::len),
+            0,
+            "V1: chat A untouched"
         );
         assert_eq!(
-            qb,
+            s.queued_prompts.get(&s_b).map_or(0, Vec::len),
             1,
-            "V1: chat B must receive the prompt typed after clicking pane B (toasts={:?})",
-            s.toasts.iter().map(|t| &t.message).collect::<Vec<_>>()
+            "V1: chat B received prompt"
         );
         assert_eq!(s.queued_prompts[&s_b][0].text, "forb");
     });
 
-    // 17. Wave 28 live P3: clicking inside pane B's rendered transcript (not its composer)
-    //     in split view and typing "x" must type-to-focus pane B's composer and never pane A's.
-    state.update(&mut vcx, |s, cx| {
-        s.pending_sends.clear();
-        s.queued_prompts.clear();
-        for (cid, text) in [
-            (&s_a, "Primary transcript body."),
-            (&s_b, "Secondary transcript body."),
-        ] {
-            let mut page = s
-                .runtime
-                .load_chat_page(&split_pid, cid)
-                .expect("load split chat page");
-            let tid = sage_acp_protocol::contract::SageTurnId::parse("turn-t2f").expect("turn id");
-            let sid = sage_acp_protocol::contract::SageAgentSessionId::parse("sess-t2f")
-                .expect("session id");
-            let item = sage_acp_store::ItemProjection {
-                id: sage_acp_protocol::contract::SageItemId::parse("item-t2f").expect("item id"),
-                project_id: page.project_id.clone(),
-                chat_id: page.chat_id.clone(),
-                session_id: sid.clone(),
-                turn_id: tid.clone(),
-                runtime_epoch: sage_acp_protocol::contract::RuntimeEpoch::new(1).expect("epoch"),
-                ordinal: 1,
-                origin: sage_acp_store::ItemOrigin::Primary,
-                activity_id: None,
-                lifecycle: sage_acp_protocol::lifecycle::ItemLifecycle::Completed,
-                revision: sage_acp_protocol::contract::EntityRevision::new(1).expect("rev"),
-                created_at: 1_000,
-                updated_at: 2_000,
-                terminal_at: Some(2_000),
-                tool_state: None,
-                content: sage_acp_store::ItemContent::Text {
-                    text: sage_acp_protocol::contract::SafeText::new("text", text)
-                        .expect("reply text"),
-                    role: sage_acp_store::TextRole::Assistant,
-                    phase: None,
-                },
-            };
-            let turn = sage_acp_store::TurnProjection {
-                conversation_target: true,
-                attached_context: Vec::new(),
-                session_action: None,
-                command: None,
-                id: tid,
-                session_id: sid,
-                runtime_epoch: sage_acp_protocol::contract::RuntimeEpoch::new(1).expect("epoch"),
-                ordinal: 1,
-                state: sage_acp_protocol::lifecycle::TurnState::Completed,
-                revision: sage_acp_protocol::contract::EntityRevision::new(1).expect("rev"),
-                created_at: 1_000,
-                updated_at: 2_000,
-                terminal_at: Some(2_000),
-                usage: None,
-                terminal_reason: None,
-                items: sage_acp_protocol::contract::BoundedVec::new("items", vec![item])
-                    .expect("items"),
-                activities: sage_acp_protocol::contract::BoundedVec::default(),
-                browser_operations: sage_acp_protocol::contract::BoundedVec::default(),
-                browser_operations_collapsed: 0,
-                session_activities: Vec::new(),
-            };
-            page.turns =
-                sage_acp_protocol::contract::BoundedVec::new("turns", vec![turn]).expect("turns");
-            let mut cache = sage_ui_model::ChatViewModelCache::new();
-            let view = cache.apply_page(&page).clone();
-            s.chat_pages.insert(
-                cid.clone(),
-                sage_gpui::state::LoadedChat { page, cache, view },
-            );
-        }
-        s.composer_drafts.clear();
-        s.select_chat(s_a.clone(), cx);
-    });
-    vcx.run_until_parked();
-    vcx.update(|w, cx| {
-        w.simulate_next_frame(cx);
-        w.draw(cx).clear(cx);
-    });
-    vcx.run_until_parked();
+    // 17. Wave 28 live P3: clicking pane B's transcript and typing "x" focuses pane B's composer only.
+    {
+        use sage_acp_protocol::contract::{
+            BoundedVec, EntityRevision, RuntimeEpoch, SafeText, SageAgentSessionId, SageItemId,
+            SageTurnId,
+        };
+        use sage_acp_protocol::lifecycle::{ItemLifecycle, TurnState};
+        use sage_acp_store::{ItemContent, ItemOrigin, ItemProjection, TextRole, TurnProjection};
+        state.update(&mut vcx, |s, cx| {
+            s.pending_sends.clear();
+            s.queued_prompts.clear();
+            for (cid, text) in [
+                (&s_a, "Primary transcript."),
+                (&s_b, "Secondary transcript."),
+            ] {
+                let mut page = s.runtime.load_chat_page(&split_pid, cid).unwrap();
+                let (tid, sid) = (
+                    SageTurnId::parse("turn-t2f").unwrap(),
+                    SageAgentSessionId::parse("sess-t2f").unwrap(),
+                );
+                let (ep, rev) = (
+                    RuntimeEpoch::new(1).unwrap(),
+                    EntityRevision::new(1).unwrap(),
+                );
+                let item = ItemProjection {
+                    id: SageItemId::parse("item-t2f").unwrap(),
+                    project_id: page.project_id.clone(),
+                    chat_id: page.chat_id.clone(),
+                    session_id: sid.clone(),
+                    turn_id: tid.clone(),
+                    runtime_epoch: ep,
+                    ordinal: 1,
+                    origin: ItemOrigin::Primary,
+                    activity_id: None,
+                    lifecycle: ItemLifecycle::Completed,
+                    revision: rev,
+                    created_at: 1_000,
+                    updated_at: 2_000,
+                    terminal_at: Some(2_000),
+                    tool_state: None,
+                    content: ItemContent::Text {
+                        text: SafeText::new("t", text).unwrap(),
+                        role: TextRole::Assistant,
+                        phase: None,
+                    },
+                };
+                let turn = TurnProjection {
+                    conversation_target: true,
+                    attached_context: Vec::new(),
+                    session_action: None,
+                    command: None,
+                    id: tid,
+                    session_id: sid,
+                    runtime_epoch: ep,
+                    ordinal: 1,
+                    state: TurnState::Completed,
+                    revision: rev,
+                    created_at: 1_000,
+                    updated_at: 2_000,
+                    terminal_at: Some(2_000),
+                    usage: None,
+                    terminal_reason: None,
+                    items: BoundedVec::new("items", vec![item]).unwrap(),
+                    activities: BoundedVec::default(),
+                    browser_operations: BoundedVec::default(),
+                    browser_operations_collapsed: 0,
+                    session_activities: Vec::new(),
+                };
+                page.turns = BoundedVec::new("turns", vec![turn]).unwrap();
+                let mut cache = sage_ui_model::ChatViewModelCache::new();
+                let view = cache.apply_page(&page).clone();
+                s.chat_pages.insert(
+                    cid.clone(),
+                    sage_gpui::state::LoadedChat { page, cache, view },
+                );
+            }
+            s.composer_drafts.clear();
+            s.select_chat(s_a.clone(), cx);
+        });
+    }
+    step_draw(&mut vcx);
     let scope_b = vcx
         .debug_bounds("chat-scope-secondary")
-        .expect("type-to-focus: secondary transcript bounds must exist");
+        .expect("secondary transcript bounds");
     vcx.simulate_click(scope_b.center(), gpui::Modifiers::none());
-    vcx.run_until_parked();
-    vcx.update(|w, cx| {
-        w.simulate_next_frame(cx);
-        w.draw(cx).clear(cx);
-    });
-    vcx.run_until_parked();
+    step_draw(&mut vcx);
     vcx.simulate_keystrokes("x");
     vcx.run_until_parked();
-    let (_, pri_after_t2f, _, _) = window
-        .update(&mut vcx, |v, _, cx| v.composer_snapshot(false, cx))
-        .unwrap();
-    let (_, sec_after_t2f, _, _) = window
-        .update(&mut vcx, |v, _, cx| v.composer_snapshot(true, cx))
-        .unwrap();
     assert_eq!(
-        sec_after_t2f, "x",
-        "Wave 28 P3: typing after clicking pane B's transcript must focus and insert into pane B's composer"
+        comp_text(&mut vcx, true),
+        "x",
+        "W28 P3: type-to-focus inserts into pane B"
     );
     assert_eq!(
-        pri_after_t2f, "",
-        "Wave 28 P3: typing in pane B's transcript must never alter pane A's composer"
+        comp_text(&mut vcx, false),
+        "",
+        "W28 P3: pane A composer untouched"
     );
 
     let _ = fs::remove_dir_all(&split_repo);
