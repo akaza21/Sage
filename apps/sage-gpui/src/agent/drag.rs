@@ -6,7 +6,8 @@ use sage_domain::chat::{AGENT_SIDEBAR_BOUNDS, MAX_SPLIT_PERCENT, MIN_SPLIT_PERCE
 
 use crate::shell::splitter::{SPLITTER_WIDTH_PX, SplitterDrag, SplitterKind};
 
-use super::{AGENT_CENTER_MIN_PX, AgentView, ICON_RAIL_PX};
+use super::{AGENT_CENTER_MIN_PX, AgentView};
+use crate::state::ICON_RAIL_PX;
 
 impl AgentView {
     pub fn composer_snapshot(

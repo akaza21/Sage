@@ -330,7 +330,7 @@ pub fn load_chat_status(
     let row = connection
         .query_row(
             concat!(
-                "SELECT c.title,t.state,t.updated_at,t.created_at,t.terminal_at,t.id,t.session_id FROM chats c LEFT JOIN turns t ON t.id=(
+                "SELECT c.title,t.state,t.updated_at,t.created_at,t.terminal_at,t.id,t.session_id,t.runtime_epoch FROM chats c LEFT JOIN turns t ON t.id=(
                  SELECT latest.id FROM turns latest
                  WHERE latest.session_id=(SELECT s.id FROM agent_sessions s
                    WHERE s.project_id=c.project_id AND s.chat_id=c.id
@@ -357,6 +357,7 @@ pub fn load_chat_status(
                     row.get::<_, Option<i64>>(4)?,
                     row.get::<_, Option<String>>(5)?,
                     row.get::<_, Option<String>>(6)?,
+                    row.get::<_, Option<i64>>(7)?,
                 ))
             },
         )
@@ -368,7 +369,9 @@ pub fn load_chat_status(
             let state = parse_turn_state(&state)?;
             let turn = row.5.as_deref().unwrap_or_default();
             let session = row.6.as_deref().unwrap_or_default();
-            let terminal_reason = terminal_reason::latest_kind(connection, turn, session)?;
+            let runtime_epoch = row.7.unwrap_or_default();
+            let terminal_reason =
+                terminal_reason::latest_kind(connection, turn, session, runtime_epoch)?;
             Ok::<_, StoreError>(TurnStatus {
                 sign_in: state == TurnState::Failed
                     && terminal_reason == Some(TurnTerminalReason::AuthRequired),

@@ -355,13 +355,7 @@ pub(super) fn render_turn(
                 _ => None,
             });
         let formatted = format_turn_error_for_turn_state(
-            Some(
-                if vm.stopped && !matches!(turn.state, TurnState::Interrupted) {
-                    TurnState::Cancelled
-                } else {
-                    turn.state
-                },
-            ),
+            Some(turn.state),
             turn.terminal_reason.as_ref(),
             item_error,
             sage_core::time::now_millis(),

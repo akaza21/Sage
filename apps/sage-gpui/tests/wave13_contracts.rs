@@ -425,6 +425,8 @@ fn s103_typed_app_closed_reason_distinguishes_quit_from_other_failures() {
     let pid = rt.create_project(&repo).unwrap().project.unwrap().id;
     let cid_app_closed = rt.create_chat(&pid).unwrap();
     let cid_other_terminated = rt.create_chat(&pid).unwrap();
+    let cid_cancelled = rt.create_chat(&pid).unwrap();
+    let cid_unknown_kind = rt.create_chat(&pid).unwrap();
 
     {
         let conn = rt.database().connection();
@@ -443,6 +445,20 @@ fn s103_typed_app_closed_reason_distinguishes_quit_from_other_failures() {
                 "turn-term",
                 "other",
                 "harness process was terminated by Sage",
+            ),
+            (
+                &cid_cancelled,
+                "sess-cancel",
+                "turn-cancel",
+                "cancelledByUser",
+                "user clicked stop",
+            ),
+            (
+                &cid_unknown_kind,
+                "sess-unknown",
+                "turn-unknown",
+                "futureUnknownReason",
+                "from newer schema",
             ),
         ] {
             conn.execute(
@@ -463,39 +479,68 @@ fn s103_typed_app_closed_reason_distinguishes_quit_from_other_failures() {
                 [tid, pid.as_str(), cid.as_str(), sid],
             )
             .unwrap();
+            if kind == "futureUnknownReason" {
+                conn.execute_batch("PRAGMA ignore_check_constraints = ON;")
+                    .unwrap();
+            }
             conn.execute(
                 "INSERT INTO acp_turn_terminal_reasons(project_id,chat_id,session_id,turn_id,runtime_epoch,kind,message,created_at)
                  VALUES(?1,?2,?3,?4,1,?5,?6,2000)",
                 [pid.as_str(), cid.as_str(), sid, tid, kind, msg],
             )
             .unwrap();
+            if kind == "futureUnknownReason" {
+                conn.execute_batch("PRAGMA ignore_check_constraints = OFF;")
+                    .unwrap();
+            }
         }
     }
 
     let conn = rt.database().connection();
-    let closed_status = load_chat_status(
-        &conn,
-        SageProjectId::parse(&pid).unwrap(),
-        SageChatId::parse(&cid_app_closed).unwrap(),
-        None,
-    )
-    .unwrap();
-    assert_eq!(
-        project_chat_rail_status(closed_status.latest_turn.as_ref()).status,
-        RailSessionStatus::Interrupted
-    );
-    let other_status = load_chat_status(
-        &conn,
-        SageProjectId::parse(&pid).unwrap(),
-        SageChatId::parse(&cid_other_terminated).unwrap(),
-        None,
-    )
-    .unwrap();
-    assert_eq!(
-        project_chat_rail_status(other_status.latest_turn.as_ref()).status,
-        RailSessionStatus::Failed,
-        "other/'terminated by Sage' must NOT be misclassified as Interrupted"
-    );
+    for (cid, want_status, want_reason, desc) in [
+        (
+            &cid_app_closed,
+            RailSessionStatus::Interrupted,
+            Some(TurnTerminalReason::AppClosed),
+            "appClosed maps to Interrupted",
+        ),
+        (
+            &cid_other_terminated,
+            RailSessionStatus::Failed,
+            Some(TurnTerminalReason::Other),
+            "other/'terminated by Sage' stays Failed",
+        ),
+        (
+            &cid_cancelled,
+            RailSessionStatus::Idle,
+            Some(TurnTerminalReason::CancelledByUser),
+            "cancelledByUser maps to Stopped/Idle",
+        ),
+        (
+            &cid_unknown_kind,
+            RailSessionStatus::Idle,
+            Some(TurnTerminalReason::CancelledByUser),
+            "U4: unknown DB terminal_reason kind must not fail load_chat_status and falls back to Stopped",
+        ),
+    ] {
+        let status = load_chat_status(
+            &conn,
+            SageProjectId::parse(&pid).unwrap(),
+            SageChatId::parse(cid).unwrap(),
+            None,
+        )
+        .expect(desc);
+        assert_eq!(
+            status.latest_turn.as_ref().and_then(|t| t.terminal_reason),
+            want_reason,
+            "{desc}"
+        );
+        assert_eq!(
+            project_chat_rail_status(status.latest_turn.as_ref()).status,
+            want_status,
+            "{desc}"
+        );
+    }
 }
 
 #[test]

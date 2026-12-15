@@ -1,0 +1,267 @@
+//! Mermaid SVG theme tokens (respecting active dark preset and user accent),
+//! root-level edge-label hoisting above nodes, and CSS injection.
+
+use gpui::{Hsla, hsla};
+
+use crate::theme::{
+    ACCENT_SWATCHES, SagePalette, active_accent_hex, active_dark_palette, apply_accent_hex,
+    format_rgb_hex,
+};
+
+pub const DIAGRAM_CANVAS_BG: &str = "transparent";
+
+/// Diagram SVG hex colors derived directly from `SagePalette` theme tokens and active accent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiagramThemeHex {
+    pub node_fill: String,
+    pub node_border: String,
+    pub text: String,
+    pub edge: String,
+    pub edge_label_bg: String,
+    pub secondary: String,
+    pub cluster: String,
+    pub accent: String,
+    pub pie: [String; 12],
+}
+
+fn hsla_to_hex(color: Hsla) -> String {
+    let rgb = color.to_rgb();
+    let r = (rgb.r.clamp(0.0, 1.0) * 255.0).round() as u32;
+    let g = (rgb.g.clamp(0.0, 1.0) * 255.0).round() as u32;
+    let b = (rgb.b.clamp(0.0, 1.0) * 255.0).round() as u32;
+    format_rgb_hex((r << 16) | (g << 8) | b)
+}
+
+fn swatch_hex(idx: usize, dark: bool, fallback: Hsla) -> String {
+    ACCENT_SWATCHES
+        .get(idx)
+        .map(|s| if dark { s.dark_hex } else { s.light_hex }.to_owned())
+        .unwrap_or_else(|| hsla_to_hex(fallback))
+}
+
+fn distinct_pie_palette(p: &SagePalette, dark: bool) -> [String; 12] {
+    let accent = hsla_to_hex(p.accent);
+    let (sat, lit) = if dark { (0.62, 0.62) } else { (0.65, 0.44) };
+    let candidates = [
+        swatch_hex(0, dark, p.accent),                   // indigo
+        swatch_hex(2, dark, p.success),                  // emerald
+        swatch_hex(4, dark, p.warning),                  // amber
+        swatch_hex(5, dark, p.danger),                   // rose
+        swatch_hex(3, dark, p.brand_antigravity),        // violet
+        swatch_hex(1, dark, p.accent_text),              // blue
+        hsla_to_hex(hsla(192.0 / 360.0, sat, lit, 1.0)), // cyan
+        hsla_to_hex(hsla(24.0 / 360.0, sat, lit, 1.0)),  // orange
+        hsla_to_hex(hsla(155.0 / 360.0, sat, lit, 1.0)), // teal
+        hsla_to_hex(hsla(318.0 / 360.0, sat, lit, 1.0)), // magenta
+        hsla_to_hex(hsla(84.0 / 360.0, sat, lit, 1.0)),  // lime
+        hsla_to_hex(hsla(210.0 / 360.0, sat, lit, 1.0)), // sky
+        hsla_to_hex(hsla(350.0 / 360.0, sat, lit, 1.0)), // coral
+    ];
+    let mut picked: Vec<String> = Vec::with_capacity(12);
+    picked.push(accent);
+    for c in candidates {
+        if picked.len() == 12 {
+            break;
+        }
+        if !picked
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(&c))
+        {
+            picked.push(c);
+        }
+    }
+    std::array::from_fn(|i| picked[i].clone())
+}
+
+/// Derives quiet, high-contrast Mermaid diagram colors from `SagePalette` tokens and the user's
+/// active accent color (falling back to the default preset accent when unset).
+pub fn diagram_theme_hex(dark: bool) -> DiagramThemeHex {
+    let mut p = if dark {
+        active_dark_palette()
+    } else {
+        SagePalette::light()
+    };
+    if let Some(hex) = active_accent_hex(dark) {
+        apply_accent_hex(&mut p, &hex);
+    }
+    DiagramThemeHex {
+        node_fill: hsla_to_hex(p.subcard),
+        node_border: hsla_to_hex(p.hairline_strong),
+        text: hsla_to_hex(p.text_primary),
+        edge: hsla_to_hex(p.text_muted),
+        edge_label_bg: hsla_to_hex(p.card),
+        secondary: hsla_to_hex(p.row_selected),
+        cluster: hsla_to_hex(p.input_bg),
+        accent: hsla_to_hex(p.accent),
+        pie: distinct_pie_palette(&p, dark),
+    }
+}
+
+fn merge_svg_class(elem: &str, extra_class: &str) -> String {
+    if let Some(pos) = elem.find("class=\"") {
+        let insert_at = pos + "class=\"".len();
+        let mut out = String::with_capacity(elem.len() + extra_class.len() + 1);
+        out.push_str(&elem[..insert_at]);
+        out.push_str(extra_class);
+        out.push(' ');
+        out.push_str(&elem[insert_at..]);
+        out
+    } else {
+        elem.replacen("<rect ", &format!("<rect class=\"{extra_class}\" "), 1)
+    }
+}
+
+/// Moves root-level edge-label background pills (`<rect ... data-label-kind=...>`) and
+/// `<g class="edgeLabel">` groups to the end of the root `<svg>` so edge labels always paint on
+/// top of both edges and nodes with a visible theme-background pill (never occluded behind
+/// neighboring node boxes). Labels inside a `<g transform=...>` stay in their transformed group,
+/// and existing `class` attributes (e.g. sequence diagram pills) are merged instead of duplicated.
+pub fn hoist_edge_labels_above_nodes(svg: &str) -> String {
+    let Some(close_svg) = svg.rfind("</svg>") else {
+        return svg.to_owned();
+    };
+    let head = &svg[..close_svg];
+    let tail = &svg[close_svg..];
+    let mut kept = String::with_capacity(svg.len());
+    let mut hoisted = String::new();
+    let mut group_has_transform: Vec<bool> = Vec::new();
+    let mut transform_depth = 0usize;
+    let mut i = 0usize;
+    let bytes = head.as_bytes();
+    while i < bytes.len() {
+        if head[i..].starts_with("<g")
+            && bytes
+                .get(i + 2)
+                .is_some_and(|b| matches!(b, b' ' | b'>' | b'/'))
+        {
+            if transform_depth == 0
+                && head[i..].starts_with("<g class=\"edgeLabel\"")
+                && let Some(close_rel) = find_matching_group_close(&head[i..])
+            {
+                hoisted.push_str(&head[i..i + close_rel]);
+                i += close_rel;
+                continue;
+            }
+            if let Some(gt_rel) = head[i..].find('>') {
+                let tag = &head[i..i + gt_rel + 1];
+                let self_closing = tag.ends_with("/>");
+                if !self_closing {
+                    let has_tf = tag.contains("transform=");
+                    group_has_transform.push(has_tf);
+                    if has_tf {
+                        transform_depth += 1;
+                    }
+                }
+                kept.push_str(tag);
+                i += gt_rel + 1;
+                continue;
+            }
+        } else if head[i..].starts_with("</g>") {
+            if group_has_transform.pop() == Some(true) {
+                transform_depth = transform_depth.saturating_sub(1);
+            }
+            kept.push_str("</g>");
+            i += 4;
+            continue;
+        }
+        if transform_depth == 0
+            && head[i..].starts_with("<rect ")
+            && let Some(end_rel) = head[i..].find("/>")
+        {
+            let elem = &head[i..i + end_rel + 2];
+            if elem.contains("data-label-kind=") {
+                let upgraded = merge_svg_class(elem, "edgeLabelBg")
+                    .replace("fill-opacity=\"0.00\"", "fill-opacity=\"0.96\"")
+                    .replace("stroke-opacity=\"0.00\"", "stroke-opacity=\"0.45\"")
+                    .replace("rx=\"2\" ry=\"2\"", "rx=\"4\" ry=\"4\"");
+                hoisted.push_str(&upgraded);
+                i += end_rel + 2;
+                continue;
+            }
+        }
+        let ch = head[i..].chars().next().unwrap_or('\0');
+        kept.push(ch);
+        i += ch.len_utf8();
+    }
+    if hoisted.is_empty() {
+        return svg.to_owned();
+    }
+    kept.push_str(&hoisted);
+    kept.push_str(tail);
+    kept
+}
+
+fn find_matching_group_close(slice: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut i = 0usize;
+    while i < slice.len() {
+        if slice[i..].starts_with("<g")
+            && slice
+                .as_bytes()
+                .get(i + 2)
+                .is_some_and(|b| matches!(b, b' ' | b'>' | b'/'))
+        {
+            depth += 1;
+            i += 2;
+        } else if slice[i..].starts_with("</g>") {
+            depth = depth.saturating_sub(1);
+            i += 4;
+            if depth == 0 {
+                return Some(i);
+            }
+        } else {
+            let ch = slice[i..].chars().next()?;
+            i += ch.len_utf8();
+        }
+    }
+    None
+}
+
+fn strip_mermaid_image_tags(svg: &str) -> String {
+    if !svg.contains("<image") {
+        return svg.to_owned();
+    }
+    let mut out = String::with_capacity(svg.len());
+    let mut rest = svg;
+    while let Some(pos) = rest.find("<image") {
+        out.push_str(&rest[..pos]);
+        let after = &rest[pos..];
+        if let Some(end) = after.find("/>") {
+            rest = &after[end + 2..];
+        } else if let Some(end) = after.find("</image>") {
+            rest = &after[end + "</image>".len()..];
+        } else {
+            break;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Injects high-contrast theme-aware CSS rules into rendered Mermaid SVGs (strictly compliant
+/// with `svg_safe::validate_diagram_svg` — no `opacity` or layer properties) and hoists edge
+/// labels above nodes so labels never get clipped beneath adjacent node boxes.
+pub fn inject_mermaid_theme_css(svg: &str, dark: bool) -> String {
+    let t = diagram_theme_hex(dark);
+    let css = format!(
+        "<style>.node rect,.node polygon,.node circle,.node ellipse{{fill:{};stroke:{};stroke-width:1.1px;}}.node text{{fill:{};}}.cluster rect{{fill:{};stroke:{};stroke-width:1px;}}.edgePath,.flowchart-link{{stroke:{};stroke-width:1.1px;}}.edgeLabel text{{fill:{};}}.edgeLabel rect,.edgeLabelBg{{fill:{};stroke:{};stroke-width:1px;}}</style>",
+        t.node_fill,
+        t.node_border,
+        t.text,
+        t.cluster,
+        t.node_border,
+        t.edge,
+        t.edge,
+        t.edge_label_bg,
+        t.node_border,
+    );
+    let Some(gt) = svg.find('>') else {
+        return svg.to_owned();
+    };
+    let mut out = String::with_capacity(svg.len() + css.len());
+    out.push_str(&svg[..=gt]);
+    out.push_str(&css);
+    out.push_str(&svg[gt + 1..]);
+    let cleaned = strip_mermaid_image_tags(&out);
+    hoist_edge_labels_above_nodes(&cleaned)
+}

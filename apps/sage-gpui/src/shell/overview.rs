@@ -19,7 +19,6 @@ use gpui::{
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use gpui_kit_assets::IconName as AssetIcon;
-use sage_acp_protocol::intent::SafeResourceLocation;
 use sage_acp_protocol::lifecycle::ToolState;
 use sage_acp_store::{ItemContent, ToolPresentation};
 use sage_domain::harness::HarnessBrand;
@@ -96,7 +95,6 @@ pub(crate) fn render_overview_popover(
     let mut plan_turn_ended = false;
     let mut subagents: Vec<OverviewSubagent> = Vec::new();
     let mut seen_subagent_keys: HashSet<String> = HashSet::new();
-    let mut touched_set: HashSet<(String, String)> = HashSet::new();
 
     if let Some(chat) = active_chat {
         // `page.turns` is ordered newest-first; read latest agent-owned Tasks from newest turn with a Plan.
@@ -203,19 +201,6 @@ pub(crate) fn render_overview_popover(
                                 running,
                             });
                         }
-                        ToolPresentation::Edit { resources, .. }
-                        | ToolPresentation::Create { resources, .. }
-                        | ToolPresentation::Delete { resources, .. }
-                        | ToolPresentation::Move { resources, .. } => {
-                            for loc in resources.as_slice() {
-                                if let SafeResourceLocation::Resource { resource } = loc {
-                                    touched_set.insert((
-                                        resource.root_id.as_str().to_owned(),
-                                        resource.relative_path.as_str().to_owned(),
-                                    ));
-                                }
-                            }
-                        }
                         _ => {}
                     },
                     _ => {}
@@ -236,10 +221,6 @@ pub(crate) fn render_overview_popover(
     let total_add: u64 = chat_files.iter().filter_map(|f| f.additions).sum();
     let total_del: u64 = chat_files.iter().filter_map(|f| f.deletions).sum();
     let changed_count = chat_files.len();
-    for f in &chat_files {
-        touched_set.insert((f.resource.root_id.clone(), f.resource.relative_path.clone()));
-    }
-    let touched_files = touched_set.len();
 
     let max_real_artifacts = if changed_count > 0 { 4 } else { 5 };
     let mut artifact_rows: Vec<OverviewArtifactRow> = active_chat
@@ -368,7 +349,6 @@ pub(crate) fn render_overview_popover(
                     changed_count,
                     total_add,
                     total_del,
-                    touched_files,
                     palette,
                 ))
                 .when(!subagents.is_empty(), |el| {

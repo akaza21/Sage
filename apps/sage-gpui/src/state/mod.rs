@@ -58,7 +58,7 @@ pub use draft_ops::{
 };
 pub use layout::{
     AGENT_RIGHT_PANE_MIN_PX, AGENT_SPLIT_CENTER_MIN_PX, AGENT_SPLIT_CHAT_MIN_PX, AgentLayoutPlan,
-    AgentRightPaneMode, resolve_agent_layout, resolve_agent_right_pane_mode,
+    AgentRightPaneMode, ICON_RAIL_PX, resolve_agent_layout, resolve_agent_right_pane_mode,
 };
 pub use navigation::prompt_open_project_folder;
 pub use overview_ops::extract_pending_github_pr_urls;

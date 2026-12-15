@@ -210,6 +210,129 @@ flowchart TD
     );
 }
 
+#[gpui::test]
+fn u1_every_supported_mermaid_type_rasterizes_and_exports_valid_svg(cx: &mut gpui::TestAppContext) {
+    use sage_gpui::mermaid::{
+        DiagramRasterSpec, encode_bgra_png, prepare_export_svg, rasterize_diagram_for_inline,
+        rasterize_diagram_for_lightbox,
+    };
+    use sage_gpui::theme::{reset_appearance_tokens, sync_appearance_tokens};
+    use sage_workbench_store::UiAppearance;
+
+    // U1 (P1): Every supported Mermaid diagram type (including labelled sequence messages, state,
+    // class, ER, gantt, pie, requirement, etc.) must rasterize through the real GPUI usvg/resvg
+    // pipeline and export well-formed XML with zero duplicate attributes.
+    let samples: &[(&str, &str)] = &[
+        ("flowchart", "flowchart TD\n  A[Start] -->|\"go\"| B[End]\n"),
+        (
+            "sequence",
+            "sequenceDiagram\n  Alice->>Bob: Hello Bob\n  Bob-->>Alice: Hi Alice\n",
+        ),
+        (
+            "class",
+            "classDiagram\n  Animal <|-- Duck : inherits\n  class Duck { +quack() }\n",
+        ),
+        (
+            "state",
+            "stateDiagram-v2\n  [*] --> Idle\n  Idle --> Active : start\n  Active --> [*]\n",
+        ),
+        ("er", "erDiagram\n  USER ||--o{ ORDER : places\n"),
+        (
+            "gantt",
+            "gantt\n  title Plan\n  section Core\n  Build :a1, 2026-01-01, 3d\n",
+        ),
+        ("pie", "pie title Split\n  \"Rust\" : 70\n  \"SQL\" : 30\n"),
+        (
+            "gitGraph",
+            "gitGraph\n  commit id: \"init\"\n  branch dev\n  commit id: \"feat\"\n",
+        ),
+        ("mindmap", "mindmap\n  root((Sage))\n    GPUI\n    ACP\n"),
+        ("timeline", "timeline\n  title Releases\n  2026 : Wave 25\n"),
+        (
+            "journey",
+            "journey\n  title Review\n  section Check\n    Open: 5: User\n",
+        ),
+        (
+            "xychart",
+            "xychart-beta\n  x-axis [a, b]\n  y-axis \"ms\" 0 --> 100\n  bar [40, 80]\n",
+        ),
+        (
+            "quadrant",
+            "quadrantChart\n  x-axis Low --> High\n  y-axis Low --> High\n  A: [0.3, 0.7]\n",
+        ),
+        ("sankey", "sankey-beta\n  A,B,10\n  B,C,6\n"),
+        (
+            "block",
+            "block-beta\n  columns 2\n  a[\"UI\"] b[\"Store\"]\n",
+        ),
+        (
+            "c4",
+            "C4Context\n  Person(u, \"User\")\n  System(s, \"Sage\")\n  Rel(u, s, \"Uses\")\n",
+        ),
+        ("kanban", "kanban\n  todo[To Do]\n    t1[Fix U1]\n"),
+        ("packet", "packet-beta\n  0-7: \"Ver\"\n  8-15: \"Flags\"\n"),
+        (
+            "radar",
+            "radar-beta\n  axis a[\"Speed\"], b[\"Safety\"], c[\"UX\"]\n  curve s[\"Sage\"]{90, 95, 85}\n",
+        ),
+        (
+            "treemap",
+            "treemap-beta\n  \"Root\"\n    \"A\": 10\n    \"B\": 20\n",
+        ),
+        (
+            "requirement",
+            "requirementDiagram\n  requirement r1 {\n    id: 1\n    text: safe\n    risk: low\n    verifymethod: test\n  }\n  element e1 {\n    type: mod\n  }\n  e1 - satisfies -> r1\n",
+        ),
+    ];
+
+    let renderer = cx.read(|cx| cx.svg_renderer());
+    let spec = DiagramRasterSpec {
+        max_display_w: 680.0,
+        max_display_h: 380.0,
+        scale_factor: 1.0,
+    };
+    for &(kind, src) in samples {
+        for dark in [true, false] {
+            let raster = rasterize_diagram_for_inline(src, false, dark, spec, &renderer)
+                .unwrap_or_else(|e| panic!("{kind} (dark={dark}) failed inline raster: {e}"));
+            assert!(raster.byte_size > 0, "{kind} (dark={dark}) empty raster");
+            let exported = prepare_export_svg(src, false, dark)
+                .unwrap_or_else(|e| panic!("{kind} (dark={dark}) export failed: {e}"));
+            let xml = std::str::from_utf8(&exported).expect("utf-8 export svg");
+            assert!(xml.starts_with("<svg") && xml.ends_with("</svg>"));
+            assert!(
+                !xml.contains("class=\"edgeLabelBg\" class="),
+                "{kind} (dark={dark}) emitted duplicate class attribute in exported SVG"
+            );
+        }
+    }
+
+    // L2: On-demand PNG export from source (used by Code view when no cached raster exists).
+    let lb_img = rasterize_diagram_for_lightbox(samples[1].1, false, true, 1.0, &renderer)
+        .expect("sequence lightbox raster");
+    let sz = lb_img.size(0);
+    let png = encode_bgra_png(
+        sz.width.0 as u32,
+        sz.height.0 as u32,
+        lb_img.as_bytes(0).expect("bgra frame"),
+    )
+    .expect("valid PNG bytes from code-view source");
+    assert!(png.starts_with(&[137, 80, 78, 71, 13, 10, 26, 10]));
+
+    // T7: Dark diagram respects active dark preset & user accent override, and pie has 12 distinct colors.
+    let mut appearance = UiAppearance::default();
+    appearance.dark_theme.accent = "#34D399".to_owned();
+    appearance.dark_theme.preset = "original".to_owned();
+    sync_appearance_tokens(&appearance);
+    let themed = diagram_theme_hex(true);
+    assert_eq!(themed.accent, "#34D399");
+    assert_eq!(themed.edge_label_bg, "#070708");
+    let unique_pie: std::collections::HashSet<&str> =
+        themed.pie.iter().map(String::as_str).collect();
+    assert_eq!(unique_pie.len(), 12, "all 12 pie slices must be distinct");
+    reset_appearance_tokens();
+}
+
 #[test]
 fn terminal_ctrl_v_shift_insert_paste_and_project_authority_contracts() {
     let plain = Modifiers::default();

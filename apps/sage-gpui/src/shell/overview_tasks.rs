@@ -257,7 +257,6 @@ pub(super) fn render_surfaces(
     changed_count: usize,
     total_add: u64,
     total_del: u64,
-    touched_files: usize,
     palette: SagePalette,
 ) -> impl IntoElement {
     let hover = palette.row_hover;
@@ -339,10 +338,9 @@ pub(super) fn render_surfaces(
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
                 .on_click(move |_, _, cx| {
-                    let (files_label, files_target) = overview_files_surface_action(touched_files);
+                    let (_, files_target) = overview_files_surface_action(changed_count);
                     files_st.update(cx, |s, cx| {
                         s.dismiss_overview_for_active_turn(cx);
-                        let _ = &files_label;
                         s.open_right_pane_lens(files_target, cx);
                     });
                 })
@@ -362,7 +360,7 @@ pub(super) fn render_surfaces(
                     div()
                         .text_size(px(11.0))
                         .text_color(palette.text_dim)
-                        .child(overview_files_surface_action(touched_files).0),
+                        .child(overview_files_surface_action(changed_count).0),
                 ),
         )
         .child(

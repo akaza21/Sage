@@ -11,7 +11,8 @@ use super::WorkbenchState;
 pub const AGENT_RIGHT_PANE_MIN_PX: f32 = 280.0;
 const AGENT_RIGHT_PANE_MAX_PX: f32 = 1200.0;
 const AGENT_RIGHT_PANE_DEFAULT_CAP_PX: f32 = 1046.0;
-const ICON_RAIL_PX: f32 = 48.0;
+pub const ICON_RAIL_PX: f32 = 48.0;
+const SIDEBAR_NARROW_CAP_PX: f32 = 256.0;
 const AGENT_CENTER_MIN_PX: f32 = 320.0;
 pub const AGENT_SPLIT_CHAT_MIN_PX: f32 = 420.0;
 pub const AGENT_SPLIT_CENTER_MIN_PX: f32 = AGENT_SPLIT_CHAT_MIN_PX * 2.0;
@@ -228,25 +229,40 @@ impl WorkbenchState {
         base.clamp(AGENT_RIGHT_PANE_MIN_PX, AGENT_RIGHT_PANE_MAX_PX)
     }
 
-    /// Resolves Agent split/right-pane layout purely from state and viewport width (`S-111`),
-    /// avoiding render-time `Cell` mutation so both split panes keep their view state intact.
-    pub fn resolve_agent_layout_for_viewport(&self, viewport_w: f32) -> AgentLayoutPlan {
+    /// Single shared Agent layout calculation used by `AgentView`, `ChatPane`, and `ComposerView`
+    /// (`U5`, `S-111`), returning `(effective_sidebar_w, AgentLayoutPlan)` with optional live drag
+    /// overrides and consistent `< 960px` sidebar clamping.
+    pub fn resolve_agent_layout_with_overrides(
+        &self,
+        viewport_w: f32,
+        sidebar_override: Option<f32>,
+        right_override: Option<f32>,
+    ) -> (f32, AgentLayoutPlan) {
+        let panel_w = sidebar_override.unwrap_or(self.agent_sidebar_width);
         let sidebar_w = if self.sidebar_collapsed {
             ICON_RAIL_PX
         } else if viewport_w < 960.0 {
-            ICON_RAIL_PX + self.agent_sidebar_width.min(256.0)
+            ICON_RAIL_PX + panel_w.min(SIDEBAR_NARROW_CAP_PX)
         } else {
-            ICON_RAIL_PX + self.agent_sidebar_width
+            ICON_RAIL_PX + panel_w
         };
-        resolve_agent_layout(
+        let right_w =
+            right_override.unwrap_or_else(|| self.resolved_agent_right_pane_width(viewport_w));
+        let plan = resolve_agent_layout(
             viewport_w,
             sidebar_w,
             crate::shell::splitter::SPLITTER_WIDTH_PX,
             self.right_pane_open,
             self.right_pane_open && self.right_pane_expanded,
             self.split_chats.is_some(),
-            self.resolved_agent_right_pane_width(viewport_w),
-        )
+            right_w,
+        );
+        (sidebar_w, plan)
+    }
+
+    pub fn resolve_agent_layout_for_viewport(&self, viewport_w: f32) -> AgentLayoutPlan {
+        self.resolve_agent_layout_with_overrides(viewport_w, None, None)
+            .1
     }
 
     pub fn set_split_percent(&mut self, percent: u8, cx: &mut Context<Self>) {

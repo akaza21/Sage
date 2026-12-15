@@ -11,6 +11,7 @@ mod markdown;
 pub mod normalize;
 mod sanitize;
 mod svg_safe;
+mod svg_theme;
 pub mod viewers;
 pub mod zoom_pan;
 pub mod zoom_stage;
@@ -25,8 +26,9 @@ pub use canvas::{
     DiagramCanvasOptions, DiagramCanvasState, DiagramMode, render_diagram_canvas,
     render_diagram_canvas_with_options, render_mermaid_card, render_svg_card,
 };
-pub(crate) use canvas_menu::{DiagramDownloadRowSpec, render_diagram_download_row};
-pub(crate) use card::copy_toast;
+pub(crate) use canvas_menu::{
+    DiagramActionsMenuSpec, DiagramDownloadKind, render_diagram_actions_menu,
+};
 pub use card::{
     CachedDiagram, DiagramCache, DiagramCacheKey, DiagramEntryState, DiagramRasterSpec,
     MAX_CACHE_BYTES, diagram_cache_bytes, make_diagram_cache_key, rasterize_diagram_for_inline,

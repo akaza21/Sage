@@ -23,9 +23,9 @@ pub fn sync_system_appearance(window: &Window) {
 pub mod presets;
 
 pub use self::presets::{
-    ACCENT_SWATCHES, AccentSwatch, active_accent_hex, active_ui_density, active_ui_font_size,
-    apply_accent_hex, apply_accent_rgb, density_px, format_rgb_hex, parse_hex_rgb,
-    reset_appearance_tokens, swatch_for_hex, sync_appearance_tokens,
+    ACCENT_SWATCHES, AccentSwatch, active_accent_hex, active_dark_palette, active_ui_density,
+    active_ui_font_size, apply_accent_hex, apply_accent_rgb, density_px, format_rgb_hex,
+    parse_hex_rgb, reset_appearance_tokens, swatch_for_hex, sync_appearance_tokens,
 };
 pub use crate::theme_icons::{
     antigravity_logo_image, context_ring_fill_svg_path, context_ring_track_svg_path,

@@ -248,15 +248,18 @@ pub(super) fn latest_kind(
     connection: &rusqlite::Connection,
     turn: &str,
     session: &str,
+    runtime_epoch: i64,
 ) -> Result<Option<TurnTerminalReason>, StoreError> {
     let raw: Option<String> = connection
         .query_row(
             "SELECT kind FROM acp_turn_terminal_reasons
-             WHERE session_id=?1 AND turn_id=?2
-             ORDER BY runtime_epoch DESC, created_at DESC LIMIT 1",
-            params![session, turn],
+             WHERE session_id=?1 AND turn_id=?2 AND runtime_epoch=?3
+             ORDER BY created_at DESC LIMIT 1",
+            params![session, turn, runtime_epoch],
             |row| row.get(0),
         )
         .optional()?;
-    raw.as_deref().map(parse_reason).transpose()
+    Ok(raw
+        .as_deref()
+        .map(|k| parse_reason(k).unwrap_or(TurnTerminalReason::CancelledByUser)))
 }

@@ -153,6 +153,114 @@ fn s125_s126_s138_overview_tasks_files_and_file_preview_diff_gate_contracts() {
         ("Browse".to_owned(), RightPaneLens::File)
     );
 
+    // U3 / S-126: rejected/failed edit tool with no FileChangeDiff must NOT inflate changed count,
+    // so Overview's count always equals the exact Changes list rows (`chat_edited_files`).
+    {
+        use sage_acp_protocol::contract::{
+            BoundedVec, EntityRevision, RuntimeEpoch, SageAgentSessionId, SageItemId, SageRootId,
+            SageTurnId,
+        };
+        use sage_acp_protocol::intent::{SafeResourceLocation, SafeResourceRef};
+        use sage_acp_protocol::lifecycle::{ItemLifecycle, ToolState, TurnState};
+        use sage_acp_store::{
+            ItemContent, ItemOrigin, ItemProjection, ToolPresentation, TurnProjection,
+        };
+        use sage_gpui::runtime::BackendRuntime;
+        use sage_gpui::state::{LoadedChat, chat_edited_files};
+        use sage_ui_model::ChatViewModelCache;
+
+        let base = std::env::temp_dir().join(format!("sage-u3-{}", uuid::Uuid::new_v4()));
+        let (profile, repo) = (base.join("profile"), base.join("repo"));
+        std::fs::create_dir_all(&profile).unwrap();
+        std::fs::create_dir_all(&repo).unwrap();
+        let rt = BackendRuntime::open_in(profile).expect("open runtime");
+        let proj = rt.create_project(&repo).unwrap().project.unwrap();
+        let chat_id = rt.create_chat(&proj.id).unwrap();
+        let mut page = rt.load_chat_page(&proj.id, &chat_id).unwrap();
+        let (pid, cid) = (page.project_id.clone(), page.chat_id.clone());
+        let sid = SageAgentSessionId::parse(uuid::Uuid::new_v4().to_string()).unwrap();
+        let tid = SageTurnId::parse(uuid::Uuid::new_v4().to_string()).unwrap();
+        let make_edit = |ord: u64, state: ToolState, rel: &str| ItemProjection {
+            id: SageItemId::parse(uuid::Uuid::new_v4().to_string()).unwrap(),
+            project_id: pid.clone(),
+            chat_id: cid.clone(),
+            session_id: sid.clone(),
+            turn_id: tid.clone(),
+            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+            ordinal: ord,
+            origin: ItemOrigin::Primary,
+            activity_id: None,
+            lifecycle: ItemLifecycle::Completed,
+            tool_state: Some(state),
+            revision: EntityRevision::new(1).unwrap(),
+            created_at: 10,
+            updated_at: 20,
+            terminal_at: Some(20),
+            content: ItemContent::ToolCall {
+                presentation: ToolPresentation::Edit {
+                    label: SafeText::new("label", format!("Edited {rel}")).unwrap(),
+                    resources: BoundedVec::new(
+                        "res",
+                        vec![SafeResourceLocation::Resource {
+                            resource: SafeResourceRef {
+                                root_id: SageRootId::parse("root-a").unwrap(),
+                                relative_path: SafeText::new("rel", rel).unwrap(),
+                            },
+                        }],
+                    )
+                    .unwrap(),
+                    additions: None,
+                    deletions: None,
+                    preview_hunk: None,
+                },
+                input_summary: None,
+                output_summary: None,
+            },
+        };
+        let turn = TurnProjection {
+            conversation_target: true,
+            attached_context: Vec::new(),
+            session_action: None,
+            command: None,
+            id: tid.clone(),
+            session_id: sid.clone(),
+            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+            ordinal: 1,
+            state: TurnState::Completed,
+            revision: EntityRevision::new(1).unwrap(),
+            created_at: 10,
+            updated_at: 20,
+            terminal_at: Some(20),
+            usage: None,
+            terminal_reason: None,
+            items: BoundedVec::new(
+                "items",
+                vec![
+                    make_edit(1, ToolState::Failed, "src/rejected.rs"),
+                    make_edit(2, ToolState::Cancelled, "src/cancelled.rs"),
+                    make_edit(3, ToolState::Completed, "src/kept.rs"),
+                ],
+            )
+            .unwrap(),
+            activities: BoundedVec::new("acts", Vec::new()).unwrap(),
+            browser_operations: BoundedVec::new("ops", Vec::new()).unwrap(),
+            browser_operations_collapsed: 0,
+            session_activities: Vec::new(),
+        };
+        page.turns = BoundedVec::new("turns", vec![turn]).unwrap();
+        let mut cache = ChatViewModelCache::new();
+        let view = cache.apply_page(&page).clone();
+        let loaded = LoadedChat { page, cache, view };
+        let listed = chat_edited_files(&proj.id, &loaded, false, &[]);
+        assert_eq!(listed.len(), 1, "only completed edits appear in Changes");
+        assert_eq!(listed[0].resource.relative_path, "src/kept.rs");
+        assert_eq!(
+            overview_files_surface_action(listed.len()),
+            ("1 changed".to_owned(), RightPaneLens::Changes)
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     // S-138: "Show changes" shows only when the exact root+path has a Git diff.
     let mut root = RootRepositoryStatus::unavailable("root-b", "");
     root.changes.push(FileChange {

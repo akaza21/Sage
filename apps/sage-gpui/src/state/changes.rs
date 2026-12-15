@@ -5,6 +5,7 @@ use std::collections::HashSet;
 
 use gpui::Hsla;
 use sage_acp_protocol::intent::SafeResourceLocation;
+use sage_acp_protocol::lifecycle::ToolState;
 use sage_acp_store::{FileOperation, ItemContent, ToolPresentation};
 use sage_domain::repository::FileChange;
 use sage_domain::resource::ResourceRef;
@@ -121,6 +122,17 @@ pub fn chat_edited_files(
                     }
                 }
                 ItemContent::ToolCall { presentation, .. } => {
+                    if matches!(
+                        item.tool_state,
+                        Some(
+                            ToolState::Failed
+                                | ToolState::Cancelled
+                                | ToolState::WaitingForApproval
+                                | ToolState::Pending
+                        )
+                    ) {
+                        continue;
+                    }
                     let (status, resources) = match presentation {
                         ToolPresentation::Edit { resources, .. } => {
                             ("modified", resources.as_slice())

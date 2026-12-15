@@ -1,12 +1,14 @@
 //! Mermaid source normalization (edge-label quote stripping), high-contrast theme SVG styling,
 //! and readable minimum display-scale math for wide flowcharts (`S-21`).
 
-use gpui::Hsla;
 use mermaid_rs_renderer::Graph;
 
 use super::svg_safe::MAX_DISPLAY_H;
+pub use super::svg_theme::{
+    DIAGRAM_CANVAS_BG, DiagramThemeHex, diagram_theme_hex, hoist_edge_labels_above_nodes,
+    inject_mermaid_theme_css,
+};
 use super::zoom_pan::{MAX_ZOOM, MIN_ZOOM};
-use crate::theme::{SagePalette, format_rgb_hex};
 
 /// Minimum legible initial/fit scale for diagrams (at 14px font -> ~10.1px minimum text).
 pub const MIN_READABLE_DIAGRAM_SCALE: f32 = 0.72;
@@ -67,63 +69,6 @@ pub fn compute_lightbox_raster_size(
         MAX_LIGHTBOX_RASTER_EDGE,
         MAX_LIGHTBOX_RASTER_PIXELS,
     )
-}
-
-pub const DIAGRAM_CANVAS_BG: &str = "transparent";
-
-/// Diagram SVG hex colors derived directly from `SagePalette` theme tokens.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DiagramThemeHex {
-    pub node_fill: String,
-    pub node_border: String,
-    pub text: String,
-    pub edge: String,
-    pub edge_label_bg: String,
-    pub secondary: String,
-    pub cluster: String,
-    pub accent: String,
-    pub pie: [String; 12],
-}
-
-fn hsla_to_hex(color: Hsla) -> String {
-    let rgb = color.to_rgb();
-    let r = (rgb.r.clamp(0.0, 1.0) * 255.0).round() as u32;
-    let g = (rgb.g.clamp(0.0, 1.0) * 255.0).round() as u32;
-    let b = (rgb.b.clamp(0.0, 1.0) * 255.0).round() as u32;
-    format_rgb_hex((r << 16) | (g << 8) | b)
-}
-
-/// Derives quiet, high-contrast Mermaid diagram colors from `SagePalette` tokens.
-pub fn diagram_theme_hex(dark: bool) -> DiagramThemeHex {
-    let p = if dark {
-        SagePalette::linear_charcoal()
-    } else {
-        SagePalette::light()
-    };
-    DiagramThemeHex {
-        node_fill: hsla_to_hex(p.subcard),
-        node_border: hsla_to_hex(p.hairline_strong),
-        text: hsla_to_hex(p.text_primary),
-        edge: hsla_to_hex(p.text_muted),
-        edge_label_bg: hsla_to_hex(p.card),
-        secondary: hsla_to_hex(p.row_selected),
-        cluster: hsla_to_hex(p.input_bg),
-        accent: hsla_to_hex(p.accent),
-        pie: [
-            hsla_to_hex(p.accent),
-            hsla_to_hex(p.success),
-            hsla_to_hex(p.warning),
-            hsla_to_hex(p.danger),
-            hsla_to_hex(p.accent_text),
-            hsla_to_hex(p.brand_claude),
-            hsla_to_hex(p.brand_codex),
-            hsla_to_hex(p.brand_antigravity),
-            hsla_to_hex(p.brand_pi),
-            hsla_to_hex(p.diff_add),
-            hsla_to_hex(p.diff_delete),
-            hsla_to_hex(p.text_secondary),
-        ],
-    }
 }
 
 /// Computed display sizing for a diagram inside a `DiagramCanvas` viewport.
@@ -328,105 +273,4 @@ fn clean_opt_label(slot: &mut Option<String>) {
             *slot = Some(cleaned);
         }
     }
-}
-
-/// Moves edge-label background pills (`<rect ... data-label-kind=...>`) and `<g class="edgeLabel">`
-/// groups to the end of the root `<svg>` so edge labels always paint on top of both edges and nodes
-/// with a visible theme-background pill (never occluded behind neighboring node boxes).
-pub fn hoist_edge_labels_above_nodes(svg: &str) -> String {
-    let Some(close_svg) = svg.rfind("</svg>") else {
-        return svg.to_owned();
-    };
-    let head = &svg[..close_svg];
-    let tail = &svg[close_svg..];
-    let mut kept = String::with_capacity(svg.len());
-    let mut hoisted = String::new();
-    let mut i = 0usize;
-    let bytes = head.as_bytes();
-    while i < bytes.len() {
-        if head[i..].starts_with("<rect ")
-            && let Some(end_rel) = head[i..].find("/>")
-        {
-            let elem = &head[i..i + end_rel + 2];
-            if elem.contains("data-label-kind=") {
-                let upgraded = elem
-                    .replacen("<rect ", "<rect class=\"edgeLabelBg\" ", 1)
-                    .replace("fill-opacity=\"0.00\"", "fill-opacity=\"0.96\"")
-                    .replace("stroke-opacity=\"0.00\"", "stroke-opacity=\"0.45\"")
-                    .replace("rx=\"2\" ry=\"2\"", "rx=\"4\" ry=\"4\"");
-                hoisted.push_str(&upgraded);
-                i += end_rel + 2;
-                continue;
-            }
-        }
-        if head[i..].starts_with("<g class=\"edgeLabel\"")
-            && let Some(close_rel) = find_matching_group_close(&head[i..])
-        {
-            hoisted.push_str(&head[i..i + close_rel]);
-            i += close_rel;
-            continue;
-        }
-        let ch = head[i..].chars().next().unwrap_or('\0');
-        kept.push(ch);
-        i += ch.len_utf8();
-    }
-    if hoisted.is_empty() {
-        return svg.to_owned();
-    }
-    kept.push_str(&hoisted);
-    kept.push_str(tail);
-    kept
-}
-
-fn find_matching_group_close(slice: &str) -> Option<usize> {
-    let mut depth = 0usize;
-    let mut i = 0usize;
-    while i < slice.len() {
-        if slice[i..].starts_with("<g")
-            && slice
-                .as_bytes()
-                .get(i + 2)
-                .is_some_and(|b| matches!(b, b' ' | b'>' | b'/'))
-        {
-            depth += 1;
-            i += 2;
-        } else if slice[i..].starts_with("</g>") {
-            depth = depth.saturating_sub(1);
-            i += 4;
-            if depth == 0 {
-                return Some(i);
-            }
-        } else {
-            let ch = slice[i..].chars().next()?;
-            i += ch.len_utf8();
-        }
-    }
-    None
-}
-
-/// Injects high-contrast theme-aware CSS rules into rendered Mermaid SVGs (strictly compliant
-/// with `svg_safe::validate_diagram_svg` — no `opacity` or layer properties) and hoists edge
-/// labels above nodes so labels never get clipped beneath adjacent node boxes.
-pub fn inject_mermaid_theme_css(svg: &str, dark: bool) -> String {
-    let t = diagram_theme_hex(dark);
-    let css = format!(
-        "<style>.node rect,.node polygon,.node circle,.node ellipse{{fill:{};stroke:{};stroke-width:1.1px;}}.node text{{fill:{};}}.cluster rect{{fill:{};stroke:{};stroke-width:1px;}}.edgePath,.flowchart-link{{stroke:{};stroke-width:1.1px;}}.edgeLabel text{{fill:{};}}.edgeLabel rect,.edgeLabelBg{{fill:{};stroke:{};stroke-width:1px;}}</style>",
-        t.node_fill,
-        t.node_border,
-        t.text,
-        t.cluster,
-        t.node_border,
-        t.edge,
-        t.edge,
-        t.edge_label_bg,
-        t.node_border,
-    );
-    let Some(gt) = svg.find('>') else {
-        return svg.to_owned();
-    };
-    let mut out = String::with_capacity(svg.len() + css.len());
-    out.push_str(&svg[..=gt]);
-    out.push_str(&css);
-    out.push_str(&svg[gt + 1..]);
-    hoist_edge_labels_above_nodes(&out)
 }

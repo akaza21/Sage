@@ -17,10 +17,9 @@ use sage_domain::chat::{DEFAULT_SPLIT_PERCENT, WorkbenchWindowMode};
 use sage_domain::harness::HarnessBrand;
 
 use crate::shell::splitter::{
-    SPLITTER_WIDTH_PX, SplitterDrag, SplitterKind, render_vertical_splitter,
-    render_vertical_splitter_with_click,
+    SplitterDrag, SplitterKind, render_vertical_splitter, render_vertical_splitter_with_click,
 };
-use crate::state::{AgentRightPaneMode, WorkbenchState, resolve_agent_layout};
+use crate::state::{AgentRightPaneMode, WorkbenchState};
 use crate::terminal::TerminalDock;
 use crate::theme::SagePalette;
 
@@ -56,8 +55,6 @@ pub use self::sidebar::{
 };
 pub(crate) use self::widgets::{render_calm_banner_strip, render_calm_error_card, render_tool_row};
 
-const ICON_RAIL_PX: f32 = 48.0;
-const SIDEBAR_NARROW_CAP_PX: f32 = 256.0;
 const AGENT_CENTER_MIN_PX: f32 = 320.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -155,19 +152,8 @@ impl Render for AgentView {
             self.finish_drag(cx);
         }
         let viewport_w = f32::from(window.viewport_size().width);
-        let (
-            palette,
-            collapsed,
-            panel_w,
-            split_pct,
-            persisted_split,
-            active_in_secondary,
-            right_open,
-            right_expanded_req,
-            right_w,
-        ) = {
+        let (palette, collapsed, split_pct, active_in_secondary, sidebar_w, layout_plan) = {
             let s = self.state.read(cx);
-            let split = s.split_chats.is_some();
             let in_sec = s.split_chats.as_ref().is_some_and(|sp| {
                 s.active_chat_id.as_deref() == Some(sp.secondary_chat_id.as_str())
             });
@@ -176,36 +162,20 @@ impl Render for AgentView {
                 .as_ref()
                 .map(|sp| sp.split_percent)
                 .unwrap_or(DEFAULT_SPLIT_PERCENT);
+            let (sidebar_w, layout_plan) = s.resolve_agent_layout_with_overrides(
+                viewport_w,
+                self.drag_sidebar_width,
+                self.drag_right_pane_width,
+            );
             (
                 s.palette(),
                 s.sidebar_collapsed,
-                self.drag_sidebar_width.unwrap_or(s.agent_sidebar_width),
                 self.drag_split_percent.unwrap_or(pct),
-                split,
                 in_sec,
-                s.right_pane_open,
-                s.right_pane_open && s.right_pane_expanded,
-                self.drag_right_pane_width
-                    .unwrap_or_else(|| s.resolved_agent_right_pane_width(viewport_w)),
+                sidebar_w,
+                layout_plan,
             )
         };
-
-        let sidebar_w = if collapsed {
-            ICON_RAIL_PX
-        } else if viewport_w < 960.0 {
-            ICON_RAIL_PX + panel_w.min(SIDEBAR_NARROW_CAP_PX)
-        } else {
-            ICON_RAIL_PX + panel_w
-        };
-        let layout_plan = resolve_agent_layout(
-            viewport_w,
-            sidebar_w,
-            SPLITTER_WIDTH_PX,
-            right_open,
-            right_expanded_req,
-            persisted_split,
-            right_w,
-        );
         let has_split = layout_plan.show_split;
         let right_mode = layout_plan.right_mode;
         let right_expanded = matches!(right_mode, AgentRightPaneMode::Expanded);

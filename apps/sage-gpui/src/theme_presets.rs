@@ -13,6 +13,8 @@ const ACCENT_SET_BIT: u32 = 0x0100_0000;
 
 static ACTIVE_DARK_ACCENT: AtomicU32 = AtomicU32::new(0);
 static ACTIVE_LIGHT_ACCENT: AtomicU32 = AtomicU32::new(0);
+static ACTIVE_DARK_PRESET_ORIGINAL: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 static ACTIVE_UI_FONT_SIZE: AtomicU8 = AtomicU8::new(14);
 static ACTIVE_UI_DENSITY: AtomicU8 = AtomicU8::new(1);
 
@@ -114,13 +116,29 @@ pub fn sync_appearance_tokens(appearance: &UiAppearance) {
         .unwrap_or(0);
     ACTIVE_DARK_ACCENT.store(dark_val, Ordering::Relaxed);
     ACTIVE_LIGHT_ACCENT.store(light_val, Ordering::Relaxed);
+    ACTIVE_DARK_PRESET_ORIGINAL.store(
+        matches!(
+            super::DarkThemePreset::from_preset_str(&appearance.dark_theme.preset),
+            super::DarkThemePreset::Original
+        ),
+        Ordering::Relaxed,
+    );
     ACTIVE_UI_FONT_SIZE.store(appearance.font_size.clamp(12, 18), Ordering::Relaxed);
     ACTIVE_UI_DENSITY.store(density_to_u8(appearance.density), Ordering::Relaxed);
+}
+
+pub fn active_dark_palette() -> SagePalette {
+    if ACTIVE_DARK_PRESET_ORIGINAL.load(Ordering::Relaxed) {
+        SagePalette::original_dark()
+    } else {
+        SagePalette::linear_charcoal()
+    }
 }
 
 pub fn reset_appearance_tokens() {
     ACTIVE_DARK_ACCENT.store(0, Ordering::Relaxed);
     ACTIVE_LIGHT_ACCENT.store(0, Ordering::Relaxed);
+    ACTIVE_DARK_PRESET_ORIGINAL.store(false, Ordering::Relaxed);
     ACTIVE_UI_FONT_SIZE.store(14, Ordering::Relaxed);
     ACTIVE_UI_DENSITY.store(density_to_u8(UiDensity::Default), Ordering::Relaxed);
 }

@@ -54,20 +54,7 @@ impl Render for ComposerView {
         let branch_filter = self.branch_filter_input.read(cx).value().to_string();
         let s = self.state.read(cx);
         let vp_w = f32::from(window.viewport_size().width);
-        let sidebar_w = if !s.sidebar_collapsed {
-            s.agent_sidebar_width + 48.0
-        } else {
-            48.0
-        };
-        let layout_plan = crate::state::resolve_agent_layout(
-            vp_w,
-            sidebar_w,
-            crate::shell::splitter::SPLITTER_WIDTH_PX,
-            s.right_pane_open,
-            s.right_pane_open && s.right_pane_expanded && s.split_chats.is_none(),
-            s.split_chats.is_some(),
-            s.resolved_agent_right_pane_width(vp_w),
-        );
+        let (sidebar_w, layout_plan) = s.resolve_agent_layout_with_overrides(vp_w, None, None);
         let effective_split = s.split_chats.as_ref().filter(|_| layout_plan.show_split);
         let split_active = effective_split.is_some();
         let right_w = match layout_plan.right_mode {
