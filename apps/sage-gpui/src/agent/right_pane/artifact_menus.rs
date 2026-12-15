@@ -88,13 +88,28 @@ fn render_selector_menu(
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
+    let header_text = if artifacts.len() == 1 {
+        "1 artifact".to_owned()
+    } else {
+        format!("{} artifacts", artifacts.len())
+    };
     let mut list = popover_surface(p)
         .w(px(296.0))
         .max_h(px(280.0))
         .p(px(4.0))
         .gap(px(2.0))
         .id("rp-art-selector-menu")
-        .overflow_y_scrollbar();
+        .overflow_y_scrollbar()
+        .child(
+            div()
+                .debug_selector(|| "rp-art-selector-menu-header".into())
+                .px(px(8.0))
+                .py(px(4.0))
+                .text_size(px(10.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.text_muted)
+                .child(header_text),
+        );
     for art in artifacts {
         let (is_sel, aid) = (art.id == selected_id, art.id.clone());
         let draft = pane.artifact_editor.draft_for(chat_id, &art.id);

@@ -19,7 +19,8 @@ use super::artifact_editor::{
     ArtifactComment, ArtifactEditorState, ArtifactViewMode, CommentSide, DRAFT_CAP_ERR, DiffRow,
     DiffRowKind, MAX_COMMENTS, MAX_DRAFTS, build_unified_diff, extract_comment_quote,
 };
-use super::artifact_toolbar::{render_comment_box, render_comment_refs};
+use super::artifact_toolbar::render_comment_box;
+use super::popovers::render_comment_refs;
 
 pub(super) fn new_artifact_editor(
     window: &mut Window,

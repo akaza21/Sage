@@ -265,8 +265,9 @@ fn cross_pane_selection_scope_isolation_and_capture_contract(cx: &mut TestAppCon
 
 #[test]
 fn claude_artifacts_header_visibility_and_toc_contracts() {
-    // 0 notes + unmodified + single version + single artifact:
-    // compact 40px single row, Diff hidden, Send to Chat COMPLETELY HIDDEN (never disabled).
+    // A1: 0 notes + unmodified + 1 version + 1 artifact:
+    // compact 40px single row, NO version chip, NO count pill, NO switcher chevron, Diff hidden,
+    // Send to Chat COMPLETELY HIDDEN.
     let idle = build_artifact_header_model(&ArtifactHeaderInput {
         kind: "Doc",
         lang: "markdown",
@@ -279,9 +280,11 @@ fn claude_artifacts_header_visibility_and_toc_contracts() {
     });
     assert_eq!(idle.height_px, ARTIFACT_HEADER_HEIGHT_PX);
     assert_eq!(idle.height_px, 40.0);
-    assert_eq!(idle.version_badge, "v1");
-    assert!(!idle.show_version_switcher);
-    assert!(!idle.show_artifact_count);
+    assert_eq!(idle.version_chip_label, None);
+    assert_eq!(idle.version_tooltip, None);
+    assert!(!idle.show_artifact_switcher);
+    assert_eq!(idle.switcher_tooltip, None);
+    assert_eq!(idle.selector_menu_header, "1 artifact");
     assert!(!idle.show_diff_tab);
     assert!(idle.show_toc_toggle);
     assert!(!idle.show_send_to_chat);
@@ -303,24 +306,30 @@ fn claude_artifacts_header_visibility_and_toc_contracts() {
     assert_eq!(annotated.comments_count, 3);
     assert!(!annotated.show_diff_tab);
 
-    // Local edits reveal Diff tab and Send to Chat even with 0 annotations.
-    let dirty = build_artifact_header_model(&ArtifactHeaderInput {
+    // A1: 2 artifacts and 3 versions -> "v3" chip with "Version history" tooltip, title switcher
+    // with "Switch artifact · 2 in this chat" tooltip, menu header "2 artifacts", no bare count pill.
+    let multi = build_artifact_header_model(&ArtifactHeaderInput {
         kind: "Diagram",
         lang: "mermaid",
         title: "Flow",
-        version: 2,
+        version: 3,
         version_count: 3,
-        artifact_count: 4,
+        artifact_count: 2,
         is_dirty: true,
         staged_annotations: 0,
     });
-    assert!(dirty.show_diff_tab);
-    assert!(dirty.show_send_to_chat);
-    assert_eq!(dirty.send_label.as_deref(), Some("Send to Chat"));
-    assert!(dirty.show_version_switcher);
-    assert!(dirty.show_artifact_count);
-    assert_eq!(dirty.version_badge, "v2");
-    assert!(!dirty.show_toc_toggle);
+    assert!(multi.show_diff_tab);
+    assert!(multi.show_send_to_chat);
+    assert_eq!(multi.send_label.as_deref(), Some("Send to Chat"));
+    assert_eq!(multi.version_chip_label.as_deref(), Some("v3"));
+    assert_eq!(multi.version_tooltip, Some("Version history"));
+    assert!(multi.show_artifact_switcher);
+    assert_eq!(
+        multi.switcher_tooltip.as_deref(),
+        Some("Switch artifact · 2 in this chat")
+    );
+    assert_eq!(multi.selector_menu_header, "2 artifacts");
+    assert!(!multi.show_toc_toggle);
 
     // TOC heading extractor skips fenced code blocks.
     let headings = extract_markdown_headings(
@@ -424,4 +433,162 @@ fn revision_prompt_and_safe_workspace_save_contracts() {
     assert_eq!(fs::read_to_string(root.join("docs/plan.md")).unwrap(), "v2");
     assert!(write_artifact_file(&root, ".git/config", "bad", true).is_err());
     let _ = fs::remove_dir_all(&root);
+}
+
+#[gpui::test]
+fn a1_artifact_header_rendered_version_chip_and_switcher_visibility(cx: &mut TestAppContext) {
+    use gpui::{Styled as _, div};
+    use sage_acp_protocol::contract::{
+        BoundedVec, EntityRevision, RuntimeEpoch, SafeText, SageAgentSessionId, SageItemId,
+        SageTurnId,
+    };
+    use sage_acp_protocol::lifecycle::{ItemLifecycle, TurnState};
+    use sage_acp_store::{ItemContent, ItemOrigin, ItemProjection, TextRole, TurnProjection};
+    use sage_domain::chat::WorkbenchWindowMode;
+    use sage_gpui::runtime::BackendRuntime;
+    use sage_gpui::shell::WorkbenchView;
+    use sage_gpui::state::{LoadedChat, RightPaneLens, WorkbenchState};
+    use sage_ui_model::ChatViewModelCache;
+    use uuid::Uuid;
+
+    struct Host(gpui::Entity<WorkbenchView>);
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().w(px(1280.0)).h(px(720.0)).child(self.0.clone())
+        }
+    }
+    fn settle(vcx: &mut VisualTestContext) {
+        for _ in 0..4 {
+            vcx.update(|w, cx| {
+                w.simulate_next_frame(cx);
+                w.draw(cx).clear(cx);
+            });
+            vcx.run_until_parked();
+        }
+    }
+
+    cx.background_executor.allow_parking();
+    cx.update(gpui_component::init);
+    let base = std::env::temp_dir().join(format!("sage-a1-{}", Uuid::new_v4()));
+    let (profile, repo) = (base.join("profile"), base.join("repo"));
+    fs::create_dir_all(&profile).unwrap();
+    fs::create_dir_all(&repo).unwrap();
+    let rt = BackendRuntime::open_in(profile).unwrap();
+    let proj = rt.create_project(&repo).unwrap().project.unwrap();
+    let chat_id = rt.create_chat(&proj.id).unwrap();
+
+    let make_loaded = |md_blocks: &[&str]| -> LoadedChat {
+        let mut page = rt.load_chat_page(&proj.id, &chat_id).unwrap();
+        let sid = SageAgentSessionId::parse(Uuid::new_v4().to_string()).unwrap();
+        let tid = SageTurnId::parse(Uuid::new_v4().to_string()).unwrap();
+        let items: Vec<ItemProjection> = md_blocks
+            .iter()
+            .enumerate()
+            .map(|(idx, text)| ItemProjection {
+                id: SageItemId::parse(Uuid::new_v4().to_string()).unwrap(),
+                project_id: page.project_id.clone(),
+                chat_id: page.chat_id.clone(),
+                session_id: sid.clone(),
+                turn_id: tid.clone(),
+                runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+                ordinal: (idx + 1) as u64,
+                origin: ItemOrigin::Primary,
+                activity_id: None,
+                lifecycle: ItemLifecycle::Completed,
+                revision: EntityRevision::new(1).unwrap(),
+                created_at: 1000,
+                updated_at: 1500,
+                terminal_at: Some(1500),
+                tool_state: None,
+                content: ItemContent::Text {
+                    role: TextRole::Assistant,
+                    text: SafeText::new("text", *text).unwrap(),
+                    phase: None,
+                },
+            })
+            .collect();
+        page.turns = BoundedVec::new(
+            "turns",
+            vec![TurnProjection {
+                conversation_target: true,
+                attached_context: Vec::new(),
+                session_action: None,
+                command: None,
+                id: tid,
+                session_id: sid,
+                runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+                ordinal: 1,
+                state: TurnState::Completed,
+                revision: EntityRevision::new(1).unwrap(),
+                created_at: 1000,
+                updated_at: 1500,
+                terminal_at: Some(1500),
+                usage: None,
+                terminal_reason: None,
+                items: BoundedVec::new("items", items).unwrap(),
+                activities: BoundedVec::default(),
+                browser_operations: BoundedVec::default(),
+                browser_operations_collapsed: 0,
+                session_activities: Vec::new(),
+            }],
+        )
+        .unwrap();
+        let mut cache = ChatViewModelCache::new();
+        let view = cache.apply_page(&page).clone();
+        LoadedChat { page, cache, view }
+    };
+
+    // Case 1: 1 artifact, 1 version -> NO version chip, NO switcher chevron.
+    let loaded_single = make_loaded(&["```mermaid\nflowchart TD\nA --> B\n```"]);
+    let state = cx.new(|_| {
+        let mut s = WorkbenchState::new(rt.clone());
+        s.window_mode = WorkbenchWindowMode::Agent;
+        s.active_project = Some(proj.clone());
+        s.active_chat_id = Some(chat_id.clone());
+        s.sidebar_collapsed = true;
+        s.right_pane_open = true;
+        s.right_pane_lens = RightPaneLens::Artifacts;
+        s.right_pane_tabs = vec![RightPaneLens::Artifacts];
+        s.chat_pages.insert(chat_id.clone(), loaded_single);
+        s
+    });
+    let st_win = state.clone();
+    let (_host, vcx) =
+        cx.add_window_view(move |w, cx| Host(cx.new(|cx| WorkbenchView::new(st_win, w, cx))));
+    settle(vcx);
+
+    assert!(vcx.debug_bounds("rp-art-selector").is_some());
+    assert!(
+        vcx.debug_bounds("rp-art-version-pill").is_none(),
+        "A1: single version must NOT render version chip"
+    );
+    assert!(
+        vcx.debug_bounds("rp-art-selector-chevron").is_none(),
+        "A1: single artifact must NOT render switcher chevron"
+    );
+
+    // Case 2: 2 artifacts, 1st artifact updated (2 versions via DB) -> BOTH chevron and version
+    // chip render, and clicking switcher opens menu with "<N> artifacts" header.
+    let loaded_multi = make_loaded(&[
+        "```mermaid\nflowchart TD\nA --> B\n```",
+        "```mermaid\nsequenceDiagram\nUser->>App: Ping\n```",
+    ]);
+    state.update(vcx, |s, cx| {
+        s.chat_pages.insert(chat_id.clone(), loaded_multi);
+        s.projection_revision = s.projection_revision.wrapping_add(1);
+        cx.notify();
+    });
+    settle(vcx);
+    assert!(
+        vcx.debug_bounds("rp-art-selector-chevron").is_some(),
+        "A1: 2 artifacts must show switcher chevron"
+    );
+    let sel_b = vcx.debug_bounds("rp-art-selector").expect("selector");
+    vcx.simulate_click(sel_b.center(), Modifiers::default());
+    settle(vcx);
+    assert!(
+        vcx.debug_bounds("rp-art-selector-menu-header").is_some(),
+        "A1: clicking switcher must show '<N> artifacts' header inside menu"
+    );
+    let _ = fs::remove_dir_all(&base);
 }

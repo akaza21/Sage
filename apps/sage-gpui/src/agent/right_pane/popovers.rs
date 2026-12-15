@@ -5,7 +5,7 @@ use gpui::{
     Stateful, StatefulInteractiveElement, Styled, div, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::{Icon, IconName, Sizable as _};
+use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 
 use crate::popover::{
     popover_menu_row, popover_menu_row_shell, popover_surface, render_anchored_popover,
@@ -293,4 +293,67 @@ pub(super) fn ghost_icon_btn(
         .compact()
         .icon(icon)
         .tooltip(tip)
+}
+
+pub(super) fn render_comment_refs(
+    comments: &[&super::artifact_model::ArtifactComment],
+    id_prefix: &'static str,
+    p: &SagePalette,
+    cx: &Context<AgentRightPane>,
+) -> AnyElement {
+    let mut stack = v_flex().w_full().gap(px(5.0));
+    for c in comments {
+        let cid = c.id;
+        let badge =
+            super::artifact_model::comment_badge_label(c.side, c.line, !c.quote.is_empty(), false);
+        let meta = h_flex()
+            .flex_1()
+            .min_w_0()
+            .gap(px(6.0))
+            .items_center()
+            .child(pill_badge(badge, p))
+            .when(!c.quote.is_empty(), |d| {
+                d.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .font_family(crate::theme::MONO_FONT_FAMILY)
+                        .text_size(px(10.5))
+                        .text_color(p.text_dim)
+                        .child(c.quote.clone()),
+                )
+            });
+        let rm = ghost_icon_btn(
+            gpui::SharedString::from(format!("rp-art-rm-{id_prefix}-{cid}")),
+            IconName::Close,
+            "Remove comment",
+        )
+        .on_click(cx.listener(move |t, _, _, cx| t.remove_artifact_comment(cid, cx)));
+        stack = stack.child(
+            v_flex()
+                .w_full()
+                .p(px(8.0))
+                .gap(px(4.0))
+                .rounded(px(7.0))
+                .bg(p.subcard)
+                .border_1()
+                .border_color(p.hairline_strong)
+                .child(
+                    h_flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(6.0))
+                        .child(meta)
+                        .child(rm),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(p.text_primary)
+                        .child(c.body.clone()),
+                ),
+        );
+    }
+    stack.into_any_element()
 }

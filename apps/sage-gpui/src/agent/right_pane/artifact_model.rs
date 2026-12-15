@@ -71,13 +71,17 @@ pub struct ArtifactHeaderInput<'a> {
     pub staged_annotations: usize,
 }
 
-/// Pure, testable layout and visibility contract for the single-row Artifact header.
+/// Pure, testable layout and visibility contract for the single-row Artifact header (`A1`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ArtifactHeaderModel {
     pub height_px: f32,
-    pub version_badge: String,
-    pub show_version_switcher: bool,
-    pub show_artifact_count: bool,
+    /// Rendered only when `version_count >= 2` (e.g. `"v3"` paired with `⌄` and `"Version history"` tooltip).
+    pub version_chip_label: Option<String>,
+    pub version_tooltip: Option<&'static str>,
+    /// True when `artifact_count >= 2`; shows `⌄` on the title switcher and enables the Selector menu.
+    pub show_artifact_switcher: bool,
+    pub switcher_tooltip: Option<String>,
+    pub selector_menu_header: String,
     pub artifact_count: usize,
     pub show_diff_tab: bool,
     pub show_toc_toggle: bool,
@@ -86,8 +90,11 @@ pub struct ArtifactHeaderModel {
     pub send_label: Option<String>,
 }
 
-/// Computes the exact header visibility contract:
+/// Computes the exact header visibility contract (`A1`):
 /// - Single compact `40px` row (zero fixed empty list gap).
+/// - Version chip renders ONLY when `version_count >= 2` as `v<N> ⌄` with `"Version history"` tooltip.
+/// - Title switcher shows `⌄` ONLY when `artifact_count >= 2` with `"Switch artifact · <N> in this chat"` tooltip;
+///   no bare artifact-count number pill sits next to the version chip.
 /// - `Diff` tab shown only when edited or `version_count > 1`.
 /// - `Send to Chat` completely hidden when `staged_annotations == 0 && !is_dirty`.
 pub fn build_artifact_header_model(input: &ArtifactHeaderInput<'_>) -> ArtifactHeaderModel {
@@ -103,11 +110,21 @@ pub fn build_artifact_header_model(input: &ArtifactHeaderInput<'_>) -> ArtifactH
     });
     let show_toc_toggle = matches!(input.lang, "markdown" | "md")
         || matches!(input.kind, "Doc" | "Plan" | "Note" | "Markdown");
+    let show_version_chip = version_count >= 2;
+    let show_artifact_switcher = input.artifact_count >= 2;
+    let selector_menu_header = if input.artifact_count == 1 {
+        "1 artifact".to_owned()
+    } else {
+        format!("{} artifacts", input.artifact_count)
+    };
     ArtifactHeaderModel {
         height_px: ARTIFACT_HEADER_HEIGHT_PX,
-        version_badge: format!("v{version}"),
-        show_version_switcher: version_count > 1,
-        show_artifact_count: input.artifact_count > 1,
+        version_chip_label: show_version_chip.then(|| format!("v{version}")),
+        version_tooltip: show_version_chip.then_some("Version history"),
+        show_artifact_switcher,
+        switcher_tooltip: show_artifact_switcher
+            .then(|| format!("Switch artifact · {} in this chat", input.artifact_count)),
+        selector_menu_header,
         artifact_count: input.artifact_count,
         show_diff_tab: input.is_dirty || version_count > 1,
         show_toc_toggle,
