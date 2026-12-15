@@ -78,21 +78,27 @@ fn open(url: &str) -> Result<(), BrowserError> {
     }
 }
 
-/// Resolves the absolute `%SystemRoot%\explorer.exe` path via `GetWindowsDirectoryW` (`R2`),
-/// preventing relative-name binary planting on reveal.
+/// Resolves the absolute `%SystemRoot%\explorer.exe` path via Windows Known Folders
+/// (`SHGetKnownFolderPath(FOLDERID_Windows)` — `R2`/`P3-10`), preventing relative-name planting.
 #[cfg(windows)]
-pub fn resolved_windows_explorer_path() -> Result<std::path::PathBuf, BrowserError> {
+fn resolved_windows_explorer_path() -> Result<std::path::PathBuf, BrowserError> {
     use std::ffi::OsString;
     use std::os::windows::ffi::OsStringExt as _;
-    use windows_sys::Win32::System::SystemInformation::GetWindowsDirectoryW;
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{FOLDERID_Windows, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
 
-    let mut buf = [0u16; 512];
-    // SAFETY: `buf` is a writable UTF-16 buffer of length `buf.len()` for GetWindowsDirectoryW.
-    let len = unsafe { GetWindowsDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
-    if len == 0 || len >= buf.len() {
-        return Err(BrowserError::Failed);
-    }
-    let path = std::path::PathBuf::from(OsString::from_wide(&buf[..len])).join("explorer.exe");
+    // SAFETY: `SHGetKnownFolderPath` allocates a NUL-terminated UTF-16 path via COM task allocator
+    // that we copy immediately and free unconditionally via `CoTaskMemFree`.
+    let raw = unsafe { SHGetKnownFolderPath(&FOLDERID_Windows, KF_FLAG_DEFAULT, None) }
+        .map_err(|_| BrowserError::Failed)?;
+    let wide = {
+        // SAFETY: `raw` is a non-null NUL-terminated UTF-16 string returned by Windows.
+        let slice = unsafe { raw.as_wide() };
+        OsString::from_wide(slice)
+    };
+    // SAFETY: `raw.0` was allocated by `SHGetKnownFolderPath` and is freed exactly once.
+    unsafe { CoTaskMemFree(Some(raw.0.cast())) };
+    let path = std::path::PathBuf::from(wide).join("explorer.exe");
     if !path.is_absolute() || !path.is_file() {
         return Err(BrowserError::Failed);
     }

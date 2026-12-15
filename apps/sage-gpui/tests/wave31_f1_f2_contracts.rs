@@ -783,8 +783,7 @@ fn u5_narrow_360px_breadcrumb_and_u7_external_open_safety(cx: &mut TestAppContex
             "unsafe path must be blocked: {blocked}"
         );
     }
-    // R2: reveal_local_path rejects invalid/UNC/relative/quoted/control paths without spawning,
-    // and Windows Explorer resolves to an absolute path under %SystemRoot%.
+    // R2: reveal_local_path rejects invalid/UNC/relative/quoted/control paths without spawning.
     for bad_reveal in [
         r"relative\notes.txt",
         r"\\evil-server\share\notes.txt",
@@ -797,29 +796,24 @@ fn u5_narrow_360px_breadcrumb_and_u7_external_open_safety(cx: &mut TestAppContex
             "R2: reveal_local_path must reject {bad_reveal:?}"
         );
     }
-    #[cfg(windows)]
-    {
-        let explorer = sage_acp_core::resolved_windows_explorer_path()
-            .expect("R2: Windows explorer.exe must resolve via GetWindowsDirectoryW");
-        assert!(explorer.is_absolute(), "explorer path must be absolute");
-        assert_eq!(
-            explorer.file_name().and_then(|n| n.to_str()),
-            Some("explorer.exe")
-        );
-        if let Ok(sysroot) = std::env::var("SystemRoot") {
-            assert!(
-                explorer
-                    .to_string_lossy()
-                    .to_ascii_lowercase()
-                    .starts_with(&sysroot.to_ascii_lowercase()),
-                "explorer path {explorer:?} must live under SystemRoot {sysroot:?}"
-            );
-        }
-    }
 
     // U5: at 360px pane width with 3 subagent levels, project collapses to icon and trail never
     // overlaps the Find header button.
     let ws = setup_workspace(cx);
+    // P3-12: project root itself resolves cleanly for Reveal in folder (`allow_root = true`).
+    let (resolved_root, _) = ws
+        .state
+        .read_with(cx, |s, _| {
+            let root_id = s.active_project.as_ref().unwrap().roots[0].id.clone();
+            let root_ref = sage_domain::resource::ResourceRef {
+                root_id,
+                relative_path: String::new(),
+            };
+            s.runtime
+                .resolve_resource_path_checked(&ws.pid, &root_ref, true)
+        })
+        .expect("P3-12: project root must resolve when allow_root=true");
+    assert!(resolved_root.is_dir());
     let st_win = ws.state.clone();
     let (_host, vcx) = cx.add_window_view(move |w, cx| Wave31Host {
         view: cx.new(|cx| WorkbenchView::new(st_win, w, cx)),

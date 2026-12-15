@@ -69,10 +69,11 @@ fn resolve_via_runtime(
     state: &WorkbenchState,
     project_id: &str,
     resource: &ResourceRef,
+    allow_root: bool,
 ) -> Result<PathBuf, String> {
     let (path, _) = state
         .runtime
-        .resolve_resource_path(project_id, resource)
+        .resolve_resource_path_checked(project_id, resource, allow_root)
         .map_err(|err| err.to_string())?;
     if is_unc_or_traversal(&path) {
         return Err("Network or UNC paths cannot be opened externally.".to_owned());
@@ -168,8 +169,8 @@ pub fn render_file_context_menu(
                 PopoverDismissRegistry::unregister(menu_id, cx);
                 close(cx);
                 st.update(cx, |s, cx| {
-                    let result =
-                        resolve_via_runtime(s, &pid, &res).and_then(|p| open_path_externally(&p));
+                    let result = resolve_via_runtime(s, &pid, &res, false)
+                        .and_then(|p| open_path_externally(&p));
                     if let Err(err) = result {
                         s.push_toast(err, true);
                         cx.notify();
@@ -197,7 +198,7 @@ pub fn render_file_context_menu(
             PopoverDismissRegistry::unregister(menu_id, cx);
             close_rev(cx);
             st_rev.update(cx, |s, cx| {
-                let result = resolve_via_runtime(s, &pid_rev, &res_rev)
+                let result = resolve_via_runtime(s, &pid_rev, &res_rev, true)
                     .and_then(|p| reveal_path_in_folder(&p));
                 if let Err(err) = result {
                     s.push_toast(err, true);

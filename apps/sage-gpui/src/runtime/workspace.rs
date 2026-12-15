@@ -227,17 +227,32 @@ impl BackendRuntime {
             .map(|r| r.absolute_path)
     }
 
+    /// Resolves a verified local file or folder path (including the project root itself when
+    /// `allow_root` is `true`, e.g. for `Reveal in folder` — `P3-12`).
+    pub fn resolve_resource_path_checked(
+        &self,
+        project_id: &str,
+        resource: &ResourceRef,
+        allow_root: bool,
+    ) -> AppResult<(std::path::PathBuf, u64)> {
+        let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
+        let relative = workspace.validate_resource(resource, allow_root)?;
+        let path = if relative.is_empty() {
+            workspace.root().to_path_buf()
+        } else {
+            workspace.resolve_existing_file(&relative)?
+        };
+        let len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        Ok((path, len))
+    }
+
     /// Resolves a verified local file path and its byte size within the project's workspace root.
     pub fn resolve_resource_path(
         &self,
         project_id: &str,
         resource: &ResourceRef,
     ) -> AppResult<(std::path::PathBuf, u64)> {
-        let workspace = self.workspace_for_root(project_id, &resource.root_id)?;
-        let relative = workspace.validate_resource(resource, false)?;
-        let path = workspace.resolve_existing_file(&relative)?;
-        let len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-        Ok((path, len))
+        self.resolve_resource_path_checked(project_id, resource, false)
     }
 
     /// Reads an image file from a verified workspace root with a strict 16 MiB cap.
