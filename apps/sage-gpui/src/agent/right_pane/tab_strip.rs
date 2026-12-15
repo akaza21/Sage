@@ -19,18 +19,9 @@ use crate::state::{RightPaneLens, WorkbenchState};
 use crate::theme::SagePalette;
 
 use super::AgentRightPane;
-use super::header_model::{RightPaneTabSpec, build_right_pane_tabs, right_pane_toolbar_tooltips};
-
-fn icon_for_lens(lens: RightPaneLens) -> IconName {
-    match lens {
-        RightPaneLens::Changes => IconName::Replace,
-        RightPaneLens::Files => IconName::FolderOpen,
-        RightPaneLens::Browser(_) => IconName::Globe,
-        RightPaneLens::Artifacts => IconName::LayoutDashboard,
-        RightPaneLens::Terminal => IconName::SquareTerminal,
-        RightPaneLens::NewTab => IconName::Plus,
-    }
-}
+use super::header_model::{
+    RightPaneTabSpec, build_right_pane_tabs, icon_for_lens, right_pane_toolbar_tooltips,
+};
 
 pub(super) fn render_tab_strip(
     pane: &AgentRightPane,
@@ -190,23 +181,30 @@ fn render_tab_pill(
         RightPaneLens::Browser(id) => Some(id),
         _ => None,
     };
-    let audio_state = hover_browser_id.and_then(|id| {
+    let browser_meta = hover_browser_id.and_then(|id| {
         pane.state
             .read(cx)
             .browser_tab_meta(id)
-            .filter(|m| m.audible || m.muted)
-            .map(|m| (id, m.muted))
+            .map(|m| (id, m.audible || m.muted, m.muted, m.loading, m.url.clone()))
     });
+    let audio_state = browser_meta
+        .as_ref()
+        .and_then(|&(id, has_audio, muted, _, _)| has_audio.then_some((id, muted)));
     let fg = if on { p.text_primary } else { p.text_muted };
     let tag = match lens {
         RightPaneLens::Browser(id) => format!("rp-tab-browser-{id}"),
         _ => format!("rp-tab-{lens:?}"),
     };
     let group_name = SharedString::from(format!("grp-{tag}"));
-    let leading_icon = Icon::new(icon_for_lens(lens))
-        .size(px(13.0))
-        .text_color(fg)
-        .into_any_element();
+    let leading_icon = match browser_meta.as_ref() {
+        Some((_, _, _, loading, url)) => {
+            crate::browser::render_browser_tab_icon(*loading, url.as_deref(), fg, p)
+        }
+        None => Icon::new(icon_for_lens(lens))
+            .size(px(13.0))
+            .text_color(fg)
+            .into_any_element(),
+    };
 
     let dbg_pill = tag.clone();
     let dbg_close = format!("{tag}-x");

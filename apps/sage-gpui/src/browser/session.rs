@@ -3,7 +3,7 @@
 use gpui::Context;
 
 use super::viewport_hygiene::compute_browser_viewport;
-use super::warm_start::{BROWSER_WARM_IDLE_SLEEP, BROWSER_WARM_START_DELAY};
+use super::warm_start::BROWSER_WARM_IDLE_SLEEP;
 use super::worker::{
     SessionWorker, StartMode, ViewportSpec, WorkerBatch, WorkerCommand, WorkerLaunch,
 };
@@ -24,12 +24,10 @@ impl BrowserPane {
             return;
         }
         self.visible = visible;
-        if let Some(worker) = &self.worker {
-            if !self.warm_lifecycle.is_standby() {
-                worker.submit_command(self.nav_seq, WorkerCommand::SetScreencast(visible));
-            }
-        } else if visible {
-            self.schedule_auto_warm_start(cx);
+        if let Some(worker) = &self.worker
+            && !self.warm_lifecycle.is_standby()
+        {
+            worker.submit_command(self.nav_seq, WorkerCommand::SetScreencast(visible));
         }
         cx.notify();
     }
@@ -151,26 +149,6 @@ impl BrowserPane {
             return;
         }
         self.request_warm_start(true, cx);
-    }
-
-    pub(super) fn schedule_auto_warm_start(&mut self, cx: &mut Context<Self>) {
-        if self.mode.is_artifact_sandbox()
-            || !self.visible
-            || self.worker.is_some()
-            || !matches!(self.surface, EngineSurface::Idle)
-            || self.warm_start_task.is_some()
-        {
-            return;
-        }
-        self.warm_start_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(BROWSER_WARM_START_DELAY)
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                this.warm_start_task = None;
-                this.request_warm_start(false, cx);
-            });
-        }));
     }
 
     fn request_warm_start(&mut self, explicit_user_intent: bool, cx: &mut Context<Self>) {
@@ -339,7 +317,6 @@ impl BrowserPane {
         self.resize_task = None;
         self.find_task = None;
         self.warm_idle_task = None;
-        self.warm_start_task = None;
         self.warm_lifecycle.on_worker_closed();
         self.last_synced_desktop_vp = None;
         self.can_go_back = false;
@@ -378,8 +355,23 @@ impl BrowserPane {
     fn apply_live_frame(&mut self, frame: LiveFrame, cx: &mut Context<Self>) {
         if !frame.url.is_empty() && frame.url != "about:blank" {
             self.current_url = Some(frame.url.clone());
-            self.pending_url_sync = Some(frame.url.clone());
+            if !self.url_focused {
+                let show_full = self.state.read(cx).browser_prefs.show_full_url;
+                self.pending_url_sync =
+                    Some(super::omnibox::format_display_url(&frame.url, show_full));
+            }
             self.history.append(&frame.url);
+            if !self.mode.is_artifact_sandbox() {
+                let tab_key = self
+                    .browser_tab_id
+                    .map_or_else(|| "browser-0".to_owned(), |id| format!("browser-{id}"));
+                let title = (!frame.title.trim().is_empty()).then_some(frame.title.as_str());
+                self.state
+                    .read(cx)
+                    .runtime
+                    .browsing_history()
+                    .record_visit(&tab_key, &frame.url, title);
+            }
         }
         let (hist_back, hist_fwd) = self.history.bounds();
         self.can_go_back = frame.can_go_back || hist_back;
@@ -400,6 +392,7 @@ impl BrowserPane {
         let (history, history_cursor) = self.history.snapshot();
         let audible = self.audible;
         let muted = self.muted;
+        let loading = matches!(self.surface, EngineSurface::Loading { .. });
         self.state.update(cx, |s, cx| {
             s.apply_browser_tab_patch(
                 tab_id,
@@ -409,6 +402,7 @@ impl BrowserPane {
                     history: Some((history, history_cursor)),
                     audible: Some(audible),
                     muted: Some(muted),
+                    loading: Some(loading),
                     lifecycle_state: None,
                 },
                 cx,

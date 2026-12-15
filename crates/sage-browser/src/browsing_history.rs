@@ -74,11 +74,11 @@ impl BrowsingHistory {
         Self::open(PathBuf::from(":memory:"))
     }
 
-    pub(crate) fn record_visit(&self, tab: &str, url: &str, title: Option<&str>) -> bool {
+    pub fn record_visit(&self, tab: &str, url: &str, title: Option<&str>) -> bool {
         self.record(tab, url, title, false)
     }
 
-    pub(crate) fn record_same_document(&self, tab: &str, url: &str, title: Option<&str>) -> bool {
+    pub fn record_same_document(&self, tab: &str, url: &str, title: Option<&str>) -> bool {
         self.record(tab, url, title, true)
     }
 
@@ -92,7 +92,7 @@ impl BrowsingHistory {
         })
     }
 
-    pub(crate) fn record_title(&self, tab: &str, title: &str) {
+    pub fn record_title(&self, tab: &str, title: &str) {
         self.write(Write::Title {
             tab: tab.to_owned(),
             title: title.to_owned(),

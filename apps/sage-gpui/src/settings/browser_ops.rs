@@ -7,8 +7,8 @@ use gpui::{
 };
 use gpui_component::{Icon, IconName, Sizable as _, StyledExt as _, h_flex, v_flex};
 use sage_workbench_store::{
-    BrowserPreferences, PINNED_APPS_FILE_NAME, PinnedAppAccess, PinnedAppPatch, PinnedAppRecord,
-    PinnedAppScope, PinnedAppStore,
+    PINNED_APPS_FILE_NAME, PinnedAppAccess, PinnedAppPatch, PinnedAppRecord, PinnedAppScope,
+    PinnedAppStore,
 };
 
 use super::SettingsView;
@@ -372,22 +372,6 @@ impl SettingsView {
                 cx.notify();
             });
         }));
-    }
-
-    pub(super) fn set_show_full_url(&mut self, show_full_url: bool, cx: &mut Context<Self>) {
-        let runtime = self.state.read(cx).runtime.clone();
-        match runtime
-            .settings()
-            .set_browser_preferences(BrowserPreferences { show_full_url })
-        {
-            Ok(saved) => {
-                self.browser_prefs = saved;
-                cx.notify();
-            }
-            Err(err) => {
-                self.push_pw_toast(format!("Failed to save browser setting: {err}"), true, cx);
-            }
-        }
     }
 
     pub(super) fn set_browser_developer_mode(&mut self, enabled: bool, cx: &mut Context<Self>) {

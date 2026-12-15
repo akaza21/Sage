@@ -196,6 +196,10 @@ impl WorkerCtx {
             C::GoBack => self.frame(seq, s.go_back()),
             C::GoForward => self.frame(seq, s.go_forward()),
             C::Reload => self.frame(seq, s.reload()),
+            C::StopLoading => match s.stop_loading() {
+                Err(e) if e.is_transport() => self.err(seq, e),
+                _ => true,
+            },
             C::SetViewport((w, h, sc, m)) => self.frame(seq, s.set_viewport(w, h, sc, m)),
             C::SetColorScheme(dark) => self.frame(seq, s.set_color_scheme(dark)),
             C::Click(x, y) => self.frame(seq, s.click_at(x, y)),
@@ -283,7 +287,6 @@ fn report_launch_err(
 ) {
     let target = match mode {
         StartMode::Navigate(u) => Some((seq, Some(u))),
-        StartMode::BlankLive => Some((seq, None)),
         StartMode::WarmStandby => {
             lock(slot)
                 .pending_cmds
@@ -351,7 +354,6 @@ fn run_worker(launch: WorkerLaunch, shared: Arc<(Mutex<Slot>, Condvar)>, ctx: Wo
             WorkerCommand::Navigate(u),
             &mut screencast_enabled,
         ),
-        StartMode::BlankLive => ctx.frame(launch.seq, session.capture_frame()),
         StartMode::WarmStandby => {
             screencast_enabled = false;
             ctx.ok(|b| b.warm_ready = true)

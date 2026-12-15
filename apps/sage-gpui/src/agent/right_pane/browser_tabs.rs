@@ -220,6 +220,7 @@ impl AgentRightPane {
                                     history: Some(history),
                                     audible: Some(false),
                                     muted: None,
+                                    loading: Some(false),
                                     lifecycle_state: Some(BrowserTabState::Unloaded),
                                 },
                                 cx,

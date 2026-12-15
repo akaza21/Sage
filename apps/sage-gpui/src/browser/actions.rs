@@ -3,10 +3,10 @@
 use std::time::Duration;
 
 use gpui::{Context, Focusable as _, KeyDownEvent, Window};
-use gpui_component::input::InputEvent;
 
 use super::cdp_input::key_input_from_gpui;
 use super::fetch::{self, PreviewState};
+use super::omnibox::format_display_url;
 use super::viewport_hygiene::desktop_viewport_needs_sync;
 use super::worker::{StartMode, WorkerCommand};
 use super::{BrowserPane, DeviceViewport, EngineSurface};
@@ -14,45 +14,6 @@ use super::{BrowserPane, DeviceViewport, EngineSurface};
 const RESIZE_SYNC_DEBOUNCE: Duration = Duration::from_millis(100);
 
 impl BrowserPane {
-    pub(super) fn on_url_input_event(
-        &mut self,
-        event: &InputEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match event {
-            InputEvent::Focus => {
-                self.warm_start(cx);
-                if !self.url_focused {
-                    self.url_focused = true;
-                    if !self.pending_url_select_all {
-                        let input = self.url_input.clone();
-                        window.defer(cx, move |_, cx| {
-                            input.update(cx, |inp, cx| {
-                                let n = inp.text().len();
-                                if n > 0 && inp.selected_range().is_empty() {
-                                    inp.set_selected_range(0..n, cx);
-                                }
-                            });
-                        });
-                    }
-                }
-            }
-            InputEvent::Blur => {
-                self.url_focused = false;
-                self.pending_url_select_all = false;
-            }
-            InputEvent::Change => {
-                self.pending_url_select_all = false;
-            }
-            InputEvent::PressEnter { .. } => {
-                self.pending_url_select_all = false;
-                let raw = self.url_input.read(cx).value().to_string();
-                self.load_url(raw, window, cx);
-            }
-        }
-    }
-
     pub fn focus_address_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.mode.is_artifact_sandbox() {
             return;
@@ -115,12 +76,30 @@ impl BrowserPane {
             self.toast("Navigation blocked in sandboxed preview.", true, cx);
             return;
         }
-        self.url_input.update(cx, |input, cx| {
-            input.set_value(normalized.clone(), window, cx)
-        });
+        let show_full = self.state.read(cx).browser_prefs.show_full_url;
+        let display = if self.url_focused {
+            normalized.clone()
+        } else {
+            format_display_url(&normalized, show_full)
+        };
+        self.url_input
+            .update(cx, |input, cx| input.set_value(display, window, cx));
         self.current_url = Some(normalized.clone());
-        self.sync_tab_meta(cx);
+        if !self.mode.is_artifact_sandbox() {
+            let tab_key = self
+                .browser_tab_id
+                .map_or_else(|| "browser-0".to_owned(), |id| format!("browser-{id}"));
+            self.state.read(cx).runtime.browsing_history().record_visit(
+                &tab_key,
+                &normalized,
+                None,
+            );
+        }
+        if !self.url_focused {
+            window.focus(&self.preview_focus, cx);
+        }
         self.navigate_live_or_fallback(normalized, cx);
+        self.sync_tab_meta(cx);
     }
     pub(super) fn sync_color_scheme(&mut self, cx: &mut Context<Self>) {
         let is_dark = self.state.read(cx).palette().is_dark;
@@ -178,45 +157,16 @@ impl BrowserPane {
         cx.notify();
     }
 
-    pub(super) fn launch_live_engine(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.mode.is_artifact_sandbox() {
-            return;
-        }
-        self.menu_open = false;
-        let raw = self.url_input.read(cx).value().trim().to_owned();
-        if !raw.is_empty() {
-            self.load_url(raw, window, cx);
-            return;
-        }
-        if let Some(url) = self.current_url.clone() {
-            self.load_url(url, window, cx);
+    pub(super) fn stop_loading(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.surface, EngineSurface::Loading { .. }) {
             return;
         }
         let seq = self.bump_nav_seq();
-        let was_standby = self.warm_lifecycle.is_standby();
-        self.warm_idle_task = None;
-        self.warm_start_task = None;
-        self.warm_lifecycle.on_navigate();
-        self.replace_surface(
-            EngineSurface::Loading {
-                url: "about:blank".to_owned(),
-                message: if self.worker.is_some() {
-                    "Opening live preview...".to_owned()
-                } else {
-                    "Launching live Chromium engine...".to_owned()
-                },
-            },
-            cx,
-        );
         if let Some(worker) = &self.worker {
-            worker.submit_command(seq, WorkerCommand::CaptureFrame);
-            if was_standby && self.visible {
-                worker.submit_command(seq, WorkerCommand::SetScreencast(true));
-            }
-        } else {
-            let viewport = self.effective_viewport();
-            self.start_worker(seq, StartMode::BlankLive, viewport, cx);
+            worker.submit_command(seq, WorkerCommand::StopLoading);
         }
+        self.replace_surface(EngineSurface::Idle, cx);
+        self.sync_tab_meta(cx);
         cx.notify();
     }
 
@@ -224,17 +174,11 @@ impl BrowserPane {
         let seq = self.bump_nav_seq();
         let was_standby = self.warm_lifecycle.is_standby();
         self.warm_idle_task = None;
-        self.warm_start_task = None;
         self.warm_lifecycle.on_navigate();
-        let msg = if self.worker.is_some() {
-            "Navigating live engine..."
-        } else {
-            "Launching live Chromium engine..."
-        };
         self.replace_surface(
             EngineSurface::Loading {
                 url: url.clone(),
-                message: msg.to_owned(),
+                message: "Loading…".to_owned(),
             },
             cx,
         );
@@ -386,15 +330,5 @@ impl BrowserPane {
         }
         cx.notify();
         true
-    }
-
-    pub(super) fn stop_live_engine(&mut self, cx: &mut Context<Self>) {
-        self.menu_open = false;
-        self.warm_lifecycle.on_user_stop();
-        let had_worker = self.teardown_session(cx);
-        if had_worker {
-            self.toast("Live browser engine stopped (0 MB idle).", false, cx);
-        }
-        cx.notify();
     }
 }

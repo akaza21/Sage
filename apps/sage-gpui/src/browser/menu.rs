@@ -1,14 +1,12 @@
 //! `⋮` Browser menu `#262624` popover (`R09`): zoom, Find, Device toolbar, URL & engine controls.
 
 use gpui::{
-    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
-    Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
+    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, Stateful,
+    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{Icon, IconName, h_flex};
 
-use crate::popover::{
-    popover_menu_row, popover_menu_row_shell, popover_surface, render_anchored_popover,
-};
+use crate::popover::{popover_menu_row, popover_surface, render_anchored_popover};
 use crate::theme::SagePalette;
 
 use super::BrowserPane;
@@ -18,7 +16,6 @@ pub(super) fn render_browser_menu(
     p: SagePalette,
     cx: &mut Context<BrowserPane>,
 ) -> AnyElement {
-    let live = pane.is_live();
     let zoom_label = format!("{}%", pane.zoom_pct);
     let can_out = pane.zoom_pct > 50;
     let can_in = pane.zoom_pct < 200;
@@ -163,25 +160,6 @@ pub(super) fn render_browser_menu(
                 this.open_external(target, cx);
             })),
         )
-        .child(separator(p))
-        .child(if live {
-            danger_row(
-                "browser-menu-stop",
-                IconName::CircleX,
-                "Stop live engine",
-                p,
-            )
-            .on_click(cx.listener(|this, _, _, cx| this.stop_live_engine(cx)))
-        } else {
-            popover_menu_row(
-                "browser-menu-launch",
-                Some(IconName::Play),
-                "Launch live engine",
-                false,
-                &p,
-            )
-            .on_click(cx.listener(|this, _, window, cx| this.launch_live_engine(window, cx)))
-        })
         .into_any_element();
     let dismiss_ent = cx.entity();
     let anchor = div().absolute().top(px(44.0)).right(px(8.0));
@@ -221,23 +199,6 @@ fn zoom_btn(id: &'static str, icon: IconName, enabled: bool, p: SagePalette) -> 
         .justify_center()
         .when(enabled, |d| d.cursor_pointer().hover(|h| h.bg(p.row_hover)))
         .child(Icon::new(icon).size(px(12.0)).text_color(fg))
-}
-
-fn danger_row(
-    id: &'static str,
-    icon: IconName,
-    label: &'static str,
-    p: SagePalette,
-) -> Stateful<Div> {
-    popover_menu_row_shell(id, &p)
-        .child(Icon::new(icon).size(px(13.0)).text_color(p.danger))
-        .child(
-            div()
-                .flex_1()
-                .text_size(px(12.5))
-                .text_color(p.danger)
-                .child(SharedString::from(label)),
-        )
 }
 
 fn separator(p: SagePalette) -> Div {

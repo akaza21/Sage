@@ -12,12 +12,16 @@ use std::time::{Duration, Instant};
 use gpui::{AppContext as _, KeyDownEvent, Keystroke, Modifiers, VisualTestContext};
 use sage_gpui::browser::{
     ArtifactSandboxConfig, AwakeReason, BrowserChord, BrowserLifecyclePolicy, BrowserPane,
-    BrowserTabLifecycle, BrowserTabState, LifecycleAction, build_chromium_launch_args_for_mode,
-    classify_window_open_event, is_sandbox_request_allowed, orphan_popup_target_to_close,
-    prepare_browser_profile, reserved_browser_chord, sandbox_fetch_command, shared_host_is_alive,
+    BrowserTabLifecycle, BrowserTabState, LifecycleAction, MAX_NTP_RECENT_ORIGINS,
+    MAX_OMNIBOX_SUGGESTIONS, OmniboxDecision, UrlSecurityKind, build_chromium_launch_args_for_mode,
+    classify_window_open_event, format_display_url, is_sandbox_request_allowed,
+    load_recent_origins, looks_like_url, orphan_popup_target_to_close, prepare_browser_profile,
+    query_history_suggestions, reserved_browser_chord, resolve_omnibox_input,
+    sandbox_fetch_command, search_url, shared_host_is_alive, url_security_kind,
 };
 use sage_gpui::runtime::BackendRuntime;
 use sage_gpui::state::{RightPaneLens, WorkbenchState};
+use sage_workbench_store::{BrowserPreferences, SearchEngine};
 use serde_json::json;
 
 #[test]
@@ -173,6 +177,88 @@ fn bp0_lifecycle_profile_lock_popup_and_sandbox_contracts() {
         Some(BrowserChord::FocusAddressBar)
     );
     assert_eq!(reserved_browser_chord(&kd("a")), None);
+
+    // 6. BP-2 omnibox decision order, Show Full URL formatting, security icon, and search engines.
+    assert!(
+        looks_like_url("localhost:5173")
+            && looks_like_url("docs.rs/gpui")
+            && !looks_like_url("rust gpui")
+    );
+    assert_eq!(
+        resolve_omnibox_input("rust", Some("https://docs.rs/gpui"), SearchEngine::Google),
+        OmniboxDecision::Navigate("https://docs.rs/gpui".into())
+    );
+    for (raw, eng, want_prefix) in [
+        (
+            "localhost:5173",
+            SearchEngine::Google,
+            "http://localhost:5173/",
+        ),
+        ("example.com", SearchEngine::Google, "https://example.com/"),
+        (
+            "rust gpui",
+            SearchEngine::Google,
+            "https://www.google.com/search?q=rust+gpui",
+        ),
+        (
+            "rust gpui",
+            SearchEngine::DuckDuckGo,
+            "https://duckduckgo.com/?q=rust+gpui",
+        ),
+        (
+            "rust gpui",
+            SearchEngine::Bing,
+            "https://www.bing.com/search?q=rust+gpui",
+        ),
+    ] {
+        assert_eq!(
+            resolve_omnibox_input(raw, None, eng),
+            OmniboxDecision::Navigate(want_prefix.into()),
+            "{raw:?}"
+        );
+    }
+    for bad in [
+        "file:///C:/a.html",
+        r"\\srv\share\a",
+        "javascript:alert(1)",
+        r"C:\Windows\win.ini",
+    ] {
+        assert!(
+            matches!(
+                resolve_omnibox_input(bad, None, SearchEngine::Google),
+                OmniboxDecision::Refused(_)
+            ),
+            "{bad:?}"
+        );
+    }
+    assert_eq!(
+        format_display_url("https://example.com/docs?q=1", false),
+        "example.com/docs?q=1"
+    );
+    assert_eq!(
+        format_display_url("https://example.com/", false),
+        "example.com"
+    );
+    assert_eq!(
+        format_display_url("https://example.com/", true),
+        "https://example.com/"
+    );
+    assert_eq!(
+        url_security_kind(Some("https://a.example/")),
+        UrlSecurityKind::SecureHttps
+    );
+    assert_eq!(
+        url_security_kind(Some("http://localhost:3000/")),
+        UrlSecurityKind::Loopback
+    );
+    assert_eq!(
+        url_security_kind(Some("http://a.example/")),
+        UrlSecurityKind::InsecureHttp
+    );
+    assert_eq!(
+        search_url(SearchEngine::DuckDuckGo, "a b"),
+        "https://duckduckgo.com/?q=a+b"
+    );
 }
 
 #[gpui::test]
@@ -225,6 +311,28 @@ fn bp1_project_scope_persistence_url_dedupe_and_l1_address_select_all(
     });
 
     // Simulate app restart: restored tabs load as Unloaded with no Chromium launched.
+    let saved_prefs = runtime
+        .settings()
+        .set_browser_preferences(BrowserPreferences {
+            show_full_url: true,
+            search_engine: SearchEngine::DuckDuckGo,
+        })
+        .expect("save browser prefs");
+    assert_eq!(
+        runtime.settings().browser_preferences().unwrap(),
+        saved_prefs
+    );
+    let hist = runtime.browsing_history();
+    for i in 1..=10usize {
+        hist.record_visit(
+            "browser-1",
+            &format!("https://site{i}.example/page"),
+            Some(&format!("Site {i}")),
+        );
+    }
+    assert!(query_history_suggestions(&hist, "site").len() <= MAX_OMNIBOX_SUGGESTIONS);
+    assert_eq!(load_recent_origins(&hist).len(), MAX_NTP_RECENT_ORIGINS);
+
     let restarted = cx.new(|_| WorkbenchState::new(runtime));
     restarted.read_with(cx, |s, _| {
         assert_eq!(s.browser_tabs.len(), 2);
@@ -236,14 +344,16 @@ fn bp1_project_scope_persistence_url_dedupe_and_l1_address_select_all(
     });
     assert!(!shared_host_is_alive(), "startup must keep 0 MB Chromium");
 
-    // 2. L1: first click into a loaded address bar selects the whole URL so typing replaces it.
+    // 2. BP-3 NTP renders centred search + Running on this machine with 0 MB Chromium, then
+    //    BP-2 Loading shows Stop + progress bar + Escape stops loading, then L1 select-all works.
+    let ntp_tab = state.update(cx, |s, cx| {
+        s.active_project = Some(proj_a.clone());
+        s.open_new_browser_tab(None, cx).unwrap()
+    });
     let (pane_ent, vcx_window) = {
         let mut holder = None;
         let win = cx.add_window(|window, cx| {
-            let p = cx.new(|cx| BrowserPane::new_for_tab(state.clone(), tab_a1, window, cx));
-            p.update(cx, |bp, cx| {
-                bp.load_url("https://example.com/".into(), window, cx);
-            });
+            let p = cx.new(|cx| BrowserPane::new_for_tab(state.clone(), ntp_tab, window, cx));
             holder = Some(p.clone());
             gpui_component::Root::new(p, window, cx)
         });
@@ -252,6 +362,40 @@ fn bp1_project_scope_persistence_url_dedupe_and_l1_address_select_all(
     let mut vcx = VisualTestContext::from_window(vcx_window.into(), cx);
     vcx.run_until_parked();
     vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(
+        vcx.debug_bounds("browser-ntp-search").is_some(),
+        "BP-3: NTP search box"
+    );
+    assert!(
+        vcx.debug_bounds("browser-ntp-dev-section").is_some(),
+        "BP-3: dev servers section"
+    );
+    assert!(
+        !shared_host_is_alive(),
+        "BP-3: blank NTP must keep 0 MB Chromium"
+    );
+
+    pane_ent.update_in(&mut vcx, |bp, window, cx| {
+        bp.load_url("https://example.com/".into(), window, cx);
+    });
+    vcx.run_until_parked();
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(
+        vcx.debug_bounds("browser-stop").is_some(),
+        "BP-2: Reload turns into Stop while loading"
+    );
+    assert!(
+        vcx.debug_bounds("browser-loading-bar").is_some(),
+        "BP-2: progress bar while loading"
+    );
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(
+        vcx.debug_bounds("browser-loading-bar").is_none(),
+        "BP-2: Escape stops loading"
+    );
+
     let bar_center = vcx
         .debug_bounds("browser-url-bar")
         .expect("browser-url-bar bounds")

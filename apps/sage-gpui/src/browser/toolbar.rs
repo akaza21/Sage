@@ -5,24 +5,50 @@ use gpui::{
     ParentElement, Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _,
     px,
 };
-use gpui_component::{Icon, IconName, Sizable as _, h_flex, input::Input};
+use gpui_component::{Icon, IconName, Sizable as _, h_flex, input::Input, v_flex};
+use gpui_kit_assets::IconName as AssetIcon;
 
 use crate::theme::SagePalette;
 
-use super::{BrowserPane, DeviceViewport};
+use super::omnibox::{UrlSecurityKind, url_security_kind};
+use super::{BrowserPane, DeviceViewport, EngineSurface};
 
 pub(super) fn render_toolbar(
     pane: &BrowserPane,
     p: SagePalette,
     cx: &mut Context<BrowserPane>,
 ) -> AnyElement {
-    let live = pane.is_live();
+    let loading = matches!(pane.surface, EngineSurface::Loading { .. });
     let autofill_on = pane.can_autofill();
     let back_on = pane.can_go_back;
     let fwd_on = pane.can_go_forward;
     let annotate = pane.annotate_active;
+    let security = url_security_kind(pane.current_url.as_deref());
+    let sec_icon: AnyElement = match security {
+        UrlSecurityKind::SecureHttps => Icon::new(AssetIcon::Lock)
+            .size(px(12.5))
+            .text_color(p.text_secondary)
+            .into_any_element(),
+        UrlSecurityKind::InsecureHttp => Icon::new(IconName::TriangleAlert)
+            .size(px(13.0))
+            .text_color(p.warning)
+            .into_any_element(),
+        UrlSecurityKind::Loopback | UrlSecurityKind::Empty => Icon::new(IconName::Globe)
+            .size(px(13.0))
+            .text_color(p.text_muted)
+            .into_any_element(),
+    };
+    let reload_or_stop = if loading {
+        nav_icon_btn("browser-stop", IconName::Close, true, p)
+            .debug_selector(|| "browser-stop".into())
+            .on_click(cx.listener(|this, _, _, cx| this.stop_loading(cx)))
+    } else {
+        nav_icon_btn("browser-reload", IconName::RefreshCw, true, p)
+            .debug_selector(|| "browser-reload".into())
+            .on_click(cx.listener(|this, _, window, cx| this.reload_page(window, cx)))
+    };
 
-    h_flex()
+    let bar = h_flex()
         .h(px(42.0))
         .w_full()
         .px(px(8.0))
@@ -41,10 +67,7 @@ pub(super) fn render_toolbar(
                 d.on_click(cx.listener(|this, _, _, cx| this.go_forward(cx)))
             }),
         )
-        .child(
-            nav_icon_btn("browser-reload", IconName::RefreshCw, true, p)
-                .on_click(cx.listener(|this, _, window, cx| this.reload_page(window, cx))),
-        )
+        .child(reload_or_stop)
         .child(
             div()
                 .id("browser-annotate-toggle")
@@ -99,10 +122,25 @@ pub(super) fn render_toolbar(
                         this.on_url_bar_mouse_up(window, cx);
                     }
                 }))
+                .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
+                    this.on_url_bar_key_down(ev, cx);
+                }))
                 .child(
-                    Icon::new(IconName::Globe)
-                        .size(px(13.0))
-                        .text_color(if live { p.accent } else { p.text_muted }),
+                    div()
+                        .id("browser-url-security")
+                        .debug_selector(|| "browser-url-security".into())
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        .child(sec_icon)
+                        .when(security == UrlSecurityKind::InsecureHttp, |d| {
+                            d.child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .text_color(p.warning)
+                                    .child("Not secure"),
+                            )
+                        }),
                 )
                 .child(
                     div().flex_1().min_w_0().child(
@@ -175,7 +213,21 @@ pub(super) fn render_toolbar(
                         .size(px(14.0))
                         .text_color(p.text_secondary),
                 ),
-        )
+        );
+    v_flex()
+        .w_full()
+        .flex_shrink_0()
+        .child(bar)
+        .when(loading, |col| {
+            col.child(
+                div()
+                    .id("browser-loading-bar")
+                    .debug_selector(|| "browser-loading-bar".into())
+                    .w_full()
+                    .h(px(2.0))
+                    .bg(p.accent),
+            )
+        })
         .into_any_element()
 }
 

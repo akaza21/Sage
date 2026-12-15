@@ -23,6 +23,7 @@ pub struct BrowserTabMetaPatch {
     pub history: Option<(Vec<String>, Option<usize>)>,
     pub audible: Option<bool>,
     pub muted: Option<bool>,
+    pub loading: Option<bool>,
     pub lifecycle_state: Option<BrowserTabState>,
 }
 
@@ -46,6 +47,7 @@ impl WorkbenchState {
                     lifecycle_state: BrowserTabState::Unloaded,
                     audible: false,
                     muted: false,
+                    loading: false,
                 }
             })
             .collect();
@@ -152,6 +154,7 @@ impl WorkbenchState {
             lifecycle_state: BrowserTabState::Unloaded,
             audible: false,
             muted: false,
+            loading: false,
         });
         if let Some(u) = url {
             if self.pending_browser_navs.len() >= MAX_BROWSER_TABS_PER_PROJECT {
@@ -263,6 +266,12 @@ impl WorkbenchState {
             && meta.lifecycle_state != st
         {
             meta.lifecycle_state = st;
+            changed = true;
+        }
+        if let Some(ld) = patch.loading
+            && meta.loading != ld
+        {
+            meta.loading = ld;
             changed = true;
         }
         if durable_changed {

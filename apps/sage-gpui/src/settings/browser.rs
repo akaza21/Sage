@@ -6,7 +6,9 @@ use gpui::{
     prelude::FluentBuilder, px,
 };
 use gpui_component::{ActiveTheme as _, IconName, StyledExt as _, h_flex, v_flex};
-use sage_workbench_store::{PinnedAppAccess, PinnedAppRecord, PinnedAppScope};
+use sage_workbench_store::{
+    BrowserPreferences, PinnedAppAccess, PinnedAppRecord, PinnedAppScope, SearchEngine,
+};
 
 use super::SettingsView;
 use super::browser_ops::{
@@ -37,12 +39,25 @@ pub(super) fn render_browser(
         None => "Showing global pinned apps (no active project selected).".to_owned(),
     };
     let show_full_url = view.browser_prefs.show_full_url;
+    let search_engine = view.browser_prefs.search_engine;
     let dev_mode = view.browser_dev_mode;
+
+    let mut engine_chips = h_flex().items_center().gap(px(4.0));
+    for eng in SearchEngine::ALL {
+        engine_chips = engine_chips.child(crate::popover::filter_chip(
+            SharedString::from(format!("browser-engine-{}", eng.as_str())),
+            eng.label(),
+            search_engine == eng,
+            true,
+            &palette,
+            cx.listener(move |this, _, _, cx| this.set_search_engine(eng, cx)),
+        ));
+    }
 
     let prefs_card = linear_card(palette)
         .child(setting_row(
             "Show Full URL",
-            "Display scheme and full path instead of shortened hostname in Preview.",
+            "Display scheme and full path instead of shortened hostname in Browser.",
             palette,
             switch_control(
                 "browser-show-full-url",
@@ -52,6 +67,13 @@ pub(super) fn render_browser(
                     this.set_show_full_url(!show_full_url, cx);
                 }),
             ),
+        ))
+        .child(divider(palette))
+        .child(setting_row(
+            "Search Engine",
+            "Engine used when typing search terms into the browser address bar.",
+            palette,
+            engine_chips,
         ))
         .child(divider(palette))
         .child(setting_row(
@@ -318,4 +340,47 @@ fn render_pinned_app_row(
             ))
         })
         .into_any_element()
+}
+
+impl SettingsView {
+    pub(super) fn set_show_full_url(&mut self, show_full_url: bool, cx: &mut Context<Self>) {
+        self.save_browser_prefs(
+            BrowserPreferences {
+                show_full_url,
+                ..self.browser_prefs
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn set_search_engine(
+        &mut self,
+        search_engine: SearchEngine,
+        cx: &mut Context<Self>,
+    ) {
+        self.save_browser_prefs(
+            BrowserPreferences {
+                search_engine,
+                ..self.browser_prefs
+            },
+            cx,
+        );
+    }
+
+    fn save_browser_prefs(&mut self, next: BrowserPreferences, cx: &mut Context<Self>) {
+        let rt = self.state.read(cx).runtime.clone();
+        match rt.settings().set_browser_preferences(next) {
+            Ok(saved) => {
+                self.browser_prefs = saved;
+                self.state.update(cx, |s, cx| {
+                    s.browser_prefs = saved;
+                    cx.notify();
+                });
+                cx.notify();
+            }
+            Err(err) => {
+                self.push_pw_toast(format!("Failed to save browser setting: {err}"), true, cx)
+            }
+        }
+    }
 }

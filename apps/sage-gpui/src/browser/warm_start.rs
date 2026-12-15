@@ -29,6 +29,7 @@ pub(super) enum WorkerCommand {
     GoBack,
     GoForward,
     Reload,
+    StopLoading,
     SetViewport(ViewportSpec),
     SetColorScheme(bool),
     Click(f64, f64),
@@ -55,13 +56,8 @@ pub(super) enum WorkerCommand {
 /// unused Preview holds 0 MB RAM both at startup and while idle.
 pub const BROWSER_WARM_IDLE_SLEEP: Duration = Duration::from_secs(60);
 
-/// Short delay before background auto-warm starts after opening an empty Preview
-/// pane, avoiding an extra hop when a caller immediately invokes `load_url`.
-pub(super) const BROWSER_WARM_START_DELAY: Duration = Duration::from_millis(60);
-
 pub(super) enum StartMode {
     Navigate(String),
-    BlankLive,
     WarmStandby,
 }
 
@@ -116,7 +112,7 @@ pub enum PreviewWarmState {
     WarmReady,
     /// An explicit page or live preview is active.
     Active,
-    /// The user explicitly clicked "Stop live engine"; suppress auto-warm until explicit intent.
+    /// Teardown suppressed auto-warm until explicit user navigation intent.
     UserStopped,
 }
 

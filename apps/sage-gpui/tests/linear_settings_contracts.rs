@@ -335,6 +335,7 @@ fn persisted_settings_sqlite_round_trip_contract() {
     store
         .set_browser_preferences(BrowserPreferences {
             show_full_url: true,
+            ..BrowserPreferences::default()
         })
         .expect("save browser prefs");
     store

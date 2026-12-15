@@ -229,7 +229,7 @@ impl BrowserTabLifecycle {
         }
     }
 
-    /// Forces a tab back to `Unloaded` (for example after explicit Stop live engine or worker crash).
+    /// Forces a tab back to `Unloaded` (for example after idle eviction or worker crash).
     pub fn mark_unloaded(&mut self, id: u64) {
         if self.tabs.contains_key(&id) {
             self.set_state(id, BrowserTabState::Unloaded);

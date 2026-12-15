@@ -179,6 +179,11 @@ impl ChromiumSession {
         self.capture_frame()
     }
 
+    pub(super) fn stop_loading(&mut self) -> Result<(), CdpError> {
+        let _ = self.send_cdp("Page.stopLoading", json!({}))?;
+        Ok(())
+    }
+
     pub(super) fn set_viewport(
         &mut self,
         width: u32,

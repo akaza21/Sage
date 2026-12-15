@@ -11,6 +11,9 @@ mod fetch;
 pub mod keys;
 pub mod lifecycle;
 mod menu;
+mod ntp;
+mod omnibox;
+mod omnibox_rules;
 mod pin_actions;
 mod pinned;
 mod preview;
@@ -35,6 +38,13 @@ pub use keys::{
 pub use lifecycle::{
     AwakeReason, BrowserLifecyclePolicy, BrowserTabLifecycle, BrowserTabState, LifecycleAction,
     MAX_BROWSER_TABS_PER_PROJECT,
+};
+pub(crate) use ntp::render_browser_tab_icon;
+pub use ntp::{MAX_NTP_RECENT_ORIGINS, RecentOriginEntry, load_recent_origins};
+pub use omnibox::{
+    MAX_OMNIBOX_SUGGESTIONS, OmniboxDecision, OmniboxSuggestion, UrlSecurityKind,
+    format_display_url, looks_like_url, query_history_suggestions, resolve_omnibox_input,
+    search_url, url_security_kind,
 };
 pub use profile::{PROFILE_LOCK_FALLBACK_TOAST, PreparedProfile, prepare_browser_profile};
 pub use shared_host::{shared_host_is_alive, shared_host_live_target_count};
@@ -91,6 +101,7 @@ pub const BROWSER_URL_PLACEHOLDER: &str = "Search or enter URL";
 pub struct BrowserPane {
     pub state: Entity<WorkbenchState>,
     pub(super) url_input: Entity<InputState>,
+    pub(super) ntp_input: Entity<InputState>,
     pub(super) find_input: Entity<InputState>,
     pub(super) pin_title_input: Entity<InputState>,
     pub(super) pin_url_input: Entity<InputState>,
@@ -127,7 +138,6 @@ pub struct BrowserPane {
     pub(super) pin_task: Option<Task<()>>,
     pub(super) warm_lifecycle: PreviewWarmLifecycle,
     pub(super) warm_idle_task: Option<Task<()>>,
-    pub(super) warm_start_task: Option<Task<()>>,
     pub(super) autofill_open: bool,
     pub(super) autofill_loading: bool,
     pub(super) autofill_items: Vec<OriginCredential>,
@@ -141,6 +151,9 @@ pub struct BrowserPane {
     pub(super) muted: bool,
     pub(super) url_focused: bool,
     pub(super) pending_url_select_all: bool,
+    omnibox: omnibox::OmniboxState,
+    ntp: ntp::NtpState,
+    pub(super) last_show_full_url: bool,
     pub(super) history: sage_browser::BrowserHistory,
     pub(super) mode: BrowserPaneMode,
     pub(super) browser_tab_id: Option<u64>,
@@ -187,6 +200,8 @@ impl BrowserPane {
     ) -> Self {
         let url_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(BROWSER_URL_PLACEHOLDER));
+        let ntp_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(BROWSER_URL_PLACEHOLDER));
         let find_input = cx.new(|cx| InputState::new(window, cx).placeholder("Find in page..."));
         let pin_title_input = cx.new(|cx| InputState::new(window, cx).placeholder("App title"));
         let pin_url_input =
@@ -196,6 +211,11 @@ impl BrowserPane {
             &url_input,
             window,
             |this, _, event: &InputEvent, window, cx| this.on_url_input_event(event, window, cx),
+        );
+        let ntp_sub = cx.subscribe_in(
+            &ntp_input,
+            window,
+            |this, _, event: &InputEvent, window, cx| this.on_ntp_input_event(event, window, cx),
         );
         let find_sub =
             cx.subscribe_in(&find_input, window, |this, _, event: &InputEvent, _, cx| {
@@ -249,16 +269,18 @@ impl BrowserPane {
             }
         });
 
-        let (project_id, last_dark_mode) = {
+        let (project_id, last_dark_mode, last_show_full_url) = {
             let s = state.read(cx);
             (
                 s.active_project.as_ref().map(|p| p.id.clone()),
                 s.palette().is_dark,
+                s.browser_prefs.show_full_url,
             )
         };
         let mut pane = Self {
             state,
             url_input,
+            ntp_input,
             find_input,
             pin_title_input,
             pin_url_input,
@@ -295,7 +317,6 @@ impl BrowserPane {
             pin_task: None,
             warm_lifecycle: PreviewWarmLifecycle::new(),
             warm_idle_task: None,
-            warm_start_task: None,
             autofill_open: false,
             autofill_loading: false,
             autofill_items: Vec::new(),
@@ -309,11 +330,15 @@ impl BrowserPane {
             muted: false,
             url_focused: false,
             pending_url_select_all: false,
+            omnibox: omnibox::OmniboxState::default(),
+            ntp: ntp::NtpState::new(mode.is_artifact_sandbox()),
+            last_show_full_url,
             history: sage_browser::BrowserHistory::default(),
             mode,
             browser_tab_id,
             _subscriptions: vec![
                 url_sub,
+                ntp_sub,
                 find_sub,
                 pin_url_sub,
                 state_sub,
@@ -323,7 +348,7 @@ impl BrowserPane {
         };
         if !pane.mode.is_artifact_sandbox() {
             pane.refresh_pinned_apps_async(project_id, cx);
-            pane.schedule_auto_warm_start(cx);
+            pane.refresh_ntp_dev_servers(false, cx);
         }
         pane
     }
@@ -331,25 +356,7 @@ impl BrowserPane {
 
 impl Render for BrowserPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if !self.is_live()
-            || self
-                .autofill_url
-                .as_deref()
-                .is_some_and(|url| self.current_url.as_deref() != Some(url))
-        {
-            self.clear_autofill_state();
-        }
-        if let Some(url) = self.pending_url_sync.take() {
-            self.url_input
-                .update(cx, |input, cx| input.set_value(url, window, cx));
-        }
-        if self.pending_clear_pin_inputs {
-            self.pending_clear_pin_inputs = false;
-            self.pin_title_input
-                .update(cx, |input, cx| input.set_value("", window, cx));
-            self.pin_url_input
-                .update(cx, |input, cx| input.set_value("", window, cx));
-        }
+        self.sync_render_inputs(window, cx);
         self.sync_color_scheme(cx);
         self.sync_desktop_viewport_if_needed(cx);
         let palette = self.state.read(cx).palette();
@@ -361,7 +368,8 @@ impl Render for BrowserPane {
             .bg(palette.card)
             .text_color(palette.text_primary)
             .when(!sandbox, |el| {
-                el.key_context(keys::BROWSER_TAB_KEY_CONTEXT)
+                el.track_focus(&self.preview_focus)
+                    .key_context(keys::BROWSER_TAB_KEY_CONTEXT)
                     .on_action(cx.listener(|this, _: &keys::BrowserNewTab, _, cx| {
                         this.state
                             .update(cx, |s, cx| s.open_new_browser_tab(None, cx));
@@ -381,6 +389,14 @@ impl Render for BrowserPane {
                             this.focus_address_bar(window, cx);
                         }),
                     )
+                    .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
+                        if ev.keystroke.key.eq_ignore_ascii_case("escape")
+                            && matches!(this.surface, EngineSurface::Loading { .. })
+                        {
+                            this.stop_loading(cx);
+                            cx.stop_propagation();
+                        }
+                    }))
                     .child(toolbar::render_toolbar(self, palette, cx))
                     .when(self.find_open, |el| {
                         el.child(toolbar::render_find_bar(self, palette, cx))
@@ -397,5 +413,9 @@ impl Render for BrowserPane {
             .when(!sandbox && self.autofill_open, |el| {
                 el.child(autofill::render_autofill_popover(self, palette, cx))
             })
+            .when(
+                !sandbox && self.omnibox.open && !self.omnibox.suggestions.is_empty(),
+                |el| el.child(omnibox::render_omnibox_suggestions(self, palette, cx)),
+            )
     }
 }

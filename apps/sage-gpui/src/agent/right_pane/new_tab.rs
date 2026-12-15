@@ -9,38 +9,12 @@ use gpui_component::input::Input;
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 
+use crate::browser::looks_like_url;
 use crate::state::{RightPaneLens, WorkbenchState};
 use crate::theme::SagePalette;
 
 use super::AgentRightPane;
 use super::new_tab_lists::{render_new_tab_file_matches, render_pinned_apps};
-
-fn looks_like_url(raw: &str) -> bool {
-    let s = raw.trim();
-    if s.is_empty() || s.contains(' ') {
-        return false;
-    }
-    let lower = s.to_ascii_lowercase();
-    if lower.starts_with("http://")
-        || lower.starts_with("https://")
-        || lower.starts_with("localhost:")
-        || lower == "localhost"
-        || lower.starts_with("127.0.0.1")
-    {
-        return true;
-    }
-    if s.contains('/') || s.contains('\\') {
-        return false;
-    }
-    if let Some((_, tld)) = s.rsplit_once('.') {
-        matches!(
-            tld.to_ascii_lowercase().as_str(),
-            "com" | "org" | "net" | "io" | "dev" | "app" | "ai" | "co" | "edu" | "gov" | "local"
-        )
-    } else {
-        false
-    }
-}
 
 impl AgentRightPane {
     pub(super) fn on_new_tab_query_changed(&mut self, cx: &mut Context<Self>) {

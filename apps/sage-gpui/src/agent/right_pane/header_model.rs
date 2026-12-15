@@ -214,3 +214,15 @@ impl ChangeScope {
         }
     }
 }
+
+pub(super) fn icon_for_lens(lens: RightPaneLens) -> gpui_component::IconName {
+    use gpui_component::IconName;
+    match lens {
+        RightPaneLens::Changes => IconName::Replace,
+        RightPaneLens::Files => IconName::FolderOpen,
+        RightPaneLens::Browser(_) => IconName::Globe,
+        RightPaneLens::Artifacts => IconName::LayoutDashboard,
+        RightPaneLens::Terminal => IconName::SquareTerminal,
+        RightPaneLens::NewTab => IconName::Plus,
+    }
+}

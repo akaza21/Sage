@@ -111,7 +111,7 @@ pub use settings_store::agent_rail_view::{AgentRailOrdering, AgentRailOrganize, 
 pub use settings_store::artifact_preferences::ArtifactPreferences;
 pub use settings_store::browser_developer::{ALLOWED_CDP_METHODS, CdpAuditRecord};
 pub use settings_store::browser_download_folder::DownloadFolderRecord;
-pub use settings_store::browser_preferences::BrowserPreferences;
+pub use settings_store::browser_preferences::{BrowserPreferences, SearchEngine};
 pub use settings_store::browser_site_permissions::{MAX_SITE_ORIGIN_BYTES, MAX_SITE_PERMISSIONS};
 pub use settings_store::browser_tabs::PersistedBrowserTab;
 pub use settings_store::chat_access::{ACCESS_CONFIRMATION_MILLIS, forget_removed_chat_access};

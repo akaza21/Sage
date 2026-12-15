@@ -6,11 +6,7 @@ use gpui::{
     SharedString, Styled, StyledImage as _, div, img, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _,
-    button::{Button, ButtonVariants as _},
-    h_flex,
-    scroll::ScrollableElement as _,
-    v_flex,
+    ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, scroll::ScrollableElement as _, v_flex,
 };
 
 use crate::theme::SagePalette;
@@ -25,7 +21,7 @@ pub(super) fn render_preview_surface(
 ) -> AnyElement {
     let mono = cx.theme().mono_font_family.clone();
     let content = match &pane.surface {
-        EngineSurface::Idle => render_idle(pane, p, cx),
+        EngineSurface::Idle => super::ntp::render_ntp(pane, p, cx),
         EngineSurface::Loading { url, message } => render_loading(url, message, p, &mono),
         EngineSurface::Live(frame) => render_live_frame(pane, frame, p, cx),
         EngineSurface::Fallback { state, engine_note } => {
@@ -103,7 +99,6 @@ fn render_live_frame(
         .child(
             div()
                 .id("browser-live-frame")
-                .track_focus(&pane.preview_focus)
                 .relative()
                 .flex_1()
                 .min_h(px(260.0))
@@ -230,67 +225,6 @@ fn map_point_to_viewport(
         f64::from(lx / draw_w) * f64::from(vw),
         f64::from(ly / draw_h) * f64::from(vh),
     ))
-}
-
-pub(super) fn render_idle(
-    _pane: &BrowserPane,
-    p: SagePalette,
-    cx: &mut Context<BrowserPane>,
-) -> AnyElement {
-    let detected = super::fetch::cached_dev_servers_snapshot();
-    v_flex()
-        .flex_1()
-        .size_full()
-        .p_6()
-        .gap_3()
-        .items_center()
-        .justify_center()
-        .child(
-            Icon::new(IconName::Globe)
-                .size(px(22.0))
-                .text_color(p.text_muted),
-        )
-        .child(
-            div()
-                .text_sm()
-                .font_semibold()
-                .text_color(p.text_primary)
-                .child("Browser"),
-        )
-        .child(
-            div()
-                .text_xs()
-                .text_color(p.text_muted)
-                .child("Enter a URL above to start browsing."),
-        )
-        .child(
-            h_flex()
-                .pt_1()
-                .gap_2()
-                .flex_wrap()
-                .justify_center()
-                .child(
-                    Button::new("browser-launch-live")
-                        .label("Open preview")
-                        .icon(IconName::Play)
-                        .small()
-                        .primary()
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.launch_live_engine(window, cx);
-                        })),
-                )
-                .children(detected.iter().map(|&port| {
-                    let target = format!("http://localhost:{port}");
-                    Button::new(SharedString::from(format!("detected-dev-{port}")))
-                        .label(format!("localhost:{port}"))
-                        .small()
-                        .secondary()
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.load_url(target.clone(), window, cx);
-                        }))
-                })),
-        )
-        .into_any_element()
 }
 
 pub(super) fn render_loading(
