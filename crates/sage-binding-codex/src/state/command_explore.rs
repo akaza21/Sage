@@ -36,7 +36,14 @@ pub(crate) fn unwrapped_command(actions: &Value) -> Option<&str> {
         .filter(|cmd| !cmd.is_empty() && !cmd.contains('\0'))
 }
 
-pub(crate) fn classify(actions: &Value) -> Option<CommandExplore> {
+pub(crate) fn classify(actions: &Value, item_command: Option<&str>) -> Option<CommandExplore> {
+    if item_command
+        .map(str::trim)
+        .filter(|cmd| !cmd.is_empty())
+        .is_some_and(sage_acp_core::shell_command_may_mutate)
+    {
+        return None;
+    }
     let actions = actions.as_array()?;
     if actions.is_empty() || actions.len() > MAX_ACTIONS {
         return None;
@@ -47,6 +54,15 @@ pub(crate) fn classify(actions: &Value) -> Option<CommandExplore> {
     let mut name = None;
     for action in actions {
         let action = action.as_object()?;
+        if action
+            .get("command")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|cmd| !cmd.is_empty())
+            .is_some_and(sage_acp_core::shell_command_may_mutate)
+        {
+            return None;
+        }
         match action.get("type")?.as_str()? {
             "read" => name = action.get("name").and_then(Value::as_str).and_then(display),
             "search" => {

@@ -251,28 +251,60 @@ fn par04_captured_codex_turn_parity_contracts() {
     }
     assert!(events.iter().any(|ev| matches!(ev, IncomingEvent::ChildThreadItem { payload: NormalizedPayload::Collaboration { operation: Some(op), model: Some(m), reasoning_effort: Some(ef), .. }, .. } if op.as_str() == "started" && m.as_str() == "gpt-6.3-astra" && ef.as_str() == "xhigh")));
 
-    // 11. Z1: mutating commands inside unknown commandActions must stay ToolCategory::Execute.
+    // 11. Z1/W1: mutating commands and write/exec flags must stay Execute even on parsed actions.
     let mut neg = live_adapter();
-    for (idx, cmd) in [
-        "del foo.txt | Select-String x",
-        "Stop-Process -Name x | Select-String y",
-        "grep -rl foo . | xargs sed -i s/a/b/",
-        "rg --files | xargs rm",
-        "rg foo & del x",
-        "Select-String x f\ndel y",
-        "Get-Content (ri x)",
-        "Get-Content $(del x)",
-        "gci *.log | ri",
-        "ls | Rename-Item a b",
-        "Get-Content x | Set-Content y",
-        "ls; rm -rf x",
-        "Get-Content a > b",
+    for (idx, (action_type, cmd)) in [
+        ("unknown", "del foo.txt | Select-String x"),
+        ("unknown", "Stop-Process -Name x | Select-String y"),
+        ("unknown", "grep -rl foo . | xargs sed -i s/a/b/"),
+        ("unknown", "rg --files | xargs rm"),
+        ("unknown", "rg foo & del x"),
+        ("unknown", "ls && rm -rf x"),
+        ("unknown", "ls || rm -rf x"),
+        ("unknown", "echo `rm -rf x`"),
+        ("unknown", "Select-String x f\ndel y"),
+        ("unknown", "Get-Content (ri x)"),
+        ("unknown", "Get-Content $(del x)"),
+        ("unknown", "Get-Content x | Out-File y"),
+        ("unknown", "gci *.log | ri"),
+        ("unknown", "ls | Rename-Item a b"),
+        ("unknown", "Get-Content x | Set-Content y"),
+        ("unknown", "ls; rm -rf x"),
+        ("unknown", "Get-Content a > b"),
+        ("unknown", "rg --pre rm foo ."),
+        ("search", "rg --pre=./x.sh foo"),
+        ("unknown", "sed -ni s/a/b/p f"),
+        ("unknown", "sed --in-place=.bak s/a/b/ f"),
+        ("unknown", "sed \"w out.txt\" f"),
+        ("unknown", "sed \"1e rm -rf x\" f"),
+        ("unknown", "find . -name x -fprint out.txt"),
+        ("unknown", "find . -delete"),
+        ("unknown", "find . -exec rm {} +"),
+        ("unknown", "sort -o out.txt in.txt"),
+        ("unknown", "sort /O out in"),
+        ("unknown", "uniq in.txt out.txt"),
+        ("unknown", "tree -o out.txt"),
+        ("unknown", "awk -i inplace 1 f"),
+        ("unknown", "awk -f script.awk f"),
+        ("unknown", "git diff --output=p.txt"),
+        ("unknown", "git log --output=p.txt"),
+        ("unknown", "git show --output=p.txt"),
+        ("unknown", "git grep -Orm foo"),
+        ("unknown", "git branch newname"),
+        ("unknown", "git branch -c a b"),
+        ("unknown", "file -C -m m"),
+        ("read", "Get-Content a > b"),
+        ("listFiles", "ls && rm -rf x"),
     ]
     .into_iter()
     .enumerate()
     {
+        assert!(
+            sage_acp_core::shell_command_may_mutate(cmd),
+            "W1 must classify as mutating: {cmd:?}"
+        );
         let id = format!("mut_{idx}");
-        let msg = json!({"method":"item/completed","params":{"threadId":"thread-par04","turnId":"turn-par04","item":{"type":"commandExecution","id":id,"command":cmd,"cwd":"D:\\repo","status":"completed","commandActions":[{"type":"unknown","command":cmd}],"aggregatedOutput":"","exitCode":0}}});
+        let msg = json!({"method":"item/completed","params":{"threadId":"thread-par04","turnId":"turn-par04","item":{"type":"commandExecution","id":id,"command":cmd,"cwd":"D:\\repo","status":"completed","commandActions":[{"type":action_type,"command":cmd}],"aggregatedOutput":"","exitCode":0}}});
         let IngressDisposition::Events(batch) = neg
             .ingest(&serde_json::to_vec(&msg).unwrap(), &RepoMapper)
             .unwrap()
@@ -282,7 +314,7 @@ fn par04_captured_codex_turn_parity_contracts() {
         assert_eq!(
             completed_tool(&batch, &id).map(|t| t.0),
             Some(ToolCategory::Execute),
-            "{cmd:?}"
+            "{action_type}: {cmd:?}"
         );
     }
 }
