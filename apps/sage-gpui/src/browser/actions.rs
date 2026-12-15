@@ -2,7 +2,8 @@
 
 use std::time::Duration;
 
-use gpui::{Context, KeyDownEvent, Window};
+use gpui::{Context, Focusable as _, KeyDownEvent, Window};
+use gpui_component::input::InputEvent;
 
 use super::cdp_input::key_input_from_gpui;
 use super::fetch::{self, PreviewState};
@@ -13,6 +14,83 @@ use super::{BrowserPane, DeviceViewport, EngineSurface};
 const RESIZE_SYNC_DEBOUNCE: Duration = Duration::from_millis(100);
 
 impl BrowserPane {
+    pub(super) fn on_url_input_event(
+        &mut self,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            InputEvent::Focus => {
+                self.warm_start(cx);
+                if !self.url_focused {
+                    self.url_focused = true;
+                    if !self.pending_url_select_all {
+                        let input = self.url_input.clone();
+                        window.defer(cx, move |_, cx| {
+                            input.update(cx, |inp, cx| {
+                                let n = inp.text().len();
+                                if n > 0 && inp.selected_range().is_empty() {
+                                    inp.set_selected_range(0..n, cx);
+                                }
+                            });
+                        });
+                    }
+                }
+            }
+            InputEvent::Blur => {
+                self.url_focused = false;
+                self.pending_url_select_all = false;
+            }
+            InputEvent::Change => {
+                self.pending_url_select_all = false;
+            }
+            InputEvent::PressEnter { .. } => {
+                self.pending_url_select_all = false;
+                let raw = self.url_input.read(cx).value().to_string();
+                self.load_url(raw, window, cx);
+            }
+        }
+    }
+
+    pub fn focus_address_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mode.is_artifact_sandbox() {
+            return;
+        }
+        self.pending_url_select_all = false;
+        self.url_focused = true;
+        self.url_input.update(cx, |inp, cx| {
+            inp.focus(window, cx);
+            let len = inp.text().len();
+            if len > 0 {
+                inp.set_selected_range(0..len, cx);
+            }
+        });
+        cx.notify();
+    }
+
+    pub(super) fn on_url_bar_mouse_down(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let already_focused = self.url_input.read(cx).focus_handle(cx).is_focused(window);
+        if !already_focused && self.url_input.read(cx).text().len() > 0 {
+            self.pending_url_select_all = true;
+        }
+    }
+
+    pub(super) fn on_url_bar_mouse_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.pending_url_select_all) {
+            return;
+        }
+        let input = self.url_input.clone();
+        window.defer(cx, move |_, cx| {
+            input.update(cx, |inp, cx| {
+                let len = inp.text().len();
+                if len > 0 && inp.selected_range().is_empty() {
+                    inp.set_selected_range(0..len, cx);
+                }
+            });
+        });
+    }
+
     pub fn load_url(&mut self, raw: String, window: &mut Window, cx: &mut Context<Self>) {
         self.menu_open = false;
         self.clear_autofill_state();
@@ -186,14 +264,30 @@ impl BrowserPane {
         if self.mode.is_artifact_sandbox() {
             return;
         }
-        self.submit_nav_cmd(WorkerCommand::GoBack, cx);
+        let native_back = matches!(&self.surface, EngineSurface::Live(f) if f.can_go_back);
+        if native_back && self.worker.is_some() {
+            let _ = self.history.step(-1);
+            self.submit_nav_cmd(WorkerCommand::GoBack, cx);
+        } else if let Some(target) = self.history.step(-1) {
+            self.current_url = Some(target.clone());
+            self.pending_url_sync = Some(target.clone());
+            self.navigate_live_or_fallback(target, cx);
+        }
     }
 
     pub(super) fn go_forward(&mut self, cx: &mut Context<Self>) {
         if self.mode.is_artifact_sandbox() {
             return;
         }
-        self.submit_nav_cmd(WorkerCommand::GoForward, cx);
+        let native_fwd = matches!(&self.surface, EngineSurface::Live(f) if f.can_go_forward);
+        if native_fwd && self.worker.is_some() {
+            let _ = self.history.step(1);
+            self.submit_nav_cmd(WorkerCommand::GoForward, cx);
+        } else if let Some(target) = self.history.step(1) {
+            self.current_url = Some(target.clone());
+            self.pending_url_sync = Some(target.clone());
+            self.navigate_live_or_fallback(target, cx);
+        }
     }
 
     pub(super) fn reload_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -276,7 +370,11 @@ impl BrowserPane {
     }
 
     pub(super) fn dispatch_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
-        if !self.is_live() || self.menu_open || self.autofill_open {
+        if !self.is_live()
+            || self.menu_open
+            || self.autofill_open
+            || super::keys::reserved_browser_chord(ev).is_some()
+        {
             return false;
         }
         let Some(spec) = key_input_from_gpui(ev) else {

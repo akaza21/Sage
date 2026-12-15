@@ -184,6 +184,19 @@ fn render_tab_pill(
     let st_sel = pane.state.clone();
     let st_cls = pane.state.clone();
     let ent = cx.entity();
+    let ent_hover = cx.entity();
+    let ent_mute = cx.entity();
+    let hover_browser_id = match lens {
+        RightPaneLens::Browser(id) => Some(id),
+        _ => None,
+    };
+    let audio_state = hover_browser_id.and_then(|id| {
+        pane.state
+            .read(cx)
+            .browser_tab_meta(id)
+            .filter(|m| m.audible || m.muted)
+            .map(|m| (id, m.muted))
+    });
     let fg = if on { p.text_primary } else { p.text_muted };
     let tag = match lens {
         RightPaneLens::Browser(id) => format!("rp-tab-browser-{id}"),
@@ -210,6 +223,11 @@ fn render_tab_pill(
         .cursor_pointer()
         .when(on, |d| d.bg(p.row_selected))
         .when(!on, |d| d.hover(|h| h.bg(p.row_hover)))
+        .when_some(hover_browser_id, |d, bid| {
+            d.on_hover(move |hovered, _, cx| {
+                ent_hover.update(cx, |pane, cx| pane.on_browser_tab_hover(bid, *hovered, cx));
+            })
+        })
         .on_click(move |_, _, cx| {
             st_sel.update(cx, |st, cx| {
                 st.open_right_pane_lens(lens, cx);
@@ -231,6 +249,11 @@ fn render_tab_pill(
                 .text_color(fg)
                 .child(spec.label),
         )
+        .when_some(audio_state, |d, (bid, muted)| {
+            d.child(super::browser_tabs::render_browser_audio_btn(
+                bid, muted, ent_mute, p,
+            ))
+        })
         .when(spec.has_unread_badge, |d| {
             d.child(
                 div()

@@ -400,3 +400,38 @@ pub fn sandbox_fetch_command(
         ))
     }
 }
+
+/// Extracts a validated URL from a CDP `Page.windowOpen` event ONLY when triggered by a real
+/// user gesture (`params.userGesture == true`), preventing background script popup storms.
+pub fn classify_window_open_event(msg: &Value) -> Option<String> {
+    if msg["method"].as_str() != Some("Page.windowOpen") {
+        return None;
+    }
+    if msg.pointer("/params/userGesture").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    let raw = msg.pointer("/params/url").and_then(Value::as_str)?;
+    super::fetch::validate_and_normalize_url(raw)
+        .ok()
+        .map(|u| u.to_string())
+}
+
+/// Returns the Chromium target ID to immediately close when `Target.targetCreated` announces an
+/// orphan popup page target (`type == "page"` with a non-empty `openerId`).
+pub fn orphan_popup_target_to_close(msg: &Value) -> Option<String> {
+    if msg["method"].as_str() != Some("Target.targetCreated") {
+        return None;
+    }
+    let info = msg.pointer("/params/targetInfo")?;
+    if info.get("type").and_then(Value::as_str) != Some("page") {
+        return None;
+    }
+    let opener = info.get("openerId").and_then(Value::as_str)?;
+    if opener.is_empty() {
+        return None;
+    }
+    info.get("targetId")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+}

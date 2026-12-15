@@ -206,7 +206,7 @@ pub(super) fn activate_terminal_link(
 ) {
     match target {
         TerminalLinkTarget::Url(url) => {
-            state.update(cx, |s, cx| s.open_preview_url(url, cx));
+            state.update(cx, |s, cx| s.open_or_focus_browser_url(url, cx));
         }
         TerminalLinkTarget::FilePath { path, line, .. } => {
             let resolved = {

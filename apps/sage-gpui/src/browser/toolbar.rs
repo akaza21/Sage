@@ -1,8 +1,9 @@
 //! `42px` Browser toolbar (`R08`), Find bar (`R10`), and Device toolbar (`R11`).
 
 use gpui::{
-    AnyElement, Context, Div, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
-    Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
+    AnyElement, Context, Div, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _,
+    px,
 };
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, input::Input};
 
@@ -74,6 +75,8 @@ pub(super) fn render_toolbar(
         )
         .child(
             h_flex()
+                .id("browser-url-bar")
+                .debug_selector(|| "browser-url-bar".into())
                 .flex_1()
                 .min_w_0()
                 .h(px(28.0))
@@ -84,6 +87,18 @@ pub(super) fn render_toolbar(
                 .bg(p.composer)
                 .border_1()
                 .border_color(p.hairline_strong)
+                .capture_any_mouse_down(cx.listener(
+                    |this, ev: &gpui::MouseDownEvent, window, cx| {
+                        if ev.button == MouseButton::Left {
+                            this.on_url_bar_mouse_down(window, cx);
+                        }
+                    },
+                ))
+                .capture_any_mouse_up(cx.listener(|this, ev: &gpui::MouseUpEvent, window, cx| {
+                    if ev.button == MouseButton::Left {
+                        this.on_url_bar_mouse_up(window, cx);
+                    }
+                }))
                 .child(
                     Icon::new(IconName::Globe)
                         .size(px(13.0))

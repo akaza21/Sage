@@ -67,6 +67,7 @@ impl WorkbenchState {
             self.return_thread = None;
             self.overview_terminals.clear();
             self.overview_terminals_chat_id = None;
+            self.sync_right_pane_browser_tabs_for_active_project();
         }
         if !same_project || !snap.repositories.roots.is_empty() {
             self.repositories = snap.repositories;

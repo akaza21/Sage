@@ -76,6 +76,13 @@ impl AgentRightPane {
         if sync_artifacts {
             self.sync_db_artifacts_async(cx);
         }
+        let on_new_tab = cur_open && cur_lens == RightPaneLens::NewTab;
+        if on_new_tab && !self.last_probed_new_tab {
+            self.last_probed_new_tab = true;
+            self.probe_dev_servers_async(cx);
+        } else if !on_new_tab {
+            self.last_probed_new_tab = false;
+        }
         self.sync_browser_tabs_lifecycle(window, cx);
         cx.notify();
     }

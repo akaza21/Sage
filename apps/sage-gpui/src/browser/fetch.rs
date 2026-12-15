@@ -1,7 +1,9 @@
 //! Cross-platform URL validation and bounded non-blocking HTTP preview fetch.
 
 use std::io::{Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::{Ipv6Addr, SocketAddr, TcpStream, ToSocketAddrs};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use url::Url;
@@ -10,23 +12,124 @@ const MAX_URL_BYTES: usize = 2048;
 const MAX_RESPONSE_BYTES: u64 = 64 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(3);
 const DEV_PROBE_TIMEOUT: Duration = Duration::from_millis(35);
+pub const DEV_PROBE_CACHE_TTL: Duration = Duration::from_secs(10);
 const MAX_SNIPPET_CHARS: usize = 1200;
 const MAX_SNIPPET_LINES: usize = 24;
 
 /// Common local development server ports probed off-thread for New Tab suggestions (`B2`).
 pub const COMMON_DEV_PORTS: &[u16] = &[3000, 5173, 4173, 8080, 8000, 4200];
 
-/// Probes loopback (`127.0.0.1`) for listening local dev servers with a short bounded timeout.
-/// Must run on a background thread; returns only ports that accepted a TCP connection.
+#[derive(Default)]
+struct DevServerProbeCache {
+    last_ports: Vec<u16>,
+    cached_at: Option<Instant>,
+    in_flight: bool,
+}
+
+static DEV_PROBE_CACHE: OnceLock<(Mutex<DevServerProbeCache>, Condvar)> = OnceLock::new();
+static DEV_PROBE_RUNS: AtomicUsize = AtomicUsize::new(0);
+
+fn probe_cache() -> &'static (Mutex<DevServerProbeCache>, Condvar) {
+    DEV_PROBE_CACHE.get_or_init(|| (Mutex::new(DevServerProbeCache::default()), Condvar::new()))
+}
+
+fn port_is_listening_loopback(port: u16) -> bool {
+    let v4 = SocketAddr::from(([127, 0, 0, 1], port));
+    if TcpStream::connect_timeout(&v4, DEV_PROBE_TIMEOUT).is_ok() {
+        return true;
+    }
+    let v6 = SocketAddr::from((Ipv6Addr::LOCALHOST, port));
+    TcpStream::connect_timeout(&v6, DEV_PROBE_TIMEOUT).is_ok()
+}
+
+/// Probes loopback (`127.0.0.1` and `::1`) for listening local dev servers with a short bounded
+/// timeout. Must run on a background thread; returns only ports that accepted a TCP connection.
 pub fn detect_local_dev_servers(ports: &[u16]) -> Vec<u16> {
     ports
         .iter()
         .copied()
-        .filter(|&port| {
-            let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-            TcpStream::connect_timeout(&addr, DEV_PROBE_TIMEOUT).is_ok()
-        })
+        .filter(|&port| port_is_listening_loopback(port))
         .collect()
+}
+
+/// Cached, coalesced local dev-server probe for `COMMON_DEV_PORTS` (`R4`):
+/// - Serves cached results for up to `DEV_PROBE_CACHE_TTL` (10 s).
+/// - Coalesces concurrent callers onto a single in-flight probe.
+pub fn cached_local_dev_servers(ports: &[u16], force_refresh: bool) -> Vec<u16> {
+    if ports != COMMON_DEV_PORTS {
+        DEV_PROBE_RUNS.fetch_add(1, Ordering::Relaxed);
+        return detect_local_dev_servers(ports);
+    }
+    let (lock, cv) = probe_cache();
+    let mut guard = lock
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    loop {
+        if !force_refresh
+            && let Some(ts) = guard.cached_at
+            && ts.elapsed() < DEV_PROBE_CACHE_TTL
+        {
+            return guard.last_ports.clone();
+        }
+        if guard.in_flight {
+            guard = cv
+                .wait(guard)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if !guard.in_flight && guard.cached_at.is_some() {
+                return guard.last_ports.clone();
+            }
+            continue;
+        }
+        guard.in_flight = true;
+        break;
+    }
+    drop(guard);
+
+    DEV_PROBE_RUNS.fetch_add(1, Ordering::Relaxed);
+    let ports_found = detect_local_dev_servers(ports);
+
+    let mut guard = lock
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    guard.last_ports = ports_found.clone();
+    guard.cached_at = Some(Instant::now());
+    guard.in_flight = false;
+    cv.notify_all();
+    ports_found
+}
+
+/// Returns the latest cached local dev-server ports without initiating a network probe.
+pub fn cached_dev_servers_snapshot() -> Vec<u16> {
+    let (lock, _) = probe_cache();
+    let guard = lock
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if guard
+        .cached_at
+        .is_some_and(|ts| ts.elapsed() < DEV_PROBE_CACHE_TTL)
+    {
+        guard.last_ports.clone()
+    } else {
+        Vec::new()
+    }
+}
+
+/// Total number of actual loopback dev-server probes executed (used by contract tests).
+pub fn dev_server_probe_count() -> usize {
+    DEV_PROBE_RUNS.load(Ordering::Relaxed)
+}
+
+/// Clears the dev-server probe cache and resets the probe counter (used by contract tests).
+pub fn reset_dev_server_probe_cache() {
+    let (lock, cv) = probe_cache();
+    let mut guard = lock
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    guard.last_ports.clear();
+    guard.cached_at = None;
+    guard.in_flight = false;
+    DEV_PROBE_RUNS.store(0, Ordering::Relaxed);
+    cv.notify_all();
 }
 
 #[derive(Debug, Clone)]

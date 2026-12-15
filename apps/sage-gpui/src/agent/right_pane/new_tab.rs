@@ -81,7 +81,7 @@ impl AgentRightPane {
         self.new_tab_search_idx = 0;
         self.new_tab_url_input
             .update(cx, |input, cx| input.set_value("", window, cx));
-        self.open_preview_url(query, window, cx);
+        self.open_browser_url(query, window, cx);
     }
 
     pub(super) fn step_new_tab_search(&mut self, delta: isize, cx: &mut Context<Self>) {
@@ -187,8 +187,15 @@ pub(super) fn render_new_tab(
     let pinned_section = render_pinned_apps(pinned_apps, p, cx);
     let ent_keys = cx.entity();
 
+    let st_ctrl_t = pane.state.clone();
     v_flex()
         .id("rp-newtab-scroll")
+        .key_context(crate::browser::keys::BROWSER_TAB_KEY_CONTEXT)
+        .on_action(move |_: &crate::browser::keys::BrowserNewTab, _, cx| {
+            st_ctrl_t.update(cx, |s, cx| {
+                s.open_new_browser_tab(None, cx);
+            });
+        })
         .flex_1()
         .min_h_0()
         .px(px(24.0))
@@ -263,7 +270,7 @@ pub(super) fn render_new_tab(
                             .flex_wrap()
                             .gap(px(6.0))
                             .children(ports.into_iter().map(move |port| {
-                                let target = format!("http://127.0.0.1:{port}");
+                                let target = format!("http://localhost:{port}");
                                 let ent = ent.clone();
                                 h_flex()
                                     .id(SharedString::from(format!("rp-nt-dev-{port}")))
@@ -280,7 +287,7 @@ pub(super) fn render_new_tab(
                                     .on_click(move |_, window, cx| {
                                         let url = target.clone();
                                         ent.update(cx, |pane, cx| {
-                                            pane.open_preview_url(url, window, cx)
+                                            pane.open_browser_url(url, window, cx)
                                         });
                                     })
                                     .child(

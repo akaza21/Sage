@@ -8,11 +8,14 @@ mod chromium;
 mod chromium_launch;
 mod dom_scripts;
 mod fetch;
+pub mod keys;
+pub mod lifecycle;
 mod menu;
 mod pin_actions;
 mod pinned;
 mod preview;
 mod preview_fallback;
+mod profile;
 mod session;
 mod shared_host;
 mod toolbar;
@@ -21,11 +24,25 @@ mod warm_start;
 mod worker;
 
 pub use chromium_launch::{build_chromium_launch_args, build_chromium_launch_args_for_mode};
-pub use fetch::{COMMON_DEV_PORTS, detect_local_dev_servers};
+pub use fetch::{
+    COMMON_DEV_PORTS, DEV_PROBE_CACHE_TTL, cached_dev_servers_snapshot, cached_local_dev_servers,
+    detect_local_dev_servers, dev_server_probe_count, reset_dev_server_probe_cache,
+};
+pub use keys::{
+    BROWSER_TAB_KEY_CONTEXT, BrowserChord, BrowserCloseTab, BrowserFocusAddressBar, BrowserNewTab,
+    reserved_browser_chord,
+};
+pub use lifecycle::{
+    AwakeReason, BrowserLifecyclePolicy, BrowserTabLifecycle, BrowserTabState, LifecycleAction,
+    MAX_BROWSER_TABS_PER_PROJECT,
+};
+pub use profile::{PROFILE_LOCK_FALLBACK_TOAST, PreparedProfile, prepare_browser_profile};
+pub use shared_host::{shared_host_is_alive, shared_host_live_target_count};
 pub use viewport_hygiene::{
-    ARTIFACT_SANDBOX_GUARD_JS, ArtifactSandboxConfig, BrowserPaneMode, compute_browser_viewport,
-    desktop_viewport_needs_sync, emulated_color_scheme_params, is_sandbox_request_allowed,
-    prefers_color_scheme_value, sandbox_fetch_command, sanitize_url_for_prompt,
+    ARTIFACT_SANDBOX_GUARD_JS, ArtifactSandboxConfig, BrowserPaneMode, classify_window_open_event,
+    compute_browser_viewport, desktop_viewport_needs_sync, emulated_color_scheme_params,
+    is_sandbox_request_allowed, orphan_popup_target_to_close, prefers_color_scheme_value,
+    sandbox_fetch_command, sanitize_url_for_prompt,
 };
 pub use warm_start::{BROWSER_WARM_IDLE_SLEEP, PreviewWarmLifecycle, PreviewWarmState};
 
@@ -35,8 +52,7 @@ use std::time::Duration;
 
 use gpui::{
     AppContext as _, Bounds, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    KeyDownEvent, ParentElement, Pixels, Render, Styled, Subscription, Task, Window,
-    prelude::FluentBuilder as _,
+    ParentElement, Pixels, Render, Styled, Subscription, Task, Window, prelude::FluentBuilder as _,
 };
 use gpui_component::{
     input::{InputEvent, InputState},
@@ -120,18 +136,18 @@ pub struct BrowserPane {
     pub(super) autofill_task: Option<Task<()>>,
     pub(super) preview_focus: FocusHandle,
     pub(super) visible: bool,
+    pub(super) frozen: bool,
+    pub(super) audible: bool,
+    pub(super) muted: bool,
+    pub(super) url_focused: bool,
+    pub(super) pending_url_select_all: bool,
+    pub(super) history: sage_browser::BrowserHistory,
     pub(super) mode: BrowserPaneMode,
     pub(super) browser_tab_id: Option<u64>,
-    pub(super) detected_dev_ports: Vec<u16>,
-    pub(super) dev_probe_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl BrowserPane {
-    pub fn new(state: Entity<WorkbenchState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::new_with_mode(state, BrowserPaneMode::Standard, None, window, cx)
-    }
-
     pub fn new_for_tab(
         state: Entity<WorkbenchState>,
         tab_id: u64,
@@ -179,14 +195,7 @@ impl BrowserPane {
         let url_sub = cx.subscribe_in(
             &url_input,
             window,
-            |this, _, event: &InputEvent, window, cx| match event {
-                InputEvent::Focus => this.warm_start(cx),
-                InputEvent::PressEnter { .. } => {
-                    let raw = this.url_input.read(cx).value().to_string();
-                    this.load_url(raw, window, cx);
-                }
-                _ => {}
-            },
+            |this, _, event: &InputEvent, window, cx| this.on_url_input_event(event, window, cx),
         );
         let find_sub =
             cx.subscribe_in(&find_input, window, |this, _, event: &InputEvent, _, cx| {
@@ -295,10 +304,14 @@ impl BrowserPane {
             autofill_task: None,
             preview_focus: cx.focus_handle(),
             visible: true,
+            frozen: false,
+            audible: false,
+            muted: false,
+            url_focused: false,
+            pending_url_select_all: false,
+            history: sage_browser::BrowserHistory::default(),
             mode,
             browser_tab_id,
-            detected_dev_ports: Vec::new(),
-            dev_probe_task: None,
             _subscriptions: vec![
                 url_sub,
                 find_sub,
@@ -310,7 +323,6 @@ impl BrowserPane {
         };
         if !pane.mode.is_artifact_sandbox() {
             pane.refresh_pinned_apps_async(project_id, cx);
-            pane.probe_dev_servers_async(cx);
             pane.schedule_auto_warm_start(cx);
         }
         pane
@@ -349,26 +361,34 @@ impl Render for BrowserPane {
             .bg(palette.card)
             .text_color(palette.text_primary)
             .when(!sandbox, |el| {
-                el.on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
-                    let mod_key = ev.keystroke.modifiers.control || ev.keystroke.modifiers.platform;
-                    if mod_key
-                        && !ev.keystroke.modifiers.alt
-                        && !ev.keystroke.modifiers.shift
-                        && ev.keystroke.key.eq_ignore_ascii_case("t")
-                    {
+                el.key_context(keys::BROWSER_TAB_KEY_CONTEXT)
+                    .on_action(cx.listener(|this, _: &keys::BrowserNewTab, _, cx| {
                         this.state
                             .update(cx, |s, cx| s.open_new_browser_tab(None, cx));
-                        cx.stop_propagation();
-                    }
-                }))
-                .child(toolbar::render_toolbar(self, palette, cx))
-                .when(self.find_open, |el| {
-                    el.child(toolbar::render_find_bar(self, palette, cx))
-                })
-                .when(self.device_toolbar_open, |el| {
-                    el.child(toolbar::render_device_bar(self, palette, cx))
-                })
-                .child(pinned::render_pinned_strip(self, palette, cx))
+                    }))
+                    .on_action(cx.listener(|this, _: &keys::BrowserCloseTab, _, cx| {
+                        if let Some(id) = this.browser_tab_id {
+                            this.state.update(cx, |s, cx| {
+                                s.close_right_pane_tab(
+                                    crate::state::RightPaneLens::Browser(id),
+                                    cx,
+                                );
+                            });
+                        }
+                    }))
+                    .on_action(
+                        cx.listener(|this, _: &keys::BrowserFocusAddressBar, window, cx| {
+                            this.focus_address_bar(window, cx);
+                        }),
+                    )
+                    .child(toolbar::render_toolbar(self, palette, cx))
+                    .when(self.find_open, |el| {
+                        el.child(toolbar::render_find_bar(self, palette, cx))
+                    })
+                    .when(self.device_toolbar_open, |el| {
+                        el.child(toolbar::render_device_bar(self, palette, cx))
+                    })
+                    .child(pinned::render_pinned_strip(self, palette, cx))
             })
             .child(preview::render_preview_surface(self, palette, cx))
             .when(!sandbox && self.menu_open, |el| {

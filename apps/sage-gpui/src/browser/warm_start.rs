@@ -1,6 +1,55 @@
 //! Pure warm-start lifecycle policy (with 60 s idle-sleep teardown) and device viewport presets.
 
+use std::path::PathBuf;
 use std::time::Duration;
+
+use gpui::SvgRenderer;
+
+use super::cdp_input::KeyInputSpec;
+use super::dom_scripts::AutofillOutcome;
+use super::viewport_hygiene::ArtifactSandboxConfig;
+
+pub(super) type ViewportSpec = (u32, u32, f64, bool);
+
+pub(super) struct WorkerLaunch {
+    pub id: u64,
+    pub seq: u64,
+    pub mode: StartMode,
+    pub viewport: ViewportSpec,
+    pub dark_mode: bool,
+    pub visible: bool,
+    pub sandbox: Option<ArtifactSandboxConfig>,
+    pub persistent_profile_dir: Option<PathBuf>,
+    pub svg: SvgRenderer,
+}
+
+pub(super) enum WorkerCommand {
+    Navigate(String),
+    CaptureFrame,
+    GoBack,
+    GoForward,
+    Reload,
+    SetViewport(ViewportSpec),
+    SetColorScheme(bool),
+    Click(f64, f64),
+    OpenLinkAt(f64, f64),
+    Key(KeyInputSpec),
+    Find(String),
+    Inspect {
+        x: f64,
+        y: f64,
+        chat_key: String,
+    },
+    SetScreencast(bool),
+    SetFrozen(bool),
+    SetMuted(bool),
+    Autofill {
+        expected_origin: String,
+        username: String,
+        password: sage_browser::PasswordSecret,
+        reply: tokio::sync::oneshot::Sender<Result<AutofillOutcome, String>>,
+    },
+}
 
 /// Standby warm-started Chromium processes tear down after 60 s of inactivity so
 /// unused Preview holds 0 MB RAM both at startup and while idle.
@@ -161,6 +210,8 @@ pub(super) struct WorkerBatch {
         Result<super::chromium::InspectedElement, String>,
     )>,
     pub new_tab_urls: Vec<String>,
+    pub audible: Option<bool>,
+    pub ephemeral_profile_warning: bool,
     pub error: Option<(u64, String, bool)>,
     pub warm_ready: bool,
     pub closed: bool,

@@ -280,6 +280,17 @@ impl BackendRuntime {
         &self.inner.profile_dir
     }
 
+    /// Persistent Chromium user-data directory, stored as a sibling of `profile_dir`
+    /// (`%APPDATA%\Sage\browser-profile` in production; `<temp>\browser-profile` in tests)
+    /// so browser cookies stay isolated from Sage's SQLite profile folder.
+    pub fn browser_profile_dir(&self) -> PathBuf {
+        self.inner
+            .profile_dir
+            .parent()
+            .unwrap_or(&self.inner.profile_dir)
+            .join("browser-profile")
+    }
+
     pub fn database(&self) -> &Database {
         &self.inner.database
     }

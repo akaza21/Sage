@@ -195,7 +195,7 @@ pub(super) fn render_icon_rail(
                         if s.overlay == Some(ActiveOverlay::SettingsModal) {
                             s.overlay = None;
                         }
-                        s.open_preview_url(target, cx);
+                        s.open_or_focus_browser_url(target, cx);
                     });
                 }),
         );

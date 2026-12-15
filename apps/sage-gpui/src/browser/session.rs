@@ -38,8 +38,53 @@ impl BrowserPane {
         self.current_url.as_deref()
     }
 
-    pub fn is_visible(&self) -> bool {
-        self.visible
+    pub fn is_audible(&self) -> bool {
+        self.audible
+    }
+
+    pub fn is_muted(&self) -> bool {
+        self.muted
+    }
+
+    pub(crate) fn set_frozen(&mut self, frozen: bool, cx: &mut Context<Self>) {
+        if self.frozen == frozen {
+            return;
+        }
+        self.frozen = frozen;
+        if let Some(worker) = &self.worker {
+            worker.submit_command(self.nav_seq, WorkerCommand::SetFrozen(frozen));
+            if !frozen && self.visible && !self.warm_lifecycle.is_standby() {
+                worker.submit_command(self.nav_seq, WorkerCommand::SetScreencast(true));
+                worker.submit_command(self.nav_seq, WorkerCommand::CaptureFrame);
+            }
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn set_muted(&mut self, muted: bool, cx: &mut Context<Self>) {
+        if self.muted == muted {
+            return;
+        }
+        self.muted = muted;
+        if muted {
+            self.audible = false;
+        }
+        if let Some(worker) = &self.worker {
+            worker.submit_command(self.nav_seq, WorkerCommand::SetMuted(muted));
+        }
+        self.sync_tab_meta(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn history_snapshot(&self) -> (Vec<String>, Option<usize>) {
+        self.history.snapshot()
+    }
+
+    pub(crate) fn restore_history(&mut self, entries: Vec<String>, cursor: Option<usize>) {
+        self.history.restore(entries, cursor);
+        let (back, fwd) = self.history.bounds();
+        self.can_go_back = back;
+        self.can_go_forward = fwd;
     }
 
     pub fn tab_title(&self) -> Option<&str> {
@@ -186,6 +231,8 @@ impl BrowserPane {
         self.last_synced_desktop_vp =
             (self.viewport == DeviceViewport::Desktop).then_some((viewport.0, viewport.1));
         let svg_renderer = cx.svg_renderer();
+        let persistent_profile_dir = (!self.mode.is_artifact_sandbox())
+            .then(|| self.state.read(cx).runtime.browser_profile_dir());
         let (worker, rx) = match SessionWorker::spawn(WorkerLaunch {
             id: worker_id,
             seq,
@@ -194,6 +241,7 @@ impl BrowserPane {
             dark_mode: self.last_dark_mode,
             visible: self.visible && !is_standby,
             sandbox: self.mode.sandbox_config().cloned(),
+            persistent_profile_dir,
             svg: svg_renderer,
         }) {
             Ok(pair) => pair,
@@ -226,6 +274,16 @@ impl BrowserPane {
         }
         if batch.warm_ready {
             self.warm_lifecycle.on_warm_ready();
+        }
+        if batch.ephemeral_profile_warning {
+            self.toast(super::profile::PROFILE_LOCK_FALLBACK_TOAST, false, cx);
+        }
+        if let Some(audible) = batch.audible {
+            let eff = audible && !self.muted;
+            if self.audible != eff {
+                self.audible = eff;
+                self.sync_tab_meta(cx);
+            }
         }
         if let Some((seq, msg, transport_dead)) = batch.error {
             if transport_dead {
@@ -318,12 +376,14 @@ impl BrowserPane {
     }
 
     fn apply_live_frame(&mut self, frame: LiveFrame, cx: &mut Context<Self>) {
-        self.can_go_back = frame.can_go_back;
-        self.can_go_forward = frame.can_go_forward;
         if !frame.url.is_empty() && frame.url != "about:blank" {
             self.current_url = Some(frame.url.clone());
             self.pending_url_sync = Some(frame.url.clone());
+            self.history.append(&frame.url);
         }
+        let (hist_back, hist_fwd) = self.history.bounds();
+        self.can_go_back = frame.can_go_back || hist_back;
+        self.can_go_forward = frame.can_go_forward || hist_fwd;
         self.replace_surface(EngineSurface::Live(frame), cx);
         self.sync_tab_meta(cx);
         if self.find_open {
@@ -337,27 +397,22 @@ impl BrowserPane {
         };
         let url = self.current_url.clone();
         let title = self.tab_title().map(str::to_owned);
+        let (history, history_cursor) = self.history.snapshot();
+        let audible = self.audible;
+        let muted = self.muted;
         self.state.update(cx, |s, cx| {
-            s.update_browser_tab_meta(tab_id, url, title, Some(false), cx);
+            s.apply_browser_tab_patch(
+                tab_id,
+                crate::state::BrowserTabMetaPatch {
+                    url,
+                    title,
+                    history: Some((history, history_cursor)),
+                    audible: Some(audible),
+                    muted: Some(muted),
+                    lifecycle_state: None,
+                },
+                cx,
+            );
         });
-    }
-
-    pub(super) fn probe_dev_servers_async(&mut self, cx: &mut Context<Self>) {
-        if self.mode.is_artifact_sandbox() || self.dev_probe_task.is_some() {
-            return;
-        }
-        self.dev_probe_task = Some(cx.spawn(async move |this, cx| {
-            let ports = cx
-                .background_executor()
-                .spawn(async { super::fetch::detect_local_dev_servers(super::COMMON_DEV_PORTS) })
-                .await;
-            let _ = this.update(cx, |pane, cx| {
-                pane.dev_probe_task = None;
-                if pane.detected_dev_ports != ports {
-                    pane.detected_dev_ports = ports;
-                    cx.notify();
-                }
-            });
-        }));
     }
 }

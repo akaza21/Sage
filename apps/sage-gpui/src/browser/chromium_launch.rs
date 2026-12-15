@@ -11,26 +11,27 @@ use std::time::Duration;
 #[cfg(windows)]
 use sage_process::job::JobBoundary;
 use serde_json::Value;
-use uuid::Uuid;
 
 use super::cdp_ws::parse_loopback_ws_url;
+use super::profile::{
+    PreparedProfile, prepare_ephemeral_profile, remove_profile_dir_retry, sweep_stale_profiles,
+};
 
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(8);
 pub(super) const HTTP_TIMEOUT: Duration = Duration::from_secs(4);
 const MAX_STDERR_BYTES: usize = 64 * 1024;
 pub(super) const MAX_TARGETS_BYTES: usize = 512 * 1024;
-const MAX_STALE_SWEEP_ENTRIES: usize = 512;
-const STALE_PROFILE_AGE: Duration = Duration::from_secs(3600);
-const PROFILE_CLEANUP_ATTEMPTS: usize = 6;
-const PROFILE_CLEANUP_RETRY_DELAY: Duration = Duration::from_millis(40);
 
 pub(super) struct LaunchedTarget {
     pub child: Child,
     #[cfg(windows)]
     pub job: Option<JobBoundary>,
     pub profile_dir: PathBuf,
+    pub ephemeral_profile: bool,
+    pub _profile_lock: Option<std::fs::File>,
     pub browser_ws: String,
     pub page_ws: String,
+    pub initial_target_id: Option<String>,
 }
 
 impl Drop for LaunchedTarget {
@@ -41,7 +42,10 @@ impl Drop for LaunchedTarget {
         }
         let _ = self.child.kill();
         let _ = self.child.wait();
-        remove_profile_dir_retry(&self.profile_dir);
+        if self.ephemeral_profile {
+            remove_profile_dir_retry(&self.profile_dir);
+        }
+        let _ = self._profile_lock.take();
     }
 }
 
@@ -121,6 +125,8 @@ struct LaunchGuard {
     #[cfg(windows)]
     job: Option<JobBoundary>,
     profile_dir: PathBuf,
+    ephemeral_profile: bool,
+    profile_lock: Option<std::fs::File>,
 }
 
 impl Drop for LaunchGuard {
@@ -133,63 +139,10 @@ impl Drop for LaunchGuard {
             let _ = child.kill();
             let _ = child.wait();
         }
-        remove_profile_dir_retry(&self.profile_dir);
-    }
-}
-
-pub(super) fn remove_profile_dir_retry(path: &Path) {
-    if path.as_os_str().is_empty() {
-        return;
-    }
-    for attempt in 0..PROFILE_CLEANUP_ATTEMPTS {
-        match std::fs::remove_dir_all(path) {
-            Ok(()) => return,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return,
-            Err(_) if attempt + 1 < PROFILE_CLEANUP_ATTEMPTS => {
-                thread::sleep(PROFILE_CLEANUP_RETRY_DELAY);
-            }
-            Err(_) => return,
+        if self.ephemeral_profile {
+            remove_profile_dir_retry(&self.profile_dir);
         }
-    }
-}
-
-fn sweep_stale_profiles() {
-    let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else {
-        return;
-    };
-    for entry in entries.take(MAX_STALE_SWEEP_ENTRIES).flatten() {
-        if !entry.file_name().to_string_lossy().starts_with("sage-cdp-") {
-            continue;
-        }
-        if !entry.file_type().is_ok_and(|ft| ft.is_dir()) {
-            continue;
-        }
-        let stale = entry
-            .metadata()
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.elapsed().ok())
-            .is_some_and(|age| age > STALE_PROFILE_AGE);
-        if stale {
-            let _ = std::fs::remove_dir_all(entry.path());
-        }
-    }
-}
-
-fn create_profile_dir(path: &Path) -> Result<(), String> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt as _;
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(path)
-            .map_err(|e| format!("Failed to create temporary browser profile: {e}"))
-    }
-    #[cfg(not(unix))]
-    {
-        std::fs::create_dir_all(path)
-            .map_err(|e| format!("Failed to create temporary browser profile: {e}"))
+        let _ = self.profile_lock.take();
     }
 }
 
@@ -241,6 +194,11 @@ pub fn build_chromium_launch_args_for_mode(
     } else {
         format!("--disable-features={BASE_DISABLED_FEATURES}")
     };
+    let renderer_limit = if artifact_sandbox {
+        "--renderer-process-limit=2"
+    } else {
+        "--renderer-process-limit=12"
+    };
     let mut args: Vec<String> = [
         "--headless=new",
         "--disable-gpu",
@@ -255,8 +213,7 @@ pub fn build_chromium_launch_args_for_mode(
         "--disable-client-side-phishing-detection",
         "--metrics-recording-only",
         "--no-pings",
-        "--mute-audio",
-        "--renderer-process-limit=2",
+        renderer_limit,
         disabled_features.as_str(),
         "--remote-debugging-address=127.0.0.1",
         "--remote-debugging-port=0",
@@ -265,6 +222,7 @@ pub fn build_chromium_launch_args_for_mode(
     .map(str::to_owned)
     .collect();
     if let Some(allowed_url) = artifact_sandbox_allowed_url {
+        args.push("--mute-audio".to_owned());
         args.push("--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1".to_owned());
         args.push("--force-webrtc-ip-handling-policy=disable_non_proxied_udp".to_owned());
         args.push("--proxy-server=http://127.0.0.1:9".to_owned());
@@ -280,17 +238,21 @@ pub fn build_chromium_launch_args_for_mode(
     args
 }
 
-/// Spawns headless Chromium/Edge with an isolated temp profile and OS containment.
+/// Spawns headless Chromium/Edge with a prepared profile and OS containment.
 /// Cleans up deterministically on any error.
 pub(super) fn spawn_headless_target(
     binary: &Path,
     width: u32,
     height: u32,
     artifact_sandbox_allowed_url: Option<&str>,
+    profile: Option<PreparedProfile>,
 ) -> Result<LaunchedTarget, String> {
     sweep_stale_profiles();
-    let profile_dir = std::env::temp_dir().join(format!("sage-cdp-{}", Uuid::new_v4()));
-    create_profile_dir(&profile_dir)?;
+    let (profile_dir, ephemeral_profile, profile_lock) = match profile {
+        Some(p) => p.into_parts(),
+        None => prepare_ephemeral_profile()?.into_parts(),
+    };
+    let artifact_sandbox = artifact_sandbox_allowed_url.is_some();
 
     let mut cmd = Command::new(binary);
     cmd.args(build_chromium_launch_args_for_mode(
@@ -325,7 +287,9 @@ pub(super) fn spawn_headless_target(
     }
 
     let child = cmd.spawn().map_err(|e| {
-        remove_profile_dir_retry(&profile_dir);
+        if ephemeral_profile {
+            remove_profile_dir_retry(&profile_dir);
+        }
         format!("Failed to launch Chromium ({}): {e}", binary.display())
     })?;
     let mut guard = LaunchGuard {
@@ -333,12 +297,15 @@ pub(super) fn spawn_headless_target(
         #[cfg(windows)]
         job: None,
         profile_dir,
+        ephemeral_profile,
+        profile_lock,
     };
     #[cfg(windows)]
     {
         use std::os::windows::io::AsRawHandle as _;
         if let Some(child_ref) = guard.child.as_ref() {
-            let job = JobBoundary::create(32)
+            let job_cap = if artifact_sandbox { 32 } else { 64 };
+            let job = JobBoundary::create(job_cap)
                 .map_err(|e| format!("Failed to create Chromium job boundary: {e:?}"))?;
             // SAFETY: `child_ref` is a live owned process handle valid for this call.
             unsafe { job.assign(child_ref.as_raw_handle()) }
@@ -353,18 +320,24 @@ pub(super) fn spawn_headless_target(
         .and_then(|c| c.stderr.take())
         .ok_or_else(|| "Failed to capture Chromium stderr".to_owned())?;
     let browser_ws = wait_for_devtools_ws(stderr)?;
-    let page_ws = resolve_page_target_ws(&browser_ws)?;
+    let (initial_target_id, page_ws) = resolve_page_target_ws(&browser_ws)?;
     let child = guard.child.take().ok_or("Missing browser process")?;
     #[cfg(windows)]
     let job = guard.job.take();
     let profile_dir = std::mem::take(&mut guard.profile_dir);
+    let ephemeral_profile = guard.ephemeral_profile;
+    guard.ephemeral_profile = false;
+    let profile_lock = guard.profile_lock.take();
     Ok(LaunchedTarget {
         child,
         #[cfg(windows)]
         job,
         profile_dir,
+        ephemeral_profile,
+        _profile_lock: profile_lock,
         browser_ws,
         page_ws,
+        initial_target_id,
     })
 }
 
@@ -400,7 +373,7 @@ fn wait_for_devtools_ws(stderr: ChildStderr) -> Result<String, String> {
         .map_err(|_| "Timed out waiting for headless Chromium DevTools port".to_owned())?
 }
 
-fn resolve_page_target_ws(browser_ws: &str) -> Result<String, String> {
+fn resolve_page_target_ws(browser_ws: &str) -> Result<(Option<String>, String), String> {
     let (addr, host_hdr, _) = parse_loopback_ws_url(browser_ws)?;
     let req = format!("GET /json/list HTTP/1.1\r\nHost: {host_hdr}\r\nConnection: close\r\n\r\n");
     for _ in 0..25 {
@@ -410,11 +383,11 @@ fn resolve_page_target_ws(browser_ws: &str) -> Result<String, String> {
             if stream.write_all(req.as_bytes()).is_ok() {
                 let mut buf = Vec::new();
                 let _ = stream.take(MAX_TARGETS_BYTES as u64).read_to_end(&mut buf);
-                if let Some(ws) = extract_page_ws(&String::from_utf8_lossy(&buf))
+                if let Some((id, ws)) = extract_page_ws(&String::from_utf8_lossy(&buf))
                     && let Ok((page_addr, _, _)) = parse_loopback_ws_url(&ws)
                     && page_addr == addr
                 {
-                    return Ok(ws);
+                    return Ok((id, ws));
                 }
             }
         }
@@ -423,14 +396,23 @@ fn resolve_page_target_ws(browser_ws: &str) -> Result<String, String> {
     Err("No inspectable Chromium page target found on /json/list".to_owned())
 }
 
-fn extract_page_ws(http_response: &str) -> Option<String> {
+fn extract_page_ws(http_response: &str) -> Option<(Option<String>, String)> {
     let body = http_response.split_once("\r\n\r\n")?.1.trim();
     let (start, end) = (body.find('[')?, body.rfind(']')?);
     let targets = serde_json::from_str::<Vec<Value>>(&body[start..=end]).ok()?;
     targets.iter().find_map(|t| {
-        (t.get("type").and_then(Value::as_str) == Some("page"))
-            .then(|| t.get("webSocketDebuggerUrl").and_then(Value::as_str))
-            .flatten()
-            .map(str::to_owned)
+        if t.get("type").and_then(Value::as_str) != Some("page") {
+            return None;
+        }
+        let ws = t
+            .get("webSocketDebuggerUrl")
+            .and_then(Value::as_str)?
+            .to_owned();
+        let id = t
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        Some((id, ws))
     })
 }

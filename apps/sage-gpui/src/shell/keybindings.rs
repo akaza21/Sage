@@ -2,6 +2,10 @@
 
 use gpui::{App, KeyBinding, actions};
 
+use crate::browser::keys::{
+    BROWSER_TAB_KEY_CONTEXT, BrowserCloseTab, BrowserFocusAddressBar, BrowserNewTab,
+};
+
 pub(super) const WORKBENCH_KEY_CONTEXT: &str = "Workbench";
 const WORKBENCH_NON_INPUT_CONTEXT: &str = "Workbench && !Input && !Terminal && !CodeEditor";
 
@@ -78,6 +82,31 @@ pub fn register_keybindings(cx: &mut App) {
         ),
         KeyBinding::new(platform_chord("cmd-[", "alt-left"), NavigateBack, ctx),
         KeyBinding::new(platform_chord("cmd-]", "alt-right"), NavigateForward, ctx),
+        KeyBinding::new(
+            platform_chord("cmd-t", "ctrl-t"),
+            BrowserNewTab,
+            Some(BROWSER_TAB_KEY_CONTEXT),
+        ),
+        KeyBinding::new(
+            platform_chord("cmd-w", "ctrl-w"),
+            BrowserCloseTab,
+            Some(BROWSER_TAB_KEY_CONTEXT),
+        ),
+        KeyBinding::new(
+            platform_chord("cmd-l", "ctrl-l"),
+            BrowserFocusAddressBar,
+            Some(BROWSER_TAB_KEY_CONTEXT),
+        ),
+        KeyBinding::new("f6", BrowserFocusAddressBar, Some(BROWSER_TAB_KEY_CONTEXT)),
         KeyBinding::new(platform_chord("cmd-q", "ctrl-q"), QuitApp, ctx),
+    ]);
+    #[cfg(not(target_os = "macos"))]
+    cx.bind_keys([
+        KeyBinding::new("ctrl-f4", BrowserCloseTab, Some(BROWSER_TAB_KEY_CONTEXT)),
+        KeyBinding::new(
+            "alt-d",
+            BrowserFocusAddressBar,
+            Some(BROWSER_TAB_KEY_CONTEXT),
+        ),
     ]);
 }

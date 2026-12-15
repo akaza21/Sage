@@ -257,7 +257,7 @@ pub fn handle_markdown_link_click(raw_url: &str, state: &Entity<WorkbenchState>,
             if url.to_ascii_lowercase().starts_with("mailto:") {
                 cx.open_url(&url);
             } else {
-                state.update(cx, |s, cx| s.open_preview_url(url, cx));
+                state.update(cx, |s, cx| s.open_or_focus_browser_url(url, cx));
             }
         }
         MarkdownLinkTarget::WorkspaceFile {

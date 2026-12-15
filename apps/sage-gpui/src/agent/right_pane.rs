@@ -58,7 +58,10 @@ pub(super) struct AgentRightPane {
     pub(super) state: Entity<WorkbenchState>,
     pub(super) terminal_dock: Entity<TerminalDock>,
     pub(super) browsers: HashMap<u64, Entity<BrowserPane>>,
-    pub(super) browser_sleep_tasks: HashMap<u64, Task<()>>,
+    pub(super) browser_lifecycle: crate::browser::BrowserTabLifecycle,
+    pub(super) browser_lifecycle_task: Option<(std::time::Instant, Task<()>)>,
+    pub(super) browser_hover_task: Option<(u64, Task<()>)>,
+    pub(super) last_probed_new_tab: bool,
     pub(super) detected_dev_ports: Vec<u16>,
     pub(super) dev_probe_task: Option<Task<()>>,
     scope: ChangeScope,
@@ -195,20 +198,26 @@ impl AgentRightPane {
             ),
         ];
 
-        let focus_tracker = {
+        let (focus_tracker, start_on_new_tab) = {
             let s = state.read(cx);
-            header_model::RightPaneFocusTracker::new(
-                s.right_pane_open,
-                s.right_pane_lens,
-                s.artifacts_revision,
-                s.active_chat_id.clone(),
+            (
+                header_model::RightPaneFocusTracker::new(
+                    s.right_pane_open,
+                    s.right_pane_lens,
+                    s.artifacts_revision,
+                    s.active_chat_id.clone(),
+                ),
+                s.right_pane_open && s.right_pane_lens == RightPaneLens::NewTab,
             )
         };
-        Self {
+        let mut pane = Self {
             state,
             terminal_dock,
             browsers: HashMap::new(),
-            browser_sleep_tasks: HashMap::new(),
+            browser_lifecycle: crate::browser::BrowserTabLifecycle::default(),
+            browser_lifecycle_task: None,
+            browser_hover_task: None,
+            last_probed_new_tab: start_on_new_tab,
             detected_dev_ports: Vec::new(),
             dev_probe_task: None,
             scope: ChangeScope::ThisChat,
@@ -242,7 +251,11 @@ impl AgentRightPane {
             artifact_editor,
             artifact_explorer,
             _subscriptions: subscriptions,
+        };
+        if start_on_new_tab {
+            pane.probe_dev_servers_async(cx);
         }
+        pane
     }
 
     pub(super) fn effective_split(&self, expanded: bool) -> bool {
@@ -305,7 +318,6 @@ impl Render for AgentRightPane {
         if lens == RightPaneLens::NewTab {
             self.sync_pinned_apps_async(cx);
             self.sync_db_artifacts_async(cx);
-            self.probe_dev_servers_async(cx);
         }
         if lens == RightPaneLens::Artifacts {
             self.sync_artifacts_lens(window, cx);

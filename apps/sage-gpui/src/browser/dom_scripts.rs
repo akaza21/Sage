@@ -182,9 +182,95 @@ pub(super) fn parse_inspected_element(val: &Value) -> Result<InspectedElement, S
     })
 }
 
+const AUDIBLE_CHECK_JS: &str = "(() => { \
+  const els = document.querySelectorAll('audio,video'); \
+  for (const el of els) { \
+    if (!el.paused && !el.ended && !el.muted && el.volume > 0) return true; \
+  } \
+  return false; \
+})()";
+
 impl super::chromium::ChromiumSession {
+    pub(super) fn step_history(
+        &mut self,
+        delta: isize,
+    ) -> Result<super::chromium::FrameSnapshot, super::chromium::CdpError> {
+        use super::chromium::CdpError;
+        if self.sandbox.is_some() {
+            return Err(CdpError::Command(
+                "History disabled in sandboxed preview.".into(),
+            ));
+        }
+        let hist = self.send_cdp("Page.getNavigationHistory", serde_json::json!({}))?;
+        let idx = hist["currentIndex"].as_i64().unwrap_or(0) as isize;
+        let entries = hist["entries"]
+            .as_array()
+            .ok_or_else(|| CdpError::Command("Missing history".into()))?;
+        let target = idx + delta;
+        if target < 0 || target as usize >= entries.len() {
+            return self.capture_frame();
+        }
+        let id = entries[target as usize]["id"]
+            .as_i64()
+            .ok_or_else(|| CdpError::Command("Missing id".into()))?;
+        self.send_cdp(
+            "Page.navigateToHistoryEntry",
+            serde_json::json!({ "entryId": id }),
+        )?;
+        self.wait_for_ready();
+        self.capture_frame()
+    }
+
     pub(super) fn drain_new_tab_urls(&mut self) -> Vec<String> {
         std::mem::take(&mut self.pending_new_tab_urls)
+    }
+
+    pub(super) fn set_frozen(&mut self, frozen: bool) -> Result<(), super::chromium::CdpError> {
+        if frozen {
+            let _ = self.stop_screencast();
+            let _ = self.send_cdp(
+                "Page.setWebLifecycleState",
+                serde_json::json!({ "state": "frozen" }),
+            );
+        } else {
+            let _ = self.send_cdp(
+                "Page.setWebLifecycleState",
+                serde_json::json!({ "state": "active" }),
+            );
+        }
+        Ok(())
+    }
+
+    pub(super) fn set_muted(&mut self, muted: bool) -> Result<(), super::chromium::CdpError> {
+        self.muted = muted;
+        if self.sandbox.is_some() {
+            return Ok(());
+        }
+        let flag = if muted { "true" } else { "false" };
+        let script = format!(
+            "(() => {{ \
+              window.__sageMuted = {flag}; \
+              for (const el of document.querySelectorAll('audio,video')) {{ el.muted = {flag}; }} \
+              if (!window.__sageMuteHooked) {{ \
+                window.__sageMuteHooked = true; \
+                document.addEventListener('play', (e) => {{ \
+                  if (window.__sageMuted && e.target && 'muted' in e.target) e.target.muted = true; \
+                }}, true); \
+              }} \
+            }})()"
+        );
+        let _ = self.eval_value(&script);
+        Ok(())
+    }
+
+    pub(super) fn poll_media_audible(&mut self) -> Result<bool, super::chromium::CdpError> {
+        if self.sandbox.is_some() || self.muted {
+            return Ok(false);
+        }
+        Ok(self
+            .eval_value(AUDIBLE_CHECK_JS)?
+            .as_bool()
+            .unwrap_or(false))
     }
 
     pub(super) fn link_url_at(

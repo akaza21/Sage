@@ -233,11 +233,11 @@ fn map_point_to_viewport(
 }
 
 pub(super) fn render_idle(
-    pane: &BrowserPane,
+    _pane: &BrowserPane,
     p: SagePalette,
     cx: &mut Context<BrowserPane>,
 ) -> AnyElement {
-    let detected = &pane.detected_dev_ports;
+    let detected = super::fetch::cached_dev_servers_snapshot();
     v_flex()
         .flex_1()
         .size_full()
@@ -280,7 +280,7 @@ pub(super) fn render_idle(
                         })),
                 )
                 .children(detected.iter().map(|&port| {
-                    let target = format!("http://127.0.0.1:{port}");
+                    let target = format!("http://localhost:{port}");
                     Button::new(SharedString::from(format!("detected-dev-{port}")))
                         .label(format!("localhost:{port}"))
                         .small()

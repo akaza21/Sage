@@ -15,7 +15,6 @@ pub const MAX_CONTEXT_CHIPS: usize = 8;
 pub const MAX_DONE_CHATS: usize = 200;
 pub const MAX_CHAT_SELECTIONS: usize = 64;
 pub const MAX_SUBAGENT_DEPTH: usize = 16;
-pub const MAX_BROWSER_TABS: usize = 6;
 
 /// Grouped Settings pages (`General` / `Agent` / `Editor`) shared across Settings, Composer, and Sidebar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,13 +125,19 @@ pub enum PendingArtifactFocus {
     DiagramSource(String),
 }
 
-/// Durable metadata for one right-pane browser tab (`B1`), retained while the tab sleeps/unmounts.
+/// Durable metadata for one project-scoped right-pane browser tab (`BP-0`), retained across
+/// freeze, unload, project switches, and app restarts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BrowserTabMeta {
     pub id: u64,
+    pub project_id: Option<String>,
     pub url: Option<String>,
     pub title: Option<String>,
-    pub sleeping: bool,
+    pub history: Vec<String>,
+    pub history_cursor: Option<usize>,
+    pub lifecycle_state: crate::browser::lifecycle::BrowserTabState,
+    pub audible: bool,
+    pub muted: bool,
 }
 
 /// Right-pane disposable lens in Agent mode (`R01–R12`, never a workbench tab kind).

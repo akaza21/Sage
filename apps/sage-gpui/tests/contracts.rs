@@ -1471,7 +1471,7 @@ fn foundation_fonts_chrome_svgs_and_persisted_layout_widths(cx: &mut TestAppCont
 
     // 3. Pinned-app preview routing opens a new independent Browser tab and queues its URL.
     let opened_tab_id = reopened_closed.update(cx, |s, cx| {
-        s.open_preview_url("https://example.com/docs".to_owned(), cx)
+        s.open_or_focus_browser_url("https://example.com/docs".to_owned(), cx)
     });
     reopened_closed.read_with(cx, |s, _| {
         let id = opened_tab_id.expect("browser tab id");
@@ -3142,7 +3142,7 @@ async fn finalized_ui_projectless_chat_device_enrichment_slash_and_lightbox_cont
             cx,
         );
         s.step_lightbox(1, cx);
-        s.open_preview_url("https://example.com".into(), cx);
+        s.open_or_focus_browser_url("https://example.com".into(), cx);
     });
     state.read_with(cx, |s, _| {
         assert_eq!(s.lightbox.as_ref().map(|l| l.active_index), Some(1));

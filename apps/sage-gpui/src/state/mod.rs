@@ -2,6 +2,7 @@
 //! and owning bounded `sage-ui-refresh` workbench state.
 
 mod async_refresh;
+mod browser_tabs;
 mod changes;
 pub mod clipboard;
 pub mod composer;
@@ -44,6 +45,7 @@ use sage_workbench_store::{
 use crate::runtime::BackendRuntime;
 use crate::theme::DarkThemePreset;
 
+pub use browser_tabs::BrowserTabMetaPatch;
 pub use changes::{
     ChatEditedFile, GitStatusTone, chat_edited_files, chat_edited_files_with_turns,
     git_status_badge, git_status_badge_for_field, git_status_is_staged, git_status_is_unstaged,
@@ -364,6 +366,7 @@ impl WorkbenchState {
             next_queue_id: 1,
             next_toast_id: 1,
         };
+        this.load_persisted_browser_tabs();
         this.reload_bootstrap();
         this
     }

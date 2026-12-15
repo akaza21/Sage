@@ -250,7 +250,7 @@ pub(super) fn render_git_github_section(
                     let target = url.clone();
                     st.update(cx, |s, cx| {
                         s.dismiss_overview_for_active_turn(cx);
-                        s.open_preview_url(target, cx);
+                        s.open_or_focus_browser_url(target, cx);
                     });
                 })
                 .child(

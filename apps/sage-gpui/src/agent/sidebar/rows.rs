@@ -231,7 +231,9 @@ impl AgentSidebar {
                                 .on_click(move |_, _, cx| {
                                     cx.stop_propagation();
                                     if let Some(url) = open_url.clone() {
-                                        pr_st.update(cx, |s, cx| s.open_preview_url(url, cx));
+                                        pr_st.update(cx, |s, cx| {
+                                            s.open_or_focus_browser_url(url, cx)
+                                        });
                                     }
                                 })
                                 .child(div().size(px(5.0)).rounded_full().bg(pr_col))

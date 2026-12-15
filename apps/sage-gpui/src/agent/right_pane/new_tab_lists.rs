@@ -120,7 +120,7 @@ pub(super) fn render_pinned_apps(
                 .hover(|h| h.bg(p.row_hover))
                 .on_click(move |_, window, cx| {
                     let target = url.clone();
-                    ent.update(cx, |pane, cx| pane.open_preview_url(target, window, cx));
+                    ent.update(cx, |pane, cx| pane.open_browser_url(target, window, cx));
                 })
                 .child(
                     Icon::new(IconName::Globe)

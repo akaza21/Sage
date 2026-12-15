@@ -319,6 +319,7 @@ impl WorkbenchState {
         if let super::RightPaneLens::Browser(id) = lens {
             self.browser_tabs.retain(|t| t.id != id);
             self.pending_browser_navs.retain(|(tid, _)| *tid != id);
+            self.persist_browser_tabs();
         }
         if self.right_pane_tabs.is_empty() {
             self.right_pane_lens = super::RightPaneLens::NewTab;
@@ -331,10 +332,6 @@ impl WorkbenchState {
             }
             cx.notify();
         }
-    }
-
-    pub fn open_preview_url(&mut self, url: String, cx: &mut Context<Self>) -> Option<u64> {
-        self.open_new_browser_tab(Some(url), cx)
     }
 
     pub fn open_artifact_in_right_pane(

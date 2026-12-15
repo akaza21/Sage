@@ -12,54 +12,15 @@ use std::time::{Duration, Instant};
 use gpui::SvgRenderer;
 
 use super::LiveFrame;
-use super::cdp_input::{KeyInputSpec, ScrollPending, dispatch_key};
+use super::cdp_input::{ScrollPending, dispatch_key};
 use super::chromium::{CdpError, ChromiumSession, FrameSnapshot};
-use super::dom_scripts::AutofillOutcome;
 use super::fetch;
-use super::viewport_hygiene::ArtifactSandboxConfig;
-pub(super) use super::warm_start::{StartMode, WorkerBatch, WorkerOutbox};
+pub(super) use super::warm_start::{
+    StartMode, ViewportSpec, WorkerBatch, WorkerCommand, WorkerLaunch, WorkerOutbox,
+};
 
 const MAX_QUEUED_CMDS: usize = 64;
 const SCREENCAST_POLL_MS: u64 = 33;
-
-pub(super) type ViewportSpec = (u32, u32, f64, bool);
-
-pub(super) struct WorkerLaunch {
-    pub id: u64,
-    pub seq: u64,
-    pub mode: StartMode,
-    pub viewport: ViewportSpec,
-    pub dark_mode: bool,
-    pub visible: bool,
-    pub sandbox: Option<ArtifactSandboxConfig>,
-    pub svg: SvgRenderer,
-}
-
-pub(super) enum WorkerCommand {
-    Navigate(String),
-    CaptureFrame,
-    GoBack,
-    GoForward,
-    Reload,
-    SetViewport(ViewportSpec),
-    SetColorScheme(bool),
-    Click(f64, f64),
-    OpenLinkAt(f64, f64),
-    Key(KeyInputSpec),
-    Find(String),
-    Inspect {
-        x: f64,
-        y: f64,
-        chat_key: String,
-    },
-    SetScreencast(bool),
-    Autofill {
-        expected_origin: String,
-        username: String,
-        password: sage_browser::PasswordSecret,
-        reply: tokio::sync::oneshot::Sender<Result<AutofillOutcome, String>>,
-    },
-}
 
 #[derive(Default)]
 struct Slot {
@@ -122,7 +83,12 @@ impl SessionWorker {
             });
         } else if matches!(
             &cmd,
-            C::SetViewport(_) | C::SetColorScheme(_) | C::Find(_) | C::SetScreencast(_)
+            C::SetViewport(_)
+                | C::SetColorScheme(_)
+                | C::Find(_)
+                | C::SetScreencast(_)
+                | C::SetFrozen(_)
+                | C::SetMuted(_)
         ) {
             let tag = std::mem::discriminant(&cmd);
             s.pending_cmds
@@ -266,6 +232,23 @@ impl WorkerCtx {
                     _ => true,
                 }
             }
+            C::SetFrozen(frozen) => {
+                if frozen {
+                    *screencast_enabled = false;
+                }
+                match s.set_frozen(frozen) {
+                    Err(e) if e.is_transport() => self.err(seq, e),
+                    _ => true,
+                }
+            }
+            C::SetMuted(muted) => match s.set_muted(muted) {
+                Err(e) if e.is_transport() => self.err(seq, e),
+                _ => self.ok(|b| {
+                    if muted {
+                        b.audible = Some(false);
+                    }
+                }),
+            },
             C::Autofill {
                 expected_origin,
                 username,
@@ -331,7 +314,15 @@ fn run_worker(launch: WorkerLaunch, shared: Arc<(Mutex<Slot>, Condvar)>, ctx: Wo
     let (w, h, sc, m) = launch.viewport;
     let mut screencast_enabled = launch.visible;
     let is_sandbox = launch.sandbox.is_some();
-    let mut session = match ChromiumSession::launch(w, h, sc, m, launch.dark_mode, launch.sandbox) {
+    let mut session = match ChromiumSession::launch(
+        w,
+        h,
+        sc,
+        m,
+        launch.dark_mode,
+        launch.sandbox,
+        launch.persistent_profile_dir.as_deref(),
+    ) {
         Ok(s) => s,
         Err(err) => {
             report_launch_err(
@@ -345,6 +336,11 @@ fn run_worker(launch: WorkerLaunch, shared: Arc<(Mutex<Slot>, Condvar)>, ctx: Wo
             return;
         }
     };
+    if session.ephemeral_profile_fallback {
+        ctx.out.push(|b| b.ephemeral_profile_warning = true);
+    }
+    let mut last_audible = false;
+    let mut last_audio_poll = Instant::now();
     if lock(&shared.0).shutdown {
         return;
     }
@@ -402,6 +398,15 @@ fn run_worker(launch: WorkerLaunch, shared: Arc<(Mutex<Slot>, Condvar)>, ctx: Wo
                     }
                 }
             });
+        }
+        if !is_sandbox && last_audio_poll.elapsed() >= Duration::from_secs(1) {
+            last_audio_poll = Instant::now();
+            if let Ok(audible) = session.poll_media_audible()
+                && audible != last_audible
+            {
+                last_audible = audible;
+                ctx.out.push(|b| b.audible = Some(audible));
+            }
         }
         if !ok {
             break;

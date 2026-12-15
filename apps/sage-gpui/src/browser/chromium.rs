@@ -1,5 +1,6 @@
 //! Lazy opt-in OS Chromium/Edge headless CDP session with deterministic cleanup.
 
+use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
@@ -12,8 +13,8 @@ use super::chromium_launch::detect_chromium_binary;
 use super::fetch::validate_and_normalize_url;
 use super::shared_host::{BrowserTargetHandle, acquire_browser_target};
 use super::viewport_hygiene::{
-    ArtifactSandboxConfig, emulated_color_scheme_params, sandbox_fetch_command,
-    sandbox_init_commands,
+    ArtifactSandboxConfig, classify_window_open_event, emulated_color_scheme_params,
+    orphan_popup_target_to_close, sandbox_fetch_command, sandbox_init_commands,
 };
 use crate::mermaid::viewers::ARTIFACT_TOKEN_HEADER;
 
@@ -78,6 +79,8 @@ pub(super) struct ChromiumSession {
     pub(super) last_can_go_forward: bool,
     pub(super) sandbox: Option<ArtifactSandboxConfig>,
     pub(super) pending_new_tab_urls: Vec<String>,
+    pub(super) muted: bool,
+    pub(super) ephemeral_profile_fallback: bool,
 }
 
 impl ChromiumSession {
@@ -88,15 +91,17 @@ impl ChromiumSession {
         mobile: bool,
         dark_mode: bool,
         sandbox: Option<ArtifactSandboxConfig>,
+        persistent_profile_dir: Option<&Path>,
     ) -> Result<Self, String> {
         let binary = detect_chromium_binary().ok_or_else(|| {
             "No Chromium, Chrome, or Edge binary found on this machine.".to_owned()
         })?;
-        let target = acquire_browser_target(
+        let (target, ephemeral_profile_fallback) = acquire_browser_target(
             &binary,
             width,
             height,
             sandbox.as_ref().map(|cfg| cfg.allowed_url.as_str()),
+            persistent_profile_dir,
         )?;
         let ws = CdpWs::connect(target.page_ws())?;
         let mut session = Self {
@@ -115,6 +120,8 @@ impl ChromiumSession {
             last_can_go_forward: false,
             sandbox,
             pending_new_tab_urls: Vec::new(),
+            muted: false,
+            ephemeral_profile_fallback,
         };
         session.init_page().map_err(CdpError::into_message)?;
         Ok(session)
@@ -128,6 +135,9 @@ impl ChromiumSession {
             for (method, params) in sandbox_init_commands(&cfg, ARTIFACT_TOKEN_HEADER) {
                 self.send_cdp(method, params)?;
             }
+        } else {
+            let _ = self.send_cdp("Media.enable", json!({}));
+            let _ = self.send_cdp("Target.setDiscoverTargets", json!({ "discover": true }));
         }
         Ok(())
     }
@@ -238,29 +248,6 @@ impl ChromiumSession {
         self.send_cdp("Page.stopScreencast", json!({})).map(|_| ())
     }
 
-    fn step_history(&mut self, delta: isize) -> Result<FrameSnapshot, CdpError> {
-        if self.sandbox.is_some() {
-            return Err(CdpError::Command(
-                "History disabled in sandboxed preview.".into(),
-            ));
-        }
-        let hist = self.send_cdp("Page.getNavigationHistory", json!({}))?;
-        let idx = hist["currentIndex"].as_i64().unwrap_or(0) as isize;
-        let entries = hist["entries"]
-            .as_array()
-            .ok_or_else(|| CdpError::Command("Missing history".into()))?;
-        let target = idx + delta;
-        if target < 0 || target as usize >= entries.len() {
-            return self.capture_frame();
-        }
-        let id = entries[target as usize]["id"]
-            .as_i64()
-            .ok_or_else(|| CdpError::Command("Missing id".into()))?;
-        self.send_cdp("Page.navigateToHistoryEntry", json!({ "entryId": id }))?;
-        self.wait_for_ready();
-        self.capture_frame()
-    }
-
     fn read_nav_state(&mut self) -> Result<(String, String, bool, bool), CdpError> {
         let hist = match self.send_cdp("Page.getNavigationHistory", json!({})) {
             Ok(h) => h,
@@ -312,7 +299,7 @@ impl ChromiumSession {
         .map(|_| ())
     }
 
-    fn wait_for_ready(&mut self) {
+    pub(super) fn wait_for_ready(&mut self) {
         for _ in 0..24 {
             thread::sleep(Duration::from_millis(50));
             match self.eval_value("document.readyState") {
@@ -383,16 +370,17 @@ impl ChromiumSession {
     }
 
     pub(super) fn handle_window_open_event(&mut self, msg: &Value) {
-        if self.sandbox.is_some() || msg["method"].as_str() != Some("Page.windowOpen") {
+        if self.sandbox.is_some() {
             return;
+        }
+        if let Some(target_id) = orphan_popup_target_to_close(msg) {
+            let _ = self.send_cdp_async("Target.closeTarget", json!({ "targetId": target_id }));
         }
         if self.pending_new_tab_urls.len() >= 4 {
             return;
         }
-        if let Some(raw) = msg.pointer("/params/url").and_then(Value::as_str)
-            && let Ok(parsed) = validate_and_normalize_url(raw)
-        {
-            self.pending_new_tab_urls.push(parsed.to_string());
+        if let Some(url) = classify_window_open_event(msg) {
+            self.pending_new_tab_urls.push(url);
         }
     }
 
