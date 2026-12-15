@@ -175,7 +175,9 @@ impl Render for ComposerView {
                     disabled_harnesses: &s.disabled_harnesses,
                     selected_harness_id: cur_h.as_ref().map(|h| h.id.as_str()),
                     models,
-                    models_loading: s.models_fetch_task.is_some(),
+                    models_loading: cur_h
+                        .as_ref()
+                        .is_some_and(|h| s.models_fetch_tasks.contains_key(&h.id)),
                     selected_model_id: sel_model.as_deref(),
                     selected_effort: sel_effort,
                     starred_models: &s.starred_models,

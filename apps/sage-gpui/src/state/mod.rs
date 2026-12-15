@@ -45,8 +45,8 @@ use crate::runtime::BackendRuntime;
 use crate::theme::DarkThemePreset;
 
 pub use changes::{
-    GitStatusTone, chat_edited_files, git_status_badge, git_status_badge_for_field,
-    git_status_is_staged, git_status_is_unstaged,
+    ChatEditedFile, GitStatusTone, chat_edited_files, chat_edited_files_with_turns,
+    git_status_badge, git_status_badge_for_field, git_status_is_staged, git_status_is_unstaged,
 };
 pub use clipboard::{ClipboardPastePayload, classify_clipboard_paste};
 pub use composer::{
@@ -119,8 +119,8 @@ pub struct WorkbenchState {
     pub pending_send_turns: HashMap<String, PendingSendTurn>,
     pub(super) harness_models_cache: Vec<(String, Vec<ModelOption>)>,
     pub(super) starred_models: HashSet<String>,
-    pub(super) models_fetch_gen: u64,
-    pub(super) models_fetch_task: Option<Task<()>>,
+    pub(super) models_fetch_tasks: HashMap<String, Task<()>>,
+    pub(super) models_auto_attempted: HashSet<String>,
     pub repositories: ProjectRepositoryStatus,
     pub editor_tabs: Vec<EditorTab>,
     pub active_editor_tab_id: Option<String>,
@@ -148,6 +148,7 @@ pub struct WorkbenchState {
     pub next_browser_tab_id: u64,
     pub editor_pending_line: Option<(ResourceRef, usize)>,
     pub pending_focus_artifact: Option<PendingArtifactFocus>,
+    pub pending_scroll_to_turn: Option<(String, String)>,
     pub pending_browser_navs: Vec<(u64, String)>,
     pub pending_right_pane_folder: Option<(String, String)>,
     pub pending_right_pane_diff: Option<ResourceRef>,
@@ -276,8 +277,8 @@ impl WorkbenchState {
             pending_send_turns: HashMap::new(),
             harness_models_cache,
             starred_models,
-            models_fetch_gen: 0,
-            models_fetch_task: None,
+            models_fetch_tasks: HashMap::new(),
+            models_auto_attempted: HashSet::new(),
             repositories: ProjectRepositoryStatus {
                 roots: Vec::new(),
                 truncated: false,
@@ -316,6 +317,7 @@ impl WorkbenchState {
             next_browser_tab_id: 1,
             editor_pending_line: None,
             pending_focus_artifact: None,
+            pending_scroll_to_turn: None,
             pending_browser_navs: Vec::new(),
             pending_right_pane_folder: None,
             pending_right_pane_diff: None,

@@ -3,7 +3,6 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use sage_acp_service::pull_requests::{parse_github_pr_url, resolve_github_pr};
 use sage_acp_service::{ProviderUsageSummaryDto, QuotaProbeTrigger};
@@ -17,6 +16,76 @@ use uuid::Uuid;
 
 use super::{BackendEvent, BackendRuntime};
 
+/// Bounded single-slot coalescing queue for provider quota probes (`T4`).
+/// Keeps at most one probe thread in flight and one pending rerun slot carrying the strongest
+/// trigger so an explicit `OnDemand` or `ManualRefresh` arriving during a startup `Background`
+/// probe is NEVER silently dropped.
+#[derive(Debug, Default)]
+pub struct QuotaProbeQueue {
+    in_flight: bool,
+    pending: Option<QuotaProbeTrigger>,
+}
+
+fn merge_quota_triggers(
+    existing: Option<QuotaProbeTrigger>,
+    incoming: QuotaProbeTrigger,
+) -> QuotaProbeTrigger {
+    match (existing, incoming) {
+        (None, next) => next,
+        (Some(QuotaProbeTrigger::ManualRefresh), _) | (_, QuotaProbeTrigger::ManualRefresh) => {
+            QuotaProbeTrigger::ManualRefresh
+        }
+        (
+            Some(QuotaProbeTrigger::OnDemand { harness_id: a }),
+            QuotaProbeTrigger::OnDemand { harness_id: b },
+        ) => {
+            if a == b {
+                QuotaProbeTrigger::OnDemand { harness_id: a }
+            } else {
+                QuotaProbeTrigger::ManualRefresh
+            }
+        }
+        (Some(on_demand @ QuotaProbeTrigger::OnDemand { .. }), QuotaProbeTrigger::Background)
+        | (Some(QuotaProbeTrigger::Background), on_demand @ QuotaProbeTrigger::OnDemand { .. }) => {
+            on_demand
+        }
+        (Some(QuotaProbeTrigger::Background), QuotaProbeTrigger::Background) => {
+            QuotaProbeTrigger::Background
+        }
+    }
+}
+
+impl QuotaProbeQueue {
+    /// Admits `trigger`. Returns `Some(trigger)` when the caller should start the worker thread;
+    /// returns `None` when a worker is already running and `trigger` has been merged into the
+    /// bounded rerun slot.
+    pub fn enqueue(&mut self, trigger: QuotaProbeTrigger) -> Option<QuotaProbeTrigger> {
+        if !self.in_flight {
+            self.in_flight = true;
+            Some(trigger)
+        } else {
+            self.pending = Some(merge_quota_triggers(self.pending.take(), trigger));
+            None
+        }
+    }
+
+    /// Called by the worker after each probe pass completes. Returns `Some(next)` if a rerun was
+    /// requested while running; otherwise clears `in_flight` and returns `None`.
+    pub fn finish_and_take_next(&mut self) -> Option<QuotaProbeTrigger> {
+        if let Some(next) = self.pending.take() {
+            Some(next)
+        } else {
+            self.in_flight = false;
+            None
+        }
+    }
+
+    fn reset(&mut self) {
+        self.in_flight = false;
+        self.pending = None;
+    }
+}
+
 impl BackendRuntime {
     /// Instant persisted/cached provider usage read (0ms CLI stall, safe on UI init).
     pub fn provider_usage(&self) -> Option<ProviderUsageSummaryDto> {
@@ -29,47 +98,64 @@ impl BackendRuntime {
         self.spawn_quota_probe_with_trigger(QuotaProbeTrigger::ManualRefresh);
     }
 
-    /// Probes real usage/quotas according to `trigger` and window focus state (`W4`/`V5`).
-    /// Never spawns any background probe while the app is unfocused, deduplicates concurrent
-    /// launches via an in-flight guard, and skips `usage_probe_on_demand_only` harnesses on
-    /// unsolicited background discovery.
+    /// Probes real usage/quotas according to `trigger` and window focus state (`W4`/`V5`/`T4`).
+    /// Never spawns any background probe while unfocused, queues at most one strongest-priority
+    /// rerun if a probe is already in flight (never dropping user `OnDemand` requests during a
+    /// startup `Background` probe), and skips `usage_probe_on_demand_only` harnesses on startup.
     pub fn spawn_quota_probe_with_trigger(&self, trigger: QuotaProbeTrigger) {
         if sage_acp_core::visibility::is_window_minimized() {
             return;
         }
-        if self
-            .inner
-            .quota_probe_in_flight
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_err()
-        {
+        let initial = {
+            let mut q = self
+                .inner
+                .quota_probe_queue
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            q.enqueue(trigger)
+        };
+        let Some(initial) = initial else {
             return;
-        }
-        struct InFlightGuard(Arc<super::RuntimeInner>);
-        impl Drop for InFlightGuard {
+        };
+        struct QueueGuard(Arc<super::RuntimeInner>);
+        impl Drop for QueueGuard {
             fn drop(&mut self) {
-                self.0.quota_probe_in_flight.store(false, Ordering::Release);
+                self.0
+                    .quota_probe_queue
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .reset();
             }
         }
-        let guard = InFlightGuard(self.inner.clone());
+        let guard = QueueGuard(self.inner.clone());
         let rt = self.clone();
-        if std::thread::Builder::new()
+        let _ = std::thread::Builder::new()
             .name("sage-quota-probe".into())
             .spawn(move || {
                 let _guard = guard;
-                for h in rt.harness_definitions() {
-                    rt.record_probed_commands(&h.id);
+                let mut current = initial;
+                loop {
+                    for h in rt.harness_definitions() {
+                        rt.record_probed_commands(&h.id);
+                    }
+                    if let Ok(summary) = rt.inner.acp.probe_provider_quotas_with_trigger(&current) {
+                        rt.emit(BackendEvent::QuotaUpdated(summary));
+                    }
+                    let next = rt
+                        .inner
+                        .quota_probe_queue
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .finish_and_take_next();
+                    match next {
+                        Some(next_trigger) => current = next_trigger,
+                        None => {
+                            std::mem::forget(_guard);
+                            break;
+                        }
+                    }
                 }
-                if let Ok(summary) = rt.inner.acp.probe_provider_quotas_with_trigger(&trigger) {
-                    rt.emit(BackendEvent::QuotaUpdated(summary));
-                }
-            })
-            .is_err()
-        {
-            self.inner
-                .quota_probe_in_flight
-                .store(false, Ordering::Release);
-        }
+            });
     }
 
     /// Persists newly probed slash commands for a harness off the render path.

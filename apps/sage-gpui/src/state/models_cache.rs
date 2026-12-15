@@ -95,14 +95,17 @@ impl WorkbenchState {
         self.select_model_for_chat(&key, model_id, cx);
     }
 
-    /// Refreshes `models_for_harness` off the UI thread; always caches non-empty results
-    /// even if the user switched tabs while the probe was running.
+    /// Refreshes `models_for_harness` off the UI thread; coalesces concurrent calls for the same
+    /// harness (`T5`) and always caches non-empty results even if the user switched tabs.
     pub fn request_harness_models_async(&mut self, harness_id: String, cx: &mut Context<Self>) {
-        self.models_fetch_gen = self.models_fetch_gen.wrapping_add(1);
-        let fetch_gen = self.models_fetch_gen;
+        if self.models_fetch_tasks.contains_key(&harness_id)
+            || self.models_fetch_tasks.len() >= MAX_CACHED_HARNESS_MODELS
+        {
+            return;
+        }
         let rt = self.runtime.clone();
         let req_id = harness_id.clone();
-        self.models_fetch_task = Some(cx.spawn(async move |this, cx| {
+        let task = cx.spawn(async move |this, cx| {
             let hid = req_id.clone();
             let models = cx
                 .background_executor()
@@ -120,26 +123,32 @@ impl WorkbenchState {
                 })
                 .await;
             let _ = this.update(cx, |s, cx| {
+                s.models_fetch_tasks.remove(&req_id);
                 s.draft_commands_rev = s.draft_commands_rev.wrapping_add(1);
-                if s.models_fetch_gen == fetch_gen {
-                    s.models_fetch_task = None;
-                }
                 if !models.is_empty() {
                     s.apply_probed_models_for_harness(req_id.clone(), models);
                 }
                 cx.notify();
             });
-        }));
+        });
+        self.models_fetch_tasks.insert(harness_id, task);
     }
 
-    /// Schedules an off-UI-thread refresh for the selected harness if its cache entry is empty.
+    /// Schedules an off-UI-thread refresh for the selected harness if its cache entry is empty
+    /// and it has not already been probed unsuccessfully in this session (`T5`).
     pub fn ensure_selected_models_cached(&mut self, cx: &mut Context<Self>) {
         if let Some(hid) = self
             .selected_harness()
             .filter(|h| self.cached_models_for_harness(&h.id).is_empty())
             .map(|h| h.id.clone())
         {
-            self.request_harness_models_async(hid, cx);
+            let known = self.runtime.known_models_for_harness(&hid);
+            if !known.is_empty() {
+                self.apply_probed_models_for_harness(hid, known);
+                cx.notify();
+            } else if self.models_auto_attempted.insert(hid.clone()) {
+                self.request_harness_models_async(hid, cx);
+            }
         }
     }
 

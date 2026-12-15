@@ -34,7 +34,9 @@ pub use admission::{
 pub use antigravity::{
     ANTIGRAVITY_BINDING_ID, AntigravityAdmissionUnavailable, AntigravityBindingRegistration,
 };
-pub use antigravity_probe::{binding_environment, profile_directory};
+pub use antigravity_probe::{
+    binding_environment, configure_antigravity_models_cache_path, profile_directory,
+};
 pub use antigravity_usage::{
     CREDITS_CACHE_TTL as ANTIGRAVITY_CREDITS_CACHE_TTL,
     USAGE_CACHE_TTL as ANTIGRAVITY_USAGE_CACHE_TTL,

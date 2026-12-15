@@ -1,13 +1,16 @@
 use std::{
     collections::{HashMap, HashSet},
     fs,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::Mutex,
-    time::UNIX_EPOCH,
 };
 
 use serde::{Deserialize, Serialize};
 
+use super::binary_cache::{
+    BINARY_PROBE_FAILURE_BACKOFF_MS, BinaryFileIdentity, now_epoch_ms, read_binary_identity,
+    write_json_atomic,
+};
 use super::{
     DiscoverySource, InstalledHarness, KNOWN_HARNESS_SPECS, ProbeLimits, candidates,
     known_harness_spec, parse_harness_display_version, probe_target_for_source,
@@ -16,24 +19,25 @@ use super::{
 
 const MAX_PERSISTED_DISPLAY_VERSIONS: usize = 32;
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct DisplayFileIdentity {
-    canonical_path: PathBuf,
-    byte_len: u64,
-    modified_ms: u128,
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum CachedDisplayOutcome {
+    Version(String),
+    FailedAt(u64),
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 struct PersistedDisplayEntry {
-    canonical_path: String,
-    byte_len: u64,
-    modified_ms: u128,
-    version: String,
+    #[serde(flatten)]
+    id: BinaryFileIdentity,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    failed_at_ms: Option<u64>,
 }
 
 #[derive(Debug, Default)]
 pub struct DisplayVersionCache {
-    entries: Mutex<HashMap<DisplayFileIdentity, String>>,
+    entries: Mutex<HashMap<BinaryFileIdentity, CachedDisplayOutcome>>,
     persist_path: Option<PathBuf>,
 }
 
@@ -44,14 +48,14 @@ impl DisplayVersionCache {
             && let Ok(list) = serde_json::from_str::<Vec<PersistedDisplayEntry>>(&raw)
         {
             for item in list.into_iter().take(MAX_PERSISTED_DISPLAY_VERSIONS) {
-                map.insert(
-                    DisplayFileIdentity {
-                        canonical_path: PathBuf::from(item.canonical_path),
-                        byte_len: item.byte_len,
-                        modified_ms: item.modified_ms,
-                    },
-                    item.version,
-                );
+                let outcome = if let Some(v) = item.version.filter(|s| !s.is_empty()) {
+                    CachedDisplayOutcome::Version(v)
+                } else if let Some(at) = item.failed_at_ms {
+                    CachedDisplayOutcome::FailedAt(at)
+                } else {
+                    continue;
+                };
+                map.insert(item.id, outcome);
             }
         }
         Self {
@@ -60,62 +64,77 @@ impl DisplayVersionCache {
         }
     }
 
-    fn persist_snapshot(&self, snapshot: &HashMap<DisplayFileIdentity, String>) {
+    pub fn clear(&self) {
+        let mut guard = self
+            .entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !guard.is_empty() {
+            guard.clear();
+            self.persist_snapshot(&guard);
+        }
+    }
+
+    fn persist_snapshot(&self, snapshot: &HashMap<BinaryFileIdentity, CachedDisplayOutcome>) {
         let Some(path) = &self.persist_path else {
             return;
         };
         let list: Vec<PersistedDisplayEntry> = snapshot
             .iter()
             .take(MAX_PERSISTED_DISPLAY_VERSIONS)
-            .map(|(id, version)| PersistedDisplayEntry {
-                canonical_path: id.canonical_path.to_string_lossy().into_owned(),
-                byte_len: id.byte_len,
-                modified_ms: id.modified_ms,
-                version: version.clone(),
+            .map(|(id, outcome)| {
+                let (version, failed_at_ms) = match outcome {
+                    CachedDisplayOutcome::Version(v) => (Some(v.clone()), None),
+                    CachedDisplayOutcome::FailedAt(at) => (None, Some(*at)),
+                };
+                PersistedDisplayEntry {
+                    id: id.clone(),
+                    version,
+                    failed_at_ms,
+                }
             })
             .collect();
         if let Ok(json) = serde_json::to_string(&list) {
-            if let Some(parent) = path.parent() {
-                let _ = fs::create_dir_all(parent);
-            }
-            let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
-            if fs::write(&tmp, json).is_ok() {
-                if fs::rename(&tmp, path).is_err() {
-                    let _ = fs::remove_file(path);
-                    let _ = fs::rename(&tmp, path);
-                }
-                let _ = fs::remove_file(&tmp);
-            }
+            write_json_atomic(path, &json);
         }
     }
 
-    fn version(&self, identity: &DisplayFileIdentity) -> Option<String> {
-        self.entries
+    fn lookup(&self, identity: &BinaryFileIdentity) -> Option<Option<String>> {
+        let now = now_epoch_ms();
+        let guard = self
+            .entries
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(identity)
-            .cloned()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match guard.get(identity)? {
+            CachedDisplayOutcome::Version(v) => Some(Some(v.clone())),
+            CachedDisplayOutcome::FailedAt(at)
+                if now.saturating_sub(*at) < BINARY_PROBE_FAILURE_BACKOFF_MS =>
+            {
+                Some(None)
+            }
+            CachedDisplayOutcome::FailedAt(_) => None,
+        }
     }
 
-    fn insert(&self, identity: DisplayFileIdentity, version: String) {
+    fn insert_outcome(&self, identity: BinaryFileIdentity, outcome: CachedDisplayOutcome) {
         let mut guard = self
             .entries
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let changed = guard.get(&identity).map(String::as_str) != Some(version.as_str());
+        let changed = guard.get(&identity) != Some(&outcome);
         if guard.len() >= MAX_PERSISTED_DISPLAY_VERSIONS
             && !guard.contains_key(&identity)
             && let Some(oldest) = guard.keys().next().cloned()
         {
             guard.remove(&oldest);
         }
-        guard.insert(identity, version);
+        guard.insert(identity, outcome);
         if changed {
             self.persist_snapshot(&guard);
         }
     }
 
-    fn retain(&self, identities: &HashSet<DisplayFileIdentity>) {
+    fn retain(&self, identities: &HashSet<BinaryFileIdentity>) {
         let mut guard = self
             .entries
             .lock()
@@ -126,21 +145,6 @@ impl DisplayVersionCache {
             self.persist_snapshot(&guard);
         }
     }
-}
-
-fn display_file_identity(path: &Path) -> Option<DisplayFileIdentity> {
-    let metadata = fs::metadata(path).ok()?;
-    let modified_ms = metadata
-        .modified()
-        .ok()?
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis();
-    Some(DisplayFileIdentity {
-        canonical_path: path.canonicalize().ok()?,
-        byte_len: metadata.len(),
-        modified_ms,
-    })
 }
 
 pub fn discover_installed_harness_presence_with_overrides(
@@ -210,15 +214,15 @@ pub fn enrich_installed_harness_versions_each_with_sources(
 fn collect_harness_identities(
     harness: &InstalledHarness,
     is_override: bool,
-    identities: &mut HashSet<DisplayFileIdentity>,
+    identities: &mut HashSet<BinaryFileIdentity>,
 ) {
     if let Some(target) = known_harness_spec(harness.id)
         .and_then(|spec| probe_target_for_source(spec.executable, &harness.executable, is_override))
-        && let Some(id) = display_file_identity(&target)
+        && let Some(id) = read_binary_identity(&target)
     {
         identities.insert(id);
     }
-    if let Some(id) = display_file_identity(&harness.executable) {
+    if let Some(id) = read_binary_identity(&harness.executable) {
         identities.insert(id);
     }
 }
@@ -386,12 +390,9 @@ fn display_version(
     let target = spec.and_then(|spec| {
         probe_target_for_source(spec.executable, &harness.executable, is_override)
     });
-    let identity = target.as_deref().and_then(display_file_identity);
-    if let Some(version) = identity
-        .as_ref()
-        .and_then(|identity| cache.version(identity))
-    {
-        return Some(version);
+    let identity = target.as_deref().and_then(read_binary_identity);
+    if let Some(cached) = identity.as_ref().and_then(|id| cache.lookup(id)) {
+        return cached;
     }
     let version = spec.zip(target.as_deref()).and_then(|(spec, target)| {
         let output = run_version_command(target, spec.launch_env, ProbeLimits::PRODUCTION)?;
@@ -399,8 +400,12 @@ fn display_version(
             .or_else(|| parse_harness_display_version(spec.executable, &output.stderr))
             .map(|version| version.to_string())
     });
-    if let (Some(identity), Some(version)) = (identity, &version) {
-        cache.insert(identity, version.clone());
+    if let Some(identity) = identity {
+        let outcome = match &version {
+            Some(v) => CachedDisplayOutcome::Version(v.clone()),
+            None => CachedDisplayOutcome::FailedAt(now_epoch_ms()),
+        };
+        cache.insert_outcome(identity, outcome);
     }
     version
 }

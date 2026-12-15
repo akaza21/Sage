@@ -38,7 +38,6 @@ pub use self::slash_catalog::SlashCommandEntry;
 pub use self::voice::VoiceProgressDto;
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use sage_acp_core::DisplayVersionCache;
@@ -63,6 +62,7 @@ pub use passwords::{
     CredentialSource, ExternalCliStatus, ExternalVaultProvider, OriginCredential,
     exact_autofill_origin, probe_external_vault_clis,
 };
+pub use preferences::QuotaProbeQueue;
 pub use sage_core::artifacts::{
     ArtifactAnnotation, ArtifactKind, ArtifactRecord, ArtifactSummary, ArtifactVersionSummary,
     CreateAnnotationInput, CreateArtifactInput, UpdateArtifactInput,
@@ -143,7 +143,7 @@ pub(super) struct RuntimeInner {
     pub acp: AcpService,
     pub harnesses: HarnessCatalog,
     pub harness_version_cache: DisplayVersionCache,
-    pub quota_probe_in_flight: AtomicBool,
+    pub quota_probe_queue: Mutex<QuotaProbeQueue>,
     pub terminals: TerminalSessionPort,
     pub passwords: sage_browser::PasswordsState,
     pub vault_provider: Mutex<ExternalVaultProvider>,
@@ -221,6 +221,9 @@ impl BackendRuntime {
 
         let harness_version_cache =
             DisplayVersionCache::open_persisted(profile_dir.join("harness-versions.json"));
+        sage_acp_service::configure_antigravity_models_cache_path(
+            profile_dir.join("antigravity-models-cache.json"),
+        );
         let voice = Arc::new(voice::VoiceManager::new(&profile_dir, events.clone()));
         let inner = Arc::new(RuntimeInner {
             profile_dir,
@@ -230,7 +233,7 @@ impl BackendRuntime {
             acp,
             harnesses,
             harness_version_cache,
-            quota_probe_in_flight: AtomicBool::new(false),
+            quota_probe_queue: Mutex::new(QuotaProbeQueue::default()),
             terminals: TerminalSessionPort::desktop(),
             passwords,
             vault_provider,

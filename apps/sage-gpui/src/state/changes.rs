@@ -79,9 +79,19 @@ pub fn git_status_badge(
     git_status_badge_for_field(pick)
 }
 
+/// Chat-scoped completed file edit paired with the chronological 1-based turn number and turn id
+/// that produced it, shared by `chat_edited_files` and the merged Artifacts catalog (`AR1`, `Y2`).
+#[derive(Debug, Clone)]
+pub struct ChatEditedFile {
+    pub change: FileChange,
+    pub turn_num: usize,
+    pub turn_id: String,
+}
+
 /// Extracts file changes strictly written by `loaded`'s turns (never repo-wide).
 ///
-/// Single rule shared by Overview, the Changes lens, the title bar, and editor change lists (`Y2`):
+/// Single rule shared by Overview, the Changes lens, the title bar, editor change lists (`Y2`),
+/// and the merged Artifacts catalog (`AR1`):
 /// 1. A `FileChangeDiff` item is included only when `item.lifecycle == ItemLifecycle::Completed`
 ///    and `item.tool_state` is not `Pending` / `InProgress` / `WaitingForApproval` / `Declined` /
 ///    `Failed` (so Codex pending-approval and declined diffs are excluded, while a completed diff
@@ -95,12 +105,27 @@ pub fn git_status_badge(
 ///
 /// `loaded.page.turns` is ordered newest-first, so `last_turn_only` inspects `turns.first()`.
 pub fn chat_edited_files(
-    _project_id: &str,
+    project_id: &str,
     loaded: &LoadedChat,
     last_turn_only: bool,
     repo_changes: &[FileChange],
 ) -> Vec<FileChange> {
+    chat_edited_files_with_turns(project_id, loaded, last_turn_only, repo_changes)
+        .into_iter()
+        .map(|entry| entry.change)
+        .collect()
+}
+
+/// Same single rule as [`chat_edited_files`], retaining the newest chronological turn number and
+/// turn id that wrote each file so the Artifacts catalog can label `"Edited in turn N"` (`AR1`).
+pub fn chat_edited_files_with_turns(
+    _project_id: &str,
+    loaded: &LoadedChat,
+    last_turn_only: bool,
+    repo_changes: &[FileChange],
+) -> Vec<ChatEditedFile> {
     let turns = loaded.page.turns.as_slice();
+    let total_turns = turns.len();
     let slice = if last_turn_only {
         turns.first().map(std::slice::from_ref).unwrap_or(&[])
     } else {
@@ -108,7 +133,9 @@ pub fn chat_edited_files(
     };
     let mut seen: HashMap<(String, String), (usize, bool)> = HashMap::new();
     let mut out = Vec::new();
-    for turn in slice {
+    for (t_idx, turn) in slice.iter().enumerate() {
+        let turn_num = total_turns.saturating_sub(t_idx).max(1);
+        let turn_id = turn.id.as_str();
         let mut turn_diff_files: HashSet<(String, String)> = HashSet::new();
         for item in turn.items.as_slice() {
             let ItemContent::FileChangeDiff { changes, .. } = &item.content else {
@@ -149,6 +176,8 @@ pub fn chat_edited_files(
                     status,
                     ch.additions.map(u64::from),
                     ch.deletions.map(u64::from),
+                    turn_num,
+                    turn_id,
                     repo_changes,
                 );
             }
@@ -202,6 +231,8 @@ pub fn chat_edited_files(
                     status,
                     counts.0,
                     counts.1,
+                    turn_num,
+                    turn_id,
                     repo_changes,
                 );
             }
@@ -216,18 +247,20 @@ pub fn chat_edited_files(
 )]
 fn push_edited_file(
     seen: &mut HashMap<(String, String), (usize, bool)>,
-    out: &mut Vec<FileChange>,
+    out: &mut Vec<ChatEditedFile>,
     root_id: &str,
     rel: &str,
     fallback_status: &str,
     fallback_adds: Option<u64>,
     fallback_dels: Option<u64>,
+    turn_num: usize,
+    turn_id: &str,
     repo_changes: &[FileChange],
 ) {
     let key = (root_id.to_owned(), rel.to_owned());
     if let Some(&(idx, from_repo_counts)) = seen.get(&key) {
         if !from_repo_counts {
-            let entry = &mut out[idx];
+            let entry = &mut out[idx].change;
             if let Some(a) = fallback_adds {
                 entry.additions = Some(entry.additions.unwrap_or(0).saturating_add(a));
             }
@@ -238,33 +271,40 @@ fn push_edited_file(
         return;
     }
     let idx = out.len();
-    if let Some(existing) = repo_changes
+    let (change, has_repo_counts) = if let Some(existing) = repo_changes
         .iter()
         .find(|c| c.resource.root_id == root_id && c.resource.relative_path == rel)
     {
         let mut entry = existing.clone();
-        let has_repo_counts = entry.additions.is_some() || entry.deletions.is_some();
+        let has_repo = entry.additions.is_some() || entry.deletions.is_some();
         if entry.additions.is_none() {
             entry.additions = fallback_adds;
         }
         if entry.deletions.is_none() {
             entry.deletions = fallback_dels;
         }
-        out.push(entry);
-        seen.insert(key, (idx, has_repo_counts));
+        (entry, has_repo)
     } else {
-        out.push(FileChange {
-            resource: ResourceRef {
-                root_id: root_id.to_owned(),
-                relative_path: rel.to_owned(),
+        (
+            FileChange {
+                resource: ResourceRef {
+                    root_id: root_id.to_owned(),
+                    relative_path: rel.to_owned(),
+                },
+                original_resource: None,
+                index_status: "unchanged".into(),
+                worktree_status: fallback_status.into(),
+                additions: fallback_adds,
+                deletions: fallback_dels,
+                blob_hash: None,
             },
-            original_resource: None,
-            index_status: "unchanged".into(),
-            worktree_status: fallback_status.into(),
-            additions: fallback_adds,
-            deletions: fallback_dels,
-            blob_hash: None,
-        });
-        seen.insert(key, (idx, false));
-    }
+            false,
+        )
+    };
+    out.push(ChatEditedFile {
+        change,
+        turn_num,
+        turn_id: turn_id.to_owned(),
+    });
+    seen.insert(key, (idx, has_repo_counts));
 }

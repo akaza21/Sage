@@ -4,6 +4,7 @@ use std::{
     time::Duration,
 };
 
+pub(crate) mod binary_cache;
 pub(crate) mod candidates;
 pub(crate) mod claude;
 pub(crate) mod display_versions;
@@ -16,6 +17,10 @@ pub(crate) mod validation;
 pub(crate) mod version_probe;
 pub(crate) mod windows_claude;
 
+pub use binary_cache::{
+    BINARY_PROBE_FAILURE_BACKOFF_MS, BinaryFileIdentity, now_epoch_ms, read_binary_identity,
+    write_json_atomic,
+};
 pub use candidates::find_local_executable_in_path;
 pub use claude::cached_sha256_file;
 #[cfg(any(test, feature = "test-support"))]

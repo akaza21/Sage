@@ -162,6 +162,9 @@ impl WorkbenchState {
         }
         if let Some(hid) = hid
             && self.cached_models_for_harness(&hid).is_empty()
+            && !sage_acp_core::known_harness_spec(&hid)
+                .is_some_and(|spec| spec.usage_probe_on_demand_only)
+            && self.models_auto_attempted.insert(hid.clone())
         {
             self.request_harness_models_async(hid, cx);
         }

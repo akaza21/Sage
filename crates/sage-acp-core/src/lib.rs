@@ -152,16 +152,17 @@ pub use harness_discovery::version_probe::{
     StreamOutput, VersionCommandOutput, run_bounded_command, run_bounded_command_with_env,
 };
 pub use harness_discovery::{
-    ANTIGRAVITY_LAUNCH_ENV, DiscoveredPiLaunch, DiscoverySource, DisplayVersionCache,
-    HarnessExecutable, InstallLayout, InstalledHarness, KNOWN_HARNESS_SPECS, KnownHarnessSignIn,
-    KnownHarnessSpec, PATH_BYTES_MAX, PI_PACKAGE, PiLaunchDiscovery, ProbeLimits,
-    authentic_harness_file, authentic_npm_global_descendant, authentic_regular_file,
-    cached_sha256_file, claude_sdk_executable, clean_display_path,
-    discover_installed_harness_presence_with_overrides, discover_pi_launch_near,
-    discover_windows_claude_desktop_bundle, enrich_installed_harness_versions_each_with_sources,
-    find_local_executable_in_path, is_local_probe_root, known_harness_id_for_binding,
-    known_harness_spec, path_candidates_for_basename, revalidate_harness_version,
-    validate_override_file,
+    ANTIGRAVITY_LAUNCH_ENV, BINARY_PROBE_FAILURE_BACKOFF_MS, BinaryFileIdentity,
+    DiscoveredPiLaunch, DiscoverySource, DisplayVersionCache, HarnessExecutable, InstallLayout,
+    InstalledHarness, KNOWN_HARNESS_SPECS, KnownHarnessSignIn, KnownHarnessSpec, PATH_BYTES_MAX,
+    PI_PACKAGE, PiLaunchDiscovery, ProbeLimits, authentic_harness_file,
+    authentic_npm_global_descendant, authentic_regular_file, cached_sha256_file,
+    claude_sdk_executable, clean_display_path, discover_installed_harness_presence_with_overrides,
+    discover_pi_launch_near, discover_windows_claude_desktop_bundle,
+    enrich_installed_harness_versions_each_with_sources, find_local_executable_in_path,
+    is_local_probe_root, known_harness_id_for_binding, known_harness_spec, now_epoch_ms,
+    path_candidates_for_basename, read_binary_identity, revalidate_harness_version,
+    validate_override_file, write_json_atomic,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use harness_discovery::{discover_pi_launch, enrich_installed_harness_versions, sha256_file};

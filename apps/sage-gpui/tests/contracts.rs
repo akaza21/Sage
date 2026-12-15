@@ -2340,6 +2340,8 @@ fn harness_override_verification_and_custom_acp_contract() {
     let _vis_guard = VisibilityTestGuard::lock();
     let agy_usage_marker = bin_dir.join("agy-usage.marker");
     let agy_ver_marker = bin_dir.join("agy-version.marker");
+    let agy_models_marker = bin_dir.join("agy-models.marker");
+    let agy_fail_models_flag = bin_dir.join("agy-fail-models.flag");
     let agy_exe = bin_dir.join(if cfg!(windows) { "agy.exe" } else { "agy" });
     let write_agy_shim = |version: &str| {
         #[cfg(windows)]
@@ -2350,14 +2352,24 @@ fn harness_override_verification_and_custom_acp_contract() {
                  fn main() {{\n\
                    let args: Vec<String> = std::env::args().collect();\n\
                    let exe = std::env::current_exe().unwrap();\n\
-                   if args.get(1).map(String::as_str) == Some(\"--version\") {{\n\
-                     let mut f = std::fs::OpenOptions::new().create(true).append(true).open(exe.with_file_name(\"agy-version.marker\")).unwrap();\n\
-                     let _ = writeln!(f, \"ver\");\n\
-                     println!(\"agy {version}\");\n\
-                   }} else {{\n\
-                     let mut f = std::fs::OpenOptions::new().create(true).append(true).open(exe.with_file_name(\"agy-usage.marker\")).unwrap();\n\
-                     let _ = writeln!(f, \"hit\");\n\
-                     println!(\"{{{{}}}}\");\n\
+                   match args.get(1).map(String::as_str) {{\n\
+                     Some(\"--version\") => {{\n\
+                       let mut f = std::fs::OpenOptions::new().create(true).append(true).open(exe.with_file_name(\"agy-version.marker\")).unwrap();\n\
+                       let _ = writeln!(f, \"ver\");\n\
+                       if \"{version}\" == \"FAIL\" {{ std::process::exit(1); }}\n\
+                       println!(\"agy {version}\");\n\
+                     }}\n\
+                     Some(\"models\") => {{\n\
+                       let mut f = std::fs::OpenOptions::new().create(true).append(true).open(exe.with_file_name(\"agy-models.marker\")).unwrap();\n\
+                       let _ = writeln!(f, \"models\");\n\
+                       if exe.with_file_name(\"agy-fail-models.flag\").exists() {{ std::process::exit(1); }}\n\
+                       println!(\"gemini-4-neon\\tGemini 4 Neon\");\n\
+                     }}\n\
+                     _ => {{\n\
+                       let mut f = std::fs::OpenOptions::new().create(true).append(true).open(exe.with_file_name(\"agy-usage.marker\")).unwrap();\n\
+                       let _ = writeln!(f, \"hit\");\n\
+                       println!(\"{{{{}}}}\");\n\
+                     }}\n\
                    }}\n\
                  }}\n"
             );
@@ -2381,8 +2393,10 @@ fn harness_override_verification_and_custom_acp_contract() {
             fs::write(
                 &agy_exe,
                 format!(
-                    "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n  echo ver >> \"{}\"\n  echo \"agy {version}\"\n  exit 0\nfi\necho hit >> \"{}\"\necho '{{}}'\n",
+                    "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n  echo ver >> \"{}\"\n  [ \"{version}\" = \"FAIL\" ] && exit 1\n  echo \"agy {version}\"\n  exit 0\nfi\nif [ \"$1\" = \"models\" ]; then\n  echo models >> \"{}\"\n  [ -f \"{}\" ] && exit 1\n  printf 'gemini-4-neon\\tGemini 4 Neon\\n'\n  exit 0\nfi\necho hit >> \"{}\"\necho '{{}}'\n",
                     agy_ver_marker.display(),
+                    agy_models_marker.display(),
+                    agy_fail_models_flag.display(),
                     agy_usage_marker.display(),
                 ),
             )
@@ -2451,10 +2465,44 @@ fn harness_override_verification_and_custom_acp_contract() {
         "V5: changing binary length/mtime must re-probe --version once"
     );
 
+    // T5: failed --version persists a 1-hour negative cache so restarts don't re-spawn agy.
+    write_agy_shim("FAIL");
+    let fail_cache_path = profile.join("t5-fail-versions.json");
+    let fail_cold = sage_acp_core::DisplayVersionCache::open_persisted(fail_cache_path.clone());
+    let fail_r1 = sage_acp_core::enrich_installed_harness_versions_each_with_sources(
+        &present,
+        &fail_cold,
+        |_| {},
+    );
+    assert_eq!(fail_r1[0].0.version, None);
+    let fail_hits = fs::read_to_string(&agy_ver_marker)
+        .unwrap_or_default()
+        .lines()
+        .count();
+    let fail_warm = sage_acp_core::DisplayVersionCache::open_persisted(fail_cache_path);
+    let fail_r2 = sage_acp_core::enrich_installed_harness_versions_each_with_sources(
+        &present,
+        &fail_warm,
+        |_| {},
+    );
+    assert_eq!(fail_r2[0].0.version, None);
+    assert_eq!(
+        fs::read_to_string(&agy_ver_marker)
+            .unwrap_or_default()
+            .lines()
+            .count(),
+        fail_hits,
+        "T5: failed --version must stay negatively cached across restart with 0 extra launches"
+    );
+
+    // T5: agy models persists by binary identity, coalesces concurrent probes, and backs off failures.
+    write_agy_shim("1.5.230");
+    let models_cache_path = profile.join("t5-agy-models.json");
+    sage_acp_service::configure_antigravity_models_cache_path(models_cache_path.clone());
     rt.harnesses().apply_discovery_with_sources(vec![(
         sage_acp_core::InstalledHarness {
             id: "antigravity",
-            executable: agy_exe,
+            executable: agy_exe.clone(),
             version: Some("1.5.230".to_owned()),
         },
         sage_acp_core::DiscoverySource::Override,
@@ -2464,8 +2512,89 @@ fn harness_override_verification_and_custom_acp_contract() {
             .binding_registry()
             .for_harness("antigravity")
             .is_some_and(|r| r.admission_available()),
-        "W4/V5: admitted agy shim must be available before driving quota probe"
+        "W4/V5: admitted agy shim must be available before driving quota/models probe"
     );
+    let (m1, m2) = std::thread::scope(|s| {
+        let h1 = s.spawn(|| rt.models_for_harness("antigravity"));
+        let h2 = s.spawn(|| rt.models_for_harness("antigravity"));
+        (h1.join().unwrap(), h2.join().unwrap())
+    });
+    assert!(m1.iter().any(|m| m.id == "gemini-4-neon") && m2.len() == m1.len());
+    assert_eq!(
+        fs::read_to_string(&agy_models_marker)
+            .unwrap_or_default()
+            .lines()
+            .count(),
+        1,
+        "T5: concurrent agy models calls must coalesce to 1 subprocess"
+    );
+    // Simulate restart by reloading cache from disk -> 0 new agy models launches.
+    sage_acp_service::configure_antigravity_models_cache_path(profile.join("other-empty.json"));
+    sage_acp_service::configure_antigravity_models_cache_path(models_cache_path.clone());
+    assert!(
+        rt.models_for_harness("antigravity")
+            .iter()
+            .any(|m| m.id == "gemini-4-neon")
+    );
+    assert_eq!(
+        fs::read_to_string(&agy_models_marker)
+            .unwrap_or_default()
+            .lines()
+            .count(),
+        1,
+        "T5: warm restart must serve persisted agy models with 0 launches"
+    );
+    // Binary upgrade + failure -> probes once on new identity, persists 1-hour failure backoff.
+    fs::write(&agy_fail_models_flag, "1").unwrap();
+    write_agy_shim("1.5.2400");
+    rt.harnesses().apply_discovery_with_sources(vec![(
+        sage_acp_core::InstalledHarness {
+            id: "antigravity",
+            executable: agy_exe,
+            version: Some("1.5.2400".to_owned()),
+        },
+        sage_acp_core::DiscoverySource::Override,
+    )]);
+    assert!(rt.models_for_harness("antigravity").is_empty());
+    assert_eq!(
+        fs::read_to_string(&agy_models_marker)
+            .unwrap_or_default()
+            .lines()
+            .count(),
+        2
+    );
+    sage_acp_service::configure_antigravity_models_cache_path(profile.join("other-empty2.json"));
+    sage_acp_service::configure_antigravity_models_cache_path(models_cache_path);
+    assert!(rt.models_for_harness("antigravity").is_empty());
+    assert_eq!(
+        fs::read_to_string(&agy_models_marker)
+            .unwrap_or_default()
+            .lines()
+            .count(),
+        2,
+        "T5: failed agy models must persist backoff across restart with 0 extra launches"
+    );
+
+    // T4: QuotaProbeQueue never drops OnDemand arriving while Background is in flight.
+    let mut qq = sage_gpui::runtime::QuotaProbeQueue::default();
+    assert_eq!(
+        qq.enqueue(sage_acp_service::QuotaProbeTrigger::Background),
+        Some(sage_acp_service::QuotaProbeTrigger::Background)
+    );
+    let agy_od = sage_acp_service::QuotaProbeTrigger::OnDemand {
+        harness_id: "antigravity".into(),
+    };
+    assert_eq!(qq.enqueue(agy_od.clone()), None);
+    assert_eq!(
+        qq.enqueue(sage_acp_service::QuotaProbeTrigger::Background),
+        None
+    );
+    assert_eq!(
+        qq.finish_and_take_next(),
+        Some(agy_od),
+        "T4: OnDemand queued during in-flight Background must run next (never dropped or downgraded)"
+    );
+    assert_eq!(qq.finish_and_take_next(), None);
     rt.acp()
         .probe_provider_quotas_with_trigger(&sage_acp_service::QuotaProbeTrigger::Background)
         .expect("bg probe");

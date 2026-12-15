@@ -84,6 +84,7 @@ impl BackendRuntime {
         std::thread::Builder::new()
             .name("sage-harness-refresh".into())
             .spawn(move || {
+                rt.inner.harness_version_cache.clear();
                 rt.inner.harnesses.invalidate_probe_caches();
                 rt.rediscover_harnesses_blocking();
                 rt.emit(BackendEvent::Toast {

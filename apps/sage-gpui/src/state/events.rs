@@ -281,7 +281,15 @@ impl WorkbenchState {
                 if let Some(hid) = self.selected_harness_id.clone()
                     && self.cached_models_for_harness(&hid).is_empty()
                 {
-                    self.request_harness_models_async(hid, cx);
+                    let known = self.runtime.known_models_for_harness(&hid);
+                    if !known.is_empty() {
+                        self.apply_probed_models_for_harness(hid, known);
+                    } else if !sage_acp_core::known_harness_spec(&hid)
+                        .is_some_and(|spec| spec.usage_probe_on_demand_only)
+                        && self.models_auto_attempted.insert(hid.clone())
+                    {
+                        self.request_harness_models_async(hid, cx);
+                    }
                 }
             }
             BackendEvent::HarnessModelsReady { harness_id, models } => {

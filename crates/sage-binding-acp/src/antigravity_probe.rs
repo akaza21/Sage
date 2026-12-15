@@ -1,5 +1,6 @@
 use std::{
     ffi::OsString,
+    fs,
     io::Read,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -9,8 +10,12 @@ use std::{
 };
 
 use sage_domain::harness::ModelOption;
+use serde::{Deserialize, Serialize};
 
-use sage_acp_core::{cache_entry, lock};
+use sage_acp_core::{
+    BINARY_PROBE_FAILURE_BACKOFF_MS, BinaryFileIdentity, lock, now_epoch_ms, read_binary_identity,
+    write_json_atomic,
+};
 #[cfg(unix)]
 use sage_process::process_group::ProcessGroup;
 #[cfg(windows)]
@@ -27,32 +32,104 @@ const PROBE_REAP_TIMEOUT: Duration = Duration::from_millis(250);
 const PROBE_POLL_INTERVAL: Duration = Duration::from_millis(5);
 const PROBE_OUTPUT_BYTES_MAX: usize = 64 * 1024;
 pub(super) const MAX_CACHED_BINDINGS: usize = 8;
-pub(super) const RETRY_AFTER: Duration = Duration::from_secs(10);
 
-enum Probed {
-    Models(Vec<ModelOption>),
-    Failed(Instant, bool),
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct PersistedModelsEntry {
+    #[serde(flatten)]
+    id: BinaryFileIdentity,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    models: Option<Vec<ModelOption>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    failed_at_ms: Option<u64>,
+    #[serde(default)]
+    was_started: bool,
 }
 
-static PROBED: Mutex<Vec<([u8; 32], Probed)>> = Mutex::new(Vec::new());
+#[derive(Default)]
+struct ModelsCacheState {
+    persist_path: Option<PathBuf>,
+    loaded: bool,
+    entries: Vec<PersistedModelsEntry>,
+}
+
+static PROBED: Mutex<ModelsCacheState> = Mutex::new(ModelsCacheState {
+    persist_path: None,
+    loaded: false,
+    entries: Vec::new(),
+});
 static PROBING: Mutex<()> = Mutex::new(());
 
-pub(crate) fn invalidate_models_cache(digest: [u8; 32]) {
-    lock(&PROBED).retain(|(key, _)| *key != digest);
+fn ensure_loaded(state: &mut ModelsCacheState) {
+    if state.loaded {
+        return;
+    }
+    state.loaded = true;
+    let Some(path) = state.persist_path.as_ref() else {
+        return;
+    };
+    if let Ok(raw) = fs::read_to_string(path)
+        && let Ok(list) = serde_json::from_str::<Vec<PersistedModelsEntry>>(&raw)
+    {
+        state.entries = list.into_iter().take(MAX_CACHED_BINDINGS).collect();
+    }
+}
+
+fn persist_cache(state: &ModelsCacheState) {
+    let Some(path) = state.persist_path.as_ref() else {
+        return;
+    };
+    if let Ok(json) = serde_json::to_string(
+        &state
+            .entries
+            .iter()
+            .take(MAX_CACHED_BINDINGS)
+            .collect::<Vec<_>>(),
+    ) {
+        write_json_atomic(path, &json);
+    }
+}
+
+/// Configures the persisted binary-identity cache path for `agy models` (`T5`).
+pub fn configure_antigravity_models_cache_path(path: PathBuf) {
+    let mut state = lock(&PROBED);
+    if state.persist_path.as_ref() != Some(&path) {
+        state.persist_path = Some(path);
+        state.loaded = false;
+        state.entries.clear();
+    }
+}
+
+pub(crate) fn invalidate_models_cache(_digest: [u8; 32]) {
+    let mut state = lock(&PROBED);
+    state.loaded = true;
+    if !state.entries.is_empty() {
+        state.entries.clear();
+        persist_cache(&state);
+    }
+}
+
+fn lookup_cached(id: &BinaryFileIdentity) -> Option<Option<Vec<ModelOption>>> {
+    let mut state = lock(&PROBED);
+    ensure_loaded(&mut state);
+    let entry = state.entries.iter().find(|e| &e.id == id)?;
+    if let Some(models) = entry.models.as_ref() {
+        return Some(Some(models.clone()));
+    }
+    if let Some(at) = entry.failed_at_ms
+        && now_epoch_ms().saturating_sub(at) < BINARY_PROBE_FAILURE_BACKOFF_MS
+    {
+        return Some(None);
+    }
+    None
 }
 
 pub(crate) fn models(binding: &AdmittedStandardAcpBinding) -> Option<Vec<ModelOption>> {
-    let digest = binding.binding_digest();
-    let ready = || match lock(&PROBED).iter().find(|(key, _)| *key == digest) {
-        Some((_, Probed::Models(models))) => Some(Some(models.clone())),
-        Some((_, Probed::Failed(at, _))) if at.elapsed() < RETRY_AFTER => Some(None),
-        _ => None,
-    };
-    if let Some(known) = ready() {
+    let id = read_binary_identity(&binding.candidate().runtime.path)?;
+    if let Some(known) = lookup_cached(&id) {
         return known;
     }
     let _probing = lock(&PROBING);
-    if let Some(known) = ready() {
+    if let Some(known) = lookup_cached(&id) {
         return known;
     }
     if binding.revalidate().is_err() {
@@ -70,32 +147,39 @@ pub(crate) fn models(binding: &AdmittedStandardAcpBinding) -> Option<Vec<ModelOp
         .flatten()
         .map(|bytes| parse_models_output(&bytes))
         .filter(|list| !list.is_empty());
-    cache_entry(
-        &PROBED,
-        MAX_CACHED_BINDINGS,
-        digest,
-        probed.clone().map_or_else(
-            || Probed::Failed(Instant::now(), was_started),
-            Probed::Models,
-        ),
-    );
+    let entry = PersistedModelsEntry {
+        id: id.clone(),
+        models: probed.clone(),
+        failed_at_ms: probed.is_none().then(now_epoch_ms),
+        was_started,
+    };
+    let mut state = lock(&PROBED);
+    ensure_loaded(&mut state);
+    state.entries.retain(|e| e.id != id);
+    if state.entries.len() >= MAX_CACHED_BINDINGS {
+        state.entries.remove(0);
+    }
+    state.entries.push(entry);
+    persist_cache(&state);
     probed
 }
 
 pub(crate) fn known_models(binding: &AdmittedStandardAcpBinding) -> Option<Vec<ModelOption>> {
-    let digest = binding.binding_digest();
-    match lock(&PROBED).iter().find(|(key, _)| *key == digest) {
-        Some((_, Probed::Models(models))) => Some(models.clone()),
-        _ => None,
-    }
+    let id = read_binary_identity(&binding.candidate().runtime.path)?;
+    lookup_cached(&id).flatten()
 }
 
 pub(crate) fn listing_failed(binding: &AdmittedStandardAcpBinding) -> bool {
-    let digest = binding.binding_digest();
-    matches!(
-        lock(&PROBED).iter().find(|(key, _)| *key == digest),
-        Some((_, Probed::Failed(_, true)))
-    )
+    let Some(id) = read_binary_identity(&binding.candidate().runtime.path) else {
+        return false;
+    };
+    let mut state = lock(&PROBED);
+    ensure_loaded(&mut state);
+    state
+        .entries
+        .iter()
+        .find(|e| e.id == id)
+        .is_some_and(|e| e.models.is_none() && e.was_started)
 }
 
 pub fn binding_environment(

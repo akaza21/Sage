@@ -50,6 +50,7 @@ pub use ipc::{
     validate_session_intent, validate_steer_intent,
 };
 pub use prompt_mentions::{MentionRoot, mention_tokens, resolve as resolve_mentions};
+pub use sage_binding_acp::configure_antigravity_models_cache_path;
 #[cfg(any(test, feature = "test-support"))]
 pub use service::PreparedActivationProbe;
 pub use service::background_terminals::{
