@@ -35,6 +35,23 @@ pub fn compute_scroll_offset_after_top_change(
     (prev_offset_y - delta).clamp(-new_max_y.max(0.0), 0.0)
 }
 
+/// Applies top-prepend / top-evict height compensation while preserving any in-flight user
+/// wheel delta that arrived between queueing the restore and the post-layout frame (`V1`).
+fn compensated_top_change_offset(
+    prev_max_y: f32,
+    new_max_y: f32,
+    prev_offset_y: f32,
+    cur_y: f32,
+) -> f32 {
+    let expected_before_delta = prev_offset_y.clamp(-new_max_y.max(0.0), 0.0);
+    let in_flight_user_delta = cur_y - expected_before_delta;
+    compute_scroll_offset_after_top_change(
+        prev_max_y,
+        new_max_y,
+        prev_offset_y + in_flight_user_delta,
+    )
+}
+
 /// Returns true when live chat activity (a newly sent prompt or newly started streaming turn)
 /// should re-attach the transcript to the live newest page (`S-85`).
 pub fn should_reattach_live_for_activity(
@@ -348,10 +365,12 @@ impl EarlierTurnsState {
                 } => {
                     let new_max_y = f32::from(handle.max_offset().y).abs();
                     if (new_max_y - prev_max_y).abs() > 0.5 {
-                        let next_y = compute_scroll_offset_after_top_change(
+                        let cur_y = f32::from(handle.offset().y);
+                        let next_y = compensated_top_change_offset(
                             prev_max_y,
                             new_max_y,
                             prev_offset_y,
+                            cur_y,
                         );
                         super::scroll_owner::TranscriptScrollOwner::apply_offset(
                             scope,
@@ -389,10 +408,12 @@ impl EarlierTurnsState {
                 } => {
                     let new_max_y = f32::from(handle.max_offset().y).abs();
                     if (new_max_y - prev_max_y).abs() > 0.5 {
-                        let next_y = compute_scroll_offset_after_top_change(
+                        let cur_y = f32::from(handle.offset().y);
+                        let next_y = compensated_top_change_offset(
                             prev_max_y,
                             new_max_y,
                             prev_offset_y,
+                            cur_y,
                         );
                         super::scroll_owner::TranscriptScrollOwner::apply_offset(
                             scope,

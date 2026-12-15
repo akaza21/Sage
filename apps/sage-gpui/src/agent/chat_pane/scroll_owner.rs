@@ -55,7 +55,9 @@ impl TranscriptScrollOwner {
         cx.global_mut::<Self>().scopes.entry(scope).or_default()
     }
 
-    /// Records active user wheel/trackpad scrolling so competing programmatic writers yield (`S1`).
+    /// Records active vertical user wheel/trackpad scrolling so competing programmatic writers
+    /// yield (`S1`). Pure horizontal gestures (`dy == 0`, e.g. Shift+wheel over wide diagrams)
+    /// do not stamp vertical scroll lock.
     pub(super) fn note_user_scroll(scope: SelectionScope, ev: &ScrollEvent, cx: &mut App) {
         let dy = match ev.delta {
             ScrollDelta::Lines(pt) => pt.y,
@@ -66,13 +68,11 @@ impl TranscriptScrollOwner {
         } else if dy > 0.01 {
             ScrollDirection::Up
         } else {
-            ScrollDirection::None
+            return;
         };
         let st = Self::entry(scope, cx);
         st.last_user_scroll_at = Some(Instant::now());
-        if dir != ScrollDirection::None {
-            st.last_user_scroll_dir = dir;
-        }
+        st.last_user_scroll_dir = dir;
         st.find_reveal_armed = false;
     }
 
@@ -126,17 +126,10 @@ impl TranscriptScrollOwner {
                     t < started_at || now.saturating_duration_since(t) >= USER_SCROLL_LOCK
                 })
             }
-            ScrollWriteKind::WindowingCompensate => {
-                if !user_active {
-                    true
-                } else {
-                    match st.last_user_scroll_dir {
-                        ScrollDirection::Down => next_y <= cur_y + 0.5,
-                        ScrollDirection::Up => next_y >= cur_y - 0.5,
-                        ScrollDirection::None => false,
-                    }
-                }
-            }
+            // Windowing compensation keeps the same content visually anchored when turns are
+            // prepended or evicted above the viewport; it must always apply even during active
+            // user scrolling (which is what triggers pagination).
+            ScrollWriteKind::WindowingCompensate => true,
             ScrollWriteKind::FollowBottom => {
                 !(user_active && st.last_user_scroll_dir == ScrollDirection::Up)
             }

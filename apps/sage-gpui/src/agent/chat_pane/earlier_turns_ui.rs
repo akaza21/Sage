@@ -158,9 +158,11 @@ pub(super) fn render_jump_to_latest_row(
                 .child(format!("{err} · Retry")),
         );
     }
+    let jump_dbg = format!("jump-latest-{slot_tag}");
     row.child(
         h_flex()
-            .id(SharedString::from(format!("jump-latest-{slot_tag}")))
+            .id(SharedString::from(jump_dbg.clone()))
+            .debug_selector(move || jump_dbg.clone())
             .h(px(28.0))
             .px(px(12.0))
             .gap(px(6.0))

@@ -204,35 +204,39 @@ pub(super) fn render_loaded_chat_body(
             let turn_harness_id = turn_harness.map(|h| h.id.as_str());
             let turn_harness_brand = turn_harness.and_then(|h| h.brand).or(harness_brand);
             let turn_harness_name = turn_harness.map(|h| h.name.as_str());
+            let turn_dbg_id = proj.id.as_str().to_owned();
             scroll_child_count += 1;
-            scroll = scroll.child(centered_turn_slot(render_turn(
-                pane_ref,
-                vm,
-                proj,
-                &TurnRenderCtx {
-                    chat_id,
-                    harness_id: turn_harness_id,
-                    harness_brand: turn_harness_brand,
-                    harness_display_name: turn_harness_name,
-                    chat_running,
-                    is_latest_turn: from_newest_page
-                        && display_idx + 1 == total_turns
-                        && pending_send.is_none(),
-                    read_only: false,
-                    base_item_idx,
-                    active_find,
-                    find_query,
-                    shimmer_phase: props.shimmer_phase,
-                    transcript_display: state_snap.transcript_display,
-                    viewed_images,
-                    resolved_images,
-                    resolved_attachments,
-                    resolved_attachment_names,
-                    turn_items: proj.items.as_slice(),
-                },
-                palette,
-                pane,
-            )));
+            scroll = scroll.child(
+                centered_turn_slot(render_turn(
+                    pane_ref,
+                    vm,
+                    proj,
+                    &TurnRenderCtx {
+                        chat_id,
+                        harness_id: turn_harness_id,
+                        harness_brand: turn_harness_brand,
+                        harness_display_name: turn_harness_name,
+                        chat_running,
+                        is_latest_turn: from_newest_page
+                            && display_idx + 1 == total_turns
+                            && pending_send.is_none(),
+                        read_only: false,
+                        base_item_idx,
+                        active_find,
+                        find_query,
+                        shimmer_phase: props.shimmer_phase,
+                        transcript_display: state_snap.transcript_display,
+                        viewed_images,
+                        resolved_images,
+                        resolved_attachments,
+                        resolved_attachment_names,
+                        turn_items: proj.items.as_slice(),
+                    },
+                    palette,
+                    pane,
+                ))
+                .debug_selector(move || format!("turn-row-{turn_dbg_id}")),
+            );
             base_item_idx += proj.items.as_slice().len();
         }
         if pane_ref.earlier_turns.has_newer_unloaded() {

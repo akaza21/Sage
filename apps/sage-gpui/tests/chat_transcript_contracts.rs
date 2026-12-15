@@ -1398,9 +1398,10 @@ fn s1_wheel_down_over_diagrams_with_changing_heights_never_jumps_back_up(
     let tid = SageTurnId::parse(Uuid::new_v4().to_string()).unwrap();
     let sid = SageAgentSessionId::parse(Uuid::new_v4().to_string()).unwrap();
     let item_id = SageItemId::parse(Uuid::new_v4().to_string()).unwrap();
+    let uniq = Uuid::new_v4();
     let para = "Architectural flow detail spanning several wrapped sentences so scrolling traverses real multi-line prose around embedded diagrams. ".repeat(5);
     let diagram_md = format!(
-        "## Intro\n\n{para}\n\n{para}\n\n```mermaid\nflowchart TD\n  A[Prompt] --> B[Router]\n  B --> C[Store]\n  C --> D[Projection]\n  D --> E[Render]\n```\n\n## Stage Two\n\n{para}\n\n{para}\n\n```mermaid\nsequenceDiagram\n  participant User\n  participant Pane\n  participant Store\n  participant Harness\n  User->>Pane: Submit\n  Pane->>Store: Persist\n  Store->>Harness: Dispatch\n  Harness-->>Pane: Stream\n```\n\n## Stage Three\n\n{para}\n\n{para}\n\n```mermaid\nflowchart TD\n  P[Event] --> Q[Reducer]\n  Q --> R[Layout]\n  R --> S[Paint]\n```\n\n## Tail\n\n{para}\n\n{para}\n\n{para}\n"
+        "## Intro\n\n{para}\n\n{para}\n\n```mermaid\nflowchart TD\n  A[Prompt {uniq}] --> B[Router]\n  B --> C[Store]\n  C --> D[Projection]\n  D --> E[Render]\n```\n\n## Stage Two\n\n{para}\n\n{para}\n\n```mermaid\nsequenceDiagram\n  participant User\n  participant Pane\n  participant Store\n  participant Harness\n  User->>Pane: Submit {uniq}\n  Pane->>Store: Persist\n  Store->>Harness: Dispatch\n  Harness-->>Pane: Stream\n```\n\n## Stage Three\n\n{para}\n\n{para}\n\n```mermaid\nflowchart TD\n  P[Event {uniq}] --> Q[Reducer]\n  Q --> R[Layout]\n  R --> S[Paint]\n```\n\n## Tail\n\n{para}\n\n{para}\n\n{para}\n"
     );
     page.turns = BoundedVec::new(
         "turns",
@@ -1477,16 +1478,21 @@ fn s1_wheel_down_over_diagrams_with_changing_heights_never_jumps_back_up(
     let (_host, vcx) = cx.add_window_view(move |w, cx| {
         S1Host(cx.new(|cx| sage_gpui::shell::WorkbenchView::new(st_win, w, cx)))
     });
+    let draw_one = |vcx: &mut gpui::VisualTestContext| {
+        vcx.update(|w, cx| {
+            w.simulate_next_frame(cx);
+            w.draw(cx).clear(cx);
+        });
+    };
     let draw_step = |vcx: &mut gpui::VisualTestContext| {
         for _ in 0..3 {
-            vcx.update(|w, cx| {
-                w.simulate_next_frame(cx);
-                w.draw(cx).clear(cx);
-            });
+            draw_one(vcx);
             vcx.run_until_parked();
         }
     };
-    draw_step(vcx);
+    // Initial single frame without draining background tasks so diagrams start Pending and
+    // settle into full rasterized heights mid-scroll rather than before scrolling begins.
+    draw_one(vcx);
 
     let scope = SelectionScope::ChatPane(ChatScopeSlot::Primary);
     let top_seg_y = |vcx: &gpui::VisualTestContext| {
@@ -1501,8 +1507,9 @@ fn s1_wheel_down_over_diagrams_with_changing_heights_never_jumps_back_up(
         })
     };
 
-    // Start at the top of the transcript, then wheel down step by step while diagrams finish
-    // rasterizing (changing heights) and a stray TextView::reveal_range fires with Find closed.
+    // Start at the top of the transcript without draining rasters, then wheel down step by step
+    // while diagrams finish rasterizing (changing heights) and rapid double-wheel frames exercise
+    // the real resize-anchor ProbeLine reveal path (no synthetic reveal_range injection).
     vcx.simulate_event(gpui::ScrollEvent {
         position: gpui::point(px(450.0), px(280.0)),
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(40_000.0))),
@@ -1510,7 +1517,7 @@ fn s1_wheel_down_over_diagrams_with_changing_heights_never_jumps_back_up(
         touch_phase: gpui::TouchPhase::Moved,
         ..Default::default()
     });
-    draw_step(vcx);
+    draw_one(vcx);
     let start_top = top_seg_y(vcx);
     let mut prev_top = start_top;
 
@@ -1522,19 +1529,22 @@ fn s1_wheel_down_over_diagrams_with_changing_heights_never_jumps_back_up(
             touch_phase: gpui::TouchPhase::Moved,
             ..Default::default()
         });
-        if step == 4 {
-            // Simulate a stray TextView::on_reveal callback while Find is closed (ProbeLine race).
-            let tv0 = vcx.read(|cx| {
-                sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx)
-                    [0]
-                .1
-                .clone()
-            });
-            tv0.update(vcx, |s, cx| {
-                let _ = s.reveal_range(0..5, cx);
+        if step == 3 {
+            // Two wheel events inside one frame trigger two real ProbeLine reveals on the next
+            // paint pass (the production race where the second reveal fell through to Find reveal).
+            vcx.simulate_event(gpui::ScrollEvent {
+                position: gpui::point(px(450.0), px(280.0)),
+                delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-60.0))),
+                modifiers: gpui::Modifiers::none(),
+                touch_phase: gpui::TouchPhase::Moved,
+                ..Default::default()
             });
         }
-        draw_step(vcx);
+        if step < 2 {
+            draw_one(vcx);
+        } else {
+            draw_step(vcx);
+        }
         let cur_top = top_seg_y(vcx);
         assert!(
             cur_top <= prev_top + 1.0,
@@ -1545,6 +1555,338 @@ fn s1_wheel_down_over_diagrams_with_changing_heights_never_jumps_back_up(
     assert!(
         prev_top < start_top - 400.0,
         "S1: 10 wheel-down steps must advance monotonically down (start={start_top}, end={prev_top})"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn v1_wheel_up_prepend_and_wheel_down_evict_preserve_visual_anchor(cx: &mut TestAppContext) {
+    use gpui::{IntoElement, ParentElement as _, Styled as _};
+    use sage_acp_core::Prompt;
+    use sage_acp_protocol::contract::{
+        ClientIntentId, EntityRevision, ProjectGeneration, ProjectionRevision, RuntimeEpoch,
+        SafeText, SageChatId, SageProjectId,
+    };
+    use sage_acp_protocol::intent::{BindingId, CapabilitySnapshotV1, ExternalId};
+    use sage_acp_protocol::lifecycle::{DeliveryState, TurnState};
+    use sage_acp_store::{
+        AcpStore as _, ActivateSessionCommand, CompleteActivationCommand, DatabaseAcpStore,
+        PrepareTurnCommand, SendObservation, StartSessionCommand, StoreMutation,
+        StoreMutationResult, TurnMutationCommand, open_migrated_database,
+    };
+    use sage_gpui::state::LoadedChat;
+    use sage_ui_model::ChatViewModelCache;
+    use uuid::Uuid;
+
+    let base = std::env::temp_dir().join(format!("sage-v1-win-{}", Uuid::new_v4()));
+    let (profile, repo) = (base.join("profile"), base.join("repo"));
+    std::fs::create_dir_all(&profile).unwrap();
+    std::fs::create_dir_all(&repo).unwrap();
+    let rt = BackendRuntime::open_in(profile.clone()).unwrap();
+    let proj = rt.create_project(&repo).unwrap().project.unwrap();
+    let cid = rt.create_chat(&proj.id).unwrap();
+
+    // Seed 150 real completed turns (8 SQLite pages of 20 turns > MAX_EARLIER_WINDOW_PAGES=6)
+    // so wheeling UP triggers top-prepend + newer-page trim, and wheeling DOWN triggers top-evict.
+    let db = open_migrated_database(
+        &profile.join("sage.db"),
+        sage_db::database::DatabaseOptions {
+            reader_busy_timeout: std::time::Duration::from_millis(500),
+            storage_limits: sage_db::physical_storage::StorageLimits::production(),
+        },
+    )
+    .unwrap();
+    let mut store = DatabaseAcpStore::new(db);
+    let project_id = SageProjectId::parse(&proj.id).unwrap();
+    let chat_id = SageChatId::parse(&cid).unwrap();
+    let hex64 = "a".repeat(64);
+    let runtime_epoch = RuntimeEpoch::new(1).unwrap();
+    let mut proj_rev = ProjectionRevision::new(0).unwrap();
+    let caps: CapabilitySnapshotV1 = serde_json::from_str(
+        r#"{"schemaVersion":1,"protocolVersion":"1","newSession":true,"resumeSession":true,"loadSession":false,"closeSession":false,"prompt":true,"cancel":true,"activeTurnSteer":false,"childConversationProjection":true,"childTranscriptRead":true,"collaborationEventProjection":true,"multiRootExtensionSchemaId":null,"modelCount":1,"configCount":0}"#,
+    )
+    .unwrap();
+
+    let start_commit = store
+        .commit(&[StoreMutation::StartSession(StartSessionCommand {
+            project_id: project_id.clone(),
+            chat_id: chat_id.clone(),
+            expected_projection_revision: proj_rev,
+            client_intent_id: ClientIntentId::new(),
+            binding_id: BindingId::new("b", "codex-app-server").unwrap(),
+            binding_digest: hex64.clone(),
+            harness_version: Some(SafeText::new("v", "1.0.0").unwrap()),
+            model_id: None,
+            now_millis: 10,
+        })])
+        .unwrap();
+    proj_rev = start_commit.projection_revision;
+    let session_id = match &start_commit.results[0] {
+        StoreMutationResult::Session(s) => s.session_id.clone(),
+        other => panic!("unexpected start result: {other:?}"),
+    };
+    let _act_commit = store
+        .commit(&[StoreMutation::ActivateSession(ActivateSessionCommand {
+            project_id: project_id.clone(),
+            chat_id: chat_id.clone(),
+            expected_projection_revision: proj_rev,
+            client_intent_id: ClientIntentId::new(),
+            session_id: session_id.clone(),
+            runtime_epoch,
+            artifact_digest: hex64.clone(),
+            now_millis: 11,
+        })])
+        .unwrap();
+    let comp_commit = store
+        .commit(&[StoreMutation::CompleteActivation(
+            CompleteActivationCommand {
+                project_id: project_id.clone(),
+                chat_id: chat_id.clone(),
+                session_id: session_id.clone(),
+                runtime_epoch,
+                external_session_id: ExternalId::new("ext", "ext-v1").unwrap(),
+                binding_digest: hex64.clone(),
+                artifact_digest: hex64,
+                capabilities_json: serde_json::to_string(&caps).unwrap(),
+                now_millis: 12,
+            },
+        )])
+        .unwrap();
+    proj_rev = comp_commit.projection_revision;
+
+    let mut turn_ids: Vec<String> = Vec::with_capacity(150);
+    for idx in 1..=150_i64 {
+        let prompt = Prompt::new(
+            "prompt",
+            format!(
+                "Turn {idx:03}: real history message for scrolling continuity verification across paginated SQLite pages."
+            ),
+        )
+        .unwrap();
+        let prep = store
+            .commit(&[StoreMutation::PrepareTurn(PrepareTurnCommand {
+                project_id: project_id.clone(),
+                project_generation: ProjectGeneration::new(1).unwrap(),
+                chat_id: chat_id.clone(),
+                session_id: session_id.clone(),
+                runtime_epoch,
+                expected_projection_revision: proj_rev,
+                client_intent_id: ClientIntentId::new(),
+                prompt,
+                now_millis: 100 + idx * 10,
+            })])
+            .unwrap();
+        let prepared = match &prep.results[0] {
+            StoreMutationResult::Prepared(p) => p.clone(),
+            other => panic!("unexpected prepare result: {other:?}"),
+        };
+        turn_ids.push(prepared.turn_id.as_str().to_owned());
+        let mk_cmd = |rev: u64, ts: i64| TurnMutationCommand {
+            project_id: project_id.clone(),
+            chat_id: chat_id.clone(),
+            session_id: session_id.clone(),
+            runtime_epoch,
+            turn_id: prepared.turn_id.clone(),
+            expected_revision: EntityRevision::new(rev).unwrap(),
+            now_millis: ts,
+        };
+        let rev = prepared.turn_revision.get();
+        store
+            .commit(&[StoreMutation::BeginSend(mk_cmd(rev, 101 + idx * 10))])
+            .unwrap();
+        store
+            .commit(&[StoreMutation::ObserveSend {
+                command: mk_cmd(rev + 1, 102 + idx * 10),
+                observation: SendObservation::Correlated,
+                terminal_reason: None,
+            }])
+            .unwrap();
+        let done = store
+            .commit(&[StoreMutation::TurnTerminal {
+                command: mk_cmd(rev + 2, 105 + idx * 10),
+                terminal: TurnState::Completed,
+                delivery: DeliveryState::Correlated,
+            }])
+            .unwrap();
+        proj_rev = done.projection_revision;
+    }
+
+    let page = rt.load_chat_page(&proj.id, &cid).unwrap();
+    assert!(
+        page.next_cursor.is_some(),
+        "V1: seeded 150-turn chat must paginate with next_cursor"
+    );
+    let page1_len = page.turns.as_slice().len();
+    assert!(page1_len >= 5, "V1: page 1 has turns");
+    let page1_oldest_turn_id = page.turns.as_slice()[page1_len - 1].id.as_str().to_owned();
+    let page1_anchor_turn_id = page.turns.as_slice()[page1_len - 4].id.as_str().to_owned();
+    let page2_turn_id = turn_ids[turn_ids.len() - page1_len - 1].clone();
+    let mut cache = ChatViewModelCache::new();
+    let view = cache.apply_page(&page).clone();
+    cx.background_executor.allow_parking();
+    cx.update(gpui_component::init);
+    let state = cx.new(|_| {
+        let mut s = sage_gpui::state::WorkbenchState::new(rt);
+        s.active_chat_id = Some(cid.clone());
+        s.sidebar_collapsed = true;
+        s.chat_pages
+            .insert(cid.clone(), LoadedChat { page, cache, view });
+        s
+    });
+    struct V1Host(gpui::Entity<sage_gpui::shell::WorkbenchView>);
+    impl gpui::Render for V1Host {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            gpui::div().w(px(900.0)).h(px(520.0)).child(self.0.clone())
+        }
+    }
+    let st_win = state.clone();
+    let (_host, vcx) = cx.add_window_view(move |w, cx| {
+        V1Host(cx.new(|cx| sage_gpui::shell::WorkbenchView::new(st_win, w, cx)))
+    });
+    let draw_settle = |vcx: &mut gpui::VisualTestContext| {
+        for _ in 0..4 {
+            vcx.update(|w, cx| {
+                w.simulate_next_frame(cx);
+                w.draw(cx).clear(cx);
+            });
+            vcx.run_until_parked();
+        }
+    };
+    draw_settle(vcx);
+
+    let turn_y = |vcx: &mut gpui::VisualTestContext, tid: &str| {
+        let sel: &'static str = Box::leak(format!("turn-row-{tid}").into_boxed_str());
+        vcx.debug_bounds(sel).map(|b| f32::from(b.origin.y))
+    };
+
+    // 1. Wheel UP until just before the 160px top-load threshold (oldest turn sits above the
+    //    viewport around y = -200px so page 2 has NOT loaded yet), then wheel UP across the
+    //    threshold while the 250ms user-scroll lock is active and verify anchor continuity.
+    for _ in 0..40 {
+        if turn_y(vcx, &page1_oldest_turn_id).is_some_and(|y| y >= -260.0) {
+            break;
+        }
+        vcx.simulate_event(gpui::ScrollEvent {
+            position: gpui::point(px(450.0), px(260.0)),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(120.0))),
+            modifiers: gpui::Modifiers::none(),
+            touch_phase: gpui::TouchPhase::Moved,
+            ..Default::default()
+        });
+        vcx.update(|w, cx| {
+            w.simulate_next_frame(cx);
+            w.draw(cx).clear(cx);
+        });
+    }
+    assert!(
+        turn_y(vcx, &page2_turn_id).is_none(),
+        "V1: page 2 should not have pre-loaded before crossing the 160px threshold"
+    );
+    let before_prepend_y = turn_y(vcx, &page1_anchor_turn_id)
+        .expect("V1: page 1 anchor turn must be rendered before prepend");
+    let oldest_before = turn_y(vcx, &page1_oldest_turn_id);
+    // Cross the top threshold (160px) and emit a second wheel-up tick inside the 250ms
+    // active user-scroll lock (on_scroll inspects the offset before the current tick's delta).
+    for dy in [140.0_f32, 80.0_f32] {
+        vcx.simulate_event(gpui::ScrollEvent {
+            position: gpui::point(px(450.0), px(260.0)),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(dy))),
+            modifiers: gpui::Modifiers::none(),
+            touch_phase: gpui::TouchPhase::Moved,
+            ..Default::default()
+        });
+        vcx.update(|w, cx| {
+            w.simulate_next_frame(cx);
+            w.draw(cx).clear(cx);
+        });
+    }
+    draw_settle(vcx);
+    let oldest_after = turn_y(vcx, &page1_oldest_turn_id);
+    assert!(
+        turn_y(vcx, &page2_turn_id).is_some(),
+        "V1: wheeling up must load page 2 into the transcript (oldest_before={oldest_before:?}, oldest_after={oldest_after:?}, page1_len={page1_len})"
+    );
+    let after_prepend_y = turn_y(vcx, &page1_anchor_turn_id)
+        .expect("V1: page 1 anchor turn must stay mounted after page 2 prepend");
+    // Without V1's fix, WindowingCompensate is rejected during active wheel-up so after_prepend_y
+    // jumps down by the entire prepended page height (~1,500+ px). With V1's fix, after_prepend_y
+    // moves only by the user's ~220 px upward wheel delta (never a page-height jump).
+    assert!(
+        (after_prepend_y - before_prepend_y) <= 300.0
+            && (after_prepend_y - before_prepend_y) >= 120.0,
+        "V1: top-prepend during active wheel-up jumped content (before={before_prepend_y}, after={after_prepend_y})"
+    );
+
+    // 2. Keep wheeling UP through 6+ pages so newest pages are evicted past MAX_EARLIER_WINDOW_PAGES.
+    for _ in 0..24 {
+        vcx.simulate_event(gpui::ScrollEvent {
+            position: gpui::point(px(450.0), px(260.0)),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(6_000.0))),
+            modifiers: gpui::Modifiers::none(),
+            touch_phase: gpui::TouchPhase::Moved,
+            ..Default::default()
+        });
+        draw_settle(vcx);
+        if vcx.debug_bounds("jump-latest-primary").is_some() {
+            break;
+        }
+    }
+    assert!(
+        vcx.debug_bounds("jump-latest-primary").is_some(),
+        "V1: scrolling up past MAX_EARLIER_WINDOW_PAGES must unload newest page and show jump-latest"
+    );
+
+    // 3. Wheel DOWN to the bottom reload threshold to trigger load_newer_turns -> AfterTopEvict
+    //    while wheel-down lock is active; verify the visible anchor turn stays continuous (no jump).
+    let mut visible_anchor: Option<(String, f32)> = None;
+    for _ in 0..40 {
+        vcx.simulate_event(gpui::ScrollEvent {
+            position: gpui::point(px(450.0), px(260.0)),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-800.0))),
+            modifiers: gpui::Modifiers::none(),
+            touch_phase: gpui::TouchPhase::Moved,
+            ..Default::default()
+        });
+        vcx.update(|w, cx| {
+            w.simulate_next_frame(cx);
+            w.draw(cx).clear(cx);
+        });
+        // Pick an anchor turn currently inside the viewport as we approach the bottom reload band.
+        if let Some(found) = turn_ids.iter().rev().find_map(|tid| {
+            turn_y(vcx, tid)
+                .filter(|y| (80.0..=440.0).contains(y))
+                .map(|y| (tid.clone(), y))
+        }) {
+            visible_anchor = Some(found);
+        }
+        if vcx
+            .debug_bounds("jump-latest-primary")
+            .is_some_and(|b| f32::from(b.origin.y) < 620.0)
+        {
+            break;
+        }
+    }
+    let (anchor_tid, before_evict_y) = visible_anchor.expect("V1: visible anchor before top-evict");
+    // Trigger the bottom reload + top-evict inside the 250ms wheel-down window.
+    vcx.simulate_event(gpui::ScrollEvent {
+        position: gpui::point(px(450.0), px(260.0)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-120.0))),
+        modifiers: gpui::Modifiers::none(),
+        touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
+    });
+    draw_settle(vcx);
+    let after_evict_y = turn_y(vcx, &anchor_tid)
+        .expect("V1: anchor turn near bottom must stay mounted after top-evict");
+    // Without V1's fix, AfterTopEvict is rejected during active wheel-down so content jumps by
+    // an entire evicted page (~1,500+ px). With V1's fix, displacement matches only the ~120 px wheel.
+    assert!(
+        (before_evict_y - after_evict_y).abs() <= 220.0,
+        "V1: top-evict during active wheel-down jumped content (before={before_evict_y}, after={after_evict_y})"
     );
     let _ = std::fs::remove_dir_all(&base);
 }
