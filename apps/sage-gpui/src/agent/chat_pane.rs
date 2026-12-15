@@ -28,8 +28,10 @@ mod pending_turn;
 mod question_card;
 mod resize_anchor;
 mod resize_reveal;
+mod resize_target;
 mod return_banner;
 mod rollup;
+mod scroll_owner;
 pub mod selectable_md;
 mod selection_overlay;
 mod selection_scope;
@@ -79,10 +81,10 @@ pub use self::md_style::{
     CODE_BLOCK_BOTTOM_PADDING_PX, CODE_BLOCK_HEADER_CLEARANCE_PX, CODE_BLOCK_HORIZONTAL_PADDING_PX,
     CodeBlockCornerColors, chat_text_view_style, code_block_corner_colors,
 };
+use self::pending_turn::render_chat_overview_overlay;
 pub use self::question_card::build_user_input_answers;
 use self::return_banner::{
-    LoadedChatBodyProps, chat_has_live_work, render_chat_overview_overlay, render_loaded_chat_body,
-    render_return_thread_banner,
+    LoadedChatBodyProps, chat_has_live_work, render_loaded_chat_body, render_return_thread_banner,
 };
 use self::shimmer::shimmer_phase_now;
 use self::subagent_view::render_subagent_transcript_view;

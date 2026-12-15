@@ -5,7 +5,6 @@ use gpui::{
     StatefulInteractiveElement, Styled, div, list, prelude::*, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{ActiveTheme as _, IconName, Sizable as _, h_flex, v_flex};
 use sage_domain::repository::FileChange;
 
@@ -99,15 +98,20 @@ pub(super) fn render_diff_panel(
                 render_rp_diff_row(p_ref, ix, &mono_row, palette, &ent)
             })
             .size_full();
-            div()
-                .id("rp-diff-hscroll")
-                .flex_1()
-                .min_h_0()
+            let content = div()
+                .min_w(px(min_w))
                 .w_full()
+                .h_full()
                 .when(expanded, |d| d.pb(px(64.0)))
-                .overflow_x_scrollbar()
-                .child(div().min_w(px(min_w)).w_full().h_full().child(virtual_list))
-                .into_any_element()
+                .child(virtual_list)
+                .into_any_element();
+            crate::mermaid::highlight::axis_locked_hscroll_box(
+                "rp-diff-hscroll",
+                crate::mermaid::highlight::HScrollHeight::Fill,
+                None,
+                0.0,
+                content,
+            )
         }
         Some(Err(err)) => notice_row(&format!("Unable to load diff: {err}"), p),
         None => notice_row("Loading diff...", p),

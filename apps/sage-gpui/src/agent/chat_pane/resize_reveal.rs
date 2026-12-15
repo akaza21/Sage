@@ -2,36 +2,19 @@
 
 use std::collections::HashMap;
 use std::ops::Range;
+use std::time::Instant;
 
-use gpui::{App, Bounds, Entity, Global, Pixels, ScrollHandle, WeakEntity, Window, point, px};
+use gpui::{App, Bounds, Entity, Global, Pixels, ScrollHandle, WeakEntity, Window};
 use gpui_component::text::TextViewState;
 
 use super::ChatPane;
 use super::find_registry::RenderedFindRegistry;
+use super::resize_target::{ScrollAnchorTarget, anchor_fraction, pick_probe_range};
+use super::scroll_owner::{ScrollWriteKind, TranscriptScrollOwner};
 use super::selectable_md::{ChatScopeSlot, SelectionScope};
 
 const LINE_PROBE_TOLERANCE_PX: f32 = 14.0;
 const MAX_LINE_PROBE_STEPS: u8 = 4;
-
-#[derive(Clone)]
-pub(super) enum ScrollAnchorTarget {
-    TextLine {
-        item_id: String,
-        seg_idx: usize,
-        range: Range<usize>,
-        dy_from_vp_top: f32,
-        fallback_fraction: f32,
-    },
-    TextView {
-        item_id: String,
-        seg_idx: usize,
-        intra_fraction: f32,
-    },
-    ScrollChild {
-        child_idx: usize,
-        intra_fraction: f32,
-    },
-}
 
 pub(super) enum RevealIntercept {
     ProbeLine {
@@ -45,6 +28,7 @@ pub(super) enum RevealIntercept {
         pane: WeakEntity<ChatPane>,
         target_dy_from_vp_top: f32,
         seq: u64,
+        started_at: Instant,
     },
 }
 
@@ -90,10 +74,27 @@ impl ResizeRevealBridge {
             cx.global_mut::<Self>().pending.remove(&scope);
         }
     }
+
+    fn clear_restore(scope: SelectionScope, cx: &mut App) {
+        if !cx.has_global::<Self>() {
+            return;
+        }
+        let pending = &mut cx.global_mut::<Self>().pending;
+        if matches!(
+            pending.get(&scope),
+            Some(RevealIntercept::RestoreLine { .. })
+        ) {
+            pending.remove(&scope);
+        }
+    }
 }
 
 pub(super) fn clear_reveal_intercept(scope: SelectionScope, cx: &mut App) {
     ResizeRevealBridge::clear(scope, cx);
+}
+
+pub(super) fn clear_restore_intercept(scope: SelectionScope, cx: &mut App) {
+    ResizeRevealBridge::clear_restore(scope, cx);
 }
 
 pub(super) fn set_reveal_intercept(
@@ -171,21 +172,28 @@ pub(super) fn handle_markdown_reveal(
         RevealIntercept::RestoreLine {
             pane,
             target_dy_from_vp_top,
+            started_at,
             ..
         } => {
             let max_y = f32::from(handle.max_offset().y).abs();
             let cur = handle.offset();
             let delta_y = f32::from(line_bounds.top()) - (vp_top + target_dy_from_vp_top);
             let next_y = (f32::from(cur.y) - delta_y).clamp(-max_y.max(0.0), 0.0);
-            if (next_y - f32::from(cur.y)).abs() > 0.5 {
-                handle.set_offset(point(cur.x, px(next_y)));
+            if TranscriptScrollOwner::apply_offset(
+                scope,
+                handle,
+                ScrollWriteKind::ResizeRestore { started_at },
+                next_y,
+                cx,
+            ) {
                 window.refresh();
             }
             let settled_w = f32::from(handle.bounds().size.width);
+            let settled_y = f32::from(handle.offset().y);
             cx.defer(move |cx| {
                 let _ = pane.update(cx, |this, _| {
-                    this.follow_bottom.sync_offset((-next_y).max(0.0));
-                    this.resize_anchor.finish_restore(settled_w, next_y);
+                    this.follow_bottom.sync_offset((-settled_y).max(0.0));
+                    this.resize_anchor.finish_restore(settled_w, settled_y);
                 });
             });
             true
@@ -236,52 +244,28 @@ fn compute_probe_step(input: ProbeStepInput<'_>, cx: &App) -> (Option<NextLinePr
     (next, frac)
 }
 
-pub(super) fn pick_probe_range(text: &str, est_byte: usize) -> Option<Range<usize>> {
-    if text.is_empty() {
-        return None;
-    }
-    let mut idx = est_byte.min(text.len().saturating_sub(1));
-    while idx > 0 && !text.is_char_boundary(idx) {
-        idx -= 1;
-    }
-    let start = text[idx..]
-        .char_indices()
-        .find(|(_, ch)| !ch.is_whitespace())
-        .map(|(off, _)| idx + off)
-        .or_else(|| {
-            text[..idx]
-                .char_indices()
-                .rev()
-                .find(|(_, ch)| !ch.is_whitespace())
-                .map(|(off, _)| off)
-        })?;
-    let mut end = start;
-    for (off, ch) in text[start..].char_indices() {
-        if ch == '\n' || off >= 12 {
-            break;
-        }
-        end = start + off + ch.len_utf8();
-    }
-    (end > start).then_some(start..end)
-}
-
-pub(super) fn anchor_fraction(vp_top: f32, target_top: f32, target_h: f32) -> f32 {
-    if target_h <= 1.0 {
-        0.0
-    } else {
-        ((vp_top - target_top) / target_h).clamp(0.0, 1.0)
-    }
+pub(super) struct AnchorRestoreRequest<'a> {
+    pub pane: &'a Entity<ChatPane>,
+    pub handle: &'a ScrollHandle,
+    pub slot_tag: &'a str,
+    pub target: &'a ScrollAnchorTarget,
+    pub restore_seq: u64,
+    pub started_at: Instant,
 }
 
 pub(super) fn trigger_anchor_restore(
-    pane: &Entity<ChatPane>,
-    handle: &ScrollHandle,
-    slot_tag: &str,
-    target: &ScrollAnchorTarget,
-    restore_seq: u64,
+    req: AnchorRestoreRequest<'_>,
     window: &mut Window,
     cx: &mut App,
 ) {
+    let AnchorRestoreRequest {
+        pane,
+        handle,
+        slot_tag,
+        target,
+        restore_seq,
+        started_at,
+    } = req;
     let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(slot_tag));
     if let ScrollAnchorTarget::TextLine {
         item_id,
@@ -300,6 +284,7 @@ pub(super) fn trigger_anchor_restore(
                 pane: pane.downgrade(),
                 target_dy_from_vp_top: *dy_from_vp_top,
                 seq: restore_seq,
+                started_at,
             },
             cx,
         );
@@ -312,7 +297,8 @@ pub(super) fn trigger_anchor_restore(
                 if !ResizeRevealBridge::take_restore_if_seq(scope, restore_seq, cx) {
                     return;
                 }
-                let (w, y) = restore_fallback_offset(&h_next, scope, &target_next, window, cx);
+                let (w, y) =
+                    restore_fallback_offset(&h_next, scope, &target_next, started_at, window, cx);
                 let _ = weak.update(cx, |this, _| {
                     this.follow_bottom.sync_offset((-y).max(0.0));
                     this.resize_anchor.finish_restore(w, y);
@@ -323,22 +309,23 @@ pub(super) fn trigger_anchor_restore(
         }
         ResizeRevealBridge::clear(scope, cx);
     }
-    let (w, y) = restore_fallback_offset(handle, scope, target, window, cx);
+    let (w, y) = restore_fallback_offset(handle, scope, target, started_at, window, cx);
     pane.update(cx, |this, _| {
         this.follow_bottom.sync_offset((-y).max(0.0));
         this.resize_anchor.finish_restore(w, y);
     });
 }
 
-/// Whole-answer fraction fallback used only when no individual line in the `TextView` is
-/// measurable (e.g. a small width change where `gpui-base`'s `reveal_range` did not fire
-/// `on_reveal` because the target line stayed visible, or before text layout runs) (`Y4`).
+/// Whole-answer fraction fallback used when `on_reveal` does not fire (either because
+/// `gpui-base`'s `reveal_range` saw the target line was already visible after a small width
+/// change, or because no individual line in the `TextView` was measurable yet) (`Y4`).
 fn restore_fallback_offset(
     handle: &ScrollHandle,
     scope: SelectionScope,
     target: &ScrollAnchorTarget,
+    started_at: Instant,
     window: &mut Window,
-    cx: &App,
+    cx: &mut App,
 ) -> (f32, f32) {
     let vp_top = f32::from(handle.bounds().top());
     let max_y = f32::from(handle.max_offset().y).abs();
@@ -376,18 +363,23 @@ fn restore_fallback_offset(
             )
         }),
     };
-    let next_y = if let Some((top, h, frac)) = resolved
+    if let Some((top, h, frac)) = resolved
         && h > 1.0
     {
         let desired_y = top + frac.clamp(0.0, 1.0) * h.max(0.0);
         let next = (f32::from(cur.y) - (desired_y - vp_top)).clamp(-max_y.max(0.0), 0.0);
-        if (next - f32::from(cur.y)).abs() > 0.5 {
-            handle.set_offset(point(cur.x, px(next)));
+        if TranscriptScrollOwner::apply_offset(
+            scope,
+            handle,
+            ScrollWriteKind::ResizeRestore { started_at },
+            next,
+            cx,
+        ) {
             window.refresh();
         }
-        next
-    } else {
-        f32::from(cur.y)
-    };
-    (f32::from(handle.bounds().size.width), next_y)
+    }
+    (
+        f32::from(handle.bounds().size.width),
+        f32::from(handle.offset().y),
+    )
 }

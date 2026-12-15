@@ -363,14 +363,21 @@ impl FollowBottomState {
 
     pub(super) fn sync_with_auto_follow(
         &mut self,
+        scope: super::selectable_md::SelectionScope,
         scroll_handle: &gpui::ScrollHandle,
         newest_turn_id: Option<&str>,
         allow_auto_follow: bool,
+        cx: &mut gpui::App,
     ) {
         let max_y = f32::from(scroll_handle.max_offset().y).abs();
         let cur_y = (-f32::from(scroll_handle.offset().y)).max(0.0);
         if self.step_with_auto_follow(cur_y, max_y, newest_turn_id, allow_auto_follow) {
-            scroll_handle.scroll_to_bottom();
+            super::scroll_owner::TranscriptScrollOwner::apply_scroll_to_bottom(
+                scope,
+                scroll_handle,
+                super::scroll_owner::ScrollWriteKind::FollowBottom,
+                cx,
+            );
         }
     }
 }
@@ -411,6 +418,10 @@ pub(super) fn sync_find_bar_visibility(
             }
         });
     } else if !open && pane.was_find_open {
+        let scope = super::selectable_md::SelectionScope::ChatPane(
+            super::selectable_md::ChatScopeSlot::from_tag(pane.slot.tag()),
+        );
+        super::scroll_owner::TranscriptScrollOwner::disarm_find_reveal(scope, cx);
         pane.find_debounce_task = None;
         pane.find_temp_expanded_turn = None;
         pane.find_has_jumped = false;

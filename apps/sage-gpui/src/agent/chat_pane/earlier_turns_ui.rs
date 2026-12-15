@@ -368,7 +368,15 @@ impl ChatPane {
     pub(super) fn jump_to_latest_turns(&mut self, cx: &mut Context<Self>) {
         self.earlier_turns.clear();
         self.follow_bottom.reset();
-        self.scroll_handle.scroll_to_bottom();
+        let scope = super::selectable_md::SelectionScope::ChatPane(
+            super::selectable_md::ChatScopeSlot::from_tag(self.slot.tag()),
+        );
+        super::scroll_owner::TranscriptScrollOwner::apply_scroll_to_bottom(
+            scope,
+            &self.scroll_handle,
+            super::scroll_owner::ScrollWriteKind::ExplicitJump,
+            cx,
+        );
         cx.notify();
     }
 }

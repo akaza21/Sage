@@ -6,7 +6,7 @@
 use std::collections::{HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
-use gpui::{Entity, Window, px};
+use gpui::{Entity, Window};
 use sage_acp_protocol::intent::PageCursor;
 use sage_acp_store::{AcpChatPage, TurnProjection};
 use sage_ui_model::{ChatViewModel, TurnViewModel};
@@ -324,7 +324,7 @@ impl EarlierTurnsState {
         newest_first
     }
 
-    /// Compensates scroll offset after top-prepend or bottom-append + top-eviction (`S-84`).
+    /// Compensates scroll offset after top-prepend or bottom-append + top-eviction (`S-84`, `S1`).
     pub(super) fn flush_scroll_restore(
         &mut self,
         scroll_handle: &gpui::ScrollHandle,
@@ -336,57 +336,72 @@ impl EarlierTurnsState {
         };
         let handle = scroll_handle.clone();
         let trim_pane = pane.clone();
-        window.on_next_frame(move |_, cx| match restore {
-            PendingScrollRestore::AfterTopPrepend {
-                prev_max_y,
-                prev_offset_y,
-                trim_bottom,
-            } => {
-                let new_max_y = f32::from(handle.max_offset().y).abs();
-                if (new_max_y - prev_max_y).abs() > 0.5 {
-                    let cur = handle.offset();
-                    let next_y = compute_scroll_offset_after_top_change(
-                        prev_max_y,
-                        new_max_y,
-                        prev_offset_y,
-                    );
-                    handle.set_offset(gpui::point(cur.x, px(next_y)));
+        window.on_next_frame(move |_, cx| {
+            let scope = super::selectable_md::SelectionScope::ChatPane(
+                super::selectable_md::ChatScopeSlot::from_tag(trim_pane.read(cx).slot.tag()),
+            );
+            match restore {
+                PendingScrollRestore::AfterTopPrepend {
+                    prev_max_y,
+                    prev_offset_y,
+                    trim_bottom,
+                } => {
+                    let new_max_y = f32::from(handle.max_offset().y).abs();
+                    if (new_max_y - prev_max_y).abs() > 0.5 {
+                        let next_y = compute_scroll_offset_after_top_change(
+                            prev_max_y,
+                            new_max_y,
+                            prev_offset_y,
+                        );
+                        super::scroll_owner::TranscriptScrollOwner::apply_offset(
+                            scope,
+                            &handle,
+                            super::scroll_owner::ScrollWriteKind::WindowingCompensate,
+                            next_y,
+                            cx,
+                        );
+                    }
+                    if trim_bottom {
+                        trim_pane.update(cx, |this, cx| {
+                            if this.earlier_turns.trim_newer_to_window_cap() {
+                                cx.notify();
+                            }
+                        });
+                    }
                 }
-                if trim_bottom {
+                PendingScrollRestore::AfterBottomAppendTrimTop { keep_live_slot } => {
+                    let prev_max_y = f32::from(handle.max_offset().y).abs();
+                    let prev_offset_y = f32::from(handle.offset().y);
                     trim_pane.update(cx, |this, cx| {
-                        if this.earlier_turns.trim_newer_to_window_cap() {
+                        if this.earlier_turns.trim_older_to_window_cap(keep_live_slot) {
+                            this.earlier_turns.pending_scroll_restore =
+                                Some(PendingScrollRestore::AfterTopEvict {
+                                    prev_max_y,
+                                    prev_offset_y,
+                                });
                             cx.notify();
                         }
                     });
                 }
-            }
-            PendingScrollRestore::AfterBottomAppendTrimTop { keep_live_slot } => {
-                let prev_max_y = f32::from(handle.max_offset().y).abs();
-                let prev_offset_y = f32::from(handle.offset().y);
-                trim_pane.update(cx, |this, cx| {
-                    if this.earlier_turns.trim_older_to_window_cap(keep_live_slot) {
-                        this.earlier_turns.pending_scroll_restore =
-                            Some(PendingScrollRestore::AfterTopEvict {
-                                prev_max_y,
-                                prev_offset_y,
-                            });
-                        cx.notify();
+                PendingScrollRestore::AfterTopEvict {
+                    prev_max_y,
+                    prev_offset_y,
+                } => {
+                    let new_max_y = f32::from(handle.max_offset().y).abs();
+                    if (new_max_y - prev_max_y).abs() > 0.5 {
+                        let next_y = compute_scroll_offset_after_top_change(
+                            prev_max_y,
+                            new_max_y,
+                            prev_offset_y,
+                        );
+                        super::scroll_owner::TranscriptScrollOwner::apply_offset(
+                            scope,
+                            &handle,
+                            super::scroll_owner::ScrollWriteKind::WindowingCompensate,
+                            next_y,
+                            cx,
+                        );
                     }
-                });
-            }
-            PendingScrollRestore::AfterTopEvict {
-                prev_max_y,
-                prev_offset_y,
-            } => {
-                let new_max_y = f32::from(handle.max_offset().y).abs();
-                if (new_max_y - prev_max_y).abs() > 0.5 {
-                    let cur = handle.offset();
-                    let next_y = compute_scroll_offset_after_top_change(
-                        prev_max_y,
-                        new_max_y,
-                        prev_offset_y,
-                    );
-                    handle.set_offset(gpui::point(cur.x, px(next_y)));
                 }
             }
         });

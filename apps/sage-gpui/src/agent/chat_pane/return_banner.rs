@@ -1,9 +1,9 @@
 //! Return-to-origin-thread pill banner and turn-scroll helper for `ChatPane`.
 
 use gpui::{
-    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
+    AnyElement, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div,
-    prelude::FluentBuilder as _, px, relative,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, h_flex, v_flex};
@@ -20,6 +20,8 @@ use super::earlier_turns_ui::{
 use super::header::FindMatch;
 use super::image_cache::resolve_chronological_turn_media;
 use super::pending_turn::{render_pending_send_turn, render_session_notices_strip};
+use super::scroll_owner::{ScrollWriteKind, TranscriptScrollOwner};
+use super::selectable_md::{ChatScopeSlot, SelectionScope};
 use super::selection_overlay::wrap_chat_scroll_with_selection_scope;
 use super::turn::render_turn;
 use super::turn_items::TurnRenderCtx;
@@ -61,31 +63,52 @@ pub(super) fn render_loaded_chat_body(
         props.find_query,
     );
     let slot_tag = pane_ref.slot.tag();
+    let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(slot_tag));
     let chat_key = chat_id.unwrap_or(DRAFT_CHAT_KEY);
-    {
+    let newest_turn_id = {
         let state_snap = pane_ref.state.read(cx);
         let chat = chat_id.and_then(|id| state_snap.chat_pages.get(id));
-        let has_pending = state_snap.pending_send_turns.contains_key(chat_key);
+        let pending_send = state_snap.pending_send_turns.get(chat_key);
+        let has_pending = pending_send.is_some();
         let cur_has_live = chat.is_some_and(chat_has_live_work);
         let cur_live_id = chat
             .and_then(|c| c.page.turns.as_slice().first())
             .map(|t| t.id.as_str().to_owned());
-        if should_reattach_live_for_activity(
+        let newest = pending_send
+            .map(|p| p.client_intent_id.clone())
+            .or_else(|| cur_live_id.clone());
+        let should_reattach = should_reattach_live_for_activity(
             pane_ref.earlier_turns.has_newer_unloaded(),
             pane_ref.had_pending_send,
             has_pending,
             pane_ref.last_live_turn_id.as_deref(),
             cur_live_id.as_deref(),
             cur_has_live,
-        ) {
-            pane_ref.earlier_turns.clear();
-            pane_ref.follow_bottom.reset();
-            pane_ref.scroll_handle.scroll_to_bottom();
-        }
+        );
         pane_ref.had_pending_send = has_pending;
         pane_ref.last_live_turn_id = cur_live_id;
-    }
+        if should_reattach {
+            pane_ref.earlier_turns.clear();
+            pane_ref.follow_bottom.reset();
+            TranscriptScrollOwner::apply_scroll_to_bottom(
+                scope,
+                &pane_ref.scroll_handle,
+                ScrollWriteKind::ExplicitJump,
+                cx,
+            );
+        }
+        newest
+    };
     let media = resolve_chronological_turn_media(pane_ref, chat_id, active_pid, cx);
+    if !pane_ref.earlier_turns.has_newer_unloaded() {
+        pane_ref.follow_bottom.sync_with_auto_follow(
+            scope,
+            &pane_ref.scroll_handle,
+            newest_turn_id.as_deref(),
+            !pane_ref.resize_anchor.is_restore_pending(),
+            cx,
+        );
+    }
     let state_snap = pane_ref.state.read(cx);
     let chat = chat_id.and_then(|id| state_snap.chat_pages.get(id));
     let pending_send = state_snap.pending_send_turns.get(chat_key);
@@ -105,7 +128,10 @@ pub(super) fn render_loaded_chat_body(
         .size_full()
         .overflow_y_scroll()
         .track_scroll(&pane_ref.scroll_handle)
-        .on_scroll(cx.listener(|this, _, window, cx| {
+        .on_scroll(cx.listener(|this, ev: &gpui::ScrollEvent, window, cx| {
+            let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(this.slot.tag()));
+            TranscriptScrollOwner::note_user_scroll(scope, ev, cx);
+            this.resize_anchor.cancel_pending_restore(scope, cx);
             let pane_ent = cx.entity();
             this.resize_anchor
                 .schedule_capture_after_scroll(&pane_ent, window);
@@ -114,16 +140,6 @@ pub(super) fn render_loaded_chat_body(
         .py(px(20.0))
         .gap(px(20.0));
     let mut scroll_child_count = 0usize;
-    let newest_turn_id = pending_send
-        .map(|p| p.client_intent_id.as_str())
-        .or_else(|| chat.and_then(|c| c.page.turns.as_slice().first().map(|t| t.id.as_str())));
-    if !pane_ref.earlier_turns.has_newer_unloaded() {
-        pane_ref.follow_bottom.sync_with_auto_follow(
-            &pane_ref.scroll_handle,
-            newest_turn_id,
-            !pane_ref.resize_anchor.is_restore_pending(),
-        );
-    }
     pane_ref.scroll_turn_offset = 0;
     if let Some(chat) = chat {
         let show_load_more = pane_ref.earlier_turns.has_load_button(&chat.page);
@@ -356,47 +372,4 @@ pub(super) fn chat_has_live_work(chat: &LoadedChat) -> bool {
         || chat.view.turns.iter().any(|t| {
             t.running || t.live_thought_id.is_some() || t.tool_rollups.iter().any(|r| r.live)
         })
-}
-
-pub(super) fn render_chat_overview_overlay(
-    state: &Entity<WorkbenchState>,
-    slot_tag: &str,
-    viewport_h: f32,
-    palette: SagePalette,
-    cx: &App,
-) -> AnyElement {
-    let scrim_st = state.clone();
-    let close_st = state.clone();
-    let max_h_px = (viewport_h - 104.0).clamp(220.0, 560.0);
-    let pop = crate::shell::render_overview_popover(
-        state,
-        palette,
-        max_h_px,
-        move |_, _, cx| {
-            close_st.update(cx, |st, cx| st.dismiss_overview_for_active_turn(cx));
-        },
-        cx,
-    );
-    let scrim_bg = gpui::hsla(0.0, 0.0, 0.0, if palette.is_dark { 0.16 } else { 0.06 });
-    div()
-        .id(SharedString::from(format!("overview-scrim-{slot_tag}")))
-        .absolute()
-        .inset_0()
-        .overflow_hidden()
-        .bg(scrim_bg)
-        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-            cx.stop_propagation();
-            scrim_st.update(cx, |st, cx| st.dismiss_overview_for_active_turn(cx));
-        })
-        .child(
-            div()
-                .id(SharedString::from(format!("overview-host-{slot_tag}")))
-                .absolute()
-                .top(px(8.0))
-                .right(px(12.0))
-                .max_w(relative(0.94))
-                .occlude()
-                .child(pop),
-        )
-        .into_any_element()
 }

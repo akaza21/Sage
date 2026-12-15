@@ -162,6 +162,7 @@ impl ChatPane {
         self.selection.clear();
         self.follow_bottom.reset();
         let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(self.slot.tag()));
+        super::scroll_owner::TranscriptScrollOwner::clear_scope(scope, cx);
         RenderedFindRegistry::clear_scope(scope, cx);
     }
 
@@ -170,9 +171,12 @@ impl ChatPane {
         if next == self.find_debounced_query && self.find_debounce_task.is_none() {
             return;
         }
+        let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(self.slot.tag()));
+        super::scroll_owner::TranscriptScrollOwner::disarm_find_reveal(scope, cx);
         self.find_match_idx = 0;
         self.find_has_jumped = false;
         self.find_pending_enter_jump = false;
+        self.find_jump_nonce = 0;
         self.find_temp_expanded_turn = None;
         if next.is_empty() {
             self.find_debounce_task = None;
@@ -207,6 +211,7 @@ impl ChatPane {
             self.find_debounced_query = latest.clone();
             self.find_match_idx = 0;
             self.find_has_jumped = false;
+            self.find_jump_nonce = 0;
         }
         let (chat_id, revision) = {
             let s = self.state.read(cx);
@@ -263,9 +268,16 @@ impl ChatPane {
             self.follow_bottom.pause();
             self.resize_anchor.clear_anchor();
             self.find_jump_nonce = self.find_jump_nonce.wrapping_add(1);
+            let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(self.slot.tag()));
             if found.is_user_prompt {
-                self.scroll_handle
-                    .scroll_to_item(found.turn_idx + self.scroll_turn_offset);
+                super::scroll_owner::TranscriptScrollOwner::apply_scroll_to_item(
+                    scope,
+                    &self.scroll_handle,
+                    found.turn_idx + self.scroll_turn_offset,
+                    cx,
+                );
+            } else {
+                super::scroll_owner::TranscriptScrollOwner::arm_find_reveal(scope, cx);
             }
         }
         cx.notify();

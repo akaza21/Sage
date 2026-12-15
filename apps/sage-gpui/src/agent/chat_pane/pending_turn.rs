@@ -3,7 +3,10 @@
 
 use std::time::Duration;
 
-use gpui::{AnyElement, Context, Entity, IntoElement, ParentElement, Styled, div, hsla, px};
+use gpui::{
+    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement, SharedString, Styled, div, hsla, px, relative,
+};
 use gpui_component::{Icon, IconName, h_flex, v_flex};
 use sage_acp_protocol::intent::session_event::{SessionNotice, SessionNoticeLevel};
 use sage_domain::chat::WorkbenchWindowMode;
@@ -13,7 +16,7 @@ use super::items::FindHighlight;
 use super::shimmer::render_shimmer_text;
 use super::user_bubble::{UserBubbleProps, UserImageChip, render_user_bubble};
 use crate::agent::resolve_slot_chat_id;
-use crate::state::{DRAFT_CHAT_KEY, LightboxImageItem, PendingSendTurn};
+use crate::state::{DRAFT_CHAT_KEY, LightboxImageItem, PendingSendTurn, WorkbenchState};
 use crate::theme::SagePalette;
 
 /// Keeps the shimmer animation ticking smoothly at ~16fps while a `PendingSendTurn` is visible
@@ -178,4 +181,47 @@ pub(super) fn render_session_notices_strip(
         );
     }
     strip.into_any_element()
+}
+
+pub(super) fn render_chat_overview_overlay(
+    state: &Entity<WorkbenchState>,
+    slot_tag: &str,
+    viewport_h: f32,
+    palette: SagePalette,
+    cx: &App,
+) -> AnyElement {
+    let scrim_st = state.clone();
+    let close_st = state.clone();
+    let max_h_px = (viewport_h - 104.0).clamp(220.0, 560.0);
+    let pop = crate::shell::render_overview_popover(
+        state,
+        palette,
+        max_h_px,
+        move |_, _, cx| {
+            close_st.update(cx, |st, cx| st.dismiss_overview_for_active_turn(cx));
+        },
+        cx,
+    );
+    let scrim_bg = hsla(0.0, 0.0, 0.0, if palette.is_dark { 0.16 } else { 0.06 });
+    div()
+        .id(SharedString::from(format!("overview-scrim-{slot_tag}")))
+        .absolute()
+        .inset_0()
+        .overflow_hidden()
+        .bg(scrim_bg)
+        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+            cx.stop_propagation();
+            scrim_st.update(cx, |st, cx| st.dismiss_overview_for_active_turn(cx));
+        })
+        .child(
+            div()
+                .id(SharedString::from(format!("overview-host-{slot_tag}")))
+                .absolute()
+                .top(px(8.0))
+                .right(px(12.0))
+                .max_w(relative(0.94))
+                .occlude()
+                .child(pop),
+        )
+        .into_any_element()
 }

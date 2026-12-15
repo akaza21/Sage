@@ -6,7 +6,7 @@ use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClipboardItem, ElementId, Entity, FontFallbacks,
     Hsla, InteractiveElement as _, IntoElement as _, Overflow, ParentElement as _, Pixels,
     ScrollHandle, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled as _,
-    Subscription, Window, div, hsla, point, prelude::FluentBuilder as _, px,
+    Subscription, Window, div, hsla, prelude::FluentBuilder as _, px,
 };
 use gpui_component::text::{RangeHighlight, RenderedText, TextView, TextViewState, TextViewStyle};
 use gpui_component::{ActiveTheme as _, Icon, IconName, Theme, h_flex};
@@ -85,6 +85,7 @@ pub fn chat_text_view_style() -> TextViewStyle {
         .whitespace_nowrap();
     code_block.text.font_fallbacks = Some(code_block_font_fallbacks());
     code_block.overflow.x = Some(Overflow::Scroll);
+    code_block.restrict_scroll_to_axis = Some(true);
 
     let mut table = StyleRefinement::default();
     table.overflow.x = Some(Overflow::Scroll);
@@ -200,9 +201,11 @@ pub(super) fn sync_markdown_find_highlights(
 /// Scrolls an enclosing `overflow_y_scroll` container so `line_bounds` (in window coordinates)
 /// lands comfortably in the upper third of the viewport.
 pub(super) fn scroll_handle_reveal_bounds(
+    scope: SelectionScope,
     handle: &ScrollHandle,
     line_bounds: Bounds<Pixels>,
     window: &mut Window,
+    cx: &mut App,
 ) {
     let viewport = handle.bounds();
     let vh = f32::from(viewport.size.height);
@@ -215,6 +218,7 @@ pub(super) fn scroll_handle_reveal_bounds(
     let vp_top = f32::from(viewport.top());
     let vp_bottom = f32::from(viewport.bottom());
     if line_top >= vp_top + margin && line_bottom <= vp_bottom - margin {
+        super::scroll_owner::TranscriptScrollOwner::disarm_find_reveal(scope, cx);
         return;
     }
     let target_top = vp_top + vh * 0.30;
@@ -222,8 +226,13 @@ pub(super) fn scroll_handle_reveal_bounds(
     let cur = handle.offset();
     let max_y = f32::from(handle.max_offset().y).abs();
     let next_y = (f32::from(cur.y) - delta_y).clamp(-max_y, 0.0);
-    if (next_y - f32::from(cur.y)).abs() > 0.5 {
-        handle.set_offset(point(cur.x, px(next_y)));
+    if super::scroll_owner::TranscriptScrollOwner::apply_offset(
+        scope,
+        handle,
+        super::scroll_owner::ScrollWriteKind::FindReveal,
+        next_y,
+        cx,
+    ) {
         window.refresh();
     }
 }
@@ -365,6 +374,7 @@ pub(super) fn sync_retained_markdown(
         let revealed_now = should_reveal && !cur_rendered.is_empty();
         if revealed_now {
             super::resize_anchor::clear_reveal_intercept(scope, cx);
+            super::scroll_owner::TranscriptScrollOwner::arm_find_reveal(scope, cx);
         }
         retained.update(cx, |r, _| {
             r.last_find_query = q.clone();
@@ -420,7 +430,7 @@ pub(super) fn build_markdown_text_view(
                     window,
                     cx,
                 ) {
-                    scroll_handle_reveal_bounds(&handle, line_bounds, window);
+                    scroll_handle_reveal_bounds(scope, &handle, line_bounds, window, cx);
                 }
             })
         })

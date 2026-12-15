@@ -1130,43 +1130,91 @@ fn find_jump_reveals_deep_markdown_match_on_repeated_enter_and_resize_anchor_hol
     draw_settle(wb_vcx);
     let restore_bounds = tv_bounds(wb_vcx);
 
-    // Y3: clearing Find query leaves scroll in place (same as closing Find), and Enter on a
-    // zero-match query cancels the queued jump so a later matching query never fires a stale jump.
+    // Y3 (W5): real reproducers that fail on the Wave 28 base:
+    // (a) jump via Find from bottom to section 5, then clear the query WITHOUT closing/reopening
+    //     Find -> scroll must stay at section 5 (base's restore_pre_find_scroll jumped back).
+    // (b) press Enter on a zero-match query, keep Find open with the same query, scroll to bottom,
+    //     then stream/update turn content containing that query -> no stale jump fires.
     state.update(wb_vcx, |s, cx| {
         s.split_chats = None;
         s.chat_find_open = false;
         cx.notify();
     });
     draw_settle(wb_vcx);
-    set_find(wb_vcx, true);
-    let before_clear_bounds = tv_bounds(wb_vcx);
-    wb_vcx.simulate_keystrokes("backspace");
-    draw_settle(wb_vcx);
-    let after_clear_bounds = tv_bounds(wb_vcx);
-    assert!(
-        (f32::from(after_clear_bounds.top()) - f32::from(before_clear_bounds.top())).abs() <= 24.0,
-        "Y3: clearing Find query must not jump back ({:?} vs {:?})",
-        after_clear_bounds.top(),
-        before_clear_bounds.top()
-    );
-    wb_vcx.simulate_keystrokes("z z z n o m a t c h enter");
-    draw_settle(wb_vcx);
     wheel_y(wb_vcx, 600.0, -25_000.0);
-    let before_stale_check = tv_bounds(wb_vcx);
-    set_find(wb_vcx, false);
+    let pre_find_top = f32::from(tv_bounds(wb_vcx).top());
     set_find(wb_vcx, true);
-    wb_vcx.simulate_keystrokes("x y l o p h o n e");
+    wb_vcx.simulate_keystrokes("x y l o p h o n e enter");
     wb_vcx
         .background_executor
         .advance_clock(std::time::Duration::from_millis(150));
     draw_settle(wb_vcx);
-    let after_stale_check = tv_bounds(wb_vcx);
+    let jumped_top = f32::from(tv_bounds(wb_vcx).top());
     assert!(
-        (f32::from(after_stale_check.top()) - f32::from(before_stale_check.top())).abs() <= 24.0,
-        "Y3: zero-match Enter must not leave a stale jump armed ({:?} vs {:?})",
-        after_stale_check.top(),
-        before_stale_check.top()
+        (jumped_top - pre_find_top).abs() > 150.0,
+        "Y3 setup: Find jump must move away from pre-Find bottom ({pre_find_top} -> {jumped_top})"
     );
+    wb_vcx.simulate_keystrokes(
+        "backspace backspace backspace backspace backspace backspace backspace backspace backspace",
+    );
+    wb_vcx
+        .background_executor
+        .advance_clock(std::time::Duration::from_millis(150));
+    draw_settle(wb_vcx);
+    let after_clear_top = f32::from(tv_bounds(wb_vcx).top());
+    assert!(
+        (after_clear_top - jumped_top).abs() <= 24.0
+            && (after_clear_top - pre_find_top).abs() > 100.0,
+        "Y3: clearing Find query without reopening must keep jumped position (pre={pre_find_top}, jumped={jumped_top}, after={after_clear_top})"
+    );
+    wb_vcx.simulate_keystrokes("z z z n o m a t c h enter");
+    wb_vcx
+        .background_executor
+        .advance_clock(std::time::Duration::from_millis(150));
+    draw_settle(wb_vcx);
+    wheel_y(wb_vcx, 600.0, -25_000.0);
+    let before_late_match_top = f32::from(tv_bounds(wb_vcx).top());
+    let updated_with_match = long_sections.replacen("Architecture", "zzznomatch", 1);
+    state.update(wb_vcx, |s, cx| {
+        if let Some(loaded) = s.chat_pages.get_mut(&cid_a) {
+            let mut turns = loaded.page.turns.as_slice().to_vec();
+            let mut items = turns[0].items.as_slice().to_vec();
+            items[0].content = ItemContent::Text {
+                role: TextRole::Assistant,
+                text: SafeText::new("text", updated_with_match.clone()).unwrap(),
+                phase: None,
+            };
+            turns[0].items = BoundedVec::new("items", items).unwrap();
+            loaded.page.turns = BoundedVec::new("turns", turns).unwrap();
+            loaded.view = loaded.cache.apply_page(&loaded.page).clone();
+            s.projection_revision = s.projection_revision.wrapping_add(1);
+            cx.notify();
+        }
+    });
+    draw_settle(wb_vcx);
+    let after_late_match_top = f32::from(tv_bounds(wb_vcx).top());
+    assert!(
+        (after_late_match_top - before_late_match_top).abs() <= 24.0,
+        "Y3: zero-match Enter must not leave a stale jump armed when matching text arrives (before={before_late_match_top}, after={after_late_match_top})"
+    );
+    // Restore original text before reference layout measurements below.
+    state.update(wb_vcx, |s, cx| {
+        if let Some(loaded) = s.chat_pages.get_mut(&cid_a) {
+            let mut turns = loaded.page.turns.as_slice().to_vec();
+            let mut items = turns[0].items.as_slice().to_vec();
+            items[0].content = ItemContent::Text {
+                role: TextRole::Assistant,
+                text: SafeText::new("text", long_sections.clone()).unwrap(),
+                phase: None,
+            };
+            turns[0].items = BoundedVec::new("items", items).unwrap();
+            loaded.page.turns = BoundedVec::new("turns", turns).unwrap();
+            loaded.view = loaded.cache.apply_page(&loaded.page).clone();
+            s.projection_revision = s.projection_revision.wrapping_add(1);
+            cx.notify();
+        }
+    });
+    draw_settle(wb_vcx);
     set_find(wb_vcx, false);
 
     // X6 / S-117: clicking a workspace folder link when the right pane is closed (empty dir_cache)
@@ -1321,6 +1369,182 @@ fn find_jump_reveals_deep_markdown_match_on_repeated_enter_and_resize_anchor_hol
     assert!(
         sec5_after_restore > 0.0 && sec5_after_restore < 640.0,
         "S-111: Find query must survive split collapse/restore and still jump to section 5, got top={sec5_after_restore}"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[gpui::test]
+fn s1_wheel_down_over_diagrams_with_changing_heights_never_jumps_back_up(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::{IntoElement, ParentElement as _, Styled as _, div};
+    use sage_acp_protocol::contract::SafeText;
+    use sage_gpui::agent::selectable_md::{ChatScopeSlot, SelectionScope};
+    use sage_gpui::runtime::BackendRuntime;
+    use sage_gpui::state::LoadedChat;
+    use sage_ui_model::ChatViewModelCache;
+    use uuid::Uuid;
+
+    cx.background_executor.allow_parking();
+    cx.update(gpui_component::init);
+    let base = std::env::temp_dir().join(format!("sage-s1-scroll-{}", Uuid::new_v4()));
+    let (profile, repo) = (base.join("profile"), base.join("repo"));
+    std::fs::create_dir_all(&profile).unwrap();
+    std::fs::create_dir_all(&repo).unwrap();
+    let rt = BackendRuntime::open_in(profile).unwrap();
+    let proj = rt.create_project(&repo).unwrap().project.unwrap();
+    let cid = rt.create_chat(&proj.id).unwrap();
+    let mut page = rt.load_chat_page(&proj.id, &cid).unwrap();
+    let tid = SageTurnId::parse(Uuid::new_v4().to_string()).unwrap();
+    let sid = SageAgentSessionId::parse(Uuid::new_v4().to_string()).unwrap();
+    let item_id = SageItemId::parse(Uuid::new_v4().to_string()).unwrap();
+    let para = "Architectural flow detail spanning several wrapped sentences so scrolling traverses real multi-line prose around embedded diagrams. ".repeat(5);
+    let diagram_md = format!(
+        "## Intro\n\n{para}\n\n{para}\n\n```mermaid\nflowchart TD\n  A[Prompt] --> B[Router]\n  B --> C[Store]\n  C --> D[Projection]\n  D --> E[Render]\n```\n\n## Stage Two\n\n{para}\n\n{para}\n\n```mermaid\nsequenceDiagram\n  participant User\n  participant Pane\n  participant Store\n  participant Harness\n  User->>Pane: Submit\n  Pane->>Store: Persist\n  Store->>Harness: Dispatch\n  Harness-->>Pane: Stream\n```\n\n## Stage Three\n\n{para}\n\n{para}\n\n```mermaid\nflowchart TD\n  P[Event] --> Q[Reducer]\n  Q --> R[Layout]\n  R --> S[Paint]\n```\n\n## Tail\n\n{para}\n\n{para}\n\n{para}\n"
+    );
+    page.turns = BoundedVec::new(
+        "turns",
+        vec![TurnProjection {
+            conversation_target: true,
+            attached_context: Vec::new(),
+            session_action: None,
+            command: None,
+            id: tid.clone(),
+            session_id: sid.clone(),
+            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+            ordinal: 1,
+            state: TurnState::Completed,
+            revision: EntityRevision::new(1).unwrap(),
+            created_at: 1_000,
+            updated_at: 12_000,
+            terminal_at: Some(12_000),
+            usage: None,
+            terminal_reason: None,
+            items: BoundedVec::new(
+                "items",
+                vec![ItemProjection {
+                    id: item_id.clone(),
+                    project_id: page.project_id.clone(),
+                    chat_id: page.chat_id.clone(),
+                    session_id: sid,
+                    turn_id: tid,
+                    runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+                    ordinal: 1,
+                    origin: ItemOrigin::Primary,
+                    activity_id: None,
+                    lifecycle: ItemLifecycle::Completed,
+                    revision: EntityRevision::new(1).unwrap(),
+                    created_at: 1_000,
+                    updated_at: 12_000,
+                    terminal_at: Some(12_000),
+                    tool_state: None,
+                    content: ItemContent::Text {
+                        role: TextRole::Assistant,
+                        text: SafeText::new("text", diagram_md).unwrap(),
+                        phase: None,
+                    },
+                }],
+            )
+            .unwrap(),
+            activities: BoundedVec::new("acts", Vec::new()).unwrap(),
+            browser_operations: BoundedVec::new("ops", Vec::new()).unwrap(),
+            browser_operations_collapsed: 0,
+            session_activities: Vec::new(),
+        }],
+    )
+    .unwrap();
+    let mut cache = ChatViewModelCache::new();
+    let view = cache.apply_page(&page).clone();
+    let state = cx.new(|_| {
+        let mut s = sage_gpui::state::WorkbenchState::new(rt);
+        s.active_chat_id = Some(cid.clone());
+        s.sidebar_collapsed = true;
+        s.chat_pages
+            .insert(cid.clone(), LoadedChat { page, cache, view });
+        s
+    });
+    struct S1Host(gpui::Entity<sage_gpui::shell::WorkbenchView>);
+    impl gpui::Render for S1Host {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            div().w(px(900.0)).h(px(560.0)).child(self.0.clone())
+        }
+    }
+    let st_win = state.clone();
+    let (_host, vcx) = cx.add_window_view(move |w, cx| {
+        S1Host(cx.new(|cx| sage_gpui::shell::WorkbenchView::new(st_win, w, cx)))
+    });
+    let draw_step = |vcx: &mut gpui::VisualTestContext| {
+        for _ in 0..3 {
+            vcx.update(|w, cx| {
+                w.simulate_next_frame(cx);
+                w.draw(cx).clear(cx);
+            });
+            vcx.run_until_parked();
+        }
+    };
+    draw_step(vcx);
+
+    let scope = SelectionScope::ChatPane(ChatScopeSlot::Primary);
+    let top_seg_y = |vcx: &gpui::VisualTestContext| {
+        vcx.read(|cx| {
+            let views =
+                sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx);
+            assert!(
+                views.len() >= 3,
+                "S1: diagram-interleaved reply must split into multiple prose segments"
+            );
+            f32::from(views[0].1.read(cx).bounds().top())
+        })
+    };
+
+    // Start at the top of the transcript, then wheel down step by step while diagrams finish
+    // rasterizing (changing heights) and a stray TextView::reveal_range fires with Find closed.
+    vcx.simulate_event(gpui::ScrollEvent {
+        position: gpui::point(px(450.0), px(280.0)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(40_000.0))),
+        modifiers: gpui::Modifiers::none(),
+        touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
+    });
+    draw_step(vcx);
+    let start_top = top_seg_y(vcx);
+    let mut prev_top = start_top;
+
+    for step in 0..10 {
+        vcx.simulate_event(gpui::ScrollEvent {
+            position: gpui::point(px(450.0), px(280.0)),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-120.0))),
+            modifiers: gpui::Modifiers::none(),
+            touch_phase: gpui::TouchPhase::Moved,
+            ..Default::default()
+        });
+        if step == 4 {
+            // Simulate a stray TextView::on_reveal callback while Find is closed (ProbeLine race).
+            let tv0 = vcx.read(|cx| {
+                sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx)
+                    [0]
+                .1
+                .clone()
+            });
+            tv0.update(vcx, |s, cx| {
+                let _ = s.reveal_range(0..5, cx);
+            });
+        }
+        draw_step(vcx);
+        let cur_top = top_seg_y(vcx);
+        assert!(
+            cur_top <= prev_top + 1.0,
+            "S1: wheel-down step {step} jumped BACK UP (prev_top={prev_top}, cur_top={cur_top})"
+        );
+        prev_top = cur_top;
+    }
+    assert!(
+        prev_top < start_top - 400.0,
+        "S1: 10 wheel-down steps must advance monotonically down (start={start_top}, end={prev_top})"
     );
     let _ = std::fs::remove_dir_all(&base);
 }

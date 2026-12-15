@@ -3,15 +3,17 @@
 //! Keeps ordinary Markdown prose as one unsplit `TextView` (pixel-identical layout) and delegates
 //! line-level `TextView::on_reveal` probing and post-resize restoration to `resize_reveal.rs`.
 
+use std::time::Instant;
+
 use gpui::{App, Context, Entity, IntoElement, ScrollHandle, Styled, Window, canvas, px};
-use gpui_component::text::TextViewState;
 
 use super::ChatPane;
-use super::find_registry::RenderedFindRegistry;
 use super::resize_reveal::{
-    RevealIntercept, ScrollAnchorTarget, anchor_fraction, pick_probe_range, set_reveal_intercept,
+    AnchorRestoreRequest, RevealIntercept, clear_restore_intercept, set_reveal_intercept,
     trigger_anchor_restore,
 };
+use super::resize_target::{ScrollAnchorTarget, capture_anchor_target, pick_probe_range};
+use super::scroll_owner::{ScrollWriteKind, TranscriptScrollOwner};
 use super::selectable_md::{ChatScopeSlot, SelectionScope};
 
 pub(super) use super::resize_reveal::{clear_reveal_intercept, handle_markdown_reveal};
@@ -34,6 +36,7 @@ pub(super) struct ResizeScrollTracker {
     last_scroll_y: f32,
     anchor: Option<ScrollAnchorTarget>,
     restore_pending: bool,
+    restore_started_at: Option<Instant>,
     restore_seq: u64,
     restore_frames: u8,
     scroll_child_count: usize,
@@ -46,6 +49,15 @@ impl ResizeScrollTracker {
 
     pub(super) fn clear_anchor(&mut self) {
         self.anchor = None;
+    }
+
+    pub(super) fn cancel_pending_restore(&mut self, scope: SelectionScope, cx: &mut App) {
+        if self.restore_pending {
+            self.restore_pending = false;
+            self.restore_frames = 0;
+            self.restore_started_at = None;
+            clear_restore_intercept(scope, cx);
+        }
     }
 
     pub(super) fn is_restore_pending(&self) -> bool {
@@ -216,10 +228,19 @@ impl ResizeScrollTracker {
             self.last_scroll_y = f32::from(ctx.scroll_handle.offset().y);
             self.anchor = None;
             self.restore_pending = false;
+            self.restore_started_at = None;
+            let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(ctx.slot_tag));
+            let started_at = Instant::now();
             let handle = ctx.scroll_handle.clone();
-            window.on_next_frame(move |w, _| {
-                handle.scroll_to_bottom();
-                w.refresh();
+            window.on_next_frame(move |w, cx| {
+                if TranscriptScrollOwner::apply_scroll_to_bottom(
+                    scope,
+                    &handle,
+                    ScrollWriteKind::ResizeRestore { started_at },
+                    cx,
+                ) {
+                    w.refresh();
+                }
             });
             return;
         }
@@ -231,7 +252,9 @@ impl ResizeScrollTracker {
         self.last_width_px = ctx.effective_w;
         self.last_window_w_px = ctx.win_w;
         if let Some(anchor) = self.anchor.clone() {
+            let started_at = Instant::now();
             self.restore_pending = true;
+            self.restore_started_at = Some(started_at);
             self.restore_frames = 0;
             self.restore_seq = self.restore_seq.wrapping_add(1);
             let restore_seq = self.restore_seq;
@@ -240,11 +263,14 @@ impl ResizeScrollTracker {
             let pane = ctx.pane.clone();
             window.on_next_frame(move |window, cx| {
                 trigger_anchor_restore(
-                    &pane,
-                    &handle,
-                    &slot_owned,
-                    &anchor,
-                    restore_seq,
+                    AnchorRestoreRequest {
+                        pane: &pane,
+                        handle: &handle,
+                        slot_tag: &slot_owned,
+                        target: &anchor,
+                        restore_seq,
+                        started_at,
+                    },
                     window,
                     cx,
                 );
@@ -258,6 +284,7 @@ impl ResizeScrollTracker {
         }
         self.last_scroll_y = settled_scroll_y;
         self.restore_pending = false;
+        self.restore_started_at = None;
         self.restore_frames = 0;
     }
 
@@ -341,69 +368,4 @@ fn apply_probe_update(
         window,
         cx,
     );
-}
-
-type ProbeCandidate = (String, usize, Entity<TextViewState>, usize);
-
-fn capture_anchor_target(
-    scroll_handle: &ScrollHandle,
-    child_count: usize,
-    slot_tag: &str,
-    cx: &App,
-) -> (Option<ScrollAnchorTarget>, Option<ProbeCandidate>) {
-    let vp_top = f32::from(scroll_handle.bounds().top());
-    let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(slot_tag));
-    let mut best_tv: Option<(f32, String, usize, f32, Entity<TextViewState>)> = None;
-    for (item_id, seg_idx, tv) in RenderedFindRegistry::all_views_in_scope(scope, cx) {
-        let b = tv.read(cx).bounds();
-        let (top, h) = (f32::from(b.top()), f32::from(b.size.height));
-        if h <= 1.0 || top + h <= vp_top {
-            continue;
-        }
-        let frac = anchor_fraction(vp_top, top, h);
-        let straddles = top <= vp_top;
-        let better = best_tv.as_ref().is_none_or(|(best_top, ..)| {
-            let best_straddles = *best_top <= vp_top;
-            if straddles != best_straddles {
-                straddles
-            } else if straddles {
-                top > *best_top
-            } else {
-                top < *best_top
-            }
-        });
-        if better {
-            best_tv = Some((top, item_id, seg_idx, frac, tv));
-        }
-    }
-    if let Some((top, item_id, seg_idx, intra_fraction, tv)) = best_tv
-        && top <= vp_top + 24.0
-    {
-        let rendered_len = tv.read(cx).rendered_text().len();
-        let est_byte = ((intra_fraction * rendered_len as f32).round() as usize)
-            .min(rendered_len.saturating_sub(1));
-        return (
-            Some(ScrollAnchorTarget::TextView {
-                item_id: item_id.clone(),
-                seg_idx,
-                intra_fraction,
-            }),
-            (rendered_len > 0).then_some((item_id, seg_idx, tv, est_byte)),
-        );
-    }
-    for child_idx in 0..child_count {
-        if let Some(b) = scroll_handle.bounds_for_item(child_idx) {
-            let (top, h) = (f32::from(b.top()), f32::from(b.size.height));
-            if h > 1.0 && top + h > vp_top {
-                return (
-                    Some(ScrollAnchorTarget::ScrollChild {
-                        child_idx,
-                        intra_fraction: anchor_fraction(vp_top, top, h),
-                    }),
-                    None,
-                );
-            }
-        }
-    }
-    (None, None)
 }

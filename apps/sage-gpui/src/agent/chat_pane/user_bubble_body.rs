@@ -5,9 +5,8 @@
 //! preserving 6-line collapsed soft-fade and Find-in-chat occurrence offsets across segments.
 
 use gpui::{
-    AnyElement, HighlightStyle, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, StyledText, div, hsla,
-    prelude::FluentBuilder as _, px,
+    AnyElement, HighlightStyle, IntoElement as _, ParentElement as _, SharedString, Styled as _,
+    StyledText, div, hsla, prelude::FluentBuilder as _, px,
 };
 use gpui_component::v_flex;
 
@@ -307,17 +306,20 @@ fn render_code_segment(
             .into_any_element()
     };
 
-    let mut scroll_box = div()
-        .id(scroll_id)
-        .w_full()
-        .min_w_0()
-        .overflow_x_scroll()
+    let mut code_box = div()
         .whitespace_nowrap()
         .font_family(CODE_BLOCK_MONO_FONT)
         .text_size(px(12.5))
         .line_height(px(19.0))
         .child(code_el);
-    scroll_box.style().text.font_fallbacks = Some(code_block_font_fallbacks());
+    code_box.style().text.font_fallbacks = Some(code_block_font_fallbacks());
+    let scroll_box = crate::mermaid::highlight::axis_locked_hscroll_box(
+        scroll_id,
+        crate::mermaid::highlight::HScrollHeight::Auto,
+        None,
+        0.0,
+        code_box.into_any_element(),
+    );
 
     v_flex()
         .w_full()
