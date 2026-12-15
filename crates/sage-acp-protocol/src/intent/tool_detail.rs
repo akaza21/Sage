@@ -42,6 +42,20 @@ impl WebSource {
         let domain = SafeText::new("webDomain", clip_clean_text(domain_raw, 128)?).ok()?;
         Some(Self { title, url, domain })
     }
+
+    /// Parses and appends a unique `WebSource` to `out`, respecting `MAX_WEB_SOURCES`.
+    pub fn push_unique(out: &mut Vec<Self>, title: Option<&str>, url: &str) {
+        if out.len() >= MAX_WEB_SOURCES {
+            return;
+        }
+        let trimmed = url.trim();
+        if out.iter().any(|existing| existing.url.as_str() == trimmed) {
+            return;
+        }
+        if let Some(source) = Self::from_parts(title, trimmed) {
+            out.push(source);
+        }
+    }
 }
 
 /// Extracts the bare display host (without scheme, port, path, or leading `www.`) from an HTTP(S) URL.

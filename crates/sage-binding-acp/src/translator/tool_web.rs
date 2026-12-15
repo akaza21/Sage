@@ -124,14 +124,7 @@ fn parse_title_url_pairs(text: &str, out: &mut Vec<WebSource>) {
                 pending_title = Some(t);
             }
         } else if let Some(rest) = trimmed.strip_prefix("URL:") {
-            let url_str = rest.trim();
-            if out.iter().any(|s| s.url.as_str() == url_str) {
-                pending_title = None;
-                continue;
-            }
-            if let Some(source) = WebSource::from_parts(pending_title.take(), url_str) {
-                out.push(source);
-            }
+            WebSource::push_unique(out, pending_title.take(), rest);
         }
     }
 }

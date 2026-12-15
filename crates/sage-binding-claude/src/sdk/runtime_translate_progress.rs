@@ -38,13 +38,15 @@ pub(super) fn apply_web_sources_detail(tool: &mut TrackedTool, sources: Vec<WebS
     if tool.category != ToolCategory::WebSearch || sources.is_empty() {
         return;
     }
-    let query = match tool.execution.detail.as_deref() {
-        Some(ToolDetail::WebSearch { query, .. }) => query.clone(),
+    let Some(query) = (match tool.execution.detail.as_deref() {
+        Some(ToolDetail::WebSearch { query, .. }) => Some(query.clone()),
         _ => tool
             .input_summary
             .as_ref()
             .and_then(|q| normalized_label_text::<512>("webQuery", q.as_str()).ok())
-            .unwrap_or_else(|| SafeText::new("webQuery", "").expect("empty safe text")),
+            .or_else(|| SafeText::new("webQuery", "").ok()),
+    }) else {
+        return;
     };
     if let Ok(bounded) = BoundedVec::new("webSources", sources) {
         tool.execution.detail = Some(Box::new(ToolDetail::WebSearch {

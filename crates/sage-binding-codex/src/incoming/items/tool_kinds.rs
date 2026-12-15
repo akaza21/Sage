@@ -6,9 +6,7 @@ use sage_acp_core::{CURATED_BROWSE_TOOL_NAME, admit_browse_url};
 use sage_acp_protocol::{
     contract::{BoundedVec, RequiredText, SafeText},
     declared_test::CommandActivity,
-    intent::{
-        MAX_WEB_SOURCES, SafeResourceLocation, ToolCategory, ToolDetail, ToolExecution, WebSource,
-    },
+    intent::{SafeResourceLocation, ToolCategory, ToolDetail, ToolExecution, WebSource},
     lifecycle::{ItemLifecycle, ToolState},
 };
 
@@ -189,13 +187,15 @@ pub(super) fn web_search(
         .and_then(clipped_output);
     let sources = parse_web_sources(item.get("results").and_then(Value::as_array));
     let detail = if query.is_some() || !sources.is_empty() {
-        let q = query
+        query
             .as_deref()
             .and_then(|s| SafeText::<512>::new("webQuery", s).ok())
-            .unwrap_or_else(|| SafeText::new("webQuery", "").expect("empty safe text"));
-        BoundedVec::new("webSources", sources)
-            .ok()
-            .map(|sources| Box::new(ToolDetail::WebSearch { query: q, sources }))
+            .or_else(|| SafeText::new("webQuery", "").ok())
+            .and_then(|q| {
+                BoundedVec::new("webSources", sources)
+                    .ok()
+                    .map(|sources| Box::new(ToolDetail::WebSearch { query: q, sources }))
+            })
     } else {
         None
     };
@@ -274,18 +274,8 @@ fn web_open_page(
 fn parse_web_sources(results: Option<&Vec<Value>>) -> Vec<WebSource> {
     let mut out = Vec::new();
     for entry in results.into_iter().flatten() {
-        if out.len() >= MAX_WEB_SOURCES {
-            break;
-        }
-        let Some(url) = entry.get("url").and_then(Value::as_str) else {
-            continue;
-        };
-        if out.iter().any(|s: &WebSource| s.url.as_str() == url.trim()) {
-            continue;
-        }
-        let title = entry.get("title").and_then(Value::as_str);
-        if let Some(source) = WebSource::from_parts(title, url) {
-            out.push(source);
+        if let Some(url) = entry.get("url").and_then(Value::as_str) {
+            WebSource::push_unique(&mut out, entry.get("title").and_then(Value::as_str), url);
         }
     }
     out

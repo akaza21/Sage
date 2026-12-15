@@ -145,7 +145,7 @@ pub(in crate::sdk) fn spec_detail(spec: &ToolSpec) -> Option<ToolDetail> {
                 .web_search_query
                 .as_deref()
                 .and_then(|q| normalized_label_text::<512>("webQuery", q).ok())
-                .unwrap_or_else(|| SafeText::new("webQuery", "").expect("empty safe text"));
+                .or_else(|| SafeText::new("webQuery", "").ok())?;
             Some(ToolDetail::WebSearch {
                 query,
                 sources: BoundedVec::default(),
@@ -268,18 +268,8 @@ fn push_json_sources(items: &[Value], out: &mut Vec<WebSource>) {
 }
 
 fn push_json_source_obj(item: &Value, out: &mut Vec<WebSource>) {
-    if out.len() >= MAX_WEB_SOURCES {
-        return;
-    }
-    let Some(url) = item.get("url").and_then(Value::as_str) else {
-        return;
-    };
-    if out.iter().any(|s| s.url.as_str() == url.trim()) {
-        return;
-    }
-    let title = item.get("title").and_then(Value::as_str);
-    if let Some(source) = WebSource::from_parts(title, url) {
-        out.push(source);
+    if let Some(url) = item.get("url").and_then(Value::as_str) {
+        WebSource::push_unique(out, item.get("title").and_then(Value::as_str), url);
     }
 }
 
