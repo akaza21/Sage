@@ -7,17 +7,57 @@
 use std::collections::HashSet;
 use std::sync::mpsc;
 
-use sage_acp_core::KNOWN_HARNESS_SPECS;
+use sage_acp_core::{KNOWN_HARNESS_SPECS, KnownHarnessSpec};
 use sage_acp_protocol::usage::UsageProbeOutcome;
 use sage_core::error::AppResult;
 
 use super::{AcpService, usage::ProviderUsageSummaryDto};
 
+/// Why a provider quota probe was requested (`W4`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QuotaProbeTrigger {
+    /// Unsolicited startup/background discovery: never probes `usage_probe_on_demand_only` harnesses.
+    Background,
+    /// Explicit user trigger for a single harness (opening its usage menu or selecting it).
+    OnDemand { harness_id: String },
+    /// Explicit user refresh across all admitted harnesses (e.g. `/usage`).
+    ManualRefresh,
+}
+
+/// Pure policy gate shared by `AcpService::probe_provider_quotas_with_trigger`:
+/// never polls any harness while the app is unfocused, and never polls `usage_probe_on_demand_only`
+/// harnesses (such as Antigravity) without an explicit user trigger (`W4`).
+pub fn should_probe_harness_quota(
+    spec: &KnownHarnessSpec,
+    trigger: &QuotaProbeTrigger,
+    app_focused: bool,
+) -> bool {
+    if !app_focused {
+        return false;
+    }
+    match trigger {
+        QuotaProbeTrigger::Background => !spec.usage_probe_on_demand_only,
+        QuotaProbeTrigger::OnDemand { harness_id } => spec.id == harness_id,
+        QuotaProbeTrigger::ManualRefresh => true,
+    }
+}
+
 impl AcpService {
-    /// Refreshes live session quotas and probes any admitted harness bindings
-    /// that did not already report fresh usage from an active session, persisting
-    /// and notifying incrementally as each harness completes.
+    /// Refreshes live session quotas and probes admitted harness bindings on an explicit manual refresh.
     pub fn probe_provider_quotas(&self) -> AppResult<ProviderUsageSummaryDto> {
+        self.probe_provider_quotas_with_trigger(&QuotaProbeTrigger::ManualRefresh)
+    }
+
+    /// Refreshes live session quotas and probes only the admitted harness bindings admitted by
+    /// [`should_probe_harness_quota`] for `trigger` and current window focus state (`W4`).
+    pub fn probe_provider_quotas_with_trigger(
+        &self,
+        trigger: &QuotaProbeTrigger,
+    ) -> AppResult<ProviderUsageSummaryDto> {
+        let app_focused = !sage_acp_core::visibility::is_window_minimized();
+        if !app_focused {
+            return self.provider_usage();
+        }
         let live_bindings: HashSet<String> = self.refresh_live_quotas();
         if !live_bindings.is_empty() {
             self.notify_quota_changed();
@@ -26,6 +66,7 @@ impl AcpService {
 
         let targets: Vec<_> = KNOWN_HARNESS_SPECS
             .iter()
+            .filter(|spec| should_probe_harness_quota(spec, trigger, app_focused))
             .filter_map(|spec| registry.for_harness(spec.id))
             .filter(|record| {
                 record.admission_available() && !live_bindings.contains(record.binding_id())

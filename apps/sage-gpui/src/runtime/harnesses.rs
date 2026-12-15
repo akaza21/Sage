@@ -5,7 +5,7 @@ use std::path::{Component, Path};
 
 use sage_acp_core::{
     CustomAcpAgent, ProbeLimits, clean_display_path, is_local_probe_root, known_harness_spec,
-    run_bounded_command, validate_override_file,
+    run_bounded_command_with_env, validate_override_file,
 };
 use sage_core::error::{AppError, AppResult};
 use sage_workbench_store::{CustomAcpAgentDraft, HarnessOverride};
@@ -21,15 +21,25 @@ pub struct VerifiedHarnessBinary {
 }
 
 impl BackendRuntime {
-    /// Validates a user-supplied harness binary path and requires `--version` to succeed.
-    pub fn verify_harness_binary_path(&self, raw: &str) -> Result<VerifiedHarnessBinary, String> {
+    /// Validates a user-supplied harness binary path and requires `--version` to succeed,
+    /// propagating curated `launch_env` (e.g. `AGY_CLI_DISABLE_AUTO_UPDATE=1`) when `harness_id`
+    /// matches a curated spec (`W4`).
+    pub fn verify_harness_binary_path(
+        &self,
+        raw: &str,
+        harness_id: Option<&str>,
+    ) -> Result<VerifiedHarnessBinary, String> {
         let trimmed = raw.trim();
         let canonical = validate_override_file(Path::new(trimmed)).map_err(str::to_owned)?;
         let resolved_path = clean_display_path(&canonical);
-        let output = run_bounded_command(
+        let extra_env = harness_id
+            .and_then(known_harness_spec)
+            .map_or(&[][..], |spec| spec.launch_env);
+        let output = run_bounded_command_with_env(
             &canonical,
             &[OsStr::new("--version")],
             None,
+            extra_env,
             ProbeLimits::PRODUCTION,
         )
         .ok_or_else(|| {
@@ -74,7 +84,7 @@ impl BackendRuntime {
                 Some(bin.to_owned())
             } else {
                 let verified = self
-                    .verify_harness_binary_path(bin)
+                    .verify_harness_binary_path(bin, Some(harness_id))
                     .map_err(AppError::InvalidRequest)?;
                 Some(verified.resolved_path)
             }

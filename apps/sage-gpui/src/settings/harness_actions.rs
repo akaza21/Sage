@@ -105,12 +105,15 @@ impl SettingsView {
         self.harness_verifying = true;
         self.harness_verify_result = None;
         let runtime = self.state.read(cx).runtime.clone();
+        let harness_id = self.expanded_harness_id.clone();
         cx.notify();
 
         let task = cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { runtime.verify_harness_binary_path(&raw) })
+                .spawn(
+                    async move { runtime.verify_harness_binary_path(&raw, harness_id.as_deref()) },
+                )
                 .await;
             let _ = this.update(cx, |view, cx| {
                 if view.verify_seq != seq {

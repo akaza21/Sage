@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
-use sage_acp_service::{StandardAcpAuthOutcome, execute_standard_auth};
+use sage_acp_service::{QuotaProbeTrigger, StandardAcpAuthOutcome, execute_standard_auth};
 
 use super::{BackendEvent, BackendRuntime};
 
@@ -65,7 +65,7 @@ impl BackendRuntime {
             .apply_discovery_with_sources(discovered);
         self.emit(BackendEvent::HarnessesUpdated);
         self.spawn_prewarm_available_harnesses();
-        self.spawn_quota_probe();
+        self.spawn_quota_probe_with_trigger(QuotaProbeTrigger::Background);
     }
 
     /// Runs non-blocking 2-phase CLI harness discovery on a background thread.
@@ -94,10 +94,20 @@ impl BackendRuntime {
             .ok();
     }
 
-    /// Pre-warms model listings and probed commands for ALL available harnesses in parallel
-    /// off the UI thread so switching harnesses in the composer is instant (`0ms` wait).
+    /// Pre-warms model listings and probed commands for available harnesses in parallel off the
+    /// UI thread so switching harnesses is instant, while skipping `usage_probe_on_demand_only`
+    /// harnesses during unsolicited startup (`W4`).
     pub fn spawn_prewarm_available_harnesses(&self) {
-        let ids = self.inner.harnesses.available_harness_ids();
+        let ids: Vec<String> = self
+            .inner
+            .harnesses
+            .available_harness_ids()
+            .into_iter()
+            .filter(|hid| {
+                !sage_acp_core::known_harness_spec(hid)
+                    .is_some_and(|spec| spec.usage_probe_on_demand_only)
+            })
+            .collect();
         if ids.is_empty() {
             return;
         }
@@ -153,7 +163,9 @@ impl BackendRuntime {
                 Ok(StandardAcpAuthOutcome::Authenticated) => {
                     self.inner.harnesses.invalidate_probe_caches();
                     self.spawn_prewarm_available_harnesses();
-                    self.spawn_quota_probe();
+                    self.spawn_quota_probe_with_trigger(QuotaProbeTrigger::OnDemand {
+                        harness_id: harness_id.to_owned(),
+                    });
                     self.emit(BackendEvent::HarnessesUpdated);
                     return Ok(HarnessSignInAction::Authenticated);
                 }

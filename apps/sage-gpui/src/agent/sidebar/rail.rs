@@ -358,6 +358,17 @@ fn render_split_quota_ring(
                 ) {
                     this.dismissed_hover_brand = None;
                     this.set_popover(Some(SidebarPopover::ProviderUsage { brand }), win, cx);
+                    let snap = this.state.read(cx);
+                    if let Some(hid) = snap
+                        .harnesses
+                        .iter()
+                        .find(|h| h.brand == Some(brand))
+                        .map(|h| h.id.clone())
+                    {
+                        snap.runtime.spawn_quota_probe_with_trigger(
+                            sage_acp_service::QuotaProbeTrigger::OnDemand { harness_id: hid },
+                        );
+                    }
                 } else {
                     this.hovered_usage_brand = None;
                     this.dismissed_hover_brand = Some(brand);

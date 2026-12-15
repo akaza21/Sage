@@ -198,6 +198,7 @@ pub(super) fn render_provider_usage_popover(
     let signin_st = state.clone();
     let signin_sb = close_sidebar.cloned();
     let signin_hid = view.harness_id.clone();
+    let refresh_hid = view.harness_id.clone();
     let close_sb = close_sidebar.cloned();
     let close_brand = view.brand;
 
@@ -250,7 +251,16 @@ pub(super) fn render_provider_usage_popover(
                         .cursor_pointer()
                         .hover(move |s| s.bg(palette.row_hover))
                         .on_click(move |_, _, cx| {
-                            refresh_st.read(cx).runtime.spawn_quota_probe();
+                            let trigger = match refresh_hid.clone() {
+                                Some(harness_id) => {
+                                    sage_acp_service::QuotaProbeTrigger::OnDemand { harness_id }
+                                }
+                                None => sage_acp_service::QuotaProbeTrigger::ManualRefresh,
+                            };
+                            refresh_st
+                                .read(cx)
+                                .runtime
+                                .spawn_quota_probe_with_trigger(trigger);
                         })
                         .child(
                             Icon::new(AssetIcon::RotateCw)

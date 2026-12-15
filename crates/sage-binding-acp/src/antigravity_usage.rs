@@ -12,15 +12,18 @@ use sage_acp_protocol::usage::{MAX_USAGE_WINDOWS, UsageProbeOutcome, UsageSnapsh
 use super::{
     AdmittedStandardAcpBinding,
     antigravity_probe::{
-        MAX_CACHED_BINDINGS, ProbeOutput, RETRY_AFTER, binding_environment, run_probe_command,
+        MAX_CACHED_BINDINGS, ProbeOutput, binding_environment, run_probe_command,
         run_probe_with_stderr,
     },
     runtime::parse_rfc3339_seconds,
 };
 
 const USAGE_PROBE_TIMEOUT: Duration = Duration::from_secs(18);
-const USAGE_CACHE_TTL: Duration = Duration::from_secs(60);
-const CREDITS_CACHE_TTL: Duration = Duration::from_secs(300);
+/// Minimum 15-minute cache TTL for Antigravity usage & credits so repeated triggers never
+/// churn `agy` / its 15-minute background updater (`W4`).
+pub const USAGE_CACHE_TTL: Duration = Duration::from_secs(15 * 60);
+pub const CREDITS_CACHE_TTL: Duration = Duration::from_secs(15 * 60);
+const FAILURE_RETRY_AFTER: Duration = Duration::from_secs(5 * 60);
 
 enum ProbedUsage {
     Usage(UsageSnapshot, Instant),
@@ -61,10 +64,10 @@ pub(crate) fn usage_outcome(binding: &AdmittedStandardAcpBinding) -> UsageProbeO
         Some((_, ProbedUsage::Usage(snapshot, at))) if at.elapsed() < USAGE_CACHE_TTL => {
             Some(UsageProbeOutcome::Limits(snapshot.clone()))
         }
-        Some((_, ProbedUsage::Unavailable(at))) if at.elapsed() < RETRY_AFTER => {
+        Some((_, ProbedUsage::Unavailable(at))) if at.elapsed() < FAILURE_RETRY_AFTER => {
             Some(UsageProbeOutcome::Unavailable)
         }
-        Some((_, ProbedUsage::Failed(at))) if at.elapsed() < RETRY_AFTER => {
+        Some((_, ProbedUsage::Failed(at))) if at.elapsed() < FAILURE_RETRY_AFTER => {
             Some(UsageProbeOutcome::TransientFailure)
         }
         _ => None,

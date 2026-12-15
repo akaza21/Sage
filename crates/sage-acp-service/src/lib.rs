@@ -118,6 +118,7 @@ pub use service::standard_auth::{
 pub use service::usage::{
     HarnessQuotaDto, ProviderSpendDto, ProviderUsageSummaryDto, QuotaWindowDto, SpendTotalsDto,
 };
+pub use service::usage_probe::{QuotaProbeTrigger, should_probe_harness_quota};
 pub use service::{
     AcpHost, AcpHostError, AcpService, ChatForkError, ChildTranscriptRead,
     ChildTranscriptReadError, CodexAdmissionRefusal, CodexApiKey, CodexAuthAction,

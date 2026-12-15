@@ -2191,6 +2191,27 @@ fn transcript_duration_prompt_clamp_and_tool_grouping_contract() {
     );
 }
 
+static VISIBILITY_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+struct VisibilityTestGuard(std::sync::MutexGuard<'static, ()>);
+
+impl VisibilityTestGuard {
+    fn lock() -> Self {
+        let g = VISIBILITY_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        sage_acp_core::visibility::set_window_minimized(false);
+        Self(g)
+    }
+}
+
+impl Drop for VisibilityTestGuard {
+    fn drop(&mut self) {
+        sage_acp_core::visibility::set_window_minimized(false);
+        let _ = &self.0;
+    }
+}
+
 #[test]
 fn harness_override_verification_and_custom_acp_contract() {
     use sage_workbench_store::CustomAcpAgentDraft;
@@ -2206,7 +2227,7 @@ fn harness_override_verification_and_custom_acp_contract() {
         &bin_dir.join("missing.cmd").display().to_string(),
     ] {
         assert!(
-            rt.verify_harness_binary_path(bad).is_err(),
+            rt.verify_harness_binary_path(bad, Some("pi")).is_err(),
             "must reject {bad}"
         );
         assert!(
@@ -2219,14 +2240,22 @@ fn harness_override_verification_and_custom_acp_contract() {
     #[cfg(windows)]
     let shim = {
         let p = bin_dir.join("probe-harness.cmd");
-        fs::write(&p, "@echo off\r\necho probe-harness 1.2.3\r\n").expect("write cmd shim");
+        fs::write(
+            &p,
+            "@echo off\r\necho probe-harness 1.2.3 %AGY_CLI_DISABLE_AUTO_UPDATE%\r\n",
+        )
+        .expect("write cmd shim");
         p
     };
     #[cfg(not(windows))]
     let shim = {
         use std::os::unix::fs::PermissionsExt;
         let p = bin_dir.join("probe-harness");
-        fs::write(&p, "#!/bin/sh\necho probe-harness 1.2.3\n").expect("write sh shim");
+        fs::write(
+            &p,
+            "#!/bin/sh\necho \"probe-harness 1.2.3 $AGY_CLI_DISABLE_AUTO_UPDATE\"\n",
+        )
+        .expect("write sh shim");
         let mut perms = fs::metadata(&p).unwrap().permissions();
         perms.set_mode(0o755);
         fs::set_permissions(&p, perms).unwrap();
@@ -2234,9 +2263,145 @@ fn harness_override_verification_and_custom_acp_contract() {
     };
 
     let verified = rt
-        .verify_harness_binary_path(&shim.display().to_string())
+        .verify_harness_binary_path(&shim.display().to_string(), Some("pi"))
         .expect("verify local shim");
     assert_eq!(verified.version_output, "probe-harness 1.2.3");
+    // W4: verifying an Antigravity override passes curated launch_env (AGY_CLI_DISABLE_AUTO_UPDATE=1).
+    let agy_verified = rt
+        .verify_harness_binary_path(&shim.display().to_string(), Some("antigravity"))
+        .expect("verify agy shim");
+    assert_eq!(agy_verified.version_output, "probe-harness 1.2.3 1");
+    // W4: poll scheduler never launches Antigravity on Background or while unfocused,
+    // and admits an explicit focused OnDemand / ManualRefresh trigger.
+    let agy_spec = sage_acp_core::known_harness_spec("antigravity").expect("agy spec");
+    let codex_spec = sage_acp_core::known_harness_spec("codex").expect("codex spec");
+    assert!(agy_spec.usage_probe_on_demand_only);
+    assert!(!codex_spec.usage_probe_on_demand_only);
+    for (spec, trigger, focused, want) in [
+        (
+            agy_spec,
+            sage_acp_service::QuotaProbeTrigger::Background,
+            true,
+            false,
+        ),
+        (
+            codex_spec,
+            sage_acp_service::QuotaProbeTrigger::Background,
+            true,
+            true,
+        ),
+        (
+            codex_spec,
+            sage_acp_service::QuotaProbeTrigger::Background,
+            false,
+            false,
+        ),
+        (
+            agy_spec,
+            sage_acp_service::QuotaProbeTrigger::OnDemand {
+                harness_id: "antigravity".into(),
+            },
+            false,
+            false,
+        ),
+        (
+            agy_spec,
+            sage_acp_service::QuotaProbeTrigger::OnDemand {
+                harness_id: "codex".into(),
+            },
+            true,
+            false,
+        ),
+        (
+            agy_spec,
+            sage_acp_service::QuotaProbeTrigger::OnDemand {
+                harness_id: "antigravity".into(),
+            },
+            true,
+            true,
+        ),
+        (
+            agy_spec,
+            sage_acp_service::QuotaProbeTrigger::ManualRefresh,
+            false,
+            false,
+        ),
+        (
+            agy_spec,
+            sage_acp_service::QuotaProbeTrigger::ManualRefresh,
+            true,
+            true,
+        ),
+    ] {
+        assert_eq!(
+            sage_acp_service::should_probe_harness_quota(spec, &trigger, focused),
+            want,
+            "W4 quota policy mismatch for {} trigger={trigger:?} focused={focused}",
+            spec.id
+        );
+    }
+    let _vis_guard = VisibilityTestGuard::lock();
+    let agy_exe = bin_dir.join(if cfg!(windows) { "agy.exe" } else { "agy" });
+    #[cfg(windows)]
+    fs::write(&agy_exe, b"synthetic-agy").expect("write synthetic agy.exe");
+    #[cfg(not(windows))]
+    let agy_marker = bin_dir.join("agy-invoked.marker");
+    #[cfg(not(windows))]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::write(
+            &agy_exe,
+            format!(
+                "#!/bin/sh\necho hit > \"{}\"\necho '{{}}'\n",
+                agy_marker.display()
+            ),
+        )
+        .expect("write agy probe sh");
+        let mut perms = fs::metadata(&agy_exe).unwrap().permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&agy_exe, perms).unwrap();
+    }
+    rt.harnesses().apply_discovery_with_sources(vec![(
+        sage_acp_core::InstalledHarness {
+            id: "antigravity",
+            executable: agy_exe,
+            version: Some("1.5.22".to_owned()),
+        },
+        sage_acp_core::DiscoverySource::Override,
+    )]);
+    assert!(
+        rt.harnesses()
+            .binding_registry()
+            .for_harness("antigravity")
+            .is_some_and(|r| r.admission_available()),
+        "W4: synthetic agy binary must be admitted before driving quota probe"
+    );
+    rt.acp()
+        .probe_provider_quotas_with_trigger(&sage_acp_service::QuotaProbeTrigger::Background)
+        .expect("bg probe");
+    sage_acp_core::visibility::set_window_minimized(true);
+    rt.acp()
+        .probe_provider_quotas_with_trigger(&sage_acp_service::QuotaProbeTrigger::OnDemand {
+            harness_id: "antigravity".into(),
+        })
+        .expect("unfocused probe");
+    #[cfg(not(windows))]
+    assert!(
+        !agy_marker.exists(),
+        "W4: Background and unfocused probes must never launch Antigravity"
+    );
+    sage_acp_core::visibility::set_window_minimized(false);
+    rt.acp()
+        .probe_provider_quotas_with_trigger(&sage_acp_service::QuotaProbeTrigger::OnDemand {
+            harness_id: "antigravity".into(),
+        })
+        .expect("focused on-demand probe");
+    #[cfg(not(windows))]
+    assert!(
+        agy_marker.exists(),
+        "W4 positive control: focused OnDemand trigger must invoke Antigravity usage probe"
+    );
+    drop(_vis_guard);
 
     // Failing --version exit must be rejected by strict verification.
     #[cfg(windows)]
@@ -2256,7 +2421,7 @@ fn harness_override_verification_and_custom_acp_contract() {
         p
     };
     assert!(
-        rt.verify_harness_binary_path(&bad_shim.display().to_string())
+        rt.verify_harness_binary_path(&bad_shim.display().to_string(), Some("pi"))
             .is_err(),
         "failing --version must not pass verification"
     );
@@ -2841,6 +3006,7 @@ fn multi_project_switch_syncs_acp_notifier_and_shown_chat_visibility() {
         switched.project.as_ref().map(|p| p.id.as_str()),
         Some(proj_a.as_str())
     );
+    let _vis_guard = VisibilityTestGuard::lock();
     runtime.set_shown_chats([chat_a.clone()]);
     assert!(sage_acp_core::visibility::is_chat_visible(&chat_a));
     assert!(!sage_acp_core::visibility::is_chat_visible(&chat_b));

@@ -6,10 +6,15 @@ use std::ffi::OsStr;
 use sage_acp_core::{
     InstalledHarness, ProbeLimits, known_harness_spec, run_bounded_command_with_env,
 };
-use sage_binding_acp::{AntigravityBindingRegistration, binding_environment, profile_for};
+use sage_binding_acp::{
+    ANTIGRAVITY_CREDITS_CACHE_TTL, ANTIGRAVITY_USAGE_CACHE_TTL, AntigravityBindingRegistration,
+    binding_environment, profile_for,
+};
 
 #[test]
 fn antigravity_launch_env_disables_auto_update_in_profile_and_spawned_child() {
+    assert!(ANTIGRAVITY_USAGE_CACHE_TTL >= std::time::Duration::from_secs(15 * 60));
+    assert!(ANTIGRAVITY_CREDITS_CACHE_TTL >= std::time::Duration::from_secs(15 * 60));
     let spec = known_harness_spec("antigravity").expect("antigravity spec");
     assert!(
         spec.launch_env

@@ -35,6 +35,10 @@ pub use antigravity::{
     ANTIGRAVITY_BINDING_ID, AntigravityAdmissionUnavailable, AntigravityBindingRegistration,
 };
 pub use antigravity_probe::{binding_environment, profile_directory};
+pub use antigravity_usage::{
+    CREDITS_CACHE_TTL as ANTIGRAVITY_CREDITS_CACHE_TTL,
+    USAGE_CACHE_TTL as ANTIGRAVITY_USAGE_CACHE_TTL,
+};
 
 pub fn invalidate_models_cache(digest: [u8; 32]) {
     antigravity_probe::invalidate_models_cache(digest);

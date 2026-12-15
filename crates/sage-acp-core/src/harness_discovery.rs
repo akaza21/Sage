@@ -79,6 +79,7 @@ pub struct KnownHarnessSpec {
     pub install_command: Option<&'static str>,
     pub config_dir_env_var: Option<&'static str>,
     pub launch_env: &'static [(&'static str, &'static str)],
+    pub usage_probe_on_demand_only: bool,
 }
 
 #[cfg(windows)]
@@ -120,6 +121,7 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
         install_command: Some("npm install -g @openai/codex"),
         config_dir_env_var: Some("CODEX_HOME"),
         launch_env: &[],
+        usage_probe_on_demand_only: false,
     },
     KnownHarnessSpec {
         id: "claude-code",
@@ -135,6 +137,7 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
         install_command: Some(CLAUDE_INSTALL_COMMAND),
         config_dir_env_var: Some("CLAUDE_CONFIG_DIR"),
         launch_env: &[],
+        usage_probe_on_demand_only: false,
     },
     KnownHarnessSpec {
         id: "pi",
@@ -150,6 +153,7 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
         install_command: Some("npm install -g @earendil-works/pi-coding-agent"),
         config_dir_env_var: None,
         launch_env: &[],
+        usage_probe_on_demand_only: false,
     },
     KnownHarnessSpec {
         id: "gemini-cli",
@@ -165,6 +169,7 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
         install_command: Some("npm install -g @google/gemini-cli"),
         config_dir_env_var: None,
         launch_env: &[],
+        usage_probe_on_demand_only: false,
     },
     KnownHarnessSpec {
         id: "opencode",
@@ -180,6 +185,7 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
         install_command: Some("npm install -g opencode-ai"),
         config_dir_env_var: None,
         launch_env: &[],
+        usage_probe_on_demand_only: false,
     },
     KnownHarnessSpec {
         id: "cursor-agent",
@@ -195,6 +201,7 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
         install_command: CURSOR_AGENT_INSTALL_COMMAND,
         config_dir_env_var: None,
         launch_env: &[],
+        usage_probe_on_demand_only: false,
     },
     KnownHarnessSpec {
         id: "antigravity",
@@ -210,6 +217,7 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
         install_command: Some(ANTIGRAVITY_INSTALL_COMMAND),
         config_dir_env_var: None,
         launch_env: ANTIGRAVITY_LAUNCH_ENV,
+        usage_probe_on_demand_only: true,
     },
     KnownHarnessSpec {
         id: "oh-my-pi",
@@ -221,6 +229,7 @@ pub const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
         install_command: None,
         config_dir_env_var: None,
         launch_env: &[],
+        usage_probe_on_demand_only: false,
     },
 ];
 

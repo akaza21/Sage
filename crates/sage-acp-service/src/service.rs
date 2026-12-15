@@ -93,7 +93,7 @@ pub use turn_undo::UndoneRelaunchError;
 mod session_error;
 mod slash_commands;
 pub(crate) mod usage;
-mod usage_probe;
+pub(crate) mod usage_probe;
 pub use session_error::{CodexSessionError, SessionDispatchError};
 mod host;
 pub(crate) mod project_roots;

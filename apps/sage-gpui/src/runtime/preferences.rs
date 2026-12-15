@@ -3,8 +3,8 @@
 
 use std::collections::HashSet;
 
-use sage_acp_service::ProviderUsageSummaryDto;
 use sage_acp_service::pull_requests::{parse_github_pr_url, resolve_github_pr};
+use sage_acp_service::{ProviderUsageSummaryDto, QuotaProbeTrigger};
 use sage_core::error::{AppError, AppResult};
 use sage_workbench_store::{
     ChatPullRequest, DevicePreferences, PinnedAppIconKind, PinnedAppRecord, PinnedAppScope,
@@ -22,16 +22,33 @@ impl BackendRuntime {
     }
 
     /// Probes real usage/quotas and records probed slash commands across admitted harnesses
-    /// on a background thread. Each harness publishes quota incrementally via `quota_changed`.
+    /// on a background thread for an explicit manual refresh.
     pub fn spawn_quota_probe(&self) {
+        self.spawn_quota_probe_with_trigger(QuotaProbeTrigger::ManualRefresh);
+    }
+
+    /// Probes real usage/quotas according to `trigger` and window focus state (`W4`).
+    /// Never spawns any background probe while the app is unfocused, and skips
+    /// `usage_probe_on_demand_only` harnesses on unsolicited background discovery.
+    pub fn spawn_quota_probe_with_trigger(&self, trigger: QuotaProbeTrigger) {
+        if sage_acp_core::visibility::is_window_minimized() {
+            return;
+        }
         let rt = self.clone();
         std::thread::Builder::new()
             .name("sage-quota-probe".into())
             .spawn(move || {
+                let is_bg = matches!(trigger, QuotaProbeTrigger::Background);
                 for h in rt.harness_definitions() {
+                    if is_bg
+                        && sage_acp_core::known_harness_spec(&h.id)
+                            .is_some_and(|s| s.usage_probe_on_demand_only)
+                    {
+                        continue;
+                    }
                     rt.record_probed_commands(&h.id);
                 }
-                if let Ok(summary) = rt.inner.acp.probe_provider_quotas() {
+                if let Ok(summary) = rt.inner.acp.probe_provider_quotas_with_trigger(&trigger) {
                     rt.emit(BackendEvent::QuotaUpdated(summary));
                 }
             })
