@@ -209,21 +209,16 @@ fn par04_captured_codex_turn_parity_contracts() {
     assert!(
         matches!(git_exec.detail.as_deref(), Some(ToolDetail::Execute { display_command: Some(c) }) if c.as_str() == "git status")
     );
-    // Under V2's plain-command scope cut, piped/quoted shell commands (`exec_gci`, `exec_search`)
-    // fail closed to Execute while plain single commands (`exec_read`, `exec_child_gc`, plus plain
-    // List/Search below) still classify into explore categories.
-    for (suffix, want) in [
-        ("exec_gci", ToolCategory::Execute),
-        ("exec_search", ToolCategory::Execute),
-        ("exec_read", ToolCategory::Read),
-    ] {
+    // Under T1's final scope cut, shell wrappers (powershell.exe/bash/cmd at any path) are NEVER
+    // read-only and fail closed to Execute, while plain bare-verb commands below classify cleanly.
+    for suffix in ["exec_gci", "exec_search", "exec_read"] {
         assert_eq!(
             completed_tool(&events, suffix).map(|t| t.0),
-            Some(want),
+            Some(ToolCategory::Execute),
             "{suffix}"
         );
     }
-    assert!(events.iter().any(|ev| matches!(ev, IncomingEvent::ChildLiveItem { item_id, payload: NormalizedPayload::ToolCall { category: ToolCategory::Read, .. }, .. } if item_id.as_str() == "exec_child_gc")));
+    assert!(events.iter().any(|ev| matches!(ev, IncomingEvent::ChildLiveItem { item_id, payload: NormalizedPayload::ToolCall { category: ToolCategory::Execute, .. }, .. } if item_id.as_str() == "exec_child_gc")));
 
     // 8-10. Plan states, empty-summary reasoning duration, agentMessage phase, subAgentActivity metadata.
     let plan_states: Vec<NormalizedPlanState> = events
@@ -254,9 +249,15 @@ fn par04_captured_codex_turn_parity_contracts() {
     }
     assert!(events.iter().any(|ev| matches!(ev, IncomingEvent::ChildThreadItem { payload: NormalizedPayload::Collaboration { operation: Some(op), model: Some(m), reasoning_effort: Some(ef), .. }, .. } if op.as_str() == "started" && m.as_str() == "gpt-6.3-astra" && ef.as_str() == "xhigh")));
 
-    // 11. Z1/W1/V2: plain single commands classify as List/Search; mutating or non-plain commands stay Execute.
+    // 11. Z1/W1/V2/T1: plain bare-verb commands classify as Read/List/Search; wrappers, globs,
+    // extensions, paths, and mutating commands stay Execute.
     let mut neg = live_adapter();
     for (id, cmd, want) in [
+        (
+            "plain_read",
+            "Get-Content -LiteralPath sample.py -Raw",
+            ToolCategory::Read,
+        ),
         (
             "plain_list",
             "Get-ChildItem -LiteralPath . -Force",
@@ -336,6 +337,31 @@ fn par04_captured_codex_turn_parity_contracts() {
         ("unknown", r".\git.exe status"),
         ("unknown", "node_modules/.bin/tree"),
         ("unknown", "git -C /tmp/evil status"),
+        // T1 final simplification: all shell wrappers/interpreters, path-qualified wrappers,
+        // extensions (.bat/.exe), all globs/brackets (* ? [ ]), cmd /c, and //host UNC paths.
+        ("unknown", r#"./bash -lc "cat x""#),
+        ("unknown", r#"bash -lc "cat x""#),
+        ("unknown", r#"C:\Users\Public\bash.exe -lc "ls""#),
+        ("unknown", r"C:\Users\Public\cmd.exe /c dir"),
+        ("unknown", r".\cmd.exe /c dir"),
+        ("unknown", "cmd /c git status"),
+        ("unknown", "cmd /c dir"),
+        (
+            "unknown",
+            r#"powershell -NoProfile -Command "Get-Content x""#,
+        ),
+        ("unknown", r#"pwsh -Command "ls""#),
+        ("unknown", "git.bat status"),
+        ("unknown", "find *"),
+        ("unknown", "find [-]delete"),
+        ("unknown", "rg x *"),
+        ("unknown", "rg x [-][-]pre=sh"),
+        ("unknown", "ls ?"),
+        ("unknown", "cat //host/share/x"),
+        ("unknown", "python -c print"),
+        ("unknown", "node -e 1"),
+        ("unknown", "env cat x"),
+        ("unknown", "busybox ls"),
     ]
     .into_iter()
     .enumerate()

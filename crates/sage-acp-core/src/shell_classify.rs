@@ -1,12 +1,14 @@
 //! Shared fail-closed read-only shell command classifier used by both `sage-acp-runtime`
-//! (`edit_scope`) and harness bindings (`sage-binding-codex` explore classification) (`Z1`/`W1`/`V2`).
+//! (`edit_scope`) and harness bindings (`sage-binding-codex` explore classification) (`Z1`/`W1`/`V2`/`T1`).
 //!
-//! Security model (V2 plain-command scope cut): a command may classify read-only ONLY IF, after
-//! stripping at most one outer harness shell wrapper (`powershell`/`pwsh`/`bash`/`sh`/`cmd`), its
-//! text is strictly plain ASCII with no quotes (`'`, `"`, `` ` ``, or Unicode curly quotes), no
-//! backslash escapes, no newlines/continuations, no shell metacharacters (`$ ; & | < > ^ ( ) { } ~
-//! % !`), a bare verb name as the first token (no path separators), and every flag/switch/positional
-//! shape admitted by that verb's allowlist. Everything else fails closed (`true`).
+//! Security model (T1 final simplification): shell wrappers and interpreters (`bash`, `sh`, `zsh`,
+//! `cmd`, `powershell`, `pwsh`, `wsl`, `python`, `node`, `env`, `busybox`, etc., at any path) are
+//! NEVER read-only. A command may classify read-only ONLY IF its raw text is strictly plain ASCII
+//! with no quotes (`'`, `"`, `` ` ``, or Unicode curly quotes), no globs or brackets (`*`, `?`,
+//! `[`, `]`), no backslash escapes, no newlines/continuations, no shell metacharacters (`$ ; & | <
+//! > ^ ( ) { } ~ % !`), a bare verb name as the first token (no path separators and no extension),
+//! and every flag/switch/positional shape admitted by that verb's allowlist. Everything else fails
+//! closed (`true`).
 
 #[path = "shell_classify_specs.rs"]
 mod specs;
@@ -21,7 +23,6 @@ const NO_FLAGS: FlagSpec = FlagSpec {
     allow_numeric_dash: false,
     allow_slash_switches: "",
     max_positionals: None,
-    allow_globs: false,
     allow_win_paths: false,
 };
 
@@ -29,106 +30,22 @@ fn has_word(table: &str, needle: &str) -> bool {
     table.split_whitespace().any(|w| w == needle)
 }
 
-/// Strips at most one outer harness launcher wrapper (`powershell`/`pwsh -NoProfile -Command`,
-/// `bash`/`sh -lc|-c`, or `cmd /c`). Does not strip nested wrappers or redirections.
-fn strip_single_shell_wrapper(command: &str) -> &str {
-    let s = command.trim();
-    let Some((exe, rest)) = split_first_wrapper_token(s) else {
-        return s;
-    };
-    let bin = exe
-        .trim_matches(['"', '\''])
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(exe)
-        .trim_end_matches(".exe")
-        .trim_end_matches(".EXE")
-        .to_ascii_lowercase();
-    let rest = rest.trim_start();
-    let (inner, strip_outer_quotes) = match bin.as_str() {
-        "bash" | "sh" => match strip_flag_prefix(rest, &["-lc", "-c"], false) {
-            Some(v) => (v, true),
-            None => return s,
-        },
-        "cmd" => match strip_flag_prefix(rest, &["/c"], true) {
-            Some(v) => (v, false),
-            None => return s,
-        },
-        "powershell" | "pwsh" => {
-            let after_np = strip_flag_prefix(rest, &["-noprofile"], true).unwrap_or(rest);
-            match strip_flag_prefix(after_np.trim_start(), &["-command", "-c"], true) {
-                Some(v) => (v, true),
-                None => return s,
-            }
-        }
-        _ => return s,
-    };
-    let inner = inner.trim();
-    if strip_outer_quotes
-        && inner.len() >= 2
-        && ((inner.starts_with('"') && inner.ends_with('"'))
-            || (inner.starts_with('\'') && inner.ends_with('\'')))
-    {
-        &inner[1..inner.len() - 1]
-    } else {
-        inner
-    }
-}
-
-fn split_first_wrapper_token(s: &str) -> Option<(&str, &str)> {
-    let &first = s.as_bytes().first()?;
-    if first == b'"' || first == b'\'' {
-        let end = s[1..].find(first as char)? + 2;
-        let rest = &s[end..];
-        if !rest.is_empty() && !rest.starts_with(' ') {
-            return None;
-        }
-        Some((&s[..end], rest))
-    } else {
-        let end = s.find(' ')?;
-        Some((&s[..end], &s[end..]))
-    }
-}
-
-fn strip_flag_prefix<'a>(rest: &'a str, flags: &[&str], ci: bool) -> Option<&'a str> {
-    for &f in flags {
-        let matched = if ci {
-            rest.len() > f.len()
-                && rest.is_char_boundary(f.len())
-                && rest[..f.len()].eq_ignore_ascii_case(f)
-        } else {
-            rest.starts_with(f)
-        };
-        if matched && rest[f.len()..].starts_with(' ') {
-            return Some(rest[f.len()..].trim_start());
-        }
-    }
-    None
-}
-
 /// Returns `true` unless `command` is proven strictly plain and read-only.
 pub fn shell_command_may_mutate(command: &str) -> bool {
-    let trimmed = strip_single_shell_wrapper(command).trim();
+    let trimmed = command.trim();
     if trimmed.is_empty() || !is_plain_ascii_base(trimmed) {
         return true;
     }
     let tokens: Vec<&str> = trimmed.split_ascii_whitespace().collect();
-    if tokens.is_empty() {
+    let Some((&first, rest)) = tokens.split_first() else {
         return true;
-    }
-    let mut slice = tokens.as_slice();
-    if slice[0] == "command" {
-        slice = &slice[1..];
-        if slice.is_empty() || slice[0].starts_with('-') {
-            return true;
-        }
-    }
-    !segment_is_read_only(slice[0], &slice[1..])
+    };
+    !segment_is_read_only(first, rest)
 }
 
 /// Strict plain-command character gate: ASCII only, no control chars/newlines, no quotes of any
-/// kind, and no shell operators/expansions (`$ ; & | < > ^ ( ) { } ~ % !`). Globs (`*`, `?`) and
-/// Windows path separators (`\`) are checked per verb below.
+/// kind, no globs or bracket wildcards (`* ? [ ]`), and no shell operators/expansions
+/// (`$ ; & | < > ^ ( ) { } ~ % !`). Windows path separators (`\`) are checked per verb below.
 fn is_plain_ascii_base(s: &str) -> bool {
     s.bytes().all(|b| {
         b.is_ascii()
@@ -139,6 +56,10 @@ fn is_plain_ascii_base(s: &str) -> bool {
                 b'\''
                     | b'"'
                     | b'`'
+                    | b'*'
+                    | b'?'
+                    | b'['
+                    | b']'
                     | b'$'
                     | b';'
                     | b'&'
@@ -157,34 +78,34 @@ fn is_plain_ascii_base(s: &str) -> bool {
     })
 }
 
+/// Bare verb name with no path separators (`/`, `\`) and no extension (`.`).
 fn is_bare_verb(tok: &str) -> bool {
     !tok.is_empty() && tok.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
-/// Validates verb-specific special characters (`*`, `?`, `\`) across argument tokens.
-/// Backslash is admitted ONLY on Windows-path verbs and ONLY as a single internal path separator
-/// between safe path bytes (never leading, trailing, doubled `\\`, or escaping punctuation).
-fn args_chars_allowed(rest: &[&str], allow_globs: bool, allow_win_paths: bool) -> bool {
+/// Validates verb-specific path characters across argument tokens: rejects forward-slash UNC paths
+/// (`//host/share`), and admits backslash ONLY on Windows-path verbs as a single internal path
+/// separator between safe path bytes (never leading, trailing, or doubled `\\`).
+fn args_chars_allowed(rest: &[&str], allow_win_paths: bool) -> bool {
     rest.iter().all(|tok| {
+        if tok.starts_with("//") {
+            return false;
+        }
         let bytes = tok.as_bytes();
         for (idx, &b) in bytes.iter().enumerate() {
-            match b {
-                b'*' | b'?' if !allow_globs => return false,
-                b'\\' => {
-                    if !allow_win_paths || idx == 0 || idx + 1 == bytes.len() {
-                        return false;
-                    }
-                    let prev = bytes[idx - 1];
-                    let next = bytes[idx + 1];
-                    let prev_ok = prev.is_ascii_alphanumeric()
-                        || matches!(prev, b'.' | b'_' | b'-' | b':' | b'\\');
-                    let next_ok =
-                        next.is_ascii_alphanumeric() || matches!(next, b'.' | b'_' | b'-' | b'\\');
-                    if bytes[0] == b'\\' || !prev_ok || !next_ok {
-                        return false;
-                    }
+            if b == b'\\' {
+                if !allow_win_paths || idx == 0 || idx + 1 == bytes.len() {
+                    return false;
                 }
-                _ => {}
+                let prev = bytes[idx - 1];
+                let next = bytes[idx + 1];
+                let prev_ok = prev.is_ascii_alphanumeric()
+                    || matches!(prev, b'.' | b'_' | b'-' | b':' | b'\\');
+                let next_ok =
+                    next.is_ascii_alphanumeric() || matches!(next, b'.' | b'_' | b'-' | b'\\');
+                if bytes[0] == b'\\' || !prev_ok || !next_ok {
+                    return false;
+                }
             }
         }
         true
@@ -214,37 +135,37 @@ fn segment_is_read_only(first: &str, rest: &[&str]) -> bool {
         "uniq" => check_posix_flags(rest, UNIQ_SPEC),
         "cut" => check_posix_flags(rest, CUT_SPEC),
         "tr" => check_posix_flags(rest, TR_SPEC),
-        "find" => args_chars_allowed(rest, true, false) && check_find_args(rest),
-        "git" => args_chars_allowed(rest, false, false) && check_git_args(rest),
+        "find" => args_chars_allowed(rest, false) && check_find_args(rest),
+        "git" => args_chars_allowed(rest, false) && check_git_args(rest),
         "get-content" => {
-            args_chars_allowed(rest, false, true)
+            args_chars_allowed(rest, true)
                 && check_ps_flags(rest, PS_GET_CONTENT_BOOL, PS_GET_CONTENT_VAL)
         }
         "get-childitem" => {
-            args_chars_allowed(rest, true, true)
+            args_chars_allowed(rest, true)
                 && check_ps_flags(rest, PS_GET_CHILDITEM_BOOL, PS_GET_CHILDITEM_VAL)
         }
         "select-string" => {
-            args_chars_allowed(rest, true, true)
+            args_chars_allowed(rest, true)
                 && check_ps_flags(rest, PS_SELECT_STRING_BOOL, PS_SELECT_STRING_VAL)
         }
         "select-object" => {
-            args_chars_allowed(rest, false, false)
+            args_chars_allowed(rest, false)
                 && check_ps_flags(rest, PS_SELECT_OBJECT_BOOL, PS_SELECT_OBJECT_VAL)
         }
         "measure-object" => {
-            args_chars_allowed(rest, false, false)
+            args_chars_allowed(rest, false)
                 && check_ps_flags(rest, PS_MEASURE_OBJECT_BOOL, PS_MEASURE_OBJECT_VAL)
         }
         "where-object" => {
-            args_chars_allowed(rest, false, false) && check_ps_flags(rest, "", PS_WHERE_OBJECT_VAL)
+            args_chars_allowed(rest, false) && check_ps_flags(rest, "", PS_WHERE_OBJECT_VAL)
         }
         _ => false,
     }
 }
 
 fn check_posix_flags(rest: &[&str], spec: FlagSpec) -> bool {
-    if !args_chars_allowed(rest, spec.allow_globs, spec.allow_win_paths) {
+    if !args_chars_allowed(rest, spec.allow_win_paths) {
         return false;
     }
     let mut i = 0;

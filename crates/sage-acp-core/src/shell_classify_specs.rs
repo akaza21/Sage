@@ -9,7 +9,6 @@ pub(super) struct FlagSpec {
     pub(super) allow_numeric_dash: bool,
     pub(super) allow_slash_switches: &'static str,
     pub(super) max_positionals: Option<usize>,
-    pub(super) allow_globs: bool,
     pub(super) allow_win_paths: bool,
 }
 
@@ -21,7 +20,6 @@ pub(super) const LS_SPEC: FlagSpec = FlagSpec {
     allow_numeric_dash: false,
     allow_slash_switches: "",
     max_positionals: None,
-    allow_globs: true,
     allow_win_paths: false,
 };
 
@@ -39,7 +37,6 @@ pub(super) const PWD_SPEC: FlagSpec = FlagSpec {
     allow_numeric_dash: false,
     allow_slash_switches: "",
     max_positionals: Some(0),
-    allow_globs: false,
     allow_win_paths: false,
 };
 
@@ -51,7 +48,6 @@ pub(super) const CAT_SPEC: FlagSpec = FlagSpec {
     allow_numeric_dash: false,
     allow_slash_switches: "",
     max_positionals: None,
-    allow_globs: false,
     allow_win_paths: false,
 };
 
@@ -63,7 +59,6 @@ pub(super) const HEAD_TAIL_SPEC: FlagSpec = FlagSpec {
     allow_numeric_dash: true,
     allow_slash_switches: "",
     max_positionals: None,
-    allow_globs: false,
     allow_win_paths: false,
 };
 
@@ -75,7 +70,6 @@ pub(super) const WC_SPEC: FlagSpec = FlagSpec {
     allow_numeric_dash: false,
     allow_slash_switches: "",
     max_positionals: None,
-    allow_globs: false,
     allow_win_paths: false,
 };
 
@@ -87,7 +81,6 @@ pub(super) const RG_SPEC: FlagSpec = FlagSpec {
     allow_numeric_dash: false,
     allow_slash_switches: "",
     max_positionals: None,
-    allow_globs: true,
     allow_win_paths: false,
 };
 
@@ -99,7 +92,6 @@ pub(super) const GREP_SPEC: FlagSpec = FlagSpec {
     allow_numeric_dash: false,
     allow_slash_switches: "",
     max_positionals: None,
-    allow_globs: false,
     allow_win_paths: false,
 };
 
@@ -111,7 +103,6 @@ pub(super) const WHICH_SPEC: FlagSpec = FlagSpec {
     allow_numeric_dash: false,
     allow_slash_switches: "/r /q /f /t",
     max_positionals: None,
-    allow_globs: false,
     allow_win_paths: true,
 };
 
@@ -123,7 +114,6 @@ pub(super) const STAT_SPEC: FlagSpec = FlagSpec {
     allow_numeric_dash: false,
     allow_slash_switches: "",
     max_positionals: None,
-    allow_globs: false,
     allow_win_paths: false,
 };
 
@@ -135,7 +125,6 @@ pub(super) const FILE_SPEC: FlagSpec = FlagSpec {
     allow_numeric_dash: false,
     allow_slash_switches: "",
     max_positionals: None,
-    allow_globs: false,
     allow_win_paths: false,
 };
 
@@ -147,7 +136,6 @@ pub(super) const ECHO_SPEC: FlagSpec = FlagSpec {
     allow_numeric_dash: false,
     allow_slash_switches: "",
     max_positionals: None,
-    allow_globs: false,
     allow_win_paths: false,
 };
 
@@ -159,7 +147,6 @@ pub(super) const TREE_SPEC: FlagSpec = FlagSpec {
     allow_numeric_dash: false,
     allow_slash_switches: "",
     max_positionals: None,
-    allow_globs: false,
     allow_win_paths: false,
 };
 
@@ -171,7 +158,6 @@ pub(super) const SORT_SPEC: FlagSpec = FlagSpec {
     allow_numeric_dash: false,
     allow_slash_switches: "",
     max_positionals: None,
-    allow_globs: false,
     allow_win_paths: false,
 };
 
@@ -183,7 +169,6 @@ pub(super) const UNIQ_SPEC: FlagSpec = FlagSpec {
     allow_numeric_dash: false,
     allow_slash_switches: "",
     max_positionals: Some(1),
-    allow_globs: false,
     allow_win_paths: false,
 };
 
@@ -195,7 +180,6 @@ pub(super) const CUT_SPEC: FlagSpec = FlagSpec {
     allow_numeric_dash: false,
     allow_slash_switches: "",
     max_positionals: None,
-    allow_globs: false,
     allow_win_paths: false,
 };
 
@@ -207,7 +191,6 @@ pub(super) const TR_SPEC: FlagSpec = FlagSpec {
     allow_numeric_dash: false,
     allow_slash_switches: "",
     max_positionals: None,
-    allow_globs: false,
     allow_win_paths: false,
 };
 
@@ -241,7 +224,6 @@ pub(super) const GIT_STATUS_SPEC: FlagSpec = FlagSpec {
     allow_numeric_dash: false,
     allow_slash_switches: "",
     max_positionals: None,
-    allow_globs: false,
     allow_win_paths: false,
 };
 
@@ -253,7 +235,6 @@ pub(super) const GIT_DIFF_SPEC: FlagSpec = FlagSpec {
     allow_numeric_dash: false,
     allow_slash_switches: "",
     max_positionals: None,
-    allow_globs: false,
     allow_win_paths: false,
 };
 
@@ -265,7 +246,6 @@ pub(super) const GIT_LOG_SPEC: FlagSpec = FlagSpec {
     allow_numeric_dash: true,
     allow_slash_switches: "",
     max_positionals: None,
-    allow_globs: false,
     allow_win_paths: false,
 };
 
@@ -277,7 +257,6 @@ pub(super) const GIT_LS_FILES_SPEC: FlagSpec = FlagSpec {
     allow_numeric_dash: false,
     allow_slash_switches: "",
     max_positionals: None,
-    allow_globs: false,
     allow_win_paths: false,
 };
 
@@ -289,7 +268,6 @@ pub(super) const GIT_REV_PARSE_SPEC: FlagSpec = FlagSpec {
     allow_numeric_dash: false,
     allow_slash_switches: "",
     max_positionals: None,
-    allow_globs: false,
     allow_win_paths: false,
 };
 
@@ -301,7 +279,6 @@ pub(super) const GIT_BRANCH_SPEC: FlagSpec = FlagSpec {
     allow_numeric_dash: false,
     allow_slash_switches: "",
     max_positionals: Some(0),
-    allow_globs: false,
     allow_win_paths: false,
 };
 
@@ -313,7 +290,6 @@ pub(super) const GIT_GREP_SPEC: FlagSpec = FlagSpec {
     allow_numeric_dash: false,
     allow_slash_switches: "",
     max_positionals: None,
-    allow_globs: false,
     allow_win_paths: false,
 };
 
@@ -325,7 +301,6 @@ pub(super) const GIT_BLAME_SPEC: FlagSpec = FlagSpec {
     allow_numeric_dash: false,
     allow_slash_switches: "",
     max_positionals: None,
-    allow_globs: false,
     allow_win_paths: false,
 };
 
@@ -337,7 +312,6 @@ pub(super) const GIT_DESCRIBE_SPEC: FlagSpec = FlagSpec {
     allow_numeric_dash: false,
     allow_slash_switches: "",
     max_positionals: None,
-    allow_globs: false,
     allow_win_paths: false,
 };
 
@@ -349,7 +323,6 @@ pub(super) const GIT_LS_TREE_SPEC: FlagSpec = FlagSpec {
     allow_numeric_dash: false,
     allow_slash_switches: "",
     max_positionals: None,
-    allow_globs: false,
     allow_win_paths: false,
 };
 
@@ -361,6 +334,5 @@ pub(super) const GIT_CAT_FILE_SPEC: FlagSpec = FlagSpec {
     allow_numeric_dash: false,
     allow_slash_switches: "",
     max_positionals: None,
-    allow_globs: false,
     allow_win_paths: false,
 };
