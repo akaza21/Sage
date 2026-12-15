@@ -338,13 +338,31 @@ impl Render for ChatPane {
         let overview_el = snap
             .owns_overview
             .then(|| render_chat_overview_overlay(&self.state, slot_tag, viewport_h, palette, cx));
-        let (focus_st, focus_cid) = (self.state.clone(), chat_id);
+        let (focus_st, focus_cid, focus_comp) =
+            (self.state.clone(), chat_id, self.composer.clone());
         v_flex()
             .id(SharedString::from(format!("chat-pane-{slot_tag}")))
+            .debug_selector(move || format!("chat-pane-{slot_tag}"))
             .size_full()
-            .on_click(move |_, _, cx| {
+            .on_click(move |_, window, cx| {
                 if let Some(cid) = focus_cid.as_ref() {
                     focus_st.update(cx, |st, cx| st.focus_visible_chat(cid.clone(), cx));
+                }
+                let (stuck_in_other_composer, on_root_fallback) = {
+                    let s = focus_st.read(cx);
+                    let other = s
+                        .focused_composer_handle
+                        .as_ref()
+                        .is_some_and(|(tag, fh)| *tag != slot_tag && fh.is_focused(window));
+                    let root = s
+                        .root_focus_handle
+                        .as_ref()
+                        .is_some_and(|fh| fh.is_focused(window));
+                    (other, root)
+                };
+                if stuck_in_other_composer || on_root_fallback || window.focused(cx).is_none() {
+                    let ta_fh = focus_comp.read(cx).textarea_focus_handle(cx);
+                    window.focus(&ta_fh, cx);
                 }
             })
             .child(snap.hdr)

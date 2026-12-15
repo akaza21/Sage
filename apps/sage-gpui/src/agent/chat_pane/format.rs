@@ -5,7 +5,7 @@ use sage_acp_protocol::intent::SafeResourceLocation;
 use sage_acp_protocol::lifecycle::TurnState;
 use sage_acp_store::{
     FileChangeProjection, FileOperation, ItemContent, ItemProjection, PlanEntry, PlanEntryState,
-    ToolPresentation,
+    ToolPresentation, TurnProjection,
 };
 
 const MAX_COLLAPSED_PROMPT_LINES: usize = 6;
@@ -36,12 +36,33 @@ pub fn working_turn_label(created_at: i64, terminal_at: Option<i64>, now_ms: i64
         .map_or_else(|| "Working…".to_owned(), |dur| format!("Working for {dur}"))
 }
 
-/// Formats elapsed milliseconds as `"Xs"` or `"Xm Ys"`; returns `None` when `< 1s` or invalid.
+/// Resolves `(started_ms, ended_ms)` for a turn using `terminal_at`, falling back for legacy
+/// terminal rows with `terminal_at == None` to the max item `terminal_at` (never `updated_at`,
+/// which can move after the turn completes). Running turns use `now_ms`.
+pub fn resolved_turn_work_bounds(turn: &TurnProjection, now_ms: i64) -> (i64, i64) {
+    let ended_at = if let Some(t) = turn.terminal_at {
+        t
+    } else if turn.state.is_terminal() {
+        turn.items
+            .as_slice()
+            .iter()
+            .filter_map(|item| item.terminal_at)
+            .max()
+            .unwrap_or(turn.created_at)
+    } else {
+        now_ms
+    };
+    (turn.created_at, ended_at)
+}
+
+/// Formats elapsed milliseconds as `"Xs"` or `"Xm Ys"` with consistent half-up rounding;
+/// returns `None` when `< 1s` or invalid.
 pub fn format_work_duration(started_ms: i64, ended_ms: i64) -> Option<String> {
-    let delta_secs = ended_ms.checked_sub(started_ms)? / 1000;
-    if delta_secs <= 0 {
+    let delta_ms = ended_ms.checked_sub(started_ms)?;
+    if delta_ms < 1000 {
         return None;
     }
+    let delta_secs = delta_ms.saturating_add(500) / 1000;
     let mins = delta_secs / 60;
     let secs = delta_secs % 60;
     if mins > 0 {

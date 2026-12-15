@@ -318,7 +318,7 @@ impl BrowserPane {
         cx.notify();
     }
 
-    pub(crate) fn tab_title(&self) -> Option<&str> {
+    pub fn tab_title(&self) -> Option<&str> {
         match &self.surface {
             EngineSurface::Live(frame) => {
                 let title = frame.title.trim();

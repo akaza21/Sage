@@ -19,8 +19,8 @@ use super::display_prefs::{
 use super::error_format::{format_turn_error_for_turn_state, should_render_turn_terminal_banner};
 use super::file_edits::{FileEditsProps, render_file_edits_card};
 use super::format::{
-    PlanProceedGate, build_plan_proceed_prompt, collect_turn_file_changes,
-    should_show_plan_proceed, turn_work_bounds, working_turn_label,
+    PlanProceedGate, build_plan_proceed_prompt, collect_turn_file_changes, format_work_duration,
+    resolved_turn_work_bounds, should_show_plan_proceed,
 };
 use super::images_strip::{ViewedImagesProps, render_viewed_images_section};
 use super::items::AssistantMdProps;
@@ -199,8 +199,7 @@ pub(super) fn render_turn(
         }
     }
     if collapse_turn {
-        let (turn_start, turn_end) =
-            turn_work_bounds(turn.created_at, turn.terminal_at, turn.updated_at);
+        let (turn_start, turn_end) = resolved_turn_work_bounds(turn, sage_core::time::now_millis());
         let label = collapsed_turn_summary_label(turn_start, turn_end, visible_action_count);
         let mut group =
             v_flex()
@@ -382,11 +381,9 @@ pub(super) fn render_turn(
             palette,
         ));
     } else if vm.running && vm.final_answer_id.is_none() {
-        let working_text = working_turn_label(
-            turn.created_at,
-            turn.terminal_at,
-            sage_core::time::now_millis(),
-        );
+        let (turn_start, turn_end) = resolved_turn_work_bounds(turn, sage_core::time::now_millis());
+        let working_text = format_work_duration(turn_start, turn_end)
+            .map_or_else(|| "Working…".to_owned(), |dur| format!("Working for {dur}"));
         col = col.child(render_working_turn_indicator(
             &working_text,
             ctx.shimmer_phase,

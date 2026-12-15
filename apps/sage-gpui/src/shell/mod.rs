@@ -230,7 +230,11 @@ impl WorkbenchView {
         let overlay_host = cx.new(|cx| OverlayHost::new(state.clone(), window, cx));
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
-        state.update(cx, |s, cx| s.refresh_active_repositories_if_needed(cx));
+        let root_fh = focus_handle.clone();
+        state.update(cx, |s, cx| {
+            s.root_focus_handle = Some(root_fh);
+            s.refresh_active_repositories_if_needed(cx);
+        });
 
         Self {
             state,

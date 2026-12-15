@@ -1131,6 +1131,83 @@ fn workbench_focus_restore_and_overlay_escape_contract(cx: &mut gpui::TestAppCon
         panic!("T1 F-2: comp-foot-proj-secondary bounds must exist");
     }
 
+    // 16. V1: In split view, clicking pane B while pane A's composer holds focus must move
+    //     keyboard focus to pane B so typing + Enter routes strictly to chat B, never chat A.
+    state.update(&mut vcx, |s, cx| {
+        if let Some(h) = s.harnesses.first_mut() {
+            h.install_state = "available".into();
+            h.version_checking = false;
+            if h.binding_id.is_none() {
+                h.binding_id = Some("test-v1".into());
+            }
+            s.selected_harness_id = Some(h.id.clone());
+        }
+        s.chat_selections.clear();
+        let mk_pending = |raw: &str| sage_gpui::state::PendingSendSnapshot {
+            raw_draft: raw.into(),
+            attachments: Vec::new(),
+            chips: Vec::new(),
+        };
+        s.pending_sends.insert(s_a.clone(), mk_pending("busy-a"));
+        s.pending_sends.insert(s_b.clone(), mk_pending("busy-b"));
+        s.select_chat(s_a.clone(), cx);
+    });
+    vcx.run_until_parked();
+    vcx.update(|w, cx| {
+        w.simulate_next_frame(cx);
+        w.draw(cx).clear(cx);
+    });
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("a");
+    vcx.run_until_parked();
+    let (_, primary_before, _, _) = window
+        .update(&mut vcx, |v, _, cx| v.composer_snapshot(false, cx))
+        .unwrap();
+    assert!(
+        primary_before.ends_with('a'),
+        "V1 setup: pane A composer must hold focus before clicking pane B, got {primary_before:?}"
+    );
+    let pane_b = vcx
+        .debug_bounds("chat-pane-secondary")
+        .expect("V1: secondary pane bounds");
+    vcx.simulate_click(
+        gpui::point(pane_b.center().x, pane_b.top() + gpui::px(60.0)),
+        gpui::Modifiers::none(),
+    );
+    vcx.run_until_parked();
+    vcx.update(|w, cx| {
+        w.simulate_next_frame(cx);
+        w.draw(cx).clear(cx);
+    });
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("f o r b");
+    vcx.run_until_parked();
+    let (_, sec_typed, _, _) = window
+        .update(&mut vcx, |v, _, cx| v.composer_snapshot(true, cx))
+        .unwrap();
+    assert_eq!(
+        sec_typed, "forb",
+        "V1: clicking pane B must move typing into pane B's composer"
+    );
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    state.read_with(&vcx, |s, _| {
+        assert_eq!(s.active_chat_id.as_deref(), Some(s_b.as_str()));
+        let qa = s.queued_prompts.get(&s_a).map_or(0, Vec::len);
+        let qb = s.queued_prompts.get(&s_b).map_or(0, Vec::len);
+        assert_eq!(
+            qa, 0,
+            "V1: chat A must never receive a prompt typed after clicking pane B"
+        );
+        assert_eq!(
+            qb,
+            1,
+            "V1: chat B must receive the prompt typed after clicking pane B (toasts={:?})",
+            s.toasts.iter().map(|t| &t.message).collect::<Vec<_>>()
+        );
+        assert_eq!(s.queued_prompts[&s_b][0].text, "forb");
+    });
+
     let _ = fs::remove_dir_all(&split_repo);
     let _ = fs::remove_dir_all(&profile);
 }

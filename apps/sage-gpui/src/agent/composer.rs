@@ -216,11 +216,25 @@ impl ComposerView {
             }
             InputEvent::Focus => {
                 this.focused = true;
+                let ta_fh = this.textarea.focus_handle(cx);
+                let slot_tag = this.slot.tag();
+                this.state.update(cx, |s, _| {
+                    s.focused_composer_handle = Some((slot_tag, ta_fh))
+                });
                 this.focus_slot_chat(cx);
                 cx.notify();
             }
             InputEvent::Blur => {
                 this.focused = false;
+                let slot_tag = this.slot.tag();
+                this.state.update(cx, |s, _| {
+                    if s.focused_composer_handle
+                        .as_ref()
+                        .is_some_and(|(tag, _)| *tag == slot_tag)
+                    {
+                        s.focused_composer_handle = None;
+                    }
+                });
                 cx.notify();
             }
             _ => {}
@@ -283,6 +297,10 @@ impl ComposerView {
                 key_sub,
             ],
         }
+    }
+
+    pub(in crate::agent) fn textarea_focus_handle(&self, cx: &gpui::App) -> FocusHandle {
+        self.textarea.focus_handle(cx)
     }
 
     pub(super) fn focus_slot_chat(&self, cx: &mut Context<Self>) {

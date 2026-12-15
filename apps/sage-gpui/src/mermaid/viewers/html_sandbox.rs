@@ -53,9 +53,9 @@ pub fn build_sandboxed_html_data_url(raw: &str) -> Result<String, String> {
     Ok(encoded)
 }
 
-/// Strips `<meta http-equiv="refresh">` redirect tags and injects `SANDBOX_META_CSP`.
+/// Strips `<meta http-equiv="refresh">` and child-frame/plugin tags, then injects `SANDBOX_META_CSP`.
 pub fn inject_sandbox_csp(raw: &str) -> String {
-    let cleaned = strip_meta_refresh(raw);
+    let cleaned = strip_blocked_sandbox_tags(&strip_meta_refresh(raw));
     let meta =
         format!("<meta http-equiv=\"Content-Security-Policy\" content=\"{SANDBOX_META_CSP}\">");
     if let Some(insert_idx) = find_head_open_end(&cleaned) {
@@ -65,6 +65,41 @@ pub fn inject_sandbox_csp(raw: &str) -> String {
             "<!doctype html><html><head><meta charset=\"utf-8\">{meta}</head><body>{cleaned}</body></html>"
         )
     }
+}
+
+fn strip_blocked_sandbox_tags(raw: &str) -> String {
+    const BLOCKED: &[&str] = &["iframe", "frame", "frameset", "object", "embed"];
+    let bytes = raw.as_bytes();
+    let mut out = String::with_capacity(raw.len());
+    let mut cursor = 0;
+    while let Some(rel) = raw[cursor..].find('<') {
+        let start = cursor + rel;
+        let mut idx = start + 1;
+        if bytes.get(idx) == Some(&b'/') {
+            idx += 1;
+        }
+        let name_start = idx;
+        while idx < bytes.len() && bytes[idx].is_ascii_alphanumeric() {
+            idx += 1;
+        }
+        let name = &raw[name_start..idx];
+        let boundary = bytes
+            .get(idx)
+            .is_none_or(|b| matches!(b, b'>' | b' ' | b'\t' | b'\r' | b'\n' | b'/'));
+        if boundary && BLOCKED.iter().any(|tag| name.eq_ignore_ascii_case(tag)) {
+            let Some(end_rel) = raw[idx..].find('>') else {
+                out.push_str(&raw[cursor..start]);
+                return out;
+            };
+            out.push_str(&raw[cursor..start]);
+            cursor = idx + end_rel + 1;
+            continue;
+        }
+        out.push_str(&raw[cursor..=start]);
+        cursor = start + 1;
+    }
+    out.push_str(&raw[cursor..]);
+    out
 }
 
 fn find_head_open_end(raw: &str) -> Option<usize> {

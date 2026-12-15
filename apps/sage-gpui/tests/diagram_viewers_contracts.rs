@@ -10,8 +10,8 @@ use std::net::TcpStream;
 use std::path::Path;
 
 use sage_gpui::browser::{
-    ARTIFACT_SANDBOX_GUARD_JS, ArtifactSandboxConfig, BrowserPaneMode,
-    build_chromium_launch_args_for_mode, sandbox_fetch_command,
+    ArtifactSandboxConfig, BrowserPaneMode, build_chromium_launch_args_for_mode,
+    sandbox_fetch_command,
 };
 use sage_gpui::mermaid::viewers::{
     ARTIFACT_TOKEN_HEADER, ArtifactViewerKind, CsvSort, EphemeralHtmlServer, SortDirection,
@@ -328,36 +328,27 @@ fn html_artifact_sandbox_blocks_forms_navigation_popups_outbound_and_webrtc() {
         assert_eq!(cmd, expected_cmd, "{method} {req_url}");
     }
 
-    // 4. T2: WebRTC UDP + external TCP TURN blocked via engine policy + dead proxy; child-frame
-    //    creation and RTCPeerConnection neutralized in JS guard; speculation prerender disabled.
-    let std_args = build_chromium_launch_args_for_mode(Path::new("/tmp/p"), 800, 600, false);
-    let sb_args = build_chromium_launch_args_for_mode(Path::new("/tmp/p"), 800, 600, true);
-    assert!(
-        !std_args
-            .iter()
-            .any(|a| a.starts_with("--force-webrtc-ip-handling-policy=")
-                || a.starts_with("--proxy-server="))
-    );
+    // 4. V2: loopback proxy bypass permits only the preview server's host:port and strips frames.
+    let std_args = build_chromium_launch_args_for_mode(Path::new("/tmp/p"), 800, 600, None);
+    let sb_args =
+        build_chromium_launch_args_for_mode(Path::new("/tmp/p"), 800, 600, Some(&srv.url));
+    assert!(!std_args.iter().any(|a| a.starts_with("--proxy-")));
     assert!(
         sb_args
             .iter()
-            .any(|a| a == "--force-webrtc-ip-handling-policy=disable_non_proxied_udp")
-            && sb_args
-                .iter()
-                .any(|a| a == "--proxy-server=http://127.0.0.1:9")
-            && sb_args
-                .iter()
-                .any(|a| a == "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1")
-            && sb_args.iter().any(|a| a.contains("Prerender2"))
+            .any(|a| a == &format!("--proxy-bypass-list=<-loopback>;{addr}"))
+    );
+    let stripped = inject_sandbox_csp(
+        "<html><body><iframe src='about:blank'></iframe><object data='x'></object><p>ok</p></body></html>",
     );
     assert!(
-        ARTIFACT_SANDBOX_GUARD_JS.contains("'RTCPeerConnection'")
-            && ARTIFACT_SANDBOX_GUARD_JS.contains("HTMLIFrameElement")
-            && ARTIFACT_SANDBOX_GUARD_JS.contains("createElement")
+        !stripped.to_ascii_lowercase().contains("<iframe")
+            && !stripped.to_ascii_lowercase().contains("<object")
     );
     let mode = BrowserPaneMode::ArtifactSandbox(cfg);
-    assert!(mode.allows_navigation_to(&srv.url));
-    assert!(!mode.allows_navigation_to("https://evil.example/"));
+    assert!(
+        mode.allows_navigation_to(&srv.url) && !mode.allows_navigation_to("https://evil.example/")
+    );
 }
 
 #[gpui::test]
@@ -366,6 +357,7 @@ fn artifact_sandbox_browser_pane_blocks_external_nav(cx: &mut gpui::TestAppConte
     use std::net::TcpListener;
     use std::time::{Duration, Instant};
 
+    cx.background_executor.allow_parking();
     cx.update(gpui_component::init);
     let root = std::env::temp_dir().join(format!("sage-html-sb-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&root).unwrap();
@@ -373,17 +365,27 @@ fn artifact_sandbox_browser_pane_blocks_external_nav(cx: &mut gpui::TestAppConte
         sage_gpui::runtime::BackendRuntime::open_in(root.join("profile")).expect("open runtime");
     let state = cx.new(|_| sage_gpui::state::WorkbenchState::new(runtime));
 
-    // T2 live engine check: serve an HTML page that attempts both direct RTCPeerConnection TURN
-    // over TCP and an about:blank iframe bypass pointing at a real loopback TCP listener.
+    // V2 live engine check: serve an HTML page through inject_sandbox_csp + EphemeralHtmlServer
+    // that attempts direct RTCPeerConnection/RTCDataChannel/getUserMedia, parser-created <iframe>,
+    // and innerHTML <iframe> via frames[0] against a real loopback TCP listener, then writes a
+    // positive-control sentinel to document.title so the test proves the browser actually ran.
     let probe = TcpListener::bind("127.0.0.1:0").expect("bind loopback probe");
     probe.set_nonblocking(true).expect("nonblocking probe");
     let probe_port = probe.local_addr().unwrap().port();
-    let probe_html = format!(
-        "<!doctype html><html><body><p>probe</p><script>\
-         try {{ const pc = new RTCPeerConnection({{iceServers:[{{urls:'turn:127.0.0.1:{probe_port}?transport=tcp',username:'u',credential:'p'}}]}}); pc.createDataChannel('x'); pc.createOffer().then(o=>pc.setLocalDescription(o)); }} catch(_){{}}\
-         try {{ const f = document.createElement('iframe'); document.body.appendChild(f); const PC = f.contentWindow.RTCPeerConnection; const p2 = new PC({{iceServers:[{{urls:'turn:127.0.0.1:{probe_port}?transport=tcp',username:'u',credential:'p'}}]}}); p2.createDataChannel('y'); p2.createOffer().then(o=>p2.setLocalDescription(o)); }} catch(_){{}}\
+    let probe_html = inject_sandbox_csp(&format!(
+        "<!doctype html><html><body><iframe id='p'></iframe><div id='d'></div><script>\
+         const errs = [];\
+         if (typeof RTCPeerConnection !== 'undefined') errs.push('rtc');\
+         if (typeof webkitRTCPeerConnection !== 'undefined') errs.push('wrtc');\
+         if (typeof RTCDataChannel !== 'undefined') errs.push('dc');\
+         if (navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function') errs.push('gum');\
+         if (typeof navigator.getUserMedia === 'function') errs.push('ngum');\
+         try {{ document.getElementById('d').innerHTML = '<iframe></iframe>'; }} catch (_) {{}}\
+         if (window.frames && window.frames.length > 0 && window.frames[0].RTCPeerConnection) errs.push('f0');\
+         try {{ const pc = new RTCPeerConnection({{iceServers:[{{urls:'turn:127.0.0.1:{probe_port}?transport=tcp',username:'u',credential:'p'}}]}}); pc.createOffer(); errs.push('turn'); }} catch (_) {{}}\
+         document.title = 'SAGE_V2_DONE:' + (errs.length === 0 ? 'ok' : errs.join(','));\
          </script></body></html>"
-    );
+    ));
     let srv = EphemeralHtmlServer::start(probe_html).expect("start probe html server");
     let (pane, vcx) = cx.add_window_view(|window, cx| {
         sage_gpui::browser::BrowserPane::new_artifact_sandbox(
@@ -401,27 +403,36 @@ fn artifact_sandbox_browser_pane_blocks_external_nav(cx: &mut gpui::TestAppConte
         });
     });
     vcx.run_until_parked();
-    assert!(
-        state.read_with(vcx, |s, _| {
-            s.toasts.iter().any(|t| {
-                t.message
-                    .contains("Navigation blocked in sandboxed preview")
-            })
-        }),
-        "external navigation must be refused with a sandbox error toast"
-    );
+    assert!(state.read_with(vcx, |s, _| {
+        s.toasts.iter().any(|t| {
+            t.message
+                .contains("Navigation blocked in sandboxed preview")
+        })
+    }));
     vcx.update(|w, cx| {
         pane.update(cx, |p, cx| p.load_url(srv.url.clone(), w, cx));
     });
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(12);
+    let mut sentinel: Option<String> = None;
     while Instant::now() < deadline {
         vcx.run_until_parked();
         assert!(
             probe.accept().is_err(),
-            "T2: sandboxed HTML preview must never connect to a WebRTC TCP TURN listener"
+            "V2: sandboxed HTML preview must never connect to a loopback TURN listener"
         );
-        std::thread::sleep(Duration::from_millis(25));
+        if let Some(title) = pane.read_with(vcx, |p, _| p.tab_title().map(str::to_owned))
+            && title.starts_with("SAGE_V2_DONE:")
+        {
+            sentinel = Some(title);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(40));
     }
+    assert_eq!(
+        sentinel.as_deref(),
+        Some("SAGE_V2_DONE:ok"),
+        "V2: sandboxed Chromium/Edge engine must execute page script and block every WebRTC/media/frame vector"
+    );
     drop(srv);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -580,6 +591,7 @@ fn diagram_cache_renders_six_large_diagrams_within_budget_and_recovers_after_evi
         PathBuf::from("diagram.svg")
     );
 
+    cx.background_executor.allow_parking();
     cx.update(gpui_component::init);
     cx.update(sage_gpui::shell::register_keybindings);
     let root = std::env::temp_dir().join(format!("sage-lb-{}", uuid::Uuid::new_v4()));

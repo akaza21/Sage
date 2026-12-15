@@ -173,7 +173,7 @@ fn rate_limit_classifier_shell_header_and_approval_copy_contracts() {
     use sage_gpui::agent::{
         effective_shell_command_and_input, effective_shell_label, format_resolved_approval_summary,
         transcript_display_prefs::collapsed_turn_summary_label,
-        transcript_format::{turn_work_bounds, working_turn_label},
+        transcript_format::{format_work_duration, resolved_turn_work_bounds, working_turn_label},
     };
 
     let now_ms = 1_750_000_000_000_i64;
@@ -228,18 +228,82 @@ fn rate_limit_classifier_shell_header_and_approval_copy_contracts() {
         "Allowed · Show last 3 commits"
     );
 
-    // 4. T4: completed turn uses terminal_at (not later updated_at) for collapsed/expanded label.
-    let (created, terminal, updated_later) = (1_000_i64, Some(43_200_i64), 44_900_i64);
-    let (start, end) = turn_work_bounds(created, terminal, updated_later);
-    let collapsed = collapsed_turn_summary_label(start, end, 2);
-    assert_eq!(collapsed, "Worked for 42s · 2 actions");
+    // 4. V3: terminal turn with terminal_at=None falls back to max item terminal_at (never
+    //    updated_at) and uses consistent half-up rounding across collapsed/expanded labels.
+    use sage_acp_protocol::contract::{
+        BoundedVec, EntityRevision, RuntimeEpoch, SafeText, SageAgentSessionId, SageChatId,
+        SageItemId, SageProjectId, SageTurnId,
+    };
+    use sage_acp_protocol::lifecycle::{ItemLifecycle, TurnState};
+    use sage_acp_store::{ItemContent, ItemOrigin, ItemProjection, TextRole, TurnProjection};
+
+    assert_eq!(format_work_duration(1_000, 43_795).as_deref(), Some("43s"));
+    assert_eq!(format_work_duration(1_000, 13_400).as_deref(), Some("12s"));
+    assert_eq!(format_work_duration(10_000, 10_500), None);
+    let pid = SageProjectId::parse("proj-v3".to_owned()).unwrap();
+    let cid = SageChatId::parse("chat-v3".to_owned()).unwrap();
+    let sid = SageAgentSessionId::parse("sess-v3".to_owned()).unwrap();
+    let tid = SageTurnId::parse("turn-v3".to_owned()).unwrap();
+    let mk_turn = |updated_at: i64| TurnProjection {
+        conversation_target: true,
+        attached_context: Vec::new(),
+        session_action: None,
+        command: None,
+        id: tid.clone(),
+        session_id: sid.clone(),
+        runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+        ordinal: 1,
+        state: TurnState::Completed,
+        revision: EntityRevision::new(1).unwrap(),
+        created_at: 1_000,
+        updated_at,
+        terminal_at: None,
+        usage: None,
+        terminal_reason: None,
+        items: BoundedVec::new(
+            "items",
+            vec![ItemProjection {
+                id: SageItemId::parse("item-v3".to_owned()).unwrap(),
+                project_id: pid.clone(),
+                chat_id: cid.clone(),
+                session_id: sid.clone(),
+                turn_id: tid.clone(),
+                runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+                ordinal: 1,
+                origin: ItemOrigin::Primary,
+                activity_id: None,
+                lifecycle: ItemLifecycle::Completed,
+                tool_state: None,
+                revision: EntityRevision::new(1).unwrap(),
+                created_at: 1_000,
+                updated_at: 43_200,
+                terminal_at: Some(43_200),
+                content: ItemContent::Text {
+                    role: TextRole::Assistant,
+                    text: SafeText::new("text", "ok").unwrap(),
+                    phase: None,
+                },
+            }],
+        )
+        .unwrap(),
+        activities: BoundedVec::new("activities", Vec::new()).unwrap(),
+        browser_operations: BoundedVec::new("browser_operations", Vec::new()).unwrap(),
+        browser_operations_collapsed: 0,
+        session_activities: Vec::new(),
+    };
+    let (s1, e1) = resolved_turn_work_bounds(&mk_turn(44_900), 999_999);
+    let (s2, e2) = resolved_turn_work_bounds(&mk_turn(99_900), 999_999);
     assert_eq!(
-        collapsed_turn_summary_label(start, end, 2),
-        collapsed,
-        "collapsed and expanded turn disclosure headers must use the identical rounded duration"
+        collapsed_turn_summary_label(s1, e1, 2),
+        "Worked for 42s · 2 actions"
     );
     assert_eq!(
-        working_turn_label(created, terminal, updated_later),
+        collapsed_turn_summary_label(s1, e1, 2),
+        collapsed_turn_summary_label(s2, e2, 2),
+        "V3: later updated_at bump must not drift a terminal turn's Worked for label"
+    );
+    assert_eq!(
+        working_turn_label(1_000, Some(43_200), 44_900),
         "Working for 42s"
     );
 }

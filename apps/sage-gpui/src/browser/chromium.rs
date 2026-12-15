@@ -90,7 +90,12 @@ impl ChromiumSession {
         let binary = detect_chromium_binary().ok_or_else(|| {
             "No Chromium, Chrome, or Edge binary found on this machine.".to_owned()
         })?;
-        let target = spawn_headless_target(&binary, width, height, sandbox.is_some())?;
+        let target = spawn_headless_target(
+            &binary,
+            width,
+            height,
+            sandbox.as_ref().map(|cfg| cfg.allowed_url.as_str()),
+        )?;
         let ws = CdpWs::connect(&target.page_ws)?;
         let mut session = Self {
             _target: target,

@@ -210,23 +210,31 @@ fn create_profile_dir(path: &Path) -> Result<(), String> {
 ///   (`0700` on Unix), OS process-tree containment (Windows `JobBoundary` / Linux
 ///   `PR_SET_PDEATHSIG`), matching-port loopback WS validation, and 60 s idle-sleep teardown.
 pub fn build_chromium_launch_args(profile_dir: &Path, width: u32, height: u32) -> Vec<String> {
-    build_chromium_launch_args_for_mode(profile_dir, width, height, false)
+    build_chromium_launch_args_for_mode(profile_dir, width, height, None)
 }
 
 const BASE_DISABLED_FEATURES: &str = "msEdgeSidebarV2,msUndersideButton,msHubApps,msEdgeShoppingAssist,msEdgeCollections,Translate,OptimizationHints,MediaRouter,SpareRendererForSitePerProcess,BackForwardCache";
 const SANDBOX_EXTRA_DISABLED_FEATURES: &str =
     "AutofillServerCommunication,AutofillEnableAccountWalletStorage,Prerender2";
 
+fn sandbox_allowed_host_port(allowed_url: &str) -> Option<String> {
+    let parsed = url::Url::parse(allowed_url).ok()?;
+    let host = parsed.host_str()?;
+    let port = parsed.port_or_known_default()?;
+    Some(format!("{host}:{port}"))
+}
+
 /// Builds headless Chromium/Edge argv for either standard preview or locked-down HTML artifact
-/// sandbox mode (DNS blackholed outside `127.0.0.1`, non-proxied WebRTC UDP disabled, external
-/// TCP routed to dead discard proxy `127.0.0.1:9`, and autofill/prerender features disabled;
-/// isolated temp profile holds no saved passwords).
+/// sandbox mode (DNS blackholed outside `127.0.0.1`, non-proxied WebRTC UDP disabled, all
+/// outbound TCP — including loopback except the preview server's exact `host:port` — routed to
+/// dead discard proxy `127.0.0.1:9`, and autofill/prerender features disabled).
 pub fn build_chromium_launch_args_for_mode(
     profile_dir: &Path,
     width: u32,
     height: u32,
-    artifact_sandbox: bool,
+    artifact_sandbox_allowed_url: Option<&str>,
 ) -> Vec<String> {
+    let artifact_sandbox = artifact_sandbox_allowed_url.is_some();
     let disabled_features = if artifact_sandbox {
         format!("--disable-features={BASE_DISABLED_FEATURES},{SANDBOX_EXTRA_DISABLED_FEATURES}")
     } else {
@@ -255,10 +263,15 @@ pub fn build_chromium_launch_args_for_mode(
     .into_iter()
     .map(str::to_owned)
     .collect();
-    if artifact_sandbox {
+    if let Some(allowed_url) = artifact_sandbox_allowed_url {
         args.push("--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1".to_owned());
         args.push("--force-webrtc-ip-handling-policy=disable_non_proxied_udp".to_owned());
         args.push("--proxy-server=http://127.0.0.1:9".to_owned());
+        let bypass = match sandbox_allowed_host_port(allowed_url) {
+            Some(hp) => format!("--proxy-bypass-list=<-loopback>;{hp}"),
+            None => "--proxy-bypass-list=<-loopback>".to_owned(),
+        };
+        args.push(bypass);
     }
     args.push(format!("--user-data-dir={}", profile_dir.display()));
     args.push(format!("--window-size={width},{height}"));
@@ -272,7 +285,7 @@ pub(super) fn spawn_headless_target(
     binary: &Path,
     width: u32,
     height: u32,
-    artifact_sandbox: bool,
+    artifact_sandbox_allowed_url: Option<&str>,
 ) -> Result<LaunchedTarget, String> {
     sweep_stale_profiles();
     let profile_dir = std::env::temp_dir().join(format!("sage-cdp-{}", Uuid::new_v4()));
@@ -283,7 +296,7 @@ pub(super) fn spawn_headless_target(
         &profile_dir,
         width,
         height,
-        artifact_sandbox,
+        artifact_sandbox_allowed_url,
     ))
     .stdin(Stdio::null())
     .stdout(Stdio::null())

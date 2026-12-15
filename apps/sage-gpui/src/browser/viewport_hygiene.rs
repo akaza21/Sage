@@ -217,23 +217,67 @@ pub const ARTIFACT_SANDBOX_GUARD_JS: &str = r#"(() => {
   const freeze = (obj, prop, value) => {
     try { Object.defineProperty(obj, prop, { value, writable: false, configurable: false }); } catch (_) {}
   };
+  const removeApi = (obj, prop) => {
+    if (!obj) return;
+    try { delete obj[prop]; } catch (_) {}
+    freeze(obj, prop, undefined);
+  };
   const blocked = (name) => () => { throw new TypeError(name + ' is blocked in sandboxed preview'); };
   freeze(window, 'open', () => null);
   if (typeof Navigator !== 'undefined' && Navigator.prototype) {
     freeze(Navigator.prototype, 'sendBeacon', () => false);
+    removeApi(Navigator.prototype, 'getUserMedia');
+    removeApi(Navigator.prototype, 'webkitGetUserMedia');
+    removeApi(Navigator.prototype, 'mozGetUserMedia');
+  }
+  if (typeof MediaDevices !== 'undefined' && MediaDevices.prototype) {
+    removeApi(MediaDevices.prototype, 'getUserMedia');
+    removeApi(MediaDevices.prototype, 'getDisplayMedia');
+  }
+  if (typeof navigator !== 'undefined' && navigator.mediaDevices) {
+    removeApi(navigator.mediaDevices, 'getUserMedia');
+    removeApi(navigator.mediaDevices, 'getDisplayMedia');
   }
   freeze(window, 'fetch', blocked('fetch'));
   freeze(window, 'WebSocket', blocked('WebSocket'));
   freeze(window, 'EventSource', blocked('EventSource'));
-  freeze(window, 'RTCPeerConnection', blocked('RTCPeerConnection'));
-  freeze(window, 'webkitRTCPeerConnection', blocked('webkitRTCPeerConnection'));
+  for (const rtc of [
+    'RTCPeerConnection', 'webkitRTCPeerConnection', 'mozRTCPeerConnection',
+    'RTCDataChannel', 'RTCSessionDescription', 'RTCIceCandidate'
+  ]) {
+    removeApi(window, rtc);
+  }
   const blockFrameAccess = (proto) => {
     if (!proto) return;
     try { Object.defineProperty(proto, 'contentWindow', { get: () => null, configurable: false }); } catch (_) {}
     try { Object.defineProperty(proto, 'contentDocument', { get: () => null, configurable: false }); } catch (_) {}
   };
   if (typeof HTMLIFrameElement !== 'undefined') blockFrameAccess(HTMLIFrameElement.prototype);
+  if (typeof HTMLFrameElement !== 'undefined') blockFrameAccess(HTMLFrameElement.prototype);
   if (typeof HTMLObjectElement !== 'undefined') blockFrameAccess(HTMLObjectElement.prototype);
+  if (typeof HTMLEmbedElement !== 'undefined') blockFrameAccess(HTMLEmbedElement.prototype);
+  const frameTagRe = /<\/?(?:iframe|frame|frameset|object|embed)\b[^>]*>/gi;
+  const scrubHtml = (s) => (typeof s === 'string' && frameTagRe.test(s)) ? s.replace(frameTagRe, '') : s;
+  if (typeof Element !== 'undefined' && Element.prototype) {
+    for (const prop of ['innerHTML', 'outerHTML']) {
+      const desc = Object.getOwnPropertyDescriptor(Element.prototype, prop);
+      if (desc && typeof desc.set === 'function') {
+        try {
+          Object.defineProperty(Element.prototype, prop, {
+            get: desc.get,
+            set(v) { desc.set.call(this, scrubHtml(String(v))); },
+            configurable: false
+          });
+        } catch (_) {}
+      }
+    }
+    const origAdj = Element.prototype.insertAdjacentHTML;
+    if (typeof origAdj === 'function') {
+      freeze(Element.prototype, 'insertAdjacentHTML', function(pos, html) {
+        return origAdj.call(this, pos, scrubHtml(String(html)));
+      });
+    }
+  }
   if (typeof Document !== 'undefined' && Document.prototype) {
     const blockedTags = { iframe: 1, frame: 1, frameset: 1, object: 1, embed: 1 };
     const origCreate = Document.prototype.createElement;
@@ -253,6 +297,14 @@ pub const ARTIFACT_SANDBOX_GUARD_JS: &str = r#"(() => {
         }
         return origCreateNS.call(this, ns, tag, opts);
       });
+    }
+    for (const m of ['write', 'writeln']) {
+      const origW = Document.prototype[m];
+      if (typeof origW === 'function') {
+        freeze(Document.prototype, m, function(...args) {
+          return origW.apply(this, args.map((a) => scrubHtml(String(a))));
+        });
+      }
     }
   }
   if (typeof XMLHttpRequest !== 'undefined' && XMLHttpRequest.prototype) {
