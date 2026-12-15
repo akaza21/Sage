@@ -4,7 +4,7 @@ use sage_acp_protocol::{
     command_output::retain_command_output,
     contract::{BoundedVec, SafeText},
     declared_test::CommandActivity,
-    intent::{NormalizedPayload, TextPhase, ToolCategory, ToolDetail, ToolExecution},
+    intent::{NormalizedPayload, TextPhase, ToolCategory, ToolExecution},
     lifecycle::{ItemLifecycle, ToolState},
 };
 use sage_core::limits::LIMITS;
@@ -34,8 +34,8 @@ use tool_kinds::{dynamic_tool, explore_presentation, mcp_tool, read_path, web_se
 
 use presentation::{
     ToolPresentationInput, bounded_command_summary, bounded_label, bounded_summary,
-    context_compaction, declared_tool_state, lenient_tool_state, normalize_image_data_url,
-    rejected_image, terminal_lifecycle, tool_with_summary_status,
+    context_compaction, declared_tool_state, execute_detail, lenient_tool_state,
+    normalize_image_data_url, rejected_image, terminal_lifecycle, tool_with_summary_status,
 };
 
 pub(super) fn normalize_materialized_command(
@@ -47,7 +47,11 @@ pub(super) fn normalize_materialized_command(
         command.command.as_deref(),
         &command.locations,
     );
-    let detail = execute_detail(category, command.display_command.as_deref());
+    let detail = execute_detail(
+        category,
+        command.command.as_deref(),
+        command.display_command.as_deref(),
+    );
     let (payload, tool_state, terminal) = tool_with_summary_status(ToolPresentationInput {
         category,
         label: &label,
@@ -262,7 +266,7 @@ fn command_execution<M: ResourceMapper + ?Sized>(
         command.as_deref(),
         &locations,
     );
-    let detail = execute_detail(category, display_command.as_deref());
+    let detail = execute_detail(category, command.as_deref(), display_command.as_deref());
     tool_with_summary_status(ToolPresentationInput {
         category,
         label: &label,
@@ -281,23 +285,6 @@ fn command_execution<M: ResourceMapper + ?Sized>(
             ..Default::default()
         },
     })
-}
-
-fn execute_detail(
-    category: ToolCategory,
-    display_command: Option<&str>,
-) -> Option<Box<ToolDetail>> {
-    (category == ToolCategory::Execute)
-        .then(|| {
-            display_command
-                .and_then(|cmd| SafeText::<2048>::new("displayCommand", cmd).ok())
-                .map(|display_command| {
-                    Box::new(ToolDetail::Execute {
-                        display_command: Some(display_command),
-                    })
-                })
-        })
-        .flatten()
 }
 
 fn is_well_formed_read_path(path: &str) -> bool {

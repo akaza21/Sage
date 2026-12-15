@@ -3,7 +3,7 @@ use serde_json::{Map, Value};
 use sage_acp_protocol::{
     contract::{BoundedVec, SafeText},
     declared_test::CommandActivity,
-    intent::{NormalizedPayload, SafeResourceLocation, ToolCategory, ToolExecution},
+    intent::{NormalizedPayload, SafeResourceLocation, ToolCategory, ToolDetail, ToolExecution},
     lifecycle::{ItemLifecycle, ToolState},
 };
 use sage_core::limits::COMMAND_RESOURCE_LIMIT;
@@ -72,6 +72,25 @@ fn bounded(value: &str, redact: fn(&str) -> String) -> Option<String> {
     (value.len() <= ITEM_SUMMARY_BYTES)
         .then(|| redact(value))
         .filter(|value| !value.is_empty() && value.len() <= ITEM_SUMMARY_BYTES)
+}
+
+pub(super) fn execute_detail(
+    category: ToolCategory,
+    raw_command: Option<&str>,
+    display_command: Option<&str>,
+) -> Option<Box<ToolDetail>> {
+    (category == ToolCategory::Execute)
+        .then(|| {
+            display_command
+                .filter(|cmd| raw_command != Some(*cmd))
+                .and_then(|cmd| SafeText::<2048>::new("displayCommand", cmd).ok())
+                .map(|display_command| {
+                    Box::new(ToolDetail::Execute {
+                        display_command: Some(display_command),
+                    })
+                })
+        })
+        .flatten()
 }
 
 pub(super) fn bounded_command_summary(value: &str) -> String {
