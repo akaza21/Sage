@@ -88,11 +88,7 @@ fn render_selector_menu(
     p: &SagePalette,
     cx: &Context<AgentRightPane>,
 ) -> AnyElement {
-    let header_text = if artifacts.len() == 1 {
-        "1 artifact".to_owned()
-    } else {
-        format!("{} artifacts", artifacts.len())
-    };
+    let header_text = super::artifact_model::format_selector_menu_header(artifacts.len());
     let mut list = popover_surface(p)
         .w(px(296.0))
         .max_h(px(280.0))

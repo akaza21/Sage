@@ -166,8 +166,12 @@ fn render_changes_toolbar(
     let scope_open = pane.open_popover == Some(RightPopover::Scope);
     let vo_open = pane.open_popover == Some(RightPopover::ViewOpts);
 
-    let open_btn =
-        crate::agent::widgets::open_in_editor_button("rp-open-in-editor", sel_res, editor_st);
+    let open_btn = crate::agent::widgets::open_in_editor_button(
+        "rp-open-in-editor",
+        sel_res,
+        crate::agent::widgets::OpenInEditorMode::Review,
+        editor_st,
+    );
 
     h_flex()
         .h(px(40.0))

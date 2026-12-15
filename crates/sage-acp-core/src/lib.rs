@@ -269,6 +269,8 @@ pub use session_action::{
 };
 pub use session_title::{harness_title_cleared, harness_title_event};
 pub use shell_classify::shell_command_may_mutate;
+#[cfg(windows)]
+pub use system_browser::resolved_windows_explorer_path;
 pub use system_browser::{
     BrowserError, available, open_dev_bridge, open_https, open_local_file, reveal_local_path,
 };

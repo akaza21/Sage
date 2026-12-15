@@ -33,6 +33,7 @@ fn validate_local_path(path: &Path) -> Result<&str, BrowserError> {
     if !path.is_absolute()
         || raw.is_empty()
         || raw.starts_with(r"\\")
+        || raw.starts_with("//")
         || raw.contains('"')
         || raw.chars().any(char::is_control)
     {
@@ -77,12 +78,37 @@ fn open(url: &str) -> Result<(), BrowserError> {
     }
 }
 
+/// Resolves the absolute `%SystemRoot%\explorer.exe` path via `GetWindowsDirectoryW` (`R2`),
+/// preventing relative-name binary planting on reveal.
+#[cfg(windows)]
+pub fn resolved_windows_explorer_path() -> Result<std::path::PathBuf, BrowserError> {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt as _;
+    use windows_sys::Win32::System::SystemInformation::GetWindowsDirectoryW;
+
+    let mut buf = [0u16; 512];
+    // SAFETY: `buf` is a writable UTF-16 buffer of length `buf.len()` for GetWindowsDirectoryW.
+    let len = unsafe { GetWindowsDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    if len == 0 || len >= buf.len() {
+        return Err(BrowserError::Failed);
+    }
+    let path = std::path::PathBuf::from(OsString::from_wide(&buf[..len])).join("explorer.exe");
+    if !path.is_absolute() || !path.is_file() {
+        return Err(BrowserError::Failed);
+    }
+    Ok(path)
+}
+
 #[cfg(windows)]
 fn reveal(_path: &Path, raw: &str) -> Result<(), BrowserError> {
     use windows::{Win32::UI::Shell::ShellExecuteW, core::PCWSTR};
 
+    let explorer = resolved_windows_explorer_path()?;
+    let explorer_str = explorer.to_str().ok_or(BrowserError::Failed)?;
     let operation = "open\0".encode_utf16().collect::<Vec<_>>();
-    let program = "explorer.exe\0".encode_utf16().collect::<Vec<_>>();
+    let program = format!("{explorer_str}\0")
+        .encode_utf16()
+        .collect::<Vec<_>>();
     let params = format!("/select,\"{raw}\"\0")
         .encode_utf16()
         .collect::<Vec<_>>();

@@ -49,15 +49,6 @@ impl WorkbenchState {
         project_id: String,
         resource: ResourceRef,
         cx: &mut Context<Self>,
-    ) {
-        self.open_file_tab_for_project_checked(project_id, resource, cx);
-    }
-
-    fn open_file_tab_for_project_checked(
-        &mut self,
-        project_id: String,
-        resource: ResourceRef,
-        cx: &mut Context<Self>,
     ) -> bool {
         let id = format!(
             "file:{project_id}:{}:{}",
@@ -242,7 +233,7 @@ impl WorkbenchState {
         };
         let pending_origin = self.prepare_editor_origin_from_chat(cx);
         let pending_line = line.filter(|&l| l > 0).map(|l| (resource.clone(), l));
-        if self.open_file_tab_for_project_checked(project_id, resource, cx) {
+        if self.open_file_tab_for_project(project_id, resource, cx) {
             self.editor_pending_line = pending_line;
             if let Some(origin) = pending_origin {
                 self.editor_origin = Some(origin);

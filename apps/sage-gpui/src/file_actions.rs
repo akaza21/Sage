@@ -16,90 +16,22 @@ use crate::popover::{
 };
 use crate::state::WorkbenchState;
 
-/// Fail-closed allow-list of non-executable document, media, and source extensions safe to open
-/// via the OS default handler (Wave 16 A5: excludes `.exe .bat .cmd .ps1 .vbs .js .jse .py .pyw
-/// .dll .url .docm .xlsm .pptm .jar .scr .com .hta .wsf .wsh .reg .appx .msix .msi .lnk .sh`).
+/// Small DENY-by-default allow-list of non-executable document and media types safe to open via
+/// the OS default handler (`R2`/`U7`). Excludes all scripts, interpreters, code, macros, and
+/// executables (`.rb .py .pl .php .lua .ps1 .vbs .js .jse .wsf .hta .cmd .bat .exe .com .msi
+/// .lnk .url .scr .cpl .jar .reg .sh .docm .xlsm .pptm`, etc.).
 const SAFE_EXTERNAL_OPEN_EXTENSIONS: &[&str] = &[
-    "txt",
-    "md",
-    "markdown",
-    "rst",
-    "log",
-    "json",
-    "jsonc",
-    "yaml",
-    "yml",
-    "toml",
-    "ini",
-    "cfg",
-    "csv",
-    "tsv",
-    "xml",
-    "css",
-    "scss",
-    "less",
-    "sql",
-    "rs",
-    "ts",
-    "tsx",
-    "jsx",
-    "c",
-    "h",
-    "cc",
-    "cpp",
-    "hpp",
-    "go",
-    "java",
-    "kt",
-    "swift",
-    "rb",
-    "php",
-    "lua",
-    "zig",
-    "dart",
-    "r",
-    "scala",
-    "ex",
-    "exs",
-    "erl",
-    "hs",
-    "ml",
-    "mli",
-    "clj",
-    "vim",
-    "dockerfile",
-    "makefile",
-    "gitignore",
-    "png",
-    "jpg",
-    "jpeg",
-    "gif",
-    "webp",
-    "bmp",
-    "ico",
-    "tif",
-    "tiff",
-    "avif",
-    "pdf",
-    "docx",
-    "xlsx",
-    "pptx",
-    "odt",
-    "ods",
-    "odp",
-    "rtf",
-    "mp3",
-    "wav",
-    "ogg",
-    "flac",
-    "mp4",
-    "webm",
-    "mov",
+    // Plain text & documents
+    "txt", "md", "mdx", "markdown", "rst", "adoc", "log", "csv", "tsv", "pdf", "rtf", "epub",
+    "docx", "xlsx", "pptx", "odt", "ods", "odp", // Images
+    "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "tif", "tiff", "avif", // Audio
+    "mp3", "wav", "ogg", "flac", "m4a", // Video
+    "mp4", "webm", "mov", "mkv",
 ];
 
 fn is_unc_or_traversal(path: &Path) -> bool {
     let raw = path.to_string_lossy();
-    if raw.starts_with(r"\\") && !raw.starts_with(r"\\?\") {
+    if (raw.starts_with(r"\\") && !raw.starts_with(r"\\?\")) || raw.starts_with("//") {
         return true;
     }
     if raw.to_ascii_lowercase().starts_with(r"\\?\unc\") {
@@ -133,33 +65,19 @@ pub fn is_safe_external_open_path(path: &Path) -> bool {
     SAFE_EXTERNAL_OPEN_EXTENSIONS.contains(&lower.as_str())
 }
 
-/// Resolves `(project_id, resource)` to a canonical local path strictly contained within the
-/// registered workspace root, rejecting UNC paths and traversal.
-pub fn resolve_workspace_resource_path(
+fn resolve_via_runtime(
     state: &WorkbenchState,
     project_id: &str,
     resource: &ResourceRef,
 ) -> Result<PathBuf, String> {
-    let root_path = state
+    let (path, _) = state
         .runtime
-        .project_root_path(project_id, &resource.root_id)
-        .ok_or_else(|| "Workspace root not found for this item.".to_owned())?;
-    let canon_root = std::fs::canonicalize(&root_path)
-        .map_err(|err| format!("Could not resolve workspace root: {err}"))?;
-    if is_unc_or_traversal(&canon_root) {
+        .resolve_resource_path(project_id, resource)
+        .map_err(|err| err.to_string())?;
+    if is_unc_or_traversal(&path) {
         return Err("Network or UNC paths cannot be opened externally.".to_owned());
     }
-    let rel = Path::new(&resource.relative_path);
-    if rel.is_absolute() || is_unc_or_traversal(rel) {
-        return Err("Invalid workspace path.".to_owned());
-    }
-    let joined = canon_root.join(rel);
-    let canon_target =
-        std::fs::canonicalize(&joined).map_err(|err| format!("Path not found: {err}"))?;
-    if is_unc_or_traversal(&canon_target) || !canon_target.starts_with(&canon_root) {
-        return Err("Path escapes workspace boundary.".to_owned());
-    }
-    Ok(strip_extended_prefix(&canon_target))
+    Ok(strip_extended_prefix(&path))
 }
 
 /// Opens a verified non-executable local file in the OS default application without shell eval.
@@ -250,8 +168,8 @@ pub fn render_file_context_menu(
                 PopoverDismissRegistry::unregister(menu_id, cx);
                 close(cx);
                 st.update(cx, |s, cx| {
-                    let result = resolve_workspace_resource_path(s, &pid, &res)
-                        .and_then(|p| open_path_externally(&p));
+                    let result =
+                        resolve_via_runtime(s, &pid, &res).and_then(|p| open_path_externally(&p));
                     if let Err(err) = result {
                         s.push_toast(err, true);
                         cx.notify();
@@ -279,7 +197,7 @@ pub fn render_file_context_menu(
             PopoverDismissRegistry::unregister(menu_id, cx);
             close_rev(cx);
             st_rev.update(cx, |s, cx| {
-                let result = resolve_workspace_resource_path(s, &pid_rev, &res_rev)
+                let result = resolve_via_runtime(s, &pid_rev, &res_rev)
                     .and_then(|p| reveal_path_in_folder(&p));
                 if let Err(err) = result {
                     s.push_toast(err, true);

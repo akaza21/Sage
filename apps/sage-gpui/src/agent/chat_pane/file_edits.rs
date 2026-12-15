@@ -233,6 +233,7 @@ fn render_file_edit_row(
             d.child(crate::agent::widgets::open_in_editor_button(
                 open_editor_id,
                 Some(res),
+                crate::agent::widgets::OpenInEditorMode::File,
                 editor_st,
             ))
         })

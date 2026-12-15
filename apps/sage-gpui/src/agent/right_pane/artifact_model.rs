@@ -107,6 +107,14 @@ pub struct ArtifactHeaderModel {
     pub send_label: Option<String>,
 }
 
+pub(super) fn format_selector_menu_header(count: usize) -> String {
+    if count == 1 {
+        "1 artifact".to_owned()
+    } else {
+        format!("{count} artifacts")
+    }
+}
+
 /// Computes the exact header visibility contract (`A1`):
 /// - Single compact `40px` row (zero fixed empty list gap).
 /// - Version chip renders ONLY when `version_count >= 2` as `v<N> ⌄` with `"Version history"` tooltip.
@@ -129,11 +137,7 @@ pub fn build_artifact_header_model(input: &ArtifactHeaderInput<'_>) -> ArtifactH
         || matches!(input.kind, "Doc" | "Plan" | "Note" | "Markdown");
     let show_version_chip = version_count >= 2;
     let show_artifact_switcher = input.artifact_count >= 2;
-    let selector_menu_header = if input.artifact_count == 1 {
-        "1 artifact".to_owned()
-    } else {
-        format!("{} artifacts", input.artifact_count)
-    };
+    let selector_menu_header = format_selector_menu_header(input.artifact_count);
     ArtifactHeaderModel {
         height_px: ARTIFACT_HEADER_HEIGHT_PX,
         version_chip_label: show_version_chip.then(|| format!("v{version}")),

@@ -16,13 +16,26 @@ use sage_domain::resource::ResourceRef;
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
-/// Single shared "Open in Editor" icon button used across Changes, Diff view, and File Edit rows (`U6`).
+/// Target mode for the single shared "Open in Editor" action (`R1`/`U6`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OpenInEditorMode {
+    /// Opens a plain File tab in Editor mode with a Back-to-chat origin.
+    File,
+    /// Enters the Editor review session (Diff tab + review bar/popover) from a Diff/Changes context.
+    Review,
+}
+
+/// Single shared "Open in Editor" icon button used across Changes, Diff view, and File Edit rows (`R1`/`U6`).
 pub(crate) fn open_in_editor_button(
     id: impl Into<SharedString>,
     resource: Option<ResourceRef>,
+    mode: OpenInEditorMode,
     state: Entity<WorkbenchState>,
 ) -> Button {
-    Button::new(id.into())
+    let id = id.into();
+    let dbg = id.to_string();
+    Button::new(id)
+        .debug_selector(move || dbg.clone())
         .icon(IconName::FileText)
         .ghost()
         .xsmall()
@@ -31,12 +44,10 @@ pub(crate) fn open_in_editor_button(
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
             let res = resource.clone();
-            state.update(cx, |s, cx| {
-                if let Some(r) = res {
-                    s.open_file_in_editor(r, cx);
-                } else {
-                    s.set_window_mode(WorkbenchWindowMode::Editor, cx);
-                }
+            state.update(cx, |s, cx| match (res, mode) {
+                (Some(r), OpenInEditorMode::Review) => s.enter_editor_review_for_file(r, cx),
+                (Some(r), OpenInEditorMode::File) => s.open_file_in_editor(r, cx),
+                (None, _) => s.set_window_mode(WorkbenchWindowMode::Editor, cx),
             });
         })
 }

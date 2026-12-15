@@ -1,15 +1,16 @@
 //! Right-side filterable workspace tree renderer (`F2`) for Agent Mode right pane.
 
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, MouseButton,
+    MouseDownEvent, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, Sizable as _, h_flex, v_flex};
 use sage_domain::project::WorkspaceEntry;
+use sage_domain::resource::ResourceRef;
 
 use crate::file_actions::{FileContextMenuTarget, render_file_context_menu};
 use crate::file_icons::render_file_icon;
@@ -239,25 +240,7 @@ impl RightPaneFileTree {
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover))
                     .on_mouse_down(MouseButton::Right, move |ev: &MouseDownEvent, _, cx| {
-                        cx.stop_propagation();
-                        let r = res_ctx.clone();
-                        ent_ctx.update(cx, |this, cx| {
-                            if let Some(pid) = this
-                                .state
-                                .read(cx)
-                                .active_project
-                                .as_ref()
-                                .map(|p| p.id.clone())
-                            {
-                                this.file_context_menu = Some(FileContextMenuTarget {
-                                    project_id: pid,
-                                    resource: r,
-                                    is_dir: is_dir_ctx,
-                                    position: ev.position,
-                                });
-                                cx.notify();
-                            }
-                        });
+                        open_tree_context_menu(&ent_ctx, res_ctx.clone(), is_dir_ctx, ev, cx);
                     })
                     .on_click(move |_, _, cx| {
                         let r = res.clone();
@@ -322,25 +305,7 @@ fn render_tree_item(
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
         .on_mouse_down(MouseButton::Right, move |ev: &MouseDownEvent, _, cx| {
-            cx.stop_propagation();
-            let r = res_ctx.clone();
-            ent_ctx.update(cx, |this, cx| {
-                if let Some(pid) = this
-                    .state
-                    .read(cx)
-                    .active_project
-                    .as_ref()
-                    .map(|p| p.id.clone())
-                {
-                    this.file_context_menu = Some(FileContextMenuTarget {
-                        project_id: pid,
-                        resource: r,
-                        is_dir,
-                        position: ev.position,
-                    });
-                    cx.notify();
-                }
-            });
+            open_tree_context_menu(&ent_ctx, res_ctx.clone(), is_dir, ev, cx);
         })
         .on_click(move |_, _, cx| {
             if is_dir {
@@ -380,6 +345,33 @@ fn render_tree_item(
                 .child(row.entry.name),
         )
         .into_any_element()
+}
+
+fn open_tree_context_menu(
+    pane: &Entity<AgentRightPane>,
+    resource: ResourceRef,
+    is_dir: bool,
+    ev: &MouseDownEvent,
+    cx: &mut App,
+) {
+    cx.stop_propagation();
+    pane.update(cx, |this, cx| {
+        if let Some(pid) = this
+            .state
+            .read(cx)
+            .active_project
+            .as_ref()
+            .map(|p| p.id.clone())
+        {
+            this.file_context_menu = Some(FileContextMenuTarget {
+                project_id: pid,
+                resource,
+                is_dir,
+                position: ev.position,
+            });
+            cx.notify();
+        }
+    });
 }
 
 fn tree_notice(msg: &str, p: &SagePalette) -> AnyElement {

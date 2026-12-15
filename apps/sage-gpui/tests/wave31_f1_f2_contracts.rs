@@ -307,8 +307,10 @@ fn setup_workspace(cx: &mut TestAppContext) -> TestWorkspace {
 #[gpui::test]
 fn f2_subagent_paging_nested_click_keys_and_real_scroll_restore(cx: &mut TestAppContext) {
     assert_eq!(MAX_INLINE_SUBAGENT_CRUMBS, 3);
+    assert_eq!(compute_breadcrumb_crumbs(1), (None, vec![0]));
     assert_eq!(compute_breadcrumb_crumbs(3), (None, vec![0, 1, 2]));
     assert_eq!(compute_breadcrumb_crumbs(4), (Some(0..2), vec![2, 3]));
+    assert_eq!(compute_breadcrumb_crumbs(5), (Some(0..3), vec![3, 4]));
 
     // U1: 25 turns + a 300-item turn project completely with zero silent drops.
     let large_snap = build_large_child_snapshot();
@@ -375,7 +377,16 @@ fn f2_subagent_paging_nested_click_keys_and_real_scroll_restore(cx: &mut TestApp
     });
     draw_settle(vcx);
 
+    ws.state.read_with(vcx, |s, _| {
+        let frame = s.subagent_stack.last().expect("subagent frame pushed");
+        assert_eq!(frame.harness_id.as_deref(), Some("claude-code-sdk"));
+        assert_eq!(frame.brand, Some(HarnessBrand::Claude));
+    });
     assert!(vcx.debug_bounds("hdr-crumb-chat-primary").is_some());
+    assert!(
+        vcx.debug_bounds("hdr-crumb-sub-primary-0").is_some(),
+        "R3: depth-1 subagent crumb must render"
+    );
     assert!(vcx.debug_bounds("subagent-transcript-scroll").is_some());
     assert!(
         vcx.debug_bounds("subagent-load-earlier").is_some(),
@@ -522,6 +533,11 @@ fn f1_file_links_back_click_alt_left_real_scroll_and_context_menus(cx: &mut Test
         let origin = s.editor_origin.as_ref().expect("origin chat");
         assert_eq!(origin.chat_id, ws.chat_b);
         assert_eq!(origin.chat_title, "Secondary Split Thread");
+        assert!(
+            origin.scroll_y.is_some_and(|y| y < -1.0),
+            "R3: origin must record non-zero saved scroll_y (got {:?})",
+            origin.scroll_y
+        );
     });
 
     let back_b = vcx.debug_bounds("editor-back-to-chat").expect("BackButton");
@@ -602,6 +618,103 @@ fn f1_file_links_back_click_alt_left_real_scroll_and_context_menus(cx: &mut Test
         "U7: Files-tree row context menu must offer Reveal in folder"
     );
 
+    // R1: clicking "Open in Editor" from the Changes toolbar enters the Editor review session.
+    ws.state.update(vcx, |s, cx| {
+        let root_id = s
+            .active_project
+            .as_ref()
+            .and_then(|p| p.roots.first())
+            .map(|r| r.id.clone())
+            .expect("project root id");
+        if let Some(loaded) = s.chat_pages.get_mut(&ws.chat_b)
+            && let Some(turn) = loaded.page.turns.as_slice().first().cloned()
+        {
+            let mut items = turn.items.as_slice().to_vec();
+            items.push(ItemProjection {
+                id: SageItemId::parse(Uuid::new_v4().to_string()).unwrap(),
+                project_id: loaded.page.project_id.clone(),
+                chat_id: loaded.page.chat_id.clone(),
+                session_id: turn.session_id.clone(),
+                turn_id: turn.id.clone(),
+                runtime_epoch: turn.runtime_epoch,
+                ordinal: 2,
+                origin: ItemOrigin::Primary,
+                activity_id: None,
+                lifecycle: ItemLifecycle::Completed,
+                revision: EntityRevision::new(1).unwrap(),
+                created_at: turn.created_at + 10,
+                updated_at: turn.updated_at,
+                terminal_at: turn.terminal_at,
+                tool_state: None,
+                content: ItemContent::FileChangeDiff {
+                    changes: BoundedVec::new(
+                        "changes",
+                        vec![sage_acp_store::FileChangeProjection {
+                            resource: sage_acp_protocol::intent::SafeResourceLocation::Resource {
+                                resource: sage_acp_protocol::intent::SafeResourceRef::new(
+                                    sage_acp_protocol::contract::SageRootId::parse(root_id.clone())
+                                        .unwrap(),
+                                    "src/sample.rs",
+                                )
+                                .unwrap(),
+                            },
+                            operation: sage_acp_store::FileOperation::Updated,
+                            original_resource: None,
+                            summary: SafeText::new("summary", "").unwrap(),
+                            additions: Some(2),
+                            deletions: Some(1),
+                            pair_state: sage_acp_store::FilePairState::Unavailable,
+                            snapshot_revision: 0,
+                            old_bytes: None,
+                            new_bytes: None,
+                            content_digest: None,
+                        }],
+                    )
+                    .unwrap(),
+                    truncated: false,
+                },
+            });
+            let mut turns = loaded.page.turns.as_slice().to_vec();
+            turns[0].items = BoundedVec::new("items", items).unwrap();
+            loaded.page.turns = BoundedVec::new("turns", turns).unwrap();
+            loaded.view = loaded.cache.apply_page(&loaded.page).clone();
+        }
+        let mut root_status =
+            sage_domain::repository::RootRepositoryStatus::unavailable(root_id.clone(), "");
+        root_status.state = "ready".into();
+        root_status.branch = Some("main".into());
+        root_status.changes = vec![sage_domain::repository::FileChange {
+            resource: sage_domain::resource::ResourceRef {
+                root_id,
+                relative_path: "src/sample.rs".into(),
+            },
+            original_resource: None,
+            index_status: "unmodified".into(),
+            worktree_status: "modified".into(),
+            additions: Some(2),
+            deletions: Some(1),
+            blob_hash: None,
+        }];
+        s.repositories.roots = vec![root_status];
+        s.open_right_pane_lens(RightPaneLens::Changes, cx);
+    });
+    draw_settle(vcx);
+    click_selector(vcx, "rp-open-in-editor");
+    ws.state.read_with(vcx, |s, _| {
+        assert_eq!(s.window_mode, WorkbenchWindowMode::Editor);
+        assert!(
+            s.editor_review.session.is_some(),
+            "R1: clicking Open in Editor from Changes must activate the Editor review session"
+        );
+        let tab = s
+            .editor_tabs
+            .iter()
+            .find(|t| s.active_editor_tab_id.as_deref() == Some(t.id.as_str()))
+            .expect("active Diff tab");
+        assert!(matches!(tab.kind, EditorTabKind::Diff { .. }));
+    });
+    click_selector(vcx, "editor-back-to-chat");
+
     // Entering Editor mode directly shows NO Back-to-chat control.
     ws.state.update(vcx, |s, cx| {
         s.set_window_mode(WorkbenchWindowMode::Editor, cx);
@@ -613,47 +726,95 @@ fn f1_file_links_back_click_alt_left_real_scroll_and_context_menus(cx: &mut Test
 
 #[gpui::test]
 fn u5_narrow_360px_breadcrumb_and_u7_external_open_safety(cx: &mut TestAppContext) {
-    // U7 fail-closed safety table: allow benign docs/media/source, reject executables/scripts/UNC.
+    // R2/U7 fail-closed safety table: small DENY-by-default document & media allow-list;
+    // reject all scripts/code/executables/macros/UNC/traversal.
     for safe in [
         r"D:\repo\README.md",
-        r"D:\repo\src\main.rs",
+        r"D:\repo\notes.txt",
         r"D:\repo\diagram.png",
         r"D:\repo\spec.pdf",
         r"D:\repo\data.csv",
+        r"D:\repo\report.docx",
+        r"D:\repo\demo.mp4",
+        r"D:\repo\voice.mp3",
     ] {
         assert!(
             is_safe_external_open_path(Path::new(safe)),
-            "safe file must be allowed: {safe}"
+            "safe document/media file must be allowed: {safe}"
         );
     }
     for blocked in [
-        r"D:\repo\run.exe",
-        r"D:\repo\build.bat",
-        r"D:\repo\build.cmd",
-        r"D:\repo\deploy.ps1",
+        r"D:\repo\script.rb",
         r"D:\repo\script.py",
         r"D:\repo\script.pyw",
-        r"D:\repo\hook.dll",
+        r"D:\repo\script.pl",
+        r"D:\repo\index.php",
+        r"D:\repo\init.lua",
+        r"D:\repo\deploy.ps1",
+        r"D:\repo\evil.vbs",
+        r"D:\repo\app.js",
+        r"D:\repo\app.jse",
+        r"D:\repo\job.wsf",
+        r"D:\repo\app.hta",
+        r"D:\repo\build.cmd",
+        r"D:\repo\build.bat",
+        r"D:\repo\run.exe",
+        r"D:\repo\legacy.com",
+        r"D:\repo\setup.msi",
+        r"D:\repo\shortcut.lnk",
         r"D:\repo\site.url",
+        r"D:\repo\saver.scr",
+        r"D:\repo\panel.cpl",
+        r"D:\repo\tool.jar",
+        r"D:\repo\keys.reg",
+        r"D:\repo\run.sh",
+        r"D:\repo\src\main.rs",
+        r"D:\repo\hook.dll",
         r"D:\repo\macro.docm",
         r"D:\repo\sheet.xlsm",
         r"D:\repo\deck.pptm",
-        r"D:\repo\tool.jar",
-        r"D:\repo\saver.scr",
-        r"D:\repo\legacy.com",
-        r"D:\repo\app.hta",
-        r"D:\repo\job.wsf",
-        r"D:\repo\keys.reg",
         r"D:\repo\pkg.msix",
-        r"D:\repo\evil.vbs",
-        r"D:\repo\shortcut.lnk",
         r"\\evil-server\share\notes.txt",
+        r"//evil-server/share/notes.txt",
         r"D:\repo\..\escape.txt",
     ] {
         assert!(
             !is_safe_external_open_path(Path::new(blocked)),
             "unsafe path must be blocked: {blocked}"
         );
+    }
+    // R2: reveal_local_path rejects invalid/UNC/relative/quoted/control paths without spawning,
+    // and Windows Explorer resolves to an absolute path under %SystemRoot%.
+    for bad_reveal in [
+        r"relative\notes.txt",
+        r"\\evil-server\share\notes.txt",
+        r"//evil-server/share/notes.txt",
+        "D:\\repo\\bad\"quote.txt",
+        "D:\\repo\\bad\nline.txt",
+    ] {
+        assert!(
+            sage_acp_core::reveal_local_path(Path::new(bad_reveal)).is_err(),
+            "R2: reveal_local_path must reject {bad_reveal:?}"
+        );
+    }
+    #[cfg(windows)]
+    {
+        let explorer = sage_acp_core::resolved_windows_explorer_path()
+            .expect("R2: Windows explorer.exe must resolve via GetWindowsDirectoryW");
+        assert!(explorer.is_absolute(), "explorer path must be absolute");
+        assert_eq!(
+            explorer.file_name().and_then(|n| n.to_str()),
+            Some("explorer.exe")
+        );
+        if let Ok(sysroot) = std::env::var("SystemRoot") {
+            assert!(
+                explorer
+                    .to_string_lossy()
+                    .to_ascii_lowercase()
+                    .starts_with(&sysroot.to_ascii_lowercase()),
+                "explorer path {explorer:?} must live under SystemRoot {sysroot:?}"
+            );
+        }
     }
 
     // U5: at 360px pane width with 3 subagent levels, project collapses to icon and trail never
@@ -728,6 +889,7 @@ fn wave31_rule8_deletions_and_back_button_single_source_policy() {
         "RightPaneLens::File,",
         "RightPaneLens::File =>",
         "RightPaneLens::File)",
+        "resolve_workspace_resource_path",
         "RightPaneLens::Preview",
         "pending_preview_url",
         "LOCAL_PRESETS",
@@ -741,6 +903,11 @@ fn wave31_rule8_deletions_and_back_button_single_source_policy() {
         "subagent-back-top",
         "subagent-back-foot",
         "Subagent transcript · Read-only",
+        "MAX_BROWSER_TABS =",
+        "schedule_browser_idle_sleep",
+        "cancel_browser_idle_sleep",
+        "BROWSER_IDLE_SLEEP_SECS",
+        "fn open_preview_url(",
     ];
     let allowed_left_icon_files = [
         "back_button.rs",
