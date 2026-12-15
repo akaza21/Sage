@@ -12,7 +12,9 @@ use super::header::FindMatch;
 use super::md_preprocess::preprocess_chat_markdown;
 use super::selectable_md::SelectionScope;
 use super::user_bubble_body::count_user_bubble_find_matches;
-use crate::mermaid::{MarkdownSegment, has_mermaid_blocks, split_mermaid_blocks};
+use crate::mermaid::{
+    MarkdownSegment, has_mermaid_blocks, may_contain_diagram, split_mermaid_blocks,
+};
 
 /// Bounded per-pane cache cap for unmounted Markdown items during Find (`S-101`).
 /// Covers all items across the 7-page loaded sliding window without FIFO thrash.
@@ -95,15 +97,19 @@ impl UnmountedFindParseCache {
                 .collect();
         }
 
-        let segs = split_mermaid_blocks(raw_text);
-        let prose_segs: Vec<(usize, String)> = if has_mermaid_blocks(&segs) {
-            segs.into_iter()
-                .enumerate()
-                .filter_map(|(idx, seg)| match seg {
-                    MarkdownSegment::Prose(p) if !p.trim().is_empty() => Some((idx, p)),
-                    _ => None,
-                })
-                .collect()
+        let prose_segs: Vec<(usize, String)> = if may_contain_diagram(raw_text) {
+            let segs = split_mermaid_blocks(raw_text);
+            if has_mermaid_blocks(&segs) {
+                segs.into_iter()
+                    .enumerate()
+                    .filter_map(|(idx, seg)| match seg {
+                        MarkdownSegment::Prose(p) if !p.trim().is_empty() => Some((idx, p)),
+                        _ => None,
+                    })
+                    .collect()
+            } else {
+                vec![(0, raw_text.to_owned())]
+            }
         } else {
             vec![(0, raw_text.to_owned())]
         };

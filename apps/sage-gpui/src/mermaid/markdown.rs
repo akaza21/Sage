@@ -14,6 +14,11 @@ use crate::agent::chat_pane::selectable_md::{SelectableMarkdown, SelectionScope}
 use crate::state::WorkbenchState;
 use crate::theme::SagePalette;
 
+/// Fast zero-allocation pre-check before running `split_mermaid_blocks` (`X5`).
+pub fn may_contain_diagram(markdown: &str) -> bool {
+    markdown.contains("```") || markdown.contains("<svg") || markdown.contains("<SVG")
+}
+
 /// Returns `true` when `segments` contain at least one Mermaid or SVG diagram block.
 pub fn has_mermaid_blocks(segments: &[MarkdownSegment]) -> bool {
     segments
@@ -215,7 +220,7 @@ pub fn render_markdown_with_mermaid(
                         .find_jump_nonce(fctx.jump_nonce)
                         .reveal_in(fctx.scroll_handle.clone());
                 }
-                let d = div().w_full().text_size(px(14.0)).line_height(px(22.75));
+                let d = div().w_full().text_size(px(14.0)).line_height(px(23.0));
                 d.text_color(p.text_body).child(md_el).into_any_element()
             }
             MarkdownSegment::Mermaid(src) => {

@@ -261,8 +261,6 @@ pub(super) fn render_branch_popover(
             let start_c = composer.clone();
             pop = pop.child(
                 popover_menu_row_shell(SharedString::from(format!("br-new-{slot_tag}")), palette)
-                    .h(px(28.0))
-                    .rounded(px(7.0))
                     .on_click(move |_, win, cx| {
                         start_c.update(cx, |c, cx| c.begin_create_branch(win, cx));
                     })
@@ -323,8 +321,6 @@ pub(super) fn render_branch_popover(
             SharedString::from(format!("br-open-git-{slot_tag}")),
             palette,
         )
-        .h(px(28.0))
-        .rounded(px(7.0))
         .on_click(move |_, _, cx| {
             ed_c.update(cx, |c, cx| c.close_popover_silent(cx));
             ed_st.update(cx, |s, cx| {

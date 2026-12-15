@@ -53,9 +53,19 @@ pub fn build_sandboxed_html_data_url(raw: &str) -> Result<String, String> {
     Ok(encoded)
 }
 
-/// Strips `<meta http-equiv="refresh">` and child-frame/plugin tags, then injects `SANDBOX_META_CSP`.
+/// Strips `<meta http-equiv="refresh">` and child-frame/plugin tags in one pass, then injects `SANDBOX_META_CSP`.
 pub fn inject_sandbox_csp(raw: &str) -> String {
-    let cleaned = strip_blocked_sandbox_tags(&strip_meta_refresh(raw));
+    const BLOCKED: &[&str] = &["iframe", "frame", "frameset", "object", "embed"];
+    let cleaned = strip_matching_tags(raw, |name, tag| {
+        if BLOCKED.iter().any(|b| name.eq_ignore_ascii_case(b)) {
+            return true;
+        }
+        if name.eq_ignore_ascii_case("meta") {
+            let lower = tag.to_ascii_lowercase();
+            return lower.contains("http-equiv") && lower.contains("refresh");
+        }
+        false
+    });
     let meta =
         format!("<meta http-equiv=\"Content-Security-Policy\" content=\"{SANDBOX_META_CSP}\">");
     if let Some(insert_idx) = find_head_open_end(&cleaned) {
@@ -67,8 +77,7 @@ pub fn inject_sandbox_csp(raw: &str) -> String {
     }
 }
 
-fn strip_blocked_sandbox_tags(raw: &str) -> String {
-    const BLOCKED: &[&str] = &["iframe", "frame", "frameset", "object", "embed"];
+fn strip_matching_tags(raw: &str, should_strip: impl Fn(&str, &str) -> bool) -> String {
     let bytes = raw.as_bytes();
     let mut out = String::with_capacity(raw.len());
     let mut cursor = 0;
@@ -85,15 +94,17 @@ fn strip_blocked_sandbox_tags(raw: &str) -> String {
         let name = &raw[name_start..idx];
         let boundary = bytes
             .get(idx)
-            .is_none_or(|b| matches!(b, b'>' | b' ' | b'\t' | b'\r' | b'\n' | b'/'));
-        if boundary && BLOCKED.iter().any(|tag| name.eq_ignore_ascii_case(tag)) {
-            let Some(end_rel) = raw[idx..].find('>') else {
+            .is_none_or(|b| matches!(b, b'>' | b' ' | b'\t' | b'\r' | b'\n' | b'\x0C' | b'/'));
+        if boundary
+            && !name.is_empty()
+            && let Some(end_rel) = raw[idx..].find('>')
+        {
+            let end = idx + end_rel + 1;
+            if should_strip(name, &raw[start..end]) {
                 out.push_str(&raw[cursor..start]);
-                return out;
-            };
-            out.push_str(&raw[cursor..start]);
-            cursor = idx + end_rel + 1;
-            continue;
+                cursor = end;
+                continue;
+            }
         }
         out.push_str(&raw[cursor..=start]);
         cursor = start + 1;
@@ -116,28 +127,6 @@ fn find_head_open_end(raw: &str) -> Option<usize> {
         offset = after;
     }
     None
-}
-
-fn strip_meta_refresh(raw: &str) -> String {
-    let lower = raw.to_ascii_lowercase();
-    let mut out = String::with_capacity(raw.len());
-    let mut cursor = 0;
-    while let Some(rel) = lower[cursor..].find("<meta") {
-        let start = cursor + rel;
-        let Some(end_rel) = lower[start..].find('>') else {
-            break;
-        };
-        let end = start + end_rel + 1;
-        let tag_lower = &lower[start..end];
-        let is_refresh = tag_lower.contains("http-equiv") && tag_lower.contains("refresh");
-        out.push_str(&raw[cursor..start]);
-        if !is_refresh {
-            out.push_str(&raw[start..end]);
-        }
-        cursor = end;
-    }
-    out.push_str(&raw[cursor..]);
-    out
 }
 
 pub(super) fn extract_html_title(raw: &str) -> Option<String> {

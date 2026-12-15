@@ -44,6 +44,7 @@ pub(super) enum RevealIntercept {
     RestoreLine {
         pane: WeakEntity<ChatPane>,
         target_dy_from_vp_top: f32,
+        seq: u64,
     },
 }
 
@@ -66,6 +67,22 @@ impl ResizeRevealBridge {
         cx.has_global::<Self>()
             .then(|| cx.global_mut::<Self>().pending.remove(&scope))
             .flatten()
+    }
+
+    fn take_restore_if_seq(scope: SelectionScope, seq: u64, cx: &mut App) -> bool {
+        if !cx.has_global::<Self>() {
+            return false;
+        }
+        let pending = &mut cx.global_mut::<Self>().pending;
+        if matches!(
+            pending.get(&scope),
+            Some(RevealIntercept::RestoreLine { seq: s, .. }) if *s == seq
+        ) {
+            pending.remove(&scope);
+            true
+        } else {
+            false
+        }
     }
 
     pub(super) fn clear(scope: SelectionScope, cx: &mut App) {
@@ -154,6 +171,7 @@ pub(super) fn handle_markdown_reveal(
         RevealIntercept::RestoreLine {
             pane,
             target_dy_from_vp_top,
+            ..
         } => {
             let max_y = f32::from(handle.max_offset().y).abs();
             let cur = handle.offset();
@@ -247,7 +265,7 @@ pub(super) fn pick_probe_range(text: &str, est_byte: usize) -> Option<Range<usiz
     (end > start).then_some(start..end)
 }
 
-fn anchor_fraction(vp_top: f32, target_top: f32, target_h: f32) -> f32 {
+pub(super) fn anchor_fraction(vp_top: f32, target_top: f32, target_h: f32) -> f32 {
     if target_h <= 1.0 {
         0.0
     } else {
@@ -260,6 +278,7 @@ pub(super) fn trigger_anchor_restore(
     handle: &ScrollHandle,
     slot_tag: &str,
     target: &ScrollAnchorTarget,
+    restore_seq: u64,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -280,10 +299,25 @@ pub(super) fn trigger_anchor_restore(
             RevealIntercept::RestoreLine {
                 pane: pane.downgrade(),
                 target_dy_from_vp_top: *dy_from_vp_top,
+                seq: restore_seq,
             },
             cx,
         );
         if tv.update(cx, |s, cx| s.reveal_range(range.clone(), cx).is_ok()) {
+            // `gpui-base` only fires `on_reveal` when the target line is hidden. If a small
+            // width change leaves the line visible, settle on the next frame via fallback so
+            // `restore_pending` always clears and follow-bottom resumes when scrolled down (`X1`).
+            let (weak, h_next, target_next) = (pane.downgrade(), handle.clone(), target.clone());
+            window.on_next_frame(move |window, cx| {
+                if !ResizeRevealBridge::take_restore_if_seq(scope, restore_seq, cx) {
+                    return;
+                }
+                let (w, y) = restore_fallback_offset(&h_next, scope, &target_next, window, cx);
+                let _ = weak.update(cx, |this, _| {
+                    this.follow_bottom.sync_offset((-y).max(0.0));
+                    this.resize_anchor.finish_restore(w, y);
+                });
+            });
             window.refresh();
             return;
         }
@@ -294,71 +328,6 @@ pub(super) fn trigger_anchor_restore(
         this.follow_bottom.sync_offset((-y).max(0.0));
         this.resize_anchor.finish_restore(w, y);
     });
-}
-
-pub(super) type ProbeCandidate = (String, usize, Entity<TextViewState>, usize);
-
-pub(super) fn capture_anchor_target(
-    scroll_handle: &ScrollHandle,
-    child_count: usize,
-    slot_tag: &str,
-    cx: &App,
-) -> (Option<ScrollAnchorTarget>, Option<ProbeCandidate>) {
-    let vp_top = f32::from(scroll_handle.bounds().top());
-    let scope = SelectionScope::ChatPane(ChatScopeSlot::from_tag(slot_tag));
-    let mut best_tv: Option<(f32, String, usize, f32, Entity<TextViewState>)> = None;
-    for (item_id, seg_idx, tv) in RenderedFindRegistry::all_views_in_scope(scope, cx) {
-        let b = tv.read(cx).bounds();
-        let (top, h) = (f32::from(b.top()), f32::from(b.size.height));
-        if h <= 1.0 || top + h <= vp_top {
-            continue;
-        }
-        let frac = anchor_fraction(vp_top, top, h);
-        let straddles = top <= vp_top;
-        let better = best_tv.as_ref().is_none_or(|(best_top, ..)| {
-            let best_straddles = *best_top <= vp_top;
-            if straddles != best_straddles {
-                straddles
-            } else if straddles {
-                top > *best_top
-            } else {
-                top < *best_top
-            }
-        });
-        if better {
-            best_tv = Some((top, item_id, seg_idx, frac, tv));
-        }
-    }
-    if let Some((top, item_id, seg_idx, intra_fraction, tv)) = best_tv
-        && top <= vp_top + 24.0
-    {
-        let rendered_len = tv.read(cx).rendered_text().len();
-        let est_byte = ((intra_fraction * rendered_len as f32).round() as usize)
-            .min(rendered_len.saturating_sub(1));
-        return (
-            Some(ScrollAnchorTarget::TextView {
-                item_id: item_id.clone(),
-                seg_idx,
-                intra_fraction,
-            }),
-            (rendered_len > 0).then_some((item_id, seg_idx, tv, est_byte)),
-        );
-    }
-    for child_idx in 0..child_count {
-        if let Some(b) = scroll_handle.bounds_for_item(child_idx) {
-            let (top, h) = (f32::from(b.top()), f32::from(b.size.height));
-            if h > 1.0 && top + h > vp_top {
-                return (
-                    Some(ScrollAnchorTarget::ScrollChild {
-                        child_idx,
-                        intra_fraction: anchor_fraction(vp_top, top, h),
-                    }),
-                    None,
-                );
-            }
-        }
-    }
-    (None, None)
 }
 
 fn restore_fallback_offset(

@@ -1,7 +1,7 @@
 //! Strictly chat-scoped edited-file extraction from ACP turn projections
 //! plus shared `sage-git` status classifiers (handling word & single-char codes).
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 use gpui::Hsla;
 use sage_acp_protocol::intent::SafeResourceLocation;
@@ -79,7 +79,17 @@ pub fn git_status_badge(
     git_status_badge_for_field(pick)
 }
 
-/// Extracts file changes strictly edited by `loaded`'s turns (never repo-wide).
+/// Extracts file changes strictly written by `loaded`'s turns (never repo-wide).
+///
+/// Single rule shared by Overview, the Changes lens, the title bar, and editor change lists (`X3`):
+/// 1. Every `ItemContent::FileChangeDiff` item is included (real written diff, including an edit
+///    cancelled after writing its file).
+/// 2. A `ToolCall` (`Edit`/`Create`/`Delete`/`Move`) is included only when `item.tool_state` is
+///    `Some(ToolState::Completed)` or `None` (legacy pre-state rows). Pending, Running,
+///    WaitingForApproval, Failed, and Cancelled tool calls without a recorded `FileChangeDiff`
+///    are excluded consistently even if they carry proposed `+/-` counts.
+/// 3. Multiple completed writes to the same file accumulate fallback `+/-` counts when Git
+///    `repo_changes` does not already provide authoritative working-tree counts.
 ///
 /// `loaded.page.turns` is ordered newest-first, so `last_turn_only` inspects `turns.first()`.
 pub fn chat_edited_files(
@@ -94,7 +104,7 @@ pub fn chat_edited_files(
     } else {
         turns
     };
-    let mut seen: HashSet<(String, String)> = HashSet::new();
+    let mut seen: HashMap<(String, String), (usize, bool)> = HashMap::new();
     let mut out = Vec::new();
     for turn in slice {
         for item in turn.items.as_slice() {
@@ -122,15 +132,9 @@ pub fn chat_edited_files(
                     }
                 }
                 ItemContent::ToolCall { presentation, .. } => {
-                    let unapplied = matches!(
-                        item.tool_state,
-                        Some(
-                            ToolState::Failed
-                                | ToolState::Cancelled
-                                | ToolState::WaitingForApproval
-                                | ToolState::Pending
-                        )
-                    );
+                    if !matches!(item.tool_state, None | Some(ToolState::Completed)) {
+                        continue;
+                    }
                     let (status, resources, counts) = match presentation {
                         ToolPresentation::Edit {
                             resources,
@@ -155,18 +159,10 @@ pub fn chat_edited_files(
                         }
                         _ => continue,
                     };
-                    let has_counts = counts.0.is_some() || counts.1.is_some();
                     for loc in resources {
                         let SafeResourceLocation::Resource { resource } = loc else {
                             continue;
                         };
-                        let in_repo = repo_changes.iter().any(|c| {
-                            c.resource.root_id == resource.root_id.as_str()
-                                && c.resource.relative_path == resource.relative_path.as_str()
-                        });
-                        if unapplied && !has_counts && !in_repo {
-                            continue;
-                        }
                         push_edited_file(
                             &mut seen,
                             &mut out,
@@ -191,7 +187,7 @@ pub fn chat_edited_files(
     reason = "Internal deduplicating accumulator for chat-scoped file edits"
 )]
 fn push_edited_file(
-    seen: &mut HashSet<(String, String)>,
+    seen: &mut HashMap<(String, String), (usize, bool)>,
     out: &mut Vec<FileChange>,
     root_id: &str,
     rel: &str,
@@ -200,14 +196,26 @@ fn push_edited_file(
     fallback_dels: Option<u64>,
     repo_changes: &[FileChange],
 ) {
-    if !seen.insert((root_id.to_owned(), rel.to_owned())) {
+    let key = (root_id.to_owned(), rel.to_owned());
+    if let Some(&(idx, from_repo_counts)) = seen.get(&key) {
+        if !from_repo_counts {
+            let entry = &mut out[idx];
+            if let Some(a) = fallback_adds {
+                entry.additions = Some(entry.additions.unwrap_or(0).saturating_add(a));
+            }
+            if let Some(d) = fallback_dels {
+                entry.deletions = Some(entry.deletions.unwrap_or(0).saturating_add(d));
+            }
+        }
         return;
     }
+    let idx = out.len();
     if let Some(existing) = repo_changes
         .iter()
         .find(|c| c.resource.root_id == root_id && c.resource.relative_path == rel)
     {
         let mut entry = existing.clone();
+        let has_repo_counts = entry.additions.is_some() || entry.deletions.is_some();
         if entry.additions.is_none() {
             entry.additions = fallback_adds;
         }
@@ -215,6 +223,7 @@ fn push_edited_file(
             entry.deletions = fallback_dels;
         }
         out.push(entry);
+        seen.insert(key, (idx, has_repo_counts));
     } else {
         out.push(FileChange {
             resource: ResourceRef {
@@ -228,5 +237,6 @@ fn push_edited_file(
             deletions: fallback_dels,
             blob_hash: None,
         });
+        seen.insert(key, (idx, false));
     }
 }

@@ -40,7 +40,8 @@ pub use export::{
     prepare_export_svg,
 };
 pub use markdown::{
-    SegmentedFindCtx, has_mermaid_blocks, render_markdown_with_mermaid, split_mermaid_blocks,
+    SegmentedFindCtx, has_mermaid_blocks, may_contain_diagram, render_markdown_with_mermaid,
+    split_mermaid_blocks,
 };
 pub use normalize::{
     DiagramDisplayLayout, DiagramThemeHex, MAX_INLINE_RASTER_PIXELS, MAX_LIGHTBOX_RASTER_PIXELS,

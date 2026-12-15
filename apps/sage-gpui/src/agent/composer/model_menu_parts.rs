@@ -325,8 +325,6 @@ pub(super) fn render_effort_card(
         );
         card = card.child(
             popover_menu_row_shell(SharedString::from(id), palette)
-                .h(px(28.0))
-                .rounded(px(7.0))
                 .on_click(move |_, _, cx| {
                     st.update(cx, |s, cx| {
                         s.select_effort_for_chat(&ckey, next_eff.clone(), cx)

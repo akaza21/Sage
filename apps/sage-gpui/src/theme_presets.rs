@@ -135,10 +135,6 @@ pub fn active_dark_preset() -> super::DarkThemePreset {
     }
 }
 
-pub fn active_dark_palette() -> SagePalette {
-    SagePalette::for_theme_and_preset(sage_workbench_store::UiTheme::Dark, active_dark_preset())
-}
-
 /// Stable fingerprint of the active dark preset + accent color for diagram raster cache keys (`V6`).
 pub fn active_diagram_theme_fingerprint(is_dark: bool) -> u32 {
     if is_dark {
@@ -188,14 +184,6 @@ pub(super) fn apply_active_accent(palette: &mut SagePalette) {
         return;
     }
     apply_accent_rgb(palette, rgb_val);
-}
-
-pub fn apply_accent_hex(palette: &mut SagePalette, hex: &str) -> bool {
-    let Some(val) = parse_hex_rgb(hex) else {
-        return false;
-    };
-    apply_accent_rgb(palette, val);
-    true
 }
 
 pub fn apply_accent_rgb(palette: &mut SagePalette, rgb_val: u32) {

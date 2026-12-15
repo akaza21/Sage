@@ -1036,6 +1036,60 @@ fn find_jump_reveals_deep_markdown_match_on_repeated_enter_and_resize_anchor_hol
             sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx);
         views[0].1.read(cx).bounds()
     });
+    // X1: small width change (1200 -> 1100) keeps section 5 visible so `on_reveal` won't fire;
+    // the next-frame fallback must still hold the line within <= 24px AND clear `restore_pending`
+    // so scrolling back to the bottom resumes follow-bottom.
+    wb_host.update(wb_vcx, |h, cx| {
+        h.width = 1100.0;
+        cx.notify();
+    });
+    draw_settle(wb_vcx);
+    let real_small_bounds = wb_vcx.read(|cx| {
+        let views =
+            sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx);
+        views[0].1.read(cx).bounds()
+    });
+    wb_vcx.simulate_event(gpui::ScrollEvent {
+        position: gpui::point(px(550.0), px(320.0)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-25_000.0))),
+        modifiers: gpui::Modifiers::none(),
+        touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
+    });
+    draw_settle(wb_vcx);
+    wb_host.update(wb_vcx, |h, cx| {
+        h.width = 520.0;
+        cx.notify();
+    });
+    draw_settle(wb_vcx);
+    let bottom_after_small_resume = wb_vcx.read(|cx| {
+        let views =
+            sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx);
+        f32::from(views[0].1.read(cx).bounds().bottom())
+    });
+    assert!(
+        bottom_after_small_resume <= 760.0,
+        "X1: scrolling to bottom after small resize must resume follow-bottom (tv bottom={bottom_after_small_resume})"
+    );
+    // Restore 1200px and wheel back up to section 5 for the large-reflow (1200 -> 520) anchor check.
+    wb_host.update(wb_vcx, |h, cx| {
+        h.width = 1200.0;
+        cx.notify();
+    });
+    draw_settle(wb_vcx);
+    wb_vcx.simulate_event(gpui::ScrollEvent {
+        position: gpui::point(px(600.0), px(320.0)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(scroll_up_px))),
+        modifiers: gpui::Modifiers::none(),
+        touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
+    });
+    draw_settle(wb_vcx);
+    let real_wide_bounds_2 = wb_vcx.read(|cx| {
+        let views =
+            sage_gpui::agent::RenderedFindRegistry::views_for_item(scope, item_id.as_str(), cx);
+        views[0].1.read(cx).bounds()
+    });
     wb_host.update(wb_vcx, |h, cx| {
         h.width = 520.0;
         cx.notify();
@@ -1200,6 +1254,14 @@ fn find_jump_reveals_deep_markdown_match_on_repeated_enter_and_resize_anchor_hol
         f32::from(real_wide_bounds.size.height)
     );
     let top_wide = f32::from(real_wide_bounds.top()) + sec5_rel_wide;
+    let (_, sec5_rel_small) =
+        measure_ref(cx, f32::from(real_small_bounds.size.width), &long_sections);
+    let sec5_top_small = f32::from(real_small_bounds.top()) + sec5_rel_small;
+    assert!(
+        (sec5_top_small - top_wide).abs() <= 24.0,
+        "X1: small resize 1200px -> 1100px must keep section 5 anchored within <=24px: before={top_wide}, after={sec5_top_small}"
+    );
+    let top_wide_2 = f32::from(real_wide_bounds_2.top()) + sec5_rel_wide;
     let find_top = f32::from(find_wide_bounds.top()) + sec5_rel_wide;
     assert!(
         find_top > 0.0 && find_top < 600.0,
@@ -1209,8 +1271,8 @@ fn find_jump_reveals_deep_markdown_match_on_repeated_enter_and_resize_anchor_hol
         measure_ref(cx, f32::from(real_narrow_bounds.size.width), &long_sections);
     let sec5_top_narrow = f32::from(real_narrow_bounds.top()) + sec5_rel_narrow;
     assert!(
-        (sec5_top_narrow - top_wide).abs() <= 24.0,
-        "V4: resizing 1200px -> 520px must keep section 5 anchored within 1 line (<=24px): before={top_wide}, after={sec5_top_narrow}"
+        (sec5_top_narrow - top_wide_2).abs() <= 24.0,
+        "V4: resizing 1200px -> 520px must keep section 5 anchored within 1 line (<=24px): before={top_wide_2}, after={sec5_top_narrow}"
     );
     let sec5_after_notify = narrow_top_after_notify + sec5_rel_narrow;
     assert!(

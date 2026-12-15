@@ -265,7 +265,7 @@ pub const ARTIFACT_SANDBOX_GUARD_JS: &str = r#"(() => {
         try {
           Object.defineProperty(Element.prototype, prop, {
             get: desc.get,
-            set(v) { desc.set.call(this, scrubHtml(String(v))); },
+            set(v) { desc.set.call(this, scrubHtml(v == null ? '' : String(v))); },
             configurable: false
           });
         } catch (_) {}
