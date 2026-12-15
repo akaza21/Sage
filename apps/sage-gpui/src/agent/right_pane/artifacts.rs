@@ -1,7 +1,7 @@
 //! Chat Artifacts collection (plans, Mermaid/SVG diagrams, markdown docs, extension notes)
 //! plus harness-agnostic feedback dispatch, copy, reset, and safe workspace persistence.
 
-use gpui::{ClipboardItem, Context};
+use gpui::Context;
 use sage_acp_protocol::lifecycle::TurnState;
 use sage_acp_store::{ItemContent, PlanEntryState, TextRole};
 
@@ -88,7 +88,11 @@ pub(super) fn collect_artifacts_from_turns(
     let total_turns = older_turns_count.saturating_add(turns.len());
     for (t_idx, turn) in turns.iter().enumerate() {
         let aborted_turn = is_aborted_turn_state(turn.state) || turn.terminal_reason.is_some();
-        let turn_num = total_turns.saturating_sub(t_idx).max(1);
+        let turn_num = if turn.ordinal > 0 {
+            turn.ordinal as usize
+        } else {
+            total_turns.saturating_sub(t_idx).max(1)
+        };
         let turn_id = turn.id.as_str();
         for item in turn.items.as_slice().iter().rev() {
             match &item.content {
@@ -122,19 +126,26 @@ pub(super) fn collect_artifacts_from_turns(
                     if !(raw.contains("```") || raw.contains("<svg")) {
                         continue;
                     }
-                    let mut diagrams: Vec<(&'static str, String)> = Vec::new();
+                    let mut diagrams: Vec<(usize, &'static str, String)> = Vec::new();
+                    let mut diag_seg_idx = 0usize;
                     for seg in split_mermaid_blocks(raw) {
                         match seg {
-                            MarkdownSegment::Mermaid(src) if !src.trim().is_empty() => {
-                                diagrams.push(("mermaid", src));
+                            MarkdownSegment::Mermaid(src) => {
+                                if !src.trim().is_empty() {
+                                    diagrams.push((diag_seg_idx, "mermaid", src));
+                                }
+                                diag_seg_idx += 1;
                             }
-                            MarkdownSegment::Svg(src) if looks_like_svg(&src) => {
-                                diagrams.push(("svg", src));
+                            MarkdownSegment::Svg(src) => {
+                                if looks_like_svg(&src) {
+                                    diagrams.push((diag_seg_idx, "svg", src));
+                                }
+                                diag_seg_idx += 1;
                             }
                             _ => {}
                         }
                     }
-                    for (idx, (lang, src)) in diagrams.iter().enumerate().rev() {
+                    for (idx, lang, src) in diagrams.iter().rev() {
                         let (id, title) = if *lang == "svg" {
                             (
                                 format!("{}-svg-{idx}", item.id.as_str()),
@@ -400,28 +411,5 @@ impl AgentRightPane {
         self.artifact_editor.comments_open = false;
         self.artifact_toast("Reset artifact to agent output.", false, cx);
         cx.notify();
-    }
-
-    pub(super) fn copy_artifact_content(&mut self, cx: &mut Context<Self>) {
-        let Some((chat_id, art)) = self.resolve_active_artifact(cx) else {
-            return;
-        };
-        let content = self
-            .artifact_editor
-            .draft_for(&chat_id, &art.id)
-            .map(|d| d.edited.clone())
-            .unwrap_or(art.markdown);
-        self.copy_text_with_toast(content, "Copied artifact to clipboard.", cx);
-    }
-
-    pub(super) fn copy_text_with_toast(
-        &mut self,
-        text: String,
-        toast: &'static str,
-        cx: &mut Context<Self>,
-    ) {
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
-        self.artifact_editor.open_menu = None;
-        self.artifact_toast(toast, false, cx);
     }
 }

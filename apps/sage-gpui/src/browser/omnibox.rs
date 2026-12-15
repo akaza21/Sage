@@ -14,7 +14,7 @@ use crate::theme::SagePalette;
 pub use super::omnibox_rules::{
     MAX_OMNIBOX_SUGGESTIONS, OmniboxDecision, OmniboxSuggestion, UrlSecurityKind,
     format_display_url, looks_like_url, query_history_suggestions, resolve_omnibox_input,
-    search_url, url_security_kind,
+    sanitize_history_url, search_url, url_security_kind,
 };
 use super::{BrowserPane, EngineSurface};
 

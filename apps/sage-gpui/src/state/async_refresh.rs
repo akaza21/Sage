@@ -2,10 +2,28 @@
 
 use std::time::Instant;
 
-use gpui::Context;
+use gpui::{Context, Task};
 use sage_acp_protocol::lifecycle::TurnState;
 
 use super::{CHAT_PAGE_REFRESH_MIN_INTERVAL, RAIL_REFRESH_MIN_INTERVAL, WorkbenchState};
+
+/// State-owned active-chat artifact catalog cache (`X8`), shared by Overview and Artifacts.
+#[derive(Default)]
+pub(crate) struct OverviewArtifactsState {
+    pub db: Option<(
+        String,
+        String,
+        u64,
+        Vec<crate::agent::artifact_surface::ChatArtifact>,
+    )>,
+    pub older: Option<(
+        String,
+        String,
+        Vec<crate::agent::artifact_surface::ChatArtifact>,
+    )>,
+    pub requested: Option<(String, String, u64)>,
+    pub task: Option<Task<()>>,
+}
 
 impl WorkbenchState {
     pub(super) fn reload_visible_chat_from_projection(

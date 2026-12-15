@@ -568,11 +568,11 @@ fn w1_w6_w10_real_chromium_pipe_no_debug_port_and_sandbox_denial(cx: &mut gpui::
                     } else if path.starts_with("/sandbox") {
                         sb_t.fetch_add(1, Ordering::Relaxed);
                         format!(
-                            "<!doctype html><title>SB</title><script>try{{fetch('http://127.0.0.1:{port}/exfil')}}catch(_){{}}try{{location.href='http://127.0.0.1:{port}/exfil'}}catch(_){{}}try{{window.open('http://127.0.0.1:{port}/exfil','_blank','noopener')}}catch(_){{}}</script>ok"
+                            "<!doctype html><title>SB</title><input id='q' autofocus oninput=\"document.title='sb:'+this.value\" style='position:fixed;inset:0;width:100vw;height:100vh'><script>try{{fetch('http://127.0.0.1:{port}/exfil')}}catch(_){{}}try{{location.href='http://127.0.0.1:{port}/exfil'}}catch(_){{}}try{{window.open('http://127.0.0.1:{port}/exfil','_blank','noopener')}}catch(_){{}}</script>ok"
                         )
                     } else {
                         page_t.fetch_add(1, Ordering::Relaxed);
-                        "<!doctype html><title>PipePage</title><p>Hello pipe</p>".to_owned()
+                        "<!doctype html><title>PipePage</title><input id='q' autofocus oninput=\"document.title='pg:'+this.value\" style='position:fixed;inset:0;width:100vw;height:100vh'>".to_owned()
                     };
                     let resp = format!(
                         "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -642,6 +642,26 @@ fn w1_w6_w10_real_chromium_pipe_no_debug_port_and_sandbox_denial(cx: &mut gpui::
         shared_host_memory_bytes() > 0,
         "W6: shared_host_memory_bytes must report real Chromium RSS > 0"
     );
+    // X1: clicking browser-live-frame and typing reaches the page <input> in real Chromium.
+    let frame_b = vcx
+        .debug_bounds("browser-live-frame")
+        .expect("X1: browser-live-frame bounds");
+    vcx.simulate_click(frame_b.center(), Modifiers::none());
+    vcx.simulate_keystrokes("h i");
+    let type_deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < type_deadline {
+        vcx.run_until_parked();
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        if pane_ent.read_with(&vcx, |bp, _| bp.tab_title() == Some("pg:hi")) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(
+        pane_ent.read_with(&vcx, |bp, _| bp.tab_title().map(str::to_owned)),
+        Some("pg:hi".to_owned()),
+        "X1: keystrokes on focused browser-live-frame must reach the page input"
+    );
 
     // W10: real Chromium artifact sandbox loads /sandbox and blocks off-origin fetch + navigation.
     let sb_url = format!("http://127.0.0.1:{port}/sandbox");
@@ -686,8 +706,87 @@ fn w1_w6_w10_real_chromium_pipe_no_debug_port_and_sandbox_denial(cx: &mut gpui::
         0,
         "W10: real Chromium sandbox must block both fetch and navigation to /exfil"
     );
+    // X1: HTML artifact sandbox also tracks preview_focus on browser-live-frame and forwards keys.
+    let sb_b = sb_vcx
+        .debug_bounds("browser-live-frame")
+        .expect("X1: sandbox browser-live-frame bounds");
+    sb_vcx.simulate_click(sb_b.center(), Modifiers::none());
+    sb_vcx.simulate_keystrokes("o k");
+    let sb_type_deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < sb_type_deadline {
+        sb_vcx.run_until_parked();
+        sb_vcx.update(|w, cx| w.draw(cx).clear(cx));
+        if sb_ent.read_with(&sb_vcx, |bp, _| bp.tab_title() == Some("sb:ok")) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(
+        sb_ent.read_with(&sb_vcx, |bp, _| bp.tab_title().map(str::to_owned)),
+        Some("sb:ok".to_owned()),
+        "X1: keystrokes on focused sandbox browser-live-frame must reach artifact input"
+    );
 
     stop.store(true, Ordering::Relaxed);
     let _ = server.join();
     let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn wave38_omnibox_refusal_history_commit_and_origin_sanitization() {
+    use sage_gpui::browser::{
+        OmniboxDecision, load_recent_origins, resolve_omnibox_input, sanitize_history_url,
+    };
+    use sage_workbench_store::SearchEngine;
+
+    // X6: local paths (POSIX, home, backslash, drive-relative, env var) and userinfo@ are refused inline.
+    for blocked in [
+        "/etc/passwd",
+        "~/.ssh/config",
+        r"a\b\c",
+        "C:file.txt",
+        r"%APPDATA%\Sage",
+        "user:pass@example.com",
+        "https://user:pass@example.com/secret",
+    ] {
+        assert!(
+            matches!(
+                resolve_omnibox_input(blocked, None, SearchEngine::Google),
+                OmniboxDecision::Refused(_)
+            ),
+            "X6: omnibox must refuse {blocked:?} instead of searching"
+        );
+    }
+
+    // X2 & P3-8 & P3-9: TabNavigation commits once across repeated frames, strips secret params
+    // and fragments before persisting, and NTP Recent tiles target the clean origin.
+    let clean = sanitize_history_url(
+        "https://app.example.com/cb?page=2&code=oauth123&access_token=tok999#access_token=frag",
+    )
+    .expect("sanitized url");
+    assert_eq!(clean, "https://app.example.com/cb?page=2");
+
+    let tmp_hist = std::env::temp_dir().join(format!("sage-hist-{}", uuid::Uuid::new_v4()));
+    let _ = std::fs::create_dir_all(&tmp_hist);
+    let hist = sage_browser::BrowsingHistory::open(tmp_hist.join("hist.db"));
+    let mut nav = sage_browser::TabNavigation::new(false);
+    nav.start(1, &clean);
+    nav.finish("browser-1", 1, Some(&clean), &hist);
+    for _ in 0..5 {
+        nav.set_document_title("browser-1", &clean, "App Title", &hist);
+    }
+    let page = hist.page(String::new(), None, 20).expect("history page");
+    assert_eq!(
+        page.visits.len(),
+        1,
+        "X2: repeated frames/title ticks on one URL must write exactly 1 visit row"
+    );
+    assert_eq!(page.visits[0].url, clean);
+    let recent = load_recent_origins(&hist);
+    assert_eq!(recent.len(), 1);
+    assert_eq!(
+        recent[0].origin_url, "https://app.example.com",
+        "P3-8: NTP Recent tile must navigate to origin, not full path/query"
+    );
+    let _ = std::fs::remove_dir_all(&tmp_hist);
 }

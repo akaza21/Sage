@@ -300,3 +300,8 @@ pub(super) fn render_lightbox_more_popover(
         cx,
     )
 }
+
+pub(super) fn decoded_image_dimensions(im: &gpui::Image) -> Option<(f32, f32)> {
+    let (w, h) = crate::editor::image_tab::image_dimensions(im.format(), im.bytes())?;
+    Some((w as f32, h as f32))
+}

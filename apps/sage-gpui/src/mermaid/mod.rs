@@ -48,9 +48,8 @@ pub use normalize::{
     LightboxRasterPlan, LightboxRasterSpec, MAX_INLINE_RASTER_PIXELS, MAX_LIGHTBOX_RASTER_PIXELS,
     MIN_READABLE_FONT_PX, compute_diagram_display_layout, compute_inline_display_size,
     compute_inline_raster_size, compute_lightbox_open_view, compute_lightbox_raster_plan,
-    compute_lightbox_raster_size, compute_lightbox_raster_size_for_view, diagram_theme_hex,
-    inject_mermaid_theme_css, inline_placeholder_height, normalize_mermaid_source,
-    strip_edge_label_quotes,
+    diagram_theme_hex, inject_mermaid_theme_css, inline_placeholder_height,
+    normalize_mermaid_source, strip_edge_label_quotes,
 };
 pub use raster::{
     CachedDiagram, DiagramRasterSpec, rasterize_diagram_for_inline, rasterize_diagram_for_lightbox,

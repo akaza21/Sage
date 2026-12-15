@@ -217,8 +217,57 @@ fn kind_and_lang_for_file(path: &str, group: ArtifactGroup) -> (&'static str, St
     (kind, lang.to_owned())
 }
 
-/// Merges ALL chat artifact sources across newest + loaded older pages into ONE ordered list
-/// (shared by both the Artifacts right-pane view and the Overview drawer, `AR1`/`V2`/`V3`):
+pub(super) fn push_edited_file_artifacts(
+    turns: &[sage_acp_store::TurnProjection],
+    repo_changes: &[FileChange],
+    seen_ids: &mut HashSet<String>,
+    out: &mut Vec<ChatArtifact>,
+    cap: usize,
+) {
+    for edited in chat_edited_files_in_turns(turns, false, repo_changes, 0) {
+        if out.len() >= cap {
+            break;
+        }
+        if edited
+            .change
+            .worktree_status
+            .eq_ignore_ascii_case("deleted")
+        {
+            continue;
+        }
+        let rel = edited.change.resource.relative_path.as_str();
+        let Some(group) = artifact_group_for_path(rel) else {
+            continue;
+        };
+        let id = format!("ws-file-{}:{rel}", edited.change.resource.root_id);
+        if !seen_ids.insert(id.clone()) {
+            continue;
+        }
+        let title = rel.rsplit(['/', '\\']).next().unwrap_or(rel).to_owned();
+        let (kind, lang) = kind_and_lang_for_file(rel, group);
+        out.push(ChatArtifact {
+            id,
+            title,
+            kind,
+            lang,
+            markdown: String::new(),
+            version: 1,
+            version_count: 1,
+            summary: Some(rel.to_owned()),
+            from_db: false,
+            origin: ArtifactOrigin::WorkspaceFile {
+                resource: edited.change.resource,
+                turn_id: edited.turn_id.clone(),
+                turn_num: edited.turn_num,
+            },
+            origin_turn: Some((edited.turn_id, edited.turn_num)),
+            origin_anchor: None,
+        });
+    }
+}
+
+/// Merges ALL chat artifact sources across newest + pre-extracted older pages into ONE ordered list
+/// (shared by both the Artifacts right-pane view and the Overview drawer, `AR1`/`V2`/`V3`/`X5`/`X8`):
 /// 1. Persisted `artifacts.db` records (`db`)
 /// 2. Transcript-extracted diagrams, plans, and extension notes across newest + older pages
 /// 3. Completed, written, non-deleted workspace document/media files across newest + older pages
@@ -230,19 +279,22 @@ pub fn merge_chat_artifacts(
     db: &[ChatArtifact],
     loaded: Option<&LoadedChat>,
     repo_changes: &[FileChange],
-    older_turns: &[sage_acp_store::TurnProjection],
+    older_artifacts: &[ChatArtifact],
 ) -> Vec<ChatArtifact> {
-    let older_count = older_turns.len();
     let mut transcript = loaded
-        .map(|l| collect_artifacts_from_turns(l.page.turns.as_slice(), older_count))
+        .map(|l| collect_artifacts_from_turns(l.page.turns.as_slice(), 0))
         .unwrap_or_default();
-    if !older_turns.is_empty() {
-        transcript.extend(collect_artifacts_from_turns(older_turns, 0));
+    let mut older_ws_files: Vec<ChatArtifact> = Vec::new();
+    for art in older_artifacts {
+        if matches!(art.origin, ArtifactOrigin::WorkspaceFile { .. }) {
+            older_ws_files.push(art.clone());
+        } else {
+            transcript.push(art.clone());
+        }
     }
     let mut out: Vec<ChatArtifact> = db.to_vec();
     let mut seen_ids: HashSet<String> = out.iter().map(|a| a.id.clone()).collect();
 
-    // Link promoted DB diagrams back to their originating transcript turn + item anchor and dedupe.
     let mut db_diagram_bodies: Vec<(usize, String)> = out
         .iter()
         .enumerate()
@@ -274,50 +326,19 @@ pub fn merge_chat_artifacts(
         }
     }
 
-    let mut append_edited_files = |turns: &[sage_acp_store::TurnProjection], offset: usize| {
-        for edited in chat_edited_files_in_turns(turns, false, repo_changes, offset) {
-            if edited
-                .change
-                .worktree_status
-                .eq_ignore_ascii_case("deleted")
-            {
-                continue;
-            }
-            let rel = edited.change.resource.relative_path.as_str();
-            let Some(group) = artifact_group_for_path(rel) else {
-                continue;
-            };
-            let id = format!("ws-file-{}:{rel}", edited.change.resource.root_id);
-            if !seen_ids.insert(id.clone()) {
-                continue;
-            }
-            let title = rel.rsplit(['/', '\\']).next().unwrap_or(rel).to_owned();
-            let (kind, lang) = kind_and_lang_for_file(rel, group);
-            out.push(ChatArtifact {
-                id,
-                title,
-                kind,
-                lang,
-                markdown: String::new(),
-                version: 1,
-                version_count: 1,
-                summary: Some(rel.to_owned()),
-                from_db: false,
-                origin: ArtifactOrigin::WorkspaceFile {
-                    resource: edited.change.resource,
-                    turn_id: edited.turn_id.clone(),
-                    turn_num: edited.turn_num,
-                },
-                origin_turn: Some((edited.turn_id, edited.turn_num)),
-                origin_anchor: None,
-            });
-        }
-    };
     if let Some(loaded) = loaded {
-        append_edited_files(loaded.page.turns.as_slice(), older_count);
+        push_edited_file_artifacts(
+            loaded.page.turns.as_slice(),
+            repo_changes,
+            &mut seen_ids,
+            &mut out,
+            usize::MAX,
+        );
     }
-    if !older_turns.is_empty() {
-        append_edited_files(older_turns, 0);
+    for art in older_ws_files {
+        if seen_ids.insert(art.id.clone()) {
+            out.push(art);
+        }
     }
     out
 }
@@ -420,37 +441,4 @@ pub(super) fn build_artifact_catalog_page(
         sections,
         remaining_count: total_matched.saturating_sub(shown_count),
     }
-}
-
-/// Walks up to `max_pages` older transcript pages off-thread so the Artifacts catalog covers
-/// turns beyond page 1 with true chronological turn ordinals (`V2`).
-pub(super) fn scan_older_turn_pages(
-    runtime: &crate::runtime::BackendRuntime,
-    pid: &str,
-    cid: &str,
-    mut cursor: Option<sage_acp_protocol::intent::PageCursor>,
-    max_pages: usize,
-) -> (
-    Vec<sage_acp_store::TurnProjection>,
-    Option<sage_acp_protocol::intent::PageCursor>,
-) {
-    let mut turns = Vec::new();
-    let mut pages = 0usize;
-    while let Some(next) = cursor.take()
-        && pages < max_pages
-    {
-        let Ok(page_cursor) = sage_acp_store::TurnPageCursor::new("cursor", next.as_str()) else {
-            break;
-        };
-        let Ok(page) = runtime.load_chat_page_with_cursor(pid, cid, Some(page_cursor)) else {
-            break;
-        };
-        if page.turns.as_slice().is_empty() {
-            break;
-        }
-        turns.extend(page.turns.as_slice().iter().cloned());
-        cursor = page.next_cursor;
-        pages += 1;
-    }
-    (turns, cursor)
 }

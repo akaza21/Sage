@@ -1,0 +1,156 @@
+//! Shared background DB-artifact & older-page artifact loaders (`X5`, `X8`) used by both
+//! `AgentRightPane` (`artifact_store.rs`) and `WorkbenchState` (`workbench_extras.rs`).
+
+use std::collections::HashSet;
+
+use sage_acp_protocol::intent::PageCursor;
+use sage_core::artifacts::ArtifactAnnotation;
+use sage_domain::repository::FileChange;
+
+use crate::runtime::BackendRuntime;
+
+use super::artifact_catalog::{push_edited_file_artifacts, record_to_chat_artifact};
+use super::artifacts::{ChatArtifact, collect_artifacts_from_turns};
+
+/// Walks up to `max_pages` older transcript pages off-thread so the Artifacts catalog covers
+/// turns beyond page 1 (`V2`, `X5`).
+pub(super) fn scan_older_turn_pages(
+    runtime: &BackendRuntime,
+    pid: &str,
+    cid: &str,
+    mut cursor: Option<PageCursor>,
+    max_pages: usize,
+) -> (Vec<sage_acp_store::TurnProjection>, Option<PageCursor>) {
+    let mut turns = Vec::new();
+    let mut pages = 0usize;
+    while let Some(next) = cursor.take()
+        && pages < max_pages
+    {
+        let Ok(page_cursor) = sage_acp_store::TurnPageCursor::new("cursor", next.as_str()) else {
+            break;
+        };
+        let Ok(page) = runtime.load_chat_page_with_cursor(pid, cid, Some(page_cursor)) else {
+            break;
+        };
+        if page.turns.as_slice().is_empty() {
+            break;
+        }
+        turns.extend(page.turns.as_slice().iter().cloned());
+        cursor = page.next_cursor;
+        pages += 1;
+    }
+    (turns, cursor)
+}
+
+/// Loads all persisted `artifacts.db` records + annotations for `(project_id, chat_id)` off-thread.
+pub(crate) fn load_db_artifacts_and_annotations(
+    runtime: &BackendRuntime,
+    project_id: &str,
+    chat_id: &str,
+) -> Option<(Vec<ChatArtifact>, Vec<ArtifactAnnotation>)> {
+    let summaries = runtime.list_chat_artifacts(project_id, chat_id).ok()?;
+    let mut artifacts = Vec::with_capacity(summaries.len());
+    let mut seen_ids = HashSet::with_capacity(summaries.len());
+    let mut annotations: Vec<ArtifactAnnotation> = Vec::new();
+    for summary in summaries {
+        if !seen_ids.insert(summary.id.clone()) {
+            continue;
+        }
+        if let Ok(record) =
+            runtime.read_artifact_with_versions(project_id, chat_id, &summary.id, None)
+        {
+            artifacts.push(record_to_chat_artifact(&record));
+            annotations.extend(record.annotations);
+        }
+    }
+    Some((artifacts, annotations))
+}
+
+/// Extracts bounded transcript + edited-file artifacts from older SQLite turn pages (`X5`),
+/// dropping raw `TurnProjection` payloads immediately so older pages stay compact in memory.
+pub fn extract_older_turn_artifacts(
+    turns: &[sage_acp_store::TurnProjection],
+    repo_changes: &[FileChange],
+    cap: usize,
+) -> Vec<ChatArtifact> {
+    if turns.is_empty() || cap == 0 {
+        return Vec::new();
+    }
+    let mut out = collect_artifacts_from_turns(turns, 0);
+    let mut seen: HashSet<String> = out.iter().map(|a| a.id.clone()).collect();
+    push_edited_file_artifacts(turns, repo_changes, &mut seen, &mut out, cap);
+    out.truncate(cap);
+    out
+}
+
+/// Scans up to `max_pages` older SQLite turn pages and returns only capped extracted artifacts.
+pub(super) fn scan_older_page_artifacts(
+    runtime: &BackendRuntime,
+    project_id: &str,
+    chat_id: &str,
+    cursor: Option<PageCursor>,
+    max_pages: usize,
+    cap: usize,
+) -> (Vec<ChatArtifact>, Option<PageCursor>) {
+    let (turns, next) = scan_older_turn_pages(runtime, project_id, chat_id, cursor, max_pages);
+    (extract_older_turn_artifacts(&turns, &[], cap), next)
+}
+
+impl super::AgentRightPane {
+    pub(super) fn copy_artifact_content(&mut self, cx: &mut gpui::Context<Self>) {
+        let Some((chat_id, art)) = self.resolve_active_artifact(cx) else {
+            return;
+        };
+        let content = self
+            .artifact_editor
+            .draft_for(&chat_id, &art.id)
+            .map(|d| d.edited.clone())
+            .unwrap_or(art.markdown);
+        self.copy_text_with_toast(content, "Copied artifact to clipboard.", cx);
+    }
+
+    pub(super) fn copy_text_with_toast(
+        &mut self,
+        text: String,
+        toast: &'static str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        self.artifact_editor.open_menu = None;
+        self.artifact_toast(toast, false, cx);
+    }
+
+    /// Applies any queued `PendingArtifactFocus` (from `DiagramCanvas` `Open in Artifacts`).
+    pub(super) fn consume_pending_artifact_focus(
+        &mut self,
+        artifacts: &[ChatArtifact],
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.state.read(cx).pending_focus_artifact.is_none() {
+            return;
+        }
+        if artifacts.is_empty() && self.db_artifacts.load_task.is_some() {
+            return;
+        }
+        let Some(focus) = self
+            .state
+            .update(cx, |s, _| s.pending_focus_artifact.take())
+        else {
+            return;
+        };
+        let found = artifacts.iter().find(|art| match &focus {
+            crate::state::PendingArtifactFocus::Id(id) => art.id == *id,
+            crate::state::PendingArtifactFocus::DiagramSource(src) => {
+                let target = src.trim();
+                !target.is_empty() && art.markdown.trim() == target
+            }
+        });
+        if let Some(art) = found {
+            self.selected_artifact_id = Some(art.id.clone());
+            self.artifact_explorer.open = false;
+            self.artifact_editor.selected_version = None;
+            self.artifact_editor.open_menu = None;
+            self.artifact_editor.active_selection = None;
+        }
+    }
+}

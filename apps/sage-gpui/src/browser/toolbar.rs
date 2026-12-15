@@ -11,14 +11,14 @@ use gpui_kit_assets::IconName as AssetIcon;
 use crate::theme::SagePalette;
 
 use super::omnibox::{UrlSecurityKind, url_security_kind};
-use super::{BrowserPane, DeviceViewport, EngineSurface};
+use super::{BrowserPane, DeviceViewport};
 
 pub(super) fn render_toolbar(
     pane: &BrowserPane,
     p: SagePalette,
     cx: &mut Context<BrowserPane>,
 ) -> AnyElement {
-    let loading = matches!(pane.surface, EngineSurface::Loading { .. });
+    let loading = pane.nav.loading;
     let autofill_on = pane.can_autofill();
     let back_on = pane.can_go_back;
     let fwd_on = pane.can_go_forward;

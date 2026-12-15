@@ -196,10 +196,6 @@ fn ensure_text_font_weight(slice: &str) -> (String, bool) {
 /// top of both edges and nodes with a unified borderless page-background knock-out (`D1`).
 /// Labels inside a `<g transform=...>` are upgraded in place and preserved even when no root label
 /// is hoisted.
-pub fn hoist_edge_labels_above_nodes(svg: &str) -> String {
-    hoist_edge_labels_with_node_theme(svg, None)
-}
-
 fn hoist_edge_labels_with_node_theme(svg: &str, node_theme: Option<(&str, &str)>) -> String {
     let Some(close_svg) = svg.rfind("</svg>") else {
         return svg.to_owned();

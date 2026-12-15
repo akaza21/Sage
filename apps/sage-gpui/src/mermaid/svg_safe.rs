@@ -335,19 +335,28 @@ pub(super) fn rasterize_svg_for_display(
     rasterize_svg_at_size(svg, px_w, px_h, svg_renderer)
 }
 
-pub(super) fn parse_viewbox_origin(tag: &str) -> (f32, f32) {
-    let Some(raw) = extract_attr(tag, "viewbox") else {
-        return (0.0, 0.0);
-    };
+pub(super) fn parse_viewbox_rect(tag: &str) -> Option<(f32, f32, f32, f32)> {
+    let raw = extract_attr(tag, "viewbox")?;
     let mut nums = raw
         .split(|c: char| c.is_ascii_whitespace() || c == ',')
         .filter(|p| !p.is_empty());
     match (
         nums.next().and_then(|s| s.parse::<f32>().ok()),
         nums.next().and_then(|s| s.parse::<f32>().ok()),
+        nums.next().and_then(|s| s.parse::<f32>().ok()),
+        nums.next().and_then(|s| s.parse::<f32>().ok()),
     ) {
-        (Some(x), Some(y)) if x.is_finite() && y.is_finite() => (x, y),
-        _ => (0.0, 0.0),
+        (Some(x), Some(y), Some(w), Some(h))
+            if x.is_finite()
+                && y.is_finite()
+                && w.is_finite()
+                && h.is_finite()
+                && w > 0.0
+                && h > 0.0 =>
+        {
+            Some((x, y, w, h))
+        }
+        _ => None,
     }
 }
 

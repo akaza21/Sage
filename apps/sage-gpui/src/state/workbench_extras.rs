@@ -179,6 +179,7 @@ impl WorkbenchState {
     /// Initiates interactive sign-in for `harness_id` (native ACP auth or integrated terminal login).
     pub fn start_harness_sign_in_async(&mut self, harness_id: String, cx: &mut Context<Self>) {
         let rt = self.runtime.clone();
+        let signed_in_hid = harness_id.clone();
         cx.spawn(async move |this, cx| {
             let outcome = cx
                 .background_executor()
@@ -186,6 +187,8 @@ impl WorkbenchState {
                 .await;
             let _ = this.update(cx, |s, cx| match outcome {
                 Ok(crate::runtime::HarnessSignInAction::Authenticated) => {
+                    s.harness_signed_in_at
+                        .insert(signed_in_hid, sage_core::time::now_millis());
                     s.push_toast("Signed in successfully.", false);
                     cx.notify();
                 }
@@ -199,6 +202,41 @@ impl WorkbenchState {
             });
         })
         .detach();
+    }
+
+    /// Returns true if `harness_id` has demonstrably recovered authentication after `failed_at`
+    /// (either via an interactive sign-in in this session or a later completed turn in any loaded chat).
+    pub fn harness_auth_recovered_after(&self, harness_id: Option<&str>, failed_at: i64) -> bool {
+        let Some(hid) = harness_id else {
+            return false;
+        };
+        if self
+            .harness_signed_in_at
+            .get(hid)
+            .is_some_and(|&ts| ts >= failed_at)
+        {
+            return true;
+        }
+        self.chat_pages.values().any(|loaded| {
+            loaded.page.turns.as_slice().iter().any(|t| {
+                t.state == sage_acp_protocol::lifecycle::TurnState::Completed
+                    && t.terminal_at.unwrap_or(t.updated_at) > failed_at
+                    && loaded
+                        .page
+                        .sessions
+                        .as_slice()
+                        .iter()
+                        .find(|s| s.id == t.session_id)
+                        .and_then(|s| {
+                            crate::state::resolve_harness_id_for_binding(
+                                &self.harnesses,
+                                s.binding_id.as_str(),
+                            )
+                        })
+                        .as_deref()
+                        == Some(hid)
+            })
+        })
     }
 
     /// Starts or stops offline voice dictation for `chat_key`, deep-linking to Settings -> Voice
@@ -252,5 +290,120 @@ impl WorkbenchState {
             self.editor_settings_revision = self.editor_settings_revision.wrapping_add(1);
         }
         cx.notify();
+    }
+
+    /// Loads `artifacts.db` records off-thread for the active chat whenever
+    /// `(project_id, chat_id, artifacts_revision)` changes so the Overview drawer and
+    /// Artifacts pane share ONE state-owned catalog source (`X8`).
+    pub fn sync_overview_db_artifacts_async(&mut self, cx: &mut Context<Self>) {
+        let (Some(project_id), Some(chat_id)) = (
+            self.active_project.as_ref().map(|p| p.id.clone()),
+            self.active_chat_id.clone(),
+        ) else {
+            self.overview_artifacts = Default::default();
+            return;
+        };
+        let rev = self.artifacts_revision;
+        let key = (project_id.clone(), chat_id.clone(), rev);
+        if self
+            .overview_artifacts
+            .db
+            .as_ref()
+            .is_some_and(|(p, c, r, _)| p == &project_id && c == &chat_id && *r == rev)
+            || self.overview_artifacts.requested.as_ref() == Some(&key)
+        {
+            return;
+        }
+        self.overview_artifacts.requested = Some(key);
+        let rt = self.runtime.clone();
+        let (pid_bg, cid_bg) = (project_id.clone(), chat_id.clone());
+        self.overview_artifacts.task = Some(cx.spawn(async move |this, cx| {
+            let loaded = cx
+                .background_executor()
+                .spawn(async move {
+                    crate::agent::artifact_surface::load_db_artifacts_and_annotations(
+                        &rt, &pid_bg, &cid_bg,
+                    )
+                    .map(|(items, _)| items)
+                })
+                .await;
+            let _ = this.update(cx, |s, cx| {
+                s.overview_artifacts.task = None;
+                if s.active_project
+                    .as_ref()
+                    .is_some_and(|p| p.id == project_id)
+                    && s.active_chat_id.as_deref() == Some(chat_id.as_str())
+                    && let Some(items) = loaded
+                {
+                    s.overview_artifacts.db = Some((project_id, chat_id, rev, items));
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    /// Single merged artifact catalog for the active chat (`X8`), combining state-owned
+    /// `artifacts.db` records, active transcript turns, and any scanned older-page artifacts.
+    pub fn active_chat_artifact_catalog(
+        &self,
+    ) -> Vec<crate::agent::artifact_surface::ChatArtifact> {
+        let (pid, cid) = (
+            self.active_project.as_ref().map(|p| p.id.as_str()),
+            self.active_chat_id.as_deref(),
+        );
+        let db: &[crate::agent::artifact_surface::ChatArtifact] =
+            match (pid, cid, self.overview_artifacts.db.as_ref()) {
+                (Some(p), Some(c), Some((dp, dc, _, items))) if dp == p && dc == c => items,
+                _ => &[],
+            };
+        let older: &[crate::agent::artifact_surface::ChatArtifact] =
+            match (pid, cid, self.overview_artifacts.older.as_ref()) {
+                (Some(p), Some(c), Some((op, oc, items))) if op == p && oc == c => items,
+                _ => &[],
+            };
+        let loaded = cid.and_then(|id| self.chat_pages.get(id));
+        crate::agent::artifact_surface::merge_chat_artifacts(
+            db,
+            loaded,
+            &self.flattened_repo_changes(),
+            older,
+        )
+    }
+
+    pub fn is_project_private(&self, project_id: &str) -> bool {
+        self.unscoped_chats.iter().any(|u| u.id == project_id)
+    }
+
+    pub fn is_active_project_private(&self) -> bool {
+        self.active_project
+            .as_ref()
+            .is_some_and(|p| self.is_project_private(&p.id))
+    }
+
+    /// Flattens real Git changes across all roots of the active project (replaces dead `turn_changes`).
+    pub fn flattened_repo_changes(&self) -> Vec<sage_domain::repository::FileChange> {
+        self.repositories
+            .roots
+            .iter()
+            .flat_map(|r| r.changes.iter().cloned())
+            .collect()
+    }
+
+    /// Returns file edits strictly belonging to the active chat, enriched with live Git line stats.
+    pub fn active_chat_edited_files(
+        &self,
+        last_turn_only: bool,
+    ) -> Vec<sage_domain::repository::FileChange> {
+        let Some(pid) = self.active_project.as_ref().map(|p| p.id.as_str()) else {
+            return Vec::new();
+        };
+        let Some(loaded) = self
+            .active_chat_id
+            .as_deref()
+            .and_then(|cid| self.chat_pages.get(cid))
+        else {
+            return Vec::new();
+        };
+        super::chat_edited_files(pid, loaded, last_turn_only, &self.flattened_repo_changes())
     }
 }

@@ -34,7 +34,7 @@ use sage_acp_service::ProviderUsageSummaryDto;
 use sage_domain::chat::{AgentChatSplit, WorkbenchWindowMode};
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 use sage_domain::project::{ProjectListItem, ProjectSummary};
-use sage_domain::repository::{FileChange, ProjectRepositoryStatus};
+use sage_domain::repository::ProjectRepositoryStatus;
 use sage_domain::resource::ResourceRef;
 use sage_ui_model::EditorReviewState;
 use sage_workbench_store::{
@@ -42,6 +42,7 @@ use sage_workbench_store::{
     EditorValue, SidebarEnrichment, TranscriptDisplayPrefs, UiTheme,
 };
 
+use self::async_refresh::OverviewArtifactsState;
 use crate::runtime::BackendRuntime;
 use crate::theme::DarkThemePreset;
 
@@ -152,7 +153,7 @@ pub struct WorkbenchState {
     pub editor_pending_line: Option<(ResourceRef, usize)>,
     pub pending_focus_artifact: Option<PendingArtifactFocus>,
     pub pending_scroll_to_turn: Option<PendingChatJump>,
-    pub overview_artifacts_cache: Option<(String, Vec<(String, &'static str)>)>,
+    pub(crate) overview_artifacts: OverviewArtifactsState,
     pub pending_browser_navs: Vec<(u64, String)>,
     pub pending_right_pane_folder: Option<(String, String)>,
     pub pending_right_pane_diff: Option<ResourceRef>,
@@ -193,6 +194,7 @@ pub struct WorkbenchState {
     pub annotation_voice: AnnotationVoiceState,
     pub toasts: Vec<ToastMessage>,
     async_refresh: AsyncRefreshState,
+    pub(crate) harness_signed_in_at: HashMap<String, i64>,
     pub(crate) composer_focus_seq: u64,
     pub(crate) focused_composer_handle: Option<(&'static str, gpui::FocusHandle)>,
     pub(crate) root_focus_handle: Option<gpui::FocusHandle>,
@@ -324,7 +326,7 @@ impl WorkbenchState {
             editor_pending_line: None,
             pending_focus_artifact: None,
             pending_scroll_to_turn: None,
-            overview_artifacts_cache: None,
+            overview_artifacts: OverviewArtifactsState::default(),
             pending_browser_navs: Vec::new(),
             pending_right_pane_folder: None,
             pending_right_pane_diff: None,
@@ -364,6 +366,7 @@ impl WorkbenchState {
             annotation_voice: AnnotationVoiceState::default(),
             toasts: Vec::new(),
             async_refresh: AsyncRefreshState::default(),
+            harness_signed_in_at: HashMap::new(),
             composer_focus_seq: 0,
             focused_composer_handle: None,
             root_focus_handle: None,
@@ -383,39 +386,5 @@ impl WorkbenchState {
 
     pub fn all_chat_containers(&self) -> impl Iterator<Item = &ProjectListItem> {
         self.projects.iter().chain(self.unscoped_chats.iter())
-    }
-
-    pub fn is_project_private(&self, project_id: &str) -> bool {
-        self.unscoped_chats.iter().any(|u| u.id == project_id)
-    }
-
-    pub fn is_active_project_private(&self) -> bool {
-        self.active_project
-            .as_ref()
-            .is_some_and(|p| self.is_project_private(&p.id))
-    }
-
-    /// Flattens real Git changes across all roots of the active project (replaces dead `turn_changes`).
-    pub fn flattened_repo_changes(&self) -> Vec<FileChange> {
-        self.repositories
-            .roots
-            .iter()
-            .flat_map(|r| r.changes.iter().cloned())
-            .collect()
-    }
-
-    /// Returns file edits strictly belonging to the active chat, enriched with live Git line stats.
-    pub fn active_chat_edited_files(&self, last_turn_only: bool) -> Vec<FileChange> {
-        let Some(pid) = self.active_project.as_ref().map(|p| p.id.as_str()) else {
-            return Vec::new();
-        };
-        let Some(loaded) = self
-            .active_chat_id
-            .as_deref()
-            .and_then(|cid| self.chat_pages.get(cid))
-        else {
-            return Vec::new();
-        };
-        chat_edited_files(pid, loaded, last_turn_only, &self.flattened_repo_changes())
     }
 }

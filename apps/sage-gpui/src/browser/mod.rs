@@ -45,7 +45,7 @@ pub use ntp::{MAX_NTP_RECENT_ORIGINS, RecentOriginEntry, load_recent_origins};
 pub use omnibox::{
     MAX_OMNIBOX_SUGGESTIONS, OmniboxDecision, OmniboxSuggestion, UrlSecurityKind,
     format_display_url, looks_like_url, query_history_suggestions, resolve_omnibox_input,
-    search_url, url_security_kind,
+    sanitize_history_url, search_url, url_security_kind,
 };
 pub use profile::{PROFILE_LOCK_FALLBACK_TOAST, PreparedProfile, prepare_browser_profile};
 pub use shared_host::{shared_host_is_alive, shared_host_memory_bytes};
@@ -121,6 +121,7 @@ pub struct BrowserPane {
     pub(super) confirm_delete_pin_id: Option<String>,
     pub(super) current_url: Option<String>,
     surface: EngineSurface,
+    last_live_frame: Option<LiveFrame>,
     pub(super) last_inspected: Option<String>,
     worker: Option<SessionWorker>,
     pub(super) worker_seq: u64,
@@ -143,7 +144,9 @@ pub struct BrowserPane {
     pub(super) autofill_error: Option<String>,
     pub(super) autofill_url: Option<String>,
     pub(super) autofill_task: Option<Task<()>>,
+    pub(super) pane_focus: FocusHandle,
     pub(super) preview_focus: FocusHandle,
+    pub(super) nav: sage_browser::TabNavigation,
     pub(super) visible: bool,
     pub(super) frozen: bool,
     pub(super) audible: bool,
@@ -237,16 +240,7 @@ impl BrowserPane {
             this.sync_color_scheme(cx);
             cx.notify();
         });
-        let release_sub = cx.on_release(|this, cx| {
-            if let EngineSurface::Live(old) =
-                std::mem::replace(&mut this.surface, EngineSurface::Idle)
-            {
-                crate::editor::image_tab::drop_render_image(old.image, cx);
-            }
-            if let Some(worker) = this.worker.take() {
-                worker.shutdown();
-            }
-        });
+        let release_sub = cx.on_release(|this, cx| this.cleanup_on_release(cx));
         let quit_sub = cx.on_app_quit(|this, cx| {
             this.state
                 .update(cx, |s, _| s.flush_browser_tab_persistence());
@@ -300,6 +294,7 @@ impl BrowserPane {
             confirm_delete_pin_id: None,
             current_url: None,
             surface: EngineSurface::Idle,
+            last_live_frame: None,
             last_inspected: None,
             worker: None,
             worker_seq: 0,
@@ -322,7 +317,9 @@ impl BrowserPane {
             autofill_error: None,
             autofill_url: None,
             autofill_task: None,
+            pane_focus: cx.focus_handle(),
             preview_focus: cx.focus_handle(),
+            nav: sage_browser::TabNavigation::new(false),
             visible: true,
             frozen: false,
             audible: false,
@@ -368,7 +365,7 @@ impl Render for BrowserPane {
             .bg(palette.card)
             .text_color(palette.text_primary)
             .when(!sandbox, |el| {
-                el.track_focus(&self.preview_focus)
+                el.track_focus(&self.pane_focus)
                     .key_context(keys::BROWSER_TAB_KEY_CONTEXT)
                     .on_action(cx.listener(|this, _: &keys::BrowserNewTab, _, cx| {
                         this.state
@@ -391,7 +388,8 @@ impl Render for BrowserPane {
                     )
                     .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| {
                         if ev.keystroke.key.eq_ignore_ascii_case("escape")
-                            && matches!(this.surface, EngineSurface::Loading { .. })
+                            && (this.nav.loading
+                                || matches!(this.surface, EngineSurface::Loading { .. }))
                         {
                             this.stop_loading(cx);
                             cx.stop_propagation();

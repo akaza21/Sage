@@ -15,7 +15,8 @@ use gpui_kit_assets::IconName as AssetIcon;
 
 use super::lightbox_thumbs::{
     LightboxKeyTrack, LightboxMenuCtx, LightboxStageCtx, decode_lightbox_item,
-    render_lightbox_more_popover, render_lightbox_stage, render_lightbox_thumbs,
+    decoded_image_dimensions, render_lightbox_more_popover, render_lightbox_stage,
+    render_lightbox_thumbs,
 };
 use crate::mermaid::zoom_stage::{ZoomStageState, render_stage_zoom_controls};
 use crate::popover::{PopoverDismissRegistry, bounds_tracker};
@@ -97,6 +98,12 @@ impl RenderOnce for LightboxView {
                             (sz.height.0.max(1) as f32 * inv_scale).max(1.0),
                         )
                     })
+                })
+                .or_else(|| {
+                    self.current_decoded
+                        .as_deref()
+                        .or(current.decoded.as_deref())
+                        .and_then(decoded_image_dimensions)
                 });
             track.update(cx, |t, _| {
                 t.active_key = key;
@@ -193,6 +200,8 @@ impl RenderOnce for LightboxView {
         }
 
         let decoded = self.current_decoded.as_ref();
+        let avail_w = (stage_w - 24.0).max(160.0);
+        let avail_h = (stage_h - 24.0).max(120.0);
         let (base_w, base_h) = diagram_intrinsic
             .or_else(|| track.read(cx).natural_size)
             .or_else(|| {
@@ -204,9 +213,8 @@ impl RenderOnce for LightboxView {
                     )
                 })
             })
-            .unwrap_or((820.0, 480.0));
-        let avail_w = (stage_w - 24.0).max(160.0);
-        let avail_h = (stage_h - 24.0).max(120.0);
+            .or_else(|| decoded.and_then(|im| decoded_image_dimensions(im)))
+            .unwrap_or((avail_w, avail_h));
         let vp_now = st_vp.read(cx).viewport;
         let layout = crate::mermaid::compute_diagram_display_layout(
             base_w,

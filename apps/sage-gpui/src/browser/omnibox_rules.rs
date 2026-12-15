@@ -159,15 +159,16 @@ pub fn format_display_url(raw: &str, show_full_url: bool) -> String {
 
 fn is_refused_local_or_unsafe(trimmed: &str) -> bool {
     let lower = trimmed.to_ascii_lowercase();
-    if lower.starts_with("\\\\") || lower.starts_with("//") {
+    if trimmed.starts_with('/')
+        || trimmed.starts_with('~')
+        || trimmed.contains('\\')
+        || has_windows_env_var_segment(trimmed)
+        || has_url_userinfo_prefix(trimmed)
+    {
         return true;
     }
     let bytes = trimmed.as_bytes();
-    if bytes.len() >= 3
-        && bytes[0].is_ascii_alphabetic()
-        && bytes[1] == b':'
-        && (bytes[2] == b'\\' || bytes[2] == b'/')
-    {
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
         return true;
     }
     if let Some((scheme, _)) = lower.split_once(':')
@@ -196,6 +197,102 @@ fn is_refused_local_or_unsafe(trimmed: &str) -> bool {
         return true;
     }
     false
+}
+
+fn has_windows_env_var_segment(trimmed: &str) -> bool {
+    let bytes = trimmed.as_bytes();
+    let mut idx = 0;
+    while idx < bytes.len() {
+        if bytes[idx] == b'%' {
+            let start = idx + 1;
+            if let Some(rel_end) = bytes[start..].iter().position(|&b| b == b'%') {
+                let inner = &bytes[start..start + rel_end];
+                if !inner.is_empty()
+                    && inner
+                        .iter()
+                        .all(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                {
+                    return true;
+                }
+                idx = start + rel_end + 1;
+                continue;
+            }
+            break;
+        }
+        idx += 1;
+    }
+    false
+}
+
+fn has_url_userinfo_prefix(trimmed: &str) -> bool {
+    if trimmed.contains(char::is_whitespace) {
+        return false;
+    }
+    let rest = trimmed
+        .split_once("://")
+        .map_or(trimmed, |(_, after)| after);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    authority.contains('@')
+}
+
+/// Strips URL fragments and sensitive query parameters (OAuth codes, tokens, secrets)
+/// before writing to `browsing-history.db` (`X2`, `P3-9`).
+pub fn sanitize_history_url(raw: &str) -> Option<String> {
+    let mut parsed = Url::parse(raw).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return None;
+    }
+    let _ = parsed.set_username("");
+    let _ = parsed.set_password(None);
+    parsed.set_fragment(None);
+    if parsed.query().is_some() {
+        let kept: Vec<(String, String)> = parsed
+            .query_pairs()
+            .filter(|(k, _)| !is_sensitive_query_param(k))
+            .map(|(k, v)| (k.into_owned(), v.into_owned()))
+            .collect();
+        if kept.is_empty() {
+            parsed.set_query(None);
+        } else {
+            let mut ser = url::form_urlencoded::Serializer::new(String::new());
+            for (k, v) in kept {
+                ser.append_pair(&k, &v);
+            }
+            let q = ser.finish();
+            parsed.set_query(Some(&q));
+        }
+    }
+    Some(parsed.to_string())
+}
+
+fn is_sensitive_query_param(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "code"
+            | "token"
+            | "access_token"
+            | "id_token"
+            | "refresh_token"
+            | "auth"
+            | "key"
+            | "api_key"
+            | "apikey"
+            | "secret"
+            | "client_secret"
+            | "password"
+            | "passwd"
+            | "sig"
+            | "signature"
+            | "session"
+            | "session_id"
+            | "state"
+            | "jwt"
+            | "nonce"
+            | "credential"
+    ) || lower.contains("token")
+        || lower.contains("secret")
+        || lower.contains("password")
 }
 
 /// Strict BP-2 omnibox decision order:

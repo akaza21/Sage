@@ -149,7 +149,11 @@ pub fn chat_edited_files_in_turns(
     let mut seen: HashMap<(String, String), (usize, bool)> = HashMap::new();
     let mut out = Vec::new();
     for (t_idx, turn) in slice.iter().enumerate() {
-        let turn_num = total_turns.saturating_sub(t_idx).max(1);
+        let turn_num = if turn.ordinal > 0 {
+            turn.ordinal as usize
+        } else {
+            total_turns.saturating_sub(t_idx).max(1)
+        };
         let turn_id = turn.id.as_str();
         let mut turn_diff_files: HashSet<(String, String)> = HashSet::new();
         for item in turn.items.as_slice() {

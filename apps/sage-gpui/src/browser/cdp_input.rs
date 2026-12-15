@@ -19,6 +19,7 @@ use super::dom_scripts::{
     encode_json_string_prealloc, parse_autofill_outcome, parse_inspected_element,
 };
 
+#[derive(Clone)]
 pub(super) struct LiveFrame {
     pub image: Arc<RenderImage>,
     pub title: String,

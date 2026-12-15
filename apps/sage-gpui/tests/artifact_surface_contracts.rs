@@ -730,6 +730,12 @@ fn a1_artifact_header_rendered_version_chip_and_switcher_visibility(cx: &mut Tes
         f32::from(turn1_row.origin.y) < 720.0 && f32::from(turn1_row.bottom()) > 0.0,
         "AR1: Jump to message must bring Turn 1 into viewport, got bounds {turn1_row:?}"
     );
+    if let Some(diag_b) = vcx.debug_bounds("diag-anchor-item-ar1-01-mmd-0") {
+        assert!(
+            f32::from(diag_b.origin.y) >= 0.0 && f32::from(diag_b.origin.y) < 680.0,
+            "L5: target diagram bounds must sit inside viewport, got {diag_b:?}"
+        );
+    }
     // V5: reset to All, focus Explorer search box, type "arch" to filter to docs/arch.md, and click it -> opens Editor File tab.
     let all_chip = vcx.debug_bounds("rp-art-chip-all").expect("All chip");
     vcx.simulate_click(all_chip.center(), Modifiers::default());
@@ -754,6 +760,17 @@ fn a1_artifact_header_rendered_version_chip_and_switcher_visibility(cx: &mut Tes
             "AR1: clicking workspace file artifact must open an Editor File tab"
         );
     });
+    // X8: WorkbenchState::active_chat_artifact_catalog exposes DB artifacts even without opening Artifacts lens.
+    state.update(vcx, |s, cx| {
+        s.artifacts_revision = s.artifacts_revision.wrapping_add(1);
+        s.sync_overview_db_artifacts_async(cx);
+    });
+    settle(vcx);
+    let overview_catalog = vcx.read(|cx| state.read(cx).active_chat_artifact_catalog());
+    assert!(
+        overview_catalog.iter().any(|a| a.from_db),
+        "X8: state-owned Overview catalog must include DB artifacts even when Artifacts pane is closed"
+    );
     let _ = fs::remove_dir_all(&base);
 }
 
@@ -974,7 +991,9 @@ fn ar1_document_allowlist_and_chronological_multi_page_merge_contracts() {
         origin_turn: None,
         origin_anchor: None,
     }];
-    let merged = merge_chat_artifacts(&db_promoted, Some(&loaded), &[], &[older_turn]);
+    let older_arts =
+        sage_gpui::agent::artifact_surface::extract_older_turn_artifacts(&[older_turn], &[], 256);
+    let merged = merge_chat_artifacts(&db_promoted, Some(&loaded), &[], &older_arts);
     assert_eq!(
         merged.len(),
         2,

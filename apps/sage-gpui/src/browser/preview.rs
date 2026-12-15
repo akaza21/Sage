@@ -99,6 +99,8 @@ fn render_live_frame(
         .child(
             div()
                 .id("browser-live-frame")
+                .debug_selector(|| "browser-live-frame".into())
+                .track_focus(&pane.preview_focus)
                 .relative()
                 .flex_1()
                 .min_h(px(260.0))

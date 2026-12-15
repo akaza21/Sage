@@ -5,8 +5,7 @@ use mermaid_rs_renderer::Graph;
 
 use super::svg_safe::{MAX_DISPLAY_H, MAX_SVG_DIMENSION};
 pub use super::svg_theme::{
-    DIAGRAM_CANVAS_BG, DiagramThemeHex, diagram_theme_hex, hoist_edge_labels_above_nodes,
-    inject_mermaid_theme_css,
+    DIAGRAM_CANVAS_BG, DiagramThemeHex, diagram_theme_hex, inject_mermaid_theme_css,
 };
 use super::zoom_pan::{MAX_ZOOM, MIN_ZOOM};
 
@@ -212,30 +211,6 @@ pub fn compute_lightbox_raster_plan(
         px_h,
         crop: Some((x0, y0, cw, ch)),
     }
-}
-
-/// Computes high-resolution raster dimensions for the Expand Lightbox at its actual viewport
-/// size, zoom step, and device scale (`O1(c)`).
-pub fn compute_lightbox_raster_size_for_view(
-    intrinsic_w: f32,
-    intrinsic_h: f32,
-    spec: LightboxRasterSpec,
-) -> (i32, i32) {
-    let plan = compute_lightbox_raster_plan(intrinsic_w, intrinsic_h, spec);
-    (plan.px_w, plan.px_h)
-}
-
-/// Computes high-resolution raster dimensions for the Expand Lightbox zoom/pan view.
-pub fn compute_lightbox_raster_size(
-    intrinsic_w: f32,
-    intrinsic_h: f32,
-    scale_factor: f32,
-) -> (i32, i32) {
-    compute_lightbox_raster_size_for_view(
-        intrinsic_w,
-        intrinsic_h,
-        LightboxRasterSpec::default_fit(scale_factor),
-    )
 }
 
 /// Computed display sizing for a diagram inside a `DiagramCanvas` viewport.

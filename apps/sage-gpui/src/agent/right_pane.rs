@@ -12,6 +12,7 @@ mod artifact_menus;
 pub(super) mod artifact_model;
 mod artifact_render;
 mod artifact_store;
+pub(super) mod artifact_sync;
 mod artifact_toolbar;
 mod artifacts;
 mod browser_tabs;

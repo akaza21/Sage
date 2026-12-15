@@ -103,6 +103,7 @@ pub struct EarlierTurnsState {
     pub pages: VecDeque<EarlierPageEntry>,
     pub next_cursor: Option<PageCursor>,
     pub unloaded_newer_cursors: Vec<PageCursor>,
+    pub jump_autoload_attempts: u8,
     pub newest_unloaded: bool,
     pub newer_history_truncated: bool,
     pub has_loaded_any: bool,

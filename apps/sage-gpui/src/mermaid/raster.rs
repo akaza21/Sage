@@ -6,7 +6,7 @@ use gpui::{RenderImage, SvgRenderer};
 
 use super::normalize::LightboxRasterSpec;
 use super::svg_safe::{
-    find_svg_open_tag, parse_svg_dimensions, parse_viewbox_origin, rasterize_svg_for_display,
+    find_svg_open_tag, parse_svg_dimensions, parse_viewbox_rect, rasterize_svg_for_display,
     rasterize_svg_for_lightbox,
 };
 use super::{MAX_INPUT_BYTES, render_mermaid, render_mermaid_svg, render_svg_diagram};
@@ -60,17 +60,23 @@ pub(super) fn crop_svg_viewbox(svg: &[u8], crop: (f32, f32, f32, f32)) -> Option
     let text = std::str::from_utf8(svg).ok()?;
     let (start, end) = find_svg_open_tag(text)?;
     let orig_tag = &text[start..=end];
-    let (ox, oy) = parse_viewbox_origin(orig_tag);
+    let (orig_w, orig_h) = parse_svg_dimensions(orig_tag);
+    let (ox, oy, sx, sy) = match parse_viewbox_rect(orig_tag) {
+        Some((vx, vy, vw, vh)) => (vx, vy, vw / orig_w.max(1.0), vh / orig_h.max(1.0)),
+        None => (0.0, 0.0, 1.0, 1.0),
+    };
     let (cx, cy, cw, ch) = crop;
+    let vb_x = ox + cx * sx;
+    let vb_y = oy + cy * sy;
+    let vb_w = (cw * sx).max(1.0);
+    let vb_h = (ch * sy).max(1.0);
     let cleaned = strip_open_attr(
         &strip_open_attr(&strip_open_attr(orig_tag, "viewbox"), "width"),
         "height",
     );
     let close_idx = cleaned.len().saturating_sub(1);
     let insert = format!(
-        " width=\"{cw:.2}\" height=\"{ch:.2}\" viewBox=\"{:.2} {:.2} {cw:.2} {ch:.2}\"",
-        ox + cx,
-        oy + cy
+        " width=\"{cw:.2}\" height=\"{ch:.2}\" viewBox=\"{vb_x:.2} {vb_y:.2} {vb_w:.2} {vb_h:.2}\""
     );
     let mut out = String::with_capacity(text.len() + insert.len());
     out.push_str(&text[..start]);

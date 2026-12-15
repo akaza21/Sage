@@ -125,6 +125,7 @@ impl WorkbenchState {
             self.mark_chat_read(&pid, &chat_id);
         }
         self.drain_queued_prompt_if_idle(&chat_id, cx);
+        self.sync_overview_db_artifacts_async(cx);
         self.request_composer_focus();
         cx.notify();
     }

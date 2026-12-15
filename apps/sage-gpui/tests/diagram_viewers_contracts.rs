@@ -102,16 +102,16 @@ fn zoom_pan_state_clamps_zoom_and_pan_and_resets_cleanly() {
     let mut vp = ZoomPanState::fit();
     assert!(vp.fit_mode && vp.zoom_percent() == 100);
     for _ in 0..30 {
-        vp.zoom_in();
+        vp.zoom_in_from(None);
     }
     assert!(!vp.fit_mode && vp.zoom == MAX_ZOOM && vp.zoom_percent() == 400);
     for _ in 0..30 {
-        vp.zoom_out();
+        vp.zoom_out_from(None);
     }
     assert!(vp.zoom == MIN_ZOOM && vp.zoom_percent() == 25);
     vp.reset_to_100();
     assert!(!vp.fit_mode && vp.zoom_percent() == 100);
-    vp.apply_wheel_zoom(2.0);
+    vp.apply_wheel_zoom_from(2.0, None);
     assert!(vp.zoom > 1.0 && vp.zoom <= MAX_ZOOM);
     vp.set_zoom(2.0);
     vp.begin_drag(100.0, 100.0);
@@ -1009,6 +1009,57 @@ fn diagram_cache_renders_six_large_diagrams_within_budget_and_recovers_after_evi
         f32::from(zoomed_img.size.width) > 600.0 && f32::from(zoomed_img.size.width) < 1200.0,
         "W2: zoom-in from Fit must step from real effective_scale (~34% -> ~59%), got width={}",
         f32::from(zoomed_img.size.width)
+    );
+
+    // X4: Lightbox decoded image (render_image: None) uses real PNG dimensions (1600x900) rather
+    // than a fake 820x480 fallback, so Fit computes real <100% scale and exact 16:9 aspect ratio.
+    let big_png = encode_bgra_png(1600, 900, &vec![0xFFu8; 1600 * 900 * 4]).expect("1600x900 png");
+    let dec_img = std::sync::Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, big_png));
+    state.update(cx, |s, cx| {
+        s.open_lightbox(
+            vec![sage_gpui::state::LightboxImageItem {
+                label: "shot-1600x900.png".into(),
+                caption: "X4 decoded".into(),
+                data_url: None,
+                resource: None,
+                decoded: Some(dec_img),
+                render_image: None,
+                diagram_source: None,
+            }],
+            0,
+            cx,
+        );
+    });
+    let lb_state = state.clone();
+    let (_lb_host, lbcx) =
+        cx.add_window_view(move |w, cx| sage_gpui::shell::WorkbenchView::new(lb_state, w, cx));
+    for _ in 0..3 {
+        lbcx.update(|w, cx| w.draw(cx).clear(cx));
+    }
+    let lb_fit = lbcx
+        .debug_bounds("lb-stage-img")
+        .expect("X4: decoded 1600x900 image must render inside Lightbox stage");
+    let fit_w = f32::from(lb_fit.size.width);
+    let fit_h = f32::from(lb_fit.size.height);
+    assert!(
+        ((fit_w / fit_h) - (1600.0 / 900.0)).abs() < 0.03,
+        "X4: decoded image must preserve true 1600x900 aspect ratio (not 820x480), got {fit_w}x{fit_h}"
+    );
+    lbcx.simulate_event(gpui::ScrollEvent {
+        position: lb_fit.center(),
+        delta: gpui::ScrollDelta::Lines(gpui::point(0.0, 2.0)),
+        modifiers: gpui::Modifiers::control(),
+        touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
+    });
+    lbcx.update(|w, cx| w.draw(cx).clear(cx));
+    let lb_zoomed = lbcx
+        .debug_bounds("lb-stage-img")
+        .expect("X4: zoomed decoded image bounds");
+    assert!(
+        f32::from(lb_zoomed.size.width) > fit_w + 10.0,
+        "X4: zoom-in from real Fit scale must grow image width beyond {fit_w}, got {}",
+        f32::from(lb_zoomed.size.width)
     );
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -91,6 +91,7 @@ impl BrowserPane {
                     },
                     cx,
                 );
+                self.sync_tab_meta(cx);
                 cx.notify();
                 return;
             }
@@ -107,18 +108,8 @@ impl BrowserPane {
         };
         self.set_url_input_value(display, window, cx);
         self.current_url = Some(normalized.clone());
-        if !self.mode.is_artifact_sandbox() {
-            let tab_key = self
-                .browser_tab_id
-                .map_or_else(|| "browser-0".to_owned(), |id| format!("browser-{id}"));
-            self.state.read(cx).runtime.browsing_history().record_visit(
-                &tab_key,
-                &normalized,
-                None,
-            );
-        }
         if !self.url_focused {
-            window.focus(&self.preview_focus, cx);
+            window.focus(&self.pane_focus, cx);
         }
         self.navigate_live_or_fallback(normalized, cx);
         self.sync_tab_meta(cx);
@@ -167,6 +158,19 @@ impl BrowserPane {
         }));
     }
 
+    pub(super) fn cleanup_on_release(&mut self, cx: &mut gpui::App) {
+        if let EngineSurface::Live(old) = std::mem::replace(&mut self.surface, EngineSurface::Idle)
+        {
+            crate::editor::image_tab::drop_render_image(old.image, cx);
+        }
+        if let Some(prev) = self.last_live_frame.take() {
+            crate::editor::image_tab::drop_render_image(prev.image, cx);
+        }
+        if let Some(worker) = self.worker.take() {
+            worker.shutdown();
+        }
+    }
+
     pub(super) fn open_external(&mut self, raw: String, cx: &mut Context<Self>) {
         if self.mode.is_artifact_sandbox() {
             return;
@@ -180,20 +184,32 @@ impl BrowserPane {
     }
 
     pub(super) fn stop_loading(&mut self, cx: &mut Context<Self>) {
-        if !matches!(self.surface, EngineSurface::Loading { .. }) {
+        if !self.nav.loading && !matches!(self.surface, EngineSurface::Loading { .. }) {
             return;
         }
         let seq = self.bump_nav_seq();
+        self.nav.loading = false;
         if let Some(worker) = &self.worker {
             worker.submit_command(seq, WorkerCommand::StopLoading);
+            worker.submit_command(seq, WorkerCommand::CaptureFrame);
+            if let Some(prev) = self.last_live_frame.clone() {
+                self.replace_surface(EngineSurface::Live(prev), cx);
+            }
+        } else {
+            self.replace_surface(EngineSurface::Idle, cx);
         }
-        self.replace_surface(EngineSurface::Idle, cx);
         self.sync_tab_meta(cx);
         cx.notify();
     }
 
     pub(super) fn navigate_live_or_fallback(&mut self, url: String, cx: &mut Context<Self>) {
         let seq = self.bump_nav_seq();
+        if !self.mode.is_artifact_sandbox()
+            && let Some(clean) = super::omnibox_rules::sanitize_history_url(&url)
+        {
+            self.nav.start(seq, &clean);
+        }
+        self.nav.loading = true;
         let was_standby = std::mem::take(&mut self.standby);
         self.replace_surface(
             EngineSurface::Loading {

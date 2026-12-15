@@ -257,6 +257,9 @@ impl WorkbenchState {
                     self.artifacts_revision = self.artifacts_revision.wrapping_add(1);
                     self.projection_revision = self.projection_revision.wrapping_add(1);
                     let is_active = self.active_chat_id.as_deref() == Some(chat_id.as_str());
+                    if is_active {
+                        self.sync_overview_db_artifacts_async(cx);
+                    }
                     let auto_open = self
                         .runtime
                         .settings()

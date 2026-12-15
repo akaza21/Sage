@@ -103,7 +103,25 @@ impl BrowserPane {
 
     pub(super) fn replace_surface(&mut self, next: EngineSurface, cx: &mut Context<Self>) {
         if let EngineSurface::Live(old) = std::mem::replace(&mut self.surface, next) {
-            crate::editor::image_tab::drop_render_image(old.image, cx);
+            let kept = self
+                .last_live_frame
+                .as_ref()
+                .is_some_and(|f| std::sync::Arc::ptr_eq(&f.image, &old.image));
+            if !kept {
+                crate::editor::image_tab::drop_render_image(old.image, cx);
+            }
+        }
+    }
+
+    fn set_last_live_frame(&mut self, next: Option<LiveFrame>, cx: &mut Context<Self>) {
+        if let Some(old) = std::mem::replace(&mut self.last_live_frame, next) {
+            let in_surface = matches!(
+                &self.surface,
+                EngineSurface::Live(cur) if std::sync::Arc::ptr_eq(&cur.image, &old.image)
+            );
+            if !in_surface {
+                crate::editor::image_tab::drop_render_image(old.image, cx);
+            }
         }
     }
 
@@ -231,7 +249,9 @@ impl BrowserPane {
         if let Some((seq, state, engine_note)) = batch.fallback
             && self.nav_seq == seq
         {
+            self.nav.loading = false;
             self.replace_surface(EngineSurface::Fallback { state, engine_note }, cx);
+            self.sync_tab_meta(cx);
         }
         if let Some((seq, frame)) = batch.frame {
             if self.nav_seq == seq {
@@ -294,6 +314,8 @@ impl BrowserPane {
         self.last_inspected = None;
         self.annotate_active = false;
         self.audible = false;
+        self.nav.loading = false;
+        self.set_last_live_frame(None, cx);
         self.replace_surface(EngineSurface::Idle, cx);
         let had_worker = if let Some(worker) = self.worker.take() {
             worker.shutdown();
@@ -301,6 +323,7 @@ impl BrowserPane {
         } else {
             false
         };
+        self.sync_tab_meta(cx);
         self.notify_tab_unloaded(cx);
         had_worker
     }
@@ -315,12 +338,15 @@ impl BrowserPane {
         self.can_go_back = false;
         self.can_go_forward = false;
         self.audible = false;
+        self.nav.loading = false;
+        self.set_last_live_frame(None, cx);
         if matches!(
             self.surface,
             EngineSurface::Live(_) | EngineSurface::Loading { .. }
         ) {
             self.replace_surface(EngineSurface::Idle, cx);
         }
+        self.sync_tab_meta(cx);
         self.notify_tab_unloaded(cx);
         cx.notify();
     }
@@ -333,21 +359,36 @@ impl BrowserPane {
                 self.pending_url_sync =
                     Some(super::omnibox::format_display_url(&frame.url, show_full));
             }
-            if !self.mode.is_artifact_sandbox() {
+            if !self.mode.is_artifact_sandbox()
+                && let Some(clean_url) = super::omnibox_rules::sanitize_history_url(&frame.url)
+            {
                 let tab_key = self
                     .browser_tab_id
                     .map_or_else(|| "browser-0".to_owned(), |id| format!("browser-{id}"));
-                let title = (!frame.title.trim().is_empty()).then_some(frame.title.as_str());
-                self.state
-                    .read(cx)
-                    .runtime
-                    .browsing_history()
-                    .record_visit(&tab_key, &frame.url, title);
+                let history = self.state.read(cx).runtime.browsing_history();
+                if self.nav.loading {
+                    let nav_id = self.nav.navigation_id.unwrap_or(self.nav_seq);
+                    self.nav
+                        .finish(&tab_key, nav_id, Some(&clean_url), &history);
+                } else if self.nav.committed_url.is_none() {
+                    let nav_id = self.nav.navigation_id.map_or(1, |id| id.saturating_add(1));
+                    self.nav.start(nav_id, &clean_url);
+                    self.nav
+                        .finish(&tab_key, nav_id, Some(&clean_url), &history);
+                } else if self.nav.committed_url.as_deref() != Some(clean_url.as_str()) {
+                    self.nav.source_changed(&tab_key, &clean_url, &history);
+                }
+                if !frame.title.trim().is_empty() {
+                    self.nav
+                        .set_document_title(&tab_key, &clean_url, &frame.title, &history);
+                }
             }
         }
         // W8 (P2-6): Chromium's native navigation history is the sole live Back/Forward source.
         self.can_go_back = frame.can_go_back;
         self.can_go_forward = frame.can_go_forward;
+        self.nav.loading = false;
+        self.set_last_live_frame(Some(frame.clone()), cx);
         self.replace_surface(EngineSurface::Live(frame), cx);
         self.sync_tab_meta(cx);
         if self.find_open {
@@ -363,7 +404,7 @@ impl BrowserPane {
         let title = self.tab_title().map(str::to_owned);
         let audible = self.audible;
         let muted = self.muted;
-        let loading = matches!(self.surface, EngineSurface::Loading { .. });
+        let loading = self.nav.loading;
         self.state.update(cx, |s, cx| {
             s.apply_browser_tab_patch(
                 tab_id,

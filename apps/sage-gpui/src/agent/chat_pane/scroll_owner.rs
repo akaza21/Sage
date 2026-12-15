@@ -282,7 +282,11 @@ impl TranscriptScrollOwner {
                     .position(|(_, p, _)| p.id.as_str() == jump.turn_id)
                     .map(|i| i + offset)
             });
-            let more = if idx.is_none() {
+            let more = if idx.is_none()
+                && !pane_ref.earlier_turns.loading
+                && pane_ref.earlier_turns.load_error.is_none()
+                && pane_ref.earlier_turns.jump_autoload_attempts < 12
+            {
                 s.chat_pages.get(cid).and_then(|chat| {
                     let cursor = pane_ref.earlier_turns.effective_next_cursor(&chat.page)?;
                     let pid = chat.page.project_id.as_str().to_owned();
@@ -294,9 +298,17 @@ impl TranscriptScrollOwner {
             (idx, jump.item_anchor_id.clone(), more)
         };
         if let Some((pid, cursor)) = load_more {
+            pane_ref.earlier_turns.jump_autoload_attempts = pane_ref
+                .earlier_turns
+                .jump_autoload_attempts
+                .saturating_add(1);
             pane_ref.load_earlier_turns(pid, cid.to_owned(), cursor, cx);
             return false;
         }
+        if target_idx.is_none() && pane_ref.earlier_turns.loading {
+            return false;
+        }
+        pane_ref.earlier_turns.jump_autoload_attempts = 0;
         pane_ref
             .state
             .update(cx, |s, _| s.pending_scroll_to_turn = None);

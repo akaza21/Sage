@@ -457,9 +457,9 @@ fn u1_every_supported_mermaid_type_rasterizes_and_exports_valid_svg(cx: &mut gpu
         }
     }
 
-    // D1(b): transform-nested edge label pills stay upgraded with unified borderless knock-out.
+    // D1(b): transform-nested edge label pills stay upgraded through the real theme normalizer.
     let tf_svg = "<svg><g transform=\"translate(10,10)\"><rect data-label-kind=\"center\" fill-opacity=\"0.00\" stroke-opacity=\"0.00\" rx=\"2\" ry=\"2\"/></g></svg>";
-    let tf_out = sage_gpui::mermaid::normalize::hoist_edge_labels_above_nodes(tf_svg);
+    let tf_out = sage_gpui::mermaid::normalize::inject_mermaid_theme_css(tf_svg, true);
     assert!(
         tf_out.contains("edgeLabelBg")
             && tf_out.contains("fill-opacity=\"0.98\"")

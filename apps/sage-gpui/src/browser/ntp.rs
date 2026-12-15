@@ -45,10 +45,10 @@ pub fn load_recent_origins(history: &BrowsingHistory) -> Vec<RecentOriginEntry> 
             continue;
         }
         let origin_key = parsed.origin().ascii_serialization();
-        if !seen_origins.insert(origin_key) {
+        if !seen_origins.insert(origin_key.clone()) {
             continue;
         }
-        let host = format_display_url(&visit.url, false)
+        let host = format_display_url(&origin_key, false)
             .split('/')
             .next()
             .unwrap_or("")
@@ -58,7 +58,7 @@ pub fn load_recent_origins(history: &BrowsingHistory) -> Vec<RecentOriginEntry> 
             .filter(|t| !t.trim().is_empty())
             .unwrap_or_else(|| host.clone());
         out.push(RecentOriginEntry {
-            origin_url: visit.url,
+            origin_url: origin_key,
             label,
             host,
         });
