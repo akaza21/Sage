@@ -72,7 +72,7 @@ pub fn classify_markdown_link(
     if trimmed.starts_with(r"\\")
         || trimmed.starts_with("//")
         || lower.contains("chat-workspaces")
-        || uuid::Uuid::parse_str(trimmed).is_ok()
+        || uuid::Uuid::parse_str(trimmed.trim_matches('/')).is_ok()
     {
         return MarkdownLinkTarget::Dead;
     }

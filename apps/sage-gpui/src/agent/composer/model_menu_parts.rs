@@ -11,6 +11,7 @@ use sage_domain::harness::HarnessDefinition;
 
 use super::model_flyouts::{cap_effort, menu_row_hover};
 use super::{ComposerView, ModelFlyout};
+use crate::popover::popover_menu_row_shell;
 use crate::state::{SettingsSection, WorkbenchState};
 use crate::theme::SagePalette;
 
@@ -322,17 +323,10 @@ pub(super) fn render_effort_card(
             opt.cloned(),
             chat_key.to_owned(),
         );
-        let hover = menu_row_hover(palette);
         card = card.child(
-            h_flex()
-                .id(SharedString::from(id))
+            popover_menu_row_shell(SharedString::from(id), palette)
                 .h(px(28.0))
-                .px(px(8.0))
-                .gap(px(8.0))
-                .items_center()
                 .rounded(px(7.0))
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
                 .on_click(move |_, _, cx| {
                     st.update(cx, |s, cx| {
                         s.select_effort_for_chat(&ckey, next_eff.clone(), cx)

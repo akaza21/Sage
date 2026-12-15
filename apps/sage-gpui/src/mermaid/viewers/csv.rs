@@ -156,13 +156,14 @@ impl RenderOnce for CsvViewerView {
                             .ghost()
                             .label("Export")
                             .tooltip("Export CSV file")
-                            .on_click(move |_, _, cx| {
+                            .on_click(move |_, window, cx| {
                                 let name = format!("{}.{ext}", sanitize_filename_stem(&exp_title));
                                 export_raw_bytes(
                                     exp_src.as_bytes().to_vec(),
                                     &name,
                                     "CSV",
                                     exp_wb.clone(),
+                                    window,
                                     cx,
                                 );
                             }),

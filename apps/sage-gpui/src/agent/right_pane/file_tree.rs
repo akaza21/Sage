@@ -114,7 +114,7 @@ impl RightPaneFileTree {
         self.index_task = None;
         self.loading = false;
         self.index_loading = false;
-        self.load_roots(state, cx);
+        self.load_roots(state, &[], cx);
     }
 
     pub(super) fn sync_and_reveal(
@@ -126,32 +126,26 @@ impl RightPaneFileTree {
         cx: &mut Context<AgentRightPane>,
     ) {
         self.sync_for_active_project(state, cx);
-        self.reveal_folder(root_id, rel_path, state, window, cx);
-    }
-
-    pub(super) fn reveal_folder(
-        &mut self,
-        root_id: String,
-        rel_path: String,
-        state: &Entity<WorkbenchState>,
-        window: &mut Window,
-        cx: &mut Context<AgentRightPane>,
-    ) {
         self.open = true;
         self.filter_input
             .update(cx, |inp, cx| inp.set_value("", window, cx));
-        let cleaned = rel_path.trim().trim_matches('/');
-        if !cleaned.is_empty() {
-            let mut acc = String::new();
-            for seg in cleaned.split('/').filter(|s| !s.is_empty()) {
-                if !acc.is_empty() {
-                    acc.push('/');
-                }
-                acc.push_str(seg);
-                self.expanded_dirs.insert((root_id.clone(), acc.clone()));
+        let mut required: Vec<(String, String)> = vec![(root_id.clone(), String::new())];
+        let mut acc = String::new();
+        for seg in rel_path
+            .trim()
+            .trim_matches('/')
+            .split('/')
+            .filter(|s| !s.is_empty())
+        {
+            if !acc.is_empty() {
+                acc.push('/');
             }
+            acc.push_str(seg);
+            let key = (root_id.clone(), acc.clone());
+            self.expanded_dirs.insert(key.clone());
+            required.push(key);
         }
-        self.load_roots(state, cx);
+        self.load_roots(state, &required, cx);
         cx.notify();
     }
 
@@ -164,7 +158,7 @@ impl RightPaneFileTree {
         self.index_error = None;
         self.flat_index.clear();
         self.flat_index_project = None;
-        self.load_roots(state, cx);
+        self.load_roots(state, &[], cx);
         let has_query = !self.filter_input.read(cx).value().trim().is_empty();
         if has_query {
             self.ensure_flat_index(state, cx);
@@ -172,7 +166,12 @@ impl RightPaneFileTree {
         cx.notify();
     }
 
-    fn load_roots(&mut self, state: &Entity<WorkbenchState>, cx: &mut Context<AgentRightPane>) {
+    fn load_roots(
+        &mut self,
+        state: &Entity<WorkbenchState>,
+        extra_dirs: &[(String, String)],
+        cx: &mut Context<AgentRightPane>,
+    ) {
         let (project, runtime) = {
             let s = state.read(cx);
             let proj = (!s.is_active_project_private())
@@ -186,12 +185,20 @@ impl RightPaneFileTree {
             return;
         };
         let root_ids: Vec<String> = project.roots.iter().map(|r| r.id.clone()).collect();
-        let dirs = select_visible_refresh_dirs(
+        let mut dirs = select_visible_refresh_dirs(
             &root_ids,
             &self.expanded_dirs,
             &self.dir_cache,
             MAX_REFRESH_EXPANDED_DIRS,
         );
+        for key in extra_dirs {
+            if dirs.len() >= MAX_REFRESH_EXPANDED_DIRS {
+                break;
+            }
+            if root_ids.iter().any(|r| r == &key.0) && !dirs.contains(key) {
+                dirs.push(key.clone());
+            }
+        }
         self.loading = true;
         self.load_task = Some(Self::spawn_dir_refresh(
             project.id, runtime, dirs, true, None, cx,

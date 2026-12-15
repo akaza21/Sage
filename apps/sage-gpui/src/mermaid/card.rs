@@ -17,8 +17,9 @@ const CACHE_CAP: usize = 24;
 const MAX_FRAME_CACHE_CAP: usize = 64;
 pub const MAX_CACHE_BYTES: usize = 32 * 1024 * 1024;
 
-/// Cache key combining diagram content, theme, raw-SVG mode, quantized display width, and DPI scale.
-pub type DiagramCacheKey = (u64, usize, bool, bool, u16, u8);
+/// Cache key combining diagram content, theme, raw-SVG mode, active preset/accent fingerprint,
+/// quantized display width, and DPI scale (`V6`).
+pub type DiagramCacheKey = (u64, usize, bool, bool, u32, u16, u8);
 type Dropped = Vec<Arc<RenderImage>>;
 
 #[derive(Clone)]
@@ -93,11 +94,17 @@ pub fn make_diagram_cache_key(
     let width_bucket =
         ((max_display_w.clamp(160.0, 960.0) / 64.0).ceil() as u16 * 64).clamp(192, 960);
     let scale_q10 = (scale_factor.clamp(1.0, 2.5) * 10.0).round() as u8;
+    let theme_fp = if raw {
+        0
+    } else {
+        crate::theme::active_diagram_theme_fingerprint(dark)
+    };
     (
         h.finish(),
         src.len(),
         !raw && dark,
         raw,
+        theme_fp,
         width_bucket,
         scale_q10,
     )

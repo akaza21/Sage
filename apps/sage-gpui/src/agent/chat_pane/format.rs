@@ -216,6 +216,24 @@ pub fn strip_mcp_prefix(label: &str) -> &str {
     trimmed
 }
 
+/// Strips redundant leading shell prompt markers (`$ `, `> `, `PS> `) so command rows showing a
+/// terminal glyph never render two prompt marks (`S-118`).
+pub fn strip_leading_shell_prompt(raw: &str) -> &str {
+    let mut cur = raw.trim();
+    loop {
+        if let Some(rest) = cur.strip_prefix("$ ") {
+            cur = rest.trim_start();
+        } else if let Some(rest) = cur.strip_prefix("> ") {
+            cur = rest.trim_start();
+        } else if cur.len() >= 4 && cur[..4].eq_ignore_ascii_case("ps> ") {
+            cur = cur[4..].trim_start();
+        } else {
+            break;
+        }
+    }
+    cur
+}
+
 /// Formats a single-line header for a shell or MCP-classified `Execute` tool call.
 /// Returns `(display_line, is_multiline)`. Never prepends `$ ` for MCP tools.
 pub fn format_shell_header_line(label: &str, is_mcp: bool) -> (String, bool) {
@@ -229,11 +247,11 @@ pub fn format_shell_header_line(label: &str, is_mcp: bool) -> (String, bool) {
     } else {
         match (lines.next(), lines.next()) {
             (Some(first), Some(_)) => {
-                let cmd = first.strip_prefix("$ ").unwrap_or(first);
+                let cmd = strip_leading_shell_prompt(first);
                 (format!("{cmd} …"), true)
             }
             (Some(first), None) => {
-                let cmd = first.strip_prefix("$ ").unwrap_or(first);
+                let cmd = strip_leading_shell_prompt(first);
                 (cmd.to_owned(), false)
             }
             (None, _) => ("(command)".to_owned(), false),

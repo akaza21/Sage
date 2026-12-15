@@ -19,7 +19,7 @@ use sage_workbench_store::ChatPullRequest;
 use super::ComposerView;
 use super::location_menus::popover_header;
 use crate::editor::rail_git_tree::{format_branch_changed_label, is_root_truncated};
-use crate::popover::popover_surface;
+use crate::popover::{popover_menu_row_shell, popover_surface};
 use crate::runtime::MAX_GIT_CHANGES;
 use crate::state::{EditorRailTab, WorkbenchState};
 use crate::theme::SagePalette;
@@ -260,15 +260,9 @@ pub(super) fn render_branch_popover(
         } else {
             let start_c = composer.clone();
             pop = pop.child(
-                h_flex()
-                    .id(SharedString::from(format!("br-new-{slot_tag}")))
+                popover_menu_row_shell(SharedString::from(format!("br-new-{slot_tag}")), palette)
                     .h(px(28.0))
-                    .px(px(8.0))
-                    .gap(px(8.0))
-                    .items_center()
                     .rounded(px(7.0))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover))
                     .on_click(move |_, win, cx| {
                         start_c.update(cx, |c, cx| c.begin_create_branch(win, cx));
                     })
@@ -325,33 +319,30 @@ pub(super) fn render_branch_popover(
             .mx(px(4.0)),
     )
     .child(
-        h_flex()
-            .id(SharedString::from(format!("br-open-git-{slot_tag}")))
-            .h(px(28.0))
-            .px(px(8.0))
-            .gap(px(8.0))
-            .items_center()
-            .rounded(px(7.0))
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover))
-            .on_click(move |_, _, cx| {
-                ed_c.update(cx, |c, cx| c.close_popover_silent(cx));
-                ed_st.update(cx, |s, cx| {
-                    s.editor_rail_tab = EditorRailTab::Git;
-                    s.set_window_mode(WorkbenchWindowMode::Editor, cx);
-                });
-            })
-            .child(
-                Icon::new(AssetIcon::FileDiff)
-                    .size(px(13.0))
-                    .text_color(palette.text_muted),
-            )
-            .child(
-                div()
-                    .text_size(px(12.0))
-                    .text_color(palette.text_body)
-                    .child("Open Source Control in Editor"),
-            ),
+        popover_menu_row_shell(
+            SharedString::from(format!("br-open-git-{slot_tag}")),
+            palette,
+        )
+        .h(px(28.0))
+        .rounded(px(7.0))
+        .on_click(move |_, _, cx| {
+            ed_c.update(cx, |c, cx| c.close_popover_silent(cx));
+            ed_st.update(cx, |s, cx| {
+                s.editor_rail_tab = EditorRailTab::Git;
+                s.set_window_mode(WorkbenchWindowMode::Editor, cx);
+            });
+        })
+        .child(
+            Icon::new(AssetIcon::FileDiff)
+                .size(px(13.0))
+                .text_color(palette.text_muted),
+        )
+        .child(
+            div()
+                .text_size(px(12.0))
+                .text_color(palette.text_body)
+                .child("Open Source Control in Editor"),
+        ),
     )
     .into_any_element()
 }

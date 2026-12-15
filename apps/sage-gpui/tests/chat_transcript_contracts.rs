@@ -397,49 +397,33 @@ fn harness_switch_preserves_supported_access_mode_and_notifies_on_fallback() {
 #[gpui::test]
 fn code_block_copy_pill_reserves_slim_header_without_excess_right_padding(cx: &mut TestAppContext) {
     cx.update(gpui_component::init);
-
     let style = chat_text_view_style();
     assert_eq!(style.code_block.overflow.x, Some(Overflow::Scroll));
-    let Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(top_pad))) =
-        style.code_block.padding.top
-    else {
-        panic!("expected explicit pixel top padding on code_block");
+    let px_val = |d: Option<DefiniteLength>| match d {
+        Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(v))) => f32::from(v),
+        other => panic!("expected px padding, got {other:?}"),
     };
-    let Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(bottom_pad))) =
-        style.code_block.padding.bottom
-    else {
-        panic!("expected explicit pixel bottom padding on code_block");
-    };
-    let Some(DefiniteLength::Absolute(AbsoluteLength::Pixels(right_pad))) =
-        style.code_block.padding.right
-    else {
-        panic!("expected explicit pixel right padding on code_block");
-    };
-    assert_eq!(top_pad, px(CODE_BLOCK_HEADER_CLEARANCE_PX));
-    assert_eq!(bottom_pad, px(CODE_BLOCK_BOTTOM_PADDING_PX));
-    assert!(
-        (24.0..=30.0).contains(&f32::from(top_pad)),
-        "slim header strip must clear the 20px top bar without doubling 1-line blocks"
+    assert_eq!(
+        px_val(style.code_block.padding.top),
+        CODE_BLOCK_HEADER_CLEARANCE_PX
     );
-    assert_eq!(right_pad, px(CODE_BLOCK_HORIZONTAL_PADDING_PX));
-    assert!(
-        f32::from(right_pad) <= 16.0,
-        "code blocks must not waste 96px of dead right padding (S-91)"
+    assert_eq!(
+        px_val(style.code_block.padding.bottom),
+        CODE_BLOCK_BOTTOM_PADDING_PX
     );
-
+    assert_eq!(
+        px_val(style.code_block.padding.right),
+        CODE_BLOCK_HORIZONTAL_PADDING_PX
+    );
+    assert!(
+        (24.0..=30.0).contains(&px_val(style.code_block.padding.top))
+            && px_val(style.code_block.padding.right) <= 16.0
+    );
     for ui_theme in [UiTheme::Dark, UiTheme::Light] {
         cx.update(|cx| {
             apply_sage_theme(ui_theme, None, cx);
-            let colors = code_block_corner_colors(cx.theme());
-            assert_eq!(colors.bg.a, 1.0, "pill bg must be opaque for {ui_theme:?}");
-            assert_ne!(
-                colors.hover_bg, colors.bg,
-                "hover must contrast with pill bg"
-            );
-            assert_ne!(
-                colors.border, colors.bg,
-                "border must contrast with pill bg"
-            );
+            let c = code_block_corner_colors(cx.theme());
+            assert!(c.bg.a == 1.0 && c.hover_bg != c.bg && c.border != c.bg);
         });
     }
 }
@@ -1153,74 +1137,59 @@ fn find_jump_reveals_deep_markdown_match_on_repeated_enter_and_resize_anchor_hol
         views[0].1.read(cx).bounds()
     });
 
-    // Measure standalone unsplit TextViews at the exact observed widths for pixel-identical
-    // height parity and exact intra-view Y offsets of `"Workspace, editor"`.
     let measure_ref = |cx: &mut TestAppContext, width_px: f32, src: &str| -> (f32, f32) {
-        use std::cell::Cell;
-        use std::rc::Rc;
-        struct RefMdView {
-            width: f32,
-            tv: gpui::Entity<gpui_component::text::TextViewState>,
-            line_top: Rc<Cell<Option<f32>>>,
-        }
+        struct RefMdView(
+            f32,
+            gpui::Entity<gpui_component::text::TextViewState>,
+            std::rc::Rc<std::cell::Cell<Option<f32>>>,
+        );
         impl gpui::Render for RefMdView {
             fn render(
                 &mut self,
                 _: &mut gpui::Window,
                 _: &mut gpui::Context<Self>,
             ) -> impl IntoElement {
-                let slot = self.line_top.clone();
+                let slot = self.2.clone();
                 div()
-                    .w(px(self.width))
+                    .w(px(self.0))
                     .text_size(px(14.0))
                     .line_height(px(22.75))
                     .child(
-                        gpui_component::text::TextView::new(&self.tv)
+                        gpui_component::text::TextView::new(&self.1)
                             .style(chat_text_view_style())
                             .on_reveal(move |b, _, _| slot.set(Some(f32::from(b.top())))),
                     )
             }
         }
         let processed = sage_gpui::agent::selectable_md::preprocess_chat_markdown(src);
-        let line_top = Rc::new(Cell::new(None));
-        let lt_clone = line_top.clone();
+        let line_top = std::rc::Rc::new(std::cell::Cell::new(None));
+        let lt = line_top.clone();
         let (view, rvcx) = cx.add_window_view(move |_, cx| {
-            let tv = cx.new(|cx| gpui_component::text::TextViewState::markdown(&processed, cx));
-            RefMdView {
-                width: width_px,
-                tv,
-                line_top: lt_clone,
-            }
+            RefMdView(
+                width_px,
+                cx.new(|cx| gpui_component::text::TextViewState::markdown(&processed, cx)),
+                lt,
+            )
         });
-        for _ in 0..4 {
-            rvcx.update(|w, cx| {
-                w.simulate_next_frame(cx);
-                w.draw(cx).clear(cx);
-            });
-            rvcx.run_until_parked();
-        }
-        let tv = view.read_with(rvcx, |v, _| v.tv.clone());
+        draw_settle(rvcx);
+        let tv = view.read_with(rvcx, |v, _| v.1.clone());
         let range = tv.read_with(rvcx, |s, _| {
-            let txt = s.rendered_text();
-            let pos = txt
+            let p = s
+                .rendered_text()
                 .as_str()
                 .find("Workspace, editor")
-                .expect("heading in ref");
-            pos..pos + "Workspace, editor".len()
+                .unwrap();
+            p..p + "Workspace, editor".len()
         });
         tv.update(rvcx, |s, cx| {
             let _ = s.reveal_range(range, cx);
         });
-        for _ in 0..3 {
-            rvcx.update(|w, cx| {
-                w.simulate_next_frame(cx);
-                w.draw(cx).clear(cx);
-            });
-            rvcx.run_until_parked();
-        }
+        draw_settle(rvcx);
         let b = tv.read_with(rvcx, |s, _| s.bounds());
-        let rel_y = line_top.get().expect("measured heading Y") - f32::from(b.top());
-        (f32::from(b.size.height), rel_y)
+        (
+            f32::from(b.size.height),
+            line_top.get().unwrap() - f32::from(b.top()),
+        )
     };
 
     let (ref_wide_h, sec5_rel_wide) =
@@ -1254,6 +1223,33 @@ fn find_jump_reveals_deep_markdown_match_on_repeated_enter_and_resize_anchor_hol
     assert!(
         sec5_after_restore > 0.0 && sec5_after_restore < 640.0,
         "S-111: Find query must survive split collapse/restore and still jump to section 5, got top={sec5_after_restore}"
+    );
+    // S-117: Dead scratch UUIDs classify as Dead (not rendered clickable); workspace folders
+    // classify as WorkspaceDir and open the right-pane Files tree expanded to that folder.
+    let sub_dir = repo.join("nested").join("leaf");
+    std::fs::create_dir_all(&sub_dir).unwrap();
+    std::fs::write(sub_dir.join("hello.rs"), "fn main() {}\n").unwrap();
+    let root_id = proj.roots[0].id.clone();
+    let roots = vec![(root_id.clone(), repo.clone())];
+    use sage_gpui::agent::md_links::{MarkdownLinkTarget, classify_markdown_link};
+    assert_eq!(
+        classify_markdown_link("8bb83247-1111-4222-8333-444444444444/", &roots, false),
+        MarkdownLinkTarget::Dead
+    );
+    assert_eq!(
+        classify_markdown_link("nested/leaf/", &roots, false),
+        MarkdownLinkTarget::WorkspaceDir {
+            root_id: root_id.clone(),
+            rel_path: "nested/leaf".into(),
+        }
+    );
+    assert_eq!(
+        classify_markdown_link("nested/leaf/hello.rs:1", &roots, false),
+        MarkdownLinkTarget::WorkspaceFile {
+            root_id: root_id.clone(),
+            rel_path: "nested/leaf/hello.rs".into(),
+            line: Some(1),
+        }
     );
     let _ = std::fs::remove_dir_all(&base);
 }

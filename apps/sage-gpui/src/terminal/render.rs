@@ -163,6 +163,7 @@ fn render_viewport(
             .into_any_element()
     } else if dock.registry.project_count(&active_key) == 0 && dock.status_note.is_none() {
         v_flex()
+            .debug_selector(|| "term-empty-state".to_owned())
             .flex_1()
             .size_full()
             .items_center()

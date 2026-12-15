@@ -3,13 +3,14 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gpui::{App, Entity, RenderImage};
+use gpui::{App, Entity, RenderImage, Window};
 
-pub use super::save_dialog::ensure_save_extension;
-use super::save_dialog::{
-    PNG_SAVE_FILTER, SVG_SAVE_FILTER, SaveFileFilter, prompt_save_path_with_filter,
-};
 use super::{render_mermaid_svg, render_svg_diagram, sanitize_svg};
+pub use crate::native_dialog::ensure_save_extension;
+use crate::native_dialog::{
+    PNG_SAVE_FILTER, SVG_SAVE_FILTER, SaveFileFilter, extract_win32_hwnd,
+    prompt_save_path_with_filter,
+};
 use crate::state::WorkbenchState;
 
 const MAX_EXPORT_EDGE: u32 = 8192;
@@ -93,6 +94,7 @@ pub fn export_diagram_svg(
     dark: bool,
     suggested_stem: &str,
     state: Entity<WorkbenchState>,
+    window: &Window,
     cx: &mut App,
 ) {
     let bytes = match prepare_export_svg(&source, is_raw_svg, dark) {
@@ -103,7 +105,7 @@ pub fn export_diagram_svg(
         }
     };
     let suggested = format!("{}.svg", sanitize_filename_stem(suggested_stem));
-    export_raw_bytes(bytes, &suggested, "SVG", state, cx);
+    export_raw_bytes(bytes, &suggested, "SVG", state, window, cx);
 }
 
 /// Prompts the user for a destination path and exports a rasterized diagram/image as PNG.
@@ -111,12 +113,15 @@ pub fn export_diagram_png(
     image: Arc<RenderImage>,
     suggested_stem: &str,
     state: Entity<WorkbenchState>,
+    window: &Window,
     cx: &mut App,
 ) {
     let suggested = format!("{}.png", sanitize_filename_stem(suggested_stem));
     let dir = default_export_dir(&state, cx);
+    let owner_hwnd = extract_win32_hwnd(window);
     cx.spawn(async move |cx| {
-        let Some(dest) = prompt_save_path_with_filter(dir, suggested, PNG_SAVE_FILTER, cx).await
+        let Some(dest) =
+            prompt_save_path_with_filter(owner_hwnd, dir, suggested, PNG_SAVE_FILTER, cx).await
         else {
             return;
         };
@@ -150,13 +155,16 @@ pub fn export_diagram_png_from_source(
     scale_factor: f32,
     suggested_stem: &str,
     state: Entity<WorkbenchState>,
+    window: &Window,
     cx: &mut App,
 ) {
     let suggested = format!("{}.png", sanitize_filename_stem(suggested_stem));
     let dir = default_export_dir(&state, cx);
+    let owner_hwnd = extract_win32_hwnd(window);
     let svg_renderer = cx.svg_renderer();
     cx.spawn(async move |cx| {
-        let Some(dest) = prompt_save_path_with_filter(dir, suggested, PNG_SAVE_FILTER, cx).await
+        let Some(dest) =
+            prompt_save_path_with_filter(owner_hwnd, dir, suggested, PNG_SAVE_FILTER, cx).await
         else {
             return;
         };
@@ -194,13 +202,16 @@ pub fn export_raw_bytes(
     suggested_name: &str,
     label: &'static str,
     state: Entity<WorkbenchState>,
+    window: &Window,
     cx: &mut App,
 ) {
     let filter = filter_for_suggested_name(suggested_name);
     let dir = default_export_dir(&state, cx);
+    let owner_hwnd = extract_win32_hwnd(window);
     let suggested = suggested_name.to_owned();
     cx.spawn(async move |cx| {
-        let Some(dest) = prompt_save_path_with_filter(dir, suggested, filter, cx).await else {
+        let Some(dest) = prompt_save_path_with_filter(owner_hwnd, dir, suggested, filter, cx).await
+        else {
             return;
         };
         let res = cx

@@ -156,7 +156,7 @@ impl RenderOnce for ImageViewerView {
                                 .xsmall()
                                 .ghost()
                                 .label("Export")
-                                .on_click(move |_, _, cx| {
+                                .on_click(move |_, window, cx| {
                                     let name = format!(
                                         "{}.{}",
                                         sanitize_filename_stem(&exp_lbl),
@@ -167,6 +167,7 @@ impl RenderOnce for ImageViewerView {
                                         &name,
                                         "image",
                                         exp_wb.clone(),
+                                        window,
                                         cx,
                                     );
                                 }),

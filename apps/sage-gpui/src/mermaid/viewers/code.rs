@@ -151,7 +151,7 @@ impl RenderOnce for CodeViewerView {
                             .ghost()
                             .label("Export")
                             .tooltip("Export source file")
-                            .on_click(move |_, _, cx| {
+                            .on_click(move |_, window, cx| {
                                 let name =
                                     format!("{}.{exp_ext}", sanitize_filename_stem(&exp_title));
                                 export_raw_bytes(
@@ -159,6 +159,7 @@ impl RenderOnce for CodeViewerView {
                                     &name,
                                     "code",
                                     exp_wb.clone(),
+                                    window,
                                     cx,
                                 );
                             }),

@@ -440,12 +440,12 @@ fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
         state.read_with(&vcx, |s, _| s.terminal_open),
         "toggle_terminal must reopen the dock"
     );
-    let settle_until = std::time::Instant::now() + Duration::from_millis(250);
-    while std::time::Instant::now() < settle_until {
-        vcx.run_until_parked();
-        vcx.update(|w, cx| w.draw(cx).clear(cx));
-        std::thread::sleep(Duration::from_millis(25));
-    }
+    vcx.run_until_parked();
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(
+        vcx.debug_bounds("term-empty-state").is_some(),
+        "V7: reopened closed terminal must stay in empty state with zero pending spawns"
+    );
     assert_eq!(
         runtime.terminals().active_session_count().unwrap(),
         0,
@@ -475,9 +475,14 @@ fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
         s.active_project = Some(scratch_proj.clone());
         cx.notify();
     });
-    // Kick off the observer/spawn for `scratch_proj`, then switch away immediately while the
-    // background PTY spawn is still in flight so completion lands under `project`.
-    vcx.run_until_parked();
+    // Kick off the observer/spawn for `scratch_proj`, then switch away before the async PTY
+    // spawn lands so completion runs while `project` is active.
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert_eq!(
+        runtime.terminals().active_session_count().unwrap(),
+        0,
+        "V7: switch away must occur before background Scratch PTY spawn completes"
+    );
     state.update(&mut vcx, |s, cx| {
         s.active_project = Some(project.clone());
         cx.notify();

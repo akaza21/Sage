@@ -216,6 +216,18 @@ fn rate_limit_classifier_shell_header_and_approval_copy_contracts() {
     );
     assert_eq!(hdr, r"git -C D:\Sage log --oneline -3");
     assert_eq!(inp.as_deref(), Some(hdr.as_ref()));
+    // S-118: strip leading prompt marks so terminal glyph + command never renders two prompt marks.
+    for (raw, want) in [
+        ("$ git status", "git status"),
+        ("> cargo test", "cargo test"),
+        ("PS> Get-ChildItem", "Get-ChildItem"),
+    ] {
+        assert_eq!(effective_shell_label(None, raw, None), want);
+        assert_eq!(
+            sage_gpui::agent::transcript_format::format_shell_header_line(raw, false).0,
+            want
+        );
+    }
 
     // 3. Approval history line uses plain words without protocol boilerplate.
     assert_eq!(

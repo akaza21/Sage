@@ -8,10 +8,10 @@ use super::attachment_io::read_bounded_attachment;
 use super::attachments::{attachment_from_clipboard_image, prompt_and_load_attachment};
 use super::dispatch::{execute_send_or_queue, execute_slash_action};
 use super::inline_popovers::SlashAction;
-use super::native_picker::{FileFilter, pick_single_file};
 use super::queued::replace_mention_in_draft;
 use super::{ComposerPopover, ComposerView, ModelFlyout};
 use crate::agent::resolve_slot_chat_id;
+use crate::native_dialog::{FileFilter, pick_single_file};
 use crate::state::{DRAFT_CHAT_KEY, MAX_ATTACHMENTS};
 use sage_workbench_store::ProjectRegistryStore as _;
 

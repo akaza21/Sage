@@ -12,7 +12,7 @@ use gpui::{
 };
 use gpui_component::IconName;
 
-use super::canvas_header::{DiagramCanvasOptions, DiagramCanvasState, DiagramMode};
+use super::canvas_header::{DiagramCanvasOptions, DiagramCanvasState, DiagramMode, format_pill};
 use super::card::{DiagramEntryState, copy_toast};
 use super::export::{
     export_diagram_png, export_diagram_png_from_source, export_diagram_svg, export_raw_bytes,
@@ -100,12 +100,12 @@ fn render_diagram_download_row(args: DiagramDownloadRowArgs<'_>) -> gpui::Statef
         on_close,
     } = args;
     let dark = p.is_dark;
-    let trigger_png: Rc<dyn Fn(&mut App)> = {
+    let trigger_png: Rc<dyn Fn(&Window, &mut App)> = {
         let (src, stem, wb, close) = (source.clone(), stem.clone(), wb.clone(), on_close.clone());
-        Rc::new(move |cx: &mut App| {
+        Rc::new(move |window: &Window, cx: &mut App| {
             close(cx);
             if let Some(ri) = cached_png.clone() {
-                export_diagram_png(ri, &stem, wb.clone(), cx);
+                export_diagram_png(ri, &stem, wb.clone(), window, cx);
             } else {
                 export_diagram_png_from_source(
                     src.clone(),
@@ -114,6 +114,7 @@ fn render_diagram_download_row(args: DiagramDownloadRowArgs<'_>) -> gpui::Statef
                     scale,
                     &stem,
                     wb.clone(),
+                    window,
                     cx,
                 );
             }
@@ -127,18 +128,18 @@ fn render_diagram_download_row(args: DiagramDownloadRowArgs<'_>) -> gpui::Statef
         false,
         &p,
     )
-    .on_click(move |_, _, cx| png_row(cx))
+    .on_click(move |_, window, cx| png_row(window, cx))
     .child(
-        format_pill(format!("{id_prefix}-dl-png"), "PNG", p).on_click(move |_, _, cx| {
+        format_pill(format!("{id_prefix}-dl-png"), "PNG", p).on_click(move |_, window, cx| {
             cx.stop_propagation();
-            trigger_png(cx);
+            trigger_png(window, cx);
         }),
     )
     .child(
-        format_pill(format!("{id_prefix}-dl-svg"), "SVG", p).on_click(move |_, _, cx| {
+        format_pill(format!("{id_prefix}-dl-svg"), "SVG", p).on_click(move |_, window, cx| {
             cx.stop_propagation();
             on_close(cx);
-            export_diagram_svg(source.clone(), raw, dark, &stem, wb.clone(), cx);
+            export_diagram_svg(source.clone(), raw, dark, &stem, wb.clone(), window, cx);
         }),
     )
 }
@@ -228,9 +229,9 @@ pub(crate) fn render_diagram_actions_menu(
                     false,
                     &p,
                 )
-                .on_click(move |_, _, cx| {
+                .on_click(move |_, window, cx| {
                     close(cx);
-                    export_diagram_png(image.clone(), &stem, wb.clone(), cx);
+                    export_diagram_png(image.clone(), &stem, wb.clone(), window, cx);
                 }),
             )
         }
@@ -244,10 +245,17 @@ pub(crate) fn render_diagram_actions_menu(
                     false,
                     &p,
                 )
-                .on_click(move |_, _, cx| {
+                .on_click(move |_, window, cx| {
                     close(cx);
                     let name = format!("{stem}.{}", image.format().extension());
-                    export_raw_bytes(image.bytes().to_vec(), &name, "image", wb.clone(), cx);
+                    export_raw_bytes(
+                        image.bytes().to_vec(),
+                        &name,
+                        "image",
+                        wb.clone(),
+                        window,
+                        cx,
+                    );
                 }),
             )
         }
@@ -402,22 +410,4 @@ fn close_menu(cs: &Entity<DiagramCanvasState>, cx: &mut App) {
         s.menu_open = false;
         cx.notify();
     });
-}
-
-pub(crate) fn format_pill(
-    id: impl Into<SharedString>,
-    label: &'static str,
-    p: SagePalette,
-) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id.into())
-        .px(px(5.0))
-        .py(px(1.0))
-        .rounded(px(4.0))
-        .bg(p.row_selected)
-        .text_size(px(10.0))
-        .text_color(p.text_secondary)
-        .cursor_pointer()
-        .hover(move |h| h.bg(p.row_pressed).text_color(p.text_primary))
-        .child(label)
 }

@@ -122,7 +122,7 @@ pub fn chat_edited_files(
                     }
                 }
                 ItemContent::ToolCall { presentation, .. } => {
-                    if matches!(
+                    let unapplied = matches!(
                         item.tool_state,
                         Some(
                             ToolState::Failed
@@ -130,36 +130,51 @@ pub fn chat_edited_files(
                                 | ToolState::WaitingForApproval
                                 | ToolState::Pending
                         )
-                    ) {
-                        continue;
-                    }
-                    let (status, resources) = match presentation {
-                        ToolPresentation::Edit { resources, .. } => {
-                            ("modified", resources.as_slice())
-                        }
-                        ToolPresentation::Create { resources, .. } => {
-                            ("added", resources.as_slice())
-                        }
-                        ToolPresentation::Delete { resources, .. } => {
-                            ("deleted", resources.as_slice())
-                        }
+                    );
+                    let (status, resources, counts) = match presentation {
+                        ToolPresentation::Edit {
+                            resources,
+                            additions,
+                            deletions,
+                            ..
+                        } => ("modified", resources.as_slice(), (*additions, *deletions)),
+                        ToolPresentation::Create {
+                            resources,
+                            additions,
+                            deletions,
+                            ..
+                        } => ("added", resources.as_slice(), (*additions, *deletions)),
+                        ToolPresentation::Delete {
+                            resources,
+                            additions,
+                            deletions,
+                            ..
+                        } => ("deleted", resources.as_slice(), (*additions, *deletions)),
                         ToolPresentation::Move { resources, .. } => {
-                            ("renamed", resources.as_slice())
+                            ("renamed", resources.as_slice(), (None, None))
                         }
                         _ => continue,
                     };
+                    let has_counts = counts.0.is_some() || counts.1.is_some();
                     for loc in resources {
                         let SafeResourceLocation::Resource { resource } = loc else {
                             continue;
                         };
+                        let in_repo = repo_changes.iter().any(|c| {
+                            c.resource.root_id == resource.root_id.as_str()
+                                && c.resource.relative_path == resource.relative_path.as_str()
+                        });
+                        if unapplied && !has_counts && !in_repo {
+                            continue;
+                        }
                         push_edited_file(
                             &mut seen,
                             &mut out,
                             resource.root_id.as_str(),
                             resource.relative_path.as_str(),
                             status,
-                            None,
-                            None,
+                            counts.0.map(u64::from),
+                            counts.1.map(u64::from),
                             repo_changes,
                         );
                     }

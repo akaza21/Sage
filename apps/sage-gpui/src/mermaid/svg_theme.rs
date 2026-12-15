@@ -3,10 +3,7 @@
 
 use gpui::{Hsla, hsla};
 
-use crate::theme::{
-    ACCENT_SWATCHES, SagePalette, active_accent_hex, active_dark_palette, apply_accent_hex,
-    format_rgb_hex,
-};
+use crate::theme::{ACCENT_SWATCHES, SagePalette, active_dark_preset, format_rgb_hex};
 
 pub const DIAGRAM_CANVAS_BG: &str = "transparent";
 
@@ -76,14 +73,14 @@ fn distinct_pie_palette(p: &SagePalette, dark: bool) -> [String; 12] {
 /// Derives quiet, high-contrast Mermaid diagram colors from `SagePalette` tokens and the user's
 /// active accent color (falling back to the default preset accent when unset).
 pub fn diagram_theme_hex(dark: bool) -> DiagramThemeHex {
-    let mut p = if dark {
-        active_dark_palette()
-    } else {
-        SagePalette::light()
-    };
-    if let Some(hex) = active_accent_hex(dark) {
-        apply_accent_hex(&mut p, &hex);
-    }
+    let p = SagePalette::for_theme_and_preset(
+        if dark {
+            sage_workbench_store::UiTheme::Dark
+        } else {
+            sage_workbench_store::UiTheme::Light
+        },
+        active_dark_preset(),
+    );
     DiagramThemeHex {
         node_fill: hsla_to_hex(p.subcard),
         node_border: hsla_to_hex(p.hairline_strong),
@@ -164,8 +161,7 @@ pub fn hoist_edge_labels_above_nodes(svg: &str) -> String {
             i += 4;
             continue;
         }
-        if transform_depth == 0
-            && head[i..].starts_with("<rect ")
+        if head[i..].starts_with("<rect ")
             && let Some(end_rel) = head[i..].find("/>")
         {
             let elem = &head[i..i + end_rel + 2];
@@ -174,7 +170,11 @@ pub fn hoist_edge_labels_above_nodes(svg: &str) -> String {
                     .replace("fill-opacity=\"0.00\"", "fill-opacity=\"0.96\"")
                     .replace("stroke-opacity=\"0.00\"", "stroke-opacity=\"0.45\"")
                     .replace("rx=\"2\" ry=\"2\"", "rx=\"4\" ry=\"4\"");
-                hoisted.push_str(&upgraded);
+                if transform_depth == 0 {
+                    hoisted.push_str(&upgraded);
+                } else {
+                    kept.push_str(&upgraded);
+                }
                 i += end_rel + 2;
                 continue;
             }
@@ -217,30 +217,64 @@ fn find_matching_group_close(slice: &str) -> Option<usize> {
     None
 }
 
-fn strip_mermaid_image_tags(svg: &str) -> String {
+fn svg_attr_f32(tag: &str, name: &str) -> Option<f32> {
+    let pat = format!("{name}=\"");
+    let start = tag.find(&pat)? + pat.len();
+    let end = tag[start..].find('"')? + start;
+    tag[start..end].trim().parse::<f32>().ok()
+}
+
+fn replace_mermaid_image_tags(svg: &str, fg_hex: &str) -> String {
     if !svg.contains("<image") {
         return svg.to_owned();
     }
-    let mut out = String::with_capacity(svg.len());
+    let mut out = String::with_capacity(svg.len() + 128);
     let mut rest = svg;
     while let Some(pos) = rest.find("<image") {
         out.push_str(&rest[..pos]);
         let after = &rest[pos..];
-        if let Some(end) = after.find("/>") {
-            rest = &after[end + 2..];
+        let (tag, next) = if let Some(end) = after.find("/>") {
+            (&after[..end + 2], &after[end + 2..])
         } else if let Some(end) = after.find("</image>") {
-            rest = &after[end + "</image>".len()..];
+            (
+                &after[..end + "</image>".len()],
+                &after[end + "</image>".len()..],
+            )
         } else {
             break;
+        };
+        if let (Some(x), Some(y), Some(w), Some(h)) = (
+            svg_attr_f32(tag, "x"),
+            svg_attr_f32(tag, "y"),
+            svg_attr_f32(tag, "width"),
+            svg_attr_f32(tag, "height"),
+        ) && w > 4.0
+            && h > 4.0
+        {
+            let cx = x + w * 0.5;
+            let head_r = (w.min(h) * 0.22).max(2.5);
+            let head_cy = y + h * 0.30;
+            let sh_top = y + h * 0.56;
+            let sh_bot = y + h * 0.92;
+            let sh_w = w * 0.38;
+            out.push_str(&format!(
+                "<g class=\"c4-person-icon\"><circle cx=\"{cx:.1}\" cy=\"{head_cy:.1}\" r=\"{head_r:.1}\" fill=\"{fg_hex}\"/><path d=\"M{:.1},{sh_bot:.1} C{:.1},{sh_top:.1} {:.1},{sh_top:.1} {:.1},{sh_bot:.1} Z\" fill=\"{fg_hex}\"/></g>",
+                cx - sh_w,
+                cx - sh_w,
+                cx + sh_w,
+                cx + sh_w,
+            ));
         }
+        rest = next;
     }
     out.push_str(rest);
     out
 }
 
 /// Injects high-contrast theme-aware CSS rules into rendered Mermaid SVGs (strictly compliant
-/// with `svg_safe::validate_diagram_svg` — no `opacity` or layer properties) and hoists edge
-/// labels above nodes so labels never get clipped beneath adjacent node boxes.
+/// with `svg_safe::validate_diagram_svg` — no `opacity` or layer properties), replaces C4
+/// `<image>` tags with safe inline vector person icons (`P3-3`), and hoists edge labels above
+/// nodes so labels never get clipped beneath adjacent node boxes.
 pub fn inject_mermaid_theme_css(svg: &str, dark: bool) -> String {
     let t = diagram_theme_hex(dark);
     let css = format!(
@@ -262,6 +296,6 @@ pub fn inject_mermaid_theme_css(svg: &str, dark: bool) -> String {
     out.push_str(&svg[..=gt]);
     out.push_str(&css);
     out.push_str(&svg[gt + 1..]);
-    let cleaned = strip_mermaid_image_tags(&out);
+    let cleaned = replace_mermaid_image_tags(&out, &t.text);
     hoist_edge_labels_above_nodes(&cleaned)
 }

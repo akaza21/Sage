@@ -161,13 +161,14 @@ impl RenderOnce for HtmlViewerView {
                             .ghost()
                             .label("Export")
                             .tooltip("Export .html file")
-                            .on_click(move |_, _, cx| {
+                            .on_click(move |_, window, cx| {
                                 let name = format!("{}.html", sanitize_filename_stem(&exp_title));
                                 export_raw_bytes(
                                     exp_src.as_bytes().to_vec(),
                                     &name,
                                     "HTML",
                                     exp_wb.clone(),
+                                    window,
                                     cx,
                                 );
                             }),

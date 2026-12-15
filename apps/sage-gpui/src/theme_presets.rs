@@ -127,11 +127,25 @@ pub fn sync_appearance_tokens(appearance: &UiAppearance) {
     ACTIVE_UI_DENSITY.store(density_to_u8(appearance.density), Ordering::Relaxed);
 }
 
-pub fn active_dark_palette() -> SagePalette {
+pub fn active_dark_preset() -> super::DarkThemePreset {
     if ACTIVE_DARK_PRESET_ORIGINAL.load(Ordering::Relaxed) {
-        SagePalette::original_dark()
+        super::DarkThemePreset::Original
     } else {
-        SagePalette::linear_charcoal()
+        super::DarkThemePreset::Warm
+    }
+}
+
+pub fn active_dark_palette() -> SagePalette {
+    SagePalette::for_theme_and_preset(sage_workbench_store::UiTheme::Dark, active_dark_preset())
+}
+
+/// Stable fingerprint of the active dark preset + accent color for diagram raster cache keys (`V6`).
+pub fn active_diagram_theme_fingerprint(is_dark: bool) -> u32 {
+    if is_dark {
+        let preset_bit = u32::from(ACTIVE_DARK_PRESET_ORIGINAL.load(Ordering::Relaxed)) << 25;
+        preset_bit | ACTIVE_DARK_ACCENT.load(Ordering::Relaxed)
+    } else {
+        ACTIVE_LIGHT_ACCENT.load(Ordering::Relaxed)
     }
 }
 

@@ -342,3 +342,21 @@ pub(super) fn render_diagram_fallback(
         )
         .into_any_element()
 }
+
+pub(super) fn format_pill(
+    id: impl Into<SharedString>,
+    label: &'static str,
+    p: SagePalette,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id.into())
+        .px(px(5.0))
+        .py(px(1.0))
+        .rounded(px(4.0))
+        .bg(p.row_selected)
+        .text_size(px(10.0))
+        .text_color(p.text_secondary)
+        .cursor_pointer()
+        .hover(move |h| h.bg(p.row_pressed).text_color(p.text_primary))
+        .child(label)
+}

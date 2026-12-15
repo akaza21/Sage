@@ -235,7 +235,7 @@ pub(super) fn load(
         .optional()?;
     row.map(|row| {
         Ok(TurnTerminalReasonProjection {
-            kind: parse_reason(&row.kind)?,
+            kind: parse_reason(&row.kind).unwrap_or(TurnTerminalReason::CancelledByUser),
             message: row.message,
             remediation: row.remediation,
             resets_at_ms: row.resets_at_ms,

@@ -53,7 +53,12 @@ pub fn effective_shell_label<'a>(
             }
         })
         .unwrap_or_else(|| label.trim());
-    sage_acp_core::collapse_windows_path_backslashes(pick)
+    let cleaned = if super::format::is_mcp_tool_label(label) {
+        pick
+    } else {
+        super::format::strip_leading_shell_prompt(pick)
+    };
+    sage_acp_core::collapse_windows_path_backslashes(cleaned)
 }
 
 pub(super) fn effective_search_query<'a>(query: &'a str, input: Option<&'a str>) -> &'a str {

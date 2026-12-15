@@ -15,7 +15,8 @@ use sage_core::limits::IMAGE_UPLOAD_BYTES;
 
 use super::ComposerView;
 use super::attachment_io::read_bounded_attachment;
-use super::native_picker::{FileFilter, pick_single_file, remember_attached_image_name};
+use super::native_picker::remember_attached_image_name;
+use crate::native_dialog::{FileFilter, pick_single_file};
 use crate::state::{ComposerAttachment, ComposerContextChip, LightboxImageItem, WorkbenchState};
 use crate::theme::SagePalette;
 

@@ -96,7 +96,7 @@ pub struct WorkbenchView {
 /// unless a Sage-owned native dialog (such as a PNG/SVG save prompt) caused the blur (`T3`).
 pub fn handle_window_blur(state: &Entity<WorkbenchState>, cx: &mut gpui::App) {
     crate::popover::PopoverDismissRegistry::dismiss_all(cx);
-    if crate::popover::active_native_dialog_count() == 0 {
+    if crate::native_dialog::active_native_dialog_count() == 0 {
         state.update(cx, |s, cx| {
             let _ = s.close_lightbox(cx);
         });

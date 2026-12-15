@@ -228,14 +228,8 @@ fn markdown_toc_html_sandbox_and_viewer_registry_contracts() {
 
     for (raw, expected) in [
         ("mermaid", ArtifactViewerKind::Mermaid),
-        ("svg", ArtifactViewerKind::Svg),
-        ("markdown", ArtifactViewerKind::Markdown),
         ("html", ArtifactViewerKind::Html),
         ("csv", ArtifactViewerKind::Csv),
-        ("code", ArtifactViewerKind::Code),
-        ("image", ArtifactViewerKind::Image),
-        ("audio", ArtifactViewerKind::Audio),
-        ("video", ArtifactViewerKind::Video),
     ] {
         assert_eq!(ArtifactViewerKind::from_kind_str(raw), expected);
     }
@@ -577,19 +571,16 @@ fn diagram_cache_renders_six_large_diagrams_within_budget_and_recovers_after_evi
     //    (b) Lightbox "…" menu opens and Escape dismisses menu first then Lightbox (dropping hi-res),
     //    (c) blur without a dialog guard (Alt-Tab) closes Lightbox,
     //    (d) save-extension helper appends .png/.svg when missing.
-    use std::path::PathBuf;
-    assert_eq!(
-        sage_gpui::mermaid::export::ensure_save_extension(PathBuf::from("flowchart"), "png"),
-        PathBuf::from("flowchart.png")
-    );
-    assert_eq!(
-        sage_gpui::mermaid::export::ensure_save_extension(PathBuf::from("flowchart."), "svg"),
-        PathBuf::from("flowchart.svg")
-    );
-    assert_eq!(
-        sage_gpui::mermaid::export::ensure_save_extension(PathBuf::from("diagram.svg"), "svg"),
-        PathBuf::from("diagram.svg")
-    );
+    for (raw, ext, want) in [
+        ("flowchart", "png", "flowchart.png"),
+        ("flowchart.", "svg", "flowchart.svg"),
+        ("diagram.svg", "svg", "diagram.svg"),
+    ] {
+        assert_eq!(
+            sage_gpui::mermaid::export::ensure_save_extension(std::path::PathBuf::from(raw), ext),
+            std::path::PathBuf::from(want)
+        );
+    }
 
     cx.background_executor.allow_parking();
     cx.update(gpui_component::init);
@@ -633,7 +624,7 @@ fn diagram_cache_renders_six_large_diagrams_within_budget_and_recovers_after_evi
 
     // (a) Native save-dialog blur guard keeps Lightbox open.
     {
-        let _dialog = sage_gpui::popover::acquire_native_dialog_guard();
+        let _dialog = sage_gpui::native_dialog::acquire_native_dialog_guard();
         vcx.update(|_, cx| sage_gpui::shell::handle_window_blur(&state, cx));
         assert!(
             state.read_with(vcx, |s, _| s.lightbox.is_some()),

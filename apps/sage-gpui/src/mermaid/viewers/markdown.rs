@@ -241,13 +241,14 @@ impl RenderOnce for MarkdownViewerView {
                             .ghost()
                             .label("Export")
                             .tooltip("Export .md file")
-                            .on_click(move |_, _, cx| {
+                            .on_click(move |_, window, cx| {
                                 let name = format!("{}.md", sanitize_filename_stem(&exp_title));
                                 export_raw_bytes(
                                     exp_src.as_bytes().to_vec(),
                                     &name,
                                     "Markdown",
                                     exp_wb.clone(),
+                                    window,
                                     cx,
                                 );
                             }),

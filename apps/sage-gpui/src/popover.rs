@@ -7,7 +7,6 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -441,28 +440,4 @@ pub fn render_anchored_popover(
     )
     .with_priority(3)
     .into_any_element()
-}
-
-static ACTIVE_NATIVE_DIALOGS: AtomicUsize = AtomicUsize::new(0);
-
-/// RAII guard tracking an open Sage-owned native OS dialog (e.g., PNG/SVG save dialog) so
-/// window-activation blur ignores focus loss caused by our own modal dialog (`T3`).
-#[derive(Debug)]
-pub struct ScopedNativeDialogGuard(());
-
-impl Drop for ScopedNativeDialogGuard {
-    fn drop(&mut self) {
-        let _ = ACTIVE_NATIVE_DIALOGS.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
-            Some(n.saturating_sub(1))
-        });
-    }
-}
-
-pub fn acquire_native_dialog_guard() -> ScopedNativeDialogGuard {
-    ACTIVE_NATIVE_DIALOGS.fetch_add(1, Ordering::AcqRel);
-    ScopedNativeDialogGuard(())
-}
-
-pub fn active_native_dialog_count() -> usize {
-    ACTIVE_NATIVE_DIALOGS.load(Ordering::Acquire)
 }

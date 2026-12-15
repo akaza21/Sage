@@ -131,8 +131,30 @@ fn right_pane_header_tooltips_and_non_focus_stealing_artifact_badge_contracts() 
     }
 }
 
+static APPEARANCE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+struct ResetAppearanceGuard(std::sync::MutexGuard<'static, ()>);
+
+impl ResetAppearanceGuard {
+    fn lock() -> Self {
+        let guard = APPEARANCE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        sage_gpui::theme::reset_appearance_tokens();
+        Self(guard)
+    }
+}
+
+impl Drop for ResetAppearanceGuard {
+    fn drop(&mut self) {
+        sage_gpui::theme::reset_appearance_tokens();
+        let _ = &self.0;
+    }
+}
+
 #[test]
 fn mermaid_quote_stripping_theme_contrast_and_readable_scale_floor_contracts() {
+    let _appearance_guard = ResetAppearanceGuard::lock();
     let src = "\
 flowchart TD
   M[main.rs] --> V[WorkbenchView]
@@ -213,15 +235,16 @@ flowchart TD
 #[gpui::test]
 fn u1_every_supported_mermaid_type_rasterizes_and_exports_valid_svg(cx: &mut gpui::TestAppContext) {
     use sage_gpui::mermaid::{
-        DiagramRasterSpec, encode_bgra_png, prepare_export_svg, rasterize_diagram_for_inline,
-        rasterize_diagram_for_lightbox,
+        DiagramRasterSpec, encode_bgra_png, make_diagram_cache_key, prepare_export_svg,
+        rasterize_diagram_for_inline, rasterize_diagram_for_lightbox,
     };
-    use sage_gpui::theme::{reset_appearance_tokens, sync_appearance_tokens};
+    use sage_gpui::theme::sync_appearance_tokens;
     use sage_workbench_store::UiAppearance;
 
-    // U1 (P1): Every supported Mermaid diagram type (including labelled sequence messages, state,
-    // class, ER, gantt, pie, requirement, etc.) must rasterize through the real GPUI usvg/resvg
-    // pipeline and export well-formed XML with zero duplicate attributes.
+    let _appearance_guard = ResetAppearanceGuard::lock();
+
+    // U1 + V7: Every supported Mermaid diagram type must rasterize through the real GPUI usvg/resvg
+    // pipeline and export SVG bytes that parse cleanly through the real SVG renderer.
     let samples: &[(&str, &str)] = &[
         ("flowchart", "flowchart TD\n  A[Start] -->|\"go\"| B[End]\n"),
         (
@@ -262,6 +285,10 @@ fn u1_every_supported_mermaid_type_rasterizes_and_exports_valid_svg(cx: &mut gpu
         ),
         ("sankey", "sankey-beta\n  A,B,10\n  B,C,6\n"),
         (
+            "architecture",
+            "architecture-beta\n  service api(server)[API]\n  service db(database)[DB]\n  api:R -- L:db\n",
+        ),
+        (
             "block",
             "block-beta\n  columns 2\n  a[\"UI\"] b[\"Store\"]\n",
         ),
@@ -283,6 +310,7 @@ fn u1_every_supported_mermaid_type_rasterizes_and_exports_valid_svg(cx: &mut gpu
             "requirement",
             "requirementDiagram\n  requirement r1 {\n    id: 1\n    text: safe\n    risk: low\n    verifymethod: test\n  }\n  element e1 {\n    type: mod\n  }\n  e1 - satisfies -> r1\n",
         ),
+        ("zenuml", "zenuml\n  Alice->Bob: Hello\n"),
     ];
 
     let renderer = cx.read(|cx| cx.svg_renderer());
@@ -298,12 +326,18 @@ fn u1_every_supported_mermaid_type_rasterizes_and_exports_valid_svg(cx: &mut gpu
             assert!(raster.byte_size > 0, "{kind} (dark={dark}) empty raster");
             let exported = prepare_export_svg(src, false, dark)
                 .unwrap_or_else(|e| panic!("{kind} (dark={dark}) export failed: {e}"));
-            let xml = std::str::from_utf8(&exported).expect("utf-8 export svg");
-            assert!(xml.starts_with("<svg") && xml.ends_with("</svg>"));
-            assert!(
-                !xml.contains("class=\"edgeLabelBg\" class="),
-                "{kind} (dark={dark}) emitted duplicate class attribute in exported SVG"
-            );
+            if kind == "c4" {
+                let xml = std::str::from_utf8(&exported).expect("c4 utf-8");
+                assert!(
+                    xml.contains("c4-person-icon") && !xml.contains("<image"),
+                    "V7 P3-3: C4 Person must render inline vector person icon without <image>"
+                );
+            }
+            gpui::Image::from_bytes(gpui::ImageFormat::Svg, exported)
+                .to_image_data(renderer.clone())
+                .unwrap_or_else(|e| {
+                    panic!("{kind} (dark={dark}) exported SVG failed real parser: {e}")
+                });
         }
     }
 
@@ -319,18 +353,23 @@ fn u1_every_supported_mermaid_type_rasterizes_and_exports_valid_svg(cx: &mut gpu
     .expect("valid PNG bytes from code-view source");
     assert!(png.starts_with(&[137, 80, 78, 71, 13, 10, 26, 10]));
 
-    // T7: Dark diagram respects active dark preset & user accent override, and pie has 12 distinct colors.
+    // V6: Diagram cache key changes when accent or dark preset changes, and pie has 12 distinct colors.
+    let key_default = make_diagram_cache_key(samples[0].1, true, false, 680.0, 1.0);
     let mut appearance = UiAppearance::default();
     appearance.dark_theme.accent = "#34D399".to_owned();
     appearance.dark_theme.preset = "original".to_owned();
     sync_appearance_tokens(&appearance);
+    let key_themed = make_diagram_cache_key(samples[0].1, true, false, 680.0, 1.0);
+    assert_ne!(
+        key_default, key_themed,
+        "V6: changing dark preset/accent must invalidate cached diagrams"
+    );
     let themed = diagram_theme_hex(true);
     assert_eq!(themed.accent, "#34D399");
     assert_eq!(themed.edge_label_bg, "#070708");
     let unique_pie: std::collections::HashSet<&str> =
         themed.pie.iter().map(String::as_str).collect();
     assert_eq!(unique_pie.len(), 12, "all 12 pie slices must be distinct");
-    reset_appearance_tokens();
 }
 
 #[test]
