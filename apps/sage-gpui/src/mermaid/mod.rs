@@ -27,6 +27,7 @@ pub use canvas::{
     DiagramCanvasOptions, DiagramCanvasState, DiagramMode, render_diagram_canvas,
     render_diagram_canvas_with_options, render_mermaid_card, render_svg_card,
 };
+pub use canvas_header::plain_diagram_error;
 pub(crate) use canvas_menu::{
     DiagramActionsMenuSpec, DiagramDownloadKind, render_diagram_actions_menu,
 };

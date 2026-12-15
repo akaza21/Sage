@@ -315,29 +315,30 @@ fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
     );
     assert!(!vcx.update(|_, cx| PopoverDismissRegistry::dismiss_all(cx)));
 
-    let wait_sessions = |vcx: &mut VisualTestContext, rt: &BackendRuntime, expected: usize| {
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        loop {
-            vcx.run_until_parked();
-            vcx.update(|w, cx| w.draw(cx).clear(cx));
-            let count = rt.terminals().active_session_count().unwrap();
-            if count == expected {
-                return;
+    let wait_sessions =
+        |vcx: &mut VisualTestContext, rt: &BackendRuntime, expected: usize, step: &str| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            loop {
+                vcx.run_until_parked();
+                vcx.update(|w, cx| w.draw(cx).clear(cx));
+                let count = rt.terminals().active_session_count().unwrap();
+                if count == expected {
+                    return;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "{step}: expected {expected} shells, saw {count}"
+                );
+                std::thread::sleep(Duration::from_millis(25));
             }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "expected {expected} shells, saw {count}"
-            );
-            std::thread::sleep(Duration::from_millis(25));
-        }
-    };
+        };
 
     // 3. Project switch spawns 1 real shell without stealing focus; reopen focuses it.
     state.update(&mut vcx, |s, cx| {
         s.active_project = Some(project.clone());
         cx.notify();
     });
-    wait_sessions(&mut vcx, &runtime, 1);
+    wait_sessions(&mut vcx, &runtime, 1, "step3-initial");
     assert!(
         vcx.update(|w, cx| w.focused(cx).is_none()),
         "project switch must not steal focus"
@@ -413,40 +414,53 @@ fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
         std::thread::sleep(Duration::from_millis(50));
     }
 
-    // 4. R2 (A3): close the shell via its real close button, ACTUALLY hide (terminal_open=false)
-    //    and reopen (terminal_open=true): must NOT respawn a shell and must NOT steal focus.
+    // 4. R2 (T6): close the shell via its real close button (which hides the dock when the last
+    //    tab closes), ensure hidden, then reopen via the real `toggle_terminal` action, wait past
+    //    async PTY spawn window, and assert 0 shells & no focus.
     let close_pos = vcx
         .debug_bounds("term-tab-close-1")
         .expect("tab close button")
         .center();
     vcx.simulate_click(close_pos, gpui::Modifiers::none());
-    wait_sessions(&mut vcx, &runtime, 0);
-    state.update(&mut vcx, |s, cx| {
-        s.terminal_open = false;
-        cx.notify();
-    });
-    vcx.run_until_parked();
+    wait_sessions(&mut vcx, &runtime, 0, "step4-close");
+    if state.read_with(&vcx, |s, _| s.terminal_open) {
+        state.update(&mut vcx, |s, cx| s.toggle_terminal(cx));
+        vcx.run_until_parked();
+    }
+    assert!(
+        state.read_with(&vcx, |s, _| !s.terminal_open),
+        "dock must be hidden before testing reopen"
+    );
     vcx.update(|w, cx| {
         w.blur(cx);
         w.draw(cx).clear(cx);
     });
-    state.update(&mut vcx, |s, cx| {
-        s.terminal_open = true;
-        cx.notify();
-    });
-    vcx.run_until_parked();
-    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    state.update(&mut vcx, |s, cx| s.toggle_terminal(cx));
+    assert!(
+        state.read_with(&vcx, |s, _| s.terminal_open),
+        "toggle_terminal must reopen the dock"
+    );
+    let settle_until = std::time::Instant::now() + Duration::from_millis(250);
+    while std::time::Instant::now() < settle_until {
+        vcx.run_until_parked();
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        std::thread::sleep(Duration::from_millis(25));
+    }
     assert_eq!(
         runtime.terminals().active_session_count().unwrap(),
         0,
-        "must not respawn closed shell on real hide->reopen"
+        "must not respawn closed shell on real toggle_terminal hide->reopen"
     );
     assert!(
         vcx.update(|w, cx| w.focused(cx).is_none()),
         "empty reopened terminal must not steal focus"
     );
 
-    // 5. S5-L3: Scratch terminal tab derives is_scratch from its own project_id, not active chat.
+    // 5. T6 (Scratch after chat switch + R6 ended-shell reopen):
+    //    Trigger a Scratch spawn and IMMEDIATELY switch away to `project` before the async PTY
+    //    spawn lands so the completion runs while `project` is active; then switch back to
+    //    `scratch_proj` and verify the tab is labelled "Scratch", exit that shell (`exit`), and
+    //    reopen via `toggle_terminal` to prove an ended shell does NOT steal focus (R6).
     let scratch_dir = repo.parent().unwrap().join("scratch-ws");
     std::fs::create_dir_all(&scratch_dir).unwrap();
     let scratch_snap = runtime.create_project(&scratch_dir).unwrap();
@@ -461,17 +475,14 @@ fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
         s.active_project = Some(scratch_proj.clone());
         cx.notify();
     });
-    wait_sessions(&mut vcx, &runtime, 1);
-    vcx.update(|w, cx| w.draw(cx).clear(cx));
-    assert!(
-        vcx.debug_bounds("term-tab-scratch-2").is_some(),
-        "private/unscoped project terminal tab must be labelled Scratch"
-    );
+    // Kick off the observer/spawn for `scratch_proj`, then switch away immediately while the
+    // background PTY spawn is still in flight so completion lands under `project`.
+    vcx.run_until_parked();
     state.update(&mut vcx, |s, cx| {
         s.active_project = Some(project.clone());
         cx.notify();
     });
-    vcx.run_until_parked();
+    wait_sessions(&mut vcx, &runtime, 1, "step5-scratch");
     state.update(&mut vcx, |s, cx| {
         s.active_project = Some(scratch_proj);
         cx.notify();
@@ -480,6 +491,47 @@ fn w16_6_terminal_empty_state_button_contrast_and_projectless_agent_behavior(
     vcx.update(|w, cx| w.draw(cx).clear(cx));
     assert!(
         vcx.debug_bounds("term-tab-scratch-2").is_some(),
-        "Scratch label must persist across project switches"
+        "Scratch label must be derived from spawned tab's project_id even when spawn lands after switch"
+    );
+    // R6: focus the live Scratch shell via hide->reopen, send `exit`, wait for `[process exited]`,
+    // then hide + reopen via `toggle_terminal` and prove an ended shell does NOT steal focus.
+    state.update(&mut vcx, |s, cx| s.toggle_terminal(cx));
+    vcx.run_until_parked();
+    state.update(&mut vcx, |s, cx| s.toggle_terminal(cx));
+    vcx.run_until_parked();
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    vcx.run_until_parked();
+    let exit_cmd = gpui::Keystroke {
+        modifiers: gpui::Modifiers::none(),
+        key: String::new(),
+        key_char: Some("exit".to_owned()),
+    };
+    assert!(vcx.update(|w, cx| w.dispatch_keystroke(exit_cmd, cx)));
+    vcx.update(|w, cx| w.dispatch_keystroke(gpui::Keystroke::parse("enter").unwrap(), cx));
+    let exit_deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        vcx.run_until_parked();
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        if vcx.debug_bounds("term-process-exited").is_some() {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < exit_deadline,
+            "R6: expected Scratch shell to exit and display [process exited]"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    state.update(&mut vcx, |s, cx| s.toggle_terminal(cx));
+    vcx.run_until_parked();
+    vcx.update(|w, cx| {
+        w.blur(cx);
+        w.draw(cx).clear(cx);
+    });
+    state.update(&mut vcx, |s, cx| s.toggle_terminal(cx));
+    vcx.run_until_parked();
+    vcx.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(
+        vcx.update(|w, cx| w.focused(cx).is_none()),
+        "R6: reopening a terminal over an exited shell must not steal focus"
     );
 }

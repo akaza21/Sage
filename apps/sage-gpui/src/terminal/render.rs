@@ -385,6 +385,7 @@ fn render_grid(
         .when(tab.ended, |this| {
             this.child(
                 div()
+                    .debug_selector(|| "term-process-exited".to_owned())
                     .absolute()
                     .bottom(px(6.0))
                     .left(px(10.0))

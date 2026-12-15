@@ -145,69 +145,64 @@ pub(super) fn render_effort_bar(
     palette: &SagePalette,
     composer: &Entity<ComposerView>,
 ) -> AnyElement {
-    let hover = menu_row_hover(palette);
     let (eff_hover_c, eff_click_c) = (composer.clone(), composer.clone());
     div()
         .p(px(6.0))
         .border_t_1()
         .border_color(palette.hairline)
         .child(
-            h_flex()
-                .id(SharedString::from(format!("m-effort-row-{slot_tag}")))
-                .h(px(30.0))
-                .px(px(8.0))
-                .gap(px(8.0))
-                .items_center()
-                .rounded(px(8.0))
-                .when(effort_open, |d| d.bg(palette.row_selected))
-                .when(supports_effort, |d| {
-                    d.cursor_pointer()
-                        .hover(move |s| s.bg(hover))
-                        .on_hover(move |&entered, _, cx| {
-                            if entered {
-                                eff_hover_c.update(cx, |c, cx| {
-                                    c.set_model_flyout(ModelFlyout::Effort, true, cx)
-                                });
-                            }
-                        })
-                        .on_click(move |_, _, cx| {
-                            eff_click_c.update(cx, |c, cx| {
-                                let next = if !c.flyout_from_hover
-                                    && c.model_flyout == ModelFlyout::Effort
-                                {
-                                    ModelFlyout::None
-                                } else {
-                                    ModelFlyout::Effort
-                                };
-                                c.set_model_flyout(next, false, cx);
-                            });
-                        })
+            crate::popover::popover_menu_row_shell(
+                SharedString::from(format!("m-effort-row-{slot_tag}")),
+                palette,
+            )
+            .rounded(px(8.0))
+            .when(effort_open, |d| d.bg(palette.row_selected))
+            .when(!supports_effort, |d| d.cursor_default())
+            .when(supports_effort, |d| {
+                d.on_hover(move |&entered, _, cx| {
+                    if entered {
+                        eff_hover_c.update(cx, |c, cx| {
+                            c.set_model_flyout(ModelFlyout::Effort, true, cx)
+                        });
+                    }
                 })
-                .child(div().w(px(14.0)).flex_shrink_0())
-                .child(
-                    div()
-                        .flex_1()
-                        .text_size(px(12.5))
-                        .text_color(if supports_effort {
-                            palette.text_primary
+                .on_click(move |_, _, cx| {
+                    eff_click_c.update(cx, |c, cx| {
+                        let next = if !c.flyout_from_hover && c.model_flyout == ModelFlyout::Effort
+                        {
+                            ModelFlyout::None
                         } else {
-                            palette.text_dim
-                        })
-                        .child("Effort"),
+                            ModelFlyout::Effort
+                        };
+                        c.set_model_flyout(next, false, cx);
+                    });
+                })
+            })
+            .child(div().w(px(14.0)).flex_shrink_0())
+            .child(
+                div()
+                    .flex_1()
+                    .text_size(px(12.5))
+                    .text_color(if supports_effort {
+                        palette.text_primary
+                    } else {
+                        palette.text_dim
+                    })
+                    .child("Effort"),
+            )
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .text_color(palette.text_muted)
+                    .child(effort_label),
+            )
+            .when(supports_effort, |d| {
+                d.child(
+                    Icon::new(IconName::ChevronRight)
+                        .size(px(12.0))
+                        .text_color(palette.text_dim),
                 )
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .text_color(palette.text_muted)
-                        .child(effort_label),
-                )
-                .when(supports_effort, |d| {
-                    d.child(
-                        Icon::new(IconName::ChevronRight)
-                            .size(px(12.0))
-                            .text_color(palette.text_dim),
-                    )
-                }),
+            }),
         )
         .into_any_element()
 }

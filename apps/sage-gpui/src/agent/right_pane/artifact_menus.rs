@@ -74,6 +74,8 @@ pub(super) fn render_header_menu_overlay(
 
 fn menu_row(id: impl Into<ElementId>, selected: bool, p: &SagePalette) -> Stateful<Div> {
     crate::popover::popover_menu_row_shell(id, p)
+        .h_auto()
+        .py(px(5.5))
         .w_full()
         .when(selected, |d| d.bg(p.row_selected))
 }

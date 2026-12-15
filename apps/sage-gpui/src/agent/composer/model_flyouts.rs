@@ -192,7 +192,6 @@ pub(super) fn render_model_row(
     state: &Entity<WorkbenchState>,
     composer: &Entity<ComposerView>,
 ) -> impl IntoElement {
-    let hover = menu_row_hover(palette);
     let mid = props.model.id.clone();
     let ckey = props.chat_key.to_owned();
     let selected = props.selected;
@@ -202,15 +201,8 @@ pub(super) fn render_model_row(
     let comp = composer.clone();
     let hover_c = composer.clone();
 
-    h_flex()
-        .id(SharedString::from(props.id))
-        .h(px(30.0))
-        .px(px(8.0))
-        .gap(px(8.0))
-        .items_center()
+    crate::popover::popover_menu_row_shell(SharedString::from(props.id), palette)
         .rounded(px(8.0))
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
         .when(close_flyout_on_hover, |d| {
             d.on_hover(move |&entered, _, cx| {
                 if entered {
@@ -276,7 +268,6 @@ pub(super) fn render_more_models_card(
     state: &Entity<WorkbenchState>,
     composer: &Entity<ComposerView>,
 ) -> Div {
-    let hover = menu_row_hover(palette);
     let mut card = card_shell(196.0, palette);
     for (j, m) in props.more_models.iter().enumerate() {
         let back_c = composer.clone();
@@ -313,60 +304,52 @@ pub(super) fn render_more_models_card(
         let hover_old = composer.clone();
         let click_old = composer.clone();
         card = card.child(
-            h_flex()
-                .id(SharedString::from(format!(
-                    "m-older-btn-{}",
-                    props.slot_tag
-                )))
-                .h(px(30.0))
-                .px(px(8.0))
-                .gap(px(8.0))
-                .items_center()
-                .rounded(px(8.0))
-                .cursor_pointer()
-                .when(props.older_open, |d| d.bg(palette.row_selected))
-                .hover(move |s| s.bg(hover))
-                .on_hover(move |&entered, _, cx| {
-                    if entered {
-                        hover_old
-                            .update(cx, |c, cx| c.set_model_flyout(ModelFlyout::Older, true, cx));
-                    }
-                })
-                .on_click(move |_, _, cx| {
-                    click_old.update(cx, |c, cx| {
-                        let next = if !c.flyout_from_hover && c.model_flyout == ModelFlyout::Older {
-                            ModelFlyout::More
-                        } else {
-                            ModelFlyout::Older
-                        };
-                        c.set_model_flyout(next, false, cx);
-                    });
-                })
-                .child(
-                    h_flex()
-                        .w(px(14.0))
-                        .justify_center()
-                        .flex_shrink_0()
-                        .when(props.in_older, |d| {
-                            d.child(div().size(px(5.0)).rounded_full().bg(palette.accent))
-                        }),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .text_size(px(12.5))
-                        .text_color(if props.older_open {
-                            palette.text_primary
-                        } else {
-                            palette.text_body
-                        })
-                        .child("Older models"),
-                )
-                .child(
-                    Icon::new(IconName::ChevronRight)
-                        .size(px(12.0))
-                        .text_color(palette.text_dim),
-                ),
+            crate::popover::popover_menu_row_shell(
+                SharedString::from(format!("m-older-btn-{}", props.slot_tag)),
+                palette,
+            )
+            .rounded(px(8.0))
+            .when(props.older_open, |d| d.bg(palette.row_selected))
+            .on_hover(move |&entered, _, cx| {
+                if entered {
+                    hover_old.update(cx, |c, cx| c.set_model_flyout(ModelFlyout::Older, true, cx));
+                }
+            })
+            .on_click(move |_, _, cx| {
+                click_old.update(cx, |c, cx| {
+                    let next = if !c.flyout_from_hover && c.model_flyout == ModelFlyout::Older {
+                        ModelFlyout::More
+                    } else {
+                        ModelFlyout::Older
+                    };
+                    c.set_model_flyout(next, false, cx);
+                });
+            })
+            .child(
+                h_flex()
+                    .w(px(14.0))
+                    .justify_center()
+                    .flex_shrink_0()
+                    .when(props.in_older, |d| {
+                        d.child(div().size(px(5.0)).rounded_full().bg(palette.accent))
+                    }),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .text_size(px(12.5))
+                    .text_color(if props.older_open {
+                        palette.text_primary
+                    } else {
+                        palette.text_body
+                    })
+                    .child("Older models"),
+            )
+            .child(
+                Icon::new(IconName::ChevronRight)
+                    .size(px(12.0))
+                    .text_color(palette.text_dim),
+            ),
         );
     }
     card

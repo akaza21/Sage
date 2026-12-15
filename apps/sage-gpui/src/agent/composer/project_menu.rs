@@ -200,68 +200,58 @@ pub(super) fn render_project_popover(
                 .mx(px(4.0)),
         )
         .child(
-            h_flex()
-                .id(SharedString::from(format!("proj-new-{slot_tag}")))
-                .h(px(30.0))
-                .px(px(8.0))
-                .gap(px(8.0))
-                .items_center()
-                .rounded(px(7.0))
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .on_click(move |_, win, cx| {
-                    new_c.update(cx, |c, cx| c.close_popover(win, cx));
-                    prompt_open_project_folder(new_st.clone(), cx);
-                })
-                .child(
-                    Icon::new(IconName::Plus)
-                        .size(px(14.0))
-                        .text_color(palette.text_muted),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.5))
-                        .text_color(palette.text_body)
-                        .child("New project"),
-                ),
+            crate::popover::popover_menu_row_shell(
+                SharedString::from(format!("proj-new-{slot_tag}")),
+                palette,
+            )
+            .on_click(move |_, win, cx| {
+                new_c.update(cx, |c, cx| c.close_popover(win, cx));
+                prompt_open_project_folder(new_st.clone(), cx);
+            })
+            .child(
+                Icon::new(IconName::Plus)
+                    .size(px(14.0))
+                    .text_color(palette.text_muted),
+            )
+            .child(
+                div()
+                    .text_size(px(12.5))
+                    .text_color(palette.text_body)
+                    .child("New project"),
+            ),
         )
         .child(
-            h_flex()
-                .id(SharedString::from(format!("proj-none-{slot_tag}")))
-                .h(px(30.0))
-                .px(px(8.0))
-                .gap(px(8.0))
-                .items_center()
-                .rounded(px(7.0))
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .on_click(move |_, win, cx| {
-                    none_st.update(cx, |s, cx| s.detach_to_projectless_chat(cx));
-                    none_c.update(cx, |c, cx| c.close_popover(win, cx));
-                })
-                .child(
-                    Icon::new(IconName::Close)
+            crate::popover::popover_menu_row_shell(
+                SharedString::from(format!("proj-none-{slot_tag}")),
+                palette,
+            )
+            .on_click(move |_, win, cx| {
+                none_st.update(cx, |s, cx| s.detach_to_projectless_chat(cx));
+                none_c.update(cx, |c, cx| c.close_popover(win, cx));
+            })
+            .child(
+                Icon::new(IconName::Close)
+                    .size(px(13.0))
+                    .text_color(palette.text_muted),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .text_size(px(12.5))
+                    .text_color(if is_projectless {
+                        palette.text_primary
+                    } else {
+                        palette.text_body
+                    })
+                    .child("Don't work in a project"),
+            )
+            .when(is_projectless, |r| {
+                r.child(
+                    Icon::new(IconName::Check)
                         .size(px(13.0))
-                        .text_color(palette.text_muted),
+                        .text_color(palette.text_primary),
                 )
-                .child(
-                    div()
-                        .flex_1()
-                        .text_size(px(12.5))
-                        .text_color(if is_projectless {
-                            palette.text_primary
-                        } else {
-                            palette.text_body
-                        })
-                        .child("Don't work in a project"),
-                )
-                .when(is_projectless, |r| {
-                    r.child(
-                        Icon::new(IconName::Check)
-                            .size(px(13.0))
-                            .text_color(palette.text_primary),
-                    )
-                }),
+            }),
         )
         .into_any_element()
 }

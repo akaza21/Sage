@@ -2,6 +2,7 @@
 
 pub(crate) mod chat_pane;
 mod composer;
+mod composer_access;
 mod drag;
 mod error_banner;
 mod right_pane;

@@ -242,9 +242,21 @@ fn local_path_lookup_rejects_unc_and_traversal_while_resolving_local_binary() {
     let shim = local_bin.join("op");
     fs::write(&shim, "ok").unwrap();
 
-    // UNC / network / relative PATH entries never resolve; local fallback still resolves.
+    #[cfg(windows)]
+    let npm_shim = local_bin.join("npm.cmd");
+    #[cfg(not(windows))]
+    let npm_shim = local_bin.join("npm");
+    fs::write(&npm_shim, "ok").unwrap();
+
+    // UNC / network / relative PATH entries never resolve; local fallback still resolves
+    // both bare names ("op") and extension-bearing names ("npm.cmd", R4).
     let unc_only = std::env::join_paths([std::path::Path::new(r"\\evil-host\share\bin")]).unwrap();
+    let npm_query = if cfg!(windows) { "npm.cmd" } else { "npm" };
     assert_eq!(find_local_executable_in_path("op", Some(&unc_only)), None);
+    assert_eq!(
+        find_local_executable_in_path(npm_query, Some(&unc_only)),
+        None
+    );
     let rel_only = std::env::join_paths([std::path::Path::new("relative-bin")]).unwrap();
     assert_eq!(find_local_executable_in_path("op", Some(&rel_only)), None);
 
@@ -256,6 +268,10 @@ fn local_path_lookup_rejects_unc_and_traversal_while_resolving_local_binary() {
     assert_eq!(
         find_local_executable_in_path("op", Some(&mixed)),
         Some(shim.canonicalize().unwrap())
+    );
+    assert_eq!(
+        find_local_executable_in_path(npm_query, Some(&mixed)),
+        Some(npm_shim.canonicalize().unwrap())
     );
     for bad_name in ["", "../op", r"sub\op", "sub/op", "."] {
         assert_eq!(

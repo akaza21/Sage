@@ -142,17 +142,13 @@ pub(super) fn render_branch_popover(
                 let target_branch = bname.clone();
                 let rid = root_id.clone();
                 let comp = composer.clone();
-                list = list.child(
-                    h_flex()
-                        .id(SharedString::from(format!("br-opt-{slot_tag}-{idx}")))
-                        .h(px(30.0))
-                        .px(px(8.0))
-                        .gap(px(8.0))
-                        .items_center()
-                        .rounded(px(7.0))
-                        .cursor_pointer()
+                list =
+                    list.child(
+                        crate::popover::popover_menu_row_shell(
+                            SharedString::from(format!("br-opt-{slot_tag}-{idx}")),
+                            palette,
+                        )
                         .when(is_cur, |d| d.bg(palette.row_selected))
-                        .hover(move |s| s.bg(hover))
                         .on_click(move |_, win, cx| {
                             if is_cur {
                                 comp.update(cx, |c, cx| c.close_popover(win, cx));
@@ -190,7 +186,7 @@ pub(super) fn render_branch_popover(
                                     .text_color(palette.accent),
                             )
                         }),
-                );
+                    );
             }
             if shown == 0 {
                 list = list.child(

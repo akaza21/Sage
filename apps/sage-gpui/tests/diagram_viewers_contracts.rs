@@ -538,6 +538,29 @@ fn diagram_cache_renders_six_large_diagrams_within_budget_and_recovers_after_evi
     ));
     assert!(tight.total_bytes() <= tight_budget);
 
+    // T7: Two visible diagrams that together exceed budget must NOT evict each other in a loop,
+    // and Mermaid parse errors surface a plain reason without "memory budget".
+    let err_msg = sage_gpui::mermaid::plain_diagram_error("Mermaid parse error: unexpected token");
+    assert_eq!(err_msg, "Could not render diagram: unexpected token");
+    assert!(!err_msg.to_ascii_lowercase().contains("memory budget"));
+    let one_diagram_budget = rendered[0].byte_size + rendered[1].byte_size - 1;
+    let mut no_loop = DiagramCache::with_budget(one_diagram_budget);
+    assert!(no_loop.lookup_or_pend(keys[0]).2);
+    let _ = no_loop.finish(keys[0], Ok(rendered[0].clone()));
+    assert!(no_loop.lookup_or_pend(keys[1]).2);
+    let _ = no_loop.finish(keys[1], Ok(rendered[1].clone()));
+    // Next frame with BOTH diagrams still visible: key 0 stays Ready, key 1 stays Deferred (no loop).
+    let _ = no_loop.advance_frame();
+    assert!(matches!(
+        no_loop.lookup_or_pend(keys[0]).1,
+        DiagramEntryState::Ready(Ok(_))
+    ));
+    let (_, st_loop, spawn_loop, _) = no_loop.lookup_or_pend(keys[1]);
+    assert!(
+        !spawn_loop && matches!(st_loop, DiagramEntryState::Deferred),
+        "T7: visible diagram 1 must stay Deferred while visible diagram 0 holds the frame budget"
+    );
+
     // 4. T3 + U6-L3 + W23 Live P3: Render a real WorkbenchView with Lightbox open + hi-res image.
     //    Verify: (a) blur while our save-dialog guard is active keeps Lightbox open,
     //    (b) Lightbox "…" menu opens and Escape dismisses menu first then Lightbox (dropping hi-res),

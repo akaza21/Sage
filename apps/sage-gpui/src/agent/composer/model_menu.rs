@@ -13,8 +13,8 @@ use gpui_component::{Icon, IconName, h_flex, v_flex};
 use sage_domain::harness::{HarnessDefinition, ModelOption};
 
 use super::model_flyouts::{
-    HarnessBarProps, ModelRowProps, MoreModelsProps, cap_effort, menu_row_hover,
-    render_harness_bar, render_model_row, render_more_models_card, render_older_models_card,
+    HarnessBarProps, ModelRowProps, MoreModelsProps, cap_effort, render_harness_bar,
+    render_model_row, render_more_models_card, render_older_models_card,
 };
 use super::model_menu_parts::{
     render_effort_bar, render_effort_card, render_manage_bar, render_model_empty_state,
@@ -48,7 +48,6 @@ pub(super) fn render_model_popover(
     state: &Entity<WorkbenchState>,
     composer: &Entity<ComposerView>,
 ) -> AnyElement {
-    let hover = menu_row_hover(palette);
     let slot_tag = props.slot_tag;
 
     let harness_bar = render_harness_bar(
@@ -146,62 +145,58 @@ pub(super) fn render_model_popover(
     if !more_models.is_empty() {
         let (hover_c, click_c) = (composer.clone(), composer.clone());
         models_sec = models_sec.child(
-            h_flex()
-                .id(SharedString::from(format!("m-more-btn-{slot_tag}")))
-                .h(px(30.0))
-                .px(px(8.0))
-                .gap(px(8.0))
-                .items_center()
-                .rounded(px(8.0))
-                .cursor_pointer()
-                .when(more_open, |d| d.bg(palette.row_selected))
-                .hover(move |s| s.bg(hover))
-                .on_hover(move |&entered, _, cx| {
-                    if entered {
-                        hover_c.update(cx, |c, cx| {
-                            if !matches!(c.model_flyout, ModelFlyout::More | ModelFlyout::Older) {
-                                c.set_model_flyout(ModelFlyout::More, true, cx);
-                            }
-                        });
-                    }
-                })
-                .on_click(move |_, _, cx| {
-                    click_c.update(cx, |c, cx| {
-                        let next = if !c.flyout_from_hover
-                            && matches!(c.model_flyout, ModelFlyout::More | ModelFlyout::Older)
-                        {
-                            ModelFlyout::None
-                        } else {
-                            ModelFlyout::More
-                        };
-                        c.set_model_flyout(next, false, cx);
+            crate::popover::popover_menu_row_shell(
+                SharedString::from(format!("m-more-btn-{slot_tag}")),
+                palette,
+            )
+            .rounded(px(8.0))
+            .when(more_open, |d| d.bg(palette.row_selected))
+            .on_hover(move |&entered, _, cx| {
+                if entered {
+                    hover_c.update(cx, |c, cx| {
+                        if !matches!(c.model_flyout, ModelFlyout::More | ModelFlyout::Older) {
+                            c.set_model_flyout(ModelFlyout::More, true, cx);
+                        }
                     });
-                })
-                .child(
-                    h_flex()
-                        .w(px(14.0))
-                        .justify_center()
-                        .flex_shrink_0()
-                        .when(in_more, |d| {
-                            d.child(div().size(px(5.0)).rounded_full().bg(palette.accent))
-                        }),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .text_size(px(12.5))
-                        .text_color(if more_open {
-                            palette.text_primary
-                        } else {
-                            palette.text_body
-                        })
-                        .child("More models"),
-                )
-                .child(
-                    Icon::new(IconName::ChevronRight)
-                        .size(px(12.0))
-                        .text_color(palette.text_dim),
-                ),
+                }
+            })
+            .on_click(move |_, _, cx| {
+                click_c.update(cx, |c, cx| {
+                    let next = if !c.flyout_from_hover
+                        && matches!(c.model_flyout, ModelFlyout::More | ModelFlyout::Older)
+                    {
+                        ModelFlyout::None
+                    } else {
+                        ModelFlyout::More
+                    };
+                    c.set_model_flyout(next, false, cx);
+                });
+            })
+            .child(
+                h_flex()
+                    .w(px(14.0))
+                    .justify_center()
+                    .flex_shrink_0()
+                    .when(in_more, |d| {
+                        d.child(div().size(px(5.0)).rounded_full().bg(palette.accent))
+                    }),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .text_size(px(12.5))
+                    .text_color(if more_open {
+                        palette.text_primary
+                    } else {
+                        palette.text_body
+                    })
+                    .child("More models"),
+            )
+            .child(
+                Icon::new(IconName::ChevronRight)
+                    .size(px(12.0))
+                    .text_color(palette.text_dim),
+            ),
         );
     }
 

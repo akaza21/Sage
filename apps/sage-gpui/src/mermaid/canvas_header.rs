@@ -265,7 +265,7 @@ pub(super) fn render_diagram_source_body(
         .into_any_element()
 }
 
-pub(super) fn plain_diagram_error(reason: &str) -> String {
+pub fn plain_diagram_error(reason: &str) -> String {
     let clean = reason
         .trim()
         .strip_prefix("Mermaid parse error:")

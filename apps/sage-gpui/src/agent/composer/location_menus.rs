@@ -117,7 +117,6 @@ pub(super) fn render_device_popover(
     state: &Entity<WorkbenchState>,
     composer: &Entity<ComposerView>,
 ) -> AnyElement {
-    let hover = palette.row_hover;
     let local_name = prefs.local_device_name.clone();
     let local_sub = format!("This computer · {}", os_platform_label());
     let (close_c, rename_c, rename_st) = (composer.clone(), composer.clone(), state.clone());
@@ -213,39 +212,34 @@ pub(super) fn render_device_popover(
             .mx(px(4.0)),
     )
     .child(
-        h_flex()
-            .id(SharedString::from(format!("dev-rename-{slot_tag}")))
-            .h(px(30.0))
-            .px(px(8.0))
-            .gap(px(8.0))
-            .items_center()
-            .rounded(px(7.0))
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover))
-            .on_click(move |_, _, cx| {
-                rename_c.update(cx, |c, cx| c.close_popover_silent(cx));
-                rename_st.update(cx, |s, cx| {
-                    s.open_settings_section(SettingsSection::Appearance, cx);
-                });
-            })
-            .child(
-                Icon::new(AssetIcon::Pencil)
-                    .size(px(13.0))
-                    .text_color(palette.text_muted),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .text_size(px(12.0))
-                    .text_color(palette.text_body)
-                    .child("Rename this device"),
-            )
-            .child(
-                div()
-                    .text_size(px(11.0))
-                    .text_color(palette.text_dim)
-                    .child(local_name),
-            ),
+        crate::popover::popover_menu_row_shell(
+            SharedString::from(format!("dev-rename-{slot_tag}")),
+            palette,
+        )
+        .on_click(move |_, _, cx| {
+            rename_c.update(cx, |c, cx| c.close_popover_silent(cx));
+            rename_st.update(cx, |s, cx| {
+                s.open_settings_section(SettingsSection::Appearance, cx);
+            });
+        })
+        .child(
+            Icon::new(AssetIcon::Pencil)
+                .size(px(13.0))
+                .text_color(palette.text_muted),
+        )
+        .child(
+            div()
+                .flex_1()
+                .text_size(px(12.0))
+                .text_color(palette.text_body)
+                .child("Rename this device"),
+        )
+        .child(
+            div()
+                .text_size(px(11.0))
+                .text_color(palette.text_dim)
+                .child(local_name),
+        ),
     )
     .child(
         h_flex()
