@@ -12,6 +12,7 @@
 //! - `settings`: Unified Settings (Appearance, Harnesses, Voice, Resources, Browser)
 
 pub mod agent;
+pub mod back_button;
 pub mod browser;
 pub mod editor;
 pub mod file_icons;

@@ -9,6 +9,7 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Icon, IconName, StyledExt as _, h_flex, v_flex};
 
 use super::ui::search_box;
+use crate::back_button::BackButton;
 pub(super) use crate::state::SettingsSection;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -223,23 +224,8 @@ pub(super) fn render_settings_nav_rail(
         );
     }
 
-    let back_btn = h_flex()
-        .id("settings-back-to-app")
-        .h(px(28.0))
-        .px(px(8.0))
-        .gap(px(6.0))
-        .items_center()
-        .rounded(px(6.0))
-        .cursor_pointer()
-        .text_color(palette.text_secondary)
-        .hover(move |s| s.bg(palette.row_hover).text_color(palette.text_primary))
-        .on_click(cx.listener(|this, _, _, cx| this.close_settings_view(cx)))
-        .child(
-            Icon::new(IconName::ChevronLeft)
-                .size(px(14.0))
-                .text_color(palette.text_muted),
-        )
-        .child(div().text_size(px(13.0)).font_medium().child("Back to app"));
+    let back_btn = BackButton::new("settings-back-to-app", "Back to app", palette)
+        .on_click(cx.listener(|this, _, _, cx| this.close_settings_view(cx)));
 
     v_flex()
         .w(px(220.0))

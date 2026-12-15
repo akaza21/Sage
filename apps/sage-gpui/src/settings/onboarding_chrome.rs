@@ -11,6 +11,7 @@ use gpui_component::{Icon, IconName, StyledExt as _, h_flex};
 use super::OnboardingStep;
 use super::onboarding_ui::onboarding_pill_btn;
 use super::ui::card_surface;
+use crate::back_button::BackButton;
 use crate::theme::{SagePalette, sage_mark_icon};
 
 pub(crate) fn render_step_pill(
@@ -143,14 +144,9 @@ pub(crate) fn render_onboarding_footer(
     on_right: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let left_btn = if current.prev().is_some() {
-        onboarding_pill_btn(
-            "onboard-back",
-            "Back",
-            Some(IconName::ArrowLeft),
-            false,
-            palette,
-            on_left,
-        )
+        BackButton::new("onboard-back", "Back", palette)
+            .on_click(on_left)
+            .into_any_element()
     } else {
         onboarding_pill_btn(
             "onboard-open-settings",
@@ -160,6 +156,7 @@ pub(crate) fn render_onboarding_footer(
             palette,
             on_left,
         )
+        .into_any_element()
     };
     let right_btn = if current.next().is_some() {
         onboarding_pill_btn(
